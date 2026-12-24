@@ -122,7 +122,7 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
     }
     match failed {
         0 => Ok(Output::Done),
-        n => Err(format!("{n} of {} package(s) could not be installed", names.len())),
+        n => Err(format!("{n} of {} could not be installed", crate::util::plural(names.len(), "package"))),
     }
 }
 

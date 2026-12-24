@@ -553,7 +553,9 @@ impl Search<'_> {
         }
         candidates.sort_unstable_by(|a, b| b.cmp(a));
         candidates.dedup_by_key(|c| c.1);
-        for &(_, mut from, mut to) in candidates.iter().take(8) {
+        // only the largest are tried: each costs a pass over its tokens
+        const TRIED: usize = 8;
+        for &(_, mut from, mut to) in candidates.iter().take(TRIED) {
             let differs = |x: u32| pair.map(x).is_none_or(|y| self.u[x as usize].exact != self.u[y as usize].exact);
             while from < to && differs(from) {
                 from += 1;
@@ -865,12 +867,15 @@ fn finding(
     let varying: usize = values.iter().map(|vals| vals[0].chars().count()).sum();
     let shared = block.chars().filter(|c| !c.is_whitespace()).count().saturating_sub(varying);
     let saved = (k - 1) * shared;
+    // TeX has `#1` to `#9`
     if n > cfg.max_parameters.min(9) || saved < cfg.min_saved + k * n * cfg.parameter_cost {
         return;
     }
+    // characters of a value, so a hole's values fit one line of the message
+    const SHOWN: usize = 25;
     let shown = |v: &str| match v.is_empty() {
         true => "nothing".to_string(),
-        false => crate::util::elide(&v.replace('\n', " "), 25),
+        false => crate::util::elide(&v.replace('\n', " "), SHOWN),
     };
     let described: Vec<String> = group
         .holes

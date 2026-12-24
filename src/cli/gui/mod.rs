@@ -411,7 +411,7 @@ impl Gui {
         let file = file.to_string();
         let mut said = lock(&self.said);
         if *said != file {
-            let _ = writeln!(std::io::stdout(), "satex gui: analyzing {file} …");
+            let _ = writeln!(std::io::stdout(), "satex gui: analyzing {file}…");
             *said = file;
         }
     }

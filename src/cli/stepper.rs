@@ -416,7 +416,7 @@ fn rows(label: &str, text: &str, width: usize, max: usize, th: &Theme) -> Vec<Li
     }
     if !rest.is_empty() {
         let last = lines.last_mut().expect("one line at least");
-        *last = format!("{} ...", cut(last, 0, room.saturating_sub(4)));
+        *last = format!("{}…", cut(last, 0, room.saturating_sub(1)));
     }
     let pad = |i: usize| Span::styled(format!("{:<lead$}", if i == 0 { label } else { "" }), th.dim);
     lines.iter().enumerate().map(|(i, l)| Line::from([vec![pad(i)], tex(l, label == "next", th)].concat())).collect()

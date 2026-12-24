@@ -17,6 +17,9 @@ pub enum Tier {
     WordFuzzy,
 }
 
+/// What a typo or a hit inside a word adds to the cost: more than a name is long, so length only breaks ties.
+const PENALTY: u32 = 100;
+
 /// An item to find: its name and what it is, lowercased once.
 pub struct Entry {
     name: String,
@@ -42,13 +45,13 @@ impl Entry {
         if let Some(at) = name.find(q) {
             // a part that starts after a separator beats one inside a word
             let boundary = !name[..at].ends_with(char::is_alphanumeric);
-            return Some((Tier::Part, len + if boundary { 0 } else { 100 }));
+            return Some((Tier::Part, len + if boundary { 0 } else { PENALTY }));
         }
         if let Some(d) = near(q, name) {
-            return Some((Tier::NameFuzzy, d * 100 + len));
+            return Some((Tier::NameFuzzy, d * PENALTY + len));
         }
         if subsequence(name, q, allowed(q.chars().count()) + 1) {
-            return Some((Tier::NameFuzzy, 300 + len));
+            return Some((Tier::NameFuzzy, 3 * PENALTY + len));
         }
         // Every typed word must start a word of the text: the first one's place is the cost.
         let at = |exact: bool| -> Option<u32> {
@@ -63,7 +66,7 @@ impl Entry {
                         near(w, t).map(|d| (i, d))
                     }
                 })?;
-                cost += d * 100 + if k == 0 { i as u32 } else { 0 };
+                cost += d * PENALTY + if k == 0 { i as u32 } else { 0 };
             }
             Some(cost)
         };

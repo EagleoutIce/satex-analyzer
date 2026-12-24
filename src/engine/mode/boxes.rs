@@ -351,8 +351,8 @@ impl Machine<'_> {
         self.set_engine("page.inserts", Value::Int(0), true);
         let sym = self.intern("outputpenalty");
         self.env.set_value(sym, Value::Int(penalty), true);
-        self.box_stage_open(Some(255));
-        self.set_box(Some(255), BoxState::VBox, true, None);
+        self.box_stage_open(Some(OUTPUT_BOX));
+        self.set_box(Some(OUTPUT_BOX), BoxState::VBox, true, None);
         // § 1017: packed to the page goal.
         let dimen = |m: &mut Self, name: &str| {
             let sym = m.intern(name);
@@ -370,24 +370,24 @@ impl Machine<'_> {
             Some(max) => Dim::range(0, max.max(0)),
             None => Dim::ANY,
         };
-        self.set_box_dims(Some(255), [width.at_least_zero(), height, depth]);
+        self.set_box_dims(Some(OUTPUT_BOX), [width.at_least_zero(), height, depth]);
         if penalty <= EJECT_PENALTY {
-            self.set_box_natural(Some(255), Dim::range(0, natural.hi.max(0)), [natural, self.main_depth]);
+            self.set_box_natural(Some(OUTPUT_BOX), Dim::range(0, natural.hi.max(0)), [natural, self.main_depth]);
             let list = page_list.and_then(|list| self.page_box_list(list, penalty, [natural, self.main_depth]));
-            self.set_box_slot(Some(255), "vl", crate::engine::linebreak::list_value(list));
+            self.set_box_slot(Some(OUTPUT_BOX), "vl", crate::engine::linebreak::list_value(list));
         }
         // § 1005: the page ends at its first forced break.
-        self.set_box_calm(Some(255));
+        self.set_box_calm(Some(OUTPUT_BOX));
         // § 1017: the break stays behind, so the page's last item is what preceded the penalty.
-        self.set_box_last(Some(255), before[0]);
+        self.set_box_last(Some(OUTPUT_BOX), before[0]);
         // What lies under an earlier forced break went with that break's page (§ 1005).
         let mut tail = before;
         let cut = tail.iter().position(|l| matches!(l, Last::Penalty(p) if *p <= EJECT_PENALTY)).unwrap_or(TAIL);
         tail[cut..].fill(Last::UNKNOWN);
-        self.set_box_under(Some(255), tail);
+        self.set_box_under(Some(OUTPUT_BOX), tail);
         let lead = self.engine_sym("page.lead");
         let lead = self.env.value(lead);
-        self.set_box_slot(Some(255), "lead", lead);
+        self.set_box_slot(Some(OUTPUT_BOX), "lead", lead);
         self.box_commit();
         self.set_engine("page.lead", Value::Int(0), true);
         self.set_engine("page.mark", Value::Int(0), true);
@@ -407,7 +407,7 @@ impl Machine<'_> {
             // § 1023: no output routine ships the page.
             Some(_) => {
                 self.ship_pending();
-                self.set_box(Some(255), BoxState::Void, true, None);
+                self.set_box(Some(OUTPUT_BOX), BoxState::Void, true, None);
                 self.set_list_slot("disc.page", None);
             }
             None => {
@@ -584,7 +584,7 @@ impl Machine<'_> {
             Item::Glue(_, Some(g)) => Some(g.glue().map(Kp::glue)),
             Item::Kern(Some(w)) => Some(Some(Kp::Kern { w, explicit: true })),
             // § 866: a math node breaks as an explicit kern does.
-            Item::Node(10) => Some(Some(Kp::Kern { w: 0, explicit: true })),
+            Item::Node(MATH_NODE) => Some(Some(Kp::Kern { w: 0, explicit: true })),
             Item::Node(_) => Some(Some(Kp::Whatsit)),
             Item::Mark(k) if !horizontal => Some(k),
             Item::Box(b) => Some(

@@ -12,6 +12,10 @@
   --shadow: 0 1px 2px #10141e10, 0 6px 18px #10141e10;
   /* the outline of a neutral pill in a view's bar (layers, Show, Type, Insert, View, the view menu): the accent marks only what is on */
   --pill-line: color-mix(in srgb, var(--fg) 35%, var(--border));
+  /* a datum in a film, a map and a film's inner steps */
+  --data: light-dark(#0f766e, #2dd4bf);
+  /* a film or map grows up to this per unit of its drawn width (--w, satex-doc's film.rs) */
+  --film-px: 1.15px;
   /* one stacking order: a menu the user opened over a hover card over a note (site.js `floating` keeps them apart) */
   --z-note: 58; --z-card: 59; --z-menu: 70;
   /* the corner of a tag in a card (a kind, a breadcrumb, a name chip): a rounded rectangle, never a pill */
@@ -113,10 +117,10 @@ footer { margin-top: 3rem; padding: 1.2rem 0 2rem; border-top: 1px solid var(--b
 /* the logo as tall as a capital and a descender: it sits on the line like a word */
 footer > img { height: 1.1rem; width: auto; align-self: center; }
 footer nav { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
-/* the season's penguins (site.ts): the first stands on the header's line, whose height stays. On the dark page a rim
+/* the season's penguins (site.ts): the first stands beside the logo, centred like the row, whose height stays. On the dark page a rim
    shows their dark bodies */
 :root { --rim: drop-shadow(0 0 .5px light-dark(transparent, #b9cdf5)) drop-shadow(0 0 .5px light-dark(transparent, #b9cdf5)); }
-.xmas-head { align-self: flex-end; height: 42px; width: auto; margin: -20px 0 calc(-.7rem - 1px) -.3rem; pointer-events: none; filter: var(--rim); }
+.xmas-head { align-self: center; height: 34px; width: auto; margin: -2px -.35rem; pointer-events: none; filter: var(--rim); }
 footer > img.xmas-foot { height: 3.4rem; margin: -1.1rem 0; pointer-events: none; filter: var(--rim); }
 /* snow behind the first screen's text */
 .snow { position: absolute; z-index: -1; inset: 0 0 auto; height: 100vh; overflow: hidden; pointer-events: none; mask-image: linear-gradient(#000 60%, transparent); }
@@ -181,8 +185,8 @@ pre.mermaid .src { --kind: #8a8f98; } pre.mermaid .open { --kind: #ea7a1a; } pre
 /* the families of the type picture */
 pre.mermaid .ty-top { --kind: #8a8f98; } pre.mermaid .ty-quantity { --kind: #3b82f6; } pre.mermaid .ty-register { --kind: #ea7a1a; } pre.mermaid .ty-key { --kind: #8b5cf6; } pre.mermaid .ty-file { --kind: #14b8a6; } pre.mermaid .ty-cs { --kind: #ef4444; } pre.mermaid .ty-expl3 { --kind: #ca8a04; } pre.mermaid .ty-text { --kind: #22a35a; }
 /* the films of how-satex-works (satex-doc's film.rs): the theme's colours, and buttons under them (site.ts) */
-body svg.film { display: block; width: 100%; max-width: calc(var(--w) * 1.15px); height: auto; border: 1px solid var(--border); border-radius: var(--r-card); --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-cs: var(--accent); --f-data: light-dark(#0f766e, #2dd4bf); --f-new: light-dark(#2563eb, #60a5fa); --f-open: light-dark(#7c3aed, #a78bfa); }
-body svg.map { display: block; width: 100%; max-width: min(56rem, calc(var(--w) * 1.15px)); height: auto; margin: 1rem 0; --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-data: light-dark(#0f766e, #2dd4bf); }
+body svg.film { display: block; width: 100%; max-width: calc(var(--w) * var(--film-px)); height: auto; border: 1px solid var(--border); border-radius: var(--r-card); --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-cs: var(--accent); --f-data: var(--data); --f-new: light-dark(#2563eb, #60a5fa); --f-open: light-dark(#7c3aed, #a78bfa); }
+body svg.map { display: block; width: 100%; max-width: min(56rem, calc(var(--w) * var(--film-px))); height: auto; margin: 1rem 0; --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-data: var(--data); }
 svg.map a:hover .mp-box rect, svg.map a:focus-visible .mp-box rect { fill-opacity: .34; }
 body .film .fm-bg { stroke: none; } .film.still .fm-f { animation: none !important; } .film.still .fm-f.on { opacity: 1; } .film.still .fm-f:not(.on) { visibility: hidden; } .film.still .fm-prog { display: none; }
 .film.still :is(text, .fm-dim, .fm-at, .fm-bar, .fm-edge) { pointer-events: none; } .film.still :is([data-say], use) { cursor: help; } .film.still :is(.fm-stage, .fm-vertex) { cursor: pointer; outline: 0; }
@@ -198,7 +202,7 @@ body .film .fm-bg { stroke: none; } .film.still .fm-f { animation: none !importa
 .film-bar button { flex: 1; padding: .5rem 0; border: 0; background: none; cursor: pointer; }
 .film-bar i, .film-bar button::before { display: block; height: 4px; border-radius: 2px; background: var(--accent); }
 .film-bar button::before { content: ""; background: var(--border); margin-bottom: -4px; } .film-bar button[hidden] { display: none; }
-.film-bar button:hover:not(:disabled) { transform: none; box-shadow: none; background: none; } .film-bar button:hover::before { background: color-mix(in srgb, var(--accent) 45%, var(--border)); } .film-bar .inner { flex: .5; } .film-bar .inner i { background: light-dark(#0f766e, #2dd4bf); }
+.film-bar button:hover:not(:disabled) { transform: none; box-shadow: none; background: none; } .film-bar button:hover::before { background: color-mix(in srgb, var(--accent) 45%, var(--border)); } .film-bar .inner { flex: .5; } .film-bar .inner i { background: var(--data); }
 .film-bar i { position: relative; width: 0; } .film-bar .done i { width: 100%; } .film-bar .on i { animation: film-fill var(--hold) linear forwards; }
 .film-box:is(.paused, .away, .held) .film-bar .on i { animation-play-state: paused; } @keyframes film-fill { to { width: 100%; } }
 /* formulas */
@@ -212,7 +216,7 @@ figure.snip figcaption { border: 1px solid var(--border); border-top: 0; border-
 .ran-both > :not(pre, figure.snip) { grid-column: 2; margin: .5rem .85rem; } .ran-both > details ~ details { grid-row: 14 !important; } .ran-both figure.page img { display: block; max-width: 100%; height: auto; } .ran-both figure.page figcaption { margin-top: .2rem; font-size: .8rem; color: var(--muted); }
 .ran-both > details { grid-column: 1 / -1 !important; grid-row: 13; border-top: 1px solid var(--border); margin: 0 !important; padding: .4rem .85rem; }
 @media (max-width: 52rem) { .ran-both { display: block; } }
-figure.snip samp { font-family: inherit; color: var(--fg); background: var(--sunk); border-radius: 4px; padding: 0 .3em; } pre.tex [data-cs]:hover { text-decoration: underline dotted; }
+figure.snip samp { font-family: inherit; color: var(--fg); background: var(--sunk); border-radius: var(--r-tag); padding: 0 .3em; } pre.tex [data-cs]:hover { text-decoration: underline dotted; }
 .fix-safe { color: var(--safe); } .fix-unsafe { color: var(--unsafe); border-style: dashed; }
 
 /* motion: one easing, short durations, only transform and opacity animate */
@@ -220,9 +224,9 @@ figure.snip samp { font-family: inherit; color: var(--fg); background: var(--sun
 .button, button, .stat-btn, .cache-fold, .tabs [role=tab], .panel, .example pre, .diagnostics li, .cat, .from { transition: transform var(--quick) var(--ease), box-shadow var(--quick) var(--ease), background-color var(--quick), color var(--quick), border-color var(--quick), opacity var(--quick); }
 
 /* landing page */
-.hero { --hero-room: 29rem; text-align: center; padding: clamp(var(--s24), 5vh, var(--s64)) 0 var(--s32); box-sizing: border-box;
+.hero { --hero-room: 29rem; --hero-pad: clamp(var(--s24), 5vh, var(--s64)); text-align: center; padding: var(--hero-pad) 0 var(--s32); box-sizing: border-box;
   /* the room site.js reserves for the tallest claim and its sketch, held from the first paint so the page below never moves */
-  min-height: calc(var(--hero-room) + clamp(var(--s24), 5vh, var(--s64)) + var(--s32)); }
+  min-height: calc(var(--hero-room) + var(--hero-pad) + var(--s32)); }
 @media (max-width: 699px) { .hero { --hero-room: 39rem; } }
 /* the hero keeps the height of its tallest claim (site.js): the room a shorter claim leaves is glue, split between
    the gap above the claim and the gap above the buttons, so they ease along and the band below never moves */
@@ -258,7 +262,7 @@ figure.snip samp { font-family: inherit; color: var(--fg); background: var(--sun
 .button:active, button:active, .stat-btn:active, .cache-fold:active { transform: none; box-shadow: none; }
 button:disabled { opacity: .55; cursor: progress; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: .4rem 1.4rem 1.2rem; margin: 1.5rem 0; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow); padding: .4rem 1.4rem 1.2rem; margin: 1.5rem 0; }
 .panel:hover { box-shadow: 0 2px 4px #10141e14, 0 12px 28px #10141e14; }
 
 /* tabs: the landing page's examples and the playground's files */
@@ -1673,20 +1677,20 @@ button.draw-cat { border: 0; font: inherit; font-size: .68rem; cursor: pointer; 
 @media (max-width: 36rem) { .draw-top .draw-filters > select.dropdown, .draw-top .draw-filters > .draw-pkg-wrap { flex: 1 1 0; min-width: 0; } }
 
 /* the claims act out their words: appear, act, settle on one beat. The pip is the shared mark for "satex noticed this" */
-.claim-rot { --claim-t: .6s; --claim-act: .5s; --claim-lift: .62em; --claim-pip: color-mix(in srgb, var(--accent) 85%, var(--fg)); }
+.claim-rot { --claim-t: .6s; --claim-act: .5s; --claim-out: .25s; --claim-lift: .62em; --claim-pip: color-mix(in srgb, var(--accent) 85%, var(--fg)); }
 .claim-pip, .claim-fix::after, .claim-tag::after { position: absolute; top: -.35em; right: -.5em; font: 600 .42em ui-monospace, Menlo, monospace; color: var(--accent); opacity: 0; line-height: 1; pointer-events: none; }
 .claim-fix, .claim-tag, .claim-fork, .claim-lig { position: relative; }
 .claim-rot > span.shows .claim-tag::after, .claim-rot > span.shows .claim-fix::after { animation: pip-in var(--claim-t) var(--ease) var(--claim-act) both; }
 @keyframes pip-in { from { opacity: 0; translate: 0 .3em; } to { opacity: 1; } }
 /* a wrong text turns into the right one: crossfade, the width following */
-.claim-fix { display: inline-grid; justify-items: center; overflow: visible; text-decoration: none; white-space: pre; width: var(--from); transition: width var(--claim-t) var(--ease) calc(var(--claim-act) + .25s); }
+.claim-fix { display: inline-grid; justify-items: center; overflow: visible; text-decoration: none; white-space: pre; width: var(--from); transition: width var(--claim-t) var(--ease) calc(var(--claim-act) + var(--claim-out)); }
 .claim-fix > span { grid-area: 1 / 1; transition: opacity var(--claim-t) var(--ease) var(--claim-act), translate var(--claim-t) var(--ease) var(--claim-act), color var(--claim-t) var(--ease); }
-.claim-fix > span:first-child { color: var(--error); transition-duration: .25s, .25s, var(--claim-t); }
+.claim-fix > span:first-child { color: var(--error); transition-duration: var(--claim-out), var(--claim-out), var(--claim-t); }
 .claim-fix > span:last-child { opacity: 0; translate: 0 .35em; color: var(--c2); }
 .claim-fix::after { content: "✓"; color: var(--c2); }
 .claim-rot > span.shows .claim-fix { width: var(--to); }
 .claim-rot > span.shows .claim-fix > span:first-child { opacity: 0; translate: 0 -.35em; }
-.claim-rot > span.shows .claim-fix > span:last-child { opacity: 1; translate: none; transition-delay: calc(var(--claim-act) + .25s), calc(var(--claim-act) + .25s), 0s; }
+.claim-rot > span.shows .claim-fix > span:last-child { opacity: 1; translate: none; transition-delay: calc(var(--claim-act) + var(--claim-out)), calc(var(--claim-act) + var(--claim-out)), 0s; }
 /* the undecided word shows both arms, moving apart vertically, and joins them again */
 .claim-arm { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .claim-fork::before { content: ""; position: absolute; left: -.3em; top: 50%; height: 0; width: 2px; translate: 0 -50%; border-radius: 2px; background: var(--accent); opacity: 0; }
@@ -2490,7 +2494,7 @@ body:not(.show-lenses) .cm-lens-line { display: none; }
 .shots > .shot .shot-win { width: fit-content; max-width: 100%; margin-inline: auto; }
 /* as wide as the height limit lets it be, from the size the build writes: a picture not loaded yet has its room */
 .shots > .shot .shot-win img { width: min(var(--w) * 1px, var(--most, 30vh) * var(--w) / var(--h)); max-width: 100%; height: auto; }
-.shots > .shot .shot-video { max-height: 30vh; }
+.shots > .shot .shot-video { max-height: var(--most, 30vh); }
 /* a dialog stands on its own: no window around it, its own corners and shadow */
 /* two pages of one dialog: the first behind, up and left, the second over it */
 /* spread sideways, so the pair reads wide rather than tall */
@@ -2714,7 +2718,7 @@ header .hd-feedback:hover:not(:disabled) { background: var(--sunk); color: var(-
 /* a big row's frame: as wide as its capture, not the whole column, and a third taller than a card's */
 .shot-big .shot-stage { width: fit-content; max-width: 100%; justify-self: end; }
 .shot-big:nth-child(even of .shot-big) .shot-stage { justify-self: start; }
-.shots > .shot-big { --most: 39vh; } .shots > .shot-big .shot-video { max-height: 39vh; }
+.shots > .shot-big { --most: 39vh; }
 /* a card's tables (a length in every unit): equal columns, every table of the card as wide */
 .tip .md-table { table-layout: fixed; width: 100%; }
 .tip .md-table th, .tip .md-table td { overflow-wrap: anywhere; }
@@ -2849,7 +2853,8 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pdf .pdf-tikz-gridbtn.on { background-color: #ddd6fe; }
 .pdf .pdf-size { position: absolute; box-sizing: border-box; pointer-events: none; border: 1px dashed var(--pg-cyan); z-index: 3; }
 .pdf .pdf-size-ghost { border-style: solid; background: color-mix(in srgb, var(--pg-cyan) 10%, transparent); }
-.pdf .pdf-size-ghost > b { position: absolute; right: 0; bottom: 100%; margin-bottom: 3px; white-space: nowrap; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: var(--pg-cyan); padding: 1px 5px; border-radius: 3px; }
+.pdf .pdf-size-ghost > b, .pdf .pdf-tikz-tag, .pdf .pdf-tikz-ghost > b { position: absolute; white-space: nowrap; font: 600 11px/1.3 var(--mono, monospace); color: #fff; padding: 1px 5px; border-radius: 3px; }
+.pdf .pdf-size-ghost > b { right: 0; bottom: 100%; margin-bottom: 3px; background: var(--pg-cyan); }
 .pdf .pdf-size-grip { position: absolute; right: -4px; top: calc(50% - 9px); width: 6px; height: 18px; border-radius: 3px; background: var(--pg-cyan); pointer-events: auto; cursor: ew-resize; touch-action: none; box-shadow: 0 0 0 2px var(--bg, #fff); }
 .pdf .pdf-forest-add { position: absolute; display: flex; gap: 2px; z-index: 4; pointer-events: auto; width: max-content; white-space: nowrap; padding: 1px; }
 .ts-forest-add { position: fixed; display: flex; gap: 2px; white-space: nowrap; z-index: 900; }
@@ -2858,10 +2863,10 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pdf .pdf-forest-add button:hover, .pdf .pdf-forest-add button:focus-visible, .ts-forest-add button:hover { background: #166534; }
 .pdf .pdf-forest-add .pdf-forest-del, .ts-forest-add .pdf-forest-del { background: #b91c1c; } .pdf .pdf-forest-add .pdf-forest-feat, .ts-forest-add .pdf-forest-feat { background: #1d4ed8; } .pdf .pdf-forest-add button:disabled, .ts-forest-add button:disabled { opacity: .4; cursor: default; }
 .pdf .pdf-tikz-bend { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 2px; transform: rotate(45deg); background: var(--panel, #fff); border: 2px solid var(--pg-violet); box-sizing: border-box; pointer-events: auto; cursor: move; touch-action: none; z-index: 4; }
-.pdf .pdf-tikz-tag { position: absolute; transform: translate(8px, -130%); white-space: nowrap; pointer-events: none; z-index: 5; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: var(--pg-violet); padding: 1px 5px; border-radius: 3px; }
+.pdf .pdf-tikz-tag { transform: translate(8px, -130%); pointer-events: none; z-index: 5; background: var(--pg-violet); }
 .pdf .pdf-tikz-ghost { border-style: solid; background: color-mix(in srgb, var(--pg-violet) 12%, transparent); }
 .pdf .pdf-tikz-landing { animation: pdf-landing 1s ease-in-out infinite alternate; } @keyframes pdf-landing { to { opacity: .45; } }
-.pdf .pdf-tikz-ghost > b { position: absolute; left: 0; bottom: 100%; margin-bottom: 3px; white-space: nowrap; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: var(--pg-violet); padding: 1px 5px; border-radius: 3px; }
+.pdf .pdf-tikz-ghost > b { left: 0; bottom: 100%; margin-bottom: 3px; background: var(--pg-violet); }
 /* a label near the pointer or the caret fades and lets the pointer through to the text under it (ovNear) */
 .pdf :is(.pdf-ov b, .pdf-glue), #typeset-body .ts-env { transition: opacity .12s; }
 /* the overlays stay inside the pages: a popover over them is never crossed by a label */

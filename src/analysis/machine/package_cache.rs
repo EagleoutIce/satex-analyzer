@@ -888,6 +888,7 @@ fn packed<T: Packed>(items: &[T], per: usize) -> Vec<Vec<u8>> {
 
 fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
     let rest = postcard::to_allocvec(e)?;
+    // Items per chunk: a chunk is one decoding job.
     let (vertices, edges) = (packed(&e.vertices, 8192), packed(&e.edges, 131_072));
     let (definitions, expansions) = (chunked(&e.definitions, 1024)?, packed(&e.expansions, 4096));
     fn of(v: &[Vec<u8>]) -> Vec<&serde_bytes::Bytes> {
@@ -1645,6 +1646,7 @@ fn relocate_text(text: &str, relocate: &dyn Fn(RegKind, i64) -> i64) -> String {
     while let Some(at) = rest.find('\\') {
         out.push_str(&rest[..=at]);
         rest = &rest[at + 1..];
+        // `Count` to `Box`: streams print as `\char`, and no [`ALLOCATION_COUNTERS`] counter numbers attributes.
         let Some(kind) =
             REGISTERS[..6].iter().copied().filter(|k| rest.starts_with(k.as_str())).max_by_key(|k| k.as_str().len())
         else {

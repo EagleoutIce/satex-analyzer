@@ -72,7 +72,8 @@ fn mutants() -> Vec<(Vec<u8>, bool)> {
     let mut out = Vec::new();
     for seed in SEEDS {
         out.extend((CUT..seed.len()).step_by(CUT).map(|n| (seed[..n].to_vec(), true)));
-        let body = seed.windows(17).position(|w| w == b"\\begin{document}\n").unwrap() + 17;
+        let open: &[u8] = b"\\begin{document}\n";
+        let body = seed.windows(open.len()).position(|w| w == open).unwrap() + open.len();
         let at = body + 3;
         out.extend(INSERTS.iter().map(|i| ([&seed[..at], *i, &seed[at..]].concat(), true)));
         out.push(([b"\xEF\xBB\xBF".as_slice(), seed].concat(), false));

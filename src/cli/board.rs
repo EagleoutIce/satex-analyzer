@@ -3,6 +3,7 @@
 //! `--no-tui` labelled lines and one progress line per pass, redrawn in place.
 //! All three read one state ([`View`]): the screen is a pure function of its snapshot and size.
 use crate::util::lock;
+use crate::util::progress::{NOT_DONE, SIZE};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -112,7 +113,7 @@ impl Stats {
         let total: f64 = prev.iter().map(w).sum();
         let done: f64 = prev.iter().take(k).map(w).sum();
         let this = prev.get(k).map_or(0.0, |s| w(s) * f.unwrap_or(0.0));
-        (!prev.is_empty()).then(|| ((done + this) / total).min(0.99))
+        (!prev.is_empty()).then(|| ((done + this) / total).min(NOT_DONE))
     }
 
     /// How far a pass that printed `now` is, against a like pass of the last build: the mean of
@@ -126,7 +127,7 @@ impl Stats {
             share(now.bytes, last.bytes),
         ];
         let shares: Vec<f64> = shares.into_iter().flatten().collect();
-        (!shares.is_empty()).then(|| (shares.iter().sum::<f64>() / shares.len() as f64).min(0.99))
+        (!shares.is_empty()).then(|| (shares.iter().sum::<f64>() / shares.len() as f64).min(NOT_DONE))
     }
 }
 
@@ -764,7 +765,7 @@ fn cut(text: &str, width: usize) -> String {
 fn draw_line() {
     let view = snapshot();
     let Some(now) = &view.now else { return };
-    let width = terminal_size::terminal_size_of(std::io::stderr()).map_or(80, |(w, _)| usize::from(w.0));
+    let width = terminal_size::terminal_size_of(std::io::stderr()).map_or(SIZE.0, |(w, _)| usize::from(w.0));
     let line = progress_line(now, width.saturating_sub(10), view.tick);
     let mut live = live();
     if live.view.now.is_some() && !(ECHO.load(Ordering::SeqCst) && !live.line.is_empty()) {

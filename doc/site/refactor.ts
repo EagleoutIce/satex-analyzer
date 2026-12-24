@@ -707,7 +707,7 @@ declare global {
   }
   PA.register({
     name: 'refactor-float', title: 'Wrap in a float', category: 'refactor', type: 'refactor', targets: TARGETS,
-    about: 'A picture, tabular, forest tree or image wrapped in a figure or table (centred, caption, label, alt text), or a float unwrapped',
+    about: 'A picture, tabular, forest tree or image wrapped in a figure or table (centered, caption, label, alt text), or a float unwrapped',
     groups(t, ctx) {
       const w = R.wrapTarget(ctx.text, t.at ?? 0, t.end ?? t.at ?? 0);
       if (t.at == null || !w) return [];

@@ -176,7 +176,7 @@ fn line_width(analysis: &Analysis) -> Option<f64> {
     let Meaning::Register(kind, n) = analysis.env.meaning(sym) else { return None };
     let reg = analysis.interner.lookup(&format!("\u{2}{}{n}", kind.as_str()))?;
     let (_, num) = analysis.env.num(reg)?;
-    (num.lo == num.hi).then(|| num.lo as f64 / 65536.0)
+    (num.lo == num.hi).then(|| num.lo as f64 / crate::engine::value::UNIT as f64)
 }
 
 /// A length in points: a dimension or the line width.
@@ -184,7 +184,7 @@ fn points(analysis: &Analysis, s: &str) -> Option<f64> {
     let s = s.trim().trim_start_matches("\\the").trim();
     match s {
         "\\pgflinewidth" => line_width(analysis),
-        _ => crate::engine::value::parse_dimen(s).map(|sp| sp as f64 / 65536.0),
+        _ => crate::engine::value::parse_dimen(s).map(|sp| sp as f64 / crate::engine::value::UNIT as f64),
     }
 }
 
@@ -201,8 +201,13 @@ fn line(w: f64, dash: &[f64]) -> String {
             format!(r#" stroke-dasharray="{}""#, px.join(" "))
         }
     };
+    // the sample's size and the line's margin, px
+    const W: u32 = 64;
+    const H: u32 = 12;
+    const PAD: u32 = 2;
+    let (mid, end) = (H / 2, W - PAD);
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="12" viewBox="0 0 64 12"><line x1="2" y1="6" x2="62" y2="6" stroke="{INK}" stroke-width="{:.2}"{dash}/></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><line x1="{PAD}" y1="{mid}" x2="{end}" y2="{mid}" stroke="{INK}" stroke-width="{:.2}"{dash}/></svg>"#,
         (w * PX).max(0.1)
     )
 }
@@ -345,7 +350,8 @@ fn whole(key: &str, svg: &str) -> bool {
     let view = svg.split("viewBox=").nth(1).and_then(|v| v.get(1..)?.split(['\'', '"']).next()).unwrap_or_default();
     let size: Vec<f64> = view.split_whitespace().skip(2).filter_map(|n| n.parse().ok()).collect();
     // 2% short of the box: rounding of the bounding box, not a cut tip
-    let bp = |cm: f64| cm * 72.0 / 2.54 * 0.98;
+    const BOX_SLACK: f64 = 0.98;
+    let bp = |cm: f64| cm * 72.0 / 2.54 * BOX_SLACK;
     matches!(size[..], [w, h] if w >= bp(ARROW_W + 2.0 * TIP_ROOM) && h >= bp(TIP_ROOM))
 }
 
@@ -803,7 +809,9 @@ pub fn formula(
     while !scripts.is_empty() {
         close(&mut plain, &mut scripts);
     }
-    let width = 8.0 + FORMULA_PX * 0.62 * plain.chars().count() as f64;
+    // average advance of a glyph, in font sizes
+    const GLYPH_ADVANCE: f64 = 0.62;
+    let width = 8.0 + FORMULA_PX * GLYPH_ADVANCE * plain.chars().count() as f64;
     let height = FORMULA_PX * 2.4;
     let svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\"><text x=\"4\" fill=\"{INK}\" font-family=\"Latin Modern Math, STIX Two Math, Cambria Math, serif\" xml:space=\"preserve\">{spans}</text></svg>"

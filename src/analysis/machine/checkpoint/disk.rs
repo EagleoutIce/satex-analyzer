@@ -17,10 +17,13 @@ use std::rc::Rc;
 const VERSION: u32 = 2;
 
 /// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
-const WINDOW_LOG: u32 = 25;
+const WINDOW_LOG: u32 = BLOCK.trailing_zeros();
 
 /// Bytes one thread packs: a state's lists repeat within a few of these.
 const BLOCK: usize = 32 << 20;
+
+/// zstd's fastest regular level: a run waits while its checkpoints are written.
+const LEVEL: i32 = 1;
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
@@ -45,7 +48,7 @@ impl Packer {
     /// Packs the waiting blocks.
     fn flush_blocks(&mut self) -> Result<(), Failure> {
         let one = |block: Vec<u8>| -> Result<(u64, Vec<u8>), Failure> {
-            let mut packed = zstd::Encoder::new(Vec::new(), 1)?;
+            let mut packed = zstd::Encoder::new(Vec::new(), LEVEL)?;
             packed.long_distance_matching(true)?;
             packed.window_log(WINDOW_LOG)?;
             std::io::Write::write_all(&mut packed, &block)?;
@@ -408,7 +411,8 @@ impl<'a> Checkpoints<'a> {
         if self.cfg.verbose >= 2 {
             let left = self.list.len() - list.len();
             if left > 0 {
-                crate::util::progress::note!("satex: {left} checkpoints not written: they hold {HELD}");
+                let left = crate::util::plural(left, "checkpoint");
+                crate::util::progress::note!("satex: {left} not written, holding {HELD}");
             }
             if let Some(m) = self.end.as_deref().filter(|_| end.is_none()) {
                 let why = if m.out.exhausted { "the run was cut" } else { HELD };
@@ -504,7 +508,8 @@ mod tests {
         let mut out = Vec::new();
         packer.finish(&mut out).unwrap();
         let (sizes, _): (Vec<(u64, u64)>, _) = postcard::take_from_bytes(&out).unwrap();
-        assert_eq!(sizes.iter().map(|s| s.0).collect::<Vec<_>>(), [vec![64; 15], vec![40]].concat());
+        let blocks: Vec<u64> = data.chunks(64).map(|c| c.len() as u64).collect();
+        assert_eq!(sizes.iter().map(|s| s.0).collect::<Vec<_>>(), blocks);
         assert_eq!(super::unpack(&out).unwrap(), data);
     }
 }

@@ -954,7 +954,7 @@ pub(super) fn byte_of(cx: &Cx, s: crate::engine::tex::Span) -> Option<usize> {
 /// A record's `fields` entry: a name, its value as written and the edit that writes a new one.
 pub(super) fn field(cx: &Cx, name: &str, value: &str, from: usize, to: usize, template: &str) -> Json {
     // the value is TeX in running text: the client refuses what breaks it (doc/site/dialogs.js `check`)
-    json!({ "name": name, "value": value, "long": value.len() > 40, "check": ["tex"], "edit": edit_of(cx.path, vec![put(cx.doc, from, to, template)]) })
+    json!({ "name": name, "value": value, "long": value.len() > super::snapshot::LONG_VALUE, "check": ["tex"], "edit": edit_of(cx.path, vec![put(cx.doc, from, to, template)]) })
 }
 
 #[cfg(test)]

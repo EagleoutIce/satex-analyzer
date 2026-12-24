@@ -67,6 +67,12 @@ mod macros {
     /// Name step from the last, parameters and prefix bits, text length.
     struct Row([u64; 3]);
 
+    /// A row's second number: the parameters' index above these prefix bits.
+    const LONG: u64 = 1;
+    const OUTER: u64 = 2;
+    const PROTECTED: u64 = 4;
+    const PREFIX_BITS: u32 = 3;
+
     impl Packed for Row {
         fn pack(&self, to: &mut Packer) {
             self.0.iter().for_each(|&n| to.num(n));
@@ -98,12 +104,13 @@ mod macros {
                 parameters.push(own);
                 parameters.len() as u64 - 1
             });
-            let prefixes = u64::from(mac.long) | u64::from(mac.outer) << 1 | u64::from(mac.protected) << 2;
+            let prefixes =
+                (u64::from(mac.long) * LONG) | (u64::from(mac.outer) * OUTER) | (u64::from(mac.protected) * PROTECTED);
             let text = codec::pack(&mac.replacement_text[..]);
             texts.extend(mac.replacement_text.digest().unwrap_or(0).to_le_bytes());
             rows.push(Row([
                 u64::from(name - std::mem::replace(&mut last, *name)),
-                at << 3 | prefixes,
+                at << PREFIX_BITS | prefixes,
                 text.len() as u64,
             ]));
             texts.extend(text);
@@ -124,17 +131,19 @@ mod macros {
         let mut macros = Vec::with_capacity(rows.len());
         for Row([step, kind, len]) in rows {
             name += step as u32;
-            let (parameter_text, arg_spec) = stored.parameters.get(kind as usize >> 3).ok_or_else(broken)?;
+            let (parameter_text, arg_spec) =
+                stored.parameters.get((kind >> PREFIX_BITS) as usize).ok_or_else(broken)?;
             let mac = MacroDef {
                 parameter_text: parameter_text.clone(),
                 arg_spec: arg_spec.clone(),
                 replacement_text: Body::stored(&texts, at, Sym(name)),
-                long: kind & 1 != 0,
-                outer: kind & 2 != 0,
-                protected: kind & 4 != 0,
+                long: kind & LONG != 0,
+                outer: kind & OUTER != 0,
+                protected: kind & PROTECTED != 0,
             };
             macros.push((name, Rc::new(mac)));
-            at += len as u32 + 8;
+            // the digest, then the text
+            at += size_of::<u64>() as u32 + len as u32;
         }
         Ok(macros)
     }
@@ -1191,8 +1200,9 @@ mod tests {
     use crate::engine::tex::{Catcode, Tok, Token};
     use crate::engine::value::Value;
 
-    /// The default of `cache.keep_versions`.
-    const KEEP_OTHER_VERSIONS: usize = 4;
+    fn default_versions() -> usize {
+        crate::project::config::Cache::default().keep_versions
+    }
 
     /// An empty directory of this process for one test.
     fn scratch(tag: &str) -> PathBuf {
@@ -1204,7 +1214,7 @@ mod tests {
     }
 
     fn keep(bytes: u64) -> Keep {
-        Keep { bytes, versions: KEEP_OTHER_VERSIONS }
+        Keep { bytes, versions: default_versions() }
     }
 
     /// A store waits for another writer of the same file, then adds its variant: skipped, a site build shipped no pgfcore for slides.tex and the browser built it.
@@ -1673,8 +1683,9 @@ mod tests {
             f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
         };
         file(&format!("format-pdftex-2026-{key}-1.postcard"), 10, 0);
-        // Other builds' kernels: the newest KEEP_OTHER_VERSIONS stay, older ones go.
-        let others: Vec<String> = (0..=KEEP_OTHER_VERSIONS).map(|i| format!("d{i:016x}")).collect();
+        // Other builds' kernels: the newest `keep_versions` stay, older ones go.
+        let versions = default_versions();
+        let others: Vec<String> = (0..=versions).map(|i| format!("d{i:016x}")).collect();
         for (age, other) in others.iter().enumerate() {
             file(&format!("format-pdftex-2026-{other}-1.postcard"), 10, age as u64 + 1);
         }
@@ -1686,12 +1697,12 @@ mod tests {
         // An interpreter without a kernel cache, or a name no build writes: dead or bounded.
         file(&format!("package-a-{dropped}-1.postcard"), 100, 0);
         file("package-a-v16-s2d0-1.postcard", 100, 200);
-        let pruned = prune_caches(&dir, keep(250 + 10 * KEEP_OTHER_VERSIONS as u64));
+        let pruned = prune_caches(&dir, keep(250 + 10 * versions as u64));
         let mut left: Vec<String> =
             std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(pruned.files, 4, "{left:?}");
-        let mut kept: Vec<String> = others[..KEEP_OTHER_VERSIONS]
+        let mut kept: Vec<String> = others[..versions]
             .iter()
             .map(|o| format!("format-pdftex-2026-{o}-1.postcard"))
             .chain([

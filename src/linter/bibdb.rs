@@ -200,8 +200,8 @@ pub(crate) fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
 pub fn constants(text: &str) -> Vec<Constant> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
-    for (at, _) in lower.match_indices("@string") {
-        let rest = &text[at + 7..];
+    for (at, found) in lower.match_indices("@string") {
+        let rest = &text[at + found.len()..];
         let Some(open) = rest.find(['{', '(']).filter(|o| rest[..*o].trim().is_empty()) else { continue };
         let body = &rest[open + 1..];
         let Some(eq) = body.find('=') else { continue };

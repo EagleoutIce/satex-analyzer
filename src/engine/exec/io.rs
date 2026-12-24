@@ -5,6 +5,9 @@ use crate::analysis::machine::WriteText;
 use crate::engine::tex::Shows;
 use crate::project::config::Engine;
 
+/// The `\write` stream that goes to the shell (TeX Live, "Shell escape").
+const SHELL_ESCAPE_STREAM: i64 = 18;
+
 impl Machine<'_> {
     /// `\input⟨file name⟩` (tex.web § 537): the file is read next.
     pub(super) fn load_command(&mut self, span: Span, kind: LoadKind) {
@@ -109,7 +112,7 @@ impl Machine<'_> {
                 }
             }
         }
-        let text = self.settled(text, span);
+        let text = self.printable(text, span);
         let to = self.file_selector();
         let escape = self.escape_char();
         let file = self.as_written(&text);
@@ -136,7 +139,7 @@ impl Machine<'_> {
     /// `text`, about to be printed, where satex knows how it prints: a path for each value of `\escapechar`, of
     /// `\newlinechar` and of a one-character name's category that shows in it (tex.web §§ 59, 63, 262). Unknown text
     /// where no path may part.
-    pub(super) fn settled(&mut self, text: Vec<Token>, span: Span) -> Vec<Token> {
+    pub(super) fn printable(&mut self, text: Vec<Token>, span: Span) -> Vec<Token> {
         let unknown = |m: &Self| vec![Token::new(Tok::Cs(m.unknown), span)];
         if !self.settle_letters(&text, span) {
             return unknown(self);
@@ -183,7 +186,7 @@ impl Machine<'_> {
     }
 
     /// The character of the one-character name `sym`, where it may be a letter or not.
-    pub(super) fn undecided_letter(&self, sym: Sym) -> Option<char> {
+    pub(crate) fn undecided_letter(&self, sym: Sym) -> Option<char> {
         let mut chars = crate::engine::tex::printed_name(self.name(sym)).chars();
         let c = chars.next().filter(|_| chars.next().is_none())?;
         let cats = self.catcodes.may(c);
@@ -210,14 +213,14 @@ impl Machine<'_> {
 
     /// `text` as the terminal shows it.
     fn terminal_text(&mut self, text: &[Token], span: Span) -> String {
-        let text = self.settled(text.to_vec(), span);
+        let text = self.printable(text.to_vec(), span);
         let (to, escape) = (self.file_selector(), self.escape_char());
         crate::engine::tex::detokenize_in(&text, &self.out.interner, escape, &self.catcodes, to)
     }
 
     fn write_line(&mut self, number: Option<i64>, line: &str) {
         self.write_output(number, line);
-        if number == Some(18) {
+        if number == Some(SHELL_ESCAPE_STREAM) {
             self.run_shell(line);
         }
     }
@@ -345,7 +348,7 @@ impl Machine<'_> {
             self.occurrence(OccKind::Message, text, Some(format!("stream {stream}")), at);
             return;
         }
-        let kind = if stream == 18 { OccKind::ShellEscape } else { OccKind::Write };
+        let kind = if stream == SHELL_ESCAPE_STREAM { OccKind::ShellEscape } else { OccKind::Write };
         self.occurrence(kind, text, Some(format!("stream {stream}")), span);
     }
 

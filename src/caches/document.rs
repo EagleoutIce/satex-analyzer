@@ -23,7 +23,10 @@ const VERSION: u32 = 8;
 const TEXTS_MAX: usize = 8 << 20;
 
 /// Bytes read first of a stored file: its label and head, which [`TEXTS_MAX`] bounds.
-const HEAD_READ: u64 = 12 << 20;
+const HEAD_READ: u64 = TEXTS_MAX as u64 + (4 << 20);
+
+/// Digits of the path's hash in a file's name.
+const HASH_DIGITS: usize = 16;
 
 /// What a listing shows of a file: it comes first, so a listing reads only the file's start.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -81,7 +84,7 @@ fn file_for(dir: &Path, absolute: Option<&Path>, product: &str) -> PathBuf {
     if !product.is_empty() {
         hash.put(&product);
     }
-    dir.join(format!("document-{plain}-{:016x}.postcard", hash.0))
+    dir.join(format!("document-{plain}-{:0HASH_DIGITS$x}.postcard", hash.0))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -580,7 +583,7 @@ impl Recording {
             && crate::util::write_atomic(&self.file, &bytes).is_ok()
         {
             // Files named by the settings too (before one file per document) are never read again.
-            let legacy = |name: &str| own_name(name) && name.len() == "document-.postcard".len() + 16;
+            let legacy = |name: &str| own_name(name) && name.len() == "document-.postcard".len() + HASH_DIGITS;
             for (.., old, _) in format::cache_entries(dir).filter(|(name, ..)| legacy(name)) {
                 let _ = std::fs::remove_file(old);
             }
@@ -626,8 +629,8 @@ mod tests {
         let mut cfg = Config { engine: Some(Engine::XeTeX), ..Default::default() };
         cfg.cache.enabled = false;
         crate::engine::source::with(Encoding::Bytes, || {
-            let inside = once("a\\bye\n", &[], &cfg, |_| (crate::engine::source::encoding(), false));
-            assert_eq!((inside, crate::engine::source::encoding()), (Encoding::Utf8, Encoding::Bytes));
+            let inside = once("a\\bye\n", &[], &cfg, |_| (crate::engine::source::encoding() == Encoding::Utf8, false));
+            assert_eq!((inside, crate::engine::source::encoding()), (true, Encoding::Bytes));
         });
     }
 

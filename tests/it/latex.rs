@@ -862,7 +862,8 @@ fn an_engine_error_after_sibling_calls_of_an_undecided_case_is_raised() {
     let source = "\\documentclass{article}\n\\begin{document}\n\\count2=\\pdfuniformdeviate 3\n\
         \\def\\e{\\ifcase\\count2 zero\\or one\\else many\\fi}\n\\def\\f{\\e}\\def\\g{\\f\\f}\n\\def\\h{\\g x\\g}\n\\h\n\
         \\def\\r#1{\\ifx#1\\relax\\else[#1]\\expandafter\\r\\fi}\n\\r ab\\ifnum1=1 c\\fi\\relax\n\\end{document}\n";
-    assert!(missing_number_lines(&analyze(source)).contains(&9), "no Missing number on line 9");
+    let last = source.lines().position(|l| l.starts_with("\\r ab")).unwrap() as u64 + 1;
+    assert!(missing_number_lines(&analyze(source)).contains(&last), "no Missing number on line {last}");
 }
 
 /// [`an_engine_error_after_sibling_calls_of_an_undecided_case_is_raised`] with
@@ -876,7 +877,8 @@ fn an_engine_error_after_sibling_commands_of_an_undecided_case_is_raised() {
     let source = "\\documentclass{article}\n\\begin{document}\n\\count2=\\pdfuniformdeviate 3\n\
         \\def\\e{\\ifcase\\count2 zero\\or one\\else many\\fi}\n\\def\\f{\\relax\\e}\\def\\g{\\f\\f}\n\\def\\h{\\g x\\g}\n\\h\n\
         \\def\\r#1{\\ifx#1\\relax\\else[#1]\\expandafter\\r\\fi}\n\\r ab\\ifnum1=1 c\\fi\\relax\n\\end{document}\n";
-    assert!(missing_number_lines(&analyze(source)).contains(&9), "no Missing number on line 9");
+    let last = source.lines().position(|l| l.starts_with("\\r ab")).unwrap() as u64 + 1;
+    assert!(missing_number_lines(&analyze(source)).contains(&last), "no Missing number on line {last}");
 }
 
 /// An approximation says nothing about an unrelated error later on
@@ -1840,7 +1842,7 @@ mod document_metadata {
     }
 
     /// The gap the bound once held down (one counted into the hundreds of
-    /// thousands at `expl3-code.tex` line 12363 under the latex-lab testphase
+    /// thousands at `expl3-code.tex` under the latex-lab testphase
     /// code) is gone: the arms of a choice inside an expanding body join where
     /// they meet, so no path repeats it. Without the bound the report is the same.
     #[test]
@@ -2253,7 +2255,7 @@ fn natbib_reads_every_key_of_one_cite_and_no_options() {
 /// A node of unknown height makes pgfmath divide unknown numbers. The paths of
 /// that division join `\pgfmathresult` into one of several texts, which a
 /// delimited argument must not read past (it once ran into the `}` of
-/// `\pgf@process`, pgfcorepoints.code.tex line 24).
+/// `\pgf@process`, pgfcorepoints.code.tex).
 #[test]
 fn tikz_rounded_node_of_unknown_height_stays_balanced() {
     if !installed() {

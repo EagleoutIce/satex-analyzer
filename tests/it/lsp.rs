@@ -922,6 +922,7 @@ fn a_preview_run_starts_no_program_and_ends() {
     let asked = std::fs::read_to_string(&log).unwrap_or_default();
     let runs: Vec<_> = asked.lines().filter(|l| l.contains("previews.tex")).collect();
     assert!(!runs.is_empty() && runs.iter().all(|l| l.contains("-no-shell-escape")), "{asked}{run:?}");
+    // a hang guard, far above the preview timeout of 1 s
     assert!(start.elapsed().as_secs() < 250, "{:?}", start.elapsed());
     std::fs::remove_dir_all(dir).ok();
 }
@@ -3779,9 +3780,10 @@ fn a_held_request_does_not_hold_the_ones_after_it() {
     let completion =
         server.request("textDocument/completion", json!({ "textDocument": { "uri": uri }, "position": at(5, 2) }));
     let mut answered = Vec::new();
-    while answered.len() < 3 {
+    let asked = [held, view, completion];
+    while answered.len() < asked.len() {
         let msg = server.read();
-        if let Some(id) = msg.get("id").and_then(Value::as_i64).filter(|id| [held, view, completion].contains(id)) {
+        if let Some(id) = msg.get("id").and_then(Value::as_i64).filter(|id| asked.contains(id)) {
             answered.push(id);
             if id == view {
                 assert!(msg["result"].as_array().is_some_and(|v| v.iter().any(|v| v["plugin"] == "color")), "{msg}");
@@ -6067,7 +6069,8 @@ fn a_hover_shows_at_most_four_lines_of_a_body() {
     let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
     let block = hover.split("```tex\n").nth(1).and_then(|b| b.split("\n```").next()).unwrap_or_default();
     let lines: Vec<&str> = block.lines().collect();
-    assert!(lines.len() <= 5, "{hover}");
+    // four lines of the body and the count of the rest
+    assert!(lines.len() <= 4 + 1, "{hover}");
     assert!(lines.last().is_some_and(|l| l.contains("more characters")), "{hover}");
     assert!(lines[0].starts_with("#1 lorem"), "the body as TeX prints it: {hover}");
     server.shutdown();

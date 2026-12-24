@@ -203,7 +203,9 @@ impl<'a> Objects<'a> {
         seen: &mut std::collections::HashSet<u32>,
         depth: usize,
     ) -> Option<()> {
-        if depth > 64 || !seen.insert(node) {
+        // `seen` stops cycles. The depth bounds the recursion's stack.
+        const MAX_DEPTH: usize = 64;
+        if depth > MAX_DEPTH || !seen.insert(node) {
             return None;
         }
         let dict = self.get(node)?;
@@ -560,14 +562,17 @@ impl Bits<'_> {
     }
 }
 
+/// RFC 1951 § 3.2.7: the longest Huffman code.
+const MAX_CODE_BITS: usize = 15;
+
 fn huffman(lengths: &[u8]) -> (Vec<u16>, Vec<u16>) {
-    let mut counts = vec![0u16; 16];
+    let mut counts = vec![0u16; MAX_CODE_BITS + 1];
     for &l in lengths {
         counts[l as usize] += 1;
     }
     counts[0] = 0;
-    let mut offs = [0u16; 16];
-    for len in 1..15 {
+    let mut offs = [0u16; MAX_CODE_BITS + 1];
+    for len in 1..MAX_CODE_BITS {
         offs[len + 1] = offs[len] + counts[len];
     }
     let mut symbols = vec![0u16; lengths.len()];
@@ -590,7 +595,7 @@ const DBASE: [u16; 30] = [
 const DEXT: [u8; 30] =
     [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
-/// What [`inflate`] gives out at most.
+/// What [`inflate`] gives out at most: a small hostile stream may expand a thousandfold.
 const MAX_INFLATED: usize = 64 << 20;
 
 /// RFC 1951, at most [`MAX_INFLATED`] bytes out.
@@ -735,8 +740,7 @@ pub fn eps_page_size(eps: &[u8]) -> Option<(i64, i64)> {
         // `(atend)`, fractions, or anything else the script may read otherwise.
         let [llx, lly, urx, ury] = n[..] else { return None };
         let (w, h) = (urx - llx, ury - lly);
-        let sp = |bp: i64| (bp as f64 * 65781.76).round() as i64;
-        return (w > 0 && h > 0).then(|| (sp(w), sp(h)));
+        return (w > 0 && h > 0).then(|| (bp_to_sp(w as f64), bp_to_sp(h as f64)));
     }
     None
 }

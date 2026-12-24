@@ -489,9 +489,9 @@ impl Machine<'_> {
                 let now = self.out.facts.text.at.len() as u32;
                 self.out.facts.text.inserts.push((nest.from, now));
             }
-            // An ins (4) or adjust (6) node: no size, the list's tail. To the line breaker a whatsit is an item
+            // An ins or adjust node: no size, the list's tail. To the line breaker a whatsit is an item
             // before glue (§§ 147, 866).
-            self.append_item(Item::Node(if nest.part == 1 { 6 } else { 4 }));
+            self.append_item(Item::Node(if nest.part == 1 { ADJUST } else { INS }));
             // tex.web § 889: `\vadjust` material follows the line, as wide
             // as it is (§ 668).
             if nest.part == 1
@@ -873,7 +873,7 @@ impl Machine<'_> {
             // tex.web § 1099 `begin_insert_or_adjust`.
             ModeCmd::Insert { vadjust } => {
                 if !vadjust {
-                    if self.scan_named(Names::Insert, span) == Some(255) {
+                    if self.scan_named(Names::Insert, span) == Some(OUTPUT_BOX) {
                         // tex.web § 1099
                         self.diagnose(Severity::Warning, "bad-register-code", span, "You can't \\insert255".into());
                     }

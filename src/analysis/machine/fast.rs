@@ -9,7 +9,7 @@
 
 use super::calls::Worth;
 use super::gullet::matched;
-use super::{Frame, Machine, Runaway, SHARED_ARGUMENT};
+use super::{Frame, Machine, NAME_ROOM, Runaway, SHARED_ARGUMENT};
 use crate::engine::builtins::{Cond, FontParam, Primitive as P, TextOf};
 use crate::engine::tex::RegKind;
 use crate::engine::tex::{Catcode, MacroDef, Meaning, ParamItem, Span, Tok, Token};
@@ -405,8 +405,8 @@ const RUN_DEPTH: usize = 2048;
 const FULL_DEPTH: usize = 64;
 /// The largest ⟨number⟩ TeX takes (tex.web § 445).
 const WORD: i64 = (1 << 31) - 1;
-/// The bytes a name is given at once: most names of expl3 fit.
-const NAME_ROOM: usize = 48;
+/// Recursion past this is the full machine's: it bounds the Rust stack.
+const NESTING: u32 = 64;
 /// Input frames a run reads through at most.
 const BASE_FRAMES: usize = 8;
 
@@ -1308,7 +1308,7 @@ impl Machine<'_> {
     ) -> bool {
         match kind {
             Kind::After => {
-                if level >= 64 {
+                if level >= NESTING {
                     return false;
                 }
                 let Some((&a, c1)) = get(&lists.stack, cur) else { return false };
@@ -2311,7 +2311,7 @@ impl Machine<'_> {
 
     /// An expression and the token that ends it, read once as e-TeX reads it.
     fn fast_expr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken, depth: u32) -> Option<(i64, Token)> {
-        if depth > 64 {
+        if depth > NESTING {
             return None;
         }
         let mut sum: i128 = 0;
@@ -2548,6 +2548,7 @@ mod tests {
         let mut cfg = Config::default();
         (cfg.load.format, cfg.texmf.kpsewhich) = (false, false);
         (cfg.limits.site_expansions, cfg.limits.call_memo_steps) = (16, 0);
+        // A call of `\r` runs six `\m` and six `\n`.
         let (lines, calls) = (60, 12);
         let defs = "\\catcode`\\{=1 \\catcode`\\}=2 \\def\\m{\\n}\\def\\n{}\\def\\r{\\m\\m\\m\\m\\m\\m}\n";
         let (mut m, _) = Machine::begin(&format!("{defs}{}", "\\r\n".repeat(lines)), None, &cfg);
@@ -2563,11 +2564,12 @@ mod tests {
         let mut cfg = Config::default();
         (cfg.load.format, cfg.texmf.kpsewhich) = (false, false);
         cfg.limits.call_memo_steps = 0;
+        let lines = 60;
         let defs = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\z{}\\def\\o#1{}\\def\\p{\\relax}\n";
-        let (mut m, _) = Machine::begin(&format!("{defs}{}", "\\z\\o{ab}\\p\\z\\o x\n".repeat(60)), None, &cfg);
+        let (mut m, _) = Machine::begin(&format!("{defs}{}", "\\z\\o{ab}\\p\\z\\o x\n".repeat(lines)), None, &cfg);
         m.run_guarded();
         // Nine tokens of calls a line, the `\relax` not counted.
-        let (read, of) = (m.fast.read, 60 * 9);
+        let (read, of) = (m.fast.read, (lines * 9) as u64);
         assert!(read > of / 10 * 8, "the tier read {read} of the {of} tokens of the calls");
     }
 }

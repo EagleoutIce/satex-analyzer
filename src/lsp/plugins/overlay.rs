@@ -34,7 +34,10 @@ impl TypePlugin for Overlay {
         let shown = shown(a, cx, &slides, start, end);
         let n = slides.len();
         Some(match shown.as_slice() {
-            [] => format!("Overlay {written}: the run set none of the material visibly on the frame's {n} slides."),
+            [] => {
+                let count = crate::util::plural(n, "slide");
+                format!("Overlay {written}: the run set none of the material visibly on the frame's {count}.")
+            }
             s => format!(
                 "Overlay {written}: shows on slide{} {} of {n}.",
                 if s.len() == 1 { "" } else { "s" },

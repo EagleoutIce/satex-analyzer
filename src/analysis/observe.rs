@@ -7,6 +7,7 @@ use crate::analysis::machine::Machine;
 use crate::analysis::roles::Ty;
 use crate::engine::builtins::{Cond, OccKind, PdfOp, Primitive};
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token, group_end};
+use crate::engine::value::UNIT;
 use std::rc::Rc;
 
 /// TeX read the token at `span` as `ty`: a fact of the user's own files.
@@ -379,7 +380,7 @@ pub fn placed(m: &mut Machine, from: u32, ranges: &[(u32, u32)], shift: crate::e
         return;
     }
     let at = m.file_call.map(|(_, at)| at);
-    let pt = |v: Option<i64>| v.map_or("?".to_string(), |v| format!("{}", v as f64 / 65536.0));
+    let pt = |v: Option<i64>| v.map_or("?".to_string(), |v| format!("{}", v as f64 / UNIT as f64));
     let along = m.natural.and_then(|n| n.along.known());
     let (at, chars) = (at.expect("drawing"), m.out.facts.text.at.len() as u32);
     // the ranges count back from `chars`, so they move with it when a rerun shifts the text
@@ -2015,7 +2016,7 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
         });
     }
     let kind = match vertical {
-        true if width.flatten().is_some_and(|w| w > 65536) => {
+        true if width.flatten().is_some_and(|w| w > UNIT) => {
             let size = |d: Option<Option<i64>>| d.flatten().unwrap_or(0);
             crate::analysis::facts::Rule::Bar(size(width), size(height) + size(depth))
         }

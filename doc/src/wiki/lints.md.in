@@ -3,13 +3,13 @@
 # Lint rules
 
 A rule reads what the run of the document recorded, not the source text ([how SaTeX works](how-satex-works.md#11-results)).
-`satex lint` checks the input file with every rule below. `--all` also checks the packages and classes it loads. `--rules` lists the codes, `--explain CODE` prints one rule's explanation. `lint_off` and `lints.⟨name⟩` in [`satex.yaml`](configuration.md) turn rules off and tune them. The same findings come from `satex query diagnostics` ([queries](queries.md#diagnostics)) and the [language server](lsp.md). See [Chktex-Coverage](../chktex-coverage.md) for the chktex warning each rule follows, and [Primitive-coverage](primitive-coverage.md) and [Domains](domains.md) for how satex gets the facts a rule reads.
+`satex lint` checks the input file with every rule below. `--all` also checks the packages and classes it loads. `--rules` lists the codes, `--explain CODE` prints one rule's explanation. `lint_off` and `lints.⟨name⟩` in [`satex.yaml`](configuration.md) turn rules off and tune them. The [language server](lsp.md) shows the same findings. `satex query diagnostics` ([queries](queries.md#diagnostics)) lists what the run itself noticed, apart from the rules. See [ChkTeX-Coverage](../chktex-coverage.md) for the ChkTeX warning each rule follows, and [Primitive-coverage](primitive-coverage.md) and [Domains](domains.md) for how satex gets the facts a rule reads.
 
 Every rule has a stable number: its category's letter and a count, such as `C012`. The letters are `C` correctness, `X` security, `S` style, `P` performance and `A` precision (of the analysis). Output shows it before the code: the text and GitHub formats, SARIF's rule id and the editor's diagnostic code. `--explain`, `lint_off` and the suppression comments take the number in place of the code. A number never changes meaning, so a suppression or a link that names it stays valid.
 
 ## Rules
 
-Every rule, with a link to its explanation below. The shape gives the severity: ◆ error, ▲ warning, ● info. The badge gives the category. The engine column names the engines a rule is about, when not all of them. The origin names the [chktex](../chktex-coverage.md) warnings a rule follows. On the site the table comes in pages, and the columns icon in its header hides columns or wraps long summaries. Hovering a rule's name anywhere on the site shows its card.
+Every rule, with a link to its explanation below. The shape gives the severity: ◆ error, ▲ warning, ● info. The badge gives the category. The engine column names the engines a rule is about, when not all of them. The origin names the [ChkTeX](../chktex-coverage.md) warnings a rule follows. On the site the table comes in pages, and the columns icon in its header hides columns or wraps long summaries. Hovering a rule's name anywhere on the site shows its card.
 
 {{rules}}
 
@@ -86,7 +86,7 @@ A comment can state a property for satex to check. TeX skips the comment. satex 
 
 ## Quick-fixes
 
-A finding's `fix` says what to do. Where that is mechanical it carries the edits, e.g. removing a `\usepackage` line or one name in `\usepackage{a,b,c}`, a `\label{…}`, or turning `\newcommand` into `\renewcommand`. The text output marks them `[fix]` or `[unsafe fix]`:
+A finding's `fix` says what to do. Where that is mechanical it carries the edits, e.g. removing a `\usepackage` line or one name in `\usepackage{a,b,c}`, a `\label{…}`, or turning `\newcommand` into `\renewcommand`. The text output marks them `fix:` or `unsafe fix:`:
 
 * **safe** fixes keep what the page reads, the same words apart as before: a duplicate `\usepackage`, a definition replaced before anything reads or tests it, `\renewcommand` of an undefined name. Only a doubled space may get narrower.
 * **unsafe** fixes may change the page or what the document means, so check them before you keep them: removing a package that may have side effects, an unused label, a space before a comma, `\newcommand` turned into `\renewcommand`.
@@ -114,11 +114,11 @@ In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fi
 A rule lives in the module of its topic under `src/linter/`. Follow these steps.
 
 1. Add a `Rule` to that module's `RULES`. A new module also goes into `all()` in `src/linter/mod.rs`.
-2. Fill the fields. `code` is the kebab-case name. `since` is the release. `category` and `severity` place it. `summary` is one line. `explanation` is what `--explain` and the site print: the intuition first, then what the rule reads, then how to fix it. `references` names the sources it follows, such as a chktex warning or a tex.web section, and these feed the [chktex table](../chktex-coverage.md). `fixes` lists the fix kinds the rule can emit. `engines` names the engines it is about, empty for all.
+2. Fill the fields. `code` is the kebab-case name. `since` is the release. `category` and `severity` place it. `summary` is one line. `explanation` is what `--explain` and the site print: the intuition first, then what the rule reads, then how to fix it. `references` names the sources it follows, such as a ChkTeX warning or a tex.web section, and these feed the [ChkTeX table](../chktex-coverage.md). `fixes` lists the fix kinds the rule can emit. `engines` names the engines it is about, empty for all.
 3. Append a line with the next number of the category to `src/data/lint-numbers.txt`. The file is append only, so a number is never reused.
 4. Write `run`. Read the text view for prose, the index and facts for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper when the repair is mechanical. A fix kind not listed in `fixes` fails in a debug build.
 5. If the rule needs less than the run, add it to the `NEEDS` list in `mod.rs` so it also runs early.
-6. Add a test with an intuition comment, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the chktex table from the registry, so no page lists the rule by hand.
+6. Add a test with an intuition comment, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the ChkTeX table from the registry, so no page lists the rule by hand.
 
 Look for a helper before writing a scan. `src/linter/shared.rs` has the shared fact helpers, `text.rs` the text view and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
 

@@ -255,7 +255,7 @@ impl<'a> Machine<'a> {
                 severity,
                 "invalid-utf8",
                 at,
-                format!("{name} holds bytes that are no UTF-8 ({bytes}), {then}"),
+                format!("{name} holds bytes that are not UTF-8 ({bytes}), {then}"),
             );
         }
         // The file the run is about, loaded by the document made for it, with no package of its own.

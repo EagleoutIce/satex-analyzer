@@ -4,7 +4,7 @@
 
 GitHub Actions builds the binaries for every platform and publishes them to GitHub Releases. You cut the version with a script.
 
-## Cutting a Release
+## Cutting a release
 
 To cut a new release, use the `scripts/release.sh` script:
 
@@ -58,9 +58,9 @@ Every step can repeat. The release keeps its files (same names are replaced), th
 
 The [action](../action.yml) goes to the GitHub Marketplace by hand, since GitHub documents only the web page for it. Once the release is out, edit it on GitHub, tick "Publish this Action to the GitHub Marketplace" and update the release. The first time, accept the Marketplace Developer Agreement and choose a category. The account needs two-factor authentication.
 
-## CI Process
+## CI process
 
-### On Push or Pull Request
+### On push or pull request
 
 The CI workflow (`.github/workflows/ci.yml`) runs on every push and pull request:
 - Installs stable Rust with clippy and rustfmt
@@ -70,7 +70,7 @@ The CI workflow (`.github/workflows/ci.yml`) runs on every push and pull request
 - Runs all tests
 - Runs clippy with strict warnings
 
-### On Release Tag
+### On release tag
 
 When you push a tag matching `v*` (e.g., `v0.1.0`), the Release workflow (`.github/workflows/release.yml`) is triggered:
 
@@ -101,6 +101,6 @@ Built binaries are published to GitHub Releases and named:
 
 Each archive contains the satex binary and documentation files.
 
-## Release Notes
+## Release notes
 
 Release notes are stored in `doc/release-notes/<version>.md`. This file is created automatically by the release script and should contain a title (heading) and a list of commits since the previous release. Before tagging, replace the commit list with a title, the highlights, what to know before updating, and links to the [online changelog](https://eagleoutice.github.io/satex-analyzer/changelog.html) and to the playground (`0.2.8.md` is the model). You can edit it before pushing your commit if needed.

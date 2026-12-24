@@ -4,6 +4,9 @@ use super::*;
 use crate::engine::linebreak::Kp;
 use crate::engine::umath::{MathParam, size_style, style_number};
 
+/// Successor steps followed: a chain through a TFM font's 256 characters visits each at most once.
+const CHAIN: usize = 256;
+
 /// The parameters tex.web's `mlist_to_hlist` reads when the formula ends (§§ 719-767), not where satex
 /// meets the atom that needs them ([`Machine::formula_param`]).
 const FORMULA_END_READS: [&str; 9] = [
@@ -402,7 +405,7 @@ impl Machine<'_> {
     /// over 18, applied as `n.f`. LuaTeX takes the quad of the size's plain style, but after a
     /// style command that style's own: not known where the two differ.
     pub(crate) fn mu_width(&mut self, width: Scaled, style: u8) -> Option<Scaled> {
-        const UNIT: i64 = 1 << 16;
+        use crate::engine::value::UNIT;
         let quad = self.math_param(MathParam::Quad, size_style(style))?;
         if self.math_param(MathParam::Quad, style) != Some(quad) {
             return None;
@@ -870,7 +873,6 @@ impl Machine<'_> {
     /// § 737 `make_radical` ([`RADICAL`]): the covering delimiter, its clearance and the rule,
     /// raised to hang from a rule as thick as the sign is high.
     pub(super) fn over_box(&mut self, style: u8, display: bool, code: u32, x: [Scaled; 3]) -> Option<[Scaled; 3]> {
-        const CHAIN: usize = 256;
         let [w, h, d] = x;
         let by = self.size_font(style >> 1);
         if code == UNKNOWN_CODE {
@@ -979,7 +981,6 @@ impl Machine<'_> {
     /// the largest. `v` an interval: every box a length of it takes, hulled. Not `centred`: the
     /// box as it is, for a radical to raise (§ 737).
     pub(super) fn var_delimiter(&mut self, code: u32, size: u8, v: [Scaled; 2], centred: bool) -> Option<[Dim; 3]> {
-        const CHAIN: usize = 256;
         if code == UNKNOWN_CODE || v[1] > crate::engine::value::MAX_DIMEN {
             return None;
         }

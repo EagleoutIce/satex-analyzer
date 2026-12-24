@@ -5,7 +5,7 @@ IntelliJ Platform plugin for the SaTeX language server (`satex lsp`, stdio).
 ## Choice of LSP client
 
 The plugin uses LSP4IJ (Red Hat, `com.redhat.devtools.lsp4ij`) as a dependency.
-The platform's own LSP API is Ultimate-only (and in some IDEs paid-only), LSP4IJ also runs in Community editions.
+The platform's own LSP API is Ultimate-only (and in some IDEs paid-only), and LSP4IJ also runs in Community editions.
 LSP4IJ provides diagnostics, hover, completion, go to definition, code actions and document colors without more code.
 
 ## What it does

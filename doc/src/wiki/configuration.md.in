@@ -2,20 +2,20 @@
 
 # Configuration
 
-Where the settings of `satex.yaml` come from, and every setting with its default. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
+Where the settings of `satex.yaml` come from, and the settings with their defaults. The commented [`satex.yaml`](../../satex.yaml) has every limit. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
 
 SaTeX builds one config from layers. Each layer only says what it changes, and a later layer wins over an earlier one:
 
 1. the built-in defaults ([below](#settings)),
 2. your global config (`~/.config/satex/satex.yaml`, `%APPDATA%\satex\satex.yaml` on Windows),
 3. every `satex.yaml` from the filesystem root down to the input file's directory, so the closest file wins,
-4. the [profile](#profiles) block for the kind of input (`.sty`, `.cls`, document, ...),
+4. the [profile](#profiles) block for the kind of input (`.sty`, `.cls`, document, …),
 5. `--config FILE`,
 6. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
 A document can also change settings for a stretch of its own text with `%\satex@configure` ([lint rules](lints.md)). That is no layer, it acts while the run reads that text.
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is no valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 5 and 6, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` (like `root = true` in `.editorconfig`) leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is not valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 5 and 6, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` (like `root = true` in `.editorconfig`) leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -40,7 +40,7 @@ A plugin picks a default from the machine, the installation and the build files.
 
 | Plugin | Values | Detected from |
 | --- | --- | --- |
-| provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`). |
+| provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`) |
 | platform | `linux`, `macos`, `windows` | the build target |
 | engine | {{engines}} | `latexmkrc` (`$pdf_mode`), `% !TeX program` |
 | kernel | {{kernels}} | ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass`. `amstex` from `% !TeX program = amstex` or where the code inputs `amstex`, read from `amstex.ini` (plain TeX with AMS-TeX). Else `latex2e` where the code names `\documentclass`, `\documentstyle` or `\begin{document}`, `plain` where it ends with `\bye` or TeX's own `\end` (no environment's name) or inputs `plain`, `eplain` or `texinfo`: the main file first, then the project files it `\input`s. A job that names none is read with `latex2e`, the assumption `kernel-assumed` |
@@ -52,7 +52,7 @@ A plugin picks a default from the machine, the installation and the build files.
 | docs | the packages' own manuals | `plugins.docs`: what a command does, for hovers |
 | discovery | root candidates, own classes and packages, build files, bibliographies | a scan like git's (`.gitignore` respected) |
 
-- **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's commands, and every run of it ends as incomplete (`context-kernel`). The run starts under ConTeXt's own catcodes (`\ctxcatcodes`), so `{…}` groups and `_`, `^` and `&` are ordinary characters, and every name may be the kernel's: a command is unknown, never undefined, and `\ifdefined` on it keeps both arms. A buffer (`\startbuffer`), an overlay (`\defineoverlay`) and a layer (`\setlayer`) are such commands. The text in a layer's or overlay's braces is read as text. What a buffer stores and where `\getbuffer` sets it needs ConTeXt's Lua layer, which is not run. `satex compile` builds it with `context`.
+- **Engines.** TeX, e-TeX and pdfTeX are modeled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modeled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's commands, and every run of it ends as incomplete (`context-kernel`). The run starts under ConTeXt's own catcodes (`\ctxcatcodes`), so `{…}` groups and `_`, `^` and `&` are ordinary characters, and every name may be the kernel's: a command is unknown, never undefined, and `\ifdefined` on it keeps both arms. A buffer (`\startbuffer`), an overlay (`\defineoverlay`) and a layer (`\setlayer`) are such commands. The text in a layer's or overlay's braces is read as text. What a buffer stores and where `\getbuffer` sets it needs ConTeXt's Lua layer, which is not run. `satex compile` builds it with `context`.
 - **Lua.** `\directlua`/`\latelua` are read as strings, not run. Literal `require`/`dofile` are dependencies, and unconditional `tex.print` of literals is read back in. Anything else is a `lua-output` gap. Catcode tables and `\luaescapestring` are interpreted, so `ltluatex`, `luacode` and expl3's Lua bridge run from source.
 - **l3build.** A `build.lua` runs in a sandboxed `texlua` (else its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. A build file that runs longer than `seconds` is stopped, and only its plain assignments are read. Empty values keep what the bundle says.
 - **depp.** Every file read maps to its TeX Live package by TDS path. With depp loaded or its file present, `missing-dependency` and `unused-dependency` compare against it. Rules: `depp.rules`, `depp.renames`, `depp.file`.
@@ -219,7 +219,7 @@ stubs:
 | `limits.checkpoint_disk_steps` | `2097152` | saved states are kept on disk for runs of at least this many steps, those served from caches counted. Writing and reading them takes longer than a shorter run. `0` keeps those of every run |
 | `limits.checkpoint_steps` | `8388608` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
 | `limits.checkpoints` | `8` | saved states a run keeps for later rounds and edits, besides the ones around the last edit and where the document begins |
-| `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after this fraction of `limits.checkpoint_steps` |
+| `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after `limits.checkpoint_steps` divided by this |
 | `limits.checkpoints_after_edit` | `2` | states kept on the first lines past an edit and past the next pages shipped, where the next edit's run may meet this one |
 | `limits.checkpoint_meet_steps` | `4194304` | after an edit far from every saved state the old text is run again to save states around it, at most this many steps past the edit. `0` never does |
 | `limits.seconds` | `600` | stops the run, lints after it share the same budget. Building a shared cache (kernel, class, package) is not counted |

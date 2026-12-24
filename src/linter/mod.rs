@@ -828,11 +828,13 @@ fn said_unchecked(
         }
     }
     for (why, cut, at, what) in causes {
+        // the finding stays one short line
+        const SHOWN: usize = 3;
         let more = match what.len() {
-            n if n > 3 => format!(" and {} more", n - 3),
+            n if n > SHOWN => format!(" and {} more", n - SHOWN),
             _ => String::new(),
         };
-        let shown = what.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let shown = what.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
         // a limit stopped the check: more time checks it; else this analysis cannot
         let severity = if cut { Severity::Warning } else { Severity::Info };
         said.push((severity, at, format!("{who} did not check {shown}{more}: {why}")));
@@ -1536,8 +1538,8 @@ fn style_question(rule: &str, names: &[String]) -> String {
     }
     let top = counts.into_iter().max_by_key(|(_, n)| *n).filter(|(_, n)| 2 * n > names.len());
     let uses = match top {
-        Some((name, n)) => format!("Your project uses `{name}` {n} times."),
-        None => format!("Your project has {} findings of `{rule}`.", names.len()),
+        Some((name, n)) => format!("Your project uses `{name}` {}.", crate::util::plural(n, "time")),
+        None => format!("Your project has {} of `{rule}`.", crate::util::plural(names.len(), "finding")),
     };
     format!("{uses} Treat this as the project's style and turn off `{rule}`?")
 }

@@ -189,7 +189,9 @@ impl<'a> Reader<'a> {
         hashes.retain(|&(_, at)| !table[at as usize / STRETCH]);
         hashes.sort_unstable();
         hashes.dedup();
-        let head: String = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).into_owned();
+        // docstrip says so in the comment lines a generated file opens with
+        const HEAD: usize = 4096;
+        let head: String = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]).into_owned();
         let sources = match head.contains("docstrip") {
             true => (head.lines())
                 .filter_map(|l| l.strip_prefix("%%")?.split_whitespace().next())
@@ -535,7 +537,9 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
     let allowed = |a: usize, b: usize| cfg.within || owners[a].len() > 1 || owners[a] != owners[b];
     let mut pairs: Vec<(u32, u32)> = Vec::new();
     let mut capped: HashSet<u64> = HashSet::default();
-    let mut tidy = 1 << 24;
+    // pairs held before the first dedup: 128 MiB of them
+    const TIDY: usize = 1 << 24;
+    let mut tidy = TIDY;
     for run in index.chunk_by(|a, b| a.0 == b.0).filter(|r| r.len() > 1) {
         let mut over = false;
         for (i, &(_, a)) in run.iter().enumerate().filter(|(_, r)| subject[r.1 as usize]) {
@@ -549,7 +553,7 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
         if pairs.len() > tidy {
             pairs.sort_unstable();
             pairs.dedup();
-            tidy = (2 * pairs.len()).max(1 << 24);
+            tidy = (2 * pairs.len()).max(TIDY);
         }
     }
     drop(index);
@@ -686,6 +690,7 @@ fn blocks(mut copies: Vec<Copy>, groups: &[Vec<usize>], sources: &[Source], cfg:
     }
     let alike = |x: (u32, u32), y: (u32, u32)| {
         let common = x.1.min(y.1).saturating_sub(x.0.max(y.0));
+        // the same place: nine tenths of the longer one shared
         10 * common >= 9 * (x.1 - x.0).max(y.1 - y.0)
     };
     let mut used = vec![false; copies.len()];

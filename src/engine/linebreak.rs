@@ -130,7 +130,7 @@ pub(crate) fn letters(c: u32, lig: u32) -> Option<Vec<u32>> {
 
 const INF_BAD: i64 = 10000;
 /// tex.web § 157 `inf_penalty` and `eject_penalty`: never break, always break.
-pub(crate) const INF_PENALTY: i64 = 10000;
+pub(crate) const INF_PENALTY: i64 = INF_BAD;
 pub(crate) const EJECT_PENALTY: i64 = -INF_PENALTY;
 const AWFUL: i64 = 0o7777777777;
 pub(crate) const DECENT: u8 = 2;
@@ -621,7 +621,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                             lc => lcs.push(lc as u32),
                         }
                     }
-                    if word.len() + lcs.len() > 63 {
+                    if word.len() + lcs.len() > crate::engine::hyph::MAX_HYPH_WORD {
                         break;
                     }
                     at.extend(std::iter::repeat_n(e, lcs.len()));

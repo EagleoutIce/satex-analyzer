@@ -41,7 +41,7 @@ const XETEX_VERSION: i64 = 0;
 const UMATH_FAMILY_SHIFT: i64 = 24;
 const UMATH_CLASS_SHIFT: i64 = 21;
 /// A delimiter code: family from bit 21, flagged by bit 30.
-const UDEL_FLAG: i64 = 1 << 30;
+pub(crate) const UDEL_FLAG: i64 = 1 << 30;
 const UDEL_FAMILY_SHIFT: i64 = 21;
 const XETEX_REVISION: &str = ".999998";
 /// tex.web § 1253 and § 1264: interaction levels, `\batchmode` = 0 up to
@@ -1945,8 +1945,8 @@ impl Machine<'_> {
         let suffix = format!(" at {}pt", crate::engine::value::render_dimen(size).trim_end_matches("pt"));
         let sym = self.intern("luatexversion");
         let version = self.env.value(sym).as_int()?;
-        let k = size * 10 / 65536;
-        let between = (k - 1..=k + 1).all(|k| k * 65536 / 10 != size && (k * 65536 + 9) / 10 != size);
+        let k = size * 10 / UNIT;
+        let between = (k - 1..=k + 1).all(|k| k * UNIT / 10 != size && (k * UNIT + 9) / 10 != size);
         match version {
             122.. => Some(suffix),
             ..=115 if between => Some(suffix),
@@ -3353,7 +3353,8 @@ impl Machine<'_> {
                 if let Some((class, path)) = own {
                     // `class - 1` digits: all the run knows of the size, unless switched off
                     let (max, digits) = (crate::engine::value::MAX_INT, class as u32 - 1);
-                    let known = self.assumes("file_size_digits", |a| a.file_size_digits) && (1..=10).contains(&digits);
+                    let known = self.assumes("file_size_digits", |a| a.file_size_digits)
+                        && (1..=crate::engine::value::MAX_INT_DIGITS).contains(&digits);
                     let lo = if known { 10i64.pow(digits - 1) } else { 1 };
                     let size = crate::engine::value::Num::range(lo, if known { (lo * 10 - 1).min(max) } else { max });
                     // Named by the path, in digits and dots as every typed number is.
@@ -3809,7 +3810,7 @@ impl Machine<'_> {
         let features = features.strip_prefix("/OT").unwrap_or(features);
         let features = if features.is_empty() { Some("") } else { features.strip_prefix(':') };
         let base = self.base().to_path_buf();
-        let mut mapping = |m: &str| {
+        let mapping = |m: &str| {
             let path = self.resolver_mut().font(m, "map", &base)?;
             crate::engine::native::mapping_inputs(&crate::project::overlay::read_to_string(&path).ok()?)
         };

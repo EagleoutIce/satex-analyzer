@@ -1157,14 +1157,15 @@ Some text with microtype protrusion and expansion.
         let mut cfg = super::cfg(1_000_000_000);
         let l = &mut cfg.limits;
         (l.widen_after, l.cycle_after, l.recursion_depth) = (u16::MAX, u16::MAX, u16::MAX);
-        (l.call_summary_after, l.site_expansions, l.site_forks) = (0, u32::MAX, 64);
+        const SITE_FORKS: u32 = 64;
+        (l.call_summary_after, l.site_expansions, l.site_forks) = (0, u32::MAX, SITE_FORKS);
         let a = Machine::analyze(source, None, &cfg);
         let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
         assert!(codes.contains(&"site-forks-widened"), "{codes:?}");
         assert!(!codes.contains(&"line-budget-cut"), "{codes:?}");
         assert!(crate::support::defined(&a, "Next"), "{codes:?}");
         assert!(crate::support::maybe_defined(&a, "Zero") && crate::support::maybe_defined(&a, "One"), "{codes:?}");
-        assert!(a.forks <= 64 * 2, "{} forks", a.forks);
+        assert!(a.forks <= 2 * u64::from(SITE_FORKS), "{} forks", a.forks);
     }
 
     /// A widened conditional runs what its arms may do, but a `\let` separator (expl3's
@@ -1482,10 +1483,13 @@ fn a_cut_before_a_pending_fi_in_the_output_routine_ends() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Runs `source` with kept call effects (`limits.call_memo_steps` 500) and without, the plain catcodes set first.
+/// `limits.call_memo_steps` of the tests that keep call effects.
+const KEPT_CALL_STEPS: u32 = 500;
+
+/// Runs `source` with kept call effects ([`KEPT_CALL_STEPS`]) and without, the plain catcodes set first.
 fn memo_runs(source: &str) -> [satex::analysis::machine::Analysis; 2] {
     let source = format!("{}{source}", crate::support::PRELUDE);
-    [500, 0].map(|memo| {
+    [KEPT_CALL_STEPS, 0].map(|memo| {
         let mut cfg = cfg(1_000_000_000);
         cfg.limits.call_memo_steps = memo;
         Machine::analyze(&source, None, &cfg)
@@ -1607,7 +1611,7 @@ fn kept_effects_stay_within_their_bytes() {
     );
     let replays = |bytes: u64| {
         let mut cfg = cfg(1_000_000_000);
-        cfg.limits.call_memo_steps = 500;
+        cfg.limits.call_memo_steps = KEPT_CALL_STEPS;
         cfg.limits.call_memo_bytes = bytesize::ByteSize::b(bytes);
         Machine::analyze(&source, None, &cfg).call_memo
     };
@@ -1633,7 +1637,7 @@ fn a_full_memo_drops_the_least_recently_used_effect() {
             crate::support::PRELUDE
         );
         let mut cfg = cfg(1_000_000_000);
-        cfg.limits.call_memo_steps = 500;
+        cfg.limits.call_memo_steps = KEPT_CALL_STEPS;
         cfg.limits.call_memo_bytes = bytesize::ByteSize::b(bytes);
         Machine::analyze(&source, None, &cfg).call_memo[1]
     };
@@ -1759,7 +1763,7 @@ fn the_use_bound_counts_the_uses_a_run_met() {
     );
     let kept = |uses: u32| {
         let mut cfg = cfg(1_000_000_000);
-        (cfg.limits.call_memo_steps, cfg.limits.call_memo_uses) = (500, uses);
+        (cfg.limits.call_memo_steps, cfg.limits.call_memo_uses) = (KEPT_CALL_STEPS, uses);
         Machine::analyze(&source, None, &cfg).call_memo[0]
     };
     assert!(kept(65_536) > 0, "kept under the default bound");
@@ -1782,7 +1786,7 @@ fn a_kept_variant_in_use_outlives_older_ones() {
         crate::support::PRELUDE
     );
     let mut cfg = cfg(1_000_000_000);
-    cfg.limits.call_memo_steps = 500;
+    cfg.limits.call_memo_steps = KEPT_CALL_STEPS;
     cfg.limits.call_memo_variants = 2;
     let a = Machine::analyze(&source, None, &cfg);
     assert!(crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"));
@@ -1810,7 +1814,7 @@ fn many_variants_of_a_call_each_replay_their_own_state() {
         crate::support::PRELUDE,
     );
     let mut cfg = cfg(1_000_000_000);
-    cfg.limits.call_memo_steps = 500;
+    cfg.limits.call_memo_steps = KEPT_CALL_STEPS;
     cfg.limits.call_memo_variants = 3;
     let a = Machine::analyze(&source, None, &cfg);
     assert!(crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"));
@@ -1833,7 +1837,7 @@ fn memo_states(work: &str, states: &[&str], want: &str, variants: u16) -> (u64, 
         crate::support::PRELUDE,
     );
     let mut cfg = cfg(1_000_000_000);
-    cfg.limits.call_memo_steps = 500;
+    cfg.limits.call_memo_steps = KEPT_CALL_STEPS;
     cfg.limits.call_memo_variants = variants;
     let a = Machine::analyze(&source, None, &cfg);
     (a.call_memo[1], crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"))
@@ -1909,7 +1913,7 @@ fn a_recording_past_its_uses_keeps_nothing() {
     );
     let replays = |uses: u32| {
         let mut cfg = cfg(1_000_000_000);
-        cfg.limits.call_memo_steps = 500;
+        cfg.limits.call_memo_steps = KEPT_CALL_STEPS;
         cfg.limits.call_memo_uses = uses;
         Machine::analyze(&source, None, &cfg).call_memo[1]
     };

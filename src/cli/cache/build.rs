@@ -88,12 +88,13 @@ const MEMORY_PER_WORKER: u64 = 1 << 30;
 /// catching a package on first use is good enough; `cache build` is for packages where that use is the problem.
 pub(crate) const EXPENSIVE_BYTES: u64 = 1_000_000;
 
-/// What `cache build` prepares when nothing is configured or named: the packages whose cache files in `dir`
-/// total at least `threshold` bytes, most expensive first. Ordinary runs (`cache.index.auto`) measure these, not a list of names.
 /// How many of the packages installed packages load most `cache build`
 /// prepares when nothing is configured and nothing measured yet.
 const COMMON: usize = 24;
 
+/// What `cache build` prepares when nothing is configured or named: the packages whose cache files in `dir`
+/// total at least `threshold` bytes, most expensive first. Ordinary runs (`cache.index.auto`) measure these,
+/// not a list of names.
 pub(crate) fn discover_expensive(dir: &Path, threshold: u64) -> Vec<(String, u64)> {
     let mut totals: crate::fixed::HashMap<String, u64> = crate::fixed::HashMap::default();
     for (name, _, meta) in crate::caches::format::cache_entries(dir) {
@@ -253,10 +254,11 @@ pub fn prepare(
     let total = engines.len() * (packages.len() + 1);
     let name_of = |engine: Option<Engine>| engine.map_or("the engine in effect", |e| e.as_str());
     progress(&format!(
-        "plan: the kernel{} and {} package(s) for {} engine(s), {total} item(s), into {}",
+        "plan: the kernel{} and {} for {}, {}, into {}",
         preamble.map(|p| format!(" with preamble {}", p.display())).unwrap_or_default(),
-        packages.len(),
-        engines.len(),
+        crate::util::plural(packages.len(), "package"),
+        crate::util::plural(engines.len(), "engine"),
+        crate::util::plural(total, "item"),
         directory.display()
     ));
     for engine in &engines {

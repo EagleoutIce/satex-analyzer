@@ -377,7 +377,7 @@ pub struct Hot {
     /// Untyped unknown text made, per place in satex's source that made it.
     #[serde(with = "crate::fixed::leaked_map")]
     pub untyped: HashMap<(&'static str, u32), u64>,
-    /// Steps of the run's commands by how many paths were live (index 7: more).
+    /// Steps of the run's commands by how many paths were live (the last: more).
     pub by_paths: [u64; 8],
     /// Steps of top-level command runs that replay an earlier run's prefix.
     pub replayed: u64,
@@ -781,7 +781,7 @@ type ListsState = (
     crate::engine::mode::Dim,
 );
 
-/// Bytes a `\csname`'s name gets up front ([`NameAccum`]).
+/// Bytes a `\csname`'s name gets up front ([`NameAccum`], the fast tier): most names of expl3 fit.
 const NAME_ROOM: usize = 48;
 /// Slots of [`Machine::shape_memo`].
 const SHAPE_MEMO: usize = 1024;
@@ -1427,10 +1427,13 @@ struct Epoch {
 
 type ShapeLists<'a> = (std::cell::RefMut<'a, Vec<(u64, usize)>>, std::cell::RefMut<'a, Vec<(u64, bool)>>);
 
+/// The most put-back lists kept for reuse: bounds what the pool holds.
+const SPARE_LISTS: usize = 64;
+
 /// A logged frame no epoch needs: its put-back list kept for the next one logged.
 fn recycle(spare: &mut Vec<Vec<Token>>, frame: Frame) {
     if let Frame::Returned(mut toks) = frame
-        && spare.len() < 64
+        && spare.len() < SPARE_LISTS
     {
         toks.clear();
         spare.push(toks);
@@ -2971,7 +2974,7 @@ pub struct Machine<'a> {
     /// Per hash of a use, where it was last logged: a use met again past the latest
     /// recording's start adds to that entry ([`Machine::note_use`]).
     #[serde(skip, default = "calls::recent_uses")]
-    memo_use_recent: Box<[usize; 256]>,
+    memo_use_recent: Box<[usize; calls::RECENT]>,
     /// The entries `memo_uses` would hold if only a use met right after itself added to its
     /// entry, and the use met last: what `limits.call_memo_uses` bounds.
     memo_uses_count: (usize, Option<calls::Use>),
@@ -4925,7 +4928,7 @@ const CLOCK: [(&str, fn(&time::OffsetDateTime) -> i64, i64, i64); 4] = [
     ("year", |at| i64::from(at.year()), 1970, 9999),
     ("month", |at| i64::from(u8::from(at.month())), 1, 12),
     ("day", |at| i64::from(at.day()), 1, 31),
-    ("time", |at| i64::from(at.hour()) * 60 + i64::from(at.minute()), 0, 1439),
+    ("time", |at| i64::from(at.hour()) * 60 + i64::from(at.minute()), 0, 24 * 60 - 1),
 ];
 
 /// A clock parameter's value when the date is not known: a number in its range.
@@ -4956,7 +4959,8 @@ pub(crate) fn spelled_names(name: &str) -> Option<impl Iterator<Item = &str>> {
 pub(crate) const UNKNOWN_DIGITS_GAP: char = '\u{7}';
 
 /// Markers for a name's unknown part by class: digits and number characters get their own, so
-/// names of different gaps stay apart.
+/// names of different gaps stay apart. They stand in plane 16's private use area, with room for
+/// every class byte.
 const NUMBER_GAPS: u32 = 0x10_FD00;
 
 pub(crate) fn gap_marker(class: TextClass) -> char {
@@ -6274,6 +6278,7 @@ fn same_toks(text: &[Token], toks: &[Tok]) -> bool {
 /// The character and value `\catcode`/`\lccode`… set in `text`, which follows the command:
 /// `` `\x `` or `` `x `` or digits, `=`, digits.
 fn code_target(text: &[Token], interner: &Interner) -> (Option<char>, Option<i64>) {
+    // Two seven-digit character codes (to U+10FFFF) and the `=` make 15 tokens.
     let toks: Vec<Tok> = text.iter().map(|t| t.tok).filter(|t| !matches!(t, Tok::Chr(' ', _))).take(16).collect();
     let digits = |at: &mut usize| {
         let mut n: Option<i64> = None;

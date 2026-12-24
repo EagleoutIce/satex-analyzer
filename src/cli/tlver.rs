@@ -152,7 +152,9 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             let db = tlver::load(dir.parent().unwrap_or(&dir))?;
             let opened = start.elapsed();
             let years: Vec<String> = db.versions().iter().map(|v| v.year.to_string()).collect();
-            let mut out = format!("{:<32} {}\n", "", years.join(" "));
+            /// Columns of the name before the years.
+            const LABEL: usize = 32;
+            let mut out = format!("{:<LABEL$} {}\n", "", years.join(" "));
             let cell = |p: &tlver::Presence, i| match p.at(i) {
                 tlver::Avail::Yes => "  ok ",
                 tlver::Avail::No => "  -- ",
@@ -161,12 +163,12 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             for name in names {
                 let row = |label: String, p: &tlver::Presence| {
                     let cells: String = (0..years.len()).map(|i| cell(p, i)).collect();
-                    format!("{label:<32}{cells}\n")
+                    format!("{label:<LABEL$}{cells}\n")
                 };
                 if *readers || *loads {
                     let links = if *loads { db.loads(name) } else { db.readers(name) };
                     if links.is_empty() {
-                        out += &format!("{name:<32} none recorded\n");
+                        out += &format!("{name:<LABEL$} none recorded\n");
                     }
                     for l in links {
                         out += &row(format!("{name} {}", base(&l.provider.file)), &l.presence);
@@ -175,7 +177,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                 }
                 match providers(db.as_ref(), name) {
                     Ok(rows) => rows.into_iter().for_each(|(label, p)| out += &row(label, &p)),
-                    Err(none) => out += &format!("{name:<32} {none}\n"),
+                    Err(none) => out += &format!("{name:<LABEL$} {none}\n"),
                 }
             }
             out + &format!("opened in {:.1} ms, asked in {:.1} ms\n", ms(opened), ms(start.elapsed() - opened))

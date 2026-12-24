@@ -334,6 +334,9 @@ conventions:  # how TeX is usually written, where the text alone does not say
         #! affects: output
         #! example: `internal: 9`
 lints:  # what a single rule reads, under its code
+  fail-on: error  # what makes `satex lint` exit 1: error | warning | incomplete | never
+    #! affects: output
+    #! example: `fail-on: warning` also fails on a warning
   unused-definition:
     report_public: true  # also report an unused command with a public name. Off for packages, whose commands are their interface
       #! affects: output
@@ -530,7 +533,7 @@ lints:  # what a single rule reads, under its code
 # Sensible defaults per kind of input, chosen automatically by the input's
 # extension and, failing that, what its code starts with (\ProvidesPackage,
 # \documentclass, ...; comments do not count). --profile NAME or profile:
-# above overrides the choice.  Each block is a partial config, merged over
+# above overrides the choice. Each block is a partial config, merged over
 # everything above. A file the run reaches also gets the style rules its
 # own kind turns off (lint_off, lints.*.enabled) for its own lines: a .sty
 # read by a document is styled as a package.
@@ -1426,7 +1429,7 @@ docs:  # where a package's documentation is looked for and which conventions of 
     #! affects: output
     #! example: `% #region wings-wave` above a key is left out of its hover
     #! plugin: docs
-  engine_manuals: [doc/pdftex/manual, doc/etex/base, doc/plain/texbytopic]  # the folders of the TeX installation that document its primitives, first first
+  engine_manuals: [doc/pdftex/manual, doc/etex/base, doc/plain/texbytopic]  # the folders of the TeX installation that document its primitives, searched in this order
     #! affects: output
     #! example: `[doc/plain/texbytopic]`: TeX by Topic's glossary only
     #! plugin: docs
@@ -1478,7 +1481,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoints: 8  # how many saved states a run keeps for its reruns, besides the ones around the last edit and where the document begins
     #! affects: memory, speed
     #! example: `checkpoints: 32` on a machine with memory to spare, reruns then resume closer to the edit
-  checkpoint_body_share: 8  # in the body a state is also saved between top-level lines after this fraction of `checkpoint_steps`
+  checkpoint_body_share: 8  # in the body a state is also saved between top-level lines after `checkpoint_steps` divided by this
     #! affects: memory, speed
     #! example: `checkpoint_body_share: 64` saves a state every few paragraphs of a long document
   checkpoints_after_edit: 2  # after an edit's line one state is kept past each of this many pages shipped, where the next edit's run may meet this one
@@ -1701,7 +1704,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   expansion_stack: 4000  # most macros, arguments and files open at once
     #! affects: memory
     #! example: deep recursion without tail calls stops here
-  save_stack: 2000000  # most assignments one group may have to undo, about 200 MB
+  save_stack: 2000000  # most assignments one group may have to undo, about 200 MiB
     #! affects: memory
     #! example: a group with millions of `\def` stops here
   vertices: 1000000  # most steps the dependency graph records. Past it the graph stops growing, the analysis goes on

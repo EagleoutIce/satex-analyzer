@@ -231,7 +231,9 @@ fn call(view: &View, open: usize) -> Option<usize> {
     if view.char_at(open)? != '(' || !open.checked_sub(1).and_then(|k| view.char_at(k)).is_some_and(name) {
         return None;
     }
-    let close = (open + 1..open + 64).find(|&k| matches!(view.char_at(k), Some(')' | '(' | '\n') | None))?;
+    // bounds the scan each `(` costs
+    const CALL_CHARS: usize = 64;
+    let close = (open + 1..open + CALL_CHARS).find(|&k| matches!(view.char_at(k), Some(')' | '(' | '\n') | None))?;
     let args = view.slice(open + 1..close);
     let list = view.char_at(close) == Some(')') && args.split(',').all(|a| !a.trim().contains(char::is_whitespace));
     (list && (args.contains(',') || !args.contains(char::is_whitespace))).then_some(close)
@@ -826,9 +828,11 @@ fn parenthesis_spacing(report: &mut Report) {
             Some(_) => None,
             None => Some(false),
         };
+        // bounds the scan each parenthesis costs
+        const WORD_CHARS: usize = 32;
         let one_word = match open {
-            true => (i + 1..i + 32).find_map(partner),
-            false => (i.saturating_sub(32)..i).rev().find_map(partner),
+            true => (i + 1..i + WORD_CHARS).find_map(partner),
+            false => (i.saturating_sub(WORD_CHARS)..i).rev().find_map(partner),
         }
         .unwrap_or(false);
         if !one_word && outside.filter(|&k| near(k)).and_then(|k| view.text_char(k)).is_some_and(char::is_alphabetic) {

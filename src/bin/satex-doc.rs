@@ -2207,7 +2207,7 @@ fn limits_table() -> Result<String, String> {
         };
         let _ = writeln!(
             out,
-            "| [`limits.{name}`](Configuration#configurable-limits-for-the-analysis) | {value} | {} |",
+            "| [`limits.{name}`](configuration.md#configurable-limits-for-the-analysis) | {value} | {} |",
             doc.replace('|', "\\|")
         );
     }

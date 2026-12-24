@@ -243,12 +243,12 @@ impl Use {
             Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
         };
         let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
-        h.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        h.wrapping_mul(FIBONACCI)
     }
 
     /// Its slot in [`Machine::memo_use_recent`].
     fn slot(&self) -> usize {
-        (self.mix() >> 56) as usize
+        (self.mix() >> (u64::BITS - RECENT.trailing_zeros())) as usize
     }
 }
 
@@ -389,6 +389,12 @@ pub(crate) struct Did {
 
 /// What a write adds to in [`Counts::said`]: occurrences, files written, lines written.
 const WROTE: [usize; 3] = [1, 3, 5];
+
+/// Slots of [`Machine::memo_use_recent`], a power of two.
+pub(super) const RECENT: usize = 256;
+
+/// 2^64 over the golden ratio: multiplying by it spreads a key over the top bits, which pick a slot.
+const FIBONACCI: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// What a run did besides assignments: what it said, and the `\aftergroup` tokens it gave the
 /// caller's group. Most runs hold neither.
@@ -877,8 +883,8 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
 }
 
 /// An empty [`Machine::memo_use_recent`].
-pub(super) fn recent_uses() -> Box<[usize; 256]> {
-    Box::new([0; 256])
+pub(super) fn recent_uses() -> Box<[usize; RECENT]> {
+    Box::new([0; RECENT])
 }
 
 /// `now` as one shared table, the last one handed out where equal: kept effects taken
@@ -920,6 +926,7 @@ fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {
                 }
             }
         }
+        // A table one long log grew is dropped, not held by the thread.
         if met.len() > 1 << 16 {
             (*pass, *met) = Default::default();
         }
@@ -1013,6 +1020,7 @@ fn part_of(
         if let Some(p) = parts.get(&key).filter(|p| p.global == b.global && Part::read_alike(Some(b), Some(p), true)) {
             return p.clone();
         }
+        // Bounds the thread's memory: a dropped part is built again.
         if parts.len() >= 1 << 16 {
             parts.clear();
         }
@@ -1314,14 +1322,17 @@ fn carries_where(b: &Binding, at: &mut impl FnMut(Span) -> bool) -> bool {
 /// so its address names no other while it stands. `files` is the run's table.
 pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::FileInfo]) -> u64 {
     use std::hash::{BuildHasher, Hash, Hasher};
+    /// Entries of `LAST`, a power of two.
+    const SLOTS: usize = 1 << 10;
     thread_local! {
         static IDS: std::cell::RefCell<crate::fixed::LookupMap<usize, (Rc<crate::engine::tex::MacroDef>, u64)>> =
             Default::default();
         /// The entries asked for last, by a mix of their address: one call asks several times.
-        static LAST: [std::cell::Cell<(usize, u64)>; 1 << 10] = const { [const { std::cell::Cell::new((0, 0)) }; 1 << 10] };
+        static LAST: [std::cell::Cell<(usize, u64)>; SLOTS] =
+            const { [const { std::cell::Cell::new((0, 0)) }; SLOTS] };
     }
     let at = Rc::as_ptr(code) as usize;
-    let slot = ((at as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - 10)) as usize;
+    let slot = ((at as u64).wrapping_mul(FIBONACCI) >> (u64::BITS - SLOTS.trailing_zeros())) as usize;
     let last = LAST.with(|l| l[slot].get());
     if last.0 == at {
         return last.1;
@@ -1349,6 +1360,7 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
     }
     let id = h.finish();
     IDS.with_borrow_mut(|ids| {
+        // Bounds the definitions held here: a dropped id is hashed again.
         if ids.len() >= 1 << 14 {
             ids.clear();
             LAST.with(|l| l.iter().for_each(|e| e.set((0, 0))));
@@ -2405,7 +2417,7 @@ impl Machine<'_> {
         const KNOWN: usize = 1 << 12;
         type Known = Vec<Option<Rc<crate::engine::tex::MacroDef>>>;
         thread_local!(static PLAIN: std::cell::RefCell<Known> = vec![None; KNOWN].into());
-        let at = ((Rc::as_ptr(d) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - 12)) as usize;
+        let at = ((Rc::as_ptr(d) as u64).wrapping_mul(FIBONACCI) >> (u64::BITS - KNOWN.trailing_zeros())) as usize;
         if PLAIN.with_borrow(|k| k[at].as_ref().is_some_and(|k| Rc::ptr_eq(k, d))) {
             return true;
         }
@@ -2806,6 +2818,7 @@ impl Machine<'_> {
         let probes = u64::from(self.limits.call_memo_probes);
         let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) else { return };
         c.refused += 1;
+        // Capped so the shift drops no bit of `probes`, a `u16`.
         if c.refused >= probes << c.rounds.min(40) {
             (c.refused, c.misses, c.dry, c.rounds) = (0, 0, 0, c.rounds.saturating_add(1));
         }
@@ -4437,7 +4450,7 @@ mod tests {
         let log = [(a, 2), (b, 1), (a, 3), (b, u32::MAX)];
         let counted = counted(&[&log[..1], &log[1..]]);
         assert_eq!(&counted[..], [(a, 5), (b, u32::MAX)], "sums per site, saturating, first met first");
-        assert!(a.slot() < 256 && b.slot() < 256);
+        assert!(a.slot() < super::RECENT && b.slot() < super::RECENT);
         assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7), mode).slot());
     }
 }

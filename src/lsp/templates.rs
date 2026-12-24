@@ -413,6 +413,7 @@ pub fn inside(path: &str) -> Option<String> {
 pub fn unzip(buf: &[u8], cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>, String> {
     let u16_at = |p: usize| buf.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
     let u32_at = |p: usize| buf.get(p..p + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    // record offsets as laid out in PKWARE's APPNOTE, section 4.3
     let bad = || "a damaged zip archive".to_string();
     let end =
         (0..buf.len().saturating_sub(21)).rev().find(|&p| u32_at(p) == Some(0x0605_4b50)).ok_or("not a zip archive")?;
@@ -561,7 +562,7 @@ pub(crate) fn folder(dir: &Path, cfg: &TemplatesConfig) -> Result<Vec<(String, V
         let Some(rel) = rel.filter(|r| !r.split('/').any(|s| s == ".git")) else { continue };
         total += e.metadata().map(|m| m.len()).unwrap_or(0);
         if total > cfg.max_bytes.as_u64() || out.len() >= cfg.max_files {
-            return Err(format!("{}: more than {} or {} files", dir.display(), cfg.max_bytes, cfg.max_files));
+            return Err(format!("{}: more than {} or more than {} files", dir.display(), cfg.max_bytes, cfg.max_files));
         }
         out.push((rel, std::fs::read(e.path()).map_err(|err| format!("{}: {err}", e.path().display()))?));
     }

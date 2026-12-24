@@ -176,7 +176,7 @@ impl Machine<'_> {
             // tex.web § 1060: `fil`, `fill`, `ss` and `fil_neg` glue.
             Material::Fil(code) => {
                 use crate::engine::value::{Glue, Stretch};
-                let unit = |amount: Scaled, order| Stretch { amount: amount * 65536, order };
+                let unit = |amount: Scaled, order| Stretch { amount: amount * crate::engine::value::UNIT, order };
                 let (stretch, shrink) = match code {
                     0 => (unit(1, 1), unit(0, 0)),
                     1 => (unit(1, 2), unit(0, 0)),
@@ -238,7 +238,7 @@ impl Machine<'_> {
                         None if material != Material::Discretionary => n.para.items = None,
                         None => {}
                     }
-                    n.pushed(Last::Node(8));
+                    n.pushed(Last::Node(DISC));
                     *self.natural = Some(n);
                 }
                 if material == Material::Discretionary {
@@ -278,7 +278,7 @@ impl Machine<'_> {
             // above zero); in math it is "Missing $" (tex.web § 1046).
             Material::LR => {
                 let on = self.mode.within(Modes::ANY_HORIZONTAL) && self.int_parameter("TeXXeTstate").is_some();
-                self.append_item(if on { Item::Node(10) } else { Item::Unknown });
+                self.append_item(if on { Item::Node(MATH_NODE) } else { Item::Unknown });
             }
         }
     }

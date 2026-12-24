@@ -78,7 +78,8 @@ pub fn is_error(analysis: &Analysis, o: &crate::analysis::facts::Occurrence) -> 
 pub fn requested_at<'a>(analysis: &'a Analysis, view: &super::text::View, at: Span) -> (Span, Option<&'a str>) {
     let written = |file| file == analysis.main_file || analysis.facts.loads.iter().any(|l| l.file == Some(file));
     let (mut span, mut via) = (at, None);
-    for _ in 0..64 {
+    // a chain with no cycle passes each load at most once
+    for _ in 0..=analysis.facts.loads.len() {
         if view.document(span.file) {
             return if written(span.file) { (span, via) } else { (at, None) };
         }
@@ -1058,7 +1059,9 @@ pub fn definition_files(
                     !t.is_empty() && !t.starts_with('%')
                 })
                 .count();
-            defined.len() >= 20 && defined.len() * 10 >= body * 9
+            // a shorter file keeps its warnings, however much of it defines
+            const MIN_DEFINITIONS: usize = 20;
+            defined.len() >= MIN_DEFINITIONS && defined.len() * 10 >= body * 9
         })
         .map(|(file, _)| file)
         .collect()

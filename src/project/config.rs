@@ -95,7 +95,7 @@ pub struct Limits {
     // The real expl3 reads the Unicode data files while the kernel is built, once, then cached.
     pub format_steps: u64 = 9_000_000_000,
     // Measured on TeX Live 2026: the heaviest line takes 30M steps with pdfTeX, 32M with XeTeX
-    // and 3M with LuaTeX.
+    // and 3M with LuaTeX. The default is 4 times the most.
         /// [`Limits::line_steps`] while the kernel is read. A line past it ends the kernel, as its
         /// rest would be read without what the line defines. 0 turns it off.
     pub format_line_steps: u64 = 128_000_000,
@@ -107,8 +107,8 @@ pub struct Limits {
     // Measured: kernel helpers (`\hexnumber@`, expl3 mappings) and pgfkeys over a long `\tikzset`
     // list re-expand one site this often without looping.
     pub site_expansions: u32 = 16_384,
-    // Measured: the heaviest line of a long thesis takes 34-67M steps (about 30 s); a stuck
-    // line costs at most 3 times this.
+    // Measured: the heaviest line of a long thesis takes 34-67M steps (about 30 s). The default
+    // leaves over 7 times that.
         /// Steps the run may spend on one source line (the innermost file's line, a cache replay
         /// counts none) before the expansion above it is cut. What it wrote is widened, an unknown
         /// token stands for the rest, and the line reads on. Every later overrun skips the rest of
@@ -352,7 +352,8 @@ pub struct Limits {
         /// How deeply steps nest inside scans, and quantities inside quantities, before the
         /// nesting is widened (`nesting-widened`). It decides how deep a run goes, never the stack.
     pub nesting: u32 = 300,
-    // The playground has one stack of 64 MiB and no way to another.
+    // The playground has one stack of 64 MiB and no way to another. Its 4 MiB cut a run at 1 MiB,
+    // before the browser's own call stack overflows ([`on_one_stack`]).
         /// The Rust stack of a run: the threads satex starts have it, and a run on a thread with
         /// less than half of it free moves to a fresh one ([`on_stack`]). A run that used a
         /// quarter is cut there (`limit-reached`): `nesting` is meant to cut first, at any stack.
@@ -396,7 +397,7 @@ pub struct Limits {
     pub checkpoint_steps: u64 = 1 << 23,
     pub checkpoints: usize = 8,
         /// In the body a checkpoint is also due between top-level lines after
-        /// this fraction of the spacing.
+        /// the spacing divided by this.
     pub checkpoint_body_share: u64 = 8,
         /// After an edit's line: one kept checkpoint past each of this many pages
         /// shipped, where the next edit's run may meet this one.
@@ -1136,7 +1137,7 @@ area! {
         pub wrap: bool = false,
         /// Line numbers in the editor's gutter.
         pub line_numbers: bool = true,
-        /// How long the analysis waits after the last key, in ms.
+        /// The least time between two analyses while typing, in ms.
         pub check_delay: u32 = 400,
         /// How long the edits rest before a PDF build, in ms. 0 builds only on request.
         pub compile_after: u32 = 1000,
@@ -1245,7 +1246,7 @@ pub struct DocsConfig {
     pub option_declarers: Vec<String>,
     /// Comment lines starting with one of these (after `%`) are no documentation: editors' fold markers.
     pub comment_markers: Vec<String>,
-    /// The manuals of the engine's primitives, first first: folders of the TeX installation's root.
+    /// The manuals of the engine's primitives, first: folders of the TeX installation's root.
     pub engine_manuals: Vec<String>,
     /// Also read the package's own `.sty` comments. Not supported yet: it changes nothing.
     pub inline: bool,

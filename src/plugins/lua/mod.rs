@@ -248,9 +248,10 @@ pub fn installed_version() -> Option<i64> {
 
 /// The banner of the `luatex` on `PATH`, else of [`LUATEX_VERSION`].
 pub fn banner() -> String {
-    crate::caches::distribution::engine_banner("luatex")
-        .filter(|b| version_in(b).is_some())
-        .unwrap_or_else(|| "This is LuaTeX, Version 1.24.0 (TeX Live 2026)".into())
+    crate::caches::distribution::engine_banner("luatex").filter(|b| version_in(b).is_some()).unwrap_or_else(|| {
+        let (major, minor) = (LUATEX_VERSION / 100, LUATEX_VERSION % 100);
+        format!("This is LuaTeX, Version {major}.{minor}.0 (TeX Live 2026)")
+    })
 }
 
 /// `\luatexrevision`: what follows the version in the banner, "0" of 1.24.0.

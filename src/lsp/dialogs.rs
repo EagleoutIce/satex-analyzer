@@ -297,7 +297,7 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
         md.push_str(&format!("- {} {state}: {what}\n", Cmd::ApplyEdit.link(&format!("{mark} `{c}`"), args)));
     }
     for c in shown.chars().filter(|c| !known.iter().any(|(k, _)| k == c)) {
-        md.push_str(&format!("- {}: unknown: LaTeX reports an error and uses `p`\n", code(&c.to_string())));
+        md.push_str(&format!("- {}: unknown. LaTeX reports an error and uses `p`\n", code(&c.to_string())));
     }
     md.push_str(&format!("\n{ORDER}\n"));
     if let Some(limits) = limits(analysis) {

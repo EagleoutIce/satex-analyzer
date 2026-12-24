@@ -39,7 +39,7 @@ impl Machine<'_> {
     /// Adds an item to the current list (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
     pub(crate) fn append_item(&mut self, item: Item) {
         // § 796: a cell's marks and insertions move out after its row.
-        if matches!(item, Item::Mark(_) | Item::Node(4 | 6) | Item::Unknown)
+        if matches!(item, Item::Mark(_) | Item::Node(INS | ADJUST) | Item::Unknown)
             && self.env.in_alignment()
             && self.tpl_int("incell") == 1
         {
@@ -122,7 +122,7 @@ impl Machine<'_> {
         }
         self.end_word();
         let Some(mut n) = *self.natural else { return };
-        n.para.moved |= matches!(item, Item::Zero | Item::Mark(_) | Item::Node(4 | 6) | Item::Unknown)
+        n.para.moved |= matches!(item, Item::Zero | Item::Mark(_) | Item::Node(INS | ADJUST) | Item::Unknown)
             && !self.mode.within(Modes::ANY_VERTICAL);
         // A whatsit in inline math has no size (tex.web § 730).
         if matches!(item, Item::Zero | Item::Mark(_) | Item::Node(_)) && self.mode.within(Modes::ANY_MATH) {
@@ -614,7 +614,7 @@ impl Machine<'_> {
             Primitive::Mode(ModeCmd::NoAlign) if self.between_rows() => return,
             // These can't be `\immediate`, so they always add a whatsit.
             Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
-            | Primitive::Command(Syntax::PdfColorStack | Syntax::PdfStartLink | Syntax::Whatsit) => Item::Node(9),
+            | Primitive::Command(Syntax::PdfColorStack | Syntax::PdfStartLink | Syntax::Whatsit) => Item::Node(WHATSIT),
             // tex.web §§ 732, 1171: `\nonscript` is sizeless glue in math, cancelling the next glue in
             // script styles. Elsewhere it is "Missing $" (§ 1046).
             Primitive::Command(Syntax::NonScript)
@@ -623,11 +623,11 @@ impl Machine<'_> {
                 Item::glue(Some(0), Some(Default::default()))
             }
             Primitive::Command(Syntax::NonScript) => Item::Unknown,
-            Primitive::Command(Syntax::SetLanguage) if self.mode.within(Modes::ANY_HORIZONTAL) => Item::Node(9),
+            Primitive::Command(Syntax::SetLanguage) if self.mode.within(Modes::ANY_HORIZONTAL) => Item::Node(WHATSIT),
             Primitive::Command(Syntax::SetLanguage) if !self.mode.meets(Modes::ANY_HORIZONTAL) => return,
             _ if self.appends_nothing(p) => return,
             // otherwise a file operation is a whatsit (tex.web §§ 1350-1352)
-            Primitive::Write | Primitive::Command(Syntax::OpenOut | Syntax::CloseOut) => Item::Node(9),
+            Primitive::Write | Primitive::Command(Syntax::OpenOut | Syntax::CloseOut) => Item::Node(WHATSIT),
             // LuaTeX's `\pdfextension` adds a whatsit or nothing (LuaTeX manual § 3.2.2): no size.
             Primitive::Pdf(PdfOp::Object | PdfOp::Resources | PdfOp::Extension) => Item::Zero,
             // Commands append no size, except math material and images or forms placed as boxes

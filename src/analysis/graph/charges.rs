@@ -152,9 +152,11 @@ impl Part {
 /// A bit for where a vertex of a run stands, given the call's `place`. Few bits are taken: only what
 /// stands in the call's file has one, by line.
 fn spot(place: Span, at: Span) -> u64 {
+    /// Bits for lines of the call's file. Other files share the rest.
+    const LINE_BITS: u32 = 60;
     match at.file == place.file {
-        true => 1 << (at.line % 60),
-        false => 1 << (60 + usize::from(at.file) % 4),
+        true => 1 << (at.line % LINE_BITS),
+        false => 1 << (LINE_BITS as usize + usize::from(at.file) % (u64::BITS - LINE_BITS) as usize),
     }
 }
 
@@ -493,6 +495,7 @@ fn logged<'a, T>(
     x: impl FnOnce() -> T,
 ) -> &'a mut T {
     lately.resize(LATELY, 0);
+    // the multiplier is 2^32 over the golden ratio
     let h = key.iter().fold(0u32, |h, k| (h ^ k).wrapping_mul(0x9E37_79B1).rotate_left(15));
     let slot = &mut lately[h as usize % LATELY];
     let mut at = *slot as usize;

@@ -875,7 +875,9 @@ impl DependencyGraph {
             // Only a change unshares the vertex's chunk.
             if self.vertices[id.index()].cds != cds {
                 let vertex = &mut self.vertices[id.index()];
-                if cds.len() > 16 {
+                // Past this many, a set: `contains` scans `cds` once per condition of the vertex.
+                const SCANNED: usize = 16;
+                if cds.len() > SCANNED {
                     let keep: crate::fixed::HashSet<(NodeId, bool)> = cds.iter().map(|c| (c.on, c.taken)).collect();
                     vertex.cds.retain(|c| keep.contains(&(c.on, c.taken)));
                 } else {

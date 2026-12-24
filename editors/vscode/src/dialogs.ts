@@ -35,7 +35,7 @@ export async function openDialog(context: vscode.ExtensionContext, client: Langu
     let failed = false;
     const view = await client.sendRequest<View | null>('satex/dialog', { textDocument: { uri }, position }).then(v => v, () => { failed = true; return null; });
     if (!view) {
-        void vscode.window.showInformationMessage(failed ? 'satex: the server did not answer; try again once the analysis ends.' : 'No table or figure here that the analysis met.');
+        void vscode.window.showInformationMessage(failed ? 'SaTeX: the server did not answer; try again once the analysis ends.' : 'No table or figure here that the analysis met.');
         return;
     }
     const file = view.context.path;

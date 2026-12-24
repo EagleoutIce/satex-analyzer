@@ -231,14 +231,14 @@ Everything else is executed by the stomach.
   reads and reads further lines until the braces balance. A read at the end
   of the file gives what `\endlinechar` makes of an empty line (`\par` when
   that character has category 5, nothing when `\endlinechar` is outside
-  0..255) and closes the stream, and only then is `\ifeof` true.
+  0–255) and closes the stream, and only then is `\ifeof` true.
   ([tex.web §§ 482][tw-482]–[486][tw-486].)
 * `\detokenize` and `\meaning` write a control sequence as the escape
   character and its name, followed by a space when the name has more than one
   character or its one character has category letter *now*, `\_ ` under
   expl3's catcodes, `\_` outside them. An active character prints without
   an escape, the null control sequence as `\csname\endcsname`, and no escape
-  is printed when `\escapechar` is outside 0..255. ([tex.web § 262][tw-262].)
+  is printed when `\escapechar` is outside 0–255. ([tex.web § 262][tw-262].)
 * `\csname⟨tokens⟩\endcsname` builds a control sequence from the expansion of
   `⟨tokens⟩`, which must be character tokens. Their category codes are
   irrelevant. Only the character codes count. If the name was undefined it
@@ -347,7 +347,7 @@ without `to`) for a box that received nothing, what `\wd⟨n⟩=` set on a non-v
 unknown otherwise (a box with material is typesetting). `\ifeof` follows the
 streams.
 `\currentiftype` and `\currentifbranch` follow the condition stack.
-`\lastnodetype` is -1 until anything may have been put on a list.
+`\lastnodetype` is −1 until anything may have been put on a list.
 ([*etex_man*][etex_man] for `\ifdefined`, `\ifcsname`, `\unless`.)
 
 **[abstraction]** When the test is not decidable, `satex` analyzes every arm
@@ -444,7 +444,7 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   finite, `fil`, `fill`, `filll`. ([*TeXbook*][texbook] ch. 12.)
 * `\numexpr` and `\dimexpr` evaluate `+ - * /` with `*` and `/` binding
   tighter than `+` and `-`, left to right within one precedence level, and
-  allow parenthesised subexpressions. Division rounds to nearest, ties away
+  allow parenthesized subexpressions. Division rounds to nearest, ties away
   from zero. A multiplication immediately followed by a division is one
   scaling operation, not two rounded steps. Operators, parentheses and the
   terminator are looked for in the next non-blank token after expansion, so
@@ -452,7 +452,7 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   hold zero. One `\relax` may terminate the
   expression and is absorbed. Otherwise it ends at the first token that cannot
   continue it, and that token is not absorbed. An overflow anywhere
-  (beyond 2^31-1, or `\maxdimen` for dimensions and glue) makes the whole
+  (beyond 2³¹−1, or `\maxdimen` for dimensions and glue) makes the whole
   expression 0 with "Arithmetic overflow". ([*etex_man*][etex_man] § 3.5, [etex.ch `scan_expr`][ech-scan_expr].)
   Precisely ([etex.ch `scan_expr`][ech-scan_expr]): an operand beyond its level's bound (2³¹−1 for
   numbers and for the factor of `*` or `/`, `\maxdimen` for dimensions
@@ -480,7 +480,7 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
 * `scan_dimen` ([tex.web §§ 448][tw-448]–[461][tw-461]): the fraction is `round_decimals` of at most 17
   digits. An integer part of 2¹⁴pt or more, or a result of 2³⁰sp or more,
   is "Dimension too large" and `\maxdimen` (with its sign). `true` first
-  divides by `\mag` (`xn_over_d`). A `\mag` outside 1..32768 raises "Illegal
+  divides by `\mag` (`xn_over_d`). A `\mag` outside 1–32768 raises "Illegal
   magnification" and is set to 1000 globally ([tex.web § 288][tw-288]). A unit that is an internal dimension (`\dimen0`, `\wd0`),
   `em`, `ex` or pdfTeX's `px` scales by
   `nx_plus_y(n, v, xn_over_d(v, f, 2¹⁶))`, whose overflow is `\maxdimen`
@@ -498,7 +498,7 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
 
 * `\font\cs=⟨file name⟩` with `at ⟨dimen⟩` or `scaled ⟨number⟩` reads the
   name like `\input` does, and the space that ends it is consumed. `at`
-  outside (0, 2048pt) becomes 10pt, and `scaled` outside 1..32768 becomes
+  outside (0, 2048pt) becomes 10pt, and `scaled` outside 1–32768 becomes
   1000. A font already loaded with the same name and size (or the same
   request) is shared, so `\ifx` sees one font. ([tex.web §§ 526][tw-526], [1257][tw-1257]–[1260][tw-1260].)
 * Metrics come from the TFM file, found beside the document or under the
@@ -737,7 +737,7 @@ made, and the findings after it say they rest on it
   \next`). Its state is joined into the head's (the join of the bindings
   below, the modes united), and it goes on only when that grew the head's
   state, from the join, which covers every earlier round. Nothing grown is
-  the fixpoint, and the last round's paths are the loop's result, for every
+  the fixpoint, and the last round's paths are the loop's result, forevery
   number of passes. After `widen_after` rounds (3) every binding that still
   grows is **widened**: a meaning set to an unknown meaning (a switch to an
   undecided switch), a moving bound of an interval to the end of TeX's
@@ -814,8 +814,8 @@ made, and the findings after it say they rest on it
   it becomes one token that stands for either text (`paths-widened`).
 * **Typesetting is not modeled.** Box dimensions, the last item of a list
   and page breaks are unknown, so a conditional on them is undecided and goes
-  through the rule above. `\lastnodetype` after a box is any of 1..10, after
-  a display unknown, where TeX knows 1, 2 or -1. The list after a display is
+  through the rule above. `\lastnodetype` after a box is any of 1–10, after
+  a display unknown, where TeX knows 1, 2 or −1. The list after a display is
   not followed. The mode is tracked (§ 9).
 * **Unknown text.** What the engine yields and `satex` cannot know, a
   random number, an unknown register or parameter under `\the`, `\number`
@@ -845,7 +845,7 @@ made, and the findings after it say they rest on it
   delimiter's first tokens and the text may begin with the rest, a path
   ends the argument before those tokens. On the path where the text
   holds no delimiter the argument is exactly what was read. A runaway on
-  that path (§§ 395-396) refutes it, since the document compiles. So does
+  that path (§§ 395–396) refutes it, since the document compiles. So does
   a runaway on any path that took an arm over unknown text in the same
   command, an undelimited one included: the path is dropped while another
   arm goes on, and kept with its error when it is the last. So does an
@@ -958,7 +958,7 @@ finding that depends on such a point says so.
   an observed recursion only when the run could not see it end.
 * **Recursion depth** is widened: a macro that re-enters itself deeper than
   `limits.expansion_depth` (512), or is expanded more than
-  `limits.site_expansions` (16 384) times at one call site, the shape of every TeX loop, stops being unfolded, and
+  `limits.site_expansions` (16384) times at one call site, the shape of every TeX loop, stops being unfolded, and
   its result becomes unknown.
 * **Budgets** of two kinds. Sizes a region can grow and give back (the
   expansion stack, held tokens, the save stack) cut that region as the line

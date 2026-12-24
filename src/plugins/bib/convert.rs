@@ -400,20 +400,23 @@ fn title_key(e: &Entry) -> String {
     crate::util::equiv::key(&e.title, crate::util::equiv::Level::Letters)
 }
 
+/// A title key of at most this many bytes is too short to tell one work from another.
+const SHORT_TITLE: usize = 8;
+
 /// Whether two entries name one work: the same DOI, else the same title (and year, when both have one).
 pub fn same(a: &Entry, b: &Entry) -> bool {
     match (entry_doi(a), entry_doi(b)) {
         (Some(x), Some(y)) => x == y,
         _ => {
             let (x, y) = (title_key(a), title_key(b));
-            x.len() > 8 && x == y && (a.year.is_empty() || b.year.is_empty() || a.year == b.year)
+            x.len() > SHORT_TITLE && x == y && (a.year.is_empty() || b.year.is_empty() || a.year == b.year)
         }
     }
 }
 
 /// Keys two entries [`same`] always share one of: the DOI (`true`), the title (`false`).
 pub fn match_keys(e: &Entry) -> Vec<(bool, String)> {
-    let title = Some(title_key(e)).filter(|t| t.len() > 8);
+    let title = Some(title_key(e)).filter(|t| t.len() > SHORT_TITLE);
     entry_doi(e).map(|d| (true, d)).into_iter().chain(title.map(|t| (false, t))).collect()
 }
 

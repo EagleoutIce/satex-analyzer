@@ -105,6 +105,10 @@ fn end(r: &Record) {
     }
 }
 
+/// Seconds from the start of an engine's minute until it is reaped: one past the minute, so a build
+/// that found it usable has claimed it by then.
+const REAP_AT: u64 = 61;
+
 /// `satex --warm-reap KEEP`: starts the engine the spec in `keep` names, as its child, and ends it
 /// a second after its minute unless a build took it. It outlives the build, and the engine dies
 /// with it (`PR_SET_PDEATHSIG`): killed by whatever signal, no engine waits in its open for ever.
@@ -112,8 +116,7 @@ pub fn reap(keep: &Path) {
     let Some(mut child) = spawn(keep) else { return };
     let Some(r) = read(keep) else { return };
     let now = || crate::util::unix_now().as_secs();
-    // a second past the minute: a build that found it usable has claimed it by then
-    let over = (r.minute + 1) * 60 + 1;
+    let over = r.minute * 60 + REAP_AT;
     // a build takes it within its minute and feeds it at once; one still in its open
     // after that has no build, also when its record went with a removed keep
     while now() < over {
@@ -361,5 +364,5 @@ pub fn start(keep: &Path, dir: &Path, command: &[String], file: &str, env: &[(&s
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     // the reaper ends it a second after its minute
-    Some(61 - crate::util::unix_now().as_secs() % 60)
+    Some(REAP_AT - crate::util::unix_now().as_secs() % 60)
 }

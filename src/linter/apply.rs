@@ -13,7 +13,8 @@ use crate::project::config::Config;
 use crate::queries::query::Record;
 
 /// Fix rounds at most. Fixes settle in two or three: a clashing option moved
-/// to the first load leaves a duplicate load the next round deletes.
+/// to the first load leaves a duplicate load the next round deletes. The cap
+/// stops fixes that undo each other.
 pub const MAX_ROUNDS: usize = 8;
 /// Rounds undone at most, each one analysis for nothing.
 const MAX_UNDONE: usize = 16;
@@ -186,36 +187,39 @@ fn errors(records: &[Record]) -> usize {
     records.iter().filter(|r| r.get("severity").and_then(Json::as_str) == Some("error")).count()
 }
 
-/// The line that `at` of the file at `path` stands on once `fixes` are applied.
-fn moved(fixes: &[Planned], path: &str, at: Pos) -> u32 {
-    let before = fixes.iter().flat_map(|f| &f.edits).filter(|e| e.path == path && e.start < at);
-    let by = |e: &Edit| {
-        let made = if e.end <= at { e.replacement.matches('\n').count() } else { 0 };
-        made as i64 - i64::from(e.end.line.min(at.line)) + i64::from(e.start.line)
-    };
-    u32::try_from(i64::from(at.line) + before.map(by).sum::<i64>()).unwrap_or(1).max(1)
+/// Where `at` of the file at `path` stands once `fixes` turned `old` into `new`: a range where one of them wrote there.
+fn moved(
+    fixes: &[Planned],
+    path: &str,
+    at: Pos,
+    [old, new]: [&BTreeMap<String, String>; 2],
+) -> std::ops::RangeInclusive<Pos> {
+    let (Some(old), Some(new)) = (old.get(path), new.get(path)) else { return at..=at };
+    let (old, new) = (Text::new(old.clone()), Text::new(new.clone()));
+    let Some(place) = old.offset(at) else { return at..=at };
+    let (mut from, mut to) = (place, place);
+    for edit in fixes.iter().flat_map(|f| &f.edits).filter(|e| e.path == path) {
+        let (Some(a), Some(b)) = (old.offset(edit.start), old.offset(edit.end)) else { continue };
+        let written = edit.replacement.len();
+        match (a, b) {
+            _ if a > place => {}
+            _ if a == place && b == place => to += written,
+            _ if b <= place => (from, to) = (from + written + a - b, to + written + a - b),
+            _ => (from, to) = (from + a - place, to + a + written - place),
+        }
+    }
+    new.pos(from)..=new.pos(to)
 }
 
-/// Which of `fixes` left their finding standing: after them its place holds as many of its kind as before, less one
-/// for each fix it got.
-fn outlived(before: &[Record], after: &[Record], fixes: &[Planned]) -> Vec<bool> {
-    let on = |(code, message, path, _): Site, line| (code, message, path, Pos::new(line, 1));
-    let moved = |s: Site| {
-        let line = moved(fixes, &s.2, s.3);
-        on(s, line)
+/// Which of `fixes` left their finding standing: after them one of its kind is where it stood.
+fn outlived(after: &[Record], fixes: &[Planned], texts: [&BTreeMap<String, String>; 2]) -> Vec<bool> {
+    let after: Vec<Site> = after.iter().map(site).collect();
+    let stands = |fix: &Planned| {
+        let (code, message, path, at) = &fix.site;
+        let place = moved(fixes, path, *at, texts);
+        after.iter().any(|s| (&s.0, &s.1, &s.2) == (code, message, path) && place.contains(&s.3))
     };
-    let mut left: BTreeMap<Site, i64> = BTreeMap::new();
-    let sites: Vec<Site> = fixes.iter().map(|f| moved(f.site.clone())).collect();
-    sites.iter().for_each(|s| *left.entry(s.clone()).or_default() += 1);
-    let was = before.iter().map(|r| (moved(site(r)), -1));
-    let is = after.iter().map(site).map(|s| {
-        let line = s.3.line;
-        (on(s, line), 1)
-    });
-    for (s, by) in was.chain(is) {
-        left.entry(s).and_modify(|n| *n += by);
-    }
-    sites.iter().map(|s| left[s] > 0).collect()
+    fixes.iter().map(stands).collect()
 }
 
 /// What tells a fix undone once from others in later rounds: its rule, and each edit with the text of its line.
@@ -288,7 +292,7 @@ pub fn fixpoint(
                 texts = before;
                 break 'rounds;
             };
-            let stays = outlived(&found, &next, &done);
+            let stays = outlived(&next, &done, [&before, &texts]);
             let more = errors(&next).saturating_sub(errors(&found));
             if more == 0 && !stays.contains(&true) && (done.len() == 1 || !new_errors(&found, &next)) {
                 applied += done.len();
@@ -349,7 +353,7 @@ pub fn write(outcome: &Outcome) -> Result<(), String> {
 
 /// Context lines around a change, as `diff -u` prints them.
 const CONTEXT: usize = 3;
-/// Beyond this many cells the line diff replaces the changed region whole.
+/// Beyond this many cells (64 MiB of `u32`) the line diff replaces the changed region whole.
 const MAX_TABLE: usize = 1 << 24;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -536,30 +540,15 @@ mod tests {
             end: Pos::new(1, end),
             replacement: text.into(),
         };
+        let fix = |code: &str, edit| Planned {
+            rank: 0,
+            code: code.into(),
+            place: "1".into(),
+            edits: vec![edit],
+            site: (code.into(), String::new(), "virtual.tex".into(), Pos::new(1, 1)),
+        };
         let mut texts = BTreeMap::from([("virtual.tex".to_string(), "abcdef\n".to_string())]);
-        let fixes = vec![
-            Planned {
-                rank: 0,
-                code: "one".into(),
-                place: "1".into(),
-                edits: vec![edit(2, 4, "X")],
-                site: Default::default(),
-            },
-            Planned {
-                rank: 0,
-                code: "two".into(),
-                place: "2".into(),
-                edits: vec![edit(3, 5, "Y")],
-                site: Default::default(),
-            },
-            Planned {
-                rank: 0,
-                code: "three".into(),
-                place: "3".into(),
-                edits: vec![edit(5, 5, "+")],
-                site: Default::default(),
-            },
-        ];
+        let fixes = vec![fix("one", edit(2, 4, "X")), fix("two", edit(3, 5, "Y")), fix("three", edit(5, 5, "+"))];
         let mut skipped = Vec::new();
         assert_eq!(apply_round(&mut texts, fixes, &mut skipped).len(), 2);
         assert_eq!(texts["virtual.tex"], "aXd+ef\n");

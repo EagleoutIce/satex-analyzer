@@ -1,8 +1,8 @@
-# Developing satex
+# Developing SaTeX
 
-Building, testing, debugging and documenting satex itself.
-For using satex, see the [README](../README.md). For contribution guidelines (hooks, commit messages), see [CONTRIBUTING](../CONTRIBUTING.md).
-For what satex computes and why, see [SEMANTICS](../SEMANTICS.md) and the [domains](wiki/domains.md) page.
+Building, testing, debugging and documenting SaTeX itself.
+For using SaTeX, see the [README](../README.md). For contribution guidelines (hooks, commit messages), see [CONTRIBUTING](../CONTRIBUTING.md).
+For what SaTeX computes and why, see [SEMANTICS](../SEMANTICS.md) and the [domains](wiki/domains.md) page.
 
 ## Setup
 
@@ -109,7 +109,7 @@ cargo test --profile fast --test it -- latex::cloud   # tests whose name contain
 | tier | runs | use it |
 | --- | --- | --- |
 | `changed` | the tests `tests/changed-map.txt` maps `git diff HEAD` and untracked files to (`tests/it/<m>.rs` to `<m>::`), last failures first, cheap before dear. A `src/` path without a rule adds `quick` | after every edit |
-| `quick` | tests under 1 s, the cheapest test of every module, tests not measured yet | when nothing maps, or a broad check |
+| `quick` | tests under 1 s, the cheapest test of every module, tests not measured yet | when nothing maps, or a broad check |
 | `fast` | all but `tests/slow.txt` and `tests/known-red.txt`, plus the unit tests | before a commit |
 | `slow` | `tests/slow.txt` | before a push |
 | `reds` | each known red alone, says which turned green | after a root fix |
@@ -164,7 +164,7 @@ CI runs the suite on the current TeX Live and on TeX Live 2022 and 2019.
 `tests/texlive.yaml` lists the local installations by year, and `TEXLIVE=<year>` runs against one: `TEXLIVE=2019 scripts/t.sh xref::` puts its binaries first on `PATH`.
 `TEXLIVE` also takes an installation directory. `scripts/test-tier.sh` and `scripts/ci-test.sh` accept it too.
 The same file lists tests that do not run on a TeX Live older than a given year, each with the feature that installation lacks.
-A test that satex gets wrong on an old TeX Live is a bug. It stays red and is not listed there.
+A test that SaTeX gets wrong on an old TeX Live is a bug. It stays red and is not listed there.
 
 ### Memory
 
@@ -172,7 +172,7 @@ The test binary counts its allocations like `satex` does, and every test
 config sets `limits.memory` and the hard ceiling (see `tests/it/support.rs`), so a
 runaway test stops or aborts itself below the cgroup cap instead of taking the
 machine's memory. For experiments, run
-heavy commands in a capped cgroup that sits above satex's own limit:
+heavy commands in a capped cgroup that sits above SaTeX's own limit:
 
 ```sh
 systemd-run --user --scope -q -p MemoryMax=10G -p MemorySwapMax=0 cargo test --profile fast --test it
@@ -181,8 +181,8 @@ systemd-run --user --scope -q -p MemoryMax=10G -p MemorySwapMax=0 cargo test --p
 ## Caches
 
 The first run interprets the LaTeX kernel and stores it as a format in the cache directory.
-Every package gets its own cache. Both are tied to the satex build, so the first run after a rebuild takes 20–30 seconds longer.
-satex shows a progress bar to the terminal while the cache builds.
+Every package gets its own cache. Both are tied to the SaTeX build, so the first run after a rebuild takes 20–30 seconds longer.
+SaTeX shows a progress bar to the terminal while the cache builds.
 
 `SATEX_CACHE=<dir>` points a run at another cache directory, for example an
 empty one to measure a cold start.
@@ -312,7 +312,7 @@ The landing page's showcase images come from a served playground.
 `doc/site/showcase/shots.json` lists each widget: its example, the steps that open it, the crop and the caption.
 `node doc/site/showcase/capture.mjs http://127.0.0.1:8000/` takes each one in light and dark and writes AVIF, WebP and PNG to `doc/site/showcase/img`.
 Entries marked `"server": true` (the PDF, the log and the landing page's typing demo) need the compile server of `cargo playground`. The site build starts `satex-playground --dev` on its output for them when that binary stands beside `--satex`. Else it keeps their last images: run `ONLY=pdf,runaway,typing node doc/site/showcase/capture.mjs http://127.0.0.1:8000/` while `cargo playground` serves.
-Each entry gets `budget` ms (90 s by default, `shots.json`) for its steps, and a build runs two captures at a time.
+Each entry gets `budget` ms (90 s by default, `shots.json`) for its steps, and a build runs two captures at a time.
 It needs Chromium, ImageMagick, `avifenc`, `pngquant` and `optipng`.
 Images in git are as small as they get without loss: run `optipng -o5 -strip all` on a PNG added by hand.
 `build.py` copies the images and sizes each one in the page.
@@ -349,7 +349,7 @@ python3 scripts/bench.py --ab OLD NEW --scenario edit gen:bigbuild-8   # rebuild
 python3 scripts/bench.py --ab NEW NEW --args-new "--set cache.files=true"
 ```
 
-A speedup counts only when the findings, steps, build runs and pages of both binaries agree. The verdict is the median of the paired CPU-time ratios with a 95 % bootstrap interval and a sign test. Wall time is shown but never compared. Fewer than six pairs cannot show a change.
+A speedup counts only when the findings, steps, build runs and pages of both binaries agree. The verdict is the median of the paired CPU-time ratios with a 95% bootstrap interval and a sign test. Wall time is shown but never compared. Fewer than six pairs cannot show a change.
 
 - `--scenario build` measures a whole build with warm package caches. `edit` measures a rebuild after one changed comment line. `cold` empties the cache before every run.
 - `gen:bigbuild-N` generates a document of N chapters with TikZ, biblatex, microtype, cleveref and varioref.
@@ -357,7 +357,7 @@ A speedup counts only when the findings, steps, build runs and pages of both bin
 
 ## Analysis internals
 
-These notes explain behaviour a contributor must keep. The user-facing rules are in [SEMANTICS](../SEMANTICS.md).
+These notes explain behavior a contributor must keep. The user-facing rules are in [SEMANTICS](../SEMANTICS.md).
 
 - **Lua runtime.** A `\directlua` chunk runs in one Lua 5.3 state. The engine's Lua libraries are effects on the machine, and the rest of the standard library runs as stock Lua. A value SaTeX does not know is an unknown value. A truth test of it, a comparison, or passing it to the engine stops the run. A run that stopped at such a test runs again once per outcome, at most `lua.outcomes` times. A package cache keeps each run's text and the answers its library calls got. Serving the package runs that Lua again under those answers, and a run that asks another call or gets another outcome refuses the cache. Every library function that reads something outside Lua (a file, the environment, `fmtutil.cnf`) must note it as a read of the load or end the recording (`spoil_recording`). The vendored Lua walks string keys and sorts in one fixed order for this (`vendor/lua/SATEX.patch`).
 - **Keys from written files.** Each line a `\write` hands an opened file runs in a copy of the kernel state at `\begin{document}`. A line that defines `\r@k` or `\b@k` declares the key `k`. A `\citation` or `\bibcite` names a citation, and a `.bib` name is a bibliography. A key declared by a call in the document's own files (for example `\newglossaryentry{k}`) is declared the same way during the run.

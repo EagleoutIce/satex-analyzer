@@ -89,7 +89,7 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
     let bodies: Vec<&str> =
         all.split("\\begin{tikzpicture}").skip(1).map(|b| b.split("\\end{tikzpicture}").next().unwrap_or(b)).collect();
     let command =
-        all.match_indices("\\tikz").any(|(i, _)| !all[i + 5..].starts_with(|c: char| c.is_ascii_alphabetic()));
+        all.match_indices("\\tikz").any(|(i, m)| !all[i + m.len()..].starts_with(|c: char| c.is_ascii_alphabetic()));
     let names = defined(&all);
     let labels = labels(&read, dir);
     let inside = |b: &&str| {
@@ -111,7 +111,8 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
 /// Whether the document may load memoize: its source names it, or the last pass opened `memoize.sty` in its `log`.
 /// Not the `.fls`: TikZ looks for `memoize.sty` without loading it. [`PRETEX`] is harmless where memoize is not loaded, so a guess suffices.
 pub fn may_load(source: &str, log: &Path) -> bool {
-    source.contains("memoize") || std::fs::read(log).is_ok_and(|l| l.windows(12).any(|w| w == b"/memoize.sty"))
+    let sty = b"/memoize.sty";
+    source.contains("memoize") || std::fs::read(log).is_ok_and(|l| l.windows(sty.len()).any(|w| w == sty))
 }
 
 /// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`) whose file is missing: path, page, width, height.

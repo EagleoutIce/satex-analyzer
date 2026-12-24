@@ -15,7 +15,7 @@ jobs:
       - uses: EagleoutIce/satex-analyzer@vX.Y.Z
 ```
 
-Replace `vX.Y.Z` with the release tag you want to use, the action then installs that same release of SaTeX. The action installs the release binary, installs TeX Live if the runner has none, restores the caches, and runs `satex lint`. Without `files` it lints every root document in the working directory, as `satex lint` does.
+Replace `vX.Y.Z` with the release tag you want to use. The action then installs that same release of SaTeX. The action installs the release binary, installs TeX Live if the runner has none, restores the caches, and runs `satex lint`. Without `files` it lints every root document in the working directory, as `satex lint` does.
 
 ## Inputs
 
@@ -24,11 +24,11 @@ Replace `vX.Y.Z` with the release tag you want to use, the action then installs 
 | `files` | discover | Root documents, separated by whitespace. |
 | `args` | none | Extra arguments for `satex lint`, such as `--texlive 2022..`. |
 | `format` | `github` | `github` writes annotations. `sarif` writes files to `sarif-dir`. Any other `satex lint` format goes to the log. |
-| `fail-on` | satex's default | Passed as `satex lint --fail-on`: `error`, `warning`, `incomplete` or `never`. The default fails on errors. |
+| `fail-on` | SaTeX's default | Passed as `satex lint --fail-on`: `error`, `warning`, `incomplete` or `never`. The default fails on errors. |
 | `upload-sarif` | `false` | With `format: sarif`, upload the files to code scanning. |
 | `sarif-dir` | `satex-sarif` | Directory of the SARIF files, one per root document. |
 | `version` | the action's tag | A release tag such as `v1.2.3`, or `latest`. Any other ref uses `latest`. |
-| `binary` | none | A satex binary to use instead of a download. |
+| `binary` | none | A SaTeX binary to use instead of a download. |
 | `texlive` | `auto` | `auto` installs TeX Live only when the runner has none. `true` always, `false` never. |
 | `texlive-version` | `latest` | The release to install, a year or `latest`. |
 | `texlive-packages` | none | More TeX Live packages, one per line, next to `scheme-small`. |
@@ -66,7 +66,7 @@ The findings show up under Security, Code scanning. `fail-on: never` leaves the 
 
 ## Exit codes
 
-The action keeps the exit code of `satex lint`. By default it is non-zero when the run finds an error or stops early. `fail-on` changes the threshold, `never` always exits 0. It is also non-zero when satex could not run (see the [command line page](cli.md#exit-codes)).
+The action keeps the exit code of `satex lint`. By default it is non-zero when the run finds an error. `fail-on` changes the threshold: `incomplete` also fails a run that stops early, and `never` always exits 0. It is also non-zero when SaTeX could not run (see the [command line page](cli.md#exit-codes)).
 
 ## Other CI systems
 

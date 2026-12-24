@@ -66,7 +66,8 @@ pub fn export(
     } else {
         let _ = writeln!(
             out,
-            "exported {count} cache file(s), {}, to {}",
+            "exported {}, {}, to {}",
+            crate::util::plural(count, "cache file"),
             bytesize::ByteSize(bytes.len() as u64),
             target.display()
         );
@@ -116,7 +117,8 @@ pub fn import(directory: &Path, source: &Path, json: bool, out: &mut impl Write)
             let _ =
                 writeln!(out, "{}", if line.starts_with("skipped") { line.clone() } else { format!("skipped {line}") });
         }
-        let _ = writeln!(out, "imported {imported} cache file(s) into {}", directory.display());
+        let imported = crate::util::plural(imported, "cache file");
+        let _ = writeln!(out, "imported {imported} into {}", directory.display());
     }
     Ok(())
 }

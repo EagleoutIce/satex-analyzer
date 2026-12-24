@@ -85,7 +85,7 @@ struct Cli {
     threads: Option<usize>,
 
     /// Report progress: files read (-v), every 100k tokens (-vv), every
-    /// expansion (-vvv).
+    /// expansion (-vvv), the costliest lines (-vvvv).
     #[arg(short, long, global = true, action = clap::ArgAction::Count, help_heading = "Output")]
     verbose: u8,
 
@@ -197,6 +197,7 @@ fn main() {
     }));
     _ = satex::caches::document::JUDGE.set(satex::lsp::output_fresh);
     // a format dumped aside of a build (src/cli/compile.rs): not a command of the user's
+    // seven: the flag, its five values and `shell`
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(7).collect();
     // a latexmk pass asking for the format (src/cli/compile.rs): the option on stdout, or nothing
     if let [flag, dir, file, job, root, keep, rest @ ..] = &args[..]

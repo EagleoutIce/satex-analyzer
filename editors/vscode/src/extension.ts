@@ -98,7 +98,7 @@ function rootFile(editor: vscode.TextEditor): { root: string; dir: string } {
 
 /** False (with a hint) for a document with no file on disk, which the CLI cannot read. */
 function saved(document: vscode.TextDocument): boolean {
-    if (!onDisk(document.uri)) { void vscode.window.showWarningMessage('satex: save the file first.'); }
+    if (!onDisk(document.uri)) { void vscode.window.showWarningMessage('SaTeX: save the file first.'); }
     return onDisk(document.uri);
 }
 
@@ -131,7 +131,7 @@ async function traceAtCursor(): Promise<void> {
     } catch (error) {
         trace.appendLine(String(error));
         trace.show(true);
-        void vscode.window.showErrorMessage('satex: trace failed, see the output channel "satex trace".');
+        void vscode.window.showErrorMessage('SaTeX: trace failed, see the output channel “satex trace”.');
     }
 }
 
@@ -145,10 +145,10 @@ let compiling = false;
 async function compile(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !binaryPath) { return offline(!binaryPath); }
-    if (compiling) { void vscode.window.showInformationMessage('satex: a build is running.'); return; }
+    if (compiling) { void vscode.window.showInformationMessage('SaTeX: a build is running.'); return; }
     // A build runs the project's own code (its latexmkrc): only where the workspace is trusted.
     if (!vscode.workspace.isTrusted) {
-        void vscode.window.showWarningMessage('satex: compile runs the project\'s latexmkrc; trust this workspace to build it.');
+        void vscode.window.showWarningMessage('SaTeX: compile runs the project’s latexmkrc; trust this workspace to build it.');
         return;
     }
     if (!saved(editor.document)) { return; }
@@ -165,7 +165,7 @@ async function compile(): Promise<void> {
         child.on('error', error => { build.appendLine(String(error)); resolve(undefined); });
         child.on('close', () => resolve(parseBuild(stdout)));
     })).catch((error: unknown) => { build.appendLine(String(error)); return undefined; }).finally(() => { compiling = false; });
-    if (!files) { void vscode.window.showErrorMessage('satex: the build gave no findings, see the output "satex build".'); return; }
+    if (!files) { void vscode.window.showErrorMessage('SaTeX: the build gave no findings, see the output “satex build”.'); return; }
     // The server's own conversion: the same ranges, severities and codes as its findings.
     const convert = client?.protocol2CodeConverter;
     for (const file of files) {
@@ -250,7 +250,7 @@ function configChanged(e: vscode.ConfigurationChangeEvent): void {
 }
 
 /**
- * LaTeX Workshop lints with chktex too: offer once to leave linting to satex,
+ * LaTeX Workshop lints with ChkTeX too: offer once to leave linting to satex,
  * so a finding is not reported twice. Its build, viewer and snippets stay.
  */
 async function harmonize(context: vscode.ExtensionContext): Promise<void> {
@@ -261,9 +261,9 @@ async function harmonize(context: vscode.ExtensionContext): Promise<void> {
         return;
     }
     await context.globalState.update(key, true);
-    const off = 'Turn off chktex';
+    const off = 'Turn off ChkTeX';
     const answer = await vscode.window.showInformationMessage(
-        'LaTeX Workshop lints with chktex, and satex reports the same and more. Turn LaTeX Workshop\'s chktex linting off?',
+        'LaTeX Workshop lints with ChkTeX, and SaTeX reports the same and more. Turn LaTeX Workshop’s ChkTeX linting off?',
         off, 'Keep both');
     if (answer === off) {
         await workshop.update('linting.chktex.enabled', false, vscode.ConfigurationTarget.Global);

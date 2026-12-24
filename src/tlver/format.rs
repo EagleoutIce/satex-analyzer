@@ -14,8 +14,12 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const MAGIC: &[u8; 8] = b"SATEXTLV";
-/// Keys per bucket, about: a bucket decodes in well under a millisecond.
+/// The magic and the header frame's length, before the frame.
+const PREFIX: usize = MAGIC.len() + size_of::<u64>();
+/// Keys per bucket, about: a lookup decodes only its bucket.
 const PER_BUCKET: usize = 256;
+/// Small files over write speed: a database is written once and read often.
+pub const ZSTD_LEVEL: i32 = 19;
 
 /// How a file wrote a name, one bit each; 0 is "not recorded". The footprint of a run fills them:
 /// `BLIND` wrote without reading the name first (`\def`), `TEST` read whether it is defined
@@ -108,7 +112,7 @@ fn bucket(name: &str, n: usize) -> usize {
 
 fn pack<T: Serialize>(value: &T) -> Vec<u8> {
     let raw = postcard::to_allocvec(value).expect("postcard encodes plain data");
-    zstd::bulk::compress(&raw, 19).expect("zstd compresses a buffer")
+    zstd::bulk::compress(&raw, ZSTD_LEVEL).expect("zstd compresses a buffer")
 }
 
 fn unpack<T: for<'a> Deserialize<'a>>(bytes: &[u8]) -> Result<T, DbError> {
@@ -254,18 +258,20 @@ pub struct Db {
 impl Db {
     pub fn open(bytes: Vec<u8>) -> Result<Db, DbError> {
         let corrupt = || DbError::Corrupt("truncated".into());
-        if bytes.get(..8) != Some(MAGIC.as_slice()) {
+        if bytes.get(..MAGIC.len()) != Some(MAGIC.as_slice()) {
             return Err(DbError::Corrupt("not a tlver database".into()));
         }
-        let len = u64::from_le_bytes(bytes.get(8..16).ok_or_else(corrupt)?.try_into().map_err(|_| corrupt())?) as usize;
-        let frame = bytes.get(16..16 + len).ok_or_else(corrupt)?;
+        let len =
+            u64::from_le_bytes(bytes.get(MAGIC.len()..PREFIX).ok_or_else(corrupt)?.try_into().map_err(|_| corrupt())?)
+                as usize;
+        let frame = bytes.get(PREFIX..PREFIX + len).ok_or_else(corrupt)?;
         let raw = zstd::stream::decode_all(frame).map_err(|e| DbError::Corrupt(e.to_string()))?;
         let extractor = extractor_of(&raw);
         if extractor != EXTRACTOR {
             return Err(DbError::Stale(extractor));
         }
         let header: Header = postcard::from_bytes(&raw).map_err(|e| DbError::Corrupt(e.to_string()))?;
-        let body = bytes[16 + len..].to_vec();
+        let body = bytes[PREFIX + len..].to_vec();
         let n = body.len();
         if header.loads.last().is_some_and(|&e| e as usize != n) {
             return Err(corrupt());

@@ -254,7 +254,9 @@ fn wiki_prose_uses_one_name_per_concept() {
     // (page, needle in the line): the word is the right one there
     let allowed = [
         ("challenges", "Conditionals branch on"),
-        ("challenges", "A build runs pdflatex"),
+        ("lints", "brings a build file with code"),
+        ("lints", "A program started by `\\write18`"),
+        ("challenges", "A build runs `pdflatex`"),
         ("configuration", "SaTeX merges"),
         ("configuration", "Mappings merge"),
         ("configuration", "It merges after"),

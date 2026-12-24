@@ -4,7 +4,7 @@
 
 This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results)).
 
-`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error, as is comparing with `<`, `<=`, `>` or `>=` to what is no number, or a name given to a query that takes none. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error, as is comparing a field that is not a number with `<`, `<=`, `>` or `>=`, or giving a name to a query that takes none. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `keys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
 A value the run does not know shows as what it may be, alike in every query: `⟨0 to 9⟩` is a number in that range, `{a|b}` one of these texts, `⟨?⟩` or `…` any text.
 
@@ -147,9 +147,7 @@ Other options:
 
 The mouse wheel steps too. `--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere.
 
-Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. Keys from a pipe work, and the end of the input runs on.
-
-`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead. Each line is one key: Enter or `e` for the next step, `o` over the call, `l` the next line, `s LINE` to a line, `c` to run on and `q` to quit. `?` lists the keys, and an unknown key says so and steps nowhere.
+Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. `?` lists the keys, and an unknown key says so and steps nowhere. Keys from a pipe work, and the end of the input runs on.
 
 In the playground, right-click a command and choose **Trace expansion**. The dialog shows the call's steps as a tree by `depth`. Steps of packages and the kernel fold into one row per call until *show package and kernel steps* is on, as `--include-internal` does. When the run forked, a menu picks one path or the joined view, which holds the steps all paths share and then those after the last choice. Right steps to the next step, Shift+Right over a call, Up out of it and Left back. The steps export as JSON or CSV.
 
@@ -301,15 +299,13 @@ PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel'
 
 ### diagnostics
 
-Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and the rest of the internal diagnostics distinct from the [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
+Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and other internal diagnostics that are not [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
 
 {{run(6): satex query diagnostics -f samples/paper.tex}}
 
 ### gaps
 
-Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list.
-
-{{run(6): satex query gaps -f doc/src/wiki/challenges/06-unknown.tex}}
+Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list. Most documents have none, and the answer is empty.
 
 ### plugins
 

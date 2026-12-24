@@ -597,7 +597,7 @@ impl Machine<'_> {
             if paths.top
                 && let Some(hot) = &mut self.out.hot
             {
-                hot.by_paths[live_before.min(7)] += self.out.steps - steps_before;
+                hot.by_paths[live_before.min(hot.by_paths.len() - 1)] += self.out.steps - steps_before;
             }
             self.waiting = paths.parked.len() + paths.done.len();
             // The peak only matters past the lower one, so the walk over the groups is skipped.
@@ -3360,7 +3360,11 @@ impl Machine<'_> {
         }
         let mut places: Vec<(String, Vec<usize>)> = places.into_iter().collect();
         places.sort_by_key(|p| std::cmp::Reverse(p.1.len()));
-        crate::util::progress::note!("satex: {} paths waiting, at {} places:", paths.parked.len(), places.len());
+        crate::util::progress::note!(
+            "satex: {} waiting, at {}:",
+            crate::util::plural(paths.parked.len(), "path"),
+            crate::util::plural(places.len(), "place")
+        );
         for (at, which) in places.into_iter().take(SHOWN) {
             // What keeps the first two paths apart.
             let apart = match which.as_slice() {
@@ -4451,6 +4455,11 @@ mod loop_table_tests {
 /// Tokens [`Machine::certain_head`] looks ahead at most: operands beyond are not certain.
 const AHEAD: usize = 48;
 
+/// How deep [`Machine::certain_expansion`] follows macros in an `\edef` body, and the tokens it looks at. Past either,
+/// the body is not certain, which keeps the check cheap.
+const EXPANSION_DEPTH: u8 = 4;
+const EXPANSION_TOKENS: u16 = 256;
+
 /// Whether a command meaning `m` may be one [`Machine::certain_command`] accepts.
 #[inline]
 fn may_be_certain(m: &Meaning) -> bool {
@@ -4801,7 +4810,7 @@ impl Machine<'_> {
             let body = &rest[1 + params..];
             return rest[1..1 + params].iter().all(|t| self.concrete(t))
                 && body.first().is_some_and(|t| matches!(t.tok, Tok::Chr(_, Catcode::Begin)))
-                && self.certain_expansion(&body[1..], true, 4, &mut 256).is_some();
+                && self.certain_expansion(&body[1..], true, EXPANSION_DEPTH, &mut { EXPANSION_TOKENS }).is_some();
         }
         let mut depth = 0usize;
         for t in &rest[1..] {

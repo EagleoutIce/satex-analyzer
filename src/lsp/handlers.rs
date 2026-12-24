@@ -716,8 +716,11 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             // a long body, one statement per line (`type_plugins.pretty`)
             let most = analysis.settings.type_plugins.pretty.lines;
             let lines: Vec<&str> = pretty.lines().collect();
-            let cut =
-                if lines.len() > most { format!("\n… {} more lines", lines.len() - most) } else { String::new() };
+            let cut = if lines.len() > most {
+                format!("\n… {}", crate::util::plural(lines.len() - most, "more line"))
+            } else {
+                String::new()
+            };
             markdown.push_str(&format!(
                 "Expands to\n{}\n\n",
                 block(&format!("{}{cut}", lines[..lines.len().min(most)].join("\n")))
@@ -731,7 +734,8 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             // the body as TeX prints it, first lines only
             let pretty = &analysis.settings.type_plugins.pretty;
             let (shown, more) = first_lines(body, pretty.width, pretty.lines);
-            let cut = if more > 0 { format!("\n… {more} more characters") } else { String::new() };
+            let cut =
+                if more > 0 { format!("\n… {}", crate::util::plural(more, "more character")) } else { String::new() };
             markdown.push_str(&format!("Expands to\n{}\n\n", block(&format!("{shown}{cut}"))));
         } else if let Some(body) = text("body").filter(|b| {
             // a primitive, or a name standing for itself, expands to nothing worth a line
@@ -2888,17 +2892,20 @@ fn project_files(analysis: &Analysis, exts: &[&str]) -> Vec<String> {
     // Names resolve from the root document's directory, as the run reads them.
     let root = &crate::project::paths::dir_of(Path::new(analysis.file_name(analysis.main_file)));
     let mut out = Vec::new();
+    // bound the walk of a huge tree: entries read per directory, directories waiting
+    const DIR_ENTRIES: usize = 2_000;
+    const DIR_STACK: usize = 64;
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten().take(2_000) {
+        for entry in entries.flatten().take(DIR_ENTRIES) {
             let path = entry.path();
             let hidden = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'));
             if hidden || path.starts_with(root.join("target")) {
                 continue;
             }
             if path.is_dir() {
-                if stack.len() < 64 {
+                if stack.len() < DIR_STACK {
                     stack.push(path);
                 }
             } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -3249,7 +3256,7 @@ fn command_items(
         let mac = meaning.as_macro().map(|m| &**m);
         let Some(read) = query::call_items(analysis, sym, mac, i < probes) else {
             // a body that ends in a command may read on: say so, the name alone is written
-            if mac.is_some_and(query::hands_on) {
+            if mac.is_some_and(|m| query::hands_on(analysis, m)) {
                 let said = "arguments not known, writes the name only";
                 item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
                     Some((usage, by)) => format!("{usage}, {said}  ({by}"),
@@ -3450,8 +3457,10 @@ fn text_around(analysis: &Analysis, doc: &Text, file: crate::engine::tex::FileId
 /// too) opened since the paragraph began and not closed. Read from the text as typed, which
 /// the last run may not have seen.
 fn in_math(doc: &Text, pos: Pos, environments: &[String]) -> bool {
+    // bounds the work per request in a text without blank lines
+    const SCAN_LINES: u32 = 200;
     let mut lines = Vec::new();
-    for l in (pos.line.saturating_sub(200).max(1)..=pos.line).rev() {
+    for l in (pos.line.saturating_sub(SCAN_LINES).max(1)..=pos.line).rev() {
         let line = doc.line(l);
         let line = if l == pos.line { split_col(line, pos.col).0 } else { line };
         if l != pos.line && line.trim().is_empty() {

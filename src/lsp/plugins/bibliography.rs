@@ -348,7 +348,7 @@ fn bibitem(cx: &Cx, l: &List, i: &Item) -> Json {
     })
 }
 
-/// The last year a text names.
+/// The last year a text names: four digits from 1500 to 2099, so that other numbers do not count.
 fn year_of(text: &str) -> Option<String> {
     let b = text.as_bytes();
     (0..b.len().saturating_sub(3))

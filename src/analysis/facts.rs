@@ -634,7 +634,7 @@ impl Align {
             Align::Cell => "cell".into(),
             Align::Row => "row".into(),
             Align::End => "end".into(),
-            Align::BoxTo(width) => format!("box {:.2}", width as f64 / 65536.0),
+            Align::BoxTo(width) => format!("box {:.2}", width as f64 / crate::engine::value::UNIT as f64),
             Align::BoxEnd => "boxend".into(),
             Align::Leaders => "leaders".into(),
             Align::Break => "break".into(),

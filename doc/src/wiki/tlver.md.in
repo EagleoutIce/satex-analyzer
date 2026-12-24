@@ -13,7 +13,7 @@ Per release (one TeX Live year), the database knows:
 | every TeX input file below `texmf-dist/tex`, its TeX Live package and its content digest | the tree, `tlpkg/texlive.tlpdb` |
 | each file's identification: date and version of `\ProvidesPackage` and relatives | the file's first lines |
 | the kernel's date and patch level | `\fmtversion` in `latex.ltx` |
-| the control sequences each file defines, with their kind (macro, register, expl3 function, ...) and how it wrote them | a SaTeX run of the file on that tree |
+| the control sequences each file defines, with their kind (macro, register, expl3 function, …) and how it wrote them | a SaTeX run of the file on that tree |
 | a package's options declared with `\DeclareOption` | the `\ds@option` definitions of that run, kept although `\ProcessOptions` relaxes them |
 | the files each file loads | the loads of that run |
 | the names each file reads without defining them first | the footprint of that run (a section the extractor fills once runs record reads) |

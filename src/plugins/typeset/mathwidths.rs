@@ -46,6 +46,7 @@ fn metrics(facts: &mut Facts, symbol: &str, table: &str) -> Option<[f64; 4]> {
     if !(0..0x8000).contains(&code) {
         return None;
     }
+    // a mathcode's hex digits: class, family, two of slot
     let (fam, slot) = ((code >> 8) & 0xf, (code & 0xff) as u32);
     // the family's font as the run left it: a write through an unknown family number leaves every one unknown
     if facts.engine_value(&format!("{table}.{}any", crate::engine::commands::ENGINE)).is_some() {

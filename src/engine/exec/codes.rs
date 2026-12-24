@@ -6,6 +6,9 @@ fn to_char(n: i64) -> Option<char> {
     u32::try_from(n).ok().and_then(char::from_u32)
 }
 
+/// tex.web § 232: the highest category code.
+const MAX_CATCODE: i64 = 15;
+
 impl Machine<'_> {
     /// A code known by its interval may be one the table `name` refuses (tex.web § 1232).
     fn may_be_no_code(&mut self, name: &str, code: Option<Num>, (most, signed): (i64, bool), span: Span) {
@@ -233,8 +236,8 @@ impl Machine<'_> {
         let cat = self.scan_number();
         let cat_abs = self.abs.take();
         // tex.web § 1232, as for the other codes ([`Machine::assign_char_code`])
-        let cat = cat.map(|n| self.valid_code("catcode", n, (15, false), span));
-        self.may_be_no_code("catcode", cat_abs, (15, false), span);
+        let cat = cat.map(|n| self.valid_code("catcode", n, (MAX_CATCODE, false), span));
+        self.may_be_no_code("catcode", cat_abs, (MAX_CATCODE, false), span);
         self.abs_exact = None;
         let catcode = cat.and_then(|n| Catcode::from_u8(n as u8));
         // An unknown `\globaldefs` was made global to be widened ([`Machine::scoped`]).
@@ -256,7 +259,9 @@ impl Machine<'_> {
         // The categories the value may be, one bit each.
         let cats: u16 = match (catcode, cat_abs) {
             (Some(c), _) => 1 << c as u8,
-            (None, Some(n)) if n.lo <= 15 && n.hi >= 0 => (n.lo.max(0)..=n.hi.min(15)).fold(0, |m, k| m | 1 << k),
+            (None, Some(n)) if n.lo <= MAX_CATCODE && n.hi >= 0 => {
+                (n.lo.max(0)..=n.hi.min(MAX_CATCODE)).fold(0, |m, k| m | 1 << k)
+            }
             _ => u16::MAX,
         };
         let (Some(ch), Some(catcode)) = (chars.as_ref().filter(|c| c.len() == 1).map(|c| c[0]), catcode) else {

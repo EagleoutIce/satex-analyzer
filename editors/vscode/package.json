@@ -35,7 +35,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In a workspace that is not trusted, satex analyzes but does not build: `satex: compile` runs latexmk, which runs the project's latexmkrc.",
+      "description": "In a workspace that is not trusted, SaTeX analyzes but does not build: `satex: compile` runs latexmk, which runs the project’s latexmkrc.",
       "restrictedConfigurations": [
         "satex.rootFile"
       ]
@@ -43,7 +43,7 @@
   },
   "contributes": {
     "configuration": {
-      "title": "satex",
+      "title": "SaTeX",
       "properties": {
         "satex.path": {
           "type": "string",
@@ -59,12 +59,12 @@
             "verbose"
           ],
           "default": "off",
-          "description": "Trace the communication between VS Code and the satex language server."
+          "description": "Trace the communication between VS Code and the SaTeX language server."
         },
         "satex.statusBar.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show satex in the status bar: what it caches or analyzes, then its errors and warnings."
+          "description": "Show SaTeX in the status bar: what it caches or analyzes, then its errors and warnings."
         },
         "satex.findings.whileAnalyzing": {
           "type": "string",
@@ -79,7 +79,7 @@
             "Keep them, their source saying they may change."
           ],
           "default": "hide",
-          "description": "What the Problems view shows of satex's findings while a newer analysis runs."
+          "description": "What the Problems view shows of SaTeX’s findings while a newer analysis runs."
         },
         "satex.server.maxCores": {
           "type": "number",
@@ -103,7 +103,7 @@
           "type": "string",
           "default": "2GiB",
           "scope": "machine",
-          "markdownDescription": "Most memory one analysis of the language server may hold, such as `2GiB`. It stops cleanly beyond it. Empty: satex's own limit (`limits.memory`)."
+          "markdownDescription": "Most memory one analysis of the language server may hold, such as `2GiB`. It stops cleanly beyond it. Empty: SaTeX’s own limit (`limits.memory`)."
         },
         "satex.rootFile": {
           "type": "string",

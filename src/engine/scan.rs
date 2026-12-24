@@ -7,7 +7,8 @@ use crate::analysis::machine::Machine;
 use crate::engine::builtins::Primitive;
 use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
-    Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN, mult_and_add,
+    Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, MAX_INT_DIGITS, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN,
+    mult_and_add,
 };
 
 /// What a dimension's digits may be before its unit: the integer part's
@@ -35,7 +36,7 @@ pub(crate) fn printed_number(text: &[Token], interner: &Interner) -> Option<Num>
             printed_number(rest, interner).filter(|n| n.lo > 0).map(|n| n.neg())
         }
         [t] if let Some(num) = t.cs().and_then(|s| typed_range(interner.name(s))) => Some(num),
-        _ if text.is_empty() || text.len() > 10 => None,
+        _ if text.is_empty() || text.len() > MAX_INT_DIGITS as usize => None,
         _ => {
             let digits: String = text
                 .iter()
@@ -1274,7 +1275,8 @@ impl Machine<'_> {
         };
         let int = match typed {
             Some((_, n)) => n,
-            None if !whole.is_empty() && whole.len() <= 5 => {
+            // No more digits than `\maxdimen`'s points have. A longer run is left unknown.
+            None if !whole.is_empty() && whole.len() <= (MAX_DIMEN / UNIT).ilog10() as usize + 1 => {
                 Num::exact(whole.iter().try_fold(0, |n, t| Some(n * 10 + digit(t)?))?)
             }
             None => return None,

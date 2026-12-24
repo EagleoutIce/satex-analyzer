@@ -175,6 +175,7 @@ fn the_stats_headline_is_the_whole_command_and_json_agrees_with_the_verdict() {
     let json: serde_json::Value =
         serde_json::from_str(said.lines().rev().find(|l| l.starts_with('{')).unwrap()).unwrap();
     let total: f64 = headline.split('s').next().unwrap().trim().parse().unwrap();
+    // the headline is rounded to milliseconds
     assert!(total >= json["phases_ms"]["lint"].as_f64().unwrap_or(0.0) / 1000.0 - 0.001, "{headline}");
     assert!(text.contains("incomplete"), "the fixture must end incomplete\n{text}");
     assert!(json["stopped"].is_string(), "text says incomplete, json {}", json["stopped"]);

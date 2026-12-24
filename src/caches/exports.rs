@@ -288,7 +288,9 @@ impl Exports {
             .iter()
             .map(|n| self.defines.get(n).map(|f| f.iter().copied().collect()).unwrap_or_default())
             .collect();
-        let candidates = closure(self.loaded_by(), wanted.iter().flatten().copied().collect(), 4096);
+        // bounds the walk up the loaders: past it a provider may be missed
+        const MOST_CANDIDATES: usize = 4096;
+        let candidates = closure(self.loaded_by(), wanted.iter().flatten().copied().collect(), MOST_CANDIDATES);
         let mut out: Vec<(String, usize, bool, usize)> = candidates
             .into_iter()
             .filter_map(|c| {

@@ -310,7 +310,7 @@ fn bar(cx: &Cx, num: Num) -> Option<String> {
         .map(|w| (w.lo, "`\\textwidth`".to_string()));
     let (whole, name) = width.or_else(|| {
         [1, 10, 100].iter().find_map(|cm| {
-            let sp = (UNIT as f64 * 72.27 / 2.54 * f64::from(*cm)) as i64;
+            let sp = (UNIT as f64 * super::tikz::PT_PER_CM * f64::from(*cm)) as i64;
             (num.lo <= sp).then(|| (sp, format!("{cm} cm")))
         })
     })?;

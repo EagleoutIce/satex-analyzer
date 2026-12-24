@@ -271,7 +271,7 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
     const m = metric(t, f);
     if (Array.isArray(m)) return m;
     const d = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∑∏∐⋃⋂⨁⨂]/.test(t) ? 0.25 : /[gjpqy,;βγζημξρφχψς]/.test(t) || f === 'it' && /f/.test(t) ? 0.194 : 0;
-    const h = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∑∏∐⋃⋂⨁⨂]/.test(t) ? 0.75 : /[∫∮∬]/.test(t) ? 0.8 : /[A-Z0-9bdfhklΓ-Ωβδζθλξ∂ℓ′]/.test(t) ? 0.694 : /^[+−=<>≤≥×±→←∈⋅∗]$/.test(t) ? 0.5 : 0.431;
+    const h = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∑∏∐⋃⋂⨁⨂]/.test(t) ? 0.75 : /[∫∮∬]/.test(t) ? 0.8 : /[A-Z0-9bdfhklΓ-Ωβδζθλξ∂ℓ′]/.test(t) ? 0.694 : /^[+−=<>≤≥×±→←∈⋅∗]$/.test(t) ? 0.5 : PARAMS.xHeight;
     return [m, h, /[∫∮∬]/.test(t) ? 0.3 : d];
   };
   /** A glyph at size `s`, stretched `sy`; a script's set wider, as its own font sets it, its height kept. */

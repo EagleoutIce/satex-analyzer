@@ -220,6 +220,10 @@ fn push_row(table: &mut Table, row: Vec<(String, Pos)>, spans: bool) {
     }
 }
 
+/// Bound the columns a nested or huge `*{n}{…}` expands to, and the recursion.
+const MAX_STAR_DEPTH: usize = 4;
+const MAX_STAR_TIMES: usize = 64;
+
 /// The column types of a specification and whether it has a vertical rule.
 fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
     let mut chars = spec.chars().peekable();
@@ -253,11 +257,11 @@ fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
             '@' | '!' | '>' | '<' => {
                 group(&mut chars)?;
             }
-            '*' if depth < 4 => {
+            '*' if depth < MAX_STAR_DEPTH => {
                 let times: usize = group(&mut chars)?.trim().parse().ok()?;
                 let (inner, rule) = columns(&group(&mut chars)?, depth + 1)?;
                 vertical |= rule;
-                for _ in 0..times.min(64) {
+                for _ in 0..times.min(MAX_STAR_TIMES) {
                     out.extend(inner.iter().cloned());
                 }
             }

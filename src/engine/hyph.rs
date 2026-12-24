@@ -24,6 +24,9 @@ pub(crate) struct Patterns {
     words: usize,
 }
 
+/// tex.web §§ 898, 1091: the letters of a word that are hyphenated, and so the most either `\hyphenmin` asks.
+pub(crate) const MAX_HYPH_WORD: usize = 63;
+
 impl Patterns {
     /// § 923 of `word`, from the memo where it holds it.
     fn gaps(&self, word: &[u32]) -> Vec<u8> {

@@ -207,7 +207,7 @@ impl TypePlugin for WhitespaceEdit {
         }
         let skipped = e.read(e.line)?.skipped;
         let run = e.old[e.start..].chars().take_while(|&c| c == space).count() as u32;
-        (e.col..e.col + run).any(|col| col <= 128 && skipped & (1 << (col - 1)) != 0).then_some(Reuse::Shifted)
+        (e.col..e.col + run).any(|col| col <= u128::BITS && skipped & (1 << (col - 1)) != 0).then_some(Reuse::Shifted)
     }
 }
 

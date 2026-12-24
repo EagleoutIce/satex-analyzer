@@ -43,7 +43,7 @@ export async function library(context: vscode.ExtensionContext, client: Language
     const p = panel(context, 'library', `Library: ${vscode.workspace.asRelativePath(doc.uri)}`);
     const send = async (all: boolean) => {
         const rows = await names(client, doc.uri.fsPath, all).catch(() => undefined);
-        if (!rows) { void vscode.window.showInformationMessage('satex: the server did not answer; try again once the analysis ends.'); }
+        if (!rows) { void vscode.window.showInformationMessage('SaTeX: the server did not answer; try again once the analysis ends.'); }
         return p.webview.postMessage({ rows: (rows ?? []).map(r => ({ ...r, insert: usage(r) })) });
     };
     p.webview.html = page(context, p.webview, [], `

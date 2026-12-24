@@ -1479,7 +1479,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       // numbers become S columns when siunitx is loaded
       const s = t(), nums = s.cols.some((_, c) => s.rows.slice(T.header(s) || 1).every((r) => { const [i, at] = T.cellAt(r, c); return i >= 0 && at === c && (T.numeric(T.plain(r.cells[i].text)) || !r.cells[i].text.trim()); }));
       if (has('siunitx') && nums && /^[\s\d.,+\-]*$/.test(text) === false && !text.trim().startsWith('{')) f.refresh('siunitx');
-      note(`Imported ${s.rows.length} rows and ${s.cols.length} columns`);
+      note(`Imported ${s.rows.length} row${s.rows.length === 1 ? '' : 's'} and ${s.cols.length} column${s.cols.length === 1 ? '' : 's'}`);
     };
     // an import that replaces cells with text asks first, in place
     const ask = h('div', { class: 'sd-row sd-confirm', hidden: true });
@@ -1488,7 +1488,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (!text.trim().startsWith('{')) return choosing(text, name);
       const filled = t().rows.some((r) => r.cells.some((c) => c.text.trim()));
       if (!filled) return doImport(text);
-      ask.replaceChildren(h('span', { class: 'sd-muted' }, `Replace the ${t().rows.length} rows with the imported data?`),
+      ask.replaceChildren(h('span', { class: 'sd-muted' }, `Replace the ${t().rows.length === 1 ? 'row' : `${t().rows.length} rows`} with the imported data?`),
         h('button', { type: 'button', class: 'tv-button tv-ghost sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel'),
         h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => { ask.hidden = true; doImport(text); } }, 'Replace'));
       ask.hidden = false;

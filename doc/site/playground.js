@@ -122,10 +122,11 @@
   // third, half or two thirds it rests there. A section's grip sets its height, dragged
   // under half the minimum it closes the section. Sizes are kept per browser.
   let foldConsole; // the satex console's fold, set below
+  const PHONE_MQ = '(max-width: 36rem)'; // the stylesheet's phone breakpoint
   // the side pane: one tab per panel, the PDF optionally beside the open one; both kept per browser
   const showPanel = (() => {
     const side = document.querySelector('.side-pane'), tabs = [...side.querySelectorAll('.side-tabs [role=tab]')], split = $('side-split');
-    const phone = matchMedia('(max-width: 36rem)'), splitEl = document.querySelector('.play-split'), editorTab = $('phone-editor');
+    const phone = matchMedia(PHONE_MQ), splitEl = document.querySelector('.play-split'), editorTab = $('phone-editor');
     // a phone shows the editor or one panel, the bottom bar switches
     // back on the Editor tab the editor takes the focus again: its panel was hidden, which dropped the focus to the page
     const view = (v) => { splitEl.dataset.view = v; editorTab.setAttribute('aria-pressed', String(v === 'editor')); if (ready && v === 'editor') editor?.refocus?.(); };
@@ -274,7 +275,7 @@
       if (remember) { kept.console = folded; keep(); }
     };
     $('play-termtoggle').onclick = () => foldConsole(!$('play-termbody').hidden);
-    foldConsole(kept.console ?? matchMedia('(max-width: 36rem)').matches, false);
+    foldConsole(kept.console ?? matchMedia(PHONE_MQ).matches, false);
     // the run output over the command line: its grip sets its height
     const out = $('play-out');
     if (kept.term) out.style.setProperty('--h', `${kept.term}px`);
@@ -295,15 +296,16 @@
   const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(16 + (1 << 22)) : null;
   function mailSend(message) {
     const h = new Int32Array(mailbox, 0, 4), bytes = new TextEncoder().encode(JSON.stringify(message));
-    if (Atomics.load(h, 0) !== Atomics.load(h, 1) || bytes.length > mailbox.byteLength - 16) return false;
-    new Uint8Array(mailbox, 16).set(bytes);
+    if (Atomics.load(h, 0) !== Atomics.load(h, 1) || bytes.length > mailbox.byteLength - MAIL_HEAD) return false;
+    new Uint8Array(mailbox, MAIL_HEAD).set(bytes);
     Atomics.store(h, 2, bytes.length);
     Atomics.add(h, 0, 1);
     worker.postMessage({ type: 'mail' });
     return true;
   }
   const mails = [];
-  const mailFits = (message) => JSON.stringify(message).length * 3 <= mailbox.byteLength - 16;
+  // a UTF-16 unit takes at most 3 bytes of UTF-8
+  const mailFits = (message) => JSON.stringify(message).length * 3 <= mailbox.byteLength - MAIL_HEAD;
   /** The waiting questions into the mailbox, as far as it is free. */
   function mailNext() { while (mails.length && mailSend(mails[0])) mails.shift(); }
   /** A mailed question's reply: its answer, or (one the pauses do not answer) the question in the worker's order. */
@@ -906,7 +908,7 @@
     const ok = draftStore.save(draftFlat(), state.root);
     if (ok === !draftFull) return;
     draftFull = !ok;
-    toast(ok ? 'Your edits are kept in this browser again' : 'This browser\'s storage is full: the latest edits are not kept. Copy a link or download the project to keep them.', ok ? 2600 : null);
+    toast(ok ? 'Your edits are kept in this browser again' : 'This browser\'s storage is full: the latest edits are not kept. Copy a link or download the project to keep them.', ok ? undefined : null);
   }
   /** Drafts made on another build are set aside (the examples may have changed under them); "Undo reset" brings them back. */
   function draftsOfThisBuild() {
@@ -1115,6 +1117,7 @@
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
   const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
+  const MATH_LOOKBACK = 20000; // chars read before a place to find its paragraph's math
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
   const inMath = (text, at) => !!self.satexPdfEdit.scan(text, Math.max(0, text.lastIndexOf('\n\n', at - 1)), at, self.satexPdfEdit.start()).math;
@@ -1340,7 +1343,7 @@
       // a command's name ends where the letters there end (`\\sum_` in the body: none typed)
       const L = lettersAt(letterTables.get(state.file), line.number, head - line.from + 1), name = nameBefore(before, L), cmd = name ? [null, name] : null, word = cmd?.[1] ?? /[\w@*:./-]*$/.exec(before)[0];
       const kept = cmd ? typeableItems(keptFor('\\') ?? [], L).filter((i) => !scattered(i, word)) : null;
-      const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), item = place && word && rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - 20000), head), Math.min(head, 20000) - word.length - 1)).find((i) => i.label.toLowerCase().includes(word.toLowerCase()));
+      const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), item = place && word && rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - MATH_LOOKBACK), head), Math.min(head, MATH_LOOKBACK) - word.length - 1)).find((i) => i.label.toLowerCase().includes(word.toLowerCase()));
       if (item) {
         const from = head - word.length, a = cmd ? commandApply(item) : itemApply(item);
         // written out already: nothing to complete
@@ -1432,7 +1435,7 @@
       const from = edit ? at(ctx.state.doc, edit.range.start) : before === '\\' ? word.from : key.from;
       const typed = ctx.state.sliceDoc(from, ctx.pos), made = new Map();
       // in math (`\\(x - \\su`) math commands first; the text before the caret's paragraph is all that is read
-      const lead = Math.max(0, ctx.pos - 20000), math = before === '\\' && inMath(ctx.state.sliceDoc(lead, ctx.pos), ctx.pos - lead);
+      const lead = Math.max(0, ctx.pos - MATH_LOOKBACK), math = before === '\\' && inMath(ctx.state.sliceDoc(lead, ctx.pos), ctx.pos - lead);
       const typeableHere = before === '\\' && !bib ? typeableItems(items, L) : items;
       // a command's kept items stand in for the server's: what only their scattered letters fit waits for its answer
       const own = answerKept, standIn = before === '\\' && own;
@@ -1486,7 +1489,7 @@
     const itemApply = (i) => again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet(fields(i.insertText ?? i.textEdit?.newText ?? i.label)) : i.textEdit?.newText ?? i.insertText ?? i.label));
     /** A command's item taken: the text then at its `\\` decides whether math goes around it (`mathWrap`), whenever the list was made. */
     const commandApply = (i) => (v, c, from, to) => {
-      const start = from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), lead = Math.max(0, start - 20000);
+      const start = from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), lead = Math.max(0, start - MATH_LOOKBACK);
       const wrap = start < from ? mathWrap(i, inMath(v.state.sliceDoc(lead, start), start - lead)) : null;
       const a = itemApply({ ...i, textEdit: undefined, insertText: wrap ?? bare(i), insertTextFormat: wrap ? 2 : i.insertTextFormat });
       if (wrap) from = start;
@@ -3341,7 +3344,7 @@
       const label = `${cat}: ${rows.length} finding${rows.length > 1 ? 's' : ''}`;
       return fold(cat, `cat-group cat-${escape(cat)}`, label, grouped(cat, rows), `<span class="cat-icon" aria-hidden="true">${catIcon(cat)}</span>` +
         `<span class="cat-name">${escape(cat)}</span><span class="cat-count">${rows.length}</span>` +
-        `<span class="cat-sevs" aria-hidden="true">${sevs.map(([s, n]) => `<span class="cat-sev sev-${s}" title="${n} ${s}">${n}</span>`).join('')}</span>${editableFile() ? fixAllButton('category', cat) : ''}`);
+        `<span class="cat-sevs" aria-hidden="true">${sevs.map(([s, n]) => `<span class="cat-sev sev-${s}" title="${n} ${s}${n > 1 ? 's' : ''}">${n}</span>`).join('')}</span>${editableFile() ? fixAllButton('category', cat) : ''}`);
     }).join('');
   }
   /** The lint categories in the command line's order, each with its icon (24-unit strokes). */
@@ -4272,7 +4275,7 @@
     for (const r of libNames) counts[kind(r)] = (counts[kind(r)] ?? 0) + 1;
     $('lib-kinds').innerHTML = [['', 'All'], ['command', 'Commands'], ['environment', 'Environments'], ['primitive', 'Primitives']]
       .map(([k, label]) => `<button type="button" class="lib-kind" aria-pressed="${k === libKind}" data-kind="${k}">${label} <b title="${num(counts[k] ?? 0)}">${short(counts[k] ?? 0)}</b></button>`).join('');
-    libList.innerHTML = hits.slice(0, 200).map((r, i) => {
+    libList.innerHTML = hits.slice(0, LIB_SHOWN).map((r, i) => {
       const env = kind(r) === 'environment', use = r.effective ?? r.name, args = use.startsWith(r.name) ? use.slice(r.name.length) : '';
       const name = env ? r.name.slice(1) : r.name, shown = env ? `\\begin{${name}}${args}` : use;
       const tried = env ? `\\begin{${name}}${args}\n  \n\\end{${name}}` : use;
@@ -4281,7 +4284,7 @@
       `<span class="lib-use">${line}</span><span class="lib-does">${escape(r.does ?? signed?.does ?? '')}</span>` +
       `<button type="button" class="lib-try-it" data-try="${escape(tried)}" title="try it" aria-label="try it">▸</button>` +
       `<span class="lib-pkg"${r.tag === 'documented' ? ' title="from the package\'s manual: nothing in this run defines it"' : ''}>${escape(libSource(r))}</span></li>`; }).join('') +
-      (hits.length > 200 ? `<li class="muted">${num(hits.length - 200)} more: narrow the search</li>` : '') ||
+      (hits.length > LIB_SHOWN ? `<li class="muted">${num(hits.length - LIB_SHOWN)} more: narrow the search</li>` : '') ||
       `<li class="muted">${!libNames.length ? (libLoading > 0 ? 'Reading the names in force from the last check…' : 'Names in force, after each check.') : from && !libNames.some((r) => libSource(r) === from)
         ? `${escape(from)} is not loaded in this document: <code>\\usepackage{${escape(from)}}</code> loads it.` : 'Nothing found.'}</li>`;
   }
@@ -4325,7 +4328,7 @@
   });
   /** Each listed name's explain record, asked for the first rows shown: their usage lines with typed
    * argument chips, as the hover card draws them, and their argument types for the search. */
-  const LIB_SIGNED = 60, LIB_BATCH = 12, libSig = new Map(), libFresh = new Set();
+  const LIB_SIGNED = 60, LIB_BATCH = 12, LIB_SHOWN = 200, libSig = new Map(), libFresh = new Set();
   async function libSigned(rows) {
     const todo = rows.map((r) => r.name).filter((n) => !libFresh.has(n));
     if (!todo.length) return;
@@ -5034,7 +5037,7 @@
   $('cfg-list').addEventListener('click', (e) => { const b = e.target.closest('[data-reset]'); if (b) { const { [b.dataset.reset]: _, [`${b.dataset.reset}+`]: __, ...rest } = configSet; cfgAdded.delete(b.dataset.reset); configApply(rest); } });
   /** The chktex manual, for every description that names one of its options (`chktex's HyphDash`). */
   const CHKTEX_MANUAL = 'https://www.nongnu.org/chktex/ChkTeX.pdf';
-  const cfgAbout = (text) => inline(text).replace(/\bchktex(?:&#39;|')s ([A-Z][A-Za-z]+)/g, (m, name) => `<a href="${CHKTEX_MANUAL}" target="_blank" rel="noopener" class="cfg-link" title="the chktex manual, option ${name}">${m}</a>`);
+  const cfgAbout = (text) => inline(text).replace(/\bchktex(?:&#39;|')s ([A-Z][A-Za-z]+)/g, (m, name) => `<a href="${CHKTEX_MANUAL}" target="_blank" rel="noopener" class="cfg-link" title="the ChkTeX manual, option ${name}">${m}</a>`);
   /** A link that opens the settings at `key`, with its value when it is changed. */
   const cfgLink = (key) => {
     const v = configSet[key], q = new URLSearchParams({ setting: key });
@@ -5539,7 +5542,7 @@
     const draw = () => {
       const live = $('trace-live'), d = last;
       if (!live) return;
-      const bits = [d.phase || d.text || 'starting the run', d.file && `${d.file.split('/').pop()}${d.line ? `:${d.line}` : ''}`, d.lines && `${num(d.lines)} lines read`, d.files && plural(d.files, 'file'), d.paths > 1 && `${d.paths} paths`, secs(performance.now() - t0)].filter(Boolean);
+      const bits = [d.phase || d.text || 'starting the run', d.file && `${d.file.split('/').pop()}${d.line ? `:${d.line}` : ''}`, d.lines && `${plural(d.lines, 'line')} read`, d.files && plural(d.files, 'file'), d.paths > 1 && `${d.paths} paths`, secs(performance.now() - t0)].filter(Boolean);
       live.textContent = `Tracing: ${bits.join(' · ')}`;
       self.satexProgress.set(traceBody.querySelector('.sx-progress'), d.total ? Math.min((d.reached ?? 0) / d.total, 1) : null);
     };
@@ -5928,7 +5931,7 @@
       const explainedHere = Array.isArray(records) && records.length > 0;
       if (explainedHere) { explained = ''; explainName(records[0].name, null, records); showPanel('play-explain'); }
       const [time, peak, files, tokens] = [/^(\S+?)s/, /([\d.]+ \w+) peak/, /([\d.k]+) files/, /([\d.kM]+) tokens/].map((r) => stats.match(r)?.[1]);
-      timing('t-stats', stats ? [`${time} s`, peak && `${peak} peak`, `${files} files`, `${tokens} tokens`].filter(Boolean).join(' · ') : '', stats);
+      timing('t-stats', stats ? [`${time} s`, peak && `${peak} peak`, `${files} file${files === '1' ? '' : 's'}`, `${tokens} tokens`].filter(Boolean).join(' · ') : '', stats);
       shownTime(`${secs(data.ms)}`);
       const failed = typeof data.status !== 'number' || data.status > 1;
       status.textContent = `${command() ?? 'run'} · exit ${data.status}`;
@@ -7042,7 +7045,7 @@
   const COMPILE = `${location.origin}/__satex/compile`;
   /** The compile worker's code: posts the build, fetches and parses its SyncTeX data and the words of its pages. */
   function compileWorkerMain() {
-    const BP = 65781.76; // scaled points per big point
+    const BP = 65536 * 72.27 / 72; // scaled points per big point
     /** SyncTeX records of the project's own files: page, file, line, kind, x and y (baseline) in bp from the top left; a box's size, a kern's width. */
     const parse = (text, files, unit) => {
       const boxes = [], page = +/^\{(\d+)/.exec(text)[1];
@@ -7226,6 +7229,7 @@
   addEventListener('online', () => probeServer());
   addEventListener('offline', () => probeServer());
   /** Zoom of the pages as a factor of the pane's width, in the address's `zoom` like the symbol list's. */
+  const clampZoom = (z) => Math.min(4, Math.max(0.3, z));
   const pdfZoom = { value: 1, fit: /** @type {'' | 'width' | 'page'} */ ('') };
   /** `playground.pdf_zoom` as a fit; `actual` is none. */
   var PDF_FIT = { width: 'width', page: 'page' };
@@ -7233,9 +7237,9 @@
     const z = new URLSearchParams(location.search).get('zoom');
     const kept = self.satexStore.get('pdf-zoom');
     if (z === 'fit' || z === 'page') pdfZoom.fit = z === 'fit' ? 'width' : 'page';
-    else if (!z && kept) Object.assign(pdfZoom, { value: Math.min(4, Math.max(0.3, Number(kept.value) || 1)), fit: ['', 'width', 'page'].includes(kept.fit) ? kept.fit : '' });
+    else if (!z && kept) Object.assign(pdfZoom, { value: clampZoom(Number(kept.value) || 1), fit: ['', 'width', 'page'].includes(kept.fit) ? kept.fit : '' });
     else if (!z) pdfZoom.fit = PDF_FIT[play.pdf_zoom] ?? '';
-    else pdfZoom.value = Math.min(4, Math.max(0.3, Number(z) || 1));
+    else pdfZoom.value = clampZoom(Number(z) || 1);
   }
   /** What stands at point `x`, `y` of the pages' view (its middle): the page and the part of it there. */
   function pdfViewAt(x = NaN, y = NaN) {
@@ -7265,7 +7269,7 @@
       const img = pdfBody.querySelector('.pdf-page img'), w = pdfBody.clientWidth - 2, h = pdfBody.clientHeight - 8;
       z = fit === 'page' && img?.naturalWidth && w > 0 ? Math.min(1, h / (w * img.naturalHeight / img.naturalWidth)) : 1;
     }
-    pdfZoom.value = Math.min(4, Math.max(0.3, Math.round(z * 100) / 100));
+    pdfZoom.value = clampZoom(Math.round(z * 100) / 100);
     self.satexStore.set('pdf-zoom', { value: pdfZoom.value, fit });
     pdfBody.style.setProperty('--pdf-zoom', String(pdfZoom.value));
     pdfViewKeep(at);
@@ -8629,13 +8633,14 @@
     const ws = pdfWordsOn(page), margin = !part && !folio && ws.length > 0 && (x < Math.min(...ws.map((q) => q[1])) - 12 || x > Math.max(...ws.map((q) => q[3])) + 12);
     return { folio, part, margin };
   }
+  const PDF_LINE_GAP = 24; // two lines of body text, in bp
   /** The page's footer line: its last baseline when a gap of two lines parts it from the body, in the lower quarter
    * (a letter page's foot is above its last 16 %, where pdfBand looks); `[last, prev]` baselines, null if none. */
   function pdfFootLine(page) {
     const ws = pdfWordsOn(page), im = pdfImg(page), h = im?.naturalWidth ? pageSize(im)[1] : Infinity;
     if (ws.length < 2) return null;
     const last = Math.max(...ws.map((w) => w[4])), prev = Math.max(...ws.filter((w) => w[4] < last - 1).map((w) => w[4]));
-    return prev > -Infinity && last - prev > 24 && last > h * 0.75 ? [last, prev] : null;
+    return prev > -Infinity && last - prev > PDF_LINE_GAP && last > h * 0.75 ? [last, prev] : null;
   }
   /** 'head' or 'foot' when `y` is above the page's first line or below its last, or on that line when a gap wider
    * than two lines parts it from the body (headsep, footskip); null in the body. */
@@ -8644,10 +8649,10 @@
     if (lines.length < 2) return null;
     // a line parted by a gap is a band only in the page's margin: a title page's lines (\\maketitle, a beamer title frame)
     // stand far apart in the middle of the page and type as text
-    const gap = 24, top = lines[0], next = lines[1], last = lines.at(-1), prev = lines.at(-2), im = pdfImg(page), [w, h] = im?.naturalWidth ? pageSize(im) : [0, top + last], edge = 0.16;
+    const top = lines[0], next = lines[1], last = lines.at(-1), prev = lines.at(-2), im = pdfImg(page), [w, h] = im?.naturalWidth ? pageSize(im) : [0, top + last], edge = 0.16;
     // (a slide, wider than high, has no running head: its frame title stands there)
-    if (y < top - 12 || w <= h && next - top > gap && y < (top + next) / 2 && top < h * edge) return 'head';
-    if (y > last + 6 || last - prev > gap && y > (prev + last) / 2 && last > h * (1 - edge)) return 'foot';
+    if (y < top - 12 || w <= h && next - top > PDF_LINE_GAP && y < (top + next) / 2 && top < h * edge) return 'head';
+    if (y > last + 6 || last - prev > PDF_LINE_GAP && y > (prev + last) / 2 && last > h * (1 - edge)) return 'foot';
     return null;
   }
   /** Where a header or footer word is written: the first line of the project with a header command
@@ -9286,9 +9291,9 @@
     keys: 'Labels, bibliography entries, references and citations where they are set: click a reference to follow it',
     glue: 'Glue that stretches in a line (\\hfill, \\hspace{\\fill}, \\hskip … plus …) where SyncTeX places it, its spec on hover',
     geometry: 'The text block the lines fill, the margins shaded',
-    figures: 'The bounding box of each figure, table, picture, minipage … with its environment name',
+    figures: 'The bounding box of each figure, table, picture, minipage… with its environment name',
     widths: "Each table column's width: drag its edge to rewrite it in the source (Shift: finer steps)",
-    grid: 'A grid over each page from its top left corner: its step in any TeX unit, labelled along the edges',
+    grid: 'A grid over each page from its top left corner: its step in any TeX unit, labeled along the edges',
     findings: 'The findings of the check and of the build, on the characters they are about',
     bad: 'Overfull and underfull boxes of the log, an overfull one by how much it sticks out',
     origins: 'Words not written where they are set, tinted by where typing goes: a macro\'s definition (every use changes), a macro\'s argument (this use), or elsewhere in your files',
@@ -9301,6 +9306,7 @@
   const PDF_FACETS = new Set(['keys', 'findings', 'envs', 'figures', 'glue', 'grid', 'origins']);
   /** The grid's step (a TeX length) and how many steps lie between labels, kept per viewer. */
   var pdfGrid = { step: '1cm', every: 5, font: '10pt' }; // var: a check may render before this line ran
+  const GRID_EVERY_MAX = 50;
   // em and ex of the grid's font: em is its size, ex Computer Modern's x-height at it (cmr10's \fontdimen5, 4.30554pt at 10pt)
   const EX_PER_EM = 0.430554;
   function gridFont() { const f = self.satexLayers.length(pdfGrid.font ?? '10pt')?.pt ?? 10; return { em: f, ex: f * EX_PER_EM }; }
@@ -9450,10 +9456,10 @@
       // the grid's fields hold what was typed: drawn once, never under the cursor
       if (layer === 'grid' && list.querySelector('[data-grid]')) continue;
       const internal = layer === 'envs' ? `<div class="pdf-sub-group"><label><input type="checkbox" data-internal${pdfInternal ? ' checked' : ''}>internal (class, packages)</label></div>` : '';
-      const html = layer === 'grid' ? `<div class="pdf-sub-group pdf-grid-set"><label>step <input type="text" data-grid="step" value="${escape(pdfGrid.step)}" list="pdf-grid-units" size="6" spellcheck="false" title="a TeX length: 1cm, 5mm, 10pt, .5in, 36bp, 2pc, 2em …"></label>` +
+      const html = layer === 'grid' ? `<div class="pdf-sub-group pdf-grid-set"><label>step <input type="text" data-grid="step" value="${escape(pdfGrid.step)}" list="pdf-grid-units" size="6" spellcheck="false" title="a TeX length: 1cm, 5mm, 10pt, .5in, 36bp, 2pc, 2em…"></label>` +
         `<label title="what em and ex measure: the font size, and Computer Modern's x-height at it">font <input type="text" data-grid="font" value="${escape(pdfGrid.font ?? '10pt')}" list="pdf-grid-fonts" size="6" spellcheck="false"></label>` +
         `<datalist id="pdf-grid-fonts">${['5pt', '7pt', '8pt', '9pt', '10pt', '10.95pt', '12pt', '14.4pt', '17.28pt', '20.74pt', '24.88pt'].map((v) => `<option value="${v}">`).join('')}</datalist>` +
-        `<label>label every <input type="number" data-grid="every" value="${escape(pdfGrid.every)}" min="1" max="50"> steps</label>` +
+        `<label>label every <input type="number" data-grid="every" value="${escape(pdfGrid.every)}" min="1" max="${GRID_EVERY_MAX}"> steps</label>` +
         `<datalist id="pdf-grid-units">${['1cm', '5mm', '1mm', '10pt', '12pt', '1in', '.5in', '36bp', '1pc'].map((v) => `<option value="${v}">`).join('')}</datalist></div>` : pdfFacetGroups(layer).filter(([, , rows]) => rows.length).map(([g, title, rows]) => `<div class="pdf-sub-group"><span class="muted">${escape(title)}</span>${rows.map(([key, label, n]) => `<label><input type="checkbox" data-facet="${escape(`${layer}|${g}|${key}`)}"${pdfShown(layer, g, key) ? ' checked' : ''}>${layer === 'origins' ? `<i class="layer-swatch sw-orig-${escape(key)}" aria-hidden="true"></i>` : ''}${escape(label)} <b class="count">${n}</b></label>`).join('')}</div>`).join('') + internal;
       // the arrow always opens: with nothing to filter yet it says so, it never sits dead
       const shown = html || '<div class="pdf-sub-group muted">Nothing to filter yet: compile, then this lists what the layer found.</div>';
@@ -9509,8 +9515,8 @@
     }
     if (e.target.dataset?.grid) {
       const k = e.target.dataset.grid, v = k === 'every' ? Math.round(+e.target.value) : e.target.value.trim();
-      const ok = k === 'every' ? v >= 1 && v <= 50 : k === 'font' ? !!self.satexLayers.length(v) : !!self.satexLayers.length(v, gridFont());
-      e.target.setCustomValidity(ok ? '' : k === 'every' ? 'a whole number from 1 to 50' : 'a TeX length above 0: 1cm, 5mm, 10pt, .5in, 2em …');
+      const ok = k === 'every' ? v >= 1 && v <= GRID_EVERY_MAX : k === 'font' ? !!self.satexLayers.length(v) : !!self.satexLayers.length(v, gridFont());
+      e.target.setCustomValidity(ok ? '' : k === 'every' ? `a whole number from 1 to ${GRID_EVERY_MAX}` : 'a TeX length above 0: 1cm, 5mm, 10pt, .5in, 2em…');
       e.target.reportValidity();
       if (!ok) return;
       pdfGrid[k] = v;
@@ -9875,7 +9881,7 @@
     const ends = Map.groupBy(out.filter((o) => !o.left), (o) => o.box);
     for (const e of out) {
       const twin = e.left && ends.get(e.box)?.find((o) => Math.abs((o.r - o.l) - (e.r - e.l)) < 0.6);
-      if (twin) { e.spec = `centred · ${((e.r - e.l) * 72.27 / 72).toFixed(1)}pt each side`; twin.spec = e.spec; }
+      if (twin) { e.spec = `centered · ${((e.r - e.l) * 72.27 / 72).toFixed(1)}pt each side`; twin.spec = e.spec; }
     }
     for (const e of out) { delete e.box; delete e.left; }
     const span = (b) => b.kind === 'k' ? [b.x - b.w, b.x] : [b.x, Math.min(...pdfBoxesOn(b.page).filter((o) => near(o, b) && o.x > b.x + 0.01).map((o) => o.x), ...pdfBoxesOn(b.page).filter((o) => o.kind === '(' && near(o, b)).map((o) => o.x + o.w))];
@@ -10188,7 +10194,7 @@
         for (let k = every; k * s < wh[0]; k += every) labels.push(`<b class="gx" style="left:${k * s / wh[0] * 100}%">${num(k)}</b>`);
         for (let k = every; k * s < wh[1]; k += every) labels.push(`<b class="gy" style="top:${k * s / wh[1] * 100}%">${num(k)}</b>`);
         const at = `--gx:${s / wh[0] * 100}%;--gy:${s / wh[1] * 100}%;--Gx:${every * s / wh[0] * 100}%;--Gy:${every * s / wh[1] * 100}%`;
-        put(page, `<span class="pdf-ov pdf-grid${minor ? '' : ' g-coarse'}" style="${at}" title="grid: ${escape(num(1))} steps, labelled every ${escape(num(every))}">${labels.join('')}</span>`);
+        put(page, `<span class="pdf-ov pdf-grid${minor ? '' : ' g-coarse'}" style="${at}" title="grid: ${escape(num(1))} steps, labeled every ${escape(num(every))}">${labels.join('')}</span>`);
       }
     }
     if (pdfOverlayOn.bad) {
@@ -10565,6 +10571,7 @@
   const tikzClear = (cls) => { for (const el of pdfBody.querySelectorAll(cls)) el.remove(); };
   /** Move ghosts stay until the build shows the move (max 20 s). */
   var tikzLanding = null;
+  const TIKZ_LANDING_MS = 20000; // marks of a build that never lands go
   function tikzLandingDraw() {
     if (!tikzLanding) return;
     tikzClear('.pdf-tikz-landing');
@@ -10752,7 +10759,7 @@
       if (version !== v || uri() !== target || text.slice(p.n.from, p.n.to) !== last.stmt) { toast('The text changed meanwhile: the node was not moved'); return; }
       const marks = ghosts;
       if (await paWrite(text, [...last.pre ?? [], { from: p.n.from, to: p.n.to, now: last.text }, ...(free ? tikzStay(text, deps.direct, last.d) : [])])) {
-        tikzLanding = { marks, version, until: performance.now() + 20000 };
+        tikzLanding = { marks, version, until: performance.now() + TIKZ_LANDING_MS };
         tikzLandingDraw();
       }
     };
@@ -10840,7 +10847,7 @@
     tikzClear('.pdf-tikz-add');
     if (!now) return;
     // the grip stays where the point went until the build shows it
-    paWrite(text, [{ from: s.e.from, to: s.e.to, now }]).then((ok) => { if (ok) { tikzLanding = { marks: [], bends: [{ page, at: c.at }], version, until: performance.now() + 20000 }; tikzLandingDraw(); } });
+    paWrite(text, [{ from: s.e.from, to: s.e.to, now }]).then((ok) => { if (ok) { tikzLanding = { marks: [], bends: [{ page, at: c.at }], version, until: performance.now() + TIKZ_LANDING_MS }; tikzLandingDraw(); } });
   }, true);
   /** Page point `[x, y]` (bp) in path `e`'s picture as written: `1.5,2` in its convention, aligned with `near` (points
    * within `tol` bp share their x or y; Shift: not), on the grid with Ctrl; and where that lands on the page. */
@@ -12478,7 +12485,7 @@
       if (!r) return toast(`${root} has no \\begin{document} to write the setting at`);
       const node = { ...self.satexSnapshot.span({ start: pdfPos(text, r[0]), end: pdfPos(text, r[1]) }, text.slice(r[0], r[1]), r[2]), ...(/\\cft/.test(r[2]) ? { package: { name: 'tocloft', options: 'titles' } } : {}) };
       if (await pdfWrite(uri(), node, r[2])) {
-        toast(`Line ${pdfPos(editor.text(), r[0]).line + 1}: ${r[2].trim()}${/\\cft/.test(r[2]) && !tocloft ? ' (tocloft loaded with the titles option: the headings keep their style)' : /@dotsep/.test(r[2]) ? ' (the kernel’s dot spacing, in this list only)' : ''}`);
+        toast(`Line ${pdfPos(editor.text(), r[0]).line + 1}: ${r[2].trim()}${/\\cft/.test(r[2]) && !tocloft ? ' (tocloft loaded with the titles option: the headings keep their style)' : /@dotsep/.test(r[2]) ? ' (the kernel\'s dot spacing, in this list only)' : ''}`);
         pdfRebuild(true);
       }
     };
@@ -13719,7 +13726,7 @@
         // (a formula's own space keeps its math glue)
         if (!j || !(q.gap > 0) || q.mg) return;
         const prev = seq[j - 1], t = prev.t ?? prev.w?.[5] ?? '';
-        Object.assign(q, q.gap > 2.5 * sp ? { st: 0, sh: 0 } : PE.glue(t, sp));
+        Object.assign(q, q.gap > wide ? { st: 0, sh: 0 } : PE.glue(t, sp));
       });
       // words at TeX's hyphenation points (the run's, pdfHyphens): a line may break inside one, as TeX did; the page's
       // words split by their glyphs' places, typed ones by their measure (never the word the caret is in)
@@ -13754,7 +13761,7 @@
       const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape, bp = (q) => q.map((x, i) => (i % 2 || !i ? x * 72 / 72.27 : x));
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
       const lead = head.map((v, i) => ({ gap: i ? v[1] - head[i - 1][3] : 0, n: v[3] - v[1], w: v, ride: w[4] }));
-      lead.forEach((q, j) => { if (j) Object.assign(q, q.gap > 2.5 * sp ? { st: 0, sh: 0 } : PE.glue(lead[j - 1].w[5] ?? '', sp)); });
+      lead.forEach((q, j) => { if (j) Object.assign(q, q.gap > wide ? { st: 0, sh: 0 } : PE.glue(lead[j - 1].w[5] ?? '', sp)); });
       if (fits) {
         const H = pdfHyphens(), hw = width('-');
         // the word the caret is in has no points of its own while typed: those the run gave it as built that stand
@@ -15533,7 +15540,7 @@
     if (CACHE_NOTES[cls]) parts.push(`<span class="muted">${CACHE_NOTES[cls]}</span>`);
     if (cls === 'index' && indexed) {
       parts.push(`${indexed.indexed} files indexed${indexed.message ? ` · ${escape(indexed.message)}` : ''}`);
-      parts.push('<span class="muted">The index lets <code>\\input</code> and <code>\\usepackage</code> find files the way kpsewhich does. The number beside a directory is how many files of it the index knows.</span>');
+      parts.push('<span class="muted">The index lets <code>\\input</code> and <code>\\usepackage</code> find files the way <code>kpsewhich</code> does. The number beside a directory is how many files of it the index knows.</span>');
       if (folders.length) parts.push(`<span class="muted">Files the index knows, by directory:</span><ul class="cache-dirs">${folders.map((r) => `<li title="${escape(r.root)}/${escape(r.name)}"><span>${escape(r.name || '.')}</span><b>${r.count}</b></li>`).join('')}</ul>`);
     }
     const d = definedOf(cls, what);
@@ -16070,14 +16077,14 @@
   $('nd-opts').onchange = ndHeader;
   $('nd-more').oninput = ndHeader;
   $('nd-close').onclick = () => ndBox.close();
-  $('nd-copy').onclick = () => navigator.clipboard?.writeText($('nd-header').textContent).then(() => ndSay('header line copied'), () => ndSay('select the line and press Ctrl+C'));
+  $('nd-copy').onclick = () => navigator.clipboard?.writeText($('nd-header').textContent).then(() => ndSay('Header line copied'), () => ndSay('Select the line and press Ctrl+C'));
   $('nd-fetch').onclick = async () => {
     try {
       ND.files = await ndGithub($('nd-url').value);
       const decoder = new TextDecoder(), names = Object.keys(ND.files.files);
       const found = roots(Object.fromEntries(names.filter((n) => TEXT.test(n)).map((n) => [n, decoder.decode(ND.files.files[n])])));
       $('nd-files').innerHTML = names.map((n) => `<li${found[0] === n ? ' class="nd-main"' : ''}><code>${escape(n)}</code>${found[0] === n ? ' <b>main</b>' : ''}</li>`).join('');
-      ndSay(found.length ? `${names.length} files, main file ${found[0]}` : 'no file has \\documentclass and \\begin{document}');
+      ndSay(found.length ? `${plural(names.length, 'file')}, main file ${found[0]}` : 'No file has \\documentclass and \\begin{document}');
     } catch (e) { ND.files = null; ndSay(e.message); }
   };
   $('nd-create').onclick = async () => {
@@ -16091,8 +16098,8 @@
       // `satex gui` works on its own folder: the project goes into a new folder beside its files
       const into = manifest.local ? `${manifest.local.dir}/${ND.picked.id}` : null;
       const r = await lsp('satex/newDocument', { template: ND.picked.id, options: ndOptions(), ...(into ? { dir: into } : {}) });
-      if (!r?.files) return ndSay(r?.error ?? 'the server made no project');
-      if (into) return ndSay(`Wrote ${Object.keys(r.files).length} files into ${into}: run satex gui ${into} to open it`);
+      if (!r?.files) return ndSay(r?.error ?? 'The server made no project');
+      if (into) return ndSay(`Wrote ${plural(Object.keys(r.files).length, 'file')} into ${into}: run satex gui ${into} to open it`);
       const encoder = new TextEncoder();
       ndBox.close();
       await project(Object.fromEntries(Object.entries(r.files).map(([n, t]) => [n, typeof t === 'string' ? encoder.encode(t) : new Uint8Array(t)])), ND.picked.name, r.main);
@@ -16231,7 +16238,7 @@
   function bootOpen(title) {
     if (!boot.el) {
       boot.el = Object.assign(document.createElement('div'), { className: 'boot', role: 'dialog' });
-      boot.el.setAttribute('aria-label', 'loading the playground');
+      boot.el.setAttribute('aria-label', 'Loading the playground');
       const logo = document.querySelector('header .brand img')?.cloneNode(), version = document.querySelector('header a.version')?.textContent.trim() ?? '';
       boot.el.innerHTML = `<div class="boot-card"><div class="boot-logo"></div><p class="boot-title"></p><p class="muted boot-version">SaTeX ${escape(version)}</p>`
         + `<ol class="boot-stages">${BOOT.map(([n, label]) => `<li data-stage="${n}">${label}</li>`).join('')}</ol>`
@@ -16658,7 +16665,7 @@
     const s = offlineState, next = [...s.todo];
     if (s.running) return;
     Object.assign(s, { running: true, stop: false, got: s.todo.length === next.length ? s.got : 0 });
-    const line = () => offlineShow(`offline copy ${mib(Math.min(s.got, s.total))}/${mib(s.total)} MiB`, 'Stop', 'Settings, Playground: every package is fetched while the page is idle and kept in this browser');
+    const line = () => offlineShow(`offline copy ${mib(Math.min(s.got, s.total))}/${mib(s.total)} MiB`, 'Stop', 'Every package is fetched while the page is idle and kept in this browser (Settings, under Playground)');
     line();
     let failed = false;
     const one = async () => {

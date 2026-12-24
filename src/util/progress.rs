@@ -100,6 +100,9 @@ struct Step {
 /// What a kernel takes about, where none was timed yet.
 const KERNEL_MS: f64 = 8000.0;
 
+/// The most a bar shows before its run ends: full would say done.
+pub(crate) const NOT_DONE: f64 = 0.99;
+
 /// Progress from 0 to 1. The last run on the same document gives each stage's time. Without one,
 /// the number of passes is unknown, so each stage takes a share of what is left. The bar never goes back.
 struct Total {
@@ -167,7 +170,7 @@ impl Total {
             }
             _ => self.part.0 + (self.part.1 - self.part.0) * share,
         };
-        self.at = self.at.max(at.min(0.99));
+        self.at = self.at.max(at.min(NOT_DONE));
     }
 
     /// The time left (ms) with `share` of the current stage done, where the last run had this stage.
@@ -219,7 +222,7 @@ const DWELL_MS: u64 = 400;
 /// A command done sooner draws nothing: rows that flash by say nothing.
 const QUIET_MS: u64 = 300;
 /// Columns and rows of a terminal that does not say its size.
-const SIZE: (usize, usize) = (80, 24);
+pub(crate) const SIZE: (usize, usize) = (80, 24);
 
 fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();

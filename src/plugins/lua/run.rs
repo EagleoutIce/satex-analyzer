@@ -93,8 +93,9 @@ pub struct LuaConfig {
     /// The state's memory, at most a quarter of `limits.memory`. A file
     /// read is at most a quarter of it.
     pub memory: bytesize::ByteSize,
-    /// How deep runs nest (Lua scanning TeX that runs Lua) and modules load.
+    /// How deep runs nest (Lua scanning TeX that runs Lua).
     pub depth: usize,
+    /// Files one run may have entered at a time.
     pub modules: usize,
     /// Runs one piece of code gets at most, one per outcome of its tests of unknown values.
     pub outcomes: usize,

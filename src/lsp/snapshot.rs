@@ -353,11 +353,14 @@ pub fn replaced(doc: &Text, from: usize, to: usize, by: &[Node]) -> Node {
     Node { body: body.trim_end_matches('\n').into(), ..text(doc, from, to) }
 }
 
+/// A field value of more bytes than this is flagged `long` for the client.
+pub const LONG_VALUE: usize = 40;
+
 /// A record field written through the printer: the bytes at each of `places` become its value.
 pub fn field(doc: &Text, name: &str, value: &str, places: &[(usize, usize)]) -> Json {
     let nodes: Vec<_> = places.iter().map(|&(a, b)| text(doc, a, b)).collect();
     let fills: Vec<_> = (0..nodes.len()).map(|i| ("value", i, None, None)).collect();
-    json!({ "name": name, "value": value, "long": value.len() > 40, "check": ["tex"], "print": form(&nodes, &fills) })
+    json!({ "name": name, "value": value, "long": value.len() > LONG_VALUE, "check": ["tex"], "print": form(&nodes, &fills) })
 }
 
 /// The keys of `n`'s first key list.

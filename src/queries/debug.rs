@@ -105,14 +105,15 @@ impl<'a> Steps<'a> {
         }
     }
 
-    /// The paragraph so far at a step: its characters from the paragraph's start, the last 200.
+    /// The paragraph so far at a step: its characters from the paragraph's start, only the end of a long one.
     fn so_far(&self, n: u32) -> String {
+        const SO_FAR_CHARS: usize = 200;
         let text = &self.analysis.facts.text;
         let n = (n as usize).min(self.chars.len());
         let start = text.par_starts.iter().map(|(at, _)| *at as usize).take_while(|at| *at <= n).last().unwrap_or(0);
         let from =
             text.pars.iter().map(|at| *at as usize).filter(|at| *at <= n).max().map_or(start, |end| start.max(end));
-        self.chars[from.max(n.saturating_sub(200))..n].iter().collect()
+        self.chars[from.max(n.saturating_sub(SO_FAR_CHARS))..n].iter().collect()
     }
 
     pub fn record(&self, event: &Event) -> Record {
@@ -232,9 +233,10 @@ pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
                 let inserts = short(r.text("inserts"), 40);
                 let inserts = if inserts.is_empty() { "nothing".to_string() } else { inserts };
                 defines.dedup();
-                if defines.len() > 3 {
-                    let more = format!("… {} more", defines.len() - 3);
-                    defines.truncate(3);
+                const DEFINES_SHOWN: usize = 3;
+                if defines.len() > DEFINES_SHOWN {
+                    let more = format!("… {} more", defines.len() - DEFINES_SHOWN);
+                    defines.truncate(DEFINES_SHOWN);
                     defines.push(more);
                 }
                 match defines.is_empty() {
@@ -252,9 +254,11 @@ pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
             out.push(entry);
         }
     }
-    if out.len() > 8 {
-        let more = out.len() - 7;
-        out.truncate(7);
+    // the last of these lines counts the rest
+    const LINES_CAP: usize = 8;
+    if out.len() > LINES_CAP {
+        let more = out.len() - (LINES_CAP - 1);
+        out.truncate(LINES_CAP - 1);
         out.push(format!("… {more} more"));
     }
     out

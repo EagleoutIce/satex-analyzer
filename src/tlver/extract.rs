@@ -2,8 +2,11 @@
 //! names each file defines (keyed by the file's bytes and the kernel it ran under), and `build`, which joins
 //! them into the interval-encoded [`Store`].
 
-use super::format::extractor_of;
-use super::{DbError, EXTRACTOR, Flags, NameKind, PackageFact, Presence, Provider, Runs, Store, VerSet, VersionInfo};
+use super::format::{ZSTD_LEVEL, extractor_of};
+use super::{
+    DbError, EXTRACTOR, Flags, MAX_RELEASES, NameKind, PackageFact, Presence, Provider, Runs, Store, VerSet,
+    VersionInfo,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -84,7 +87,7 @@ type BlobList = Vec<((u64, String), Blob)>;
 
 fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), DbError> {
     let raw = postcard::to_allocvec(value).map_err(|e| DbError::Corrupt(e.to_string()))?;
-    Ok(crate::util::write_atomic(path, &zstd::bulk::compress(&raw, 19)?)?)
+    Ok(crate::util::write_atomic(path, &zstd::bulk::compress(&raw, ZSTD_LEVEL)?)?)
 }
 
 /// The shards and blobs of the `base` then the `local` layer of `dir`.
@@ -223,8 +226,8 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
     shards.reverse();
     shards.sort_by_key(|s| s.version.year);
     shards.dedup_by_key(|s| s.version.year);
-    if shards.len() > 64 {
-        return Err(DbError::Corrupt(format!("{} releases, at most 64", shards.len())));
+    if shards.len() > MAX_RELEASES {
+        return Err(DbError::Corrupt(format!("{} releases, at most {MAX_RELEASES}", shards.len())));
     }
     if !force {
         shards = gate(shards);
@@ -387,6 +390,8 @@ const ENGINE_LIST: [crate::project::config::Engine; 3] = {
 };
 
 /// The TeX input files of a tree: what `\input`, `\usepackage` and fonts read.
+/// Bytes at a file's start searched for its `\Provides…` line.
+const IDENT_WINDOW: usize = 16 * 1024;
 const INPUTS: [&str; 8] = ["sty", "cls", "def", "clo", "cfg", "tex", "ltx", "fd"];
 
 /// The release an installation is (`/usr/local/texlive/2025`, holding
@@ -429,7 +434,7 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         let rel = path.strip_prefix(&dist).unwrap_or(path).to_string_lossy().replace('\\', "/");
         let package = owners.get(&rel).cloned().unwrap_or_default();
         let text = String::from_utf8_lossy(&bytes);
-        let ident = ident(&text[..text.floor_char_boundary(16384)]);
+        let ident = ident(&text[..text.floor_char_boundary(IDENT_WINDOW)]);
         let releases = releases(&text);
         files.push(FileRow { path: rel, package, digest: crate::util::digest::bytes_hash(&bytes), ident, releases });
     }
@@ -447,11 +452,13 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
 /// `\ProvidesPackage{x}[2020/01/01 v1.2 text]` or `\ProvidesExplPackage{x}{date}{version}{text}`,
 /// either possibly across `%`-ended lines. A date given by a macro is none.
 pub fn ident(text: &str) -> Option<(String, String)> {
+    // lines an identification may span
+    const HEADER_LINES: usize = 6;
     let at = text.find("\\Provides")?;
     let rest = &text[at + 9..];
     let (word, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_alphabetic())?);
     let flat: String =
-        rest.lines().take(6).map(|l| l.split('%').next().unwrap_or(l).trim()).collect::<Vec<_>>().join(" ");
+        rest.lines().take(HEADER_LINES).map(|l| l.split('%').next().unwrap_or(l).trim()).collect::<Vec<_>>().join(" ");
     let (names, after) = groups(&flat, '{', '}');
     let date = |w: &str| w.len() >= 8 && w.get(..4).is_some_and(|y| y.chars().all(|c| c.is_ascii_digit()));
     if word.starts_with("Expl") {
@@ -717,6 +724,11 @@ pub fn tree_id(root: &Path) -> String {
     format!("{}@{stamp}", root.display())
 }
 
+/// Probes run at once on demand.
+const ON_DEMAND_JOBS: usize = 4;
+/// A probe running longer is stopped and its file recorded as failed.
+const RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// On demand: runs those of `packages` (`tikz`, `beamer.cls`) of the installation
 /// `root` that no layer has run yet, then rebuilds `<cache>/tlver/db.tlv`. What was
 /// never run stays unknown, so a lint may ask before or after.
@@ -726,8 +738,8 @@ pub fn on_demand(cache: &Path, root: &Path, packages: &[String]) -> Result<Repor
         root: root.to_path_buf(),
         out: out.clone(),
         id: tree_id(root),
-        jobs: 4,
-        timeout: std::time::Duration::from_secs(120),
+        jobs: ON_DEMAND_JOBS,
+        timeout: RUN_TIMEOUT,
         only: packages.to_vec(),
         files_only: false,
     };
@@ -836,6 +848,8 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
                     }
                 });
             }
+            // runs between saves, so a stopped extraction keeps most of its work
+            const CHECKPOINT_EVERY: usize = 100;
             drop(tx);
             for (n, (path, result)) in rx.iter().enumerate() {
                 report.ran += 1;
@@ -846,7 +860,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
                         report.failed.push((path, why));
                     }
                 }
-                if n % 100 == 99 {
+                if (n + 1).is_multiple_of(CHECKPOINT_EVERY) {
                     local.save_blobs(blobs).ok();
                     eprintln!("tlver {}: {} of {total} run", shard.version.year, n + 1);
                 }

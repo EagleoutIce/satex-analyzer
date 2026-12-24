@@ -6,6 +6,7 @@
 use super::board::{self, Now, Pass, QUIT, REBUILD, SCREEN, View};
 use crate::util::lock;
 use crate::util::plural;
+use crate::util::progress::{NOT_DONE, SIZE};
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
@@ -425,6 +426,9 @@ fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme
     Row::from(Line::from(spans))
 }
 
+/// Cells of the files, pages, bytes and build gauges, which stand under each other.
+const BUILD_GAUGE: usize = 14;
+
 /// The running pass: a header and one gauge each of files, pages and bytes against the last build's.
 fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let spin = g.spin[tick % g.spin.len()];
@@ -439,7 +443,7 @@ fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
         let mut spans = vec![Span::styled(format!("      {name:<6}"), th.dim)];
         match b.filter(|&b| b > 0) {
             Some(b) => {
-                spans.extend(gauge(Some((a as f64 / b as f64).min(0.99)), 14, tick, g, th));
+                spans.extend(gauge(Some((a as f64 / b as f64).min(NOT_DONE)), BUILD_GAUGE, tick, g, th));
                 spans.push(Span::raw(format!(" {}/{}", show(a), show(b))));
             }
             None => spans.push(Span::raw(show(a))),
@@ -448,7 +452,7 @@ fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
     };
     let n = |v: u64| v.to_string();
     let mut all = vec![Span::styled(format!("      {:<6}", "build"), th.dim)];
-    all.extend(gauge(now.overall, 14, tick, g, th));
+    all.extend(gauge(now.overall, BUILD_GAUGE, tick, g, th));
     all.push(Span::raw(now.overall.map_or(String::new(), |o| format!(" {}%", (o * 100.0) as u32))));
     vec![
         Row::from(Line::from(head)),
@@ -856,7 +860,8 @@ pub(super) fn take() -> Option<Term> {
     catch_signals();
     // a terminal that reports no size (a bare pty) gets the classic 80x24
     let sized = ratatui::crossterm::terminal::size().is_ok_and(|(w, h)| w > 0 && h > 0);
-    let viewport = if sized { Viewport::Fullscreen } else { Viewport::Fixed(Rect::new(0, 0, 80, 24)) };
+    let viewport =
+        if sized { Viewport::Fullscreen } else { Viewport::Fixed(Rect::new(0, 0, SIZE.0 as u16, SIZE.1 as u16)) };
     let mut term: Term =
         Terminal::with_options(CrosstermBackend::new(std::io::stderr()), TerminalOptions { viewport }).ok()?;
     enter().ok()?;

@@ -1105,8 +1105,10 @@ impl<'de> Deserialize<'de> for NameTable {
     }
 }
 
-/// New names a copy holds apart before they fold into the shared base: a fold copies the base once per this many names.
+/// A copy's new names fold into the shared base past this many, plus a [`FOLD_SHARE`]th of the base.
 const FOLD_AFTER: usize = 1024;
+/// A fold copies the base: at most this many of its names per new one.
+const FOLD_SHARE: usize = 16;
 
 /// Equal when they number the same names alike.
 impl PartialEq for Interner {
@@ -1219,7 +1221,7 @@ impl Interner {
                     own[i / 64] |= 1 << (i % 64);
                 }
                 Rc::make_mut(&mut self.rest).push(s);
-                if self.rest.len() > FOLD_AFTER + self.base.len() / 16 {
+                if self.rest.len() > FOLD_AFTER + self.base.len() / FOLD_SHARE {
                     let (base, rest) = (Rc::make_mut(&mut self.base), std::mem::take(&mut self.rest));
                     base.fit(base.len() + rest.len());
                     rest.iter().for_each(|name| base.push(name));
@@ -2756,7 +2758,7 @@ impl Mouth {
                 at += 1;
                 continue;
             }
-            let Some(cat) = cats.cat(c).filter(|_| c != '^') else { return None };
+            let cat = cats.cat(c).filter(|_| c != '^')?;
             match cat {
                 Catcode::Ignored | Catcode::Invalid => at += 1,
                 _ if c == ' ' && self.line_ends_at(at) => at += 1,
@@ -3394,6 +3396,9 @@ pub enum ParamItem {
     Param(u8, Tok),
 }
 
+/// TeX's parameters are `#1` to `#9`.
+const MAX_PARAMS: u8 = 9;
+
 /// The `#1,#2.` part of a `\def`'s parameter text, matched against a call to bind arguments.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct ParameterText {
@@ -3430,7 +3435,7 @@ impl ParameterText {
                     }
                     // tex.web § 479: parameters are numbered as they come; a digit is read only when expected.
                     Some(Tok::Chr(d, Catcode::Other))
-                        if d.is_ascii_digit() && d as u8 - b'0' == arity + 1 && arity < 9 =>
+                        if d.is_ascii_digit() && d as u8 - b'0' == arity + 1 && arity < MAX_PARAMS =>
                     {
                         arity += 1;
                         items.push(ParamItem::Param(arity, t.tok));
@@ -3441,7 +3446,7 @@ impl ParameterText {
                     // expected number. Past nine, the `#` and the token read with it are dropped.
                     Some(_) => {
                         misnumbered = misnumbered.or(Some(t.span));
-                        if arity < 9 {
+                        if arity < MAX_PARAMS {
                             arity += 1;
                             items.push(ParamItem::Param(arity, t.tok));
                             i += 1;

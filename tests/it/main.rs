@@ -9,6 +9,9 @@ static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Co
 /// Parts a long list of documents splits into: `parts!` makes one test per part.
 pub const PARTS: usize = 8;
 
+// `parts!` writes its tests out by hand.
+const _: () = assert!(PARTS == 8);
+
 /// `$name::part_0` … `part_7`: one test per part `k` of [`PARTS`], each calling `$run(k)`.
 /// Run one after another, a test of many documents took minutes alone at the
 /// end of the suite, so its parts run side by side. Filters by the old name

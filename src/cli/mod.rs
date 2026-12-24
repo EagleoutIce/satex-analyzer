@@ -74,7 +74,7 @@ pub struct Context<'a> {
 /// [`Command::run`] dispatches it against a [`Context`].
 #[derive(Clone, Subcommand)]
 pub enum Command {
-    /// Run a query.  `satex query --list` names them all.
+    /// Run a query. `satex query --list` names them all.
     Query {
         /// The query to run. See `satex query --list`.
         #[arg(value_name = "NAME")]
@@ -296,7 +296,7 @@ pub enum Command {
         #[arg(long, value_name = "[FILE:]LINE[:COL]")]
         to: Option<String>,
         /// Step through the trace one event at a time, showing each macro's
-        /// definition, arguments and the tokens it inserts.  Enter steps,
+        /// definition, arguments and the tokens it inserts. Enter steps,
         /// `e` steps into a call, `o` steps over it, `l` goes to the next line of the main file, `s N` to line N, `c` runs on, `q` quits.
         #[arg(short, long)]
         interactive: bool,
@@ -310,7 +310,7 @@ pub enum Command {
         #[arg(long)]
         state: bool,
     },
-    /// The interpreted LaTeX2e kernel and the package caches.  Without a
+    /// The interpreted LaTeX2e kernel and the package caches. Without a
     /// further command, prints their status.
     Cache {
         #[command(subcommand)]
@@ -341,12 +341,12 @@ pub enum Command {
         /// The default on a capable terminal. With it a one-shot build stays up until q. ? lists the keys.
         #[arg(long, conflicts_with = "no_tui")]
         tui: bool,
-        /// Labelled lines instead of the full screen.
+        /// Labeled lines instead of the full screen.
         #[arg(long)]
         no_tui: bool,
     },
     /// Install the packages the document loads that this machine does not
-    /// have.  Asks first, never elevates, and is never run by `lint --fix`.
+    /// have. Asks first, never elevates, and is never run by `lint --fix`.
     Install {
         /// Install these packages instead of the ones the document needs.
         #[arg(value_name = "PACKAGE", value_parser = package_name)]
@@ -374,8 +374,8 @@ pub enum Command {
     },
     #[command(hide = true)]
     /// Code that stands in more than one package: whole files, blocks and definitions copied, also
-    /// with names, values or comments changed, and how much each two packages share.  Reads files
-    /// as TeX's mouth does and runs none.  `satex query clones --installed` compares the installed
+    /// with names, values or comments changed, and how much each two packages share. Reads files
+    /// as TeX's mouth does and runs none. `satex query clones --installed` compares the installed
     /// packages, `satex query clones DIR --installed` asks what DIR copies from them.
     Clones {
         /// Package folders, files or TEXMF trees. Compared with each other, or with `--against`
@@ -405,7 +405,7 @@ pub enum Command {
     #[command(hide = true)]
     Tokens,
     /// Print the shell completion script: bash, zsh, fish, elvish or
-    /// powershell.  Values complete from the running binary.  `install
+    /// powershell. Values complete from the running binary. `install
     /// [bash|zsh|fish]` registers it in that shell's startup file. Without a
     /// shell, it does so in every shell installed or in use.
     Completions {
@@ -420,7 +420,7 @@ pub enum Command {
     },
     /// A Language Server Protocol server: a thin facade over the queries and
     /// lints above, driven by `initialize`/`didOpen`/`didChange` instead of
-    /// one-shot arguments.  Stdio by default, `--port` switches to TCP.
+    /// one-shot arguments. Stdio by default, `--port` switches to TCP.
     Lsp {
         /// Listen on this TCP port instead of stdio.
         #[arg(long, value_name = "N")]
@@ -496,7 +496,7 @@ pub enum Command {
 #[derive(Clone, Subcommand)]
 pub enum CacheAction {
     /// Interpret the kernel, replacing its cache, and the given packages,
-    /// or `cache.index`'s configured ones when none are given.  Builds only
+    /// or `cache.index`'s configured ones when none are given. Builds only
     /// what is missing or stale. `--refresh` rebuilds everything.
     Build {
         /// Packages to prepare instead of the configured ones.

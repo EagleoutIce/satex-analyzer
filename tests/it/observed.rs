@@ -932,6 +932,7 @@ fn a_large_png_with_transparency_costs_every_build() {
     let png = |width: u32, color: u8, interlace: u8| {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         b.extend(width.to_be_bytes());
+        // at width 3000, over the default `lints.build-cost.pixels`
         b.extend(2000u32.to_be_bytes());
         b.extend([8, color, 0, 0, interlace, 0, 0, 0, 0]);
         b.extend(b"\0\0\0\0IEND\0\0\0\0");

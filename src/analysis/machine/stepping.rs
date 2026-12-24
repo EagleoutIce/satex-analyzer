@@ -388,7 +388,9 @@ impl<'a> Machine<'a> {
         if start >= 100 || used < start {
             return;
         }
-        let stage = (1 + (used - start) * 3 / (100 - start)).min(3) as u8;
+        /// A stage at the start, one more per third of what is left.
+        const STAGES: u64 = 3;
+        let stage = (1 + (used - start) * STAGES / (100 - start)).min(STAGES) as u8;
         if stage <= self.pressure {
             return;
         }

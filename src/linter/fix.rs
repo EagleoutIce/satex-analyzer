@@ -958,7 +958,9 @@ impl<'a> Edits<'a> {
                 false => (group.inner_start <= at && at <= group.inner_end).then_some((path, text, group)),
             }
         };
-        let (path, text, group) = (at.line.saturating_sub(3)..=at.line).rev().find_map(|line| {
+        // a title may break over lines, so its command is looked for above the call
+        const TITLE_LINES: u32 = 3;
+        let (path, text, group) = (at.line.saturating_sub(TITLE_LINES)..=at.line).rev().find_map(|line| {
             let row = text.line(line);
             let cols: Vec<u32> = row
                 .char_indices()

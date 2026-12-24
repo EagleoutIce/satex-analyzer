@@ -261,7 +261,7 @@ impl Machine<'_> {
             P::ScanTokens { text: pseudo_text } => {
                 // Unknown text in it is read back as from a file the run wrote.
                 let body = self.read_general_text();
-                let body = self.settled(body, span);
+                let body = self.printable(body, span);
                 let body = self.as_written(&body);
                 // etex.ch `pseudo_start`: printed to a string (tex.web § 59).
                 let escape = self.escape_char();
@@ -499,7 +499,9 @@ impl Machine<'_> {
             // Scans a penalty, kern or glue item (tex.web § 1057, § 1060, § 1103); `\mkern` and `\mskip` in math units.
             P::Typeset(crate::engine::builtins::Typeset::Number) => {
                 let penalty = self.scan_number();
-                if self.mode == crate::engine::mode::Modes::HORIZONTAL && penalty.is_some_and(|p| p <= -10000) {
+                if self.mode == crate::engine::mode::Modes::HORIZONTAL
+                    && penalty.is_some_and(|p| p <= crate::engine::linebreak::EJECT_PENALTY)
+                {
                     crate::analysis::observe::align(self, crate::analysis::facts::Align::Break);
                 }
                 // The item before, where the tail is followed.
@@ -510,7 +512,7 @@ impl Machine<'_> {
                 // ejects the page, which is then empty. § 1103: otherwise it builds the page.
                 if self.mode == crate::engine::mode::Modes::VERTICAL {
                     self.take_contributions();
-                    match penalty.filter(|p| *p <= -10000) {
+                    match penalty.filter(|p| *p <= crate::engine::linebreak::EJECT_PENALTY) {
                         Some(p) => self.fire_up(p, before, span),
                         None => self.build_page(span),
                     }

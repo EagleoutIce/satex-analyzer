@@ -88,6 +88,7 @@ pub fn lines(
                     }
                 }
             };
+            // \fontdimen7: the extra space
             let extra = facts.font_dimen(font, 7)?;
             items.push(Kp::glue(crate::engine::mode::interword(normal, xspace_skip, extra, sf)));
             origin.push((k, 0));

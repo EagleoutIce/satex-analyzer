@@ -1298,6 +1298,12 @@ const UNDER: [&str; TAIL] = ["u0", "u1", "u2", "u3"];
 const NOAD: i8 = 15;
 /// etex.ch: the `\lastnodetype` of a rule.
 const RULE: i8 = 3;
+/// etex.ch: the `\lastnodetype` of an insert, an adjust, a discretionary, a whatsit and a math node.
+const INS: i8 = 4;
+const ADJUST: i8 = 6;
+const DISC: i8 = 8;
+const WHATSIT: i8 = 9;
+const MATH_NODE: i8 = 10;
 /// A box register's last item when no node type tells it: a character,
 /// another item, an hbox, a vbox; a positive number is an alignment row of that many columns.
 const ITEM_CHAR: i64 = -1;
@@ -1646,7 +1652,10 @@ impl Forced {
 }
 
 /// tex.web § 463 `default_rule`: 0.4pt.
-const DEFAULT_RULE: Scaled = 26214;
+const DEFAULT_RULE: Scaled = 2 * crate::engine::value::UNIT / 5;
+
+/// tex.web §§ 1015, 1017: the register the page is put in for the output routine.
+const OUTPUT_BOX: i64 = 255;
 
 /// The `part` of the math group `\eqno` begins (tex.web § 1142), and of the one `\leqno` begins.
 const EQNO: u8 = 1;

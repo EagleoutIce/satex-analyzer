@@ -743,7 +743,7 @@ interface Stream {
       if (c === '‹') { const j = spec.indexOf('›', i); const lit = spec.slice(i + 1, j < 0 ? spec.length : j); out.push({ key: lit, html: `<span class="arg arg-lit" title="text the command requires here">${esc(lit)}</span>` }); i = j < 0 ? spec.length : j + 1; continue; }
       // optional text, as a primitive's syntax writes it (`\\parindent [=]⟨dimen⟩`)
       if (c === '[') { const j = spec.indexOf(']', i); const lit = spec.slice(i + 1, j < 0 ? spec.length : j); out.push({ key: `[${lit}]`, html: `<span class="arg arg-lit arg-optlit" title="optional text: may be left out">${esc(lit)}<small>optional</small></span>` }); i = j < 0 ? spec.length : j + 1; continue; }
-      if (c === '…') { out.push({ html: '<span class="arg arg-more" title="satex saw no more: the command may read further arguments">…</span>' }); i++; continue; }
+      if (c === '…') { out.push({ html: '<span class="arg arg-more" title="SaTeX saw no more: the command may read further arguments">…</span>' }); i++; continue; }
       if (c === '+' || c === '!') { prefix += c; i++; continue; }
       if (c === '>') { i++; group(); prefix += '>'; continue; }
       i++;
@@ -1302,7 +1302,7 @@ interface Stream {
     // the page's own text with letters in it, the first step's: the card's title
     const title = heads[0]!.filter((x) => /[\p{L}\p{N}]/u.test(x.detail ?? '')).map((x) => x.detail.trim()).join(' · ');
     const n = steps.length;
-    const stepper = `<span class="ts-stepper" role="group" aria-label="overlay step">${steps.map((_, k) => `<button type="button" data-step="${k + 1}" aria-pressed="${k === 0}" title="step ${k + 1} of ${n}: the page the run shipped ${k + 1}${k ? '' : 'st'} for this ${esc(o.env)}">${k + 1}</button>`).join('')}</span>` +
+    const stepper = `<span class="ts-stepper" role="group" aria-label="overlay step">${steps.map((_, k) => `<button type="button" data-step="${k + 1}" aria-pressed="${k === 0}" title="step ${k + 1} of ${n}: page ${k + 1} the run shipped for this ${esc(o.env)}">${k + 1}</button>`).join('')}</span>` +
       `<label class="ts-diff-toggle" title="what this step adds to the one before (green) and takes away (red)"><input type="checkbox"> diff</label>`;
     return `<div class="ts-block ts-card" data-env="${esc(o.env)}" data-line="${o.line}" data-step="1">` +
       head(stepper, title ? `<span class="ts-card-title">${esc(title)}</span>` : '').replace('ts-block-head', 'ts-block-head ts-card-head') +
@@ -1509,7 +1509,7 @@ interface Stream {
   if (tileBoxes.length) fetch(new URL('type-plugins.json', SITE_ROOT)).then((r) => r.ok ? r.json() : []).catch(() => []).then((data) => {
     for (const box of tileBoxes) { box.innerHTML = data.length ? pluginTiles(data) : ''; box.hidden = !data.length; }
     const n = data.reduce((sum: number, c: Rec) => sum + c.plugins.length, 0);
-    for (const s of document.querySelectorAll('.plugins-fold > summary')) if (n) s.textContent = `Show all ${n} plugins in ${data.length} groups`;
+    for (const s of document.querySelectorAll('.plugins-fold > summary')) if (n) s.textContent = `Show all ${n} plugins in ${data.length} group${data.length === 1 ? '' : 's'}`;
     // the groups at a glance while the fold is shut: a click opens it at that group
     for (const ul of document.querySelectorAll('[data-plugin-groups]')) {
       ul.innerHTML = data.map((c: Rec) => `<li><button type="button" data-group="${esc(c.name)}"><svg class="pt-icon" viewBox="0 0 24 24" aria-hidden="true">${TILE_ICONS[c.name] ?? '<circle cx="12" cy="12" r="8"/>'}</svg><b>${esc(c.name)}</b><span class="pt-count">${c.plugins.length}</span><small>${inline(c.about)}</small></button></li>`).join('');

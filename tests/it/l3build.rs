@@ -155,6 +155,7 @@ fn a_build_lua_that_never_ends_is_stopped() {
         assert_eq!((config.string("module"), config.how), (Some("endless"), "read"));
     }
     let took = crate::support::worked() - start;
+    // run every time, the loop would cost the 20 reads a second each
     assert!(took.as_secs() < 10, "each read ran the loop again: {took:?}");
     let out = crate::support::satex()
         .args(["lint", "-f", "demo-doc.tex", "--set", "l3build.seconds=1", "--set", "kernel=plain"])

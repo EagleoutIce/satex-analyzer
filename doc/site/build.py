@@ -1507,8 +1507,8 @@ def examples(satex, work, project):
         return tab, (
             f'<figure class="example" role="tabpanel" id="ex-{i}" aria-labelledby="ex-tab-{i}"{"" if i == 0 else " hidden"}>\n'
             f'<figcaption><span class="muted live-status" aria-live="polite">Click into the source to edit it.</span>'
-            f'<span class="ex-acts"><button type="button" class="ghost small ex-reset" hidden>reset</button>'
-            f'<a class="button ghost small" href="play/index.html#{name}">open in the playground →</a></span></figcaption>\n'
+            f'<span class="ex-acts"><button type="button" class="ghost small ex-reset" hidden>Reset</button>'
+            f'<a class="button ghost small" href="play/index.html#{name}">Open in the playground →</a></span></figcaption>\n'
             f'<pre class="src"><code>{lines}</code></pre>\n'
             f'<div class="ex-side typeset live-ts" aria-label="what SaTeX computes it typesets"></div>\n'
             f'<script type="application/json" class="ex-data">{data}</script></figure>')
@@ -1518,8 +1518,8 @@ def examples(satex, work, project):
     own = len(jobs)
     tab = f'<button role="tab" aria-selected="false" aria-controls="ex-{own}" id="ex-tab-{own}">your own</button>'
     panel = (f'<figure class="example live" role="tabpanel" id="ex-{own}" aria-labelledby="ex-tab-{own}" hidden>\n'
-             f'<figcaption><span class="muted live-status" aria-live="polite">Type LaTeX, even a tikzpicture: SaTeX reads it again as you type, in this page (about 10&nbsp;MB, loaded once).</span>'
-             f'<a class="button ghost small" href="play/index.html">open the playground →</a></figcaption>\n'
+             f'<figcaption><span class="muted live-status" aria-live="polite">Type LaTeX, even a <code>tikzpicture</code>: SaTeX reads it again as you type, in this page (about 10&nbsp;MB, loaded once).</span>'
+             f'<a class="button ghost small" href="play/index.html">Open the playground →</a></figcaption>\n'
              f'<div class="src live-src"></div>\n<div class="ex-side typeset live-ts" aria-label="what SaTeX computes it typesets"></div></figure>')
     def live(s):
         # its own directory: the text is the showcase's, no example's

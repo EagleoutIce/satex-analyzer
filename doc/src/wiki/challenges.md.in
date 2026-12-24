@@ -2,23 +2,23 @@
 
 This page lists what makes TeX harder to analyze than other languages. Each problem comes with what SaTeX does about it and the research behind that.
 [How SaTeX works](how-satex-works.md) shows the whole process on one example and comes first. [What TeX does](../../SEMANTICS.md) is the next chapter.
-Every example is a complete document, run through both pdflatex and SaTeX. Below it stands whether they typeset the same text. Where they differ, a table shows both paragraph by paragraph, and a list says which undecided test is the reason. The collapsed block has the commands to try it yourself.
+Every example is a complete document, run through both `pdflatex` and SaTeX. Below it stands whether they typeset the same text. Where they differ, a table shows both paragraph by paragraph, and a list says which undecided test is the reason. The collapsed block has the commands to try it yourself.
 
 SaTeX's notation is **bold** in a table, so a literal `{`, `|` or `…` in the text stays plain:
 
 | Notation | Meaning |
 |---|---|
-| `⟦x⟧` | text in a box satex cannot place: never shipped, or placed only on some paths. A box that is placed (`\box`, `\copy`, `\unhbox`, `\raise` and relatives) reads as plain text in order. A box that is never shipped does not count against equality, its row keeps the mark ⊇ |
+| `⟦x⟧` | text in a box SaTeX cannot place: never shipped, or placed only on some paths. A box that is placed (`\box`, `\copy`, `\unhbox`, `\raise` and relatives) reads as plain text in order. A box that is never shipped does not count against equality, its row keeps the mark ⊇ |
 | `{a\|b}` | a choice: an undecided conditional or another place paths part, one arm each |
 | `⟨?⟩` | an unknown character |
 | `c…` | `c` repeated one or more times by a summarized loop |
 | `de·pen` | `·` is a hyphenation point where the line breaker may set a hyphen |
 | `a ¶ b` | a paragraph end some paths make and others do not: `a` may go on into `b` |
 | ✓ | equal |
-| = | exact: the document draws random numbers, and satex's choices are just the texts pdflatex typesets over 24 runs |
-| ⊇ | covers: satex's choices have every text pdflatex typesets, and others. The result is sound but less precise |
+| = | exact: the document draws random numbers, and SaTeX's choices are just the texts `pdflatex` typesets over 24 runs |
+| ⊇ | covers: SaTeX's choices have every text `pdflatex` typesets, and others. The result is sound but less precise |
 | ✗ | differs: unsound, a bug |
-| `▢ name` | a picture the text stands for, here a tikz picture |
+| `▢ name` | a picture the text stands for, here a TikZ picture |
 
 ## An abstract machine with reflection
 
@@ -42,8 +42,8 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 - **[Term rewriting](https://en.wikipedia.org/wiki/Rewriting).** A macro is a rewrite rule on the head of the token stream. The rules change while rewriting, and which rule applies depends on catcodes and the store.
 - **Macro processors** such as [m4](https://en.wikipedia.org/wiki/M4_(computer_language)) and the [C preprocessor](https://en.wikipedia.org/wiki/C_preprocessor). They also rescan their output, but they do not typeset, and their syntax is fixed.
 - **Reflective Lisps.** [Fexprs](https://en.wikipedia.org/wiki/Fexpr) receive their arguments unevaluated, and [3-Lisp](https://doi.org/10.1145/800017.800513) lets a program inspect and change its own interpreter. `\meaning`, `\catcode` and `\def` at run time play these roles.
-- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** satex executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [SaTeX and other tools](other-tools.md).
-- **[Partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation).** Known parts run, unknown parts stay as they are, as with satex's typed unknowns.
+- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** SaTeX executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [SaTeX and other tools](other-tools.md).
+- **[Partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation).** Known parts run, unknown parts stay as they are, as with SaTeX's typed unknowns.
 - **[Control-flow analysis](https://en.wikipedia.org/wiki/Control-flow_analysis) (k-CFA).** Contexts that keep calls apart. In TeX the call is the macro and its input position.
 
 ## The problems
@@ -54,7 +54,7 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 There is no syntax tree before execution, so a graph of tokens fits better than a tree.
 Each token is a node. An edge leads to the tokens that can come next: the next character in the file, the body a macro expands to, the arm a conditional takes.
 A `\catcode` change alters the edges for every token read after it, and a loop is a cycle.
-satex analyzes this graph instead of a parse tree. It terminates because a loop head widens its state after `limits.widen_after` passes and every source line has a step budget (see [the machine](#an-abstract-machine-with-reflection) and [the step limit](domains.md#the-step-limit-of-a-line)).
+SaTeX analyzes this graph instead of a parse tree. It terminates because a loop head widens its state after `limits.widen_after` passes and every source line has a step budget (see [the machine](#an-abstract-machine-with-reflection) and [the step limit](domains.md#the-step-limit-of-a-line)).
 
 {{example: doc/src/wiki/challenges/01-catcode.tex}}
 
@@ -65,7 +65,7 @@ Macros take token lists, build names with `\csname`, extend themselves (`\g@addt
 
 {{example: doc/src/wiki/challenges/02-code-is-data.tex}}
 
-**What SaTeX does.** Code is data in satex too: a definition changes the stored macros, and the run goes on with the changed store. This follows [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html), who track the versions of self-modifying code as abstract values (phase semantics).
+**What SaTeX does.** Code is data in SaTeX too: a definition changes the stored macros, and the run goes on with the changed store. This follows [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html), who track the versions of self-modifying code as abstract values (phase semantics).
 
 
 {{example: doc/src/wiki/challenges/r4-self-modifying.tex}}
@@ -91,22 +91,22 @@ Without a model of it, every float may land here or later, and every breakable b
 
 {{example: doc/src/wiki/challenges/04-typesetting.tex}}
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Box sizes are intervals, so a test that compares two of them may keep both arms.
+**What SaTeX does.** Typesetting is modeled only as far as a decision reads it. Box sizes are intervals, so a test that compares two of them may keep both arms.
 
 **Where the model stands.**
-The line breaker follows tex.web (§§ 813-890) for a paragraph whose items, metrics and parameters are known.
+The line breaker follows tex.web (§§ 813–890) for a paragraph whose items, metrics and parameters are known.
 Other paragraphs keep an interval of lines.
 A forced break mid-paragraph keeps one active node per fitness class (§ 836). So with `\adjdemerits`, the lines after it may choose the lines before it.
-satex breaks such a segment only when one class ends it, as after `\\`. Otherwise it keeps the interval.
+SaTeX breaks such a segment only when one class ends it, as after `\\`. Otherwise it keeps the interval.
 The page builder runs `\output` at forced breaks. This is the assumption `analysis.assume_forced_page_breaks`, on by default, and it is reported as `forced-page-breaks` where a page may fill.
 A page past its `\vsize` then stands for several of TeX's pages. So a `\vsplit` in the output routine takes the whole box. Otherwise a note column would overflow, add a page, and never settle.
 With the assumption off, a page that may have filled parts the run: one path runs `\output`, the other reads on.
-TeX's choice of the best break (§§ 1005-1010) is not modelled yet, so floats that TeX places on the next pages wait for `\clearpage` under the assumption.
+TeX's choice of the best break (§§ 1005–1010) is not modeled yet, so floats that TeX places on the next pages wait for `\clearpage` under the assumption.
 The float loops of LaTeX's output routine then run at the end, where unknown box sizes make them converge only by widening.
 
 **A rounded node around a paragraph that breaks.**
 
-The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. satex marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math then meets many boxes of unknown height.
+The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. SaTeX marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math then meets many boxes of unknown height.
 
 {{example: doc/src/wiki/challenges/s2-rounded-paragraph.tex}}
 
@@ -131,20 +131,20 @@ One unknown spreads: forks multiply, and arms with different code cannot be join
 
 **Unknowns keep their relations.** A random number is unknown, but it is one number.
 SaTeX keeps a count or dimension as that unknown times a factor plus a constant, as long as TeX's arithmetic is exact.
-So a value minus itself is 0, and the test below takes one arm, as pdflatex does.
+So a value minus itself is 0, and the test below takes one arm, as `pdflatex` does.
 
 {{example: doc/src/wiki/challenges/r6-relational.tex}}
 
 **Unknown must stay cheap.** An unknown value must not cost more than a known one.
 Library code reads text one token at a time. pgfmath reads a number digit by digit, expl3 breaks a message into lines by counting its characters, and LaTeX's output routine reads every mark.
 Fed one unknown value, each such loop forks at every step and hits a limit instead of ending.
-satex keeps unknowns small instead: digits typed with an interval, a value that is one of a few texts, a mark that is one of the texts given to its class.
+SaTeX keeps unknowns small instead: digits typed with an interval, a value that is one of a few texts, a mark that is one of the texts given to its class.
 A small interval is split into its values where a name is spelled from it, so each path builds the name TeX builds.
 A loop that forks at every step is a defect of the analysis.
 
 **A reference in math inside positioned nodes.**
 
-A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `positioning`, is sound but far too imprecise: the text of each node becomes a large choice of unknown characters.
+A `\ref` to an unknown label in math in a TikZ node, with the nodes placed by `positioning`, is sound but far too imprecise: the text of each node becomes a large choice of unknown characters.
 
 {{example: doc/src/wiki/challenges/s1-tikz-ref.tex}}
 
@@ -155,7 +155,7 @@ Their length can depend on an unknown value.
 
 {{example: doc/src/wiki/challenges/07-termination.tex}}
 
-**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) join states when an estimate says that merging pays.
+**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so SaTeX bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) join states when an estimate says that merging pays.
 
 
 {{example: doc/src/wiki/challenges/r1-input-stack.tex}}
@@ -190,17 +190,17 @@ pdfTeX, XeTeX and LuaTeX differ in fonts, line breaking and Lua callbacks.
 
 ### 11. A document is a fixpoint computation
 
-One run is not the program. A build runs pdflatex, bibtex or biber, makeindex, and pdflatex again, until the auxiliary files stop changing. latexmk compares the files after each run and stops at the fixpoint or after a fixed number of runs.
-Each run reads what the last one wrote: labels and page numbers from the `.aux`, the table of contents, the bibliography, longtable's column widths, tikz's `remember picture` positions.
+One run is not the program. A build runs `pdflatex`, `bibtex` or `biber`, `makeindex`, and `pdflatex` again, until the auxiliary files stop changing. `latexmk` compares the files after each run and stops at the fixpoint or after a fixed number of runs.
+Each run reads what the last one wrote: labels and page numbers from the `.aux`, the table of contents, the bibliography, longtable's column widths, TikZ's `remember picture` positions.
 A run writes from what it read. A `\ref` that turns `??` into `12` changes a line's width, which moves a page break, which changes a `\pageref`.
 The cycle need not converge. A `\pageref` whose own text pushes its target onto the next page oscillates between two values, and varioref reports such a loop.
 Inside one run the output routine is a cycle of its own: it runs when a page fills, and what it puts back decides the next break.
 
-In this example the label moves away from the page the last run recorded. The kept `.aux` says page 1, so this run breaks the page and writes page 2. The next run reads 2, does not break, and writes 1 again. latexmk gives up after its maximum number of runs.
+In this example the label moves away from the page the last run recorded. The kept `.aux` says page 1, so this run breaks the page and writes page 2. The next run reads 2, does not break, and writes 1 again. `latexmk` gives up after its maximum number of runs.
 
 {{example: doc/src/wiki/challenges/11-fixpoint.tex}}
 
-**What SaTeX does.** satex runs the build itself, like latexmk, and never needs a file an engine wrote. One run of the document within the build is a *round*. The files a round writes live in a virtual file system, and the first round starts without any. When a round ends, a file it read back starts another round only where a changed line names a key the round read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. 
+**What SaTeX does.** SaTeX runs the build itself, like `latexmk`, and never needs a file an engine wrote. One run of the document within the build is a *round*. The files a round writes live in a virtual file system, and the first round starts without any. When a round ends, a file it read back starts another round only where a changed line names a key the round read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. 
 
 A round resumes from the last checkpoint before the first read of a changed file, so the part of the document before it is not analyzed again. A file in which a round changed a line already there (a label's page, a counter written back) is from then on the join of what the rounds wrote, so its text only grows and the build settles. 
 

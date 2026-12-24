@@ -43,7 +43,7 @@ A color name or an xcolor expression (`red!40!blue`), in any argument that [ends
 
 The picker (`view`) has a saturation and brightness square, a hue strip, the spec in each model and the colors defined at the position. It writes what works at the position:
 
-- the first argument of an xcolor command (`\color`, `\textcolor`, `\colorbox`): `\color[HTML]{1F77B4}`
+- the first argument of an xcolor command (`\color`, `\textcolor`, `\colorbox`): `\color[HTML]{1F77B4}`.
 - anywhere else (a TikZ key, a command without a model argument, or without xcolor): a `\definecolor{mycolor}{…}{…}` before `\begin{document}` and its name in place. Without any color package it adds `\usepackage{xcolor}` too.
 
 The server sends what it would write as snapshots (each call read as data: its name, arguments and key lists): the command, the name in its place, a new `\definecolor`. The picker fills their arguments and the [snapshot printer](#the-snapshot-printer) writes them.
@@ -70,7 +70,7 @@ A table is an environment whose code [reaches](how-satex-works.md#3-macro-expans
 
 Two rewrites are code actions and buttons in the dialog:
 
-- booktabs: `\toprule` first, `\midrule` between, `\bottomrule` last, `\cmidrule(lr)` for `\cline`, no vertical rules
+- booktabs: `\toprule` first, `\midrule` between, `\bottomrule` last, `\cmidrule(lr)` for `\cline`, no vertical rules.
 - siunitx: a column whose cells below the header are all numbers becomes `S[table-format=I.D]`, its header cell braced.
 
 The table, image and placement dialogs write through the [snapshot printer](#the-snapshot-printer). The server reads the table as it is written, takes the dialog's text of it and writes only what differs: a changed cell, a column letter, a renamed environment (`tabular` to `tabularx` adds `{\linewidth}`). Every other byte stays. The answer's `text` is the table as written then.
@@ -81,10 +81,10 @@ A command or environment the edit adds that the run does not define loads its pa
 
 <a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/image-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/image-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/image-light.png" alt="Images: the image plugin in the playground" width="640"></picture></a>
 
-A figure is an `\includegraphics` that the run executed, with the [file it read](how-satex-works.md#9-files-and-reruns). One that a command of your own loads has no dialog yet. Its code lens and hover link open a dialog with the figure: a PNG or JPEG as it is, a PDF's first page as `pdftocairo` renders it where one is installed (the playground's server, VS Code), else its box. The engine's own size of the file (`natural`, in bp) scales the crop. The dialog crops with drag handles, rotates in 90° steps or by any angle, and sizes by `width`, `height`, `scale` and `keepaspectratio`. It writes graphicx options:
+A figure is an `\includegraphics` that the run executed, with the [file it read](how-satex-works.md#9-files-and-rounds). One that a command of your own loads has no dialog yet. Its code lens and hover link open a dialog with the figure: a PNG or JPEG as it is, a PDF's first page as `pdftocairo` renders it where one is installed (the playground's server, VS Code), else its box. The engine's own size of the file (`natural`, in bp) scales the crop. The dialog crops with drag handles, rotates in 90° steps or by any angle, and sizes by `width`, `height`, `scale` and `keepaspectratio`. It writes graphicx options:
 
-- `trim=l b r t` in bp with `clip`, or `viewport=llx lly urx ury` where the figure had one
-- `angle` counterclockwise
+- `trim=l b r t` in bp with `clip`, or `viewport=llx lly urx ury` where the figure had one.
+- `angle` counterclockwise.
 - graphicx reads the keys in order: `angle=90,width=3cm` makes the rotated figure 3cm wide, `width=3cm,angle=90` makes it 3cm high. The dialog's *size applies to* chooses the order.
 - `decodearray` for a tint, an inversion, or an array of its own. A PDF image maps each sample of a raster channel from [0, 1] to [Dmin, Dmax] (PDF reference § 8.9.5.2). pdftex.def, luatex.def, xetex.def and dvipdfmx.def write it for PNG and JPEG files, and drop it for PDF and EPS figures, which are drawn, not sampled. The dialog offers it only where it applies: the run's driver defines `\Gin@decode`, and the file is a gray or RGB raster (a palette PNG would remap its indices). Grayscale cannot be written: each channel maps on its own. The preview applies the same map.
 
@@ -147,7 +147,7 @@ The dialog draws the page to scale, both pages when the class is two-sided: the 
   - A key already written keeps its place, its spacing and the comments around it.
   - A paper is written by the name geometry defines for it (`\Gm@a4paper`).
   - The paper list is geometry's, read from the run.
-  - Without geometry, or in the browser where geometry.sty is not at hand, the class's own paper options name the papers (`\ds@letterpaper` sets `\paperwidth` and `\paperheight`), and the run's size picks the one it is (21.59 x 27.94 cm is `letterpaper`).
+  - Without geometry, or in the browser where geometry.sty is not at hand, the class's own paper options name the papers (`\ds@letterpaper` sets `\paperwidth` and `\paperheight`), and the run's size picks the one it is (21.59 × 27.94 cm is `letterpaper`).
   - Every length field takes any TeX unit as typed (`2cm`, `1.5in`, `12pt`, `0.5\textwidth`) and shows it as written.
   - The unit menu only sets the unit of a bare number and of the run's values.
   - The keys go into the last `\geometry{…}` of the preamble, else into `\usepackage[…]{geometry}`, else a new `\usepackage` before `\begin{document}`.
@@ -158,7 +158,7 @@ The dialog draws the page to scale, both pages when the class is two-sided: the 
   - It writes `\fancyhf{}` and one `\fancyhead[LE,RO]{…}` per text. scrlayer-scrpage: `\ihead`, `\chead`, `\ohead`, `\ifoot`, `\cfoot`, `\ofoot`, and keeps the optional `plain` text.
   - The new block replaces the calls it read.
   - Without either, "Load fancyhdr" adds it with `\pagestyle{fancy}`.
-  - The view also says what the page style in force prints: `\@oddhead`, `\@evenhead`, `\@oddfoot` and `\@evenfoot`, split into left, centre and right (plain: the page number in the foot's centre, fancyhdr: its fields).
+  - The view also says what the page style in force prints: `\@oddhead`, `\@evenhead`, `\@oddfoot` and `\@evenfoot`, split into left, center and right (plain: the page number in the foot's center, fancyhdr: its fields).
   - With `\DocumentMetadata` it gives the tagging status of each package its edits may load (geometry, typearea, fancyhdr, scrlayer-scrpage).
 - Page: one or two columns (`twocolumn` in the class's options) and the page color, `\pagecolor{…}` in the preamble with a color the document defines. Without a color package, "Load xcolor" adds it. In geometry's mode the binding is `bindingoffset`: the text narrows, the outer margin stays.
 - Headings: chapter to subsubsection, each with family, series, shape, size, color and alignment, and the numbering depth (`secnumdepth`).
@@ -205,7 +205,7 @@ Every key a document call declared (`\newglossaryentry`, `\newacronym`, acro's `
 
 ### bibliography
 
-The entries of the databases the run [read](how-satex-works.md#9-files-and-reruns). The bibliography is set from a `.bbl` that satex writes itself from the cited entries, never LaTeX's. Search by key, author, title, year or type, sort by each. Fields are edited in the `.bib` file. The manager opens from a lens and the hover of `\cite`, `\bibliography`, `\printbibliography` and `\addbibresource`. An entry is deleted only while nothing cites it. A new entry gets the fields the document's style reads of its type: a `.bst` function's fields, or biblatex's data model.
+The entries of the databases the run [read](how-satex-works.md#9-files-and-rounds). The bibliography is set from a `.bbl` that satex writes itself from the cited entries, never LaTeX's. Search by key, author, title, year or type, sort by each. Fields are edited in the `.bib` file. The manager opens from a lens and the hover of `\cite`, `\bibliography`, `\printbibliography` and `\addbibresource`. An entry is deleted only while nothing cites it. A new entry gets the fields the document's style reads of its type: a `.bst` function's fields, or biblatex's data model.
 
 ### index
 
@@ -220,7 +220,7 @@ A gutter icon stands on each kind's definition and each instance's `\begin`. It 
 
 ### labels
 
-Every `\label` the run met, with what it points at: the environment, the number the build [wrote](how-satex-works.md#9-files-and-reruns) and a caption or title. Each shows where it stands and where it is referenced. Search by label, number, caption or file. Completing a reference's key (`\ref`, `\cref`, `\autoref`, any command reading a label) offers "Browse all labels…" last. It opens this list, and choosing a label writes it into the reference.
+Every `\label` the run met, with what it points at: the environment, the number the build [wrote](how-satex-works.md#9-files-and-rounds) and a caption or title. Each shows where it stands and where it is referenced. Search by label, number, caption or file. Completing a reference's key (`\ref`, `\cref`, `\autoref`, any command reading a label) offers "Browse all labels…" last. It opens this list, and choosing a label writes it into the reference.
 
 ### tagging
 

@@ -67,7 +67,7 @@ Fix by declaring the group, or by correcting the name.",
         explanation: "\
 hyperref turns a heading, a `\\title` or a `pdftitle` into PDF text (the bookmarks, the
 document's title) with `\\pdfstringdef`. It keeps letters and what expands to letters.
-Math, `\\\\`, colours, boxes and most other commands have no PDF text: hyperref drops
+Math, `\\\\`, colors, boxes and most other commands have no PDF text: hyperref drops
 them with `Token not allowed in a PDF string` and the bookmark reads differently from
 the heading.
 

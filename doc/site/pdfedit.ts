@@ -2186,7 +2186,7 @@ declare global {
   function styleAt(text: string, at: number): PeStyle {
     const s: PeStyle = { it: null, bf: null, tt: null, size: null };
     const take = (o: Partial<PeStyle>) => { for (const k of Object.keys(o) as (keyof PeStyle)[]) if (s[k] === null) (s as any)[k] = o[k]; };
-    const pt = (v: string) => { const m = /^\s*([\d.]+)\s*(pt|bp|mm|cm|in)?/.exec(v); return m ? +m[1]! * ({ pt: 1, bp: 1.00375, mm: 2.845, cm: 28.45, in: 72.27 } as Record<string, number>)[m[2] ?? 'pt']! : null; };
+    const pt = (v: string) => { const m = /^\s*([\d.]+)\s*(pt|bp|mm|cm|in)?/.exec(v); return m ? +m[1]! * ({ pt: 1, bp: 72.27 / 72, mm: 72.27 / 25.4, cm: 72.27 / 2.54, in: 72.27 } as Record<string, number>)[m[2] ?? 'pt']! : null; };
     let d = 0;
     for (let i = at - 1; i >= Math.max(0, at - 4000); i--) {
       const c = text[i];

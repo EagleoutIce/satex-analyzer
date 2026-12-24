@@ -2447,7 +2447,12 @@ pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
         "prevgraf" => Limit::Range { start: 0, lo: 0, hi: crate::engine::value::WORD_MAX, bad: None },
         // tex.web § 1265 (`new_interaction`): batch, nonstop, scroll and
         // error-stop mode, and § 74 starts a run in the last of them.
-        "interactionmode" => Limit::Range { start: crate::engine::commands::ERROR_STOP_MODE, lo: 0, hi: 3, bad: None },
+        "interactionmode" => Limit::Range {
+            start: crate::engine::commands::ERROR_STOP_MODE,
+            lo: 0,
+            hi: crate::engine::commands::ERROR_STOP_MODE,
+            bad: None,
+        },
         // LuaTeX manual, "The output routine": `\outputbox` names the box
         // the output routine finds the page in, and starts at 255.
         "outputbox" if engine == Engine::LuaTeX => Limit::Range { start: 255, lo: 0, hi: 65535, bad: None },
@@ -2500,6 +2505,7 @@ pub fn initial(name: &str, engine: Engine) -> Option<i64> {
         "pdfmajorversion" if engine.has_pdftex() => 1,
         "pdfminorversion" if engine.has_pdftex() => 4,
         "pdfhorigin" | "pdfvorigin" if engine.has_pdftex() => INCH,
+        // 1bp is 65781.76sp: pdfTeX's start is rounded up, LuaTeX's (`\pxdimen`, below) down.
         "pdfpxdimen" if engine.has_pdftex() => 65_782,
         "pdfeachlineheight" | "pdfeachlinedepth" | "pdffirstlineheight" | "pdflastlinedepth" | "pdfignoreddimen"
             if engine.has_pdftex() =>
@@ -2522,7 +2528,7 @@ pub fn initial(name: &str, engine: Engine) -> Option<i64> {
 /// tex.web § 212 (`ignore_depth`): what `\prevdepth` is on a vertical list
 /// that has nothing on it yet, which is below any real depth, so the first
 /// box takes no interline glue.
-pub const IGNORE_DEPTH: i64 = -1000 * 65536;
+pub const IGNORE_DEPTH: i64 = -1000 * crate::engine::value::UNIT;
 
 /// A quantity kept outside the parameter table: the current list's, or the page
 /// builder's. Reading or writing one without its owner is an error, so no assigned value answers.

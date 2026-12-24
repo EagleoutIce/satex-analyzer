@@ -537,7 +537,7 @@ fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("edge-place"));
     std::fs::write(dir.join("part.tex"), b"Gut.\n\nM\xfcller\n").unwrap();
     std::fs::write(dir.join("main.tex"), latex("", "Top\n\\input{part}\nEnd \\undefined")).unwrap();
-    for (engine, says) in [("pdftex", "Invalid UTF-8 byte \"FC"), ("xetex", "bytes that are no UTF-8 (1)")] {
+    for (engine, says) in [("pdftex", "Invalid UTF-8 byte \"FC"), ("xetex", "bytes that are not UTF-8 (1)")] {
         let engine = format!("engine={engine}");
         let args = ["lint", "--format", "compact", "--set", &engine, "-f", "main.tex"];
         let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();

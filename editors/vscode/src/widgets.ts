@@ -22,7 +22,7 @@ export async function widgets(client: LanguageClient | undefined): Promise<void>
     // the list shows at once; the widgets at the cursor join it when the server answers (a run may hold it)
     const qp = vscode.window.createQuickPick<Pick>();
     qp.items = project;
-    qp.placeholder = 'Widgets at the cursor (asking the server…), then the project\'s';
+    qp.placeholder = 'Widgets at the cursor (asking the server…), then the project’s widgets';
     qp.busy = !!(client && editor);
     qp.show();
     if (client && editor) {
@@ -37,7 +37,7 @@ export async function widgets(client: LanguageClient | undefined): Promise<void>
             here.push(...found.map(v => ({ label: entry(v), description: 'at the cursor', run: run('satex.openView', doc.uri, at, v.plugin) })));
             qp.items = [...here, ...project];
             qp.busy = false;
-            qp.placeholder = here.length ? 'Widgets at the cursor, then the project\'s' : failed ? 'The server did not answer: the project\'s widgets' : 'No widget at the cursor: the project\'s';
+            qp.placeholder = here.length ? 'Widgets at the cursor, then the project’s widgets' : failed ? 'The server did not answer: the project’s widgets' : 'No widget at the cursor: the project’s widgets';
         });
     }
     const pick = await new Promise<Pick | undefined>(done => {

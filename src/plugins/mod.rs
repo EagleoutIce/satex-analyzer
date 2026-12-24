@@ -124,6 +124,7 @@ impl Kernel {
     /// in turn, each once. LaTeX's `\documentclass` may stand in an input of a wrapper, plain TeX's `\bye` in
     /// a macro file the document inputs.
     pub fn detect_job(source: &str, base: &std::path::Path) -> Option<Kernel> {
+        // bounds the reads: past it no kernel is named
         const FILES: usize = 32;
         let mut seen = std::collections::HashSet::new();
         let mut todo = vec![source.to_string()];

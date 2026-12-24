@@ -181,7 +181,7 @@ fn an_occurrence_knows_where_its_key_stands() {
     let source = "\\documentclass{article}\n\\newcommand\\rf[1]{\\ref{#1}}\n\\begin{document}\n\\section{A}\\label{sec:a}\n\
                   See \\rf{sec:a} and \\textbf{x \\ref {sec:a}}.\n\\end{document}\n";
     let Some(analysis) = run("arg", source) else { return };
-    let line = source.lines().nth(4).unwrap();
+    let line = source.lines().find(|l| l.starts_with("See ")).unwrap();
     let mut args: Vec<(u32, u32)> = (analysis.facts.occurrences.iter())
         .filter(|o| o.kind == OccKind::Ref)
         .filter_map(|o| o.arg.map(|(at, close)| (at.col, close.col)))

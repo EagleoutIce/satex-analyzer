@@ -8,10 +8,13 @@ use crate::engine::tex::Token;
 
 pub type Scaled = i64;
 
-pub const UNIT: Scaled = 65536;
+/// One point in scaled points (tex.web § 101 `unity`).
+pub const UNIT: Scaled = 1 << 16;
 pub const MAX_DIMEN: Scaled = (1 << 30) - 1;
 /// tex.web § 445: `scan_int` reports "Number too big" and uses this limit instead.
 pub const MAX_INT: i64 = (1 << 31) - 1;
+/// The most digits `\the` prints for a number's magnitude.
+pub const MAX_INT_DIGITS: u32 = MAX_INT.ilog10() + 1;
 /// TeX's 32-bit `integer` range. `\advance` (tex.web § 1238) does not check overflow and wraps within it.
 pub const WORD_MIN: i64 = i32::MIN as i64;
 pub const WORD_MAX: i64 = i32::MAX as i64;
@@ -61,6 +64,7 @@ pub fn trap_zero_glue(value: Value) -> Value {
         other => other,
     }
 }
+/// tex.web § 452: fraction digits past these cannot change the value.
 const MAX_DECIMAL_DIGITS: usize = 17;
 const MAX_FIL_ORDER: u8 = 3;
 
@@ -235,9 +239,9 @@ impl Lin {
     }
 }
 
-/// Values a join lists before it widens to an interval (`limits.value_set`).
+/// [`SetLimits::default`](crate::engine::env::SetLimits)'s values. A run takes `limits.value_set`.
 pub const MAY_VALUES: usize = 5;
-/// Members a set with intervals keeps before it widens to their hull (`limits.interval_set`).
+/// [`SetLimits::default`](crate::engine::env::SetLimits)'s intervals. A run takes `limits.interval_set`.
 pub const MAY_INTERVALS: usize = 4;
 
 /// An abstract number (scaled points, or one glue component) in the interval `[lo, hi]`.
@@ -398,14 +402,16 @@ impl Num {
 
     /// The set lift for arithmetic (TeX's one set lift, on exact numbers): every `exact` combination
     /// of bounded sets, deduplicated, while there are at most `members` of them and at most 64 combined
-    /// points. `None` otherwise: the caller falls back to [`Num::lift`] on the hulls.
+    /// points, as enumerating costs the product of the set sizes. `None` otherwise: the caller falls
+    /// back to [`Num::lift`] on the hulls.
     pub fn lift_points(
         sets: &[&[i64]],
         members: usize,
         exact: impl Fn(&[i64]) -> Option<i64>,
     ) -> Option<(Exacts, bool)> {
         let count = sets.iter().map(|s| s.len()).product::<usize>();
-        if count > 64 {
+        const MAX_POINTS: usize = 64;
+        if count > MAX_POINTS {
             return None;
         }
         // Mostly one or two points: held inline.

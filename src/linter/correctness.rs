@@ -6,6 +6,7 @@ use crate::linter::shared::{Unsure, own_runaway};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::Provider;
 use crate::util::nearest::closest;
+use crate::util::plural;
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -732,7 +733,7 @@ fn undefined_control_sequences(report: &mut Report) {
             true => {
                 // Suggest a spelling only for names of four letters or more, and where the document spells the name: shorter ones are one letter from too many others (`\ref` from `\def`).
                 let near = (severity == Severity::Error
-                    && raw.chars().count() > 3
+                    && raw.chars().count() >= 4
                     && report.index().own(expansion.span.file))
                 .then(|| {
                     let known = known.get_or_insert_with(|| scope_names(report.analysis));
@@ -2016,13 +2017,17 @@ fn expl3_signature_mismatch(report: &mut Report) {
             continue;
         }
         let takes = match other {
-            0 => format!("{mandatory} argument(s)"),
-            _ => format!("{mandatory} mandatory argument(s) and {other} optional one(s)"),
+            0 => plural(mandatory, "argument"),
+            _ => format!("{} and {}", plural(mandatory, "mandatory argument"), plural(other, "optional one")),
         };
         found.push((
             def.span,
             analysis.interner.cs(def.name),
-            format!("`{}` names {declared} argument(s) but takes {takes}", analysis.interner.cs(def.name)),
+            format!(
+                "`{}` names {} but takes {takes}",
+                analysis.interner.cs(def.name),
+                plural(declared as usize, "argument")
+            ),
         ));
     }
     for (span, name, message) in found {

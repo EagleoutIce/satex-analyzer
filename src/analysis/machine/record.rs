@@ -197,6 +197,7 @@ impl<'a> Machine<'a> {
                 let text = crate::engine::tex::detokenize(std::slice::from_ref(t), &self.out.interner);
                 match t.tok {
                     Tok::Chr(_, cat) => (text.into(), cat as u8),
+                    // no category code: one past the last, 15
                     _ => (text.trim_end().into(), 16),
                 }
             })

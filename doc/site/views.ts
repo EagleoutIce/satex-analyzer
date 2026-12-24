@@ -108,12 +108,13 @@ const satexViews = (() => {
     const i = Math.floor(h * 6) % 6, f = h * 6 - Math.floor(h * 6), p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
     return [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i];
   };
+  const luma = ([r, g, b]: Rgb) => 0.3 * r + 0.59 * g + 0.11 * b; // xcolor's rgb to gray (xcolor § 6.3)
   const SPEC: Record<string, (c: Rgb) => string> = {
     HTML: (c) => c.map((v) => byte(v).toString(16).padStart(2, '0')).join('').toUpperCase(),
     rgb: (c) => c.map(num).join(','),
     RGB: (c) => c.map(byte).join(','),
     cmyk: ([r, g, b]) => { const k = 1 - Math.max(r, g, b); return (k >= 1 ? [0, 0, 0, 1] : [(1 - r - k) / (1 - k), (1 - g - k) / (1 - k), (1 - b - k) / (1 - k), k]).map(num).join(','); },
-    gray: ([r, g, b]) => num(0.3 * r + 0.59 * g + 0.11 * b),
+    gray: (c) => num(luma(c)),
     hsb: (c) => toHsb(c).map(num).join(','),
   };
   // OKLCH of an sRGB color (Ottosson's OKLab): [lightness, chroma, hue in degrees]
@@ -376,7 +377,7 @@ const satexViews = (() => {
       // `a, b={c,d}` as [key, value] pairs: commas inside braces stay
       const pairs = (t: string) => { const out: string[] = []; let d = 0, cur = ''; for (const c of t) { if (c === ',' && !d) { out.push(cur); cur = ''; continue; } d += c === '{' ? 1 : c === '}' ? -1 : 0; cur += c; } out.push(cur);
         return out.map((x) => x.trim()).filter(Boolean).map((x): [string, string | null] => { const i = x.indexOf('='); return i < 0 ? [x, null] : [x.slice(0, i).trim(), x.slice(i + 1).trim().replace(/^\{([\s\S]*)\}$/, '$1')]; }); };
-      const filter = Object.assign(el('input', 'tv-input'), { placeholder: `filter ${s.offered.length} options`, spellcheck: false, ariaLabel: 'filter options' });
+      const filter = Object.assign(el('input', 'tv-input'), { placeholder: `filter ${s.offered.length} option${s.offered.length === 1 ? '' : 's'}`, spellcheck: false, ariaLabel: 'filter options' });
       const grid = el('div', 'tv-opts');
       const order = [...s.offered].sort((a: Rec, b: Rec) => Number(!!b.hint) - Number(!!a.hint) || Number(given.has(b.name)) - Number(given.has(a.name)) || a.name.localeCompare(b.name));
       const boxes = order.map((o: Rec) => {
@@ -649,7 +650,7 @@ const satexViews = (() => {
         names.id = id;
         input.setAttribute('list', id);
         const offer = () => { const head = /^(.*!)?[^!]*$/.exec(input.value)?.[1] ?? ''; names.innerHTML = s.defined.map((d: Rec) => `<option value="${esc(head + d.name)}"></option>`).join(''); };
-        const share = Object.assign(el('input', 'tv-share'), { type: 'range', min: '0', max: '100', step: '5', title: 'the share of the first color (red!40!blue: 40 % red)' });
+        const share = Object.assign(el('input', 'tv-share'), { type: 'range', min: '0', max: '100', step: '5', title: 'the share of the first color (red!40!blue: 40% red)' });
         const shareOf = () => { const m = /^([^!]+)!(\d+)(?:!(.*))?$/.exec(input.value.trim()); share.disabled = !m && !/^[^!]+$/.test(input.value.trim()); share.value = m ? m[2]! : '100'; };
         share.oninput = () => { const m = /^([^!]+)(?:!\d+(?:!(.*))?)?$/.exec(input.value.trim()); if (!m) return; input.value = `${m[1]}!${share.value}${m[2] ? `!${m[2]}` : ''}`; input.oninput!(new Event('input')); };
         share.onchange = () => settle();
@@ -1649,7 +1650,7 @@ const satexViews = (() => {
     matrix.title = 'Write the nodes, laid out in a grid, as one matrix of nodes';
     matrix.onclick = () => {
       const r = toMatrix(state, own().filter((n) => !n.cell), fresh('m'), k!);
-      hint = r.why ? `Convert to matrix: ${r.why}` : `matrix (${r.matrix!.name}) made of ${r.matrix!.cells.length} nodes${(R.libraries ?? []).includes('matrix') ? '' : ', loads the matrix library'}`;
+      hint = r.why ? `Convert to matrix: ${r.why}` : `matrix (${r.matrix!.name}) made of ${r.matrix!.cells.length} node${r.matrix!.cells.length === 1 ? '' : 's'}${(R.libraries ?? []).includes('matrix') ? '' : ', loads the matrix library'}`;
       sel = null;
       draw(true);
       if (r.matrix) done();
@@ -1938,6 +1939,7 @@ const satexViews = (() => {
       const cut = (p: Item, q: number[]) => border(p, q, turn ? Infinity : 0.5);
       const fa = e.fromAt ? anchorAt(a, size(a), round(a), e.fromAt, rot(a)) : null, ta = e.toAt ? anchorAt(b, size(b), round(b), e.toAt, rot(b)) : null;
       const p = fa || cut(a, turn ? away(a, chord + turn) : ta || [b.x, b.y]), q = ta || cut(b, turn ? away(b, chord + Math.PI - turn) : fa || [a.x, a.y]);
+      // TikZ's `to` puts its controls 0.3915 of the distance away
       const d = Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.3915;
       const c1 = [p[0] + d * Math.cos(chord + turn), p[1] + d * Math.sin(chord + turn)], c2 = [q[0] + d * Math.cos(chord + Math.PI - turn), q[1] + d * Math.sin(chord + Math.PI - turn)];
       const T = tipsOn(e, defs, look), { back } = T;
@@ -2061,7 +2063,7 @@ const satexViews = (() => {
       // on a fill, black text as TikZ sets it, white on a dark one, in either theme
       const bg = /^#[0-9a-f]{6}$/i.test(body.style.fill ? String(css(o.get('fill'))) : '') && PARSE.HTML!(css(o.get('fill'))!);
       if (text) t.style.fill = css(text) ?? '';
-      else if (bg) t.style.fill = 0.3 * bg[0] + 0.59 * bg[1] + 0.11 * bg[2] > 0.45 ? '#000' : '#fff';
+      else if (bg) t.style.fill = luma(bg) > 0.45 ? '#000' : '#fff';
       ink.append(t);
       if (n.fixed) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: made by code, kept as it is` }));
       else if (!outlined) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: no outline drawn (no draw key), the faint frame shows its size` }));
@@ -2722,7 +2724,7 @@ const satexViews = (() => {
     const panel = el('div', 'tv-draw-side'), main = el('div', 'tv-draw-main'), kept = st.stmts.filter((x) => !x.parts).length;
     panel.append(side);
     if (kept) panel.append(el('div', 'tv-muted', `${kept} statement${kept === 1 ? '' : 's'} the canvas cannot show stay as written.`));
-    if (!/\\usepackage(\[[^\]]*\])?\{[^}]*\bcircuitikz\b/.test(s.preamble ?? '')) panel.append(el('div', 'tv-muted', 'Writing adds \\usepackage{circuitikz}.'));
+    if (!/\\usepackage(\[[^\]]*\])?\{[^}]*\bcircuitikz\b/.test(s.preamble ?? '')) panel.append(el('div', 'tv-muted', ctx.markdown('Writing adds `\\usepackage{circuitikz}`.')));
     main.append(svg, panel);
     root.append(bar, main, foot);
     was = cBody(st);
@@ -3088,8 +3090,7 @@ const satexViews = (() => {
       const pos = treeLayout(t.root, (n) => wide(n) + 0.3);
       // positions from the run when it computed every one (forest's x, y in pt; y grows up)
       const known = run.size && [...run.values()].every((r) => r.x != null && r.y != null);
-      const scale = 1 / 28.45;
-      for (const p of pos) if (known && !changed()) { const r = run.get(p.n)!; p.x = r.x * scale; p.y = r.y * scale; } else p.y *= 1.1;
+      for (const p of pos) if (known && !changed()) { const r = run.get(p.n)!; p.x = r.x * PT; p.y = r.y * PT; } else p.y *= 1.1;
       const by = new Map(pos.map((p) => [p.n, p]));
       const xs = pos.map((p) => p.x), ys = pos.map((p) => p.y);
       // at least 8 by 4 units, so a small tree keeps its letters small
@@ -3287,6 +3288,7 @@ const satexViews = (() => {
   // margins; geometry's keys, typearea's DIV and BCOR, `\newgeometry` around a part, set in the
   // server's snapshots (snapshot.js), which the server prints
   const ONE_IN = 4736286; // 1in in sp (TeXbook p. 57)
+  const SP = 65536; // sp per pt
   /** geometry's paper keys: another paper drops them and writes its own. */
   const GEOMETRY: Record<string, string[]> = {
     paper: ['paper', 'papername', 'paperwidth', 'paperheight', 'papersize', 'landscape', 'portrait'],
@@ -3302,7 +3304,7 @@ const satexViews = (() => {
     const pw = mid('paperwidth'), ph = mid('paperheight'), tw = mid('textwidth'), th = mid('textheight');
     const left = ONE_IN + mid('hoffset') + mid('oddsidemargin'), top = ONE_IN + mid('voffset') + mid('topmargin') + mid('headheight') + mid('headsep');
     // a paper within a point of the run's (geometry's sizes in mm, the class's in pt), the one the source names first
-    const fits = (s.papers ?? []).filter((p: Rec) => Math.abs(p.w - pw) < 65536 && Math.abs(p.h - ph) < 65536);
+    const fits = (s.papers ?? []).filter((p: Rec) => Math.abs(p.w - pw) < SP && Math.abs(p.h - ph) < SP);
     const written = [s.geometry?.global, s.koma, s.columns?.class].flatMap((n: SnapNode | undefined) => (n && self.satexSnapshot.list(n)) ?? []);
     // else the server's names for the run's size (`paper`, the class's own options first)
     const named = (s.paper ?? []).map((n: string) => fits.find((p: Rec) => p.name === n)).find(Boolean);
@@ -3323,7 +3325,7 @@ const satexViews = (() => {
    * baseline (\\footskip below the area). Null when a length it needs is unknown or the run left it open. */
   function textArea(s: Rec): { top: number; bottom: number; left: number; right: number; even: number; foot: number } | null {
     const at = (k: string, need = true) => { const v = s.run?.[k]; return v ? (v[0] === v[1] ? v[0] : NaN) : need ? NaN : 0; };
-    const bp = (sp: number) => sp / 65536 * 72 / 72.27, side = (k: string) => ONE_IN + at('hoffset', false) + at(k);
+    const bp = (sp: number) => sp / SP * 72 / 72.27, side = (k: string) => ONE_IN + at('hoffset', false) + at(k);
     const top = ONE_IN + at('voffset', false) + at('topmargin') + at('headheight') + at('headsep'), th = at('textheight'), tw = at('textwidth');
     const left = side('oddsidemargin'), even = s.twoside ? side('evensidemargin') : left;
     const out = { top: bp(top), bottom: bp(top + th), left: bp(left), right: bp(left + tw), even: bp(even), foot: bp(top + th + at('footskip')) };
@@ -3591,7 +3593,7 @@ const satexViews = (() => {
    * footer, even pages only when two-sided and other than odd. '' when the run did not know. */
   function styleNow(st: Rec | undefined, twoside: boolean) {
     if (!st?.head || !st?.foot) return '';
-    const names: Record<string, string> = { left: 'left', center: 'centre', right: 'right' }, out: string[] = [];
+    const names: Record<string, string> = { left: 'left', center: 'center', right: 'right' }, out: string[] = [];
     let known = true;
     for (const part of ['head', 'foot']) for (const side of twoside ? ['odd', 'even'] : ['odd']) {
       const f = st[part]?.[side] ?? {};
@@ -3853,7 +3855,7 @@ const satexViews = (() => {
           return row;
         };
         out.push(group('Rules', rule('head'), rule('foot')));
-      } else out.push(el('div', 'tv-text', ctx.markdown('Rules under the header and over the footer: KOMA\'s `headsepline` and `footsepline` options.')));
+      } else out.push(el('div', 'tv-text', ctx.markdown('Rules under the header and over the footer: KOMA-Script\'s `headsepline` and `footsepline` options.')));
       return out;
     }
     /** Buttons of which one is on: `opts` as `[value, label]`. */
@@ -3983,7 +3985,7 @@ const satexViews = (() => {
     }
     /** The page (both, two-sided) to scale, in pt, each margin labelled. */
     function sheet() {
-      const b = pageBox(st, two), pt = (sp: number) => sp / 65536, W = pt(st.pw), Hh = pt(st.ph), gap = W / 12, fs = W / (two ? 20 : 28);
+      const b = pageBox(st, two), pt = (sp: number) => sp / SP, W = pt(st.pw), Hh = pt(st.ph), gap = W / 12, fs = W / (two ? 20 : 28);
       const tw = st.pw - b.left - b.right, th = st.ph - b.top - b.bottom;
       const out: Element[] = [];
       const label = (x: number, y: number, text: string | number, cls = '') => Object.assign(svgEl('text', { x, y, class: `tv-page-label ${cls}`, style: `font-size:${fs}px` }), { textContent: text });
@@ -4032,7 +4034,7 @@ const satexViews = (() => {
       const sign = { left: 1, right: -1, top: 1, bottom: -1 }[edge], horiz = edge === 'left' || edge === 'right';
       const even = two && +(e.target as Element).getAttribute('x1')! < pt0(st.pw), dir = horiz && even ? -1 : 1;
       const move = (ev: PointerEvent) => {
-        const p = at(ev), d = (horiz ? p.x - p0.x : p.y - p0.y) * 65536 * sign * dir;
+        const p = at(ev), d = (horiz ? p.x - p0.x : p.y - p0.y) * SP * sign * dir;
         const v = Math.max(0, Math.round((b0[edge] + d) / step) * step);
         const other = ({ left: 'right', right: 'left', top: 'bottom', bottom: 'top' } as const)[edge], size = horiz ? st.pw : st.ph;
         if (size - v - b0[other] < step) return;
@@ -4046,7 +4048,7 @@ const satexViews = (() => {
       const up = () => { svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up); touch(); };
       svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
     });
-    const pt0 = (sp: number) => sp / 65536;
+    const pt0 = (sp: number) => sp / SP;
     /** The snapshots Apply sends. */
     const nodes = () => pageNodes(s, st0, st, len);
     function paint() {

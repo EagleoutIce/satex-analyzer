@@ -155,6 +155,7 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
     let mut out = Vec::new();
     let node = snapshot::read(doc, class.0, &[0], true)?;
     for size in &cfg.sizes {
+        // half a point of leeway: the class size `11pt` sets 10.95pt
         let on = state.size.zip(pt(size)).is_some_and(|(s, v)| (s - v).abs() < 0.5);
         let nodes = vec![sized(a, &node, size)];
         out.push(Choice {

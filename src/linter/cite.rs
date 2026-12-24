@@ -43,7 +43,8 @@ pub fn anchor(heading: &str) -> String {
 /// `SEMANTICS § n`: the anchor of its heading `## n. …`.
 fn semantics_section(n: &str) -> Option<String> {
     let prefix = format!("## {n}. ");
-    include_str!("../../SEMANTICS.md").lines().find(|l| l.starts_with(&prefix)).map(|l| anchor(&l[3..]))
+    let heading = include_str!("../../SEMANTICS.md").lines().find(|l| l.starts_with(&prefix));
+    heading.map(|l| anchor(l.trim_start_matches("## ")))
 }
 
 /// Every name the generated docs use for a source, built from [`Source::as_str`] and

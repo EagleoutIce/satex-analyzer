@@ -65,6 +65,8 @@ self.satexDraw = (
   // compare alike. Two outlines are as far apart as the mean distance of each one's points to the
   // other (chamfer distance), plus how much their aspects and their numbers of dots differ. Strokes
   // drawn apart are no dots: a `⇒` drawn in three strokes is one shape, `÷` has two dots.
+  const FLASH_MS = 1200; // how long "copied" or a check mark stays
+  const PAD_SIDE = 256; // the pad's canvas in draw.html
   const DRAW = {
     side: 32,
     glyph: 96,
@@ -945,7 +947,7 @@ self.satexDraw = (
     for (const s of table.rows) counts.set(s.pkg, (counts.get(s.pkg) ?? 0) + 1);
     const list = [...counts].sort((a, b) => a[0].localeCompare(b[0], 'en', { sensitivity: 'base' }));
     $('draw-pkgs').textContent = 'packages';
-    $('draw-pkgs').title = `${list.filter(([p]) => used(p)).length} of ${list.length} packages searched`;
+    $('draw-pkgs').title = `${list.filter(([p]) => used(p)).length} of ${list.length} package${list.length === 1 ? '' : 's'} searched`;
     $('draw-pkg-list').innerHTML =
       `<div class="draw-pkg-all"><button type="button" class="ghost small" data-all="1">all</button><button type="button" class="ghost small" data-all="0">none</button></div>` +
       list.map(([p, n]) =>
@@ -971,7 +973,7 @@ self.satexDraw = (
       ? `${short(shown)} of ${short(table.rows.length)}`
       : short(table.rows.length);
     meta = [
-      `${of} symbols · ${on < pkgs.size ? `${on} of ${pkgs.size}` : pkgs.size} packages`,
+      `${of} symbols · ${on < pkgs.size ? `${on} of ${pkgs.size}` : pkgs.size} package${pkgs.size === 1 ? '' : 's'}`,
       searched ? `${short(shown)} ${shown === 1 ? 'match' : 'matches'}` : '',
     ];
     metaShow();
@@ -1666,7 +1668,7 @@ self.satexDraw = (
     /** A moment's "copied" on what was pressed. */
     const flash = (el: Element) => {
       el.classList.add('copied');
-      setTimeout(() => el.classList.remove('copied'), 1200);
+      setTimeout(() => el.classList.remove('copied'), FLASH_MS);
     };
     /** Only the symbols of `kind`: the kind filter set to it, as if chosen there. */
     const kindChoose = (kind: string) => {
@@ -1747,7 +1749,7 @@ self.satexDraw = (
       if (!formulaPut?.(b.dataset.name!, b.dataset.use ?? null)) pick(b.dataset.name, b.dataset.pkg, b.dataset.use ?? null);
       // a moment's ✓ on the button that did it
       b.classList.add('done');
-      setTimeout(() => b.classList.remove('done'), 1200);
+      setTimeout(() => b.classList.remove('done'), FLASH_MS);
     });
   }
   // the formula bar (mathlayout.ts `satexMath.formula`): templates with slots, Tab to the next, a drawn symbol put in
@@ -1779,9 +1781,9 @@ self.satexDraw = (
   })();
   /** The strokes as the pad would show them alone. */
   const signCanvas = ({ strokes, box: [x0, y0, x1, y1] }: Sign): Canvas => {
-    const c = mkDoc(256, 256), g = c.getContext('2d', { willReadFrequently: true })!, size = Math.max(x1 - x0, y1 - y0), k = size > 12 ? 170 / size : 1;
+    const c = mkDoc(PAD_SIDE, PAD_SIDE), g = c.getContext('2d', { willReadFrequently: true })!, size = Math.max(x1 - x0, y1 - y0), k = size > 12 ? 170 / size : 1;
     Object.assign(g, { lineWidth: DRAW.pen, lineCap: 'round', lineJoin: 'round' });
-    for (const st of strokes) inkStroke(g, st.map(([x, y]): Pt => [128 + k * (x - (x0 + x1) / 2), 128 + k * (y - (y0 + y1) / 2)]));
+    for (const st of strokes) inkStroke(g, st.map(([x, y]): Pt => [PAD_SIDE / 2 + k * (x - (x0 + x1) / 2), PAD_SIDE / 2 + k * (y - (y0 + y1) / 2)]));
     return c;
   };
   /** The symbols the strokes may be, the likeliest first, one reading a name. */
@@ -1880,7 +1882,7 @@ self.satexDraw = (
       bar.hidden = !open;
       $('draw-formula').setAttribute('aria-pressed', String(open));
       root.classList.toggle('draw-wide', open);
-      pad.width = open ? 512 : 256;
+      pad.width = open ? 2 * PAD_SIDE : PAD_SIDE;
       paintPad();
       if (open) { glyphsMeasured(); set(now()); inkLook(strokesNow); } else { [parts, chosen, tree] = [[], -1, null]; inkShow(); drawMatch(); }
     };
@@ -1924,7 +1926,7 @@ self.satexDraw = (
       } else {
         await navigator.clipboard?.writeText(latex).catch(() => {});
         $('draw-f-insert').classList.add('done');
-        setTimeout(() => $('draw-f-insert').classList.remove('done'), 1200);
+        setTimeout(() => $('draw-f-insert').classList.remove('done'), FLASH_MS);
       }
     };
   }

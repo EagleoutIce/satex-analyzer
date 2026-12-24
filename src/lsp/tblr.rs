@@ -238,7 +238,7 @@ fn cells(cells: &[Cell], t: &Table) -> Result<Vec<Cell>, String> {
             spec.push(letter);
         }
         if text.contains("\\rowcolor") {
-            return Err("\\rowcolor: tabularray colours a row by `row{…}={bg=…}`".into());
+            return Err("\\rowcolor: tabularray colors a row by `row{…}={bg=…}`".into());
         }
         if let Some((args, rest)) = call(&text, "\\cellcolor", 1) {
             spec.push(format!("bg={}", args[0]));

@@ -20,17 +20,20 @@ pub const EXTRACTOR: &str = "tlver-3";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 pub struct VerSet(pub u64);
 
+/// How many releases a [`VerSet`] holds.
+const MAX_RELEASES: usize = u64::BITS as usize;
+
 impl VerSet {
     /// The set of the releases at `indices`.
     pub fn of(indices: impl IntoIterator<Item = usize>) -> Self {
         indices.into_iter().fold(Self::default(), Self::with)
     }
-    /// The set of all of `n` releases, `n` up to 64 (at least one).
+    /// The set of all of `n` releases, `n` up to [`u64::BITS`] (at least one).
     pub fn all(n: usize) -> Self {
-        VerSet(u64::MAX >> (64 - n.max(1)))
+        VerSet(u64::MAX >> (MAX_RELEASES - n.max(1)))
     }
     pub fn has(self, i: usize) -> bool {
-        i < 64 && self.0 >> i & 1 == 1
+        i < MAX_RELEASES && self.0 >> i & 1 == 1
     }
     pub fn and(self, o: Self) -> Self {
         Self(self.0 & o.0)
@@ -49,7 +52,7 @@ impl VerSet {
         self.0 == 0
     }
     pub fn iter(self) -> impl Iterator<Item = usize> {
-        (0..64).filter(move |&i| self.has(i))
+        (0..MAX_RELEASES).filter(move |&i| self.has(i))
     }
 }
 

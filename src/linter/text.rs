@@ -226,8 +226,11 @@ impl<'a> View<'a> {
     pub fn in_alignment(&self, span: Span) -> bool {
         use crate::analysis::facts::Align;
         // A call's own characters may carry no place (`\\ref`'s number): use the next character set on its line.
-        let near =
-            || (span.col..span.col.saturating_add(200)).find_map(|c| self.at_span(Span::new(span.file, span.line, c)));
+        const NEAR_COLUMNS: u32 = 200; // bounds the lookups one line costs
+        let near = || {
+            let mut columns = span.col..span.col.saturating_add(NEAR_COLUMNS);
+            columns.find_map(|c| self.at_span(Span::new(span.file, span.line, c)))
+        };
         let Some(at) = self.at_span(span).or_else(near) else { return false };
         let mut depth = 0i32;
         for (_, mark) in self.text.align.iter().take_while(|(before, _)| *before as usize <= at) {

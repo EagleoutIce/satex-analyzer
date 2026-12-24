@@ -1635,6 +1635,7 @@ fn the_cache_directory_stays_within_its_size_bound() {
         .filter(|n| n.starts_with("format-"))
         .map(|n| std::fs::symlink_metadata(cache.join(n)).unwrap().len())
         .sum();
+    // less than the neighbours' 3 MB, so some of them must go
     let bound = kernel + 1_700_000;
     cfg.limits.cache_size = bytesize::ByteSize::b(bound);
     std::fs::write(dir.join("inner.sty"), "\\ProvidesPackage{inner}\n\\def\\innermacro#1{}\n").unwrap();
@@ -1863,7 +1864,7 @@ fn an_archive_in_another_layout_is_skipped() {
     std::fs::remove_dir_all(&p.cache).expect("cache wiped");
     let said = p.import(&cfg);
     assert!(said.contains("skipped "), "{said}");
-    assert!(said.contains("imported 0 cache file(s)"), "{said}");
+    assert!(said.contains("imported 0 cache files"), "{said}");
     let report = p.run(&cfg).cache_report();
     assert!(report.iter().any(|l| l.contains("kernel pdftex: rebuilt")), "{report:?}");
 }
@@ -1883,7 +1884,7 @@ fn an_archive_of_another_key_is_skipped() {
     std::fs::write(&p.archive, bytes).expect("archive");
     std::fs::remove_dir_all(&p.cache).expect("cache wiped");
     let said = p.import(&cfg);
-    assert!(said.contains("(key ") && said.contains("imported 0 cache file(s)"), "{said}");
+    assert!(said.contains("(key ") && said.contains("imported 0 cache files"), "{said}");
     let report = p.run(&cfg).cache_report();
     assert!(report.iter().any(|l| l.contains("kernel pdftex: rebuilt")), "{report:?}");
 }
@@ -2581,16 +2582,19 @@ fn a_rerun_counts_the_caching_of_the_runs_before() {
     assert!(last.caching < first * 3 / 2, "the rerun counts {:?} for run 1's {first:?}", last.caching);
 }
 
+/// Warm runs within which the package caches of these documents are all stored.
+const MAX_CONVERGE_RUNS: usize = 8;
+
 /// Warm runs until no package cache is stored, so every request line of a nested load has its
 /// bridge: a segment over the line that serves the load whole.
 fn converge(dir: &Path, source: &str) -> Analysis {
-    for _ in 0..8 {
+    for _ in 0..MAX_CONVERGE_RUNS {
         let warm = run(dir, source);
         if warm.package_caches.iter().all(|(.., s)| !s.ends_with("stored")) {
             return warm;
         }
     }
-    panic!("the caches still grow after 8 runs");
+    panic!("the caches still grow after {MAX_CONVERGE_RUNS} runs");
 }
 
 /// Intuition: a bridge serves a nested load inside its parent's segment, so it must key on every
@@ -2605,7 +2609,7 @@ fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
     }
     let dir = project("bridge-reads");
     run_latex(&dir, "\\relax\n", true);
-    for _ in 0..8 {
+    for _ in 0..MAX_CONVERGE_RUNS {
         let warm = run_latex(&dir, &BASE.join("\n"), true);
         if warm.package_caches.iter().all(|(.., s)| !s.ends_with("stored")) {
             break;

@@ -8,7 +8,12 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Load};
 use std::path::PathBuf;
 
-const SLACK: u64 = 120;
+/// How far a count may grow past its measured value.
+const SLACK_PERCENT: u64 = 20;
+/// Joined slots allowed past the percentage, as a small base makes that too strict.
+const SLOT_SLACK: u64 = 10;
+/// `limits.memory` of the memory tests.
+const MEMORY_LIMIT: u64 = 64_000_000;
 
 fn fresh(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/budgets").join(name);
@@ -17,7 +22,10 @@ fn fresh(name: &str) -> PathBuf {
 
 fn within(what: &str, steps: u64, measured: u64) {
     eprintln!("budget {what}: {steps} (measured {measured})");
-    assert!(steps * 100 <= measured * SLACK, "{what}: {steps} steps, measured {measured}, fail at +20%");
+    assert!(
+        steps * 100 <= measured * (100 + SLACK_PERCENT),
+        "{what}: {steps} steps, measured {measured}, fail at +{SLACK_PERCENT}%"
+    );
 }
 
 fn analysis_steps(a: &Analysis) -> u64 {
@@ -416,7 +424,6 @@ fn an_unknown_font_size_does_not_multiply_paths() {
 /// exhausted), and the process holds at most the limit and a half beyond its start.
 #[test]
 fn a_growing_document_stays_under_its_memory_limit() {
-    const LIMIT: u64 = 64_000_000;
     let dir = fresh("memory");
     let seed = "0123456789".repeat(1000);
     let source = format!(
@@ -424,7 +431,7 @@ fn a_growing_document_stays_under_its_memory_limit() {
     );
     std::fs::write(dir.join("grow.tex"), source).expect("write document");
     let output = crate::support::satex()
-        .args(["lint", "--no-config", "--stats", "-f", "grow.tex", "--max-memory", "64M"])
+        .args(["lint", "--no-config", "--stats", "-f", "grow.tex", "--max-memory", &MEMORY_LIMIT.to_string()])
         .args(["--set", "load.format=false", "--set", "limits.seconds=0"])
         .current_dir(&dir)
         .output()
@@ -438,7 +445,7 @@ fn a_growing_document_stays_under_its_memory_limit() {
         .find_map(|(n, unit)| (unit == "MiB").then(|| n.parse().ok()).flatten())
         .expect("a peak in --stats");
     // Resident memory: the limit and a half, and the binary itself.
-    assert!(peak << 20 <= LIMIT * 3 / 2 + (48 << 20), "peak {peak} MiB past a 64M limit");
+    assert!(peak << 20 <= MEMORY_LIMIT * 3 / 2 + (48 << 20), "peak {peak} MiB past a {MEMORY_LIMIT}-byte limit");
 }
 
 /// A build's second run holds about what its first held, not both. Run 1 writes an `.aux`
@@ -540,7 +547,6 @@ fn a_build_stopped_in_its_third_run_reports_its_second() {
 /// aborted past the hard ceiling.
 #[test]
 fn many_small_allocations_stop_at_the_memory_limit() {
-    const LIMIT: u64 = 64_000_000;
     let dir = fresh("memory-small");
     let preamble = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6\n";
     let grow = "\\def\\l{\\advance\\count1 1 \\expandafter\\def\\csname m\\the\\count1\\endcsname{x}\\l}\\l\n";
@@ -548,7 +554,7 @@ fn many_small_allocations_stop_at_the_memory_limit() {
     std::fs::write(dir.join("small.tex"), format!("{preamble}{grow}")).expect("write document");
     let run = |file: &str| {
         let output = crate::support::satex()
-            .args(["lint", "--no-config", "--stats", "-f", file, "--max-memory", &LIMIT.to_string()])
+            .args(["lint", "--no-config", "--stats", "-f", file, "--max-memory", &MEMORY_LIMIT.to_string()])
             .args(["--set", "load.format=false", "--set", "limits.seconds=0"])
             .current_dir(&dir)
             .output()
@@ -567,8 +573,8 @@ fn many_small_allocations_stop_at_the_memory_limit() {
     assert!(stderr.contains("limits.memory"), "the memory limit did not stop the run: {stderr}");
     // A check runs every few hundred tokens: a quarter of the limit covers what grows between.
     assert!(
-        peak <= empty + LIMIT * 5 / 4,
-        "peak {} MiB past a {LIMIT}-byte limit over {} MiB",
+        peak <= empty + MEMORY_LIMIT * 5 / 4,
+        "peak {} MiB past a {MEMORY_LIMIT}-byte limit over {} MiB",
         peak >> 20,
         empty >> 20
     );
@@ -612,7 +618,7 @@ fn a_dropped_error_path_does_not_weigh_on_later_joins() {
     assert_eq!(codes(&plain), codes(&dropped));
     eprintln!("joined slots: plain {} dropped {}", plain.joined_slots, dropped.joined_slots);
     assert!(
-        dropped.joined_slots * 100 <= plain.joined_slots * SLACK + 1000,
+        dropped.joined_slots * 100 <= plain.joined_slots * (100 + SLACK_PERCENT) + SLOT_SLACK * 100,
         "{} vs {}",
         dropped.joined_slots,
         plain.joined_slots

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Steps between two progress reports.
+const PROGRESS_EVERY: u64 = 2048;
+
 impl<'a> Machine<'a> {
     /// Runs `text` as a file of its own, with `@` a letter as while `\document` reads the `.aux` file.
     /// Returns the names it defined that are still defined. A line stopped by its budget leaves input,
@@ -454,7 +457,8 @@ impl<'a> Machine<'a> {
         unread.dedup_by_key(|u| u.0);
         self.out.facts.unread = unread.iter().filter(|_| missed_end).map(|u| u.2.clone()).collect();
         if self.cfg.verbose >= 4 {
-            crate::util::progress::note!("satex: {} project inputs never read", unread.len());
+            let inputs = crate::util::plural(unread.len(), "project input");
+            crate::util::progress::note!("satex: {inputs} never read");
         }
         for (span, name, _) in unread {
             self.diagnose(
@@ -490,10 +494,10 @@ impl<'a> Machine<'a> {
     /// like a hang.
     #[inline]
     pub(super) fn report_progress(&mut self) {
-        // Steps jump by more than one (a replay, a summary): every 2048th
-        // step on, not on its exact multiple, or the bar stands still.
+        // Steps jump by more than one (a replay, a summary): every [`PROGRESS_EVERY`]
+        // steps on, not on its exact multiple, or the bar stands still.
         let steps = self.out.steps;
-        if steps >= self.progress_next || self.progress_next > steps + 4096 {
+        if steps >= self.progress_next || self.progress_next > steps + 2 * PROGRESS_EVERY {
             self.progress_due(steps);
         }
     }
@@ -504,7 +508,7 @@ impl<'a> Machine<'a> {
         // work, or else of the document. A written line replayed for what
         // it names is no part of that.
         if self.line_defined.is_none() {
-            self.progress_next = steps + 2048;
+            self.progress_next = steps + PROGRESS_EVERY;
             let probing = self.probe.as_ref().map(|w| w.sym);
             let (label, frame, phase) = match (self.format_progress, self.recording_package()) {
                 (Some(frame), _) => (format!("caching {} kernel", self.out.plugins.engine.as_str()), frame, "format"),

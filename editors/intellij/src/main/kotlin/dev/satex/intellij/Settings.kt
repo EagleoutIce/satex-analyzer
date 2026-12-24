@@ -42,7 +42,7 @@ class SatexConfigurable : Configurable {
     override fun createComponent(): JComponent {
         val p = FormBuilder.createFormBuilder()
             .addLabeledComponent("Path to satex (empty: PATH):", path)
-            .addLabeledComponent("Memory limit of the server (empty: satex default):", memory)
+            .addLabeledComponent("Memory limit of the server (empty: SaTeX default):", memory)
             .addLabeledComponent("Threads of the server (0: no limit):", cores)
             .addComponentFillVertically(JPanel(), 0).panel
         panel = p

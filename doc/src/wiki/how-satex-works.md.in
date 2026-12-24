@@ -84,7 +84,7 @@ One contract holds for all of them. A construct is followed exactly, or its resu
 
 **Guarantee.** Every run ends, and the lines after a cut are analyzed too. Each cut is a row of [`satex query diagnostics`](queries.md#diagnostics) (`undecided-loop`, `call-summarized`, `line-budget-cut`), and a finding after it is weakened.
 
-**Limits.** A cut recursion is covered only under named assumptions: the lines it would still write to open files count as not written (`region-writes`). An effect learned from other runs of a definition is an assumption too (`call-learned-effect`). The total budgets (`limits.steps`, `limits.seconds`, `limits.memory`) and the `limits.line_overruns`th overrun end a run early, with `budget-exhausted`. The build is bounded the same way, in rounds ([stage 9](#9-files-and-reruns)).
+**Limits.** A cut recursion is covered only under named assumptions: the lines it would still write to open files count as not written (`region-writes`). An effect learned from other runs of a definition is an assumption too (`call-learned-effect`). The total budgets (`limits.steps`, `limits.seconds`, `limits.memory`) and the `limits.line_overruns`-th overrun end a run early, with `budget-exhausted`. The build is bounded the same way, in rounds ([stage 9](#9-files-and-rounds)).
 
 ### Typesetting as far as code reads it
 
@@ -381,7 +381,7 @@ The Lean model has boxes as values ([`AVal.γ`](../../semantics/lean/Satex/Abstr
 
 **More:** [boxes](domains.md#boxes), [line breaking](domains.md#paragraphs-and-line-breaking), [modes and sizes](domains.md#modes-and-box-dimensions), [pages past a budget](domains.md#pages-past-a-budget), [`satex query typeset`](queries.md#typeset).
 
-## 9. Files and reruns
+## 9. Files and rounds
 
 **Why it is hard.** One run is not the whole program. `\label` writes the section's number to the `.aux` file, and the next run reads it back for `\ref`. LaTeX is run until these files stop changing ([a document is a fixpoint computation](challenges.md#11-a-document-is-a-fixpoint-computation)).
 

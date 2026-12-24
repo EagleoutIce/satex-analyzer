@@ -349,7 +349,7 @@ impl Query {
         ("tokens", Query::Tokens, "What the run did", "0.2.11", "the token stream the mouth produces, before anything is expanded", ),
         ("files", Query::Files, "Files and setup", "0.1.0", "every file read, in the order it was opened"),
         ("dependencies", Query::Dependencies, "Files and setup", "0.1.0", "files, packages and classes read, and what loaded each", ),
-        ("dependency-graph", Query::DependencyGraph, "Files and setup", "0.1.0", "the dependency graph between files and packages as records", ),
+        ("dependency-graph", Query::DependencyGraph, "Files and setup", "0.1.0", "the program dependence graph as records: calls, definitions and uses, and what each depends on", ),
         ("project", Query::Project, "Files and setup", "0.1.0", "document class, engine and build settings detected or assumed", ),
         ("distribution", Query::Distribution, "Files and setup", "0.1.0", "the detected TeX installation, version and searched trees", ),
         ("compat", Query::Compat, "Files and setup", "0.2.11", "per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?`", ),
@@ -1131,7 +1131,15 @@ fn put_keys<'a>(
 fn rule_note(line: &mut String, keys: &mut Keys<'_>, rule: Rule) {
     if let Rule::Bar(w, h) = rule {
         line.push(KEY);
-        keys.push_back((ALIGN, format!("bar {:.2} {:.2}", w as f64 / 65536.0, h as f64 / 65536.0).into()));
+        keys.push_back((
+            ALIGN,
+            format!(
+                "bar {:.2} {:.2}",
+                w as f64 / crate::engine::value::UNIT as f64,
+                h as f64 / crate::engine::value::UNIT as f64
+            )
+            .into(),
+        ));
     }
     line.push_str(&note(rule.glyph()));
 }
@@ -3678,13 +3686,15 @@ fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
         })
         .collect();
     let page = keys.iter().find(|(k, _)| k == "page").and_then(|(_, v)| v.parse().ok()).unwrap_or(1);
+    // also the resolution assumed for a raster image that names none
+    const BP_PER_INCH: i64 = 72;
     let (w, h) = match pdf {
         true => crate::engine::pdfbox::page_box(&bytes, "crop", page)?,
-        false => crate::engine::pdfbox::raster_size(&bytes, 72)?,
+        false => crate::engine::pdfbox::raster_size(&bytes, BP_PER_INCH)?,
     };
     // The box in scaled points, as the engine measures the file itself.
     let bb = format!("bb=0 0 {w}sp {h}sp");
-    let bp = |sp: i64| sp as f64 / 65536.0 * 72.0 / 72.27;
+    let bp = |sp: i64| sp as f64 / crate::engine::value::UNIT as f64 * BP_PER_INCH as f64 / 72.27;
     let (w, h) = (bp(w), bp(h));
     keys.retain(|(k, _)| k != "page");
     for (k, v) in &mut keys {
@@ -5609,7 +5619,8 @@ pub fn call_items(
     }
     // a hand-off: the last token of a body without parameters, followed a few steps
     let mut last = mac.replacement_text.last()?.tok;
-    for _ in 0..4 {
+    const HANDOFF_STEPS: usize = 4;
+    for _ in 0..HANDOFF_STEPS {
         let crate::engine::tex::Tok::Cs(next) = last else { return None };
         let next_mac = analysis.env.meaning(next).as_macro()?.clone();
         if next == sym {
@@ -5627,6 +5638,8 @@ pub fn call_items(
 /// constant, a math primitive, or a macro whose replacement text reaches one within `depth`
 /// expansions (`\\frac` holds `\\over`, amsmath's `\\sum` hands off to a `\\mathchardef`).
 pub fn math_only(analysis: &Analysis, sym: Sym, depth: u8) -> bool {
+    // tokens of a body looked at
+    const BODY_SCAN_TOKENS: usize = 24;
     match analysis.env.meaning(sym) {
         Meaning::Register(crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar, _) => true,
         Meaning::Primitive(p) => {
@@ -5634,7 +5647,7 @@ pub fn math_only(analysis: &Analysis, sym: Sym, depth: u8) -> bool {
             crate::engine::builtins::math_material(name) == Some(true)
                 && crate::engine::builtins::primitive_names(analysis.plugins.engine).get(name) == Some(&p)
         }
-        Meaning::Macro(m) if depth > 0 => m.replacement_text.iter().take(24).any(|t| match t.tok {
+        Meaning::Macro(m) if depth > 0 => m.replacement_text.iter().take(BODY_SCAN_TOKENS).any(|t| match t.tok {
             crate::engine::tex::Tok::Cs(s) => s != sym && math_only(analysis, s, depth - 1),
             _ => false,
         }),
@@ -6117,6 +6130,8 @@ fn insert_expands(record: &mut Record, analysis: &Analysis, sym: Sym, mac: &crat
             _ => {}
         }
     }
+    // callees listed, definite and potential together
+    const CALLEE_CAP: usize = 12;
     let mut seen = BTreeSet::new();
     let (mut definite, mut potential) = (Vec::new(), Vec::new());
     for expansion in &analysis.facts.expansions {
@@ -6124,7 +6139,7 @@ fn insert_expands(record: &mut Record, analysis: &Analysis, sym: Sym, mac: &crat
         let test = matches!(analysis.env.meaning(expansion.name), Meaning::Primitive(P::Else | P::Or | P::Fi));
         // a value the run did not know (`\year`'s digits) stands where a token was: no callee
         let value = analysis.interner.name(expansion.name).starts_with(crate::engine::tex::UNKNOWN_PREFIX);
-        if expansion.within != Some(sym) || test || value || !seen.insert(expansion.name) || seen.len() > 12 {
+        if expansion.within != Some(sym) || test || value || !seen.insert(expansion.name) || seen.len() > CALLEE_CAP {
             continue;
         }
         let list = if always.contains(&expansion.name) { &mut definite } else { &mut potential };
@@ -7181,13 +7196,13 @@ fn where_label(analysis: &Analysis, contexts: &[Vec<Sym>]) -> String {
     }
 }
 
-/// Environments whose static call-graph reach includes `via`: those that could run the code making a
-/// definition while `via` expands (`\list` reaches `itemize`, `enumerate`). From the run's call graph, not a name table.
 /// How far a begin-code walk goes: shallow, so a mechanism of a few environments (`\list`) is told
 /// apart from generic code nearly everything reaches (`\@ifdefinable`).
 const MECHANISM_DEPTH: usize = 2;
 const MECHANISM_CAP: usize = 200;
 
+/// Environments whose static call-graph reach includes `via`: those that could run the code making a
+/// definition while `via` expands (`\list` reaches `itemize`, `enumerate`). From the run's call graph, not a name table.
 fn reaching_environments(analysis: &Analysis, via: Sym) -> Vec<Sym> {
     crate::analysis::probe::all_environments(analysis)
         .into_iter()
@@ -8502,7 +8517,9 @@ fn family_keys(analysis: &Analysis, dialect: KeyDialect<'_>, families: Vec<Strin
             let mut families = families;
             let mut out = Vec::new();
             let mut rank = 0;
-            while rank < families.len() && rank < 8 {
+            // families followed, the handler's own included
+            const FAMILY_RANK_CAP: usize = 8;
+            while rank < families.len() && rank < FAMILY_RANK_CAP {
                 let path = format!("{}/", families[rank]);
                 let keys = stored_keys(analysis, Some(&path));
                 // A choice's values are no keys of their own (`mode/fast`).

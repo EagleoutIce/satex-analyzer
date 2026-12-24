@@ -695,8 +695,9 @@ pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
 }
 
 /// Bits of a memo-log entry above the name, as in [`Row::seen`].
-const PARTS: u32 = 15 << PART;
-const PART: u32 = 28;
+const PARTS: u32 = u32::MAX << PART;
+/// The top four bits of an entry, [`Row::seen`]'s width.
+const PART: u32 = u32::BITS - 4;
 const LOGGED: u32 = 8 << PART;
 
 /// Reads the log holds. A call that reads more cannot be summarized.
@@ -1134,7 +1135,9 @@ fn partition_from_end<T>(list: &[T], before: impl Fn(&T) -> bool) -> usize {
 
 /// `names` sorted, each once. A bitset drops the repeats before the sort, as loops repeat names.
 fn distinct_sorted(names: Vec<u32>) -> Vec<u32> {
-    let mut out = if names.len() <= 64 {
+    // A short list sorts as it is: the bitset is as long as its highest name.
+    const SHORT: usize = 64;
+    let mut out = if names.len() <= SHORT {
         names
     } else {
         let mut seen = vec![0u64; names.iter().max().map_or(0, |&m| m as usize / 64 + 1)];
@@ -4068,7 +4071,7 @@ fn groups(marks: &[Mark]) -> Vec<(GroupKind, bool, Vec<Tok>)> {
     marks.iter().map(|m| (m.kind, m.many, m.after.iter().map(|t| t.tok).collect())).collect()
 }
 
-/// Meanings a name may keep through joins before it widens to unknown (`sets.meanings`).
+/// [`SetLimits::default`]'s meanings and arms. A run takes `limits.meaning_set` and `limits.join_arms`.
 pub const MAY_MEANINGS: usize = 5;
 
 /// The bindings one name holds in a join's arms, by class ([`same_slot`]): per arm
@@ -4708,7 +4711,7 @@ pub const LEN_MARK: char = '\u{5}';
 /// does not read as partly unknown.
 pub const CLASS_MARK: char = '\u{8}';
 /// The longest bound a typed name carries: a sign and 19 digits.
-pub const MAX_LEN: u32 = 20;
+pub const MAX_LEN: u32 = i64::MAX.ilog10() + 2;
 /// The classes whose text carries a bound: what `\the` and `\number`
 /// print (tex.web §§ 65, 103), what `\string` prints (an unknown
 /// `\escapechar` is at most one character, tex.web § 63), and hex

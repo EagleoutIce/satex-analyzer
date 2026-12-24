@@ -744,7 +744,7 @@ impl Machine<'_> {
                     // Read as stored where every member is.
                     let stored = value.num().is_some_and(|(_, n)| match table {
                         CodeTable::Math => !engine.has_unicode_math() && n.hi <= MATH_CODE_MAX,
-                        CodeTable::Delimiter => n.hi < 1 << 30,
+                        CodeTable::Delimiter => n.hi < crate::engine::commands::UDEL_FLAG,
                         _ => true,
                     });
                     return self.read_abstract(if stored { value } else { Value::Unknown });
@@ -757,7 +757,7 @@ impl Machine<'_> {
                 // counterpart, read as 0.
                 let extended = match table {
                     CodeTable::Math => value > MATH_CODE_MAX,
-                    CodeTable::Delimiter => value >= 1 << 30,
+                    CodeTable::Delimiter => value >= crate::engine::commands::UDEL_FLAG,
                     _ => false,
                 };
                 Some(Value::Int(if extended { 0 } else { value }))

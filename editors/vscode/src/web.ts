@@ -92,5 +92,5 @@ export const inlineJson = (value: unknown) => JSON.stringify(value).replace(/</g
 
 /** Why a command did nothing: no server, else no editor to act on. */
 export function offline(noServer: boolean): void {
-    void vscode.window.showInformationMessage(noServer ? 'satex: the server is not running, see the output "satex".' : 'satex: open a LaTeX file first.');
+    void vscode.window.showInformationMessage(noServer ? 'SaTeX: the server is not running, see the output “satex”.' : 'SaTeX: open a LaTeX file first.');
 }

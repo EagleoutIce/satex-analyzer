@@ -501,9 +501,10 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
         [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].iter().for_each(|&(x, y)| hold(apply(p.pose.matrix, x, y)));
     }
     // a placed text stands inside the picture, from its baseline up about a 10pt line's ascent
+    const TEXT_ASCENT_PT: f64 = 7.0;
     for t in canvas.texts.iter().filter(|t| t.spot.is_none()) {
         hold(apply(t.pose.matrix, 0.0, 0.0));
-        hold(apply(t.pose.matrix, 0.0, 7.0));
+        hold(apply(t.pose.matrix, 0.0, TEXT_ASCENT_PT));
     }
     let b = extent?;
     let round = |v: f64| (v * 100.0).round() / 100.0;

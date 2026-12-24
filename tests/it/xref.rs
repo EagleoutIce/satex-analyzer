@@ -138,6 +138,7 @@ fn cref_findings(name: &str, preamble: &str, text: &str) -> Vec<(String, u64, Ve
 
 /// The line `text` starts on in [`cref_findings`]'s document.
 fn text_line(preamble: &str) -> u64 {
+    // + 6: `\begin{document}`, the four label lines of [`cref_findings`], then `text`
     (format!("\\documentclass{{article}}\n{TASK}{preamble}").lines().count() + 6) as u64
 }
 
@@ -425,7 +426,7 @@ fn a_command_that_looks_ahead_cites_at_each_call() {
                   \\def\\cf@marks{\\expandafter\\cite\\expandafter{\\cf@keys}}\n\\makeatother\n\
                   \\begin{document}\nOne\\cf{k84}, two\\cf{k84} three\\cf{k84}.\n\
                   \\begin{thebibliography}{9}\\bibitem{k84} K.\\end{thebibliography}\n\\end{document}\n";
-    let line = source.lines().nth(8).unwrap();
+    let line = source.lines().find(|l| l.starts_with("One\\cf")).unwrap();
     let calls: Vec<usize> = line.match_indices("\\cf").map(|(i, _)| i + 1).collect();
     let analysis = Machine::analyze(source, None, &crate::support::config());
     let cites: Vec<usize> = satex::queries::query::occurrences_of(&analysis, |k| k.as_str() == "cite")

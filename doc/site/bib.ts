@@ -405,10 +405,10 @@ declare global {
       // deleting stays, behind the uses: what cites an entry is shown first
       const del = button(`Delete ${r.key}`, () => ask({ bib: 'print', file: r.file, nodes: [{ ...r.node, drop: true }] }).then(write, fail), 'tv-danger');
       del.disabled = r.cited > 0;
-      del.title = r.cited ? `cited ${r.cited} times` : '';
+      del.title = r.cited ? `cited ${r.cited} time${r.cited === 1 ? '' : 's'}` : '';
       acts.append(save, revert, dblp);
       const rebuild = () => editor(draft);
-      right.replaceChildren(top, keyMsg, where, uses, notes, grid, add, addMsg, acts, fold('Delete…', del, ...(r.cited ? [el('div', 'tv-muted', `Cited ${r.cited} times: inspect the uses above first.`)] : [])), consts);
+      right.replaceChildren(top, keyMsg, where, uses, notes, grid, add, addMsg, acts, fold('Delete…', del, ...(r.cited ? [el('div', 'tv-muted', `Cited ${r.cited} time${r.cited === 1 ? '' : 's'}: inspect the uses above first.`)] : [])), consts);
       changed();
     };
 
@@ -533,7 +533,7 @@ declare global {
       // a web page may not read another site's: Wikipedia's citation service reads any page and answers every site
       const record = res.status === 200 && !/^\s*<(!doctype html|html)/i.test(res.text);
       if (!record) res = await ask(CITOID + encodeURIComponent(id.doi ?? id.url!), 'application/x-bibtex');
-      if (res.status !== 200) throw new Error(`${id.what}: ${res.status ? 'no record found' : 'no connection'}. Copy the entry from the page (often "Cite" or "BibTeX") and paste it below`);
+      if (res.status !== 200) throw new Error(`${id.what}: ${res.status ? 'no record found' : 'no connection'}. Copy the entry from the page (often “Cite” or “BibTeX”) and paste it below`);
       return res.text;
     };
     const target = el('input', 'tv-input');
@@ -608,7 +608,7 @@ declare global {
     const opts = el('div', 'tv-refs-head');
     opts.append(el('span', 'tv-muted', 'into'), from, el('span', 'tv-muted', 'keys:'), policy, zotero, all);
     panes.import.append(el('div', 'tv-refs-left'));
-    (panes.import.firstChild as Element).append(line, suggest, drop, opts, el('p', 'tv-muted', 'Words typed above are searched at dblp, Crossref and GitHub while "as I type" is on; nothing else is sent until you click. A URL whose site allows no other page to read it is looked up by Wikipedia\'s citation service. A record that matches an entry (by key, DOI or title) updates it: new fields are checked, changed values are not, so no local edit is lost unasked.'), out);
+    (panes.import.firstChild as Element).append(line, suggest, drop, opts, el('p', 'tv-muted', 'Words typed above are searched at dblp, Crossref and GitHub while “as I type” is on; nothing else is sent until you click. A URL whose site allows no other page to read it is looked up by Wikipedia\'s citation service. A record that matches an entry (by key, DOI or title) updates it: new fields are checked, changed values are not, so no local edit is lost unasked.'), out);
 
     md.start();
     drawConstants();

@@ -298,7 +298,7 @@ impl<'a> Machine<'a> {
             vec![Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), span); n]
         };
         let mut out = self.text_tokens("D:", span);
-        out.extend(unknown_digits(14));
+        out.extend(unknown_digits("YYYYMMDDHHmmSS".len()));
         let mut plus = self.text_tokens("+", span);
         plus.extend(unknown_digits(2));
         plus.extend(self.text_tokens("'", span));
@@ -409,11 +409,7 @@ impl<'a> Machine<'a> {
                     // Said at every verbosity: a rebuild costs minutes, so the run says why.
                     if self.cfg.cache.kernel_build {
                         let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                        crate::util::progress::step(
-                            &format!("building kernel cache from {name}"),
-                            &reason,
-                            "10 to 20 s",
-                        );
+                        crate::util::progress::step(&format!("building kernel cache from {name}"), &reason, "10–20 s");
                     }
                     rebuilt = Some(reason);
                 }

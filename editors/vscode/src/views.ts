@@ -97,10 +97,10 @@ export async function openView(context: vscode.ExtensionContext, client: Languag
         // a command's lens has no view of its own at the cursor: the plugin's manager
         view = all.find(v => v.plugin === plugin) ?? (plugin ? (await views(client, doc, undefined, plugin))[0] : all[0]);
     } catch {
-        void vscode.window.showInformationMessage('satex: the server did not answer; try again once the analysis ends.');
+        void vscode.window.showInformationMessage('SaTeX: the server did not answer; try again once the analysis ends.');
         return;
     }
-    if (!view) { void vscode.window.showInformationMessage('satex: no view here'); return; }
+    if (!view) { void vscode.window.showInformationMessage('SaTeX: no view here.'); return; }
     const p = panel(context, 'view', view.title);
     p.webview.html = page(context, p.webview, ['lengths.js', 'snapshot.js', 'sketch.js', 'strokes.js', 'views.js', 'dialogs.js', 'bib.js'], `
 const view = ${inlineJson(view)}, md = ${inlineJson(await rendered(view))}, text = ${inlineJson(doc.getText())}, lines = ${inlineJson(await lines(doc.uri, view))};

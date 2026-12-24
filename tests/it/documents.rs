@@ -8,7 +8,8 @@ use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
 
-/// Steps a fixture may take.
+/// Steps a fixture may take. A fixture over it has its own budget below; those dated
+/// 2026-11-04 or 2026-11-15 are 1.25 times the measured steps.
 const STEP_BUDGET: u64 = 20_000_000;
 /// Target 20M. Measured 43.2M on 2026-11-04 and 1.89M on 2026-11-24 (TL2025, TL2026),
 /// reaching the end with no library error (4.01M on TL2026 while a cut kept l3fp's lists).

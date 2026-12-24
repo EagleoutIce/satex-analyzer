@@ -128,11 +128,14 @@ pub(crate) fn unwanted() -> bool {
     preempted() || stale()
 }
 
-/// Asked at budget checks; every 16th asks [`cancellable`]'s test, which may call out of the wasm module.
+/// Budget checks per call of [`cancellable`]'s test, which may call out of the wasm module.
+const POLL_EVERY: u32 = 16;
+
+/// Asked at budget checks; every [`POLL_EVERY`]th asks whether the run was cancelled.
 pub(crate) fn run_cancelled() -> bool {
     let n = POLLS.get().wrapping_add(1);
     POLLS.set(n);
-    let stale = n.is_multiple_of(16) && stale();
+    let stale = n.is_multiple_of(POLL_EVERY) && stale();
     if stale {
         abandon_if_stale();
     }

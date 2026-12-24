@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Far above what one run needs, far below a hang.
 const LIMIT: Duration = Duration::from_secs(60);
 const NO_INSTALL: [&str; 6] =
     ["--set", "texmf.kpsewhich=false", "--set", "texmf.fallback=false", "--set", "limits.seconds=0"];

@@ -158,7 +158,8 @@ pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), Strin
     } else {
         let _ = writeln!(
             out,
-            "removed {removed} cache file(s), {} freed, from {}",
+            "removed {}, {} freed, from {}",
+            crate::util::plural(removed, "cache file"),
             bytesize::ByteSize(freed),
             directory.display()
         );
@@ -323,9 +324,9 @@ pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &m
     } else {
         let _ = writeln!(
             out,
-            "{} {} cache file(s), {}, from {}",
+            "{} {}, {}, from {}",
             render::label("pruned"),
-            pruned.files,
+            crate::util::plural(pruned.files, "cache file"),
             bytesize::ByteSize(pruned.bytes),
             directory.display()
         );

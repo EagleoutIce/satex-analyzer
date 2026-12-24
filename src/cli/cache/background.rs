@@ -408,7 +408,7 @@ pub fn run(
     // Unlocked before the file closes: a child another thread forks meanwhile shares the open file
     // until it execs, and would hold the lock past this return (`status` would say "running").
     let _ = (lock.unlock(), machine.map(|m| m.unlock()));
-    let _ = writeln!(out, "{end}: {built} built of {} item(s)", prepared.len());
+    let _ = writeln!(out, "{end}: {built} built of {}", crate::util::plural(prepared.len(), "item"));
     Ok(())
 }
 

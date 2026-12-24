@@ -86,7 +86,7 @@ impl TypePlugin for Color {
             "pick": pick,
             "apply": writes,
         })];
-        Some(json!({ "title": format!("Edit colour {name}"), "sections": sections }))
+        Some(json!({ "title": format!("Edit color {name}"), "sections": sections }))
     }
 
     fn colors(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<ColorInformation> {

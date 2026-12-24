@@ -26,6 +26,11 @@ export interface Work {
     why?: string;
 }
 
+/** `3 lines`, `1 line`. */
+function count(v: number, noun: string): string {
+    return `${v.toLocaleString()} ${noun}${v === 1 ? '' : 's'}`;
+}
+
 /** `work` as a markdown table for the status item's hover. */
 function explain(work: Work): vscode.MarkdownString {
     const n = (v?: number) => (v ?? 0).toLocaleString();
@@ -34,12 +39,12 @@ function explain(work: Work): vscode.MarkdownString {
         ['Trying out', work.probe && `\`${work.probe}\` on typed arguments, for its hover`],
         ['Why', work.why],
         ['Reading', work.file && `\`${work.file}${work.line ? `:${work.line}` : ''}\``],
-        ['Read', work.lines ? `${n(work.lines)} lines in ${n(work.files)} files` : undefined],
-        ['From caches', work.cached ? `${n(work.cached)} lines` : undefined],
+        ['Read', work.lines ? `${count(work.lines, 'line')} in ${count(work.files ?? 0, 'file')}` : undefined],
+        ['From caches', work.cached ? count(work.cached, 'line') : undefined],
         ['Paths alive', work.paths ? n(work.paths) : undefined],
-        ['Elapsed', work.ms ? `${(work.ms / 1000).toFixed(1)} s` : undefined],
+        ['Elapsed', work.ms ? `${(work.ms / 1000).toFixed(1)}\u00a0s` : undefined],
     ];
-    const md = new vscode.MarkdownString(`**satex: ${work.text}**\n\n| | |\n|---|---|\n`);
+    const md = new vscode.MarkdownString(`**SaTeX: ${work.text}**\n\n| | |\n|---|---|\n`);
     md.appendMarkdown(rows.filter(([, v]) => v).map(([k, v]) => `| ${k} | ${v} |`).join('\n'));
     md.appendMarkdown('\n\nKernels and packages are cached once, then reused. Click for the cache report.');
     return md;
@@ -97,7 +102,7 @@ export class Status implements vscode.Disposable {
         }
         if (this.stopped) {
             this.item.text = '$(error) satex';
-            this.item.tooltip = `The satex server stopped${this.why ? `: ${this.why}` : ''}. See the output "satex"; \`satex: Restart Server\` starts it again. Click to show the findings.`;
+            this.item.tooltip = `The SaTeX server stopped${this.why ? `: ${this.why}` : ''}. See the output “satex”; \`satex: Restart Server\` starts it again. Click to show the findings.`;
             this.item.command = 'satex.focus';
         } else if (this.busy.text) {
             const { reached, total } = this.busy;
@@ -111,7 +116,7 @@ export class Status implements vscode.Disposable {
         } else {
             const counts = errors + warnings > 0 ? ` $(error) ${errors} $(warning) ${warnings}` : ' $(check)';
             this.item.text = `satex${counts}`;
-            this.item.tooltip = `satex: ${errors} errors, ${warnings} warnings. Click to show them in the Problems view.`;
+            this.item.tooltip = `SaTeX: ${count(errors, 'error')}, ${count(warnings, 'warning')}. Click to show them in the Problems view.`;
             this.item.command = 'satex.focus';
         }
         this.item.show();

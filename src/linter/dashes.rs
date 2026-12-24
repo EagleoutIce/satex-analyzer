@@ -153,7 +153,7 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
     // Every `-` in math mode is a minus sign, and no ligature joins two.
     if view.math(start) {
         let message = format!("{} in math mode set {n} minus signs, not {}", hyphens(n), dash(n));
-        return (n > 1).then(|| Rewrite::new(start..end, "math", message, "-".repeat(n.min(1))));
+        return (n > 1).then(|| Rewrite::new(start..end, "math", message, "-".to_string()));
     }
     // Bringhurst's spaced en-dash: `A\,--\,B`, a kern or glue on both sides.
     if n == 2 && !view.joined(start) && !view.joined(end) {

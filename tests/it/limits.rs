@@ -881,6 +881,9 @@ fn a_run_degrades_its_precision_once_past_the_soft_limit() {
     assert_eq!(run(100), 0);
 }
 
+/// Worked time of a walk that hangs: far above one that counts each text once.
+const HANG_SECONDS: u64 = 30;
+
 /// Intuition: a cut recursion drops the text its open calls hold, counting the groups and conditionals
 /// that text would close, through parameterless macros. Each macro is counted once: a tower whose every
 /// level names the one below twice was walked 2^40 times. Pins a hang past `limits.seconds` on a cut
@@ -901,7 +904,7 @@ fn a_cut_call_counts_each_macro_of_the_dropped_text_once() {
     let started = crate::support::worked();
     analyze(Engine::PdfTeX, &source);
     let took = crate::support::worked() - started;
-    assert!(took.as_secs() < 30, "took {took:?}");
+    assert!(took.as_secs() < HANG_SECONDS, "took {took:?}");
 }
 
 /// Intuition: a walk into one-of tokens follows the texts each stands for, and a text may name the
@@ -920,7 +923,7 @@ fn a_walk_into_one_of_texts_stops_at_the_walk_budget() {
     let started = crate::support::worked();
     analyze(Engine::PdfTeX, &source);
     let took = crate::support::worked() - started;
-    assert!(took.as_secs() < 30, "took {took:?}");
+    assert!(took.as_secs() < HANG_SECONDS, "took {took:?}");
 }
 
 /// `limits.expansion_tokens` cuts an expanding scan mid-text, inside a brace its own text or an expansion

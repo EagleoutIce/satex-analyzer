@@ -1431,7 +1431,8 @@ impl<'a> Machine<'a> {
                 "product-assumed",
                 Span { file: id, line: 1, col: 1 },
                 format!(
-                    "no batch file makes a file of this source: `{name}` is assumed to be all its code but                      the guard `driver` (all-but-driver)"
+                    "no batch file makes a file of this source: `{name}` is assumed to be all its code but \
+                     the guard `driver` (all-but-driver)"
                 ),
             ),
             None if literate == Some(Literate::Dtx) && !cfg.load.product.is_empty() => m.diagnose(

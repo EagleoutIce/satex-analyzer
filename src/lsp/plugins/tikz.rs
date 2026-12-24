@@ -17,7 +17,7 @@ pub(super) struct Tikz;
 
 const ENV: &str = "tikzpicture";
 /// Points per centimeter (TeXbook p. 57: 1in = 72.27pt = 2.54cm).
-const PT_PER_CM: f64 = 72.27 / 2.54;
+pub(super) const PT_PER_CM: f64 = 72.27 / 2.54;
 /// What "Insert tikzpicture" writes.
 const TEMPLATE: &str = "\\node[draw] (a) at (0,0) {A};\n  \\node[draw] (b) at (2,0) {B};\n  \\draw[->] (a) -- (b);\n"; // not prose
 
