@@ -486,6 +486,16 @@ impl Shaping {
         GlyphBox { advance: Some(adv), width, height, depth }
     }
 
+    /// Width, height and depth of `\XeTeXglyph g`, which nothing shapes. Its depth is rounded by itself, unlike a
+    /// character's. `None` for a glyph the font lacks.
+    pub fn node_box(&self, g: i64, size: i64) -> Option<[Dim; 3]> {
+        let g = usize::try_from(g).ok()?;
+        let &(lo, hi) = self.bounds().get(g)?;
+        let adv = i64::from(*self.map.advances.get(g).or(self.map.advances.last())?);
+        let up = |units: i64| if self.glyph_heights { self.extent(units, size) } else { Dim::ANY };
+        Some([self.extent(adv, size), up(hi.into()), up(-i64::from(lo))])
+    }
+
     /// luaotfload's `\fontdimen k` at `size` (`fontloader-font-otl.lua`): an interval over choices made from metadata
     /// satex does not read (`syncspace`, `monospaced`, the x-height). `None` if not followed.
     pub fn lua_param(&self, k: usize, size: i64) -> Option<Dim> {

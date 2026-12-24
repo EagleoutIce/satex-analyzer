@@ -590,7 +590,10 @@ impl Machine<'_> {
             // tex.web § 986: while the page is empty the page builder has
             // not frozen its dimensions, so the read is the empty page's
             // whatever was assigned.
-            Owned::PageSoFar { empty } if self.page_empty() && !self.output_active() => {
+            // Inserts alone freeze it too (§ 1008).
+            Owned::PageSoFar { empty }
+                if self.page_empty() && !self.output_active() && self.fixed_engine_int("page.inserts") == Some(0) =>
+            {
                 self.scratch.page_asked = Some(self.position_span());
                 Some(Value::Dimen(empty))
             }
@@ -600,12 +603,18 @@ impl Machine<'_> {
             Owned::PageSoFar { .. } => {
                 // §§ 421, 1245: an assignment reads back until the page
                 // builder moves material (§ 1004).
-                if let Some(v) = self.page_assigned(named).filter(|v| !matches!(v, Value::Int(_))) {
+                // Inserts since may have lowered an assigned goal ([`Machine::page_goal`]).
+                let goal = self.name(named) == "pagegoal" && !self.output_active();
+                if let Some(v) = self.page_assigned(named).filter(|v| !goal && !matches!(v, Value::Int(_))) {
                     return (v != Value::Unknown).then_some(v);
                 }
                 self.scratch.page_asked = Some(self.position_span());
-                // § 421: an output routine reads the page that fired it, whose sizes are not kept.
+                // § 421: an output routine reads the page that fired it.
                 if self.output_active() {
+                    let sym = self.engine_sym(&format!("page.out.{}", self.name(named)));
+                    return Some(self.env.value(sym)).filter(|v| *v != Value::Unknown);
+                }
+                if self.page_empty() {
                     return None;
                 }
                 self.page_dimension(named)
@@ -614,21 +623,16 @@ impl Machine<'_> {
     }
 
     /// tex.web §§ 987, 1004: the page builder's dimension `named` of a page that holds something.
-    fn page_dimension(&mut self, named: Sym) -> Option<Value> {
+    pub(crate) fn page_dimension(&mut self, named: Sym) -> Option<Value> {
         use crate::engine::mode::Dim;
-        let v = self.dimen_parameter("vsize").known()?;
-        let built = self.fixed_engine_int("page.built") == Some(1);
-        let inserts = self.fixed_engine_int("page.inserts") != Some(0);
         match self.name(named) {
-            // An unknown flag reads as not built and as inserted:
-            // each only widens the goal toward what it may be.
-            "pagegoal" => Some(
-                Dim::range(
-                    if inserts { -crate::engine::value::MAX_DIMEN } else { v },
-                    if built { v } else { crate::engine::value::MAX_DIMEN },
-                )
-                .value(),
-            ),
+            "pagegoal" => {
+                let goal = self.page_goal();
+                // Not surely frozen: it may still be the empty page's.
+                let built = self.fixed_engine_int("page.built") == Some(1);
+                let goal = if built { goal } else { goal.join(Dim::exact(crate::engine::value::MAX_DIMEN)) };
+                (!goal.is_any()).then(|| goal.value())
+            }
             // The length moved to the page (§§ 1003-1004): without
             // the last depth, the glue the page discarded and the
             // glue and kerns that wait; with the `\topskip` glue
@@ -643,8 +647,8 @@ impl Machine<'_> {
             }
             // § 1004: the glue on the page, as assumed no more than the page is high.
             "pagedepth" => None,
-            _ if v > 0 && self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) => {
-                Some(Dim::range(0, v).value())
+            _ if self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) => {
+                self.page_goal().known().filter(|v| *v > 0).map(|v| Dim::range(0, v).value())
             }
             _ => None,
         }

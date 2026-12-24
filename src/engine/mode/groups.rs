@@ -294,6 +294,9 @@ impl Machine<'_> {
             let list =
                 list.filter(|l| waits.is_some() || l.0.iter().any(|k| matches!(k, Kp::Penalty(..=EJECT_PENALTY))));
             self.page_touched |= list.is_none() && material & BOXED != 0;
+            if self.page_touched {
+                self.freeze_page();
+            }
             // the boxes it put on its list (a here-float's `\box\@currbox`) reach the page with it:
             // no box encloses an output routine
             self.place_chars(Vec::new(), false);
@@ -504,6 +507,9 @@ impl Machine<'_> {
             // An ins or adjust node: no size, the list's tail. To the line breaker a whatsit is an item
             // before glue (§§ 147, 866).
             self.append_item(Item::Node(if nest.part == 1 { ADJUST } else { INS }));
+            if nest.part != 1 {
+                self.insert_ends(natural);
+            }
             // tex.web § 889: `\vadjust` material follows the line, as wide
             // as it is (§ 668).
             if nest.part == 1
@@ -528,7 +534,13 @@ impl Machine<'_> {
             }
         } else if nest.code == Some(group::MATH_SHIFT) {
             match nest.part {
-                DISPLAY => {}
+                // § 1200: the display, and the lines before it, go onto the list around the paragraph.
+                DISPLAY => {
+                    self.touch_page();
+                    if self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL {
+                        self.freeze_page();
+                    }
+                }
                 EQNO | LEQNO => {
                     let size = self.formula_box(natural);
                     if let Some(n) = &mut *self.natural {
@@ -888,12 +900,12 @@ impl Machine<'_> {
             // tex.web § 1099 `begin_insert_or_adjust`.
             ModeCmd::Insert { vadjust } => {
                 if !vadjust {
-                    if self.scan_named(Names::Insert, span) == Some(OUTPUT_BOX) {
+                    let class = self.scan_named(Names::Insert, span);
+                    if class == Some(OUTPUT_BOX) {
                         // tex.web § 1099
                         self.diagnose(Severity::Warning, "bad-register-code", span, "You can't \\insert255".into());
                     }
-                    // § 1009: an insert on the page lowers its goal.
-                    self.set_engine("page.inserts", Value::Int(1), true);
+                    self.insert_begins(class);
                 }
                 // `\vadjust` follows the line (tex.web § 889); out of a box or
                 // cell it makes the outer list's size unknown (§§ 796, 1076).

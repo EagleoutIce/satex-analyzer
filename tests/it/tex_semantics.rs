@@ -1087,6 +1087,85 @@ fn a_forced_break_between_rows_ends_the_page() {
     );
 }
 
+/// Intuition: whatever a paragraph holds, it adds a line to the page (tex.web § 1096), and a display adds its box
+/// (§ 1200), so a forced break after it ends a page. Only an empty paragraph adds none. Each row: the list, the pages.
+#[test]
+fn every_line_reaches_the_page() {
+    let rows = [
+        ("an indentation", r"\indent\par", "1"),
+        ("glue", r"\noindent\hskip1pt\par", "1"),
+        ("a kern", r"\noindent\kern0pt\par", "1"),
+        ("a penalty", r"\noindent\penalty0\par", "1"),
+        ("a whatsit", r"\noindent\write16{}\par", "1"),
+        ("a mark", r"\noindent\mark{a}\par", "1"),
+        ("an insert", r"\noindent\insert5{}\par", "1"),
+        ("a display", r"$$ $$\par", "1"),
+        ("nothing", r"\noindent\par", "0"),
+        ("in a vbox", r"\setbox1\vbox{\noindent\hskip1pt\par}", "0"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, list, pages)| {
+            let source = format!(
+                r"\vsize=100pt \hsize=50pt \count1=0 \output={{\global\advance\count1 by 1 \setbox0\box255 \deadcycles=0 }}{list}\penalty-10000 \edef\N{{\the\count1}}"
+            );
+            let got = crate::support::last_body(&analyze_plain(&source), "N");
+            (got != pages).then(|| format!("{got} pages, pdfTeX {pages}"))
+        },
+    );
+}
+
+/// Intuition: the first box on a page freezes its goal and largest depth (tex.web § 987): `\vsize` and `\maxdepth`
+/// set later are the next page's. Only `\pagegoal=` (§ 1245) and inserts (§ 1009) move the goal of this one, and
+/// inserts reach the box of their class when it ends (§ 1018). Each row: the page, what `\R` is, read in the output
+/// routine.
+#[test]
+fn a_page_keeps_the_goal_it_began_with() {
+    const PUT: &str = r"\count5=1000 \skip5=2pt \dimen5=99pt ";
+    let rows = [
+        ("a later \\vsize", String::from(r"\hbox{}\vsize=80pt "), r"\the\ht255", "50.0pt"),
+        ("a later \\maxdepth", String::from(r"\hbox{}\maxdepth=1pt \hrule height1pt depth3pt"), r"\the\dp255", "3.0pt"),
+        ("a goal assigned", String::from(r"\hbox{}\pagegoal=70pt \hbox{}"), r"\the\ht255", "70.0pt"),
+        ("a goal assigned too early", String::from(r"\pagegoal=70pt \hbox{}"), r"\the\ht255", "50.0pt"),
+        ("the next page", String::from(r"\hbox{}\penalty-10000 \vsize=80pt \hbox{}"), r"\the\ht255", "80.0pt"),
+        (
+            "an insert's box",
+            format!(r"{PUT}\hbox{{}}\insert5{{\hrule height4pt}}"),
+            r"\ifvoid5 void\else full\fi",
+            "full",
+        ),
+        ("no insert", format!(r"{PUT}\hbox{{}}"), r"\ifvoid5 void\else full\fi", "void"),
+        (
+            "an insert held",
+            format!(r"{PUT}\holdinginserts=1 \hbox{{}}\insert5{{\hrule height4pt}}"),
+            r"\ifvoid5 void\else full\fi",
+            "void",
+        ),
+        ("the goal in the routine", String::from(r"\hbox{}\vsize=80pt "), r"\the\pagegoal", "50.0pt"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(_, page, probe, want)| {
+            let source = format!(
+                r"\vsize=50pt \maxdepth=5pt \output={{\xdef\R{{{probe}}}\setbox0\box255 \setbox0\box5 \deadcycles=0 }}{page}\penalty-10000 \relax"
+            );
+            let got = crate::support::last_body(&analyze_plain(&source), "R");
+            (got != *want).then(|| format!("{got}, pdfTeX {want}"))
+        },
+    );
+}
+
+/// Intuition: an insert takes its size and its class's `\skip` off the page goal (tex.web § 1009), so the page is
+/// lower than `\vsize`. pdfTeX: 44.0pt. satex said 50.0pt.
+#[test]
+fn an_insert_lowers_the_page() {
+    let source = r"\count5=1000 \skip5=2pt \dimen5=99pt \vsize=50pt \output={\xdef\R{\the\ht255}\setbox0\box255 \setbox0\box5 \deadcycles=0 }\hbox{}\insert5{\hrule height4pt}\penalty-10000
+        \def\W{44.0pt}\ifx\R\W\def\Hit{}\fi";
+    assert!(crate::support::maybe_defined(&analyze_plain(source), "Hit"));
+}
+
 /// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
 /// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]

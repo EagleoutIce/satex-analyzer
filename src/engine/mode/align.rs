@@ -23,8 +23,8 @@ impl Machine<'_> {
                     self.diagnose(Severity::Warning, "illegal-in-mode", span, text);
                 }
                 _ => {
-                    self.scan_int();
-                    self.append_item(Item::Unknown);
+                    let g = self.scan_int();
+                    self.append_glyph(g);
                 }
             },
             // tex.web § 1110: `\unhbox` and `\unvbox` empty the register; `copy` does not.
@@ -302,6 +302,21 @@ impl Machine<'_> {
             self.mode_error(span, format!("Improper \\{}", self.name(self.env.identity(by))));
         }
         off
+    }
+
+    /// xetex.web: `\XeTeXglyph` appends a whatsit as large as glyph `g` of the font. Followed in a box only.
+    fn append_glyph(&mut self, g: Option<i64>) {
+        self.end_word();
+        let font = self.current_font();
+        let shaped = font.and_then(|f| Some((self.native_shaping(f)?, self.font_size(f)?)));
+        let size = shaped.zip(g).and_then(|((shaping, size), g)| shaping.node_box(g, size));
+        let (Some(size), true) = (size, self.mode == Modes::RESTRICTED_HORIZONTAL) else {
+            return self.append_item(Item::Unknown);
+        };
+        let Some(n) = self.natural.as_mut() else { return };
+        n.character(size);
+        n.pushed(Last::Node(WHATSIT));
+        n.para.items = None;
     }
 
     /// tex.web § 645 `scan_spec`: `to` or `spread` and a dimension, or neither.

@@ -2172,14 +2172,17 @@ pub fn page_fill(m: &mut Machine) {
     if m.package().is_some() || m.reading_format() || m.output_active() {
         return;
     }
-    let Some(goal) = m.dimen_parameter("vsize").known().filter(|&g| g > 0) else { return };
+    let goal = m.page_goal();
+    if goal.hi <= 0 {
+        return;
+    }
     let length = m.page_length();
     // TeX breaks once the page is past its goal (tex.web § 1005), not when it is full
-    let past = |l: crate::engine::value::Scaled| (l.max(1) - 1) / goal;
-    let sure = past(length.lo);
+    let past = |l: crate::engine::value::Scaled, goal: crate::engine::value::Scaled| (l.max(1) - 1) / goal;
+    let sure = past(length.lo, goal.hi);
     // a length with no upper bound may have filled one more page by here, or any number
-    let open = length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
-    let may = if open { sure + 1 } else { past(length.hi) };
+    let open = goal.lo <= 0 || length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
+    let may = if open { sure + 1 } else { past(length.hi, goal.lo) };
     // pdfTeX breaks a page that fills, surely or maybe: satex does not, so it names the assumption once
     if may > 0 && !m.out.facts.diagnostics.iter().any(|d| d.code == "forced-page-breaks") {
         let span = m.call_site(Span::default());

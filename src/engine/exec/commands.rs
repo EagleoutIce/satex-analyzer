@@ -111,6 +111,9 @@ impl Machine<'_> {
                 let value = self.env.value(which);
                 self.set_engine(&key, value, true);
                 self.set_engine("page.set", Value::Int(1), true);
+                if key == "page.set.pagegoal" {
+                    self.set_engine("page.lowered", Value::Dimen(0), true);
+                }
             }
         }
         // tex.web § 1269: the `\afterassignment` token returns after the assignment.

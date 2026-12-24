@@ -826,9 +826,9 @@ impl Machine<'_> {
             return;
         };
         // §§ 1096, 987: a paragraph that holds something adds its lines to
-        // the main vertical list, and the page builder takes them.
+        // the main vertical list, and the page builder takes them, whatever it holds.
         if only && to == Modes::VERTICAL && !matches!(n.tail[0], Last::Empty) && n.tail[0] != Last::UNKNOWN {
-            self.freeze_page();
+            self.touch_page();
         }
         // tex.web § 889: each line is a box of the line width, so the
         // vertical list is at least that wide.  A paragraph that may hold

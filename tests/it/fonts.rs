@@ -180,6 +180,22 @@ fn xetex_measures_a_native_word_from_its_glyphs() {
     assert_eq!(out, "27.3pt,4.48pt,0.10999pt|33.96pt,7.05pt,2.05998pt|54.86pt");
 }
 
+/// `\XeTeXglyph` is a node of the glyph's own size: no kern beside it, its depth rounded by itself.
+/// Its unknown width made microtype fork at every character. Expected values: `xetex` (TeX Live 2026).
+#[test]
+fn xetex_measures_a_glyph_by_its_number() {
+    if !installed() {
+        return;
+    }
+    let out = out_in(
+        Engine::XeTeX,
+        r##"\XeTeXuseglyphmetrics=1 \font\x="[lmroman10-regular]" at 10pt \x \def\g#1{\XeTeXglyph\XeTeXglyphindex"#1" }
+        \setbox0\hbox{\g g}\edef\a{\the\wd0,\the\ht0,\the\dp0}\setbox0\hbox{\g A\g V}\edef\b{\the\wd0,\the\ht0,\the\dp0}
+        \setbox0\hbox{A\g V}\edef\out{\a|\b|\the\wd0}"##,
+    );
+    assert_eq!(out, "5.0pt,4.53pt,2.06pt|15.0pt,7.16pt,0.22pt|15.0pt");
+}
+
 /// Node shifts `-.5\wd`, `-.5\ht+.5\dp`, `.3333em` of a native box are exact.
 /// `\the` gives catcode-12 `pt`, so `\ifx` against a `\def`'d `-13.65pt` is false
 /// in XeTeX too, not a wrong shift. Expected values: `xetex -ini '*…'` (TeX Live 2026).
