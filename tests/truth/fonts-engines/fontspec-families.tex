@@ -1,0 +1,19 @@
+%! engine: lualatex
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}
+\newfontfamily\headfont{Latin Modern Sans}
+\newfontfamily\codefont{Latin Modern Mono}
+\newcommand{\term}[1]{{\headfont #1}}
+\newfontfamily\term{Latin Modern Sans}[Scale=0.95]
+%^ tex Command '\term' already defined
+\begin{document}
+\section{Glossary}
+A \term{lock} guards shared data.
+A thread that holds it may write.
+Call {\codefont acquire} before and {\codefont release} after.
+\section{Sources}
+The classic text is in Greek and opens with λόγος.
+%^ norule: Latin Modern Roman has no Greek letters, the word is dropped (Missing character)
+\end{document}

@@ -1,0 +1,21 @@
+\documentclass{article}
+\newenvironment{steps}{\begin{enumerate}}{\end{enumerate}}
+\newenvironment{notebox}{\begin{quote}\small}{\end{quote}}
+\begin{document}
+\section{Procedure}
+\begin{steps}
+  \item Weigh the flask.
+  \item Add the solvent.
+\end{steps}
+\begin{itemize}
+  \item Stir for ten minutes.
+  \item Filter the solution.
+\end{enumerate}
+%^ tex ended by \end{enumerate}
+%^ environment-mismatch
+\begin{notebox}
+  Keep the lid closed.
+\end{quote}
+\end{document}
+%^ tex ended by \end{document}
+%^ environment-mismatch notebox

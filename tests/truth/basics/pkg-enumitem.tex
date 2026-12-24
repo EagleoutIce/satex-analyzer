@@ -1,0 +1,39 @@
+\documentclass{article}
+\usepackage{enumitem}
+\newlist{reqs}{enumerate}{2}
+\setlist[reqs,1]{label=R\arabic*., ref=R\arabic*}
+\setlist[reqs,2]{label=\alph*)}
+\begin{document}
+\section{Requirements}
+\begin{reqs}[series=main]
+  \item The device logs each event.\label{req:log}
+  \begin{reqs}
+    \item With a timestamp.
+  \end{reqs}
+\end{reqs}
+Requirement~\ref{req:log} is mandatory.
+\begin{reqs}[resume=main]
+  \item It survives a power cut.
+\end{reqs}
+\begin{description}[style=nextline, leftmargin=2em]
+  \item[Scope] all revisions
+\end{description}
+\begin{reqs}[resume*=main]
+  Optional features follow.
+  \item It can export its log.
+%^ raised-error missing \item
+%^ tex@22 missing \item
+\end{reqs}
+The list ends here.
+\begin{itemize*}
+  \item inline
+%^2 tex@28 Environment itemize* undefined
+%^2 undefined-environment
+%^ tex Lonely \item
+%^ raised-error Lonely \item
+\end{itemize*}
+%^ may environment-mismatch
+%^ may raised-error
+\end{document}
+%! runs: 2
+%! after: any

@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\plot}[2][width=5cm]{\includegraphics[#1]{#2}}
+\begin{document}
+\section{Measurements}
+\begin{figure}[ht]
+  \centering
+  \plot{example-image-a}
+  \caption{Voltage over time.}\label{fig:volt}
+\end{figure}
+\begin{figure}[ht]
+  \centering
+  \plot{example-image-c}
+  \caption{Zoom of Figure~\ref{fig:volt}.}\label{fig:zoom}
+\end{figure}
+\begin{figure}[ht]
+  \centering
+  \plot[width=5cm]{example-image-b}
+  \caption{Current over time.}\label{fig:current}
+\end{figure}
+Compare Figure~\ref{fig:zoom} with Figure~\ref{fig:current}.
+\end{document}

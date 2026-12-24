@@ -1,0 +1,16 @@
+\documentclass{article}
+\usepackage{listings}
+\newcommand{\lang}[1]{\textsc{#1}}
+\begin{document}
+\section{Implementation}
+The server is written in \lang{python}.
+The client only needs a few lines.
+
+\begin{figure}[ht]
+\begin{lstlisting}[language=Python]
+def handle(request):
+    return {"status": "ok_1", "n": len(request) % 10}
+\end{lstlisting}
+\caption{The request handler}
+\end{figure}
+\end{document}

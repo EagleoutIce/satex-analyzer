@@ -1,0 +1,24 @@
+\documentclass{article}
+\usepackage{listings}
+\usepackage{xcolor}
+\lstnewenvironment{pyblock}[1][]{%
+  \lstset{language=Python,basicstyle=\ttfamily\small,#1}}{}
+\newcommand{\kw}[1]{\lstinline[language=Python]|#1|}
+\begin{document}
+\section{Helpers}
+The keywords \kw{yield} and \kw{lambda} appear often.
+\begin{pyblock}[numbers=left]
+squares = (x*x for x in range(10))
+\end{pyblock}
+The second version is shorter.
+\begin{pyblock}
+total = sum(x*x for x in range(10))
+\end{Pyblock}
+Both give the same result on the test input.
+\end{document}
+%^3 tex@16 Emergency stop
+%^3 may missing-end
+%^3 may open-at-end
+%^3 may raised-error
+%^3 may environment-mismatch
+%^10 may catcode-escapes-group

@@ -1,0 +1,31 @@
+\documentclass[11pt]{report}
+\usepackage{graphicx}
+\newcommand{\dataset}{the survey set}
+\begin{document}
+\tableofcontents
+\listoftables
+\chapter{Results}
+All numbers refer to \dataset.
+\begin{table}
+  \centering
+  \begin{tabular}{lr}
+    run & score \\
+    A & 12 \\
+  \end{tabular}
+  \caption{Scores for \dataset.}
+  \label{tab:scores}
+\end{table}
+See Table~\ref{tab:score} for details.
+%^ undefined-reference tab:score
+\caption{A second remark on \dataset.}
+%^ tex \caption outside float
+%^ may raised-error
+\begin{appendices}
+%^ tex Environment appendices undefined
+%^ undefined-environment appendices
+\chapter{Raw data}
+The values were copied by hand.
+\end{appendices}
+%^ tex \begin{document} ended by \end{appendices}
+%^ may environment-mismatch
+\end{document}

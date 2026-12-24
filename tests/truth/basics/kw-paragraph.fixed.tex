@@ -1,0 +1,16 @@
+\documentclass{article}
+\newcommand*{\keyword}[1]{\textbf{#1}}
+\NewDocumentCommand{\aside}{m}{\marginpar{\small #1}}
+\begin{document}
+\section{Terms}
+A \keyword{monoid} has a unit and an associative operation.
+
+A group is a monoid with inverses.\keyword{Every element
+has exactly one inverse, and the proof is short.
+Suppose there are two of them.}
+Then they are equal.
+
+Rings come next.\aside{Read the appendix.
+It lists the axioms.}
+Fields come last.
+\end{document}

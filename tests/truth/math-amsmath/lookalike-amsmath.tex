@@ -1,0 +1,36 @@
+\documentclass[fleqn]{amsart}
+\usepackage{amsmath,amsthm}
+\numberwithin{equation}{section}
+\newtheorem{lemma}{Lemma}
+\newcommand{\pair}[1]{\left#1}
+\newcommand{\closer}[1]{\right#1}
+\begin{document}
+\section{Odd but right}
+\begin{lemma}
+  Every $f''^{2}$ and $f'_{1}$ is fine, as is $g^{\prime\prime}_{0}$.
+\end{lemma}
+\begin{subequations}\label{eq:sys}
+\begin{alignat}{2}
+  x' &= y  &\qquad x(0) &= 1, \label{eq:sys-a}\\
+  y' &= -x &       y(0) &= 0. \label{eq:sys-b}
+\end{alignat}
+\end{subequations}
+The pair~\eqref{eq:sys-a},~\eqref{eq:sys-b} is~\eqref{eq:sys}.
+\begin{equation}
+  h(t) = \left\{
+    \begin{array}{ll}
+      1 & t \ge 0 \\
+      0 & t < 0
+    \end{array}
+  \right.
+\end{equation}
+Also $\pair( \tfrac12 \closer]$ and $\left\uparrow x \right\downarrow$ and
+$\left/ \tfrac ab \right\backslash$ are delimiters.
+The price is \$5 for 100\% of set\_a \& set\_b, see \texttt{a\textasciicircum 2}.
+\begin{gather*}
+  \begin{Vmatrix} a & b \end{Vmatrix} = \sqrt[3]{\text{volume in m$^3$}} \\
+  \mbox{where $x_i$ is as above} \quad \textnormal{and \ensuremath{y_j} too}
+\end{gather*}
+Compare~\eqref{eq:sys-c} with the system.
+%^ undefined-reference eq:sys-c
+\end{document}

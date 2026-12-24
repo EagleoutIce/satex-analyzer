@@ -1,0 +1,21 @@
+\documentclass{book}
+\usepackage[acronym]{glossaries}
+\makeglossaries
+\newacronym{cpu}{CPU}{central processing unit}
+\newacronym{gc}{GC}{garbage collector}
+\newglossaryentry{stack}{name={stack},description={last in, first out}}
+\newglossaryentry{heap}{name={heap},description={memory for dynamic objects}}
+\newcommand{\term}[1]{\emph{\gls{#1}}}
+\begin{document}
+\frontmatter
+\tableofcontents
+\mainmatter
+\chapter{Memory}
+The \gls{cpu} asks the \gls{gc} for space on the \gls{heap}.
+Later uses print \acrshort{gc} and \Glspl{heap}.
+\section{Stacks and \glsentrylong{cpu}}
+A \term{stack} is not the same.
+\glsreset{cpu}
+The \term{heap} grows; \glsadd{cpu}\acrlong{cpu} is the long form.
+\printglossaries
+\end{document}

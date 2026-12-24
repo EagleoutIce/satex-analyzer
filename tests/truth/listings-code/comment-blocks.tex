@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{verbatim}
+\newcommand{\todonote}[1]{\textbf{Open:} #1}
+\begin{document}
+\section{Draft}
+\begin{comment}
+An old paragraph with \undefinedthing, a stray } and a $ sign.
+\end{verbatim}
+\end{comment}
+The draft still needs work. \todonote{add the measurements}
+
+\begin{comment}
+Removed for now.
+\end{comment} The measurements were taken on a quiet machine.
+%^ ignored-verbatim-tail
+%^ may raised-error
+
+\begin{verbatim}
+\end{comment}
+a_b ^ c
+\end{verbatim}
+The raw log is in the appendix.
+\verbatiminput{logs/run1.log}
+%^ unresolved-file run1.log
+\end{document}

@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage{amsmath}
+%! files: thesis-chapter.tex
+%! after: any
+%! runs: 2
+\begin{document}
+\section{Setting}
+We study a linear iteration with rate $q$.
+\input{thesis-chapter}
+\section{Rate}
+The optimal choice is
+\begin{equation}
+  q = \frac{\lambda_{\max} - \lambda_{\min}}{\lambda_{\max} + \lambda_{\min}} .
+  \label{eq:opt}
+\end{equation}
+The bound needs $\qzero$ to be the initial factor.
+
+By~\eqref{eq:rate} the method converges, see Section~\ref{sec:conv}.
+\end{document}

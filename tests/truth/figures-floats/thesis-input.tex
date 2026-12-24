@@ -1,0 +1,16 @@
+%! files: ff-preamble.tex
+\documentclass{report}
+\input{ff-preamble}
+\begin{document}
+\chapter{Evaluation}
+\placeimage{example-image-a}{Latency under load.}{fig:latency}
+\placeimage{example-image-b}{Throughput under load.}{fig:latency}
+%^ duplicate-label fig:latency
+\placeimage{throughput-raw}{The raw throughput.}{fig:raw}
+%^ missing-graphic throughput-raw
+%^ tex not found
+\placeimage[0.8]{example-image}{Memory use.}{fig:memory}
+Figures~\ref{fig:latency}, \ref{fig:throughput} and~\ref{fig:memory}
+%^ undefined-reference fig:throughput
+summarise the runs, and~\ref{fig:raw} the raw data.
+\end{document}

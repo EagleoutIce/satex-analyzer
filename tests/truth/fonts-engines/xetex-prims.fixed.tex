@@ -1,0 +1,27 @@
+%! engine: xelatex
+% !TeX program = xelatex
+\documentclass{article}
+\usepackage{fontspec}
+\usepackage{iftex}
+\usepackage{graphicx}
+\ifPDFTeX
+  \pdfoutput=1
+  \pdfinfo{/Subject (never read here)}
+\fi
+\ifLuaTeX
+  \directlua{texio.write_nl("lua")}
+\fi
+\ifdefined\pdfcompresslevel \pdfcompresslevel=9 \fi
+\ifxetex
+  \XeTeXlinebreaklocale "de"
+\fi
+\newcommand{\metadata}[1]{\special{pdf:docinfo << /Title (#1) >>}}
+\begin{document}
+\section{Report}
+The pumps were tested over ten days.
+Pressure stayed inside the limits throughout.
+\metadata{Pump report}
+\section{Outlook}
+\ifdefined\directlua \directlua{tex.print("Lua")}\else No Lua here.\fi
+The revision in use is \the\XeTeXversion\XeTeXrevision.
+\end{document}

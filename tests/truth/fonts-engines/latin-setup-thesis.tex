@@ -1,0 +1,23 @@
+%! files: latin-setup.def
+\documentclass{report}
+\input{latin-setup.def}
+\newcommand{\bullethole}{\symbol{200}}
+\begin{document}
+\chapter{Overview}
+This work looks at how small rivers carry gravel.
+The first part describes the catchment.
+The gauge at the weir records the level every hour.
+A flume in the laboratory gives a second set of values.
+\section{The catchment}
+Die Flüsse führen im Frühjahr viel Geröll.
+%^ utf8-read-as-bytes
+The mean slope is $0.02$ over $3\unit{km}$.
+\section{Marks}
+A failed gauge is marked \bullethole{} below.
+%^ missing-character
+\begin{tabular}{ll}
+  Station & Level \\
+  Weir & $1.2\unit{m}$ \\
+  Bridge & $0.9\unit{m}$
+\end{tabular}
+\end{document}

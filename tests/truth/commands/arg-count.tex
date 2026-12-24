@@ -1,0 +1,20 @@
+%! after: any
+\documentclass{article}
+\newcommand*{\measure}[2]{#1\,\mathrm{#2}}
+\newcommand{\twice}[1]{#1 and #1}
+\newcommand{\tag}[1]{\textsf{#2}}
+%^ tex Illegal parameter number in definition
+%^ may raised-error
+\begin{document}
+\section{Measurements}
+The rod is $\measure{3}{m}$ long, \twice{very} straight.
+
+The plate weighs
+$\measure{12}$
+%^ tex Missing } inserted
+%^ may raised-error
+and nobody has checked that since.
+
+\section{Ratios}
+The ratio is $\frac{1}{2}$ for the first batch.
+\end{document}

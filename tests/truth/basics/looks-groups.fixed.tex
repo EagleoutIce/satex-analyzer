@@ -1,0 +1,23 @@
+\documentclass{article}
+\newenvironment{smallblock}{\par\begingroup\small}{\par\endgroup}
+\newenvironment{shaded}{\bgroup\itshape}{\egroup}
+\newcommand{\lb}{\texttt{\char`\{}}
+\newcommand{\rb}{\texttt{\char`\}}}
+\begin{document}
+\section{Listings}
+An empty group is written \lb\rb{} in the source.
+\begin{smallblock}
+  Small text with a left brace \textbraceleft$x$\textbraceright{} by hand.
+\end{smallblock}
+\begin{shaded}
+  Italic text in its own group.
+\end{shaded}
+\bgroup\bfseries A bold remark.\egroup
+
+The command \texttt{\string\item} starts an entry.
+\begin{description}
+  \item[{[a]}] an entry with brackets in its label
+\end{description}
+Entry b is in another list.
+{\large A heading by hand.\par}
+\end{document}

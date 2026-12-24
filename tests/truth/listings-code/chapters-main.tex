@@ -1,0 +1,23 @@
+%! files: chapter-io.inc snippet.sh
+\documentclass{report}
+\usepackage{listings}
+\usepackage{fancyvrb}
+\newcommand{\snippet}[1]{\lstinputlisting[language=bash,caption={#1}]{snippet.sh}}
+\newcommand{\cmdline}[1]{\texttt{#1}}
+\begin{document}
+\tableofcontents
+\lstlistoflistings
+\chapter{Input and output}
+\input{chapter-io.inc}
+\section{Running it}
+\snippet{Start script}
+Start it with \cmdline{./run.sh \& exit} from the project folder.
+The shell prompt is \cmdline{~$ } in all examples.
+%^ tex Extra }, or forgotten $
+%^ may raised-error
+%^ may math-still-open
+\section{Appendix}
+%^ tex@15 Missing $ inserted
+%^ may raised-error
+\snippet{Start script again}
+\end{document}

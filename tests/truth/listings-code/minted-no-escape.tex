@@ -1,0 +1,19 @@
+%! after: any
+% minted's errors come only from -no-shell-escape: TeX Live's restricted list allows latexminted, so a plain pdflatex run is clean.
+\documentclass{article}
+\usepackage{minted}
+\newcommand{\lang}[1]{\textsc{#1}}
+\begin{document}
+\section{Implementation}
+The server is written in \lang{python}.
+The client only needs a few lines.
+
+\begin{figure}[ht]
+\begin{minted}{python}
+def handle(request):
+    return {"status": "ok_1", "n": len(request) % 10}
+\end{minted}
+%^4 may raised-error
+\caption{The request handler}
+\end{figure}
+\end{document}

@@ -1,0 +1,17 @@
+\documentclass{report}
+\newcommand{\thesisparts}{intro,method}
+\begin{document}
+\includeonly{intro,method}
+%^ tex Can be used only in preamble
+%^ may raised-error
+\tableofcontents
+\chapter{Overview}\label{ch:overview}
+Chapter~\ref{ch:result} reports the runs.
+%^ undefined-reference ch:result
+\chapter{Setup}\label{ch:overview}
+%^ duplicate-label ch:overview
+The plan is in Chapter~\ref{ch:overview}.
+\newcommand{\partref}[1]{Part~\ref{ch:#1}}
+We return to this in \partref{discussion}.
+%^ undefined-reference ch:discussion
+\end{document}

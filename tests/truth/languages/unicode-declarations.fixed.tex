@@ -1,0 +1,18 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{amssymb}
+\DeclareUnicodeCharacter{2264}{\ensuremath{\leq}}
+\DeclareUnicodeCharacter{2265}{\ensuremath{\geq}}
+\DeclareUnicodeCharacter{2115}{\ensuremath{\mathbb{N}}}
+\newcommand{\bound}[2]{#1 ≤ #2}
+\newenvironment{claim}{\par\medskip\noindent\textbf{Claim.} \itshape}{\par\medskip}
+\begin{document}
+\section{Notation}
+For every n in ℕ we compare two running times. A lower bound is written
+with ≥ and needs no further comment, as in $f(n) ≥ n$.
+\begin{claim}
+  The sorted variant is never slower: \bound{s(n)}{u(n)}.
+\end{claim}
+Inside a formula the symbols work as well: $s(n) ≤ u(n)$ for all $n$.
+We also use $\approx$ for rough estimates.
+\end{document}

@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{array}
+\newcolumntype{N}{>{\bfseries}l}
+\begin{document}
+\section{Glazes}
+\begin{tabular}{N c x}
+%^ tex Illegal pream-token
+%^ may raised-error
+  glaze & cone & firing \\
+  \hline
+  \multirow{2}{*}{celadon} & 9 & reduction \\
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+  & 10 & reduction \\
+  \hline
+  tenmoku & 10 & oxidation \\
+  \bottomrule
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+\end{tabular}
+\end{document}

@@ -1,0 +1,15 @@
+%! runs: 2
+\documentclass{article}
+\newcounter{trial}
+\newcommand{\trial}{\refstepcounter{trial}\par Trial \thetrial.}
+\begin{document}
+\trial \label{tr:first}
+The kite stayed on the ground.
+\section{Wind}
+\trial \label{tr:second}
+It flew for a minute.
+\trial%
+\label{tr:third}
+The string broke.
+Compare trials~\ref{tr:first},~\ref{tr:second} and~\ref{tr:third}.
+\end{document}

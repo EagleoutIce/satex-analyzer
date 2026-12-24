@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage{array}
+\newcommand{\shift}[3]{#1 & #2 & #3 \\}
+\begin{document}
+\section{Who runs the kiln}
+The roster below is pinned to the workshop door.
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{l l >{\centering\arraybackslash}p{5cm}}
+    \hline
+    Day & Person & Remarks \\
+    \hline
+    \shift{Monday}{Orla}{loads the cold kiln}
+    \shift{Friday}{Benno}{unloads}
+    \hline
+  \end{tabular}
+  \caption{Firing shifts for R\&D}
+\end{table}
+\end{document}

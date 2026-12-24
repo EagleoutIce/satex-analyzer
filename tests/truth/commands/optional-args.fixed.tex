@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{amsmath}
+\newcommand{\pick}[2][first]{#1/#2}
+\begin{document}
+\section[Short {[s]}]{A long title with [brackets]}
+\pick{a} and \pick[second]{b} and \pick[{[x]}]{c}.
+\begin{itemize}
+  \item[{[1]}] One, labelled with brackets.
+  \item [2] Two.
+\end{itemize}
+A line\\[2ex]
+and another one.\linebreak[1]
+
+\begin{align*}
+  a &= b \\
+  [c] &= d
+\end{align*}
+
+\begin{tabular}{ll}
+  unit & meaning \\
+  {[m]} & metre \\
+\end{tabular}
+
+The root $\sqrt[3]{x}$ is real, $\sqrt[3]{y}$ too.
+\end{document}

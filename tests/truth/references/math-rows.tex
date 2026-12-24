@@ -1,0 +1,29 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\section{Falling apples}
+\label{sec:apples}
+Ignoring the air,
+\begin{align}
+  v &= g t \label{eq:speed} \\
+  s &= \tfrac12 g t^2 \notag \label{eq:way}
+\end{align}
+\begin{equation}
+  E = m g h
+  \label{eq:energy}
+  \label{eq:height}
+%^ tex Multiple \label
+%^ may raised-error
+\end{equation}
+\begin{equation*}
+  p = m v \label{eq:momentum}
+%^ unnumbered-label eq:momentum
+\end{equation*}
+Equations~\eqref{eq:speed},~\eqref{eq:way} and~\eqref{eq:momentum}
+%^ undefined-reference eq:way
+follow from~\eqref{eq:energy}.
+%^ undefined-reference eq:energy
+The drag is treated in~\eqref{eq:drag}.
+%^ undefined-reference eq:drag
+\end{document}

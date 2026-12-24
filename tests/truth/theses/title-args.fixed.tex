@@ -1,0 +1,12 @@
+\documentclass{report}
+\newcommand*{\thesistitle}[1]{\gdef\mytitle{#1}}
+\newcommand{\chap}[1]{\chapter{#1}\label{ch:#1}}
+\thesistitle{Scheduling of
+small jobs}
+\begin{document}
+\section*{Draft of \mytitle}
+\footnote{See \texttt{run.sh} for the flags.}
+\chapter{Queues}\label{ch:queues}
+The queue has 50\% of its slots free.
+Chapter~\ref{ch:queues} has the details.
+\end{document}

@@ -1,0 +1,23 @@
+%! after: any
+\documentclass{article}
+\newcommand{\framed}[1]{\fbox{\begin{tabular}{ll}#1\end{tabular}}}
+\begin{document}
+\section{Shell commands}
+\framed{%
+  list & \verb|ls -a| \\
+%^ may raised-error
+  copy & cp \\
+}
+%^ tex@7 \verb illegal in argument
+%^ may raised-error
+
+\begin{table}[h]
+  \begin{tabular}{ll}
+    move & mv \\
+    link & \begin{tabular}{l} ln \\ ln -s \\
+  \end{tabular}
+  \caption{More commands}
+%^ tex@17 Missing \endgroup inserted
+%^ may raised-error
+\end{table}
+\end{document}

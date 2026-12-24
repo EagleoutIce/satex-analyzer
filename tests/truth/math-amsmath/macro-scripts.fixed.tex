@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb}
+\newcommand{\state}{x_{t}}
+\newcommand{\adj}[1]{#1^{\ast}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\begin{document}
+\section{Iteration}
+The iteration keeps a state vector and a matrix $A$.
+We write $\state$ for the current state and $\adj{A}$ for the adjoint.
+\begin{equation}
+  \state = \adj{A} y_{t-1}
+\end{equation}
+Its norm is bounded,
+\begin{equation}
+  \norm{\state} \le \norm{A}\,\norm{y_{t-1}} .
+\end{equation}
+The components are indexed by $k$:
+\begin{equation}
+  \norm{{\state}_{k}} \le 1 .
+\end{equation}
+Applying the adjoint twice we get
+\[
+  (\adj{A})^{2} y = 0 .
+\]
+\end{document}

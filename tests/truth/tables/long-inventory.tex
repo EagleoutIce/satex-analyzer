@@ -1,0 +1,24 @@
+%! after: any
+\documentclass{article}
+\usepackage{longtable}
+\newcommand{\row}[2]{\texttt{#1} & #2 \\}
+\begin{document}
+\section{Tool shed inventory}
+\begin{longtable}{lr}
+  \caption{Everything on the shelves}
+  \hline
+%^ tex Misplaced \noalign
+%^ may raised-error
+  item & count \\
+%^ may raised-error
+%^ may caused-library-error
+  \hline
+  \endhead
+  \row{spade}{3}
+  \row{rake}{2}
+  \row{seed_tray}{14}
+%^ tex Missing $ inserted
+%^ may raised-error
+  \row{hose}{1}
+\end{longtable}
+\end{document}

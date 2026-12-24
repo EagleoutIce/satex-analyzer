@@ -1,0 +1,26 @@
+%! files: survey-defs.tex
+%! after: any
+\documentclass{article}
+\usepackage{booktabs}
+\input{survey-defs}
+\begin{document}
+\section{Beetle counts}
+\surveyhead{lr}
+  \plot{meadow}{14}
+  \plot{hedge}{9}
+  \plot{pond & reeds}{22}
+%^ tex Extra alignment tab has been changed
+%^ may raised-error
+\surveyfoot
+
+\surveyhead{lr}
+  \plot{orchard}{7}
+  quarry & 3
+  \midrule
+%^ tex Misplaced \noalign
+%^ may raised-error
+  total & 10 \\
+%^ may raised-error
+\surveyfoot
+%^ may raised-error
+\end{document}

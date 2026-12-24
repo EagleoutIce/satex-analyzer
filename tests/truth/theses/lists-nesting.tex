@@ -1,0 +1,40 @@
+\documentclass{report}
+\newcommand{\point}[1]{\item \textbf{#1}}
+\newenvironment{checks}{\begin{itemize}}{\end{itemize}}
+\begin{document}
+\chapter{Checks}
+\begin{checks}
+  \point{Input} is read.
+  \point{Output} is written.
+\end{checks}
+\point{Errors} are logged.
+%^ tex Lonely \item
+%^ may raised-error
+\begin{enumerate}[label=(\alph*)]
+  \item one
+%^ tex@13 Something's wrong--perhaps a missing \item
+%^ may undefined-control-sequence
+%^ may raised-error
+\end{enumerate}
+\begin{description}
+  \item[Fast] under \(1\)\,ms.
+  \item[{[sic]}] kept.
+\end{description}
+\begin{itemize}
+  \item outer
+  \begin{itemize}
+    \item two
+    \begin{checks}
+      \item three
+      \begin{checks}
+        \item four
+        \begin{checks}
+%^ tex Too deeply nested
+%^ may raised-error
+          \item five
+        \end{checks}
+      \end{checks}
+    \end{checks}
+  \end{itemize}
+\end{itemize}
+\end{document}

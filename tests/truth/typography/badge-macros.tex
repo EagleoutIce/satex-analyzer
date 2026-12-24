@@ -1,0 +1,22 @@
+\documentclass{article}
+\makeatletter
+\newcommand{\badge@text}[1]{\fbox{\small #1}}
+\newcommand{\badge}[1]{%
+  \leavevmode
+  \badge@text{#1}
+%^ stray-space
+}
+\newcommand{\key}[1]{(
+%^ parenthesis-spacing
+  \texttt{#1})}
+\newcommand{\vrange}[2]{#1-#2}
+%^ wrong-dash
+\makeatother
+\begin{document}
+\section{Badges}
+The build is \badge{green}, and the docs are \badge{old}.
+%^ space-before-punctuation
+Press \key{q} to leave.
+Supported versions are \vrange{2}{5} on all systems.
+Use \key{h} for help.
+\end{document}

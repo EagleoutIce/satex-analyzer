@@ -1,0 +1,14 @@
+%! files: library.bib
+\documentclass{article}
+\newcommand{\dbname}{libary}
+\begin{document}
+Shelving rules changed in 2019~\cite{marsh19}.
+%^ may undefined-citation
+The older rules~\cite{hollis04} are still quoted.
+%^ may undefined-citation
+\section{Practice}
+Staff follow the newer text.
+\bibliographystyle{unsrt}
+\bibliography{\dbname}
+%^ missing-database libary.bib
+\end{document}

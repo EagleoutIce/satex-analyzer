@@ -1,0 +1,28 @@
+\documentclass{article}
+\usepackage[shortlabels,inline]{enumitem}
+\newlist{goals}{enumerate}{2}
+\setlist[goals,1]{label=G\arabic*.,ref=G\arabic*}
+\setlist[goals,2]{label=\thegoalsi\alph*),ref=\thegoalsi\alph*}
+\setlist[itemize]{noitemsep,topsep=0pt}
+\begin{document}
+\begin{goals}
+  \item\label{g:fast} Be fast.
+  \begin{goals}
+    \item\label{g:start} Start fast.
+  \end{goals}
+\end{goals}
+\begin{goals}[resume]
+  \item Be small.
+\end{goals}
+We check items~\ref{g:fast} and~\ref{g:start}.
+\begin{enumerate}[(i)]
+  \item (a) and (b) stay text.
+  \item A range $[0,1)$ is half open.
+\end{enumerate}
+\begin{enumerate*}[label=\roman*), itemjoin={{; }}, itemjoin*={{; and }}]
+  \item read \item parse \item print
+\end{enumerate*}
+\begin{description}[style=nextline,leftmargin=2em]
+  \item[Term] its text.
+\end{description}
+\end{document}

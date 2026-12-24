@@ -1,0 +1,29 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{intersections,calc,positioning}
+\begin{document}
+\section{Look-alikes in one picture}
+Everything here is right, however odd it reads.
+
+\begin{tikzpicture}
+  \node[draw] (first node) at (0,0) {a;b};
+  \node[draw, right=of first node.east] (2) {\texttt{(x,y);}};
+  \draw (first node.north) |- (2.30);
+  \draw (first node -| 2) circle (1pt);
+  \draw (first node.south) -- ($(first node)!0.5!90:(2)$);
+  \path[name path=ring] (0,-3) circle (1);
+  \path[name path=bar] (-2,-3) -- (2,-2.5);
+  \draw[name intersections={of=ring and bar, by={hit, out}}]
+    (hit) -- (intersection-2) -- (out);
+  \begin{scope}[name prefix=left-]
+    \coordinate (end) at (-3,-3);
+  \end{scope}
+  \draw (left-end) -- node[midway, above] {;} (hit);
+  \foreach \x/\y in {1/2, 3} \draw (\x,-5) -- (\y,-5.5);
+  \foreach \k [count=\i, evaluate=\k as \h using \k/2] in {2,4,6}
+    \node (bar\i) at (\i,-7) {\h};
+  \draw (bar1) -- (bar3);
+  \draw (0,-8) -- ++(1,0) -- +(0,1) -- cycle node[right] {done}
+    ;
+\end{tikzpicture}
+\end{document}

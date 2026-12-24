@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\widefig}[1]{\includegraphics[width=1.3\textwidth,height=3cm]{#1}}
+\begin{document}
+\section{Map}
+The whole route is drawn below.
+\begin{figure}[ht]
+  \centering
+  \widefig{example-image}
+%^ wider-than-line
+  \caption{The route from the harbour to the castle.}
+\end{figure}
+\begin{figure}[ht]
+  \makebox[\textwidth][c]{\widefig{example-image}}
+  \caption{The same route, deliberately reaching into both margins.}
+\end{figure}
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\textwith]{example-image}
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+%^ may raised-error
+  \caption{The harbour.}
+\end{figure}
+\end{document}

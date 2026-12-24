@@ -1,0 +1,10 @@
+%! files: tides.bib
+\documentclass{article}
+\usepackage[style=authoryear]{biblatex}
+\addbibresource{tides.bib}
+\begin{document}
+\textcite{ibsen20} describes the pumps, \textcite[12]{kovac15} the weirs.
+Both are cited together \parencites[see][]{ibsen20}[cf.][3]{kovac15}.
+Further notes follow in the appendix.
+\printbibliography
+\end{document}

@@ -1,0 +1,17 @@
+\documentclass{article}
+\usepackage{amsmath}
+%! after: any
+\newcommand{\balance}[2]{%
+  \begin{equation}
+    #1 = #2
+  \end{equation}}
+\begin{document}
+\section{Balance laws}
+Mass is conserved:
+\balance{\partial_t \rho}{-\nabla\cdot(\rho u)}
+Momentum follows from the same argument.
+\begin{equation}
+  \rho\,\frac{Du}{Dt}
+  = -\nabla p + \mu \Delta u
+\end{equation}
+\end{document}

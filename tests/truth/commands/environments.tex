@@ -1,0 +1,32 @@
+%! after: any
+\documentclass{article}
+\usepackage{amsthm}
+\newtheorem{lemma}{Lemma}
+\newtheorem{claim}[lemma]{Claim}
+\newtheorem{lemma}{Hilfssatz}
+%^ tex Command \lemma already defined
+%^ already-defined \lemma
+%^ may raised-error
+\newenvironment{shout}[1]{\begin{quote}\textbf{#1:} }{\end{quote}}
+\newenvironment{signed}[1]{\def\signer{#1}\par}{\par\hfill\signer\par}
+\newenvironment{quoted}[1]{\begin{quote}}{ (#1)\end{quote}}
+%^ tex Illegal parameter number in definition
+%^ may raised-error
+\begin{document}
+\begin{lemma}
+Every invented number is even.
+\end{lemma}
+\begin{claim}
+So is this one.
+\end{claim}
+\begin{shout}{Note}
+Read the proof.
+\end{shout}
+\begin{signed}{M.\,S.}
+Approved.
+\end{signed}
+\begin{quoted}{Old saying}
+Never trust a draft.
+\end{quoted}
+%^ may raised-error
+\end{document}

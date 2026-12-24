@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage{xparse}
+\NewDocumentCommand{\person}{s O{Dr.} m}{\IfBooleanTF{#1}{#3}{#2~#3}}
+\NewDocumentCommand{\ix}{m e{^_}}{#1\IfValueT{#2}{\textsuperscript{#2}}\IfValueT{#3}{\textsubscript{#3}}}
+\NewDocumentCommand{\pairlist}{>{\SplitList{;}}m}{\ProcessList{#1}{\ListItem}}
+\newcommand{\ListItem}[1]{[#1]}
+\NewDocumentCommand{\dims}{r() d<>}{#1\IfValueT{#2}{ #2}}
+\ProvideDocumentCommand{\person}{m}{ignored}
+\DeclareDocumentCommand{\unit}{m}{\,\mathrm{#1}}
+\RenewDocumentCommand{\place}{m}{\textsc{#1}}
+%^ tex Command '\place' undefined
+%^ not-defined \place
+\NewDocumentCommand{\ix}{m}{#1}
+%^ tex Command '\ix' already defined
+%^ already-defined \ix
+\begin{document}
+\person{Vale} met \person*{Orr} and \person[Prof.]{Kay} in \place{Nowhere}.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence \place
+
+\ix{x}^{2}_{i}, \ix{y}_{j}, \ix{z}.
+
+\pairlist{red;green;blue} and \dims(3 by 4)<cm> and \dims(5).
+
+A length of $5\unit{m}$.
+\end{document}

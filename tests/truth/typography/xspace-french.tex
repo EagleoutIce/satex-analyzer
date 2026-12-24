@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{xspace}
+\usepackage{microtype}
+\frenchspacing
+\newcommand{\app}{Tidepool\xspace}
+\xspaceaddexceptions{\pluralS}
+\newcommand{\pluralS}{s}
+\newcommand{\unit}[2]{#1\,#2}
+\begin{document}
+\section{Overview}
+We built \app for tide tables, etc. and it works.
+Ask Dr. Vane or see vol. II. The answer is there.
+The \app\pluralS in the field sync at night, and \app, once set up, is quiet.
+A \LaTeX{} user can print the tables; so can \TeX\ users.
+The buoy weighs \unit{12}{kg} and drifts \unit{3}{km} a day.
+Its ID is AB-1234-C and its call sign is K9-X.
+The word \textls[80]{TIDE} is letterspaced on the cover.
+Range: 4--9~m; change: $-2$~m; a well-known, so-called spring tide.
+The \TeX book was on board.
+%^ command-terminated-space
+The crew left at dawn ; nobody saw them.
+%^ space-before-punctuation
+\end{document}

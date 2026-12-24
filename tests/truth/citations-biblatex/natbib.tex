@@ -1,0 +1,17 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[style=authoryear]{biblatex}
+\addbibresource{refs.bib}
+\newcommand{\claim}[2]{\emph{#1} \citep{#2}}
+%^ may undefined-control-sequence
+\begin{document}
+\section{Claims}
+\claim{Tides are periodic.}{brook2010}
+%^ tex@5 Undefined control sequence
+%^ may sentence-capital
+As shown by \citet{quill2001}, this is old news.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence citet
+Online notes agree~\parencite[see][ch.~2]{ember2019}.
+\printbibliography
+\end{document}

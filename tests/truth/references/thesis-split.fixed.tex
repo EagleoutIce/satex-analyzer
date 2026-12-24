@@ -1,0 +1,21 @@
+%! files: ts-intro.tex ts-method.tex
+%! runs: 2
+\documentclass{report}
+\usepackage{amsmath}
+\begin{document}
+\include{ts-intro}
+\include{ts-method}
+\chapter{Results}
+\label{ch:results}
+The sampling rate from Chapter~\ref{ch:method} is kept, see
+equation~\eqref{eq:noise}.
+\begin{figure}[ht]
+  \centering
+  \rule{4cm}{2cm}%
+  \caption{Spectrum of the recorded signal.}
+  \label{fig:spectrum}
+\end{figure}
+Figure~\ref{fig:spectrum} shows the peaks listed in
+Section~\ref{sec:sensor} of Chapter~\ref{ch:intro}.
+Chapter~\ref{ch:results} closes with them.
+\end{document}

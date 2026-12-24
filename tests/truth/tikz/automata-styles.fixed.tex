@@ -1,0 +1,24 @@
+%! files: states-style.tex
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{positioning,automata}
+\input{states-style.tex}
+\begin{document}
+\section{A turnstile}
+The gate has two states and two inputs.
+
+\begin{tikzpicture}[node distance=3cm, >=stealth]
+  \node[gate] (locked) {locked};
+  \node[gate, right=of locked] (open) {open};
+  \path[->] (locked) edge[bend left] node[above] {coin} (open)
+            (open) edge[bend left] node[below] {push} (locked);
+\end{tikzpicture}
+
+The second drawing marks the start state.
+
+\begin{tikzpicture}
+  \node[state, initial] (q) {$q_0$};
+  \node[below=4mm of q] {start};
+  \draw (q) -- ++(2,0);
+\end{tikzpicture}
+\end{document}

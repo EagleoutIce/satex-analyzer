@@ -1,0 +1,17 @@
+%! after: any
+\documentclass{article}
+\def\author1{Mira Stone}
+\def\author2{Tom Reed}
+\newcommand{\affil}{Institute of Invented Studies}
+\newcommand{\byline}[1]{#1, \affil}
+\begin{document}
+\section{People}
+The institute has two staff members on this project.
+
+The work was started by \byline{\author1}.
+%^ tex Use of \author doesn't match its definition
+%^ may raised-error
+
+It was finished by \byline{\author2}.
+
+\end{document}

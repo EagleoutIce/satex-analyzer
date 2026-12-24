@@ -1,0 +1,23 @@
+%! files: refs.bib
+\documentclass{report}
+\usepackage[style=authoryear-comp,defernumbers,backref=true,maxcitenames=1,uniquelist=false]{biblatex}
+\addbibresource{refs.bib}
+\defbibfilter{printed}{type=book or type=article}
+\defbibheading{chapterrefs}[\bibname]{\section*{#1}}
+\DeclareBibliographyCategory{key}
+\addtocategory{key}{quill2001}
+\begin{document}
+\chapter{One}
+\begin{refsection}
+  \autocites(compare)()[see][p.~4]{quill2001}{brook2010}
+  \Textcite{brook2010} and \citetitle*{quill2001} by \citeauthor*{brook2010}.
+  \printbibliography[heading=chapterrefs,filter=printed]
+\end{refsection}
+\chapter{Two}
+\begin{refsection}[refs.bib]
+  \volcite{2}[15]{quill2001}, \fullcite{ember2019}, \nocite{*}
+  \footcite[cf.][]{brook2010}
+  \printbibliography[heading=subbibliography,category=key]
+  \printbibliography[filter=printed,title=Rest]
+\end{refsection}
+\end{document}

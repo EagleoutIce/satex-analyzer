@@ -1,0 +1,22 @@
+%! runs: 2
+\documentclass{article}
+\newcommand{\plot}[2]{%
+  \begin{figure}[ht]
+    \centering
+    \rule{3cm}{1cm}
+    \caption{#2}
+    \label{fig:#1}
+  \end{figure}}
+\newcommand{\figref}[1]{Figure~\ref{fig:#1}}
+\newcommand{\secref}[1]{Section~\ref{sec:#1}}
+\begin{document}
+\section{Growth of the cress}
+\label{sec:growth}
+\plot{window}{Cress on the window sill.}
+\plot{cellar}{Cress in the cellar.}
+\section{Discussion}
+\label{sec:discussion}
+\figref{window} shows tall plants, \figref{cellar} pale ones.
+The reasons are given in \secref{growth} and \figref{later}.
+\plot{later}{Cress on the window sill, one week later.}
+\end{document}

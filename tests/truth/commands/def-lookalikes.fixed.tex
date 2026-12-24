@@ -1,0 +1,26 @@
+\documentclass{article}
+\def\boxed#1#{\fbox#1}
+\def\strip#1.#2\stop{#1|#2}
+\long\def\block#1{\par#1\par}
+\def\nine#1#2#3#4#5#6#7#8#9{#9#8#7#6#5#4#3#2#1}
+\newcommand{\maker}[2]{\expandafter\def\csname val#1\endcsname##1{#2: ##1}}
+\maker{a}{left}
+\DeclareRobustCommand{\hello}{Hello}
+\DeclareRobustCommand{\hello}{Hi}
+\providecommand{\hello}{Hey}
+\newcommand{\blank}{}
+\newlength{\gap}
+\newlength{\gapb}
+\newcounter{exercise}
+\setlength{\gap}{1em}
+\begin{document}
+\hello{} \boxed{x} \strip a.b\stop\ \vala{name}.
+
+\block{One.
+
+Two.}
+
+\nine123456789 and \vala{yes}\blank.
+
+\def\nine#1{#1}\nine{again} \hspace{\gap}done.
+\end{document}

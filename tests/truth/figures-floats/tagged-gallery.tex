@@ -1,0 +1,20 @@
+\DocumentMetadata{tagging=on,lang=en}
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\thumb}[1]{\includegraphics[width=2cm]{#1}}
+\newcommand{\shot}[2]{\includegraphics[width=4cm,alt={#2}]{#1}}
+\begin{document}
+\begin{figure}[ht]
+  \shot{example-image-a}{A red bridge over a narrow river.}
+  \shot{example-image-b}{The same bridge at night.}
+  \caption{The bridge.}
+\end{figure}
+\begin{figure}[ht]
+  \thumb{example-image-c}
+%^ graphic-without-alt
+  \includegraphics[artifact,width=1cm]{example-image}
+  \includegraphics[width=3cm]{example-image}
+%^ graphic-without-alt
+  \caption{Small previews.}
+\end{figure}
+\end{document}

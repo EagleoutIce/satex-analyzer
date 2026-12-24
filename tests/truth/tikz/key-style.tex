@@ -1,0 +1,28 @@
+\documentclass{article}
+\usepackage{tikz}
+\tikzset{
+  step/.style={draw, rounded corner, fill=blue!10, minimum width=2cm},
+  unused/.style={drwa, line witdh=2pt},
+}
+\begin{document}
+\section{Bread baking}
+The process has three stages, shown below. Each box stands for one of them.
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}
+    \node[step] (mix) at (0,0) {Mix};
+%^ tex@4 The key '/tikz/step' requires a value
+%^ may raised-error
+    \node[draw, rounded corner] (rest) at (3,0) {Rest};
+%^ tex I do not know the key '/tikz/rounded corner'
+%^ may raised-error
+    \node[draw] (bake) at (6,0) {Bake};
+    \draw[->] (mix) -- (rest);
+    \draw[->] (rest) -- (bkae);
+%^ tex No shape named `bkae' is known
+%^ may raised-error
+  \end{tikzpicture}
+  \caption{From flour to loaf.}
+\end{figure}
+\end{document}

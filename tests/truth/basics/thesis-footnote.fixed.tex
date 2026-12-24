@@ -1,0 +1,22 @@
+\documentclass{report}
+\usepackage{graphicx}
+\newcommand{\claim}[1]{\par\noindent\textbf{Claim.} #1\par}
+\begin{document}
+\chapter{Evaluation}
+\claim{The heuristic never needs more than $n^2$ steps.}
+\claim{The bound is tight.}
+
+We measured the running time on eight instances.
+\begin{figure}
+  \centering
+  \rule{4cm}{2cm}
+  \caption{Running time of the $\alpha$ variant.}
+  \label{fig:runtime}
+\end{figure}
+Figure~\ref{fig:runtime} shows the trend.
+\begin{enumerate}
+  \item The variant is faster on sparse input.
+  \item It is slower on dense input.
+\end{enumerate}
+\end{document}
+%! runs: 2

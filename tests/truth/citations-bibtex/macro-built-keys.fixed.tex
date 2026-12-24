@@ -1,0 +1,21 @@
+%! files: proj.bib
+\documentclass{article}
+\newcommand{\proj}[1]{\cite{proj:#1}}
+\newcommand{\compare}[2]{\proj{#1} and \proj{#2}}
+\newcommand{\series}{beta}
+\begin{document}
+The first series is in~\proj{alpha}, the second in~\proj{\series}.
+Both are summarised in~\cite{proj:alpha,
+  proj:beta,
+  proj:gamma}, which breaks the list over lines.
+\begin{itemize}
+  \item Compare \compare{alpha}{gamma}.
+  \item Compare \compare{beta}{gamma}.
+\end{itemize}
+\newcommand{\later}{\proj{gamma}}
+Some text about calibration fills this paragraph.
+A second sentence follows.
+The open question is treated in \later.
+\bibliographystyle{abbrv}
+\bibliography{proj}
+\end{document}

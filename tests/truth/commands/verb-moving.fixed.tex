@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\important}[1]{\textbf{Important:} #1}
+\newcommand{\code}[1]{\texttt{#1}}
+\begin{document}
+\section{Running the scripts}
+The script \verb|run_all.sh| starts the whole chain.
+
+\important{Call \code{make clean} before a release.}
+
+Afterwards the folder \code{out} is empty.
+
+\begin{figure}
+  \centering
+  \fbox{\code{log}}
+  \caption{The log file written by \code{run\_all.sh}.}
+  \label{fig:log}
+\end{figure}
+
+Figure~\ref{fig:log} shows the result.
+\end{document}

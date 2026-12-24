@@ -1,0 +1,24 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\begin{document}
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}{0.45\textwidth}
+    \includegraphics[width=\linewidth]{example-image-a}
+    \caption{Before.}\label{sub:before}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.45}
+%^ tex Illegal unit of measure
+%^ may raised-error
+    \includegraphics[width=\linewidth]{example-image-b}
+    \caption{After.}\label{sub:after}
+  \end{subfigure}
+%^ tex@11 Illegal unit of measure
+%^ may raised-error
+  \caption{The surface before and after polishing.}\label{fig:surface}
+\end{figure}
+Figure~\ref{fig:surface} shows both states, see \subref{sub:before}
+and \subref{sub:later}.
+%^ undefined-reference sub:later
+\end{document}

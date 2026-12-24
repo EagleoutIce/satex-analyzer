@@ -1,0 +1,36 @@
+\documentclass{article}
+\usepackage{booktabs,multirow,siunitx,longtable}
+\begin{document}
+\section{Harbour log}
+\begin{tabular}{l S[table-format=3.1] S[table-format=2.0]}
+  \toprule
+  \multirow[t]{2}{*}{berth} & \multicolumn{2}{c}{reading} \\
+  \cmidrule(l{2pt}r){2-3} \morecmidrules \cmidrule{2-2}
+  & {depth} & {boats} \\
+  \midrule[\heavyrulewidth]
+  north & 12.5 & 4 \\
+  \addlinespace[3pt]
+  south & 101.0 & 12 \\
+  \specialrule{1pt}{2pt}{2pt}
+  \multirow{-2}{*}{east} & 7.5 & 1 \\
+  \bottomrule
+\end{tabular}
+
+\begin{longtable}[l]{@{}ll@{}}
+  \caption[Short]{Tide times over the week}\label{tab:tide} \\
+  \toprule day & time \\ \midrule
+  \endfirsthead
+  \multicolumn{2}{@{}l}{\emph{continued}} \\ \toprule
+  \endhead
+  \midrule
+  \multicolumn{2}{r@{}}{\emph{more}} \\
+  \endfoot
+  \bottomrule
+  \endlastfoot
+  a long sample to set the width & 00:00 \kill
+  Monday & 06:10 \\
+  Tuesday & 07:00 \\*
+  Wednesday & 07:50 \tabularnewline
+\end{longtable}
+Table~\ref{tab:tide} is the last one.
+\end{document}

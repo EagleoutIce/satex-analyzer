@@ -1,0 +1,35 @@
+\documentclass{article}
+\usepackage{amsmath}
+%! after: any
+\begin{document}
+\section{Piecewise definitions}
+The soft threshold with parameter $\lambda$ is
+\begin{equation}
+  S_\lambda(x) =
+  \begin{cases}
+    x - \lambda & \text{if $x > \lambda$,} \\
+    0           & \text{if } |x| \le \lambda, \\
+    x + \lambda & \text{otherwise (that is, $x < -\lambda$).}
+  \end{cases}
+\end{equation}
+The step size depends on the phase:
+\begin{equation}
+  \eta_k =
+  \begin{cases}
+    \eta_0 & k < K & \text{warm up} \\
+%^ tex Extra alignment tab has been changed to \cr
+%^ may raised-error
+    \eta_0 / k & k \ge K
+  \end{cases}
+\end{equation}
+The threshold \lambda_k = \lambda \eta_k then shrinks.
+%^ tex Missing $ inserted
+%^ may raised-error
+We stop when $\eta_k < \epsilon.
+%^ may raised-error
+Then the output is returned.
+%^ may raised-error
+
+%^ tex@28 Missing $ inserted
+%^ may raised-error
+\end{document}

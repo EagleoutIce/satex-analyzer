@@ -1,0 +1,8 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{kvtool}[2024/03/01 v1.0 tags]
+\RequirePackage{kvoptions}
+\SetupKeyvalOptions{family=kvt,prefix=kvt@}
+\DeclareStringOption[draft]{stage}
+\DeclareBoolOption{loud}
+\ProcessKeyvalOptions*
+\newcommand{\stagetag}{[\kvt@stage]\ifkvt@loud!\fi}

@@ -1,0 +1,22 @@
+%! files: canopy.bib
+\documentclass{report}
+\usepackage{natbib}
+\newcommand{\prior}[1]{earlier studies~\citep{#1}}
+\begin{document}
+\chapter{Background}
+Heat in orchards has been measured before~\citep{lindqvist2014}.
+We follow \prior{lindqvist2104} closely.
+%^ undefined-citation lindqvist2104
+\begin{figure}
+  \centering\rule{3cm}{1cm}
+  \caption[Sensors]{Sensor layout after \citet{oyelaran2009} and \citet{oyelarn2009}.}
+%^ undefined-citation oyelarn2009
+\end{figure}
+\section{Data}
+The raw values are public\footnote{See \citep{ dataset21}, mirrored in \citep{lindqvist2014, oyelaran2009 }.}.
+%^ undefined-citation oyelaran2009
+\nocite{dataset12}
+%^ undefined-citation dataset12
+\bibliographystyle{plainnat}
+\bibliography{canopy}
+\end{document}

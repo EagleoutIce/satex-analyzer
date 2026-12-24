@@ -1,0 +1,40 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{float}
+\begin{document}
+\begin{figure}[H]
+  \centering
+  \includegraphics*[viewport=0 0 100 80,clip,width=4cm]{example-image}
+  \caption[Short]{A cut of the picture.\label{fig:cut}}
+\end{figure}
+\begin{figure}[!tbp]
+  \centering
+  \subcaptionbox{Left.\label{sub:l}}{\includegraphics[width=3cm]{example-image-a}}
+  \subcaptionbox{Right.\label{sub:r}}[4cm]{\includegraphics[width=3cm]{example-image-b}}
+  \caption{Both halves.}\label{fig:halves}
+\end{figure}
+\begin{figure}[ht]
+  \ContinuedFloat
+  \centering
+  \subcaptionbox{Middle.\label{sub:m}}{\includegraphics[scale=0.2]{example-image-c.pdf}}
+  \caption{Both halves, continued.}
+\end{figure}
+\begin{figure}[ht]
+  \centering
+  \begin{subfigure}{0.4\linewidth}
+    \includegraphics[width=\linewidth]{example-image}
+    \phantomcaption\label{sub:bare}
+  \end{subfigure}
+  \caption*{An unnumbered caption.}
+  \caption{A numbered one.}\label{fig:two}
+\end{figure}
+\noindent\begin{minipage}{\linewidth}
+  \captionsetup{type=figure}
+  \includegraphics[angle=90,origin=c,height=2cm]{example-image}
+  \caption{Outside any float, on purpose.}\label{fig:fixed}
+\end{minipage}
+\captionof{table}{A table without a float.}\label{tab:free}
+See~\ref{fig:cut},~\ref{fig:halves},~\subref{sub:l},~\subref*{sub:r},
+\ref{sub:m},~\ref{sub:bare},~\ref{fig:two},~\ref{fig:fixed},~\ref{tab:free}.
+\end{document}

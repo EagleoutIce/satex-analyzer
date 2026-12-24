@@ -1,0 +1,32 @@
+\documentclass{report}
+\usepackage{enumitem}
+\newcommand{\point}[1]{\item \textbf{#1}}
+\newenvironment{checks}{\begin{itemize}}{\end{itemize}}
+\begin{document}
+\chapter{Checks}
+\begin{checks}
+  \point{Input} is read.
+  \point{Output} is written.
+\end{checks}
+Errors are logged.
+\begin{enumerate}[label=(\alph*)]
+  \item one
+\end{enumerate}
+\begin{description}
+  \item[Fast] under \(1\)\,ms.
+  \item[{[sic]}] kept.
+\end{description}
+\begin{itemize}
+  \item outer
+  \begin{itemize}
+    \item two
+    \begin{checks}
+      \item three
+      \begin{checks}
+        \item four
+        \item five
+      \end{checks}
+    \end{checks}
+  \end{itemize}
+\end{itemize}
+\end{document}

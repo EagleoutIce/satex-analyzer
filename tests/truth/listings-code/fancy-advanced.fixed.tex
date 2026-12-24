@@ -1,0 +1,24 @@
+\documentclass{article}
+\usepackage{fancyvrb}
+\DefineVerbatimEnvironment{shell}{Verbatim}{fontsize=\small,xleftmargin=2em}
+\fvset{numbersep=4pt}
+\begin{document}
+\SaveVerb{cmd}|make -j4 && ./run_tests|
+\section{Running \protect\UseVerb{cmd}}
+The command \UseVerb{cmd} builds and tests in one step.
+\begin{VerbatimOut}{generated.cfg}
+jobs = 4
+target = run_tests
+\end{VerbatimOut}
+The file written above is read back with numbers:
+\VerbatimInput[numbers=left,firstline=1,lastline=2]{generated.cfg}
+\begin{shell}
+$ cat generated.cfg | grep jobs
+\end{shell}
+The same file once more, without numbers:
+\VerbatimInput{generated.cfg}
+\begin{Verbatim}[fontsize=\small]
+left = right
+\end{Verbatim}
+The list of saved boxes ends with \UseVerb{cmd}.
+\end{document}

@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{tikz}
+\begin{document}
+\section{A roof truss}
+The corner points are named first and joined afterwards.
+
+\begin{tikzpicture}
+  \coordinate (A) at (0,0);
+  \coordinate (B) at (6,0);
+  \coordinate (C) at (3 2);
+%^ tex No shape named `3 2' is known
+%^ may raised-error
+  \draw[thick] (A) -- (B);
+  \draw (a) -- (3,1);
+%^ tex No shape named `a' is known
+%^ may raised-error
+\end{tikzpicture}
+
+A second view uses polar coordinates, which are correct here.
+
+\begin{tikzpicture}
+  \draw (0,0) -- (30:2) -- (90:2) -- cycle;
+  \draw (0,0) -- ++(-1,0) -- +(0,1);
+\end{tikzpicture}
+\end{document}

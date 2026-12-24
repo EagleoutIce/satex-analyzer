@@ -1,0 +1,27 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{amsthm}
+\usepackage{cleveref}
+\newtheorem{lemma}{Lemma}
+\newcounter{recipe}
+\crefname{recipe}{recipe}{recipes}
+\newcommand{\recipe}[2]{%
+  \refstepcounter{recipe}%
+  \paragraph{Recipe \therecipe: #1}\label{rec:#2}}
+\begin{document}
+\section{Bread}
+\label{sec:bread}
+\recipe{Rye loaf}{rye}
+Mix flour and water.
+\recipe{Flat bread}{flat}
+No yeast is needed.
+\begin{lemma}\label{lem:rise}
+  Warm dough rises faster.
+\end{lemma}
+\begin{lemma}\label{lem:fall}
+  Cold dough waits.
+\end{lemma}
+By \cref{lem:rise} the loaf of \cref{rec:rye} wants a warm room.
+See \cref{sec:bread} and \cref{rec:flat}.
+\Crefrange{lem:rise}{lem:fall} say more.
+\end{document}

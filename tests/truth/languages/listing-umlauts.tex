@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[ngerman]{babel}
+\usepackage{listings}
+\lstset{language=Python, basicstyle=\ttfamily\small, columns=fullflexible}
+\begin{document}
+\section{Auswertung}
+Die Rohdaten liegen als Textdatei vor. Jede Zeile enthält eine Zeit und
+einen Messwert; Kommentare beginnen mit einer Raute.
+Das folgende Programm liest sie ein.
+
+\begin{lstlisting}
+def lies(pfad):
+    werte = []
+    # Überschrift überspringen
+    for zeile in open(pfad):
+        werte.append(float(zeile.split()[1]))
+    return werte
+\end{lstlisting}
+%^5 tex Invalid UTF-8
+%^5 may raised-error
+%^5 may utf8-read-as-bytes
+
+Die Funktion gibt nur die zweite Spalte zurück. Mit
+\lstinline|max(werte)| erhält man den größten Wert.
+\end{document}

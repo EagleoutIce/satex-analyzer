@@ -1,0 +1,20 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{matrix,fit}
+\newcommand{\wire}[2]{\draw[->] (#1) -- (#2);}
+\begin{document}
+\section{A small grid}
+The entries are reached by row and column.
+
+\resizebox{0.6\linewidth}{!}{%
+  \begin{tikzpicture}
+    \matrix (m) [matrix of nodes, ampersand replacement=\&, column sep=8mm, row sep=6mm] {
+      oak   \& elm  \\
+      birch \& pine \\
+    };
+    \wire{m-1-1}{m-1-2}
+    \wire{m-2-1}{m-2-2}
+    \node[fit=(m-1-1)(m-2-2), draw] {};
+  \end{tikzpicture}%
+}
+\end{document}

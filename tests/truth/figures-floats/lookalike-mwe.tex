@@ -1,0 +1,18 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{wrapfig}
+\newsavebox{\logo}
+\begin{document}
+\savebox{\logo}{\includegraphics[width=1cm,alt={A blue gear}]{example-image}}
+\usebox{\logo} and again \usebox{\logo}.
+
+\includegraphics[actualtext={STOP},width=1cm]{example-image}
+\includegraphics[artifact,width=1cm]{example-image-a}
+\begin{wrapfigure}[8]{o}[1cm]{4cm}
+  \includegraphics[width=\linewidth,alt={A lighthouse on a rock}]{example-image-b}
+  \caption{The lighthouse.}\label{fig:light}
+\end{wrapfigure}
+The lighthouse in Figure~\ref{fig:light} has stood on its rock for a long
+time and its lamp is still lit every evening by the keeper, who climbs
+the stairs with a can of oil in one hand and a rag in the other hand.
+\end{document}

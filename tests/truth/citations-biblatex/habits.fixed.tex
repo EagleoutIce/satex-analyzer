@@ -1,0 +1,16 @@
+%! files: refs.bib
+\documentclass[11pt]{article}
+\usepackage[backend=biber]{biblatex}
+\addbibresource{refs.bib}
+\newcommand{\finishpaper}{%
+  \clearpage
+  \printbibliography
+}
+\begin{document}
+\section{Survey}
+Two works matter here~\cite{quill2001,brook2010}.
+
+The rest of the section only repeats them.
+
+\finishpaper
+\end{document}

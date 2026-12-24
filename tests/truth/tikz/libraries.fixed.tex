@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta}
+\begin{document}
+\section{Deciding on a route}
+A walker checks the weather before setting out.
+
+\begin{tikzpicture}[node distance=12mm]
+  \node[draw] (look) {Look outside};
+  \node[draw, diamond, below of=look] (rain) {Rain?};
+  \node[draw, below of=rain] (go) {Walk};
+  \draw[->] (look) -- (rain);
+  \draw[-{Latex[length=3mm]}] (rain) -- (go);
+\end{tikzpicture}
+
+The older arrow shape needs nothing extra.
+
+\begin{tikzpicture}
+  \draw[->, >=stealth] (0,0) -- (2,0);
+\end{tikzpicture}
+\end{document}

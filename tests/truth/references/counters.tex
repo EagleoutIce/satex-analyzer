@@ -1,0 +1,19 @@
+%! runs: 2
+\documentclass{article}
+\newcounter{trial}
+\newcommand{\trial}{\stepcounter{trial}\par Trial \thetrial.}
+\begin{document}
+\trial \label{tr:first}
+%^ unnumbered-label tr:first
+The kite stayed on the ground.
+\section{Wind}
+\label{sec:wind}
+\trial \label{tr:second}
+%^ unnumbered-label tr:second
+It flew for a minute.
+{\refstepcounter{trial}\par Trial \thetrial.}%
+\label{tr:third}
+%^ unnumbered-label tr:third
+The string broke.
+Compare trials~\ref{tr:first},~\ref{tr:second} and~\ref{tr:third}.
+\end{document}

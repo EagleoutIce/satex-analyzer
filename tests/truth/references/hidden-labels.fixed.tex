@@ -1,0 +1,32 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{verbatim}
+\begin{document}
+\section{Writing labels}
+\label{sec:writing}
+A label is set with \verb|\label{sec:writing}| and read with
+\verb|\ref{sec:nowhere}|.
+\begin{verbatim}
+\label{sec:writing}
+\ref{sec:ghost}
+\end{verbatim}
+\begin{comment}
+\label{sec:writing}
+\end{comment}
+\iffalse
+\label{sec:later}
+Old text, see \ref{sec:gone}.
+\fi
+The names \texttt{\detokenize{\ref{x}}} are only shown.
+\section{Later}
+\label{sec:later}
+\section{later}
+\label{sec:Later}
+Page~\pageref{sec:writing} starts Section~\ref{sec:writing}, and
+Section~\ref{sec:later} comes before Section~\ref{sec:Later}.
+\ifdefined\undefinedthing
+  \label{sec:later}
+\else
+  \label{sec:end}
+\fi
+\end{document}

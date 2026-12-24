@@ -1,0 +1,17 @@
+\documentclass{article}
+\usepackage{tikz}
+\newcommand{\axes}{%
+  \draw[->] (-0.2,0) -- (4,0) node[right] {$t$};
+  \draw[->] (0,-0.2) -- (0,3) node[above] {$v$};
+  \fill (0,0) circle (1.5pt);
+}
+\begin{document}
+\section{Sailing speed}
+The first sketch shows the speed of the boat over time.
+
+\begin{tikzpicture}
+  \axes
+  \draw (0,0) -- (3,2);
+\end{tikzpicture}
+
+\end{document}

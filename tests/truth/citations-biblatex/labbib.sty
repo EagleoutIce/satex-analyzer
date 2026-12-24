@@ -1,0 +1,8 @@
+\ProvidesPackage{labbib}
+\RequirePackage[backend=biber,style=numeric,maxbibnames=9]{biblatex}
+\DeclareCiteCommand{\labcite}
+  {\usebibmacro{prenote}}
+  {\usebibmacro{citeindex}\printtext[bibhyperref]{\printfield{labelnumber}}}
+  {\multicitedelim}
+  {\usebibmacro{postnote}}
+\renewbibmacro{in:}{}

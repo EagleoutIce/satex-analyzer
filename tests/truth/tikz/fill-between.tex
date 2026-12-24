@@ -1,0 +1,23 @@
+%! after: any
+\documentclass{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\section{Tide band}
+The shaded band lies between the low and the high curve.
+
+\begin{tikzpicture}
+  \begin{axis}[domain=0:6, samples=30]
+    \addplot[name path=low] {sin(deg(x))};
+%^ tex 'name path' is undefined
+%^ may raised-error
+    \addplot[name path=high] {sin(deg(x))+1};
+%^ tex 'name path' is undefined
+%^ may raised-error
+    \addplot[blue!20] fill between[of=low and high];
+%^ tex Please load \usepgfplotslibrary{fillbetween}
+%^ may raised-error
+  \end{axis}
+%^ may raised-error
+\end{tikzpicture}
+\end{document}

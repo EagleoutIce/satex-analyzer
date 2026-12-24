@@ -1,0 +1,17 @@
+\documentclass{article}
+\usepackage{siunitx}
+\usepackage{amsmath}
+\begin{document}
+\section{Apparatus}
+The camera delivers frames of $640\times480$ pixels.
+The shutter opens for \qty{20}{\milli\second} at most.
+The buffer holds 512~MB of raw images.
+The chamber was cooled to $-40$ degrees before each series.
+\section{Model}
+The signal follows
+\begin{equation}
+  U(t) = U_0 \, \sin(\omega t + \varphi),
+\end{equation}
+with the amplitude fixed at \qty{3.3}{\volt}.
+We sampled the channels $c_1, c_2, \dots, c_8$ in turn.
+\end{document}

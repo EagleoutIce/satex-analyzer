@@ -1,0 +1,22 @@
+\documentclass{article}
+\newcommand{\unit}[1]{\,\mathrm{#1}}
+\begin{document}
+\section{Motion}
+The cart moves at $v = 3\unit{m/s}$ along the track.
+We repeat the run with a heavier load}.
+%^ tex Too many }'s
+%^ raised-error Too many }
+The distance is $d = 12\unit{m}}$ in every trial.
+%^ tex Extra }, or forgotten $
+%^ raised-error Extra }
+{\bfseries Note: the track was levelled.
+%^ open-at-end
+
+\section{Discussion}
+The drift stays below one percent.
+\begin{center}
+  A table will follow in the final version.
+\end{document}
+%^ tex \begin{center} on input line 17 ended by \end{document}
+%^ environment-mismatch center
+%! after: any

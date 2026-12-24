@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small, columns=fullflexible}
+\begin{document}
+\section{Implementation}
+Grüße from the loader: umlauts in the running text are no problem.
+The routine below reads one record at a time.
+\begin{lstlisting}[language=Python]
+def read_record(handle):
+    line = handle.readline()
+    return line.split(";")
+\end{lstlisting}
+The second routine adds up the sizes.
+\begin{lstlisting}[language=Python]
+def total(records):
+    # Größe in Byte
+    return sum(int(r[1]) for r in records)
+\end{lstlisting}
+%^3 tex Invalid UTF-8 byte
+%^3 may raised-error
+Both are called from the command line.
+\end{document}

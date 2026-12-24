@@ -1,0 +1,35 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{chains,graphs,quotes,angles,backgrounds,fit,matrix}
+\begin{document}
+\section{Less common features}
+Chains name their nodes by themselves.
+
+\begin{tikzpicture}[start chain=going right, node distance=5mm]
+  \node[draw, on chain] {one};
+  \node[draw, on chain] {two};
+  \draw[->] (chain-1) -- (chain-2);
+\end{tikzpicture}
+
+The graph syntax makes the nodes it names.
+
+\begin{tikzpicture}
+  \graph[grow right=2cm] { sun -> rain ["falls"] -> river };
+  \draw[->, bend left] (river) to (sun);
+\end{tikzpicture}
+
+An angle between three coordinates, with a label in quotes.
+
+\begin{tikzpicture}
+  \coordinate (a) at (2,0);
+  \coordinate (o) at (0,0);
+  \coordinate (c) at (1,1.5);
+  \draw (a) -- (o) -- (c)
+    pic ["$\alpha$", draw, angle radius=6mm] {angle=a--o--c};
+  \matrix (t) [matrix of math nodes, below=1cm] at (1,-1) { x & y \\ };
+  \begin{scope}[on background layer]
+    \node[fill=gray!20, fit=(t-1-1) (t-1-2)] (frame) {};
+  \end{scope}
+  \draw (frame.east) -- ++(1,0);
+\end{tikzpicture}
+\end{document}

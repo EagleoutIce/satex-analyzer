@@ -1,0 +1,28 @@
+\documentclass{article}
+\usepackage{amsmath}
+%! after: any
+\newcommand{\inner}[2]{\left\langle #1, #2 \right\rangle}
+\newcommand{\set}[1]{\left{ #1 \right}}
+%^ may delimiter-not-followed
+\begin{document}
+\section{Sets and intervals}
+On the half open interval $\left[0,1\right[$ and on $\left]0,1\right]$ the
+functions below are defined; $\left.F(x)\right|_0^1$ denotes the boundary term.
+\begin{equation}
+  \inner{u}{v} = \left. \int_0^1 u v \,dx \right.
+\end{equation}
+The admissible set is
+\begin{equation}
+  V = \set{u : u(0) = 0}
+%^ tex Missing delimiter
+%^ may raised-error
+\end{equation}
+and the energy reads
+\begin{align}
+  E(u) &= \left( \int_0^1 |u'|^2 \,dx \\
+%^ may raised-error
+       &\qquad + \int_0^1 |u|^2 \,dx \right)
+%^ may raised-error
+\end{align}
+%^ tex@22 Missing \right
+\end{document}

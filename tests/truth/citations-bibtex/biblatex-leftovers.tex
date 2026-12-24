@@ -1,0 +1,15 @@
+%! files: tides.bib
+\documentclass{article}
+\usepackage[style=authoryear]{biblatex}
+\addbibresource{tides.bib}
+\newcommand{\paperstyle}{\bibliographystyle{plain}}
+\begin{document}
+\paperstyle
+%^ tex Package biblatex Error
+%^ bibtex-command-under-biblatex
+\textcite{ibsen20} describes the pumps, \textcite[12]{kovac15} the weirs.
+Both are cited together \parencites[see][]{ibsen20}[cf.][3]{kovac51}.
+%^ undefined-citation kovac51
+Further notes follow in the appendix.
+\printbibliography
+\end{document}

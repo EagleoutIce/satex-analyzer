@@ -1,0 +1,20 @@
+%! runs: 2
+\documentclass{article}
+\usepackage[hidelinks]{hyperref}
+\begin{document}
+\section*{Acknowledgements}
+The librarians lent the old atlases.
+\section{Coasts}
+\label{sec:coasts}
+We thank them above.
+\hyperref[sec:lakes]{The lakes} come later.
+\section{Lakes}
+\label{sec:lakes}
+\hypertarget{atlas}{Atlas note:} the maps are from the library.
+See \hyperlink{atlas}{the atlas note} above.
+\phantomsection
+\section*{Glossary}
+\addcontentsline{toc}{section}{Glossary}
+A fjord is a drowned valley; compare \nameref{sec:coasts}.
+\tableofcontents
+\end{document}

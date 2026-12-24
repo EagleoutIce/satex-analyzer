@@ -1,0 +1,19 @@
+\documentclass{article}
+\newcommand{\unit}[1]{\,\textit{#1}}
+\begin{document}
+\section{Germination}
+\begin{tabular}{lcc}
+  \hline
+  seed & rate & note \\
+  cress & 90% & good \\
+%^ unescaped-percent
+  dill & 40\% & slow \\
+%^ tex Extra alignment tab has been changed
+%^ may raised-error
+  \hline
+  total: \multicolumn{2}{c}{two kinds} \\
+%^ tex Misplaced \omit
+%^ may raised-error
+  \hline
+\end{tabular}
+\end{document}

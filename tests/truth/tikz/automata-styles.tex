@@ -1,0 +1,28 @@
+%! files: states-style.tex
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+\input{states-style.tex}
+\begin{document}
+\section{A turnstile}
+The gate has two states and two inputs.
+
+\begin{tikzpicture}[node distance=3cm, >=stealth]
+  \node[gate] (locked) {locked};
+  \node[gate, right=of locked] (open) {open};
+  \path[->] (locked) edge[bend left] node[above] {coin} (open)
+            (open) edge[bend left] node[below] {push} (locked);
+\end{tikzpicture}
+
+The second drawing marks the start state.
+
+\begin{tikzpicture}
+  \node[state, initial] (q) {$q_0$};
+%^ tex I do not know the key '/tikz/state'
+%^ tex I do not know the key '/tikz/initial'
+%^ may raised-error
+  \node[below=4mm of q] {start};
+  \draw (q) -- (locked);
+%^ norule: locked belongs to the first picture; without remember picture the arrow ends at a wrong place
+\end{tikzpicture}
+\end{document}

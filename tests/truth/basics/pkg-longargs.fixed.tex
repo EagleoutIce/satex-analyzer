@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage{environ,mathtools}
+\NewDocumentCommand{\remark}{+m}{\begin{quote}#1\end{quote}}
+\NewDocumentCommand{\short}{m}{\emph{#1}}
+\NewDocumentEnvironment{framedbox}{+b}{\begin{center}\fbox{\parbox{.8\linewidth}{#1}}\end{center}}{}
+\NewEnviron{hidden}{}
+\DeclarePairedDelimiterX{\inner}[2]{\langle}{\rangle}{#1, #2}
+\begin{document}
+\section{Notes}
+\remark{A long remark.
+
+With a second paragraph, which is allowed here.}
+\begin{framedbox}
+  First.
+
+  Second.
+\end{framedbox}
+\begin{hidden}
+  This $text is dropped unread.
+\end{hidden}
+\[ \inner*{\frac{a}{2}}{b} = \begin{dcases} 1 & a = b \\ 0 & a \neq b \end{dcases} \]
+We say \short{one thing}.
+
+Then another.
+
+\end{document}

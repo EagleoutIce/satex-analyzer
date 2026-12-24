@@ -1,0 +1,24 @@
+%! after: any
+\documentclass{article}
+\usepackage{booktabs}
+\begin{document}
+\section{Choir attendance}
+\begin{tabular}{lccc}
+  \toprule
+  voice & May & June & July \\
+  \cmidrule{2-5}
+%^ tex Extra alignment tab has been changed
+%^ may raised-error
+  alto & 9 & 8 & 7 \\
+  bass & 5 & 6 & 6
+  \bottomrule
+%^ tex Misplaced \noalign
+%^ may raised-error
+\end{tabular}
+%^ may raised-error
+
+\begin{tabular}{ll}
+  tenor & [since spring] \\
+  total & 30
+\end{tabular}
+\end{document}

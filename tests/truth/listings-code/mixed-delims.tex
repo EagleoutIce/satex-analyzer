@@ -1,0 +1,28 @@
+\documentclass{article}
+\usepackage{url}
+\usepackage{shortvrb}
+\newcommand{\opt}[1]{\texttt{\detokenize{#1}}}
+\MakeShortVerb{\|}
+\begin{document}
+\section{Command line options}
+Options such as \opt{--dry_run} and \opt{--max_depth=3} are printed as typed.
+Log files live in \path{/var/log/my_app/100%.log} on the server, and
+the web pages are under
+\url{https://example.org/a_b?x=1&y=2#top}.
+
+In running text the pipe marks code: |x && y|, |a_b|, |$PATH| and |{}|.
+\DeleteShortVerb{\|}
+Now $|x| \le 1$ is an ordinary absolute value, and |x| in text is just bars.
+
+The variable \texttt{build_dir} is read once.
+%^ tex Missing $ inserted
+%^ may raised-error
+
+%^ tex@17 Missing $ inserted
+%^ may raised-error
+\MakeShortVerb{\|}
+Finally we print |the summary
+%^ tex \verb ended by end of line
+%^ may raised-error
+and leave.
+\end{document}

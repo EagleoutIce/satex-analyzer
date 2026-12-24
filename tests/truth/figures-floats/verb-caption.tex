@@ -1,0 +1,24 @@
+%! after: any
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\codefig}[1]{%
+  \begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.6\linewidth]{example-image}
+    \caption{#1}
+  \end{figure}}
+\begin{document}
+\listoffigures
+\section{Tooling}
+The build script is started as follows.
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.4\linewidth]{example-image}
+  \caption{Output of \verb|make all|.}\label{fig:make}
+%^ tex verb
+%^ may raised-error
+\end{figure}
+\codefig{The call graph of the script.}
+See Figure~\ref{fig:make}.
+\end{document}
+%^ may raised-error

@@ -1,0 +1,14 @@
+\documentclass{article}
+\usepackage[backend=biber,style=alphabetic]{biblatex}
+% \addbibresource{refs.bib}   switched off while debugging
+\newcommand{\src}{\cite{quill2001}}
+\begin{document}
+\section{Overview}
+The first claim rests on the handbook \src.
+%^ missing-bibliography
+%^ may undefined-citation
+A second claim cites the tide study~\cite{brook2010}.
+%^ may undefined-citation
+%^ may missing-bibliography
+\printbibliography
+\end{document}

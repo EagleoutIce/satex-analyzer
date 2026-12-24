@@ -1,0 +1,27 @@
+\documentclass{article}
+\usepackage{array}
+\newcommand{\shift}[3]{#1 & #2 & #3 \\}
+\begin{document}
+\section{Who runs the kiln}
+The roster below is pinned to the workshop door.
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{l l >{\centering}p{5cm}}
+    \hline
+    Day & Person & Remarks \\
+    \hline
+%^ tex Misplaced \noalign
+%^ may raised-error
+    \shift{Monday}{Orla}{loads the cold kiln}
+%^ tex Extra alignment tab has been changed
+%^ may raised-error
+    \shift{Friday}{Benno}{unloads}
+    \hline
+%^ tex Misplaced \noalign
+%^ may raised-error
+  \end{tabular}
+  \caption{Firing shifts for R&D}
+%^ tex Misplaced alignment tab character
+%^ may raised-error
+\end{table}
+\end{document}

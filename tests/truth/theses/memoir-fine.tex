@@ -1,0 +1,31 @@
+\documentclass[11pt,oneside]{memoir}
+\chapterstyle{bianchi}
+\setsecnumdepth{subsubsection}
+\maxtocdepth{subsection}
+\tightlists
+\newsubfloat{figure}
+\pagestyle{ruled}
+\begin{document}
+\frontmatter
+\tableofcontents*
+\listoffigures*
+\mainmatter
+\chapter[Short]{A longer chapter title that is cut in the head}\label{ch:one}
+\epigraph{Measure first.}{a note on the wall}
+\begin{enumerate}
+  \item first
+  \begin{enumerate}
+    \item inner\label{it:inner}
+  \end{enumerate}
+\end{enumerate}
+Item~\ref{it:inner} in \cref{ch:one}.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence cref
+\begin{appendices}
+  \chapter{Proofs}
+  \section{Lemma}
+\end{appendices}
+\backmatter
+\chapter{Closing words}
+Page~\pageref{ch:one} and Section~\thesection{} are fine.
+\end{document}

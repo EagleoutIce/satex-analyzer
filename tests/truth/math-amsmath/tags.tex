@@ -1,0 +1,25 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{amsmath}
+\newcommand{\important}[1]{#1 \tag{$\star$}}
+\begin{document}
+\section{Identities}
+We collect the identities used later.
+\begin{align}
+  a^2 - b^2 &= (a-b)(a+b) \tag{D} \label{eq:diff} \\
+  (a+b)^2 &= a^2 + 2ab + b^2 \label{eq:square} \\
+  (a-b)^2 &= a^2 - 2ab + b^2 \notag
+\end{align}
+The central one is
+\begin{equation}
+  \important{e^{i\pi} + 1 = 0} \tag{E} \label{eq:euler}
+%^ tex Multiple \tag
+%^ may raised-error
+\end{equation}
+Inline we note $x = y \tag{F}$ for later.
+%^ tex \tag not allowed here
+%^ may raised-error
+See~\eqref{eq:diff}, \eqref{eq:square}, \eqref{eq:euler}
+and~\eqref{eq:cube}.
+%^ undefined-reference eq:cube
+\end{document}

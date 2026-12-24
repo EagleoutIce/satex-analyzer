@@ -1,0 +1,22 @@
+\documentclass{article}
+\newcommand{\head}[2]{\multicolumn{#1}{c}{\textbf{#2}}}
+\begin{document}
+\section{Allotment plots}
+\begin{tabular}{lrr}
+  \hline
+  plot & \head{3}{harvest in kg} \\
+%^ tex Extra alignment tab has been changed
+%^ may raised-error
+  \cline{2-3}
+  A & 4 & 7 \\
+  B & 2 & 9 \\
+  \hline
+  all & \multicolumn{2}{x}{twenty-two} \\
+%^ tex Illegal character in array arg
+%^ may raised-error
+\end{tabular}
+
+The rows A & B share one water tap.
+%^ tex Misplaced alignment tab character
+%^ may raised-error
+\end{document}

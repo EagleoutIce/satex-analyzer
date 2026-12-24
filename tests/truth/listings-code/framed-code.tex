@@ -1,0 +1,32 @@
+%! after: any
+\documentclass{article}
+\usepackage{fancyvrb}
+\newsavebox{\codebox}
+\newcommand{\boxed}[1]{\fbox{\begin{minipage}{0.9\linewidth}#1\end{minipage}}}
+\begin{document}
+\section{Framed code}
+A box filled by an environment keeps its verbatim content:
+\begin{lrbox}{\codebox}
+\begin{minipage}{4cm}
+\begin{verbatim}
+a_1 = {b & c} % d
+\end{verbatim}
+\end{minipage}
+\end{lrbox}
+
+\noindent\fbox{\usebox{\codebox}}
+
+The same code is also framed with a helper of our own, which seems handier.
+\boxed{%
+\begin{verbatim}
+a_1 = {b & c} % d
+\end{verbatim}
+}
+%^ tex Argument of \@xverbatim has an extra }
+%^ may raised-error
+%^ may caused-library-error
+%^ may environment-mismatch
+%^4 may raised-error
+\end{document}
+%^ may raised-error
+%^ may environment-mismatch

@@ -1,0 +1,19 @@
+%! files: refs.bib labbib.sty
+\documentclass{article}
+\usepackage{labbib}
+\addbibresource{refs.bib}
+\DefineBibliographyStrings{english}{bibliografy = {Sources}}
+\AtEveryBibitem{\clearfield{issn}}
+\DeclareFieldFormat{title}{\mkbibemph{#1\isdot}}
+\renewcommand*{\bibfont}{\small}
+\begin{document}
+%^ tex@5 bibliografy undefined
+%^ may raised-error
+\section{Survey}
+\labcite{brook2010} and \labcites{quill2001} report the same.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence labcites
+\printbibliography[prenote=labnote]
+%^ tex Note 'labnote' not found
+%^ may raised-error
+\end{document}

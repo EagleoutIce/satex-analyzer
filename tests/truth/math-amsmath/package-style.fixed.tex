@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage{amsmath}
+\makeatletter
+\newcommand{\eqname}[1]{\def\eq@name{#1}}
+\eqname{Law}
+\newcommand{\lawtag}{\tag{\eq@name}}
+\makeatother
+\newcommand{\half}{\frac{1}{2}}
+\newcommand{\kinetic}{\half m v^2}
+\newcommand{\Ekin}{E_\mathrm{kin}}
+%! after: any
+\begin{document}
+\section{Energy}
+\begin{equation}
+  \Ekin = \kinetic \lawtag
+\end{equation}
+\begin{equation}
+  \Ekin^{\max} = \kinetic
+\end{equation}
+The momentum is $\half m v$, which we do not use.
+
+\begin{equation}
+  W = \left( F \cdot s \right)
+\end{equation}
+The total is ${\Ekin}_{,0}$ at the start.
+\end{document}

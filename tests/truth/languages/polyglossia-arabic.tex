@@ -1,0 +1,24 @@
+% !TeX program = xelatex
+%! engine: xelatex
+\documentclass{article}
+\usepackage{polyglossia}
+\setdefaultlanguage{english}
+\setotherlanguage{french}
+\newfontfamily\arabicfont[Script=Arabic]{Amiri-Regular.ttf}
+\newcommand{\ar}[1]{\textarabic{#1}}
+%^ undefined-control-sequence textarabic
+\newenvironment{motto}{\begin{quote}\begin{french}}{\end{french}\end{quote}}
+\begin{document}
+\section{Two greetings}
+In the morning one says \ar{صباح الخير} to a neighbour.
+%^ tex@8 Undefined control sequence
+%^ may missing-character
+The answer is friendly and a little longer.
+\begin{motto}
+  Un bonjour ne coûte rien.
+\end{motto}
+The word \textfrench{merci} is understood almost everywhere.
+In \textgerman{Österreich} one hears other phrases.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence textgerman
+\end{document}

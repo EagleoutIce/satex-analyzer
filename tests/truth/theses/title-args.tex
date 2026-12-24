@@ -1,0 +1,24 @@
+%! after: any
+\documentclass{report}
+\newcommand*{\thesistitle}[1]{\gdef\mytitle{#1}}
+\newcommand{\chap}[1]{\chapter{#2}\label{ch:#1}}
+%^ tex Illegal parameter number in definition
+%^ may raised-error
+\thesistitle{Scheduling of
+
+%^ tex@7 Paragraph ended before \thesistitle was complete
+%^2 may raised-error
+small jobs}
+%^ may raised-error
+\begin{document}
+\section*{Draft of \mytitle}
+%^ may undefined-control-sequence
+\footnote{See \verb|run.sh| for the flags.}
+%^ tex \verb
+%^ may raised-error
+\chapter{Queues}\label{ch:queues}
+The queue has 50% of its slots free.
+%^ unescaped-percent
+Chapter~\ref{ch:queue} has the details.
+%^ undefined-reference ch:queue
+\end{document}

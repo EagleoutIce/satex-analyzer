@@ -1,0 +1,24 @@
+\documentclass{article}
+\makeatletter
+\newenvironment{callout}
+  {\begin{center}\begin{minipage}{0.8\linewidth}}
+  {\end{center}\end{minipage}}
+%^ may caused-library-error
+\newcommand{\hl@start}{\bgroup\bfseries}
+\newcommand{\hl@stop}{\egroup}
+\newcommand{\important}{\hl@start Important: }
+\makeatother
+\begin{document}
+\section{Safety}
+\important Wear goggles at all times.
+
+Gloves are optional.
+%^3 open-at-end
+\begin{callout}
+  The fume hood must be running.
+\end{callout}
+%^ tex ended by \end{center}
+%^ environment-mismatch
+%^ may raised-error
+\end{document}
+%! after: any

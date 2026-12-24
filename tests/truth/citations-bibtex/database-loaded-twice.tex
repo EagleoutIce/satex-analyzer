@@ -1,0 +1,14 @@
+%! files: office.bib own.bib
+\documentclass{article}
+\newcommand{\sources}{office,own}
+\newcommand{\see}[1]{(see~\cite{#1})}
+\begin{document}
+Ledgers were redesigned twice \see{ostrom22}.
+The archive view is older \see{vidal17}, and our notes agree \see{ownnote}.
+%^ may undefined-citation
+\section{Method}
+We reread both sources~\cite{ostrom22,vidal17}.
+\bibliographystyle{plain}
+\bibliography{office,\sources}
+%^ duplicate-bibliography-load office
+\end{document}

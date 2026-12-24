@@ -1,0 +1,20 @@
+%! files: helper.py
+\documentclass{article}
+\usepackage{listings}
+\lstdefinelanguage{Toy}{morekeywords={let,emit},sensitive=true,morecomment=[l]{//}}
+\newcommand{\source}[2]{\lstinputlisting[language=#1,caption={#2}]{helper.py}}
+\begin{document}
+\section{Sources}
+\source{Python}{The helper}
+\begin{lstlisting}[language=Toy]
+let x = 1 // emit nothing
+emit x
+\end{lstlisting}
+\begin{lstlisting}[language={[ANSI]C}]
+int main(void) { return 0; }
+\end{lstlisting}
+\source{Python}{The helper again}
+\lstinputlisting[firstline=2,lastline=3]{helper.py}
+The last figure shows the helper.
+\lstinputlisting{helper.py}
+\end{document}

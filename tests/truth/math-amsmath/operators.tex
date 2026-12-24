@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{amsmath}
+\DeclareMathOperator{\rank}{rank}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator{\Im}{Im}
+%^ tex already defined
+%^ may already-defined
+%! after: any
+\begin{document}
+\section{Least squares}
+We look for
+\begin{equation}
+  x^\star = \argmin_{x \in \mathbb{R}^n} \lVert Ax - b \rVert_2^2 ,
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+\end{equation}
+assuming $\rank A = n$.
+\DeclareMathOperator{\tr}{tr}
+%^ tex Can be used only in preamble
+%^ may raised-error
+%^ may undefined-control-sequence
+Then $x^\star = (A^\top A)^{-1} A^\top b$.
+\end{document}

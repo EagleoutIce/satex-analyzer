@@ -1,0 +1,35 @@
+\documentclass{article}
+\newenvironment{source}{\verbatim}{\endverbatim}
+%^ may caused-library-error
+\newenvironment{boxedsource}[1]
+  {\par\noindent\textbf{#1}\begin{verbatim}}
+  {\end{verbatim}}
+\begin{document}
+\section{Two helper environments}
+The first one is a thin wrapper around the kernel commands.
+\begin{source}
+for f in *.tex; do
+  echo "$f"   # { unbalanced on purpose
+done
+\end{source}
+The second one adds a title above the code.
+It is meant for longer scripts, such as the one below.
+
+The script reads its input line by line and writes a summary.
+Nothing in it depends on the current folder.
+
+\begin{boxedsource}{Summary script}
+while read -r line; do
+  printf '%s\n' "$line"
+done
+\end{boxedsource}
+
+Afterwards the totals are printed to the screen.
+\end{document}
+%^19 tex Emergency stop
+%^19 may missing-end
+%^19 may open-at-end
+%^19 may raised-error
+%^19 may environment-mismatch
+%^19 may caused-library-error
+%^19 may catcode-escapes-group

@@ -1,0 +1,23 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{cleveref}
+\usepackage{hyperref}
+\usepackage{varioref}
+\begin{document}
+%^ tex cleveref must be loaded after hyperref
+%^ tex cleveref must be loaded after varioref
+%^ may raised-error
+\section{Knots}
+\label{sec:knots}
+\begin{enumerate}
+  \item Make a loop.\label{step:loop}
+  \item Pull the end through.\label{step:pull}
+\end{enumerate}
+\begin{itemize}
+  \item Use dry rope.\label{tip:dry}
+%^ unnumbered-label tip:dry
+\end{itemize}
+Repeat \cref{step:loop} after \cref{step:pull}, as tip~\ref{tip:dry}
+says, and see \vref{step:tighten}.
+%^ undefined-reference step:tighten
+\end{document}

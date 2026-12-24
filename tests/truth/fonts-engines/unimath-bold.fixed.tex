@@ -1,0 +1,17 @@
+%! engine: lualatex
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{unicode-math}
+\newcommand{\vect}[1]{\symbf{#1}}
+\newcommand{\matr}[1]{\symbf{#1}}
+\begin{document}
+\section{Notation}
+Scalars are set in italics, vectors and matrices in bold.
+\section{The model}
+The state is written $x$ and the input $u$.
+The update reads $x' = \matr{A} x + \matr{B} u$.
+The gain is $\vect{k}$, one row per input.
+The noise has mean $\symbf{\mu}$ in each step.
+We call $\matr{A}$ the system matrix.
+The poles are the roots of $\det(z\matr{I} - \matr{A}) = 0$.
+\end{document}

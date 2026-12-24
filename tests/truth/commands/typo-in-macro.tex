@@ -1,0 +1,20 @@
+\documentclass{article}
+\newcommand{\species}[1]{\textti{#1}}
+%^ undefined-control-sequence \textti
+\newcommand{\sample}[2]{Sample~#1 (\species{#2})}
+\newcommand{\unused}{nothing}
+\begin{document}
+\section{Material}
+All animals were collected in the invented bay.
+The sampling followed a fixed plan.
+
+Each entry names the number and the species.
+
+\section{Results}
+\begin{itemize}
+  \item \sample{1}{Piscis fictus}
+%^ tex@2 Undefined control sequence
+  \item \sample{2}{Cancer nullus}
+%^ tex@2 Undefined control sequence
+\end{itemize}
+\end{document}

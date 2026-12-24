@@ -1,0 +1,33 @@
+%! after: any
+\documentclass{report}
+\usepackage{graphicx}
+\newcommand{\studentid}{000000}
+\@ifundefined{uni}{}{}
+%^ tex spacefactor
+%^ may raised-error
+%^ tex Missing \begin{document}
+%^ may raised-error
+\makeatletter
+\newcommand{\@uni}{Example University}
+\newcommand{\uni}{\@uni}
+\makeatother
+\renewcommand{\department}{Informatics}
+%^ tex Command \department undefined
+%^ may raised-error
+%^ not-defined department
+\newcommand{\chapter}[1]{\section{#1}}
+%^ tex already defined
+%^ already-defined chapter
+\begin{document}
+%^ may raised-error
+\uni, number \studentid.
+%^ may undefined-control-sequence
+\chapter{Start}
+\begin{figure}
+  \includegraphics[width=4cm]{plots/overview}
+%^ missing-graphic overview
+%^ tex not found
+  \caption{Overview.\label{fig:overview}}
+\end{figure}
+Figure~\ref{fig:overview}.
+\end{document}

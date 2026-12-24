@@ -1,0 +1,19 @@
+\documentclass{article}
+\makeatletter
+\def\thesis@title{Tides of an Invented Sea}
+\def\thesis@degree{Master}
+\makeatother
+\newcommand{\makefront}{%
+  \begin{center}
+    {\Large Thesis}\\
+    submitted for a degree
+  \end{center}}
+\begin{document}
+\makefront
+\section{Summary}
+This thesis studies a sea that does not exist.
+
+\makeatletter
+The title is \thesis@title, for the degree of \thesis@degree.
+\makeatother
+\end{document}

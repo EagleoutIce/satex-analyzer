@@ -1,0 +1,27 @@
+%! after: any
+\documentclass{article}
+\makeatletter
+% a task marker with an optional owner
+\def\todo{\@ifnextchar[\todo@by{\todo@by[me]}}
+\def\todo@by[#1]{\textbf{TODO (#1)}}
+\makeatother
+\newcommand{\tool}{Lanternfish}
+\begin{document}
+\tableofcontents
+\section{The \tool{} pipeline}
+\todo{} Describe the input format.
+\todo[Ana] Describe the output format.
+
+\subsection{Stages}
+The \emhp{first} stage reads the records.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence \emhp
+
+\subsection{Sorting}
+Records are sorted by key, as \tool{} expects.
+
+\section{Open questions \todo}
+%^ tex Use of \todo@by doesn't match its definition
+%^ may raised-error
+Nothing is settled yet.
+\end{document}

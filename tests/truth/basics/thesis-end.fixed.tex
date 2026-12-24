@@ -1,0 +1,12 @@
+\documentclass{article}
+\usepackage{amsmath}
+\newcommand{\norm}[1]{\lVert #1 \rVert}
+\begin{document}
+\section{Method}
+We minimise the residual
+\begin{align}
+  r(x) &= \norm{Ax - b}^2 \\
+  x^\ast &= \arg\min_x r(x)
+\end{align}
+The solver stops after twenty iterations.
+\end{document}

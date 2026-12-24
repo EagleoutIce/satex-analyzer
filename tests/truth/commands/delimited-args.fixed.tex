@@ -1,0 +1,18 @@
+\documentclass{article}
+\def\point(#1,#2){\ensuremath{(#1\mid #2)}}
+\def\range[#1..#2]{from #1 to #2}
+\def\field#1:#2\endfield{\textbf{#1}: #2\par}
+\newcommand{\origin}{\point(0,0)}
+\begin{document}
+\section{Coordinates}
+The grid starts at \origin{} and the first sample is \point({1,5},2).
+
+The valid ids run \range[10..99].
+
+\field Unit:metres\endfield
+\field Note:a ratio is written 3:4\endfield
+
+The probe was placed at \point(3,4) on the grid.
+
+The temperature range is \range[1..5] degrees.
+\end{document}

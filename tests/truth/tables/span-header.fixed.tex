@@ -1,0 +1,16 @@
+\documentclass{article}
+\newcommand{\head}[2]{\multicolumn{#1}{c}{\textbf{#2}}}
+\begin{document}
+\section{Allotment plots}
+\begin{tabular}{lrr}
+  \hline
+  plot & \head{2}{harvest in kg} \\
+  \cline{2-3}
+  A & 4 & 7 \\
+  B & 2 & 9 \\
+  \hline
+  all & \multicolumn{2}{c}{twenty-two} \\
+\end{tabular}
+
+The rows A \& B share one water tap.
+\end{document}

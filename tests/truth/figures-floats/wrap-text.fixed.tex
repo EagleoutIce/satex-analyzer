@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{wrapfig}
+\newcommand{\portrait}[1]{%
+  \begin{wrapfigure}{r}{0.35\textwidth}
+    \centering
+    \includegraphics[width=0.33\textwidth]{#1}
+    \caption{The old mill.}\label{fig:mill}
+  \end{wrapfigure}}
+\begin{document}
+\section{History}
+\portrait{example-image}
+The mill was built beside the stream and ground flour for three
+villages until the wheel broke. Figure~\ref{fig:mill} shows it.
+Its stones are still there, as are the beams of the loft.
+
+\begin{wrapfigure}{l}{4cm}
+  \includegraphics[width=4cm]{example-image.png}
+  \caption{The wheel.}\label{fig:wheel}
+\end{wrapfigure}
+The wheel was replaced twice. Figure~\ref{fig:wheel} shows the last one,
+which is made of oak.
+\end{document}

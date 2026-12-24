@@ -1,0 +1,21 @@
+%! files: grpstyle.sty
+\documentclass{article}
+\usepackage{grpstyle}
+\usepackage[a4paper,margin=25mm]{geometry}
+%^ option-clash
+\usepackage[hyphens]{url}
+%^ tex@4 Option clash for package geometry
+%^ option-clash
+\newcommand{\report}[1]{Report of the \dept{#1} group}
+%^ tex@6 Option clash for package url
+\usepackage{xr-hyper}
+\usepackage{hyperref}
+\begin{document}
+\section{\report{hydrology}}
+Data are at \url{https://example.org/data/long/path/to/the/archive}.
+\RequirePackage{array}
+%^ tex Can be used only in preamble
+%^ may raised-error
+%^ may sentence-capital
+%! after: any
+\end{document}

@@ -1,0 +1,20 @@
+\documentclass{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\newcommand{\sales}[1]{\addplot coordinates {#1};}
+\begin{document}
+\section{Honey sold per month}
+Sales rise in summer.
+
+\begin{tikzpicture}
+  \begin{axis}[
+      ybar,
+      symbolic x coords={May,Jun,Jul,Aug},
+      xtick=data,
+      nodes near coords,
+    ]
+    \sales{(May,12) (Jun,20) (Jul,31) (Aug,27)}
+  \end{axis}
+\end{tikzpicture}
+
+\end{document}

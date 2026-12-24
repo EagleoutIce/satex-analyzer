@@ -1,0 +1,17 @@
+%! files: house-preamble.sty
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\PassOptionsToPackage{dvipsnames}{xcolor}
+\usepackage{house-preamble}
+\usepackage{booktabs}
+\begin{document}
+\section{Survey}
+The \hl{marked} values come from the second pass.
+\begin{tabular}{ll}
+\toprule
+site & count \\
+\midrule
+north & 4 \\
+\bottomrule
+\end{tabular}
+\end{document}

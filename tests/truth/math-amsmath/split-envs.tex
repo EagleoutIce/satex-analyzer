@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage{amsmath}
+%! after: any
+\newenvironment{derivation}{\begin{equation}\begin{aligned}}{\end{aligned}\end{equation}}
+\begin{document}
+\section{Derivation}
+Completing the square gives
+\begin{derivation}
+  x^2 + 2px + q &= (x+p)^2 + q - p^2 \\
+                &\ge q - p^2 .
+\end{derivation}
+The roots follow from
+\begin{split}
+%^ may raised-error
+  x_{1} &= -p + \sqrt{p^2 - q} \\
+  x_{2} &= -p - \sqrt{p^2 - q}
+\end{split}
+%^ tex@13 won't work here
+\end{document}

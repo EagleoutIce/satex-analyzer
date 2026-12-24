@@ -1,0 +1,25 @@
+\documentclass{article}
+\renewcommand{\abstractname}{Overview}
+\renewcommand{\contentsname}{Inhalt}
+\renewcommand{\thesection}{\Alph{section}}
+\renewcommand{\chaptername}{Part}
+%^ tex Command \chaptername undefined
+%^ not-defined \chaptername
+\newenvironment{remark}{\par\itshape}{\par}
+\renewenvironment{remark}{\par\small}{\par}
+\renewenvironment{aside}{\begin{quote}}{\end{quote}}
+%^ tex Environment aside undefined
+%^ may undefined-environment
+\begin{document}
+\begin{abstract}
+A short invented report.
+\end{abstract}
+\tableofcontents
+\section{Notes on \chaptername{}s}
+\begin{remark}
+Small print.
+\end{remark}
+\begin{aside}
+An aside.
+\end{aside}
+\end{document}

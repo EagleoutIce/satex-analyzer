@@ -1,0 +1,24 @@
+\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\section{Overview}
+The parts are listed first.
+\section{Apparatus}
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=4cm]{example-image}
+  \caption{The oven.}
+\end{figure}
+\label{fig:oven}
+%^ unnumbered-label fig:oven
+\section{Procedure}
+\begin{figure}[ht]
+  \centering
+  \label{fig:probe}
+%^ unnumbered-label fig:probe
+  \includegraphics[width=4cm]{example-image}
+  \caption{The probe.}
+\end{figure}
+Figure~\ref{fig:oven} and Figure~\ref{fig:probe} show the parts.
+%^ may reference-name-mismatch
+\end{document}

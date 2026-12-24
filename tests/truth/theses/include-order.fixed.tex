@@ -1,0 +1,12 @@
+\documentclass{report}
+\newcommand{\thesisparts}{intro,method}
+\includeonly{intro,method}
+\begin{document}
+\tableofcontents
+\chapter{Overview}\label{ch:overview}
+Chapter~\ref{ch:setup} reports the runs.
+\chapter{Setup}\label{ch:setup}
+The plan is in Chapter~\ref{ch:overview}.
+\newcommand{\partref}[1]{Part~\ref{ch:#1}}
+We return to this in \partref{setup}.
+\end{document}

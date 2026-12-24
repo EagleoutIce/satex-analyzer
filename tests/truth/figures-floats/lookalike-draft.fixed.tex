@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage[draft]{graphicx}
+\usepackage{caption}
+\newif\ifappendix
+\newcommand{\maybefig}[1]{\IfFileExists{#1.pdf}{\includegraphics[width=3cm]{#1}}{\fbox{#1 pending}}}
+\begin{document}
+\begin{figure}[ht]
+  \maybefig{results-final}
+  \maybefig{example-image}
+  \caption{Results, the first one still pending.}\label{fig:res}
+\end{figure}
+\ifappendix
+  \includegraphics{appendix-photo}
+  \caption{Never typeset.}\label{fig:res}
+\fi
+\begin{figure}[b]
+  \includegraphics[width=3cm,height=2cm,keepaspectratio]{example-image-b.png}
+  \captionsetup{labelformat=empty}
+  \caption{No number shown.}
+\end{figure}
+\begin{verbatim}
+\caption{outside}\includegraphics{nothing}
+\end{verbatim}
+Figure~\ref{fig:res} holds the numbers.
+\end{document}

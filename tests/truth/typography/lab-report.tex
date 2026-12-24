@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{siunitx}
+\usepackage{amsmath}
+\begin{document}
+\section{Apparatus}
+The camera delivers frames of 640x480 pixels.
+%^ dimension-times
+The shutter opens for 20ms at most.
+%^ hand-set-quantity
+The buffer holds 512 MB of raw images.
+%^ norule: ordinary space between number and unit, the line may break there
+The chamber was cooled to -40 degrees before each series.
+%^ wrong-dash minus
+\section{Model}
+The signal follows
+\begin{equation}
+  U(t) = U_0 \, sin(\omega t + \varphi),
+%^ math-operator-name
+\end{equation}
+with the amplitude fixed at \qty{3.3}{\volt}.
+We sampled the channels $c_1, c_2, ..., c_8$ in turn.
+%^ ellipsis-dots
+\end{document}

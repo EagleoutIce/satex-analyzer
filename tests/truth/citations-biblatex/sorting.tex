@@ -1,0 +1,16 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[style=authoryear,sorting=nyty]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+%^ tex@3 Option 'sorting=nyty' invalid
+%^ may raised-error
+\section{Reading list}
+\textcite{quill2001} and \textcite{brook2010} are required.
+\nocite{ember2019}
+\printbibliography[sorting=ydnt]
+%^ ignored-request sorting
+\printbibliography[heading=subbibintocc, type=book]
+%^ tex Heading 'subbibintocc' not found
+%^ may raised-error
+\end{document}

@@ -1,0 +1,29 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\begin{figure}[ht]
+  \centering
+  \rule{5cm}{2cm}%
+  \caption{Map of the allotment.}
+  \label{fig:map}
+\end{figure}
+\section*{Preface}
+This notebook follows one bed through a year.
+As the preface says, the map is Figure~\ref{fig:map}.
+\section{Tools}
+A spade and a fork.
+\section{Soil}
+\label{sec:soil}
+The soil of Section~\ref{sec:soil} is heavy.
+\begin{table}[ht]
+  \centering
+  \caption{Lime added per bed.}
+  \label{tab:lime}
+  \begin{tabular}{lr}
+    north & 2 \\
+    south & 3
+  \end{tabular}
+\end{table}
+Table~\ref{tab:lime} lists the lime.
+\end{document}

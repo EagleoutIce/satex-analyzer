@@ -1,0 +1,15 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{calc,decorations.pathreplacing}
+\begin{document}
+\section{Planks}
+A shelf is cut from one board.
+
+\begin{tikzpicture}
+  \node (l) at (0,0) {left};
+  \node (r) at (5,0) {right};
+  \node at ($(l)!0.5!(r)$) {middle};
+  \draw[decorate, decoration={brace, amplitude=5pt}]
+    (l.north) -- (r.north);
+\end{tikzpicture}
+\end{document}

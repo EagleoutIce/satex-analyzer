@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage{amsmath}
+%! after: any
+\begin{document}
+\section{Expansion}
+For small $h$ we expand both sides of the identity.
+\begin{align}
+%^ may raised-error
+%^ may math-still-open
+  f(x+h) &= f(x) + h f'(x) + \frac{h^2}{2} f''(x) + O(h^3), \\
+  f(x-h) &= f(x) - h f'(x) + \frac{h^2}{2} f''(x) + O(h^3).
+
+%^ tex Paragraph ended before \align was complete
+%^ may math-still-open
+%^ may raised-error
+\end{align}
+%^ may raised-error
+Adding them removes the odd terms.
+\end{document}

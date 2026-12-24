@@ -1,0 +1,23 @@
+%! runs: 2
+\documentclass{report}
+\newcommand{\tool}{Heron}
+\newcommand{\see}[1]{see Figure \ref{#1}}
+%^ missing-nonbreaking-space
+\begin{document}
+\chapter{Evaluation}
+\section{Setup}
+We measured the parser on three corpora of mixed size.
+The corpora hold source files, build scripts, etc. and were frozen in May.
+%^ sentence-spacing
+Pages 3-5 of the appendix list every file.
+%^ wrong-dash
+\begin{figure}[ht]
+  \centering\rule{2cm}{1cm}
+  \caption{Run time per corpus (\see{fig:time} for the trend...).}
+%^ ellipsis-dots
+  \label{fig:time}
+\end{figure}
+As the plot shows, \see{fig:time}, the growth is close to linear.
+The \tool parser finished every corpus.
+%^ command-terminated-space
+\end{document}

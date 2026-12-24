@@ -1,0 +1,32 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{iftex}
+\usepackage{textcomp}
+\DeclareUnicodeCharacter{2124}{\ensuremath{\mathbb{Z}}}
+\usepackage{amsfonts}
+\ifLuaTeX
+  \usepackage{fontspec}
+  \setmainfont{Latin Modern Roman}
+\else
+  \usepackage[utf8]{inputenc}
+\fi
+\ifdefined\directlua
+  \directlua{tex.print("x")}
+\fi
+\begin{document}
+\section{Names}
+The tilt angle is α, about three degrees.
+%^ tex Unicode character α (U+03B1)
+%^ may raised-error
+J\k{e}drzej lives on Su\dh uroy and likes \guillemotleft short\guillemotright{} words.
+The integers ℤ are written with a letter of their own.
+A single slot \symbol{200} of the T1 font is filled, too.
+\section{Math}
+We set $\text{Fläche} = a \cdot b$ and $\textrm{Höhe} = h$.
+In math, $\boldsymbol{v}$ comes from amsmath.
+The \verb|\pdfliteral{q}| primitive is only named here, as is \texttt{\textbackslash setmainfont}.
+% \usepackage{fontspec} is commented out on purpose
+\textbf{\textit{Bold italics}} and {\scshape small caps} exist in Latin Modern T1.
+\end{document}

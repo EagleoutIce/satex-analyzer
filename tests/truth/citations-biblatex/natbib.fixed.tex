@@ -1,0 +1,12 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[style=authoryear,natbib=true]{biblatex}
+\addbibresource{refs.bib}
+\newcommand{\claim}[2]{\emph{#1} \citep{#2}}
+\begin{document}
+\section{Claims}
+\claim{Tides are periodic.}{brook2010}
+As shown by \citet{quill2001}, this is old news.
+Online notes agree~\parencite[see][ch.~2]{ember2019}.
+\printbibliography
+\end{document}

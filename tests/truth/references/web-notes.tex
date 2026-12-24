@@ -1,0 +1,23 @@
+%! runs: 2
+\documentclass{article}
+\usepackage[hidelinks]{hyperref}
+\begin{document}
+\section*{Acknowledgements}
+\label{sec:thanks}
+%^ unnumbered-label sec:thanks
+The librarians lent the old atlases.
+\section{Coasts}
+\label{sec:coasts}
+We thank them again in Section~\ref{sec:thanks}.
+\hyperref[sec:rivers]{The rivers} come later.
+%^ undefined-reference sec:rivers
+\section{Lakes}
+\label{sec:lakes}
+See \hyperlink{atlas}{the atlas note} below.
+%^ missing-anchor atlas
+\section*{Glossary}
+\addcontentsline{toc}{section}{Glossary}
+A fjord is a drowned valley; compare \nameref{sec:coast}.
+%^ undefined-reference sec:coast
+\tableofcontents
+\end{document}

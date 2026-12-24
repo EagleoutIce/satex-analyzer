@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{tikz}
+\begin{document}
+\section{Beads on a string}
+Five beads hang at equal distance.
+
+\begin{tikzpicture}
+  \draw (0,0) -- (6,0);
+  \foreach \x in {1,...,5} {
+    \fill[red] (\x,0) circle (3pt)
+%^ may raised-error
+    \node[below] at (\x,-0.2) {\x};
+  }
+%^ tex@10 Giving up on this path
+%^ may raised-error
+  \node[above] at (3,0.3) {last bead: \x};
+%^ tex Undefined control sequence
+%^ may raised-error
+%^ may undefined-control-sequence
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,21 @@
+\documentclass{article}
+\renewcommand{\abstractname}{Overview}
+\renewcommand{\contentsname}{Inhalt}
+\renewcommand{\thesection}{\Alph{section}}
+\newcommand{\chaptername}{Part}
+\newenvironment{remark}{\par\itshape}{\par}
+\renewenvironment{remark}{\par\small}{\par}
+\newenvironment{aside}{\begin{quote}}{\end{quote}}
+\begin{document}
+\begin{abstract}
+A short invented report.
+\end{abstract}
+\tableofcontents
+\section{Notes on \chaptername{}s}
+\begin{remark}
+Small print.
+\end{remark}
+\begin{aside}
+An aside.
+\end{aside}
+\end{document}

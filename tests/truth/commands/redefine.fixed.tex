@@ -1,0 +1,15 @@
+%! files: redefine-macros.tex
+\documentclass{article}
+\usepackage{amsmath}
+\input{redefine-macros}
+\renewcommand{\vec}[1]{\mathbf{#1}}
+\newcommand{\speed}{v}
+\renewcommand{\speed}{\vec{v}}
+\newcommand{\accel}{\vec{a}}
+\providecommand{\speed}{w}
+\providecommand{\jerk}{\vec{\jmath}}
+\newcommand{\goal}{P}
+\begin{document}
+The body moves with $\speed$ and $\accel$, its jerk is $\jerk$, $\field{x}$.
+It stops at $\goal$.
+\end{document}

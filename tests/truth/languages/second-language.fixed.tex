@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[ngerman]{babel}
+\usepackage{csquotes}
+\newcommand{\lat}[1]{\textit{#1}}
+\newcommand{\engl}[1]{\foreignlanguage{english}{\textit{#1}}}
+\newenvironment{abstracten}
+  {\begin{otherlanguage}{english}\begin{quote}\small}
+  {\end{quote}\end{otherlanguage}}
+\begin{document}
+\section{Einleitung}
+Der Ausdruck \lat{in situ} steht für Messungen am Ort.
+Man spricht auch von einer \engl{online measurement}, wenn die Daten
+sofort ausgewertet werden.
+\begin{abstracten}
+  We describe a simple setup for measuring slow drifts.
+\end{abstracten}
+Die Franzosen nennen das \foreignquote{french}{mesure en ligne}.
+\selectlanguage{french}
+Le résumé est court.
+\end{document}

@@ -1,0 +1,28 @@
+%! after: any
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{matrix}
+\newcommand{\wire}[2]{\draw[->] (#1) -- (#2);}
+\begin{document}
+\section{A small grid}
+The entries are reached by row and column.
+
+\resizebox{0.6\linewidth}{!}{%
+  \begin{tikzpicture}
+    \matrix (m) [matrix of nodes, column sep=8mm, row sep=6mm] {
+%^ may raised-error
+      oak   & elm  \\
+%^ may raised-error
+      birch & pine \\
+%^ may raised-error
+    };
+    \wire{m-1-1}{m-1-2}
+    \wire{m-2-1}{m-3-1}
+    \node[fit=(m-1-1)(m-2-2), draw] {};
+  \end{tikzpicture}%
+}
+%^ tex@12 Single ampersand used with wrong catcode
+%^ tex@17 No shape named `m-3-1' is known
+%^ tex@18 I do not know the key '/tikz/fit'
+%^ may raised-error
+\end{document}

@@ -1,0 +1,20 @@
+\documentclass{article}
+\usepackage{amsmath}
+\newcommand{\rowvec}[1]{\begin{pmatrix} #1 \end{pmatrix}}
+\setcounter{MaxMatrixCols}{11}
+\begin{document}
+\section{Matrices}
+The shift matrix and the identity are
+\[
+  S = \begin{bmatrix} 0 & 1 \\ 0 & 0 \end{bmatrix},
+  \qquad
+  I = \begin{smallmatrix} 1 & 0 \\ 0 & 1 \end{smallmatrix}.
+\]
+A short row is $\rowvec{1 & 2 & 3}$.
+The full coefficient row of the stencil is
+\[
+  c = \rowvec{1 & -8 & 0 & 8 & -1 & 0 & 1 & -8 & 0 & 8 & -1}
+\]
+and its transpose is used in the solver.
+Each entry of $\rowvec{a & b}$ is positive.
+\end{document}

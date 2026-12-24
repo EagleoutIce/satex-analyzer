@@ -1,0 +1,24 @@
+%! files: quotes-included-chapter.tex
+\documentclass{article}
+\usepackage[english]{babel}
+\usepackage[autostyle]{csquotes}
+\MakeOuterQuote{"}
+\newcommand{\said}[2]{\textquote[#1]{#2}}
+\newenvironment{interview}{\begin{displayquote}\itshape}{\end{displayquote}}
+\begin{document}
+\section{Method}
+We asked "a few" colleagues and noted their answers.
+\said{P1}{Setup was easy.}
+\begin{interview}
+  It took me an afternoon.
+\end{interview}
+\begin{displayquote}[handbook, p.~4]
+  Ask open questions.
+\end{quote}
+%^ tex ended by
+%^ may raised-error
+%^ may environment-mismatch
+\input{quotes-included-chapter}
+\end{document}
+%^ tex Unbalanced groups
+%^ may raised-error

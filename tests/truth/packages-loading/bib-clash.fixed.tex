@@ -1,0 +1,11 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[backend=biber,style=authoryear]{biblatex}
+\addbibresource{refs.bib}
+\newcommand{\src}[1]{\cite{#1}}
+\begin{document}
+\section{Related work}
+The method follows~\src{doe}.
+\printbibliography
+\end{document}

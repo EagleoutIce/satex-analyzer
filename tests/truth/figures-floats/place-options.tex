@@ -1,0 +1,26 @@
+\documentclass{report}
+\usepackage{graphicx}
+\newcommand{\shortcap}[1]{\caption[#1]{#1 Measured on the test bench.}}
+\begin{document}
+\chapter{Results}
+\begin{figure}[H]
+%^ tex Unknown float option
+%^ may raised-error
+  \centering
+  \includegraphics[width=0.5\textwidth]{example-image}
+  \shortcap{The bench.}
+\end{figure}
+
+\noindent\fbox{\begin{minipage}{0.8\textwidth}
+  \begin{figure}[h]
+%^ may raised-error
+    \includegraphics[width=3cm]{example-image}
+  \end{figure}
+\end{minipage}}
+%^ tex@15 Not in outer par mode
+
+The sensor is mounted below the table.
+\shortcap{The sensor.}
+%^ tex outside float
+%^ may raised-error
+\end{document}

@@ -1,0 +1,24 @@
+\documentclass{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\section{Cooling tea}
+The curve follows an exponential law; the dashed line is room temperature.
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xlabel={minutes},
+        ylabel={temperature},
+        domain=0:30,
+      ]
+      \addplot[blue] {20 + 70*exp(-x/10)};
+      \addlegendentry{tea}
+      \addplot[dashed] {20};
+      \addlegendentry{room}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Cooling of one cup.}
+\end{figure}
+\end{document}

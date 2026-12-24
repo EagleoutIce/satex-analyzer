@@ -1,0 +1,28 @@
+%! engine: lualatex
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage[math-style=ISO,bold-style=ISO]{unicode-math}
+\defaultfontfeatures{Ligatures=TeX}
+\setmainfont{texgyrepagella}[
+  Extension=.otf,
+  UprightFont=*-regular,
+  BoldFont=*-bold,
+  ItalicFont=*-italic,
+  BoldItalicFont=*-bolditalic,
+  Numbers=OldStyle]
+\setmathfont{latinmodern-math.otf}
+\setmathfont{texgyrepagella-math.otf}[range={\mathbb,\mathcal}]
+\newfontfeature{Figures}{+lnum}
+\newfontfamily\tabfont{texgyreheros}[Extension=.otf,UprightFont=*-regular]
+\usepackage[protrusion=true,expansion=false]{microtype}
+\begin{document}
+\section{Symbols}
+Upright $\symup{e}$, bold $\symbf{\alpha}$ and $\symbfit{x}$, sans $\symsfup{A}$.
+Sets $\mathbb{Q}$ and $\mathcal{F}$, plus $α + β ≤ γ$ typed directly.
+{\addfontfeatures{Figures} 1234567890}
+{\tabfont\addfontfeature{LetterSpace=3.0} Spaced heading}
+The indicator $\mathbbm{1}_A$ is one on $A$.
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+\end{document}

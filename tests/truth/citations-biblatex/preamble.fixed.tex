@@ -1,0 +1,12 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage{biblatex}
+\ExecuteBibliographyOptions{maxbibnames=99}
+\DeclareSourcemap{\maps[datatype=bibtex]{\map{\step[fieldset=url,null]}}}
+\newcommand{\setupsources}{\addbibresource{refs.bib}}
+\setupsources
+\begin{document}
+\section{Start}
+Text with a citation~\autocite{brook2010}.
+\printbibliography
+\end{document}

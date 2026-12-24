@@ -1,0 +1,18 @@
+%! files: refs.bib ch-intro.inc ch-defs.inc
+\documentclass{report}
+\input{ch-defs.inc}
+\usepackage[backend=biber,style=alphabetic,sorting=nyt]{biblatex}
+\addbibresource{refs.bib}
+\addbibresource[datatype=bibtex]{refs.bib}
+%^ duplicate-bibliography-load
+\begin{document}
+\input{ch-intro.inc}
+\chapter{Results}
+The result matches \tidestudy{} and~\cite{\tidekey}.
+\cite{\oldkey} is superseded.
+%^ undefined-citation quill1999
+\bibliographystyle{alpha}
+%^ tex '\bibliographystyle' invalid
+%^ bibtex-command-under-biblatex
+\printbibliography[heading=bibintoc,title=References]
+\end{document}

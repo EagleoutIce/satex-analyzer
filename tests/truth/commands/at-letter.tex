@@ -1,0 +1,21 @@
+%! after: any
+\documentclass{article}
+\def\thesis@title{Tides of an Invented Sea}
+\def\thesis@degree{Master}
+\newcommand{\makefront}{%
+  \begin{center}
+    {\Large Thesis}\\
+    submitted for a degree
+  \end{center}}
+\begin{document}
+\makefront
+\section{Summary}
+This thesis studies a sea that does not exist.
+
+\makeatletter
+The title is \thesis@title, for the degree of \thesis@degree.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence \thesis@title
+%^ undefined-control-sequence \thesis@degree
+\makeatother
+\end{document}

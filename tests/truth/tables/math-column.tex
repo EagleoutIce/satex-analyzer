@@ -1,0 +1,24 @@
+%! after: any
+\documentclass{article}
+\usepackage{array}
+\newcolumntype{F}{>{$}l<{$}}
+\begin{document}
+\section{Conversion rules}
+\begin{tabular}{lF}
+  \hline
+  name & \mathrm{rule} \\
+  \hline
+  speed & v = s/t \\
+  area & $A_c = \pi r^2$ \\
+%^ tex Missing $ inserted
+%^ may raised-error
+  volume & V = A_c h \\
+%^ may raised-error
+  \hline
+\end{tabular}
+
+The radius r_0 is fixed.
+%^ tex Missing $ inserted
+%^ may raised-error
+\end{document}
+%^ may raised-error

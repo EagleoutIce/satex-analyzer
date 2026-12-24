@@ -1,0 +1,19 @@
+%! engine: lualatex
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{fontspec}
+\pdfvariable compresslevel=9
+\newcommand{\framed}[1]{\pdfextension literal{q 0.4 w}#1\pdfextension literal{Q}}
+\newcommand{\pagestamp}{\the\lastxpos}
+\begin{document}
+\section{Notes}
+The thesis was first written for another engine.
+It now needs system fonts, so it is built with LuaLaTeX.
+\subsection{Boxes}
+The result is stated in the box below.
+\begin{center}
+  \framed{No drift was found.}
+\end{center}
+\subsection{Layout}
+The margins were left as the class sets them.
+\end{document}

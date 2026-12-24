@@ -1,0 +1,17 @@
+\documentclass[11pt,parskip=half,listof=totoc]{scrbook}
+\usepackage[automark]{scrlayer-scrpage}
+\setkomafont{chapter}{\LARGE}
+\addtokomafont{caption}{\small}
+\KOMAoptions{parskip=half}
+\clearpairofpagestyles
+\ohead{\headmark}
+\newcommand{\important}[1]{\textbf{#1}}
+\begin{document}
+\frontmatter
+\tableofcontents
+\mainmatter
+\chapter{Aim}\label{ch:aim}
+\important{We measure latency.}
+\addsec{Outlook}
+The next step is in Chapter~\ref{ch:aim}.
+\end{document}

@@ -1,0 +1,20 @@
+%! files: refs.bib
+%
+% Thesis setup, faculty of invented studies.
+% Citation style required by the faculty: APA.
+% The editor on the lab machine is configured
+% to run biber, as the style needs it.
+%
+%
+\documentclass[12pt]{report}
+\usepackage[T1]{fontenc}
+\usepackage{csquotes}
+\usepackage[american]{babel}
+\usepackage[backend=biber,style=apa]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+\chapter{Introduction}
+The handbook \parencite{quill2001} and the study \textcite{brook2010}
+\enquote{agree on the facts}.
+\printbibliography
+\end{document}

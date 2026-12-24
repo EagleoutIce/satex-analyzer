@@ -1,0 +1,18 @@
+\documentclass{article}
+\makeatletter
+\newcommand{\badge@text}[1]{\fbox{\small #1}}
+\newcommand{\badge}[1]{%
+  \leavevmode
+  \badge@text{#1}%
+}
+\newcommand{\key}[1]{(%
+  \texttt{#1})}
+\newcommand{\vrange}[2]{#1--#2}
+\makeatother
+\begin{document}
+\section{Badges}
+The build is \badge{green}, and the docs are \badge{old}.
+Press \key{q} to leave.
+Supported versions are \vrange{2}{5} on all systems.
+Use \key{h} for help.
+\end{document}

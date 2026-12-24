@@ -1,0 +1,13 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[sortcites]{biblatex}
+\addbibresource{refs.bib}
+\DeclareBibliographyCategory{primary}
+\newcommand{\primary}[1]{\addtocategory{primary}{#1}\cite{#1}}
+\begin{document}
+\section{Sources}
+The central source is \primary{quill2001}.
+Background is in~\cite{brook2010,quill2001}.
+\printbibliography[category=primary,title={Primary sources}]
+\printbibliography[notcategory=primary,title={Further reading}]
+\end{document}

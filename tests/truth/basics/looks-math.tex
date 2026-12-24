@@ -1,0 +1,29 @@
+\documentclass{article}
+\usepackage{amsmath,array}
+\newcolumntype{M}{>{$}c<{$}}
+\newcommand{\ie}{that is}
+\begin{document}
+\section{Notation}
+Let $t \in [0,1)$ and $s \in (0,1]$; we write $f\left.\frac{d}{dt}\right|_{t=0}$.
+\begin{tabular}{MMl}
+  \alpha_1 & x^2 & first mode \\
+  \beta_2  & \sqrt{y} & second mode \\
+\end{tabular}
+
+The set is $\{\, t : t^2 < 1 \text{ and $t \ne 0$} \,\}$, \ie, the punctured interval.
+Verbatim braces such as \verb|}{ $| stay harmless. % and so does } this
+A price of \$5 and \{a brace\} are plain text.
+\begin{align*}
+  g(t) &= \begin{cases} 1 & \text{if $t>0$,}\\ 0 & \text{otherwise,}\end{cases} \\
+  \intertext{and, for the derivative where $t \neq 0$,}
+  g'(t) &= 0 .
+\end{align*}
+The exponent \ensuremath{\lambda_{\max}} is real, but \lambda_{\min} is not set here.
+%^ raised-error Missing $
+%^ may math-script-braces
+%^ may math-still-open
+
+%^ tex@21 Missing $ inserted
+%^ may raised-error
+\end{document}
+%! after: any

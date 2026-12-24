@@ -1,0 +1,35 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\usepgfplotslibrary{groupplots,statistics}
+\usetikzlibrary{calc}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\section{Plots that look odd}
+\pgfplotstableread[col sep=comma, row sep=\\]{%
+  x,y\\ 1,2\\ 2,3.9\\ 3,6.1\\ 4,8\\%
+}\points
+
+\begin{tikzpicture}
+  \begin{groupplot}[group style={group size=2 by 1}, width=6cm]
+    \nextgroupplot[title={fit}]
+      \addplot[only marks] table {\points};
+      \addplot table[y={create col/linear regression={y=y}}] {\points};
+      \xdef\slope{\pgfplotstableregressiona}
+    \nextgroupplot[title={boxes}, boxplot/draw direction=y]
+      \addplot+[boxplot] table[y index=0, row sep=\\] {1\\ 2\\ 4\\ 7\\};
+  \end{groupplot}
+  \node[below=1cm] at ($(group c1r1.south)!0.5!(group c2r1.south)$)
+    {slope \pgfmathprintnumber{\slope}};
+\end{tikzpicture}
+
+A table set straight from the data:
+\pgfplotstabletypeset[columns={x,y}]{\points}
+
+\tikz[remember picture] \node (here) {here};
+and there, joined across pictures.
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[->] (here.south) to[out=-90, in=180] ++(2,-1) node (tip) {};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,26 @@
+%! runs: 2
+\documentclass{article}
+\newcommand{\key}[1]{ex:#1}
+\newcommand{\exlabel}[1]{\label{\key{#1}}}
+\newcounter{exercise}
+\newenvironment{exercise}[1]
+  {\par\refstepcounter{exercise}\exlabel{#1}\textbf{Exercise~\theexercise.}}
+  {\par}
+\begin{document}
+\section{Sets}
+Solve Exercise~\ref{ex:union} before Exercise~\ref{ex:cut}.
+\begin{exercise}{union}
+  Unite two sets.
+\end{exercise}
+\begin{exercise}{cut}
+  Intersect them\footnote{\label{fn:venn}Draw a picture.}.
+\end{exercise}
+\begin{figure}[ht]
+  \rule{2cm}{2cm}
+  \caption{Two circles, see note~\ref{fn:venn}.\label{fig:venn}}
+\end{figure}
+\csname ref\endcsname{fig:venn} and~\ref{\key{union}} and~\ref{ex:\detokenize{cut}}.
+\begin{exercise}{diff}
+  Subtract them as in Exercise~\ref{ex:diff}.
+\end{exercise}
+\end{document}

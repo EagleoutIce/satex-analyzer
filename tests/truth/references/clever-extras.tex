@@ -1,0 +1,31 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage{refcount}
+\usepackage{hyperref}
+\usepackage[nameinlink]{cleveref}
+\newtheorem{claim}{Claim}
+\crefname{claim}{claim}{claims}
+\creflabelformat{equation}{#2\textup{[#1]}#3}
+\newcounter{step}
+\crefname{step}{step}{steps}
+\begin{document}
+\section{Tides}\label{sec:tides}
+\begin{claim}\label{cl:moon}
+  The moon pulls the water.
+\end{claim}
+\refstepcounter{step}\label{st:one}
+Step \thestep: watch the pier.
+\begin{subequations}\label{eq:both}
+\begin{align}
+  h &= a \label{eq:high} \\
+  l &= -a \label{eq:low}
+\end{align}
+\end{subequations}
+\Cref{eq:both} splits into \cref{eq:high,eq:low}; \namecref{cl:moon}
+\labelcref{cl:moon} and \cref{st:one} agree, as does \autoref{sec:tides}
+on page~\pageref*{sec:tides} and~\ref*{cl:moon}.
+\ifnum\getrefnumber{sec:tides}>0 It is section one.\fi
+\cref{cl:sun} is open.
+%^ undefined-reference cl:sun
+\end{document}

@@ -1,0 +1,34 @@
+\documentclass{article}
+\usepackage{mathtools,amssymb}
+\DeclarePairedDelimiter{\abs}{\lvert}{\rvert}
+\DeclarePairedDelimiterX{\braket}[2]{\langle}{\rangle}{#1\,\delimsize\vert\,#2}
+\DeclarePairedDelimiterX{\Set}[2]{\{}{\}}{#1 \nonscript\:\delimsize\vert \allowbreak\nonscript\: \mathopen{} #2}
+\newtagform{brackets}{[}{]}
+\allowdisplaybreaks
+\begin{document}
+\usetagform{brackets}
+\section{Gadgets}
+We have $\abs{x} \ge 0$, $\abs*{\frac{a}{b}}$ and $\abs[\big]{y}$,
+also $\braket*{\phi}{\psi}$ and $\Set{x \in \mathbb{R}}{x > 0}$.
+On $]0,1]$ and $[a,b[$ the map $x \mapsto x)$ is only notation: 1) and 2).
+\begin{equation}
+  f(x) = \begin{dcases}
+    \int_0^x t \, dt & x > 0, \\
+    0 & \text{else.}
+  \end{dcases}
+\end{equation}
+\begin{multline}
+  \shoveleft{a_1 + a_2 + a_3} \\
+  + \sum_{\mathclap{1 \le i < j \le n}} a_{ij}
+  + \sum_{\substack{i \in I \\ j \in J}} b_{ij} \\
+  \shoveright{+ c}
+\end{multline}
+\begin{align}
+  x &= \prescript{14}{6}{C} + \sideset{}{'}\sum_{n} E_n \\
+\intertext{and, because $\genfrac{[}{]}{0pt}{}{n}{k}$ counts cycles,}
+  y &\coloneqq x^{\smash[b]{2}} + {x_i}_j + x_{i_j} + {}^{2}H
+\end{align}
+Squaring again gives $\abs{z}^2^3 \ge 0$.
+%^ tex Double superscript
+%^ may raised-error
+\end{document}

@@ -1,0 +1,25 @@
+%! files: redefine-macros.tex
+\documentclass{article}
+\usepackage{amsmath}
+\input{redefine-macros}
+\newcommand{\vec}[1]{\mathbf{#1}}
+%^ tex Command \vec already defined
+%^ already-defined \vec
+\newcommand{\speed}{v}
+\newcommand{\speed}{\vec{v}}
+%^ tex Command \speed already defined
+%^ already-defined \speed
+\renewcommand{\accel}{\vec{a}}
+%^ tex Command \accel undefined
+%^ not-defined \accel
+\providecommand{\speed}{w}
+\providecommand{\jerk}{\vec{\jmath}}
+\newcommand{\endpoint}{P}
+%^ tex Command \endpoint already defined
+%^ already-defined \endpoint
+\begin{document}
+The body moves with $\speed$ and $\accel$, its jerk is $\jerk$, $\field{x}$.
+It stops at $\endpoint$.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence \endpoint
+\end{document}

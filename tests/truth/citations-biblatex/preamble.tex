@@ -1,0 +1,21 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage{biblatex}
+\newcommand{\setupsources}{\addbibresource{refs.bib}}
+\begin{document}
+\ExecuteBibliographyOptions{maxbibnames=99}
+%^ tex Can be used only in preamble
+%^ may raised-error
+\section{Start}
+\setupsources
+%^ tex Can be used only in preamble
+%^ may raised-error
+Text with a citation~\autocite{brook2010}.
+%^ may missing-bibliography
+%^ may undefined-citation
+\DeclareSourcemap{\maps[datatype=bibtex]{\map{\step[fieldset=url,null]}}}
+%^ tex Can be used only in preamble
+%^ may raised-error
+%^ may undefined-control-sequence
+\printbibliography
+\end{document}

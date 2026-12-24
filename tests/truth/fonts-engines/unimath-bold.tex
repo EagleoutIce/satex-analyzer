@@ -1,0 +1,21 @@
+%! engine: lualatex
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{unicode-math}
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\matr}[1]{\symbf{#1}}
+\begin{document}
+\section{Notation}
+Scalars are set in italics, vectors and matrices in bold.
+\section{The model}
+The state is written $x$ and the input $u$.
+The update reads $x' = \matr{A} x + \matr{B} u$.
+The gain is $\vect{k}$, one row per input.
+%^ norule: \boldsymbol under unicode-math has no bold math version to switch to, the vector is not bold
+The noise has mean $\mathbf{\mu}$ in each step.
+%^ norule: \mathbf of a Greek letter under unicode-math: the text bold font has no glyph, the letter is dropped (Missing character)
+We call \matr{A} the system matrix.
+%^ tex allowed only in math mode
+%^ may raised-error
+The poles are the roots of $\det(z\matr{I} - \matr{A}) = 0$.
+\end{document}

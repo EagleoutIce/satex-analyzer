@@ -1,0 +1,27 @@
+\documentclass{article}
+\usepackage{tabularx,array,ragged2e,longtable}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\newcolumntype{s}{>{\hsize=.6\hsize}Y}
+\newcolumntype{b}{>{\hsize=1.4\hsize}Y}
+\newcommand{\entry}[2]{#1 & #2 \tabularnewline}
+\newenvironment{plan}
+  {\tabularx{\linewidth}{@{}sb@{}}\hline}
+  {\hline\endtabularx}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\begin{document}
+\section{Workshop plan}
+\noindent
+\begin{plan}
+  \entry{saw}{Cut the boards to the marked length \& sand them.}
+  \entry{glue}{Wait 30\% longer in the cold.}
+  \multicolumn{2}{@{}l@{}}{Bring your own apron.} \tabularnewline
+\end{plan}
+
+\noindent
+\begin{tabularx}{.8\linewidth}{l>{\ttfamily}X}
+  command & \verb|make all| \tabularnewline
+  target  & build\_dir \\
+  [0pt] & unchanged \\
+  total   & \begin{tabular}[t]{@{}l@{}}two\\lines\end{tabular} \\
+\end{tabularx}
+\end{document}

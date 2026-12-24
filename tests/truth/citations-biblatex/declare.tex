@@ -1,0 +1,19 @@
+%! files: refs.bib
+\documentclass{scrartcl}
+\usepackage[style=authortitle,backend=biber]{biblatex}
+\setlength{\emergencystretch}{3em}
+\addbibresource{refs.bib}
+\DeclareBibliographyCategory{web}
+\addtocategory{web}{ember2019}
+\DeclareCiteCommand{\titleonly}{}{\printfield{title}}{\multicitedelim}{}
+\newcommand{\work}[1]{\titleonly{#1} by \citeauthor{#1}}
+\begin{document}
+\section{Works}
+\work{quill2001} and \work{brock2010}.
+%^ undefined-citation brock2010
+Online: \citeurl{ember2019} \parencite[cf.][12--14]{quill2001}.
+\printbibliography[category=web,title={Online}]
+\printbibliography[notcategory=web,title={Printed},heading=subbibliography,filter=books]
+%^ tex Filter 'books' not found
+%^ may raised-error
+\end{document}

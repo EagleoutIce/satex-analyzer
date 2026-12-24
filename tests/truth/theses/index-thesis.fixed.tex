@@ -1,0 +1,16 @@
+\documentclass{book}
+\usepackage{makeidx}
+\makeindex
+\newcommand{\key}[1]{#1\index{#1}}
+\begin{document}
+\chapter{Sorting}
+A \key{heap sort}\index{sorting|(} uses a \key{binary heap}.%
+\index{alpha@$\alpha$}\index{heap|see{binary heap}}\index{sorting!stable|textbf}
+The bound is \(O(n \log n)\) per pass.
+\section{Merge sort}
+\key{merge sort} is stable.\index{100\%!rate}%
+\index{sorting|)}
+Its cost grows as \(n_1 + n_2\).
+\backmatter
+\printindex
+\end{document}

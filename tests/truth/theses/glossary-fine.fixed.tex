@@ -1,0 +1,25 @@
+\documentclass{scrbook}
+\usepackage[acronym,toc]{glossaries}
+\makeglossaries
+\newacronym[longplural={matrices of choices}]{moc}{MoC}{matrix of choices}
+\newacronym{api}{API}{application programming interface}
+\newglossaryentry{ix}{name={index},plural={indices},
+  description={a position in a list}}
+\newglossaryentry{sigma}{name={\ensuremath{\sigma}},
+  description={standard deviation},sort=sigma}
+\begin{document}
+\frontmatter
+\tableofcontents
+\addchap{Preface}
+\glsunset{api}
+The \gls{api} returns \glspl{ix}; the \acrfull{moc} lists \acrlongpl{moc}.
+\mainmatter
+\chapter{Spread}
+\section*{Symbols}
+\addcontentsline{toc}{section}{Symbols}
+The value \gls{sigma} is small, and \Gls{ix} $i$ runs over all entries.
+\Glsentryname{ix} is the printed name, \glslink{ix}{positions} too.
+\ifglsused{moc}{Known.}{New.}
+\printglossary[type=\acronymtype,title={Short forms}]
+\printglossary
+\end{document}

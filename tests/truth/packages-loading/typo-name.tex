@@ -1,0 +1,12 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,graphix}
+%^ unknown-package-name graphix
+%! after: any
+\newcommand{\shot}[1]{\includegraphics[width=3cm]{#1}}
+%^ may undefined-control-sequence
+%^ tex@3 Emergency stop
+\begin{document}
+\section{Pictures}
+\shot{example-image}
+\end{document}

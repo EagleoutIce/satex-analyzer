@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[ngerman]{babel}
+\usepackage{amsmath}
+\usepackage{tikz-cd}
+\newcommand{\abb}[1]{\xrightarrow{\;#1\;}}
+\begin{document}
+\section{Abbildungen}
+Wir betrachten die Verkettung $A \abb{f} B \abb{h} C$ und prüfen, ob
+das folgende Quadrat kommutiert.
+\[
+  \begin{tikzcd}
+    A \arrow[r, "f"] \arrow[d, "g"'] & B \arrow[d, "h"] \\
+%^ may caused-library-error
+    D \arrow[r, "k"'] & C
+%^ may caused-library-error
+  \end{tikzcd}
+%^ tex Argument of
+%^ may raised-error
+\]
+Das ist genau dann der Fall, wenn $h \circ f = k \circ g$ gilt.
+Die "`Jagd"' im Diagramm beginnt links oben.
+\end{document}

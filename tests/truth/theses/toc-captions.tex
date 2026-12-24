@@ -1,0 +1,25 @@
+\documentclass{report}
+\newcommand{\unit}[1]{\,\mathrm{#1}}
+\begin{document}
+\tableofcontents
+%^ may raised-error
+%^ may caused-library-error
+\listoffigures
+\chapter{Timing}
+\section{The timer}\footnote{Called \verb|time|.}
+%^ tex \verb
+%^ may raised-error
+\begin{figure}
+  \label{fig:t}
+%^ norule: label before caption takes the chapter number, not the figure number
+  \rule{2cm}{1cm}
+  \caption{Time per run, \(t = 3\unit{ms}\).}
+\end{figure}
+A run takes 3\unit{ms}.
+%^ tex allowed only in math mode
+%^ may raised-error
+\subsection{Cold start & warm start}
+%^ tex Misplaced alignment tab
+%^ may raised-error
+\addcontentsline{toc}{section}{Summary of runs}
+\end{document}

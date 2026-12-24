@@ -1,0 +1,28 @@
+%! after: any
+\documentclass{book}
+\newcommand{\code}[1]{\texttt{#1}}
+\begin{document}
+\frontmatter
+\tableofcontents
+\mainmatter
+\chapter{Tools}
+\begin{itemize}
+  \item \code{make} builds.
+  \item \code{latexmk} too.
+
+\chapter{Data}
+The file \code{raw_data.csv} is read once.
+%^ tex Missing $ inserted
+%^ may raised-error
+\section{Cleaning}
+%^ may raised-error
+Rows with a # are comments.
+%^ tex You can't use
+%^ may raised-error
+\backmatter
+\chapter{Thanks}
+To the lab.
+\end{document}
+%^ tex@9 \begin{itemize} on input line 9 ended by \end{document}
+%^ may open-at-end
+%^ may environment-mismatch

@@ -1,0 +1,28 @@
+%! after: any
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\important}[1]{\textbf{Important:} #1}
+\newcommand{\code}[1]{\texttt{#1}}
+\begin{document}
+\section{Running the scripts}
+The script \verb|run_all.sh| starts the whole chain.
+
+\important{Call \verb|make clean| before a release.}
+%^ tex \verb ended by end of line
+%^ may raised-error
+
+Afterwards the folder \code{out} is empty.
+
+\begin{figure}
+  \centering
+  \fbox{\code{log}}
+  \caption{The log file written by \verb|run_all.sh|.}
+%^ tex \verb illegal in argument
+%^ may raised-error
+%^ may math-still-open
+  \label{fig:log}
+\end{figure}
+
+Figure~\ref{fig:log} shows the result.
+\end{document}
+%^ may raised-error

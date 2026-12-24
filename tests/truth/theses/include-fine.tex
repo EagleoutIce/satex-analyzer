@@ -1,0 +1,27 @@
+\begin{filecontents*}[overwrite]{part-one.tex}
+\chapter{First part}\label{ch:first}
+Text of the first part, see Chapter~\ref{ch:second}.
+\end{filecontents*}
+\begin{filecontents*}[overwrite]{part-two.tex}
+\chapter{Second part}\label{ch:second}
+Text of the second part.
+\end{filecontents*}
+\begin{filecontents*}[overwrite]{macros.tex}
+\newcommand{\sys}{\textsc{Relay}}
+\end{filecontents*}
+\documentclass{report}
+\usepackage{makeidx}
+\input{macros}
+\includeonly{part-one,part-two}
+\makeindex
+\begin{document}
+\tableofcontents
+\sys{} is described in Chapter~\ref{ch:first}.\index{Relay@\sys}
+\include{part-one}
+\include{part-two}
+\appendix
+\chapter{Notes}\label{app:notes}
+Appendix~\ref{app:notes} is short.
+\IfFileExists{extra.tex}{\input{extra}}{No extra notes.}
+\InputIfFileExists{local-notes}{}{}
+\end{document}

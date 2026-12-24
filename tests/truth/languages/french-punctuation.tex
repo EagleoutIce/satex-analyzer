@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{csquotes}
+\usepackage{hyperref}
+\newcommand{\voir}[1]{voir la section~\ref{#1}}
+\begin{document}
+\section{Méthode : une vue d'ensemble}
+\label{sec:methode}
+Que mesure-t-on ? La dérive ; rien d'autre ! Le rapport est de 3:1.
+\og Une phrase entre guillemets\fg{} et \enquote{une autre}.
+L'adresse est \url{http://example.org/a:b;c?d!e}.
+\section{Résultats}
+\label{sec:resultats}
+Pour le principe, \voir{sec:methode}. Pour les nombres, \voir{sec:result}.
+%^ undefined-reference sec:result
+Le \ieme{} essai et le 1\ier{} groupe sont décrits au \no 4.
+La valeur $x_1$ reste stable ; on écrit M\up{me} et M.~\bsc{Martin}.
+\end{document}

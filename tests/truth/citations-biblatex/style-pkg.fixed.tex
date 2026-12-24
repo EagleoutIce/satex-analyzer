@@ -1,0 +1,14 @@
+%! files: refs.bib labbib.sty
+\documentclass{article}
+\usepackage{labbib}
+\addbibresource{refs.bib}
+\DefineBibliographyStrings{english}{bibliography = {Sources}}
+\AtEveryBibitem{\clearfield{issn}}
+\DeclareFieldFormat{title}{\mkbibemph{#1\isdot}}
+\renewcommand*{\bibfont}{\small}
+\defbibnote{labnote}{Only works read in full.}
+\begin{document}
+\section{Survey}
+\labcite{brook2010} and \labcite{quill2001} report the same.
+\printbibliography[prenote=labnote]
+\end{document}

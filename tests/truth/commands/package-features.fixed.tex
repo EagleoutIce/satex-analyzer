@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage{etoolbox}
+\usepackage{mathtools}
+\usepackage{xspace}
+\DeclarePairedDelimiter{\abs}{\lvert}{\rvert}
+\DeclarePairedDelimiterX{\inner}[2]{\langle}{\rangle}{#1,\delimsize\vert #2}
+\newtoggle{draft}
+\toggletrue{draft}
+\newcommand{\engine}{Quillon\xspace}
+\robustify{\engine}
+\pretocmd{\engine}{Project }{}{}
+\DeclareMathOperator{\argmax}{arg\,max}
+\DeclareMathOperator{\Prob}{P}
+\csdef{note@a}{first}
+\begin{document}
+\section{The \engine{} design}
+\iftoggle{draft}{Draft.}{Final.} \engine{} is fast.
+
+$\abs{x} + \abs*{\frac{a}{b}} + \abs[\Big]{y} + \inner*{u}{v} + \argmax_x f(x)$
+
+\ifcsdef{note@a}{\csuse{note@a}}{none} and \csuse{note@b}.
+
+The value $\Pr(A)$ is small.
+
+\ifdef{\engine}{yes}{no}, \ifundef{\Missing}{absent}{present}.
+\end{document}

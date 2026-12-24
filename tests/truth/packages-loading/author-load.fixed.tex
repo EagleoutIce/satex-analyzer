@@ -1,0 +1,12 @@
+%! files: grpstyle.sty
+\documentclass{article}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage{grpstyle}
+\geometry{a4paper,margin=25mm}
+\newcommand{\report}[1]{Report of the \dept{#1} group}
+\usepackage{xr-hyper}
+\usepackage{hyperref}
+\begin{document}
+\section{\report{hydrology}}
+Data are at \url{https://example.org/data/long/path/to/the/archive}.
+\end{document}

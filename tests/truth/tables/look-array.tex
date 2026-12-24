@@ -1,0 +1,27 @@
+\documentclass{article}
+\usepackage{array}
+\newcolumntype{R}{>{\raggedleft\arraybackslash}p{2cm}}
+\newcolumntype{M}{>{$}c<{$}}
+\newcommand{\pair}[1]{\multicolumn{2}{|c|}{#1}}
+\begin{document}
+\section{Columns that look odd}
+\begin{tabular}{|*{2}{M|}@{\ }r@{.}l|R|}
+  \hline\hline
+  x_1 & \alpha^2 & 3 & 14 & a\newline b \\*
+  \cline{1-2}\cline{5-5}
+  y & z & \pair{no decimals} \\[2pt]
+  \multicolumn{1}{|l}{w} & v & 1 & 5 & tail \tabularnewline
+  \hline
+\end{tabular}
+
+\begin{tabular}{>{\centering}p{3cm}>{\raggedright}p{3cm}}
+  left \& right & 50\% \tabularnewline
+  {[a]} & line one \newline line two \tabularnewline
+\end{tabular}
+
+\begin{tabular}{@{}l!{\vrule width 1pt}m{2cm}b{2cm}@{}}
+  \verb|a & b \\ %| & mid & low \\
+  \extracolsep{0pt}two & & \\
+  \\
+\end{tabular}
+\end{document}

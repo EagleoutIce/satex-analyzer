@@ -1,0 +1,26 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{makeidx}
+\makeindex
+\newcommand{\idx}[1]{\index{#1}}
+\newcommand{\aside}[1]{\footnote{#1}}
+\begin{document}
+\section{Method}\label{sec:method}
+We asked forty volunteers about their reading habits \aside{All names were removed.}.
+%^ space-before-command
+Each one chose a time slot \index{slot} and a room.
+%^ space-before-command
+Answers were typed directly into a form(no paper was used).
+%^ parenthesis-spacing
+The pilot run ( held in June ) took an hour.
+%^ parenthesis-spacing
+Two forms were lost !
+%^ space-before-punctuation
+The rest, see Section 1, were complete.
+%^ hand-written-reference
+Smith et. al. report similar numbers.
+%^ et-al
+%^ may sentence-spacing
+One plural(s) stays, as does the call $f( x )$ in math.
+The entry\index{entry} is indexed, and the claim\footnote{Checked twice.} holds.
+\end{document}

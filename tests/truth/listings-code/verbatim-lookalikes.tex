@@ -1,0 +1,29 @@
+\documentclass{article}
+\usepackage{fancyvrb}
+\usepackage{listings}
+\begin{document}
+\VerbatimFootnotes
+\section{What a source file may hold}
+Everything below is shown, not executed.\footnote{The mark \verb|\end{document}| is text here.}
+\begin{verbatim}
+\end{document}
+} } { \ref{nowhere} $ x_
+\begin{itemize} % never closed
+\end{verbatim}
+Inline forms take any delimiter: \verb"\label{x}", \verb?$^_?, \verb1a#b1.
+Braces work with \lstinline!f(x) { return x_1; }! as well.
+\begin{lstlisting}[language=C]
+/* \end{verbatim} and \cite{none} */
+#define SQ(x) ((x)*(x))  // 100% text
+\end{lstlisting}
+A listing may also sit on one line with \lstinline|#include <a_b.h>|.
+The last block uses its own options.
+\begin{Verbatim}[frame=single,commandchars=\\\{\}]
+\textbf{make} clean \{all\}
+\end{Verbatim} and then run the tests.
+%^ tex FancyVerb Error
+%^ may raised-error
+%^ may ignored-verbatim-tail
+See Section~\ref{sec:shown}.
+%^ undefined-reference sec:shown
+\end{document}

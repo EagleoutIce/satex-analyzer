@@ -1,0 +1,38 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\begin{document}
+\section{Tides}
+We walk at low water.
+\section{Shells}
+\label{sec:shells}
+\begin{figure}[ht]
+  \centering
+  \begin{subfigure}{0.4\textwidth}
+    \rule{2cm}{2cm}
+    \caption{A cockle.}\label{fig:cockle}
+  \end{subfigure}
+  \begin{subfigure}{0.4\textwidth}
+    \rule{2cm}{2cm}
+    \caption{A whelk.}\label{fig:cockle}
+%^ duplicate-label fig:cockle
+  \end{subfigure}
+  \caption{Two shells.}\label{fig:shells}
+\end{figure}
+\begin{center}
+  \label{tab:finds}
+%^ unnumbered-label tab:finds
+  \captionof{table}{Finds per tide.}
+  \begin{tabular}{lr}
+    low & 7 \\
+    high & 1
+  \end{tabular}
+\end{center}
+Figure~\ref{fig:shells} has parts~\subref{fig:cockle}
+and~\subref{fig:whelk};
+%^ undefined-reference fig:whelk
+Table~\ref{tab:finds} counts them.
+%^ may reference-name-mismatch
+\end{document}

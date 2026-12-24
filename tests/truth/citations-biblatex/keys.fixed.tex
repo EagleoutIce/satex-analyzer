@@ -1,0 +1,22 @@
+%! files: refs.bib keys-defs-fixed.inc
+\documentclass{report}
+\usepackage[backend=biber,style=numeric-comp]{biblatex}
+\addbibresource{refs.bib}
+\setlength{\emergencystretch}{3em}
+\input{keys-defs-fixed.inc}
+\newcommand{\see}[1]{(see~\cite{#1})}
+\begin{document}
+\chapter{Method}
+The handbook~\cite{quill2001} sets the frame, and the tide study
+agrees\footnote{Compare the earlier account in~\cite{quill2001}.}.
+We follow the usual route \see{brook2010}.
+\begin{figure}
+  \centering
+  \rule{4cm}{2cm}
+  \caption{Redrawn after \textcite{ember2019}.}
+\end{figure}
+\section{Data}
+The primary source is \citeauthor{\mainsource}.
+Several more agree~\parencites{quill2001}{brook2010, ember2019}.
+\printbibliography
+\end{document}

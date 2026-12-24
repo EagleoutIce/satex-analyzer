@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{cprotect}
+\newcommand{\tool}{\verb|gcc -O2|}
+\newcommand{\hint}[1]{\marginpar{\footnotesize #1}}
+\begin{document}
+\section{Compiler flags}
+We always build with \tool{} and keep warnings on.
+%^ tex \verb ended by end of line
+%^ may raised-error
+The flag \verb|-Wall| is added by the makefile.\hint{See the manual.}
+\cprotect\footnote{The variable \verb|CC| selects the compiler.}
+Settings are read from the environment first.
+
+\begin{figure}[t]
+  \centering
+  \rule{3cm}{1cm}
+  \caption{Timing of a full build.}
+  \label{fig:build}
+\end{figure}
+
+Figure~\ref{fig:build} shows the timing.
+The linker is faster.\footnote{Use \verb|-fuse-ld=lld| to switch.}
+%^ tex \verb illegal
+%^ may raised-error
+\end{document}

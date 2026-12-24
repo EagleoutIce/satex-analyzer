@@ -1,0 +1,25 @@
+\documentclass[11pt,parskip=half,listof=totoc]{scrbook}
+\usepackage[automark]{scrlayer-scrpage}
+\setkomafont{chapters}{\LARGE}
+%^ tex can't be set
+%^ may raised-error
+\addtokomafont{caption}{\small}
+\KOMAoptions{parskipp=half}
+%^ tex unknown option
+%^ may raised-error
+\clearpairofpagestyles
+\ohead{\headmark}
+\newcommand{\important}[1]{{\bf #1}}
+\begin{document}
+\frontmatter
+\tableofcontents
+\mainmatter
+\chapter{Aim}
+\important{We measure latency.}
+%^ tex undefined old font command
+%^ may raised-error
+\addsec{Outlook}
+The next step is in \autoref{sec:next}.
+%^ tex Undefined control sequence
+%^ undefined-control-sequence autoref
+\end{document}

@@ -1,0 +1,18 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{varioref}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\begin{document}
+\section{Knots}
+\label{sec:knots}
+\begin{enumerate}
+  \item Make a loop.\label{step:loop}
+  \item Pull the end through.\label{step:pull}
+\end{enumerate}
+\begin{itemize}
+  \item Use dry rope.
+\end{itemize}
+Repeat \cref{step:loop} after \cref{step:pull}, using dry rope,
+and see \vref{sec:knots}.
+\end{document}

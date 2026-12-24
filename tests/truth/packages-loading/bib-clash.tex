@@ -1,0 +1,16 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[backend=biber,style=authoryear]{biblatex}
+\usepackage{natbib}
+%^ raised-error already defined
+%! after: any
+\addbibresource{refs.bib}
+\newcommand{\src}[1]{\cite{#1}}
+\begin{document}
+%^ tex@5 Incompatible package 'natbib'
+%^ may raised-error
+\section{Related work}
+The method follows~\src{doe}.
+\printbibliography
+\end{document}

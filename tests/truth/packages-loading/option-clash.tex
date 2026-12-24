@@ -1,0 +1,24 @@
+%! files: house-preamble.sty
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{house-preamble}
+\usepackage{booktabs}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[demo]{graphicx}
+%^ option-clash
+\begin{document}
+%^ tex@7 Option clash for package graphicx
+\section{Survey}
+The \hl{marked} values come from the second pass.
+\begin{tabular}{ll}
+\toprule
+site & count \\
+\midrule
+north & 4 \\
+\bottomrule
+\end{tabular}
+\usepackage{siunitx}
+%^ package-after-preamble
+%^ tex Can be used only in preamble
+%^ may sentence-capital
+\end{document}

@@ -1,0 +1,27 @@
+\documentclass{article}
+\usepackage{fancyvrb}
+\newsavebox{\codebox}
+\begin{document}
+\section{Framed code}
+A box filled by an environment keeps its verbatim content:
+\begin{lrbox}{\codebox}
+\begin{minipage}{4cm}
+\begin{verbatim}
+a_1 = {b & c} % d
+\end{verbatim}
+\end{minipage}
+\end{lrbox}
+
+\noindent\fbox{\usebox{\codebox}}
+
+The same code is also framed with a helper of our own, built the same way.
+\begin{lrbox}{\codebox}
+\begin{minipage}{6cm}
+\begin{verbatim}
+a_1 = {b & c} % d
+\end{verbatim}
+\end{minipage}
+\end{lrbox}
+
+\noindent\fbox{\usebox{\codebox}}
+\end{document}

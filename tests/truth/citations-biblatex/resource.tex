@@ -1,0 +1,15 @@
+%! files: refs.bib extra.bib
+\documentclass{article}
+\usepackage{biblatex}
+\addbibresource{refs.bib}
+\addbibresource{extra}
+%^ missing-database extra
+\newcommand{\alsoload}{\addbibresource{refs.bib}}
+%^ duplicate-bibliography-load
+\alsoload
+\begin{document}
+\section{Note}
+The handbook~\cite{quill2001} is enough.
+%^ missing-bibliography quill2001
+We never print the list, so readers see only the number.
+\end{document}

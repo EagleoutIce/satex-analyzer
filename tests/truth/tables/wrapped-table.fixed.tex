@@ -1,0 +1,17 @@
+\documentclass{article}
+\newcommand{\framed}[1]{\fbox{\begin{tabular}{ll}#1\end{tabular}}}
+\begin{document}
+\section{Shell commands}
+\framed{%
+  list & \texttt{ls -a} \\
+  copy & cp \\
+}
+
+\begin{table}[h]
+  \begin{tabular}{ll}
+    move & mv \\
+    link & \begin{tabular}{l} ln \\ ln -s \end{tabular} \\
+  \end{tabular}
+  \caption{More commands}
+\end{table}
+\end{document}

@@ -1,0 +1,33 @@
+\documentclass{article}
+\usepackage{listings}
+\lstloadlanguages{Python,C}
+\lstdefinestyle{base}{basicstyle=\ttfamily\small,columns=fullflexible}
+\lstdefinestyle{c-style}{style=base,language=C,morekeywords={uint8_t}}
+\lstMakeShortInline[style=c-style]"
+\newcommand{\field}[1]{\textsf{#1}}
+\begin{document}
+\section{Data layout}
+The header holds "uint8_t flags;" and "char name[16]; /* x_y */" in that order.
+Both fields are described in the table below.
+
+\begin{tabular}{ll}
+  \field{flags} & "if (f & 0x01) { g(); }" \\
+  \field{name}  & "strncpy(p->name, s, 15);" \\
+\end{tabular}
+
+\lstDeleteShortInline"
+A quoted \texttt{"word"} is now ordinary text again.
+\begin{lstlisting}[style=c-style,morecomment={[l]\%}]
+uint8_t mask = 0x0F;  % extra comment sign
+\end{lstlisting}
+
+\begin{lstlisting}[style=base,language=Haskel]
+main = putStrLn "done"
+\end{lstlisting}
+%^3 tex Couldn't load requested language
+%^3 may unknown-code-language
+%^3 may raised-error
+\lstinputlisting[style=cstyle]{\jobname.tex}
+%^ tex style cstyle undefined
+%^ may raised-error
+\end{document}

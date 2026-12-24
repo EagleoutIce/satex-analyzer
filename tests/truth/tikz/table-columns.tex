@@ -1,0 +1,26 @@
+\documentclass{article}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{pgfplotstable}
+\pgfplotstableread{
+  hour temp rain
+  6    11   0.2
+  9    14   0.0
+  12   19   0.0
+  15   21   1.4
+}\weather
+\begin{document}
+\section{Weather on the field}
+The readings of one day are plotted below.
+
+\begin{tikzpicture}
+  \begin{axis}[xlabel={hour}, ylable={degrees}]
+    \addplot table[x=hour, y=temp] {\weather};
+    \addplot table[x=hour, y=wind] {\weather};
+%^ tex Could not retrieve column
+%^ may raised-error
+  \end{axis}
+%^ tex@17 I do not know the key '/tikz/ylable'
+%^ may raised-error
+\end{tikzpicture}
+\end{document}

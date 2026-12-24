@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[tracking=true,kerning=true,spacing=true]{microtype}
+\SetTracking{encoding=T1, shape=sc}{40}
+\SetProtrusion{encoding=T1, family=lmr}{- = {0,600}}
+\DeclareMicrotypeSet{mine}{encoding=T1, family={rm*}}
+\UseMicrotypeSet[protrusion]{mine}
+\microtypecontext{spacing=nonfrench}
+\begin{document}
+\section{Spacing}
+\DeclareMicrotypeSet{late}{encoding=T1}
+%^ tex Can be used only in preamble
+%^ may raised-error
+\textsc{Small capitals} get a little air between them.
+\textls[60]{LETTERS} and \textls*{MORE LETTERS} are spaced by hand.
+{\lsstyle A whole group, too.}
+\microtypesetup{protrusion=false}
+\tableofcontents
+\microtypesetup{protrusion=true}
+\leftprotrusion{Q}uoted material may hang into the margin.
+\end{document}

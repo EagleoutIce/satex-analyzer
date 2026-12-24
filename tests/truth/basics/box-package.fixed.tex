@@ -1,0 +1,18 @@
+\documentclass{article}
+\makeatletter
+\newenvironment{callout}
+  {\begin{center}\begin{minipage}{0.8\linewidth}}
+  {\end{minipage}\end{center}}
+\newcommand{\hl@start}{\bgroup\bfseries}
+\newcommand{\hl@stop}{\egroup}
+\newcommand{\important}{\hl@start Important: }
+\makeatother
+\begin{document}
+\section{Safety}
+{\important Wear goggles at all times.\egroup}
+
+Gloves are optional.
+\begin{callout}
+  The fume hood must be running.
+\end{callout}
+\end{document}

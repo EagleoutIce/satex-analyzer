@@ -1,0 +1,19 @@
+%! files: nbhelp.sty
+%! runs: 2
+\documentclass{article}
+\usepackage{nbhelp}
+\begin{document}
+\bird{heron}{Grey heron}
+It stands still for an hour.
+\bird{coot}{Coot}
+It quarrels with everyone.
+\bird{heron}{Purple heron}
+%^ duplicate-label bird:heron
+It is rare here.
+\section{Notes}
+\label{sec:notes}
+The \birdref{coot} nests early; the \birdref{Coot} is seen
+%^ undefined-reference bird:Coot
+all year. Compare the \birdref{bird:heron} too.
+%^ undefined-reference bird:bird:heron
+\end{document}

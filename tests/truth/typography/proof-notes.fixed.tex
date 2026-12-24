@@ -1,0 +1,18 @@
+%! runs: 2
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage{cleveref}
+\newcommand{\nrm}[1]{\lVert #1 \rVert}
+\begin{document}
+\section{Bounds}\label{sec:bounds}
+Let $x$ be a vector with $\nrm{x} \le 1$. Then the bound holds.
+We have
+\begin{align}
+  f(x) &= \nrm{x}^2, \label{eq:a}\\
+  g(x) &= \max(0, f(x)). \label{eq:b}
+\end{align}
+By \crefrange{eq:a}{eq:b} and \cref{sec:bounds,eq:a} the claim follows.
+It also follows from equation~\eqref{eq:a}.
+The sum $1 + 2 + \dots + n$ is bounded as well.
+The constant is at most $2\times$ larger.
+\end{document}

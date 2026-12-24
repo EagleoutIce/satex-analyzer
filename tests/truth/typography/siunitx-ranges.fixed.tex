@@ -1,0 +1,16 @@
+\documentclass{article}
+\usepackage{siunitx}
+\sisetup{range-phrase=--, range-units=single, per-mode=symbol}
+\newcommand{\tol}{\qty{0.05}{\milli\metre}}
+\begin{document}
+\section{Tolerances}
+The plates measure \qtyproduct{20 x 30 x 2}{\milli\metre} each.
+Holes of \qtylist{3;4;5}{\milli\metre} are drilled at \qtyrange{900}{1200}{\per\minute}.
+The feed stays below \qty{2.5}{\metre\per\second} at all times.
+Tilt the head by \ang{1;30;} and keep within \tol{} of the mark.
+Parts \numrange{4}{9} are spare.
+The clamp is rated for \num{1.5e3} cycles at \qty{80}{\percent} load.
+A test piece of \qtyproduct{4 x 4}{\centi\metre} shows the finish.
+The coolant runs at \qty{5}{\litre} per minute.
+Rework costs about 15\% of a new plate, so we scrap it.
+\end{document}

@@ -1,0 +1,20 @@
+\documentclass{article}
+\input{thesis-defs}
+\begin{document}
+\section{Results}
+The reaction yields \product{} and water.
+\begin{findings}
+  The yield depends on temperature.
+\end{findings}
+%^ tex missing \item
+%^ raised-error missing \item
+The second run used \chem{H_2O
+%^ raised-error Paragraph ended before \chem
+
+%^ tex@11 Paragraph ended before \chem was complete
+%^ may raised-error
+as solvent.}
+%^ may raised-error
+\end{document}
+%! files: thesis-defs.tex
+%! after: any

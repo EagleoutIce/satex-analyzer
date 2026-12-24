@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{amsmath,bm}
+\makeatletter
+\newcommand{\vect}[1]{\bm{#1}}
+\newcommand{\dd}{\@ifnextchar^{\DIfF}{\DIfF^{}}}
+\def\DIfF^#1{\mathop{}\!\mathrm{d}^{#1}}
+\makeatother
+\newcommand{\ts}[1]{\ifmmode _{\text{#1}}\else\textsubscript{#1}\fi}
+\newcommand{\bmat}{\begin{bmatrix}}
+\newcommand{\emat}{\end{bmatrix}}
+\newcommand{\be}{\begin{equation}}
+\newcommand{\ee}{\end{equation}}
+\begin{document}
+\section{Shorthands}
+The water H\ts{2}O enters with mass $m\ts{in}$ and velocity $\vect{v}_0$.
+\be
+  M \dd^2 x = \bmat 1 & 0 \\ 0 & 1 \emat \vect{f} \dd t^2 .
+\ee
+\be
+  \int_0^1 x \dd x = \frac12 \quad \text{and} \quad {\vect{v}^2}^{\top} = 0
+\ee
+The first component is ${\vect{v}_0}_x$.
+\end{document}

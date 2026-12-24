@@ -1,0 +1,32 @@
+\documentclass{article}
+\usepackage{fancyvrb}
+\DefineVerbatimEnvironment{shell}{Verbatim}{fontsize=\small,xleftmargin=2em}
+\fvset{numbersep=4pt}
+\begin{document}
+\SaveVerb{cmd}|make -j4 && ./run_tests|
+\section{Running \protect\UseVerb{cmd}}
+The command \UseVerb{cmd} builds and tests in one step.
+\begin{VerbatimOut}{generated.cfg}
+jobs = 4
+target = run_tests
+\end{VerbatimOut}
+The file written above is read back with numbers:
+\VerbatimInput[numbers=left,firstline=1,lastline=2]{generated.cfg}
+\begin{shell}
+$ cat generated.cfg | grep jobs
+\end{shell}
+A second file comes from the repository and is missing here:
+\VerbatimInput{config/defaults.cfg}
+%^ tex FancyVerb Error
+%^ may raised-error
+%^ may unresolved-file
+\begin{Verbatim}[fontsize=\smal]
+left = right
+\end{Verbatim}
+%^3 tex Undefined control sequence
+%^3 may undefined-control-sequence
+%^3 may raised-error
+The list of saved boxes ends with \UseVerb{other}.
+%^ tex FancyVerb Error
+%^ may raised-error
+\end{document}

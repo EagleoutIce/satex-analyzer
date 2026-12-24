@@ -1,0 +1,22 @@
+\documentclass{report}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\newcommand{\shortcap}[1]{\caption[#1]{#1 Measured on the test bench.}}
+\begin{document}
+\chapter{Results}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.5\textwidth]{example-image}
+  \shortcap{The bench.}
+\end{figure}
+
+\noindent\fbox{\begin{minipage}{0.8\textwidth}
+  \begin{center}
+    \includegraphics[width=3cm]{example-image}
+  \end{center}
+\end{minipage}}
+
+The sensor is mounted below the table.
+\captionof{figure}{The sensor.}
+\end{document}

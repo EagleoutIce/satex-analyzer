@@ -1,0 +1,20 @@
+\documentclass[11pt]{article}
+\usepackage{a4wide}
+%^ norule: a4wide is obsolete (l2tabu 1.1: use the class option a4paper); it has no successor package, so package-successor does not apply
+\usepackage{epsfig}
+%^ package-successor
+\usepackage{subfigure}
+%^ package-successor
+\usepackage{times}
+%^ package-successor
+\usepackage{fancyheadings}
+%^ package-successor
+\begin{document}
+\section{Apparatus}
+\begin{figure}
+  \subfigure[left]{\rule{2cm}{1cm}}
+  \subfigure[right]{\rule{2cm}{1cm}}
+  \caption{Two views of the rig.}
+\end{figure}
+The rig was calibrated twice.
+\end{document}

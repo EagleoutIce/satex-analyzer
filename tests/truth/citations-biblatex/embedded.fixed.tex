@@ -1,0 +1,19 @@
+\begin{filecontents}[overwrite]{embedded-fixed.bib}
+@misc{note1,
+  author = {Fay Gale},
+  title = {Field Notes},
+  date = {2020-12},
+}
+@misc{note3,
+  author = {Hart, I.},
+  title = {More Notes},
+  date = {2021-01-13},
+}
+\end{filecontents}
+\documentclass{article}
+\usepackage{biblatex}
+\addbibresource{embedded-fixed.bib}
+\begin{document}
+The notes~\cite{note1} and their sequel~\cite{note3} disagree.
+\printbibliography
+\end{document}

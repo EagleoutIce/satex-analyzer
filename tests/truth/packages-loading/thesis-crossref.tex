@@ -1,0 +1,22 @@
+\documentclass[11pt]{report}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage[capitalise]{cleveref}
+\newcommand{\term}[1]{\emph{#1}}
+\usepackage{amsmath}
+\usepackage[colorlinks]{hyperref}
+\begin{document}
+%^ tex@4 cleveref must be loaded after hyperref
+%^ tex@4 cleveref must be loaded after amsmath
+%^ may raised-error
+\chapter{Rates}\label{ch:rates}
+We call the quotient the \term{flux ratio}.
+\begin{equation}\label{eq:flux}
+  r = \frac{a}{b}
+\end{equation}
+As \cref{eq:flux} shows in \cref{ch:rates}, the ratio is fixed.
+\usepackage{booktabs}
+%^ may sentence-capital
+%^ package-after-preamble
+%^ tex Can be used only in preamble
+\end{document}

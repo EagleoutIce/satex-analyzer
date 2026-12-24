@@ -1,0 +1,28 @@
+\documentclass{article}
+\usepackage{listings}
+\usepackage{xcolor}
+\lstdefinestyle{thesis}{
+  language=Python,
+  numbers=left,
+  escapeinside={(*@}{@*)},
+  moredelim=[is][\bfseries]{[*}{*]},
+  literate={->}{{$\rightarrow$}}2 {<=}{{$\leq$}}2,
+  keywordstyle=\color{blue},
+}
+\lstset{style=thesis}
+\begin{document}
+\section{The search routine}
+\begin{lstlisting}[caption={Binary search},label={lst:search}]
+def search(a, k) -> int:        (*@\label{ln:head}@*)
+    lo, hi = 0, len(a)
+    while [*lo <= hi*]:           (*@\label{ln:loop}@*)
+        mid = (lo + hi) // 2      (*@\label{ln:mid}@*)
+    return -1
+\end{lstlisting}
+Listing~\ref{lst:search} starts in line~\ref{ln:head} and halves in line~\ref{ln:mid}.
+The loop begins in line~\ref{ln:loop}.
+The same routine in the appendix:
+\begin{lstlisting}[style=thesis]
+print(search([1, 2], 2))
+\end{lstlisting}
+\end{document}

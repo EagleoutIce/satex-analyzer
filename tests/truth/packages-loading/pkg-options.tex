@@ -1,0 +1,14 @@
+%! files: kvtool.sty
+\documentclass{article}
+\usepackage[stage=final,loud]{kvtool}
+\usepackage{xcolor}
+\newcommand{\mark}[1]{\fbox{#1}}
+%^ already-defined
+%^ tex Command \mark already defined
+\usepackage[stage=review]{kvtool}
+%^ option-clash
+\begin{document}
+%^ tex@8 Option clash for package kvtool
+\section{Status}
+Stage: \stagetag
+\end{document}

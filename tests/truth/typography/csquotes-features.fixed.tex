@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage[autostyle]{csquotes}
+\usepackage{url}
+\MakeOuterQuote{"}
+\MakeInnerQuote{|}
+\begin{document}
+\section{Sources}
+The guide calls this "a quiet release" and nothing more.
+The review says "the word |stable| was chosen with care" twice.
+\textquote[Guide, p.~4]{No file is removed without notice}
+The page \url{http://example.org/a--b/c...d} stays as it is.
+We typed \verb|x - y... "z"| at the prompt.
+\begin{verbatim}
+for i in 1 2 3; do echo "n = $i" ; done
+\end{verbatim}
+\blockquote{Keep the old files for one year, then ask again.}
+Run \texttt{make test --jobs=2} before you tag.
+The team met twice a week, then stopped.
+Nothing else changed, as far as we know.
+\end{document}

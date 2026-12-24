@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{graphicx}
+\newcommand{\widefig}[1]{\includegraphics[width=1.3\textwidth,height=3cm]{#1}}
+\begin{document}
+\section{Map}
+The whole route is drawn below.
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\textwidth,height=3cm]{example-image}
+  \caption{The route from the harbour to the castle.}
+\end{figure}
+\begin{figure}[ht]
+  \makebox[\textwidth][c]{\widefig{example-image}}
+  \caption{The same route, deliberately reaching into both margins.}
+\end{figure}
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\textwidth]{example-image}
+  \caption{The harbour.}
+\end{figure}
+\end{document}

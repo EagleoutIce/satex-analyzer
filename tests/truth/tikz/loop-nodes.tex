@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage{tikz}
+\newcommand{\station}[2]{\node[draw, circle] (s#1) at (#2,0) {#1};}
+\begin{document}
+\section{A tram line}
+The line has four stops.
+
+\begin{tikzpicture}
+  \foreach \i in {1,...,4} {
+    \station{\i}{2*\i}
+  }
+  \foreach \a/\b in {1/2, 2/3, 3/4} {
+    \draw (s\a) -- (s\b);
+  }
+  \draw[dashed] (s4) to[bend left] (s0);
+%^ tex No shape named `s0' is known
+%^ may raised-error
+  \node[above] at (s5.north) {planned};
+%^ tex No shape named `s5' is known
+%^ may raised-error
+\end{tikzpicture}
+\end{document}

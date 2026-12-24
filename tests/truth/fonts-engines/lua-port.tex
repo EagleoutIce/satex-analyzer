@@ -1,0 +1,30 @@
+%! engine: lualatex
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{fontspec}
+\DeclareUnicodeCharacter{2212}{\ensuremath{-}}
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+%^ may raised-error
+\pdfcompresslevel=9
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+%^ may raised-error
+\newcommand{\framed}[1]{\pdfliteral{q 0.4 w}#1\pdfliteral{Q}}
+%^ may undefined-control-sequence
+\newcommand{\pagestamp}{\the\pdflastxpos}
+\begin{document}
+\section{Notes}
+The thesis was first written for another engine.
+It now needs system fonts, so it is built with LuaLaTeX.
+\subsection{Boxes}
+The result is stated in the box below.
+\begin{center}
+  \framed{No drift was found.}
+%^ tex@13 Undefined control sequence
+%^ may undefined-control-sequence
+%^ may raised-error
+\end{center}
+\subsection{Layout}
+The margins were left as the class sets them.
+\end{document}

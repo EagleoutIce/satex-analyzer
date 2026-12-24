@@ -1,0 +1,15 @@
+\documentclass{article}
+\usepackage{tikz}
+\begin{document}
+\section{Beads on a string}
+Five beads hang at equal distance.
+
+\begin{tikzpicture}
+  \draw (0,0) -- (6,0);
+  \foreach \x in {1,...,5} {
+    \fill[red] (\x,0) circle (3pt);
+    \node[below] at (\x,-0.2) {\x};
+  }
+  \node[above] at (3,0.3) {last bead: 5};
+\end{tikzpicture}
+\end{document}

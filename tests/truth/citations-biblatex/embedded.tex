@@ -1,0 +1,23 @@
+\begin{filecontents}[overwrite]{embedded-own.bib}
+@misc{note1,
+  author = {Fay Gale},
+  title = {Field Notes},
+  date = {12/2020},
+}
+@misc{note2,
+  author = {Hart, I, J, K},
+  title = {More Notes},
+  date = {2021-13-01},
+}
+\end{filecontents}
+%^8 invalid-bibliography-field-value 12/2020
+%^5 invalid-bibliography-field-value Hart
+%^3 invalid-bibliography-field-value 2021-13-01
+\documentclass{article}
+\usepackage{biblatex}
+\addbibresource{embedded-own.bib}
+\begin{document}
+The notes~\cite{note1} and their sequel~\cite{note3} disagree.
+%^ undefined-citation note3
+\printbibliography
+\end{document}

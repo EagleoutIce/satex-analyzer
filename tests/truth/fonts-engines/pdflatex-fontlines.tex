@@ -1,0 +1,28 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\setmainfont{TeX Gyre Pagella}
+%^ tex Undefined control sequence
+%^ may undefined-control-sequence
+%^ may raised-error
+\newcommand{\logline}[1]{\directlua{tex.print("#1")}}
+%^ may undefined-control-sequence
+\newcommand{\headingfont}{\sffamily\bfseries}
+\begin{document}
+{\headingfont Field diary}
+
+The first week was spent setting up the camp.
+Rain fell on three of the seven days.
+
+{\headingfont Second week}
+
+The traps were placed along the stream.
+\logline{traps placed}
+%^ tex@7 Undefined control sequence
+%^ may undefined-control-sequence
+%^ may raised-error
+Twelve animals were counted and released.
+
+{\headingfont Third week}
+
+The count rose to nineteen.
+\end{document}

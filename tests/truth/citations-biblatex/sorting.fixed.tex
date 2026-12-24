@@ -1,0 +1,13 @@
+%! files: refs.bib
+\documentclass{article}
+\usepackage[style=authoryear,sorting=nyt]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+\section{Reading list}
+\textcite{quill2001} and \textcite{brook2010} are required.
+\nocite{ember2019}
+\newrefcontext[sorting=ydnt]
+\printbibliography
+\endrefcontext
+\printbibliography[heading=subbibintoc, type=book]
+\end{document}
