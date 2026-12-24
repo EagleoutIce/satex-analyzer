@@ -1,7 +1,7 @@
 // The satex command line's help from clap's command tree (`satex completions json`): what a word of
 // a command line is, as a card. site.js shows it on the docs' command lines, playground.js on its console.
 (() => {
-  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const esc = self.satexEsc;
   const words = (line) => [...line.matchAll(/\S+/g)].map((m) => ({ text: m[0], from: m.index, to: m.index + m[0].length }));
   /** What the word at `offset` of `line` is: a subcommand, a flag, a flag's value, a query or an argument, with its
    * node in `tree`. A leading `$` and `satex` are skipped; `null` off every word or on an unknown flag. */

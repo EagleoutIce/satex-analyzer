@@ -2,6 +2,7 @@ node_modules/
 out/
 *.vsix
 bin/
+media/escape.js
 media/lengths.js
 media/snapshot.js
 media/views.js

@@ -424,20 +424,22 @@ impl<'a> Checkpoints<'a> {
         let stored =
             (&self.setup, &self.source, self.every, self.steps, &self.used, &self.texts, &self.log, &list, &end);
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
-        let temporary = crate::util::temporary_for(&file);
+        let mut temporary = None;
         let written = (|| -> Result<(), Failure> {
-            std::fs::create_dir_all(&dir)?;
-            let mut out = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
+            crate::util::private_dir(&dir)?;
+            let (path, out) = crate::util::fresh_beside(&file)?;
+            let temporary = temporary.insert(path);
+            let mut out = std::io::BufWriter::new(out);
             postcard::to_io(&label, &mut out)?;
             let mut packer = std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK, self.cfg.limits.workers(8)));
             crate::fixed::shared::with_states(|| postcard::to_io(&stored, &mut packer))?;
             packer.into_inner().map_err(|e| e.into_error())?.finish(&mut out)?;
             std::io::Write::flush(&mut out)?;
-            std::fs::rename(&temporary, &file)?;
+            std::fs::rename(temporary, &file)?;
             Ok(())
         })();
         if let Err(e) = written {
-            let _ = std::fs::remove_file(&temporary);
+            let _ = temporary.map(std::fs::remove_file);
             crate::util::progress::note!("satex: the checkpoints were not written: {e}");
             return;
         }

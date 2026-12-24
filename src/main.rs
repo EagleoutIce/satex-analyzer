@@ -119,6 +119,11 @@ struct Cli {
     /// stderr after the run.
     #[arg(long, global = true, help_heading = "Output")]
     stats_json: bool,
+
+    /// Refuse a command that builds, installs or writes outside the document: `satex gui` runs the page's
+    /// commands so until the user built the folder.
+    #[arg(long, hide = true)]
+    read_only: bool,
 }
 
 impl Cli {
@@ -517,6 +522,10 @@ fn run() -> Result<(), String> {
                 eprintln!("satex: {flag} has no effect here: the command runs no analysis");
             }
         }
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    if cli.read_only && !cli.command.as_ref().is_none_or(Command::reads_only) {
+        return Err(satex::cli::gui::UNTRUSTED.into());
     }
     if let Some(Command::Completions { shell, target }) = &cli.command {
         return completions(shell, target.as_deref());

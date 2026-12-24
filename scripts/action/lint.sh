@@ -9,7 +9,34 @@ read -ra extra <<< "${INPUT_ARGS:-}"
 format="${INPUT_FORMAT:-github}"
 sarif_dir="${INPUT_SARIF_DIR:-satex-sarif}"
 [ -z "${INPUT_FAIL_ON:-}" ] || extra+=(--fail-on "$INPUT_FAIL_ON")
-[ "$format" != sarif ] || mkdir -p "$sarif_dir"
+
+# The files are written to a fresh folder of the runner, and copied into `sarif-dir` at the end: the checkout may hold
+# links, or SARIF files of its own, under those names.
+if [ "$format" = sarif ]; then
+  case "$sarif_dir" in
+    /*) ;;
+    *)
+      at=$sarif_dir
+      while [ "$at" != . ] && [ "$at" != / ]; do
+        if [ -L "$at" ]; then
+          echo "satex: sarif-dir: $at is a link in the checkout, so nothing is written there" >&2
+          exit 2
+        fi
+        at=$(dirname "$at")
+      done
+      ;;
+  esac
+  made=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/satex-sarif.XXXXXX") || exit 2
+  [ -z "${GITHUB_OUTPUT:-}" ] || echo "sarif=$made" >> "$GITHUB_OUTPUT"
+  deliver() {
+    mkdir -p "$sarif_dir" || return
+    for f in "$made"/*.sarif; do
+      [ -f "$f" ] || continue
+      rm -f "$sarif_dir/${f##*/}" && cp "$f" "$sarif_dir/"
+    done
+  }
+  trap deliver EXIT
+fi
 
 status=0 n=0
 worst() { [ "$1" -le "$status" ] || status=$1; }
@@ -29,7 +56,7 @@ run_one() {
 if [ ${#files[@]} -gt 0 ]; then
   for f in "${files[@]}"; do
     n=$((n + 1))
-    run_one "$f" "$sarif_dir/satex-$n.sarif"
+    run_one "$f" "${made:-}/satex-$n.sarif"
     worst $rc
   done
   exit "$status"
@@ -48,12 +75,12 @@ if [ "$rc" -ne 0 ] && [ -n "$roots" ]; then
   IFS=$oldifs
   for f in "${list[@]}"; do
     n=$((n + 1))
-    run_one "$f" "$sarif_dir/satex-$n.sarif"
+    run_one "$f" "${made:-}/satex-$n.sarif"
     worst $rc
   done
   exit "$status"
 fi
 n=1
-if [ "$format" = sarif ]; then cp "$out" "$sarif_dir/satex-1.sarif"; else cat "$out"; fi
+if [ "$format" = sarif ]; then cp "$out" "$made/satex-1.sarif"; else cat "$out"; fi
 cat "$err" >&2
 exit "$rc"

@@ -59,7 +59,7 @@
   /** Whether this site's build has the browser's TeX. `satex gui` compiles with the machine's. */
   const TEX_ON = !!manifest.tex && !manifest.local;
   /** A tip's text as markup: `code` as code, `satex gui` standing out. */
-  const tipHtml = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]).replace(/`([^`]+)`/g, (_, c) => `<code${c.startsWith('satex gui') ? ' class="satex-gui"' : ''}>${c}</code>`);
+  const tipHtml = (t) => self.satexEsc(t).replace(/`([^`]+)`/g, (_, c) => `<code${c.startsWith('satex gui') ? ' class="satex-gui"' : ''}>${c}</code>`);
   const tipNext = self.satexViews.tipBag(manifest.tips ?? []);
   /** How long one tip stays. */
   const TIP_MS = 20000;
@@ -318,7 +318,7 @@
   }
   worker.onmessage = (e) => onWorkerMessage(e);
   worker.onerror = (e) => onWorkerError(e);
-  const escape = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const escape = self.satexEsc;
   // a pill's label: an ignore action by its kind (the rule is named beside it), a fix by its title
   const pillLabel = (a) => (a.data?.ignore ? (/^Ignore rule/.test(a.title) ? 'Ignore rule' : 'Ignore here') : a.title);
   const SEVERITY = ['', 'error', 'warning', 'info', 'hint'];
@@ -1549,7 +1549,7 @@
       let opens = '';
       value = value.replace(/\[([^\]]+)\]\(command:satex\.openDialog\?([^ )]+)[^)]*\)(\n\n---\n\n)?/g, (m, title, q) => {
         const pos = JSON.parse(decodeURIComponent(q))?.[0]?.position;
-        opens += `<p class="sd-hover-open"><a href="#" class="sd-open" data-position='${escape(JSON.stringify(pos))}'>${escape(title)}</a></p>`;
+        opens += `<p class="sd-hover-open"><a href="#" class="sd-open" data-position="${escape(JSON.stringify(pos))}">${escape(title)}</a></p>`;
         return '';
       }).replace(/(?: · )?\[[^\]]+\]\(command:satex\.openView\?[^)\s]+\)/g, '').trim(); // a widget's link: its button below
       const p = position(v.state.doc, pos), found = findingsAt(p.line, p.character);
@@ -15700,12 +15700,13 @@
         return url ? { url, kind: 'img' } : { url: null, kind: 'pdf' };
       },
       download: binaryOf,
-      // an upload lands next to the figure, in place of a file of its name; next to the document when the figure is the installation's
-      upload: async (old, name, bytes) => {
+      // an upload lands next to the figure, over a file of its name only when the user says so; next to the document when the figure is the installation's
+      upload: async (old, name, bytes, sure) => {
         const beside = !!old?.startsWith(`${state.dir}/`), file = beside ? old : path(state.file);
         const at = `${file.slice(0, file.lastIndexOf('/'))}/${name}`;
         if (!at.startsWith(`${state.dir}/`)) throw new Error('the document is outside the project');
         const rel = at.slice(state.dir.length + 1);
+        if ((rel in state.texts || rel in state.bins || state.files.includes(rel)) && !await sure()) return;
         state.bins[rel] = bytes;
         binaries.delete(at);
         post({ type: 'project', dir: state.dir, files: { [rel]: bytes } });
@@ -16124,13 +16125,18 @@
   const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
   const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+  /** Settings as a link carries them: the project's. How the page itself behaves (`playground.*`: compiling while one
+   * types) is each viewer's own choice. */
+  const projectSet = (set) => Object.fromEntries(Object.entries(set).filter(([k]) => !k.startsWith('playground.')));
+  /** A link's settings in place of the viewer's, whose choices for the page stay. */
+  const linked = (set) => ({ ...Object.fromEntries(Object.entries(configSet).filter(([k]) => k.startsWith('playground.'))), ...projectSet(set) });
   async function permalink() {
     sync();
     // the project: an example's changed files, or all of an upload's text files
     const files = state.files.filter((n) => n in state.texts && (state.upload || state.texts[n] !== sampleTexts[n]));
     const data = { x: state.example, r: state.root, l: state.files, p: Object.fromEntries(files.map((n) => [n, state.texts[n]])),
       f: state.file in state.ro ? state.root : state.file, a: args.value, k: manifest.kernels[state.kernel].id, c: editor.cursor(),
-      ...(Object.keys(configSet).length ? { s: configSet } : {}) };
+      ...(Object.keys(projectSet(configSet)).length ? { s: projectSet(configSet) } : {}) };
     const packed = await through(new TextEncoder().encode(JSON.stringify(data)), new CompressionStream('deflate-raw'));
     let s = '';
     for (let i = 0; i < packed.length; i += 0x8000) s += String.fromCharCode(...packed.subarray(i, i + 0x8000));
@@ -16150,9 +16156,9 @@
     const d = draftStore.read(), x = link.x, lost = state.upload ? changedFiles() : [];
     if (x) lost.push(...self.satexDialogs.linkLoss(state.upload ? { ...sampleTexts, ...d.texts } : (draftFlat(), state.texts), (state.upload ? d.lists?.[x] : state.lists[x]) ?? shippedList(x), shippedList(x), sampleTexts, link));
     if (!await replaceOk(x ? `the shared ${x}` : 'the shared project', hash, lost)) return false;
-    const refused = link.s && await configRefused(link.s);
+    const refused = link.s && await configRefused(linked(link.s));
     if (refused) toast(`The link's settings were not applied: ${refused}`);
-    else if (link.s) configKeep(link.s);
+    else if (link.s) configKeep(linked(link.s));
     const k = manifest.kernels.findIndex((x) => x.id === link.k);
     if (k >= 0 && k !== state.kernel) { manualKernel = true; await kernel(k); }
     if (!link.x) {
@@ -16180,30 +16186,29 @@
     await copyNote(link, state.upload ? 'Link copied. It holds the project\'s text files, not its images.' : 'Link copied');
   };
 
-  // A link that opens GitHub's new-issue form, prefilled and short; it posts nothing.
+  // A link that opens GitHub's new-issue form, prefilled and short; it posts nothing. Its words are in the address, so
+  // GitHub has them once the tab opens: the document's text never goes along.
   const issue = (title, body) => window.open(`${manifest.repository ?? 'https://github.com/EagleoutIce/satex-analyzer'}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`, '_blank', 'noopener');
   const versionLine = () => `SaTeX ${document.querySelector('a.version')?.textContent.trim() ?? ''}, kernel ${manifest.kernels[state.kernel]?.label ?? ''}`;
-  $('play-issue').onclick = () => {
-    const text = (state.texts[state.file] ?? '').slice(0, 1500);
-    issue('[playground] ', `${versionLine()}\n\nWhat happened:\n\n\n${state.file}:\n\`\`\`latex\n${text}\n\`\`\`\n`);
-  };
+  $('play-issue').onclick = () => feedback('playground', cursorLine());
   /** Feedback on a plugin's widget (`plugin`, at `line`, 0-based), or a plugin request (`plugin` null): a short form, then
-   * GitHub's issue form in a new tab. The document's text goes along only when the user ticks it, and nothing is sent until they submit there. */
+   * GitHub's issue form in a new tab with what they wrote. The document's text is theirs to copy. */
   function feedback(plugin, line = null) {
     const dlg = $('play-feedback') ?? document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'play-feedback', className: 'cache-dialog feedback-dialog' }));
     const where = line == null ? state.file : `${state.file}:${line + 1}`;
-    dlg.innerHTML = `<header><h3>${plugin ? `Feedback on ${escape(plugin)}` : 'Request a plugin'}</h3><button type="button" class="ghost small" data-close title="Close" aria-label="Close">×</button></header>
-      <form method="dialog" class="fb-form"><p class="muted">${plugin ? `Tell us what to change in this widget. It names the plugin and ${escape(where)}.` : 'Tell us which widget or hover you miss, and for which package or command.'}</p>
+    dlg.innerHTML = `<header><h3>${plugin === 'playground' ? 'Report an issue' : plugin ? `Feedback on ${escape(plugin)}` : 'Request a plugin'}</h3><button type="button" class="ghost small" data-close title="Close" aria-label="Close">×</button></header>
+      <form method="dialog" class="fb-form"><p class="muted">${plugin === 'playground' ? 'Tell us what happened and what you expected. It names the SaTeX version and the kernel.' : plugin ? `Tell us what to change in this widget. It names the plugin and ${escape(where)}.` : 'Tell us which widget or hover you miss, and for which package or command.'}</p>
       <textarea name="what" rows="4" placeholder="${plugin ? 'What did you expect?' : 'What should the plugin do?'}" aria-label="your feedback"></textarea>
-      ${plugin && line != null ? '<label class="fb-snip"><input type="checkbox" name="snip"> include my snippet (the lines around the cursor)</label>' : ''}
-      <p class="muted">Opens GitHub's issue form in a new tab. Nothing is sent until you submit it there.</p>
+      ${plugin && line != null ? '<p class="fb-snip"><button type="button" class="ghost small" name="snip">Copy my snippet</button> <span class="muted">the lines around the cursor, to paste there</span></p>' : ''}
+      <p class="muted">Opens GitHub's issue form in a new tab, filled with these words. Your document stays here.</p>
       <div class="fb-actions"><button type="button" class="ghost" data-close>Cancel</button><button type="submit">Open issue form</button></div></form>`;
     for (const b of dlg.querySelectorAll('[data-close]')) b.onclick = () => dlg.close();
+    const lines = (state.texts[state.file] ?? '').split('\n'), snip = dlg.querySelector('[name=snip]');
+    if (snip) snip.onclick = () => copyNote(`\`\`\`latex\n${lines.slice(Math.max(0, line - 3), line + 4).join('\n')}\n\`\`\``, 'Copied: paste it into the form');
     dlg.querySelector('form').onsubmit = (e) => {
       e.preventDefault();
-      const f = e.target, lines = (state.texts[state.file] ?? '').split('\n');
-      const snip = f.snip?.checked ? `\n\n${where}:\n\`\`\`latex\n${lines.slice(Math.max(0, line - 3), line + 4).join('\n')}\n\`\`\`` : '';
-      issue(plugin ? `[${plugin}] ` : '[plugin request] ', `${versionLine()}${plugin ? `\nPlugin: ${plugin}\nAt: ${where}` : ''}\n\n${f.what.value.trim()}${snip}\n`);
+      const f = e.target;
+      issue(plugin ? `[${plugin}] ` : '[plugin request] ', `${versionLine()}${plugin && plugin !== 'playground' ? `\nPlugin: ${plugin}\nAt: ${where}` : ''}\n\n${f.what.value.trim()}\n`);
       dlg.close();
     };
     dlg.showModal();
@@ -16788,7 +16793,7 @@
     let upload = null;
     try { upload = !named && kept.upload?.id && sessionStorage.getItem('satex-upload') === kept.upload.id ? kept.upload : null; } catch {}
     const k = manifest.kernels.findIndex((x) => x.id === link?.k);
-    if (link?.s) configKeep(link.s);
+    if (link?.s) configKeep(linked(link.s));
     // stored settings satex refuses, or with which the last start failed, are set aside: the page starts with the defaults
     let failed = null;
     try { failed = localStorage.getItem('satex-start'); } catch {}

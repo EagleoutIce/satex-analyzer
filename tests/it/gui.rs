@@ -531,7 +531,7 @@ fn a_page_server_refuses_other_pages_and_oversized_requests() {
     let server = std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
-            if let Ok(Some(req)) = http::accept(&mut stream, port, 1000) {
+            if let Ok(Some(req)) = http::accept(&mut stream, port, 1000, |_| true) {
                 let _ = http::status(&mut stream, "200 OK", "");
                 if req.path == "/quit" {
                     return;
@@ -541,6 +541,7 @@ fn a_page_server_refuses_other_pages_and_oversized_requests() {
     });
     let ask = |target: &str, headers: &str, body: &str| {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(15))).unwrap();
         let _ = stream.write_all(format!("POST {target} HTTP/1.1\r\n{headers}\r\n{body}").as_bytes());
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
@@ -552,14 +553,102 @@ fn a_page_server_refuses_other_pages_and_oversized_requests() {
         assert!(ask("/", &format!("{host}Origin: {page}\r\n"), "").contains("200 OK"), "{page}");
     }
     for page in ["https://evil.example", "null", "http://127.0.0.1:1", "http://localhost.evil.example"] {
-        assert!(ask("/", &format!("{host}Origin: {page}\r\n"), "").contains("403"), "{page}");
+        // refused by its head: the body it announces is not waited for, nor kept
+        assert!(ask("/", &format!("{host}Origin: {page}\r\nContent-Length: 900\r\n"), "").contains("403"), "{page}");
     }
     assert!(ask("/", &format!("Host: evil.example:{port}\r\n"), "").contains("403"));
     assert!(ask("/", "", "").contains("403"), "no host");
     assert!(ask("/", &format!("{host}Content-Length: 999999999999\r\n"), "").contains("413"));
     assert!(ask("/", &format!("{host}Content-Length: 99999999999999999999999\r\n"), "").contains("413"));
+    assert!(ask("/", &format!("{host}X: {}\r\n", "x".repeat(70_000)), "").contains("431"), "a head without end");
     assert!(ask("/quit", &format!("{host}Content-Length: 2\r\n"), "ab").contains("200 OK"));
     server.join().unwrap();
+}
+
+/// A build's files keep the names and the text the project gave them, on the page's own address. Opened there they show,
+/// and run nothing: no page, no script, no picture that is a page. The page's own HTML takes no handler from a text.
+/// Pins an HTML file of a build that opened as a page of the server, with its cookie.
+#[test]
+fn a_file_of_a_build_is_no_page_of_the_server() {
+    use satex::cli::gui::http;
+    let served = |name: &str, body: &[u8], build: bool| {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut asks = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        match build {
+            true => http::inert(&mut stream, "GET", name, body.to_vec()).unwrap(),
+            false => http::send_fresh(&mut stream, "GET", name, body.to_vec()).unwrap(),
+        }
+        drop(stream);
+        let mut answer = Vec::new();
+        asks.read_to_end(&mut answer).unwrap();
+        String::from_utf8_lossy(&answer).split("\r\n\r\n").next().unwrap().to_string()
+    };
+    let files: [(&str, &[u8], &str); 7] = [
+        ("a.html", b"<script>1</script>", "text/plain"),
+        ("a.js", b"1", "text/plain"),
+        ("a.xhtml", b"<html/>", "text/plain"),
+        ("a.svg", b"<svg/>", "image/svg+xml"),
+        ("a.log", b"This is TeX", "text/plain"),
+        ("a.html", b"\xff<script>", "application/octet-stream"),
+        ("a.png", b"\x89PNG", "image/png"),
+    ];
+    for (name, body, kind) in files {
+        let head = served(name, body, true);
+        assert!(head.contains(&format!("Content-Type: {kind}")) && head.contains("nosniff"), "{name}: {head}");
+        assert!(head.contains("Content-Security-Policy: sandbox;"), "{name}: {head}");
+    }
+    assert!(served("a.pdf", b"%PDF-", true).contains("Content-Type: application/pdf"));
+    let page = served("index.html", b"<main>", false);
+    assert!(page.contains("Content-Type: text/html") && page.contains("script-src-attr 'none'"), "{page}");
+}
+
+/// Connections that say nothing cost a thread each, so there is an end to them.
+/// Pins a server that held 500 threads for 500 silent connections.
+#[test]
+fn a_page_server_holds_so_many_connections() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = listener.local_addr().unwrap();
+    static HELD: AtomicUsize = AtomicUsize::new(0);
+    std::thread::spawn(move || {
+        satex::cli::gui::http::serve(&listener, |mut stream| {
+            HELD.fetch_add(1, SeqCst);
+            let _ = stream.read(&mut [0; 1]);
+            HELD.fetch_sub(1, SeqCst);
+        })
+    });
+    let mut asks: Vec<_> = (0..300).map(|_| std::net::TcpStream::connect(at).unwrap()).collect();
+    // the last one is closed by the server, the first ones wait for a word
+    let last = asks.last_mut().unwrap();
+    last.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+    assert!(!matches!(last.read(&mut [0; 1]), Ok(1..)) && HELD.load(SeqCst) < 300);
+    drop(asks);
+    assert!(crate::support::poll(std::time::Duration::from_secs(20), || HELD.load(SeqCst) == 0));
+    let mut again = std::net::TcpStream::connect(at).unwrap();
+    assert!(crate::support::poll(std::time::Duration::from_secs(20), || HELD.load(SeqCst) == 1), "served again");
+    again.write_all(b"x").unwrap();
+}
+
+/// The page's console runs `satex` too, so it is no way around the click: until the folder's first build it runs what
+/// reads the document, and nothing that builds.
+#[test]
+fn the_console_builds_only_where_the_user_did() {
+    let gui = Gui::start("console", &[("main.tex", "\\def\\a{b}\\a\\end\n")]);
+    let run = |args: &[&str]| {
+        gui.page("POST", "/__satex/run", &serde_json::json!({ "args": args, "cwd": gui.dir }).to_string()).1
+    };
+    let read = ["query", "definitions", "-f", "main.tex", "--set", "engine=tex", "--set", "kernel=plain"];
+    for build in [
+        &["compile", "none.tex"][..],
+        &["new", "folder", "-t", "none"],
+        &["--set", "engine=tex", "compile", "none.tex"],
+    ] {
+        assert!(run(build).contains("Click Compile"), "{build:?}: {}", run(build));
+    }
+    assert!(run(&read).contains("\\\\a") && !gui.dir.join("folder").exists(), "{}", run(&read));
+    gui.page("POST", "/__satex/compile", &serde_json::json!({ "files": {}, "asked": true }).to_string());
+    assert!(!run(&["compile", "none.tex"]).contains("Click Compile"), "{}", run(&["compile", "none.tex"]));
 }
 
 /// One `cargo playground` in a checkout serves `satex gui`, wherever its own binary was built.
@@ -621,6 +710,15 @@ fn gui_keeps_the_chosen_root_in_the_projects_config() {
         assert!(set(outside).contains("error"), "{outside}");
     }
     assert_eq!(root(&gui), "main.tex");
+    // a `satex.yaml` that is a link out of the project is some other file of the user
+    #[cfg(unix)]
+    {
+        let theirs = gui.root.join("theirs.yaml");
+        std::fs::write(&theirs, "a: 1\n").unwrap();
+        std::fs::remove_file(&yaml).unwrap();
+        std::os::unix::fs::symlink(&theirs, &yaml).unwrap();
+        assert!(set("other.tex").contains("error") && std::fs::read_to_string(&theirs).unwrap() == "a: 1\n");
+    }
 }
 
 /// A save is of the text the page read: a file another editor changed since is never overwritten.

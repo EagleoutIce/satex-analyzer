@@ -108,6 +108,10 @@ mod stream {
             }
             let line = String::from_utf8_lossy(&line);
             match line.trim().split_once(':') {
+                // `POST / HTTP/1.1`: a web page can send one to a port of this machine, with a message as its body
+                field if !line.trim().is_empty() && field.is_none_or(|(name, _)| name.trim().contains(' ')) => {
+                    return Err(format!("`{}` is no header of a message", crate::util::elide(line.trim(), 60)));
+                }
                 Some((name, value)) if name.trim().eq_ignore_ascii_case("Content-Length") => {
                     let length = value.trim().parse();
                     size = Some(length.map_err(|_| {
@@ -146,12 +150,20 @@ mod stream {
         }
     }
 
-    /// The client on stdio, or the first one that connects to `port`.
-    pub(in crate::lsp) fn open(port: Option<(&str, u16)>) -> Result<Client, String> {
+    /// The client on stdio, or the first one that connects to `port`. Whoever connects may read and write files as
+    /// this user: other machines are let in only where a `token` is asked of them.
+    pub(in crate::lsp) fn open(port: Option<(&str, u16)>, token: bool) -> Result<Client, String> {
         let Some(address) = port else {
             return Ok(serve(BufReader::new(std::io::stdin()), std::io::stdout()));
         };
         let listener = std::net::TcpListener::bind(address).map_err(|e| e.to_string())?;
+        if !token && !listener.local_addr().is_ok_and(|a| a.ip().is_loopback()) {
+            return Err(format!(
+                "`{}` lets other machines in: set {} to a secret and send it as `initializationOptions.token`",
+                address.0,
+                super::super::TOKEN_VAR
+            ));
+        }
         let (socket, _) = listener.accept().map_err(|e| e.to_string())?;
         let input = socket.try_clone().map_err(|e| e.to_string())?;
         Ok(serve(BufReader::new(input), socket))
@@ -243,7 +255,14 @@ mod tests {
         };
         let good = b"Content-Length: 2\r\n\r\n{}\r\n\r\ncontent-length:1\nX-Other: y\n\n1";
         assert_eq!(all(good), (vec!["{}".to_string(), "1".to_string()], None));
-        for lost in ["X: 1\r\n\r\n{}", "Content-Length: -1\r\n\r\n", "Content-Length: 9\r\n\r\n{}", "Content-Le"] {
+        for lost in [
+            "X: 1\r\n\r\n{}",
+            "Content-Length: -1\r\n\r\n",
+            "Content-Length: 9\r\n\r\n{}",
+            "Content-Le",
+            "POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}",
+            "POST /a:b HTTP/1.1\r\n",
+        ] {
             assert!(all(lost.as_bytes()).1.is_some(), "{lost:?}");
         }
         assert!(all(b"Content-Length: 18446744073709551615\r\n\r\n{}").1.is_some());

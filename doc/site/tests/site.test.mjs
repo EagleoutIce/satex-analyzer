@@ -566,9 +566,10 @@ test("usage with defaults", () => {
 test('escaped text and code of any fence hold no markup', () => {
   const { inline, markdown } = self.satexCards;
   const link = '[x](command:satex.applyEdit?%5B%5D)';
-  assert.match(inline(link), /cmd-edit/);
-  assert.equal(inline(String.raw`\[x\](command:satex.applyEdit?%5B%5D) \<img> \foo`), '[x](command:satex.applyEdit?%5B%5D) &lt;img&gt; \\foo');
-  for (const code of ['`` a`' + link + ' ``', '```` `` ' + link + ' ````']) assert.doesNotMatch(inline(code), /cmd-edit/);
+  assert.match(markdown(link), /cmd-edit/);
+  assert.doesNotMatch(inline(link), /cmd-edit/, 'a finding\'s message quotes the document');
+  assert.equal(inline(String.raw`\[x\](command:satex.applyEdit?%5B%5D) \<img> \foo`, true), '[x](command:satex.applyEdit?%5B%5D) &lt;img&gt; \\foo');
+  for (const code of ['`` a`' + link + ' ``', '```` `` ' + link + ' ````']) assert.doesNotMatch(inline(code, true), /cmd-edit/);
   assert.doesNotMatch(markdown('````tex\n```\n' + link + '\n````\n'), /cmd-edit/);
   assert.match(markdown('```tex\n\\foo\n```\n\nafter'), /<pre><code>\\foo\n<\/code><\/pre><p>after<\/p>/);
 });
@@ -633,4 +634,30 @@ test('no site script imports another', () => {
   const site = SITE;
   const own = readdirSync(site).filter((n) => /\.(js|ts)$/.test(n) && !n.endsWith('.d.ts'));
   assert.deepEqual(own.filter((n) => /^import [^\n]*['"]\.\//m.test(readFileSync(new URL(n, site), 'utf8'))), []);
+});
+
+// Intuition: a text in an attribute ends at the attribute's own quote, never at one of its own. The hole: `'` was not
+// escaped and a dialog's link stood in single quotes, so a `\\ref` key gave the page an event handler.
+test('no text of a document becomes an attribute', () => {
+  const { inline, markdown } = self.satexCards;
+  const args = encodeURIComponent(JSON.stringify([{ position: `' onfocus=x autofocus "` }])).replace(/'/g, '%27');
+  const link = `[t](command:satex.openDialog?${args})`, tags = (html) => html.match(/<[^>]*>/g) ?? [];
+  // each tag read as a browser reads it: name, then `key="value"` pairs
+  const names = (tag) => [...tag.matchAll(/([\w-]+)="[^"]*"/g)].map((m) => m[1]);
+  assert.match(markdown(link), /class="sd-open"/, 'satex\'s own link still opens');
+  assert.equal(inline(link), `[t](command:satex.openDialog?${args})`, 'a message\'s is text');
+  const texts = [link, `[a](https://x/'onfocus=x*(b)) c)*`, '![`a` "](data:image/svg+xml;x`\'"`)', '[a](https://x/`b"c`)', '**[a](https://x/**b)', '<b onclick=x>', `\\' "`];
+  for (const text of texts) for (const html of [inline(text), inline(text, true), markdown(text)]) for (const tag of tags(html)) {
+    assert.equal(tag.replace(/ [\w-]+="[^"]*"/g, ''), tag.match(/^<\/?\w+/)[0] + '>', `${text}: ${tag}`);
+    assert.ok(names(tag).every((n) => !n.startsWith('on')), tag);
+  }
+  assert.equal(self.satexEsc(`<a b='c' d="e">&`), '&lt;a b=&#39;c&#39; d=&quot;e&quot;&gt;&amp;');
+});
+
+// Intuition: one function escapes, or the next copy misses a character again.
+test('every script escapes by the one function', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const site = new URL('../', import.meta.url);
+  const copies = readdirSync(site).filter((f) => /\.(ts|js)$/.test(f) && f !== 'escape.ts' && /'&lt;'/.test(readFileSync(new URL(f, site), 'utf8')));
+  assert.deepEqual(copies, []);
 });

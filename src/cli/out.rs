@@ -16,11 +16,14 @@ pub fn failed(error: &io::Error) {
 }
 
 /// Standard output, colored as the terminal and `--color` say.
-pub struct Out(anstream::AutoStream<io::StdoutLock<'static>>);
+///
+/// On a terminal, what `write!` formats goes through [`super::render::terminal_safe`]: a document's text and file names
+/// reach it from every command. Control codes satex means are written as bytes.
+pub struct Out(anstream::AutoStream<io::StdoutLock<'static>>, bool);
 
 /// Standard output for a command: what every `write!` of its text goes to.
 pub fn stdout() -> Out {
-    Out(anstream::stdout().lock())
+    Out(anstream::stdout().lock(), io::IsTerminal::is_terminal(&io::stdout()))
 }
 
 impl Write for Out {
@@ -30,6 +33,13 @@ impl Write for Out {
 
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.0.write_all(bytes).inspect_err(failed)
+    }
+
+    fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> io::Result<()> {
+        match self.1 {
+            true => self.write_all(super::render::terminal_safe(&args.to_string()).as_bytes()),
+            false => self.0.write_fmt(args).inspect_err(failed),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {

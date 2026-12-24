@@ -21,7 +21,8 @@ interface DlgHost {
   parent?: HTMLElement; feedback?: () => void; closed?: () => void; reopen?: () => void;
   /** Puts a data file into the project and `body(its path)` in place of what the dialog edits. */
   keep?(name: string, text: string, body: (file: string) => string): Promise<boolean>;
-  upload?(path: string, name: string, bytes: Uint8Array): Promise<{ beside?: boolean } | undefined>;
+  /** Puts a figure's file into the project; `sure` asks before one of its name is written over. */
+  upload?(path: string, name: string, bytes: Uint8Array, sure: () => Promise<boolean>): Promise<{ beside?: boolean } | undefined>;
   download?(path: string): Promise<{ saved?: boolean; url?: string; name?: string } | null | undefined>;
 }
 /** The image dialog's state: the `\\includegraphics` options as numbers and texts. */
@@ -259,7 +260,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 .sd-drop.over { border-color: var(--c-accent); background: var(--c-hover); }
 .sd-drop-name { color: var(--c-muted); font-size: .82em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 `;
-  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c as '&']);
+  const esc = self.satexEsc;
   const h = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...kids: unknown[]): HTMLElementTagNameMap[K] => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -607,16 +608,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   }
   /** Asks in `root` (a dialog's or view's own element) whether to drop the changes: true to discard. One ask at a time:
    * closing again while it asks (the X) is Discard; Escape (`back`) and Keep editing go back to the edits. */
-  function discard(root: HTMLElement): Promise<boolean> {
+  function discard(root: HTMLElement, text = 'Your changes are not written yet.', drop = 'Discard', stay = 'Keep editing'): Promise<boolean> {
     style();
     if (root.satexAsk) { root.satexDrop!(); return Promise.resolve(false); }
     const done = (yes: boolean) => { bar.remove(); root.satexAsk = null; resolve(yes); };
     root.satexDrop = () => done(true);
     let resolve!: (yes: boolean) => void;
-    const keep = h('button', { type: 'button', class: 'tv-button tv-ghost sd-ghost', onclick: () => done(false) }, 'Keep editing');
+    const keep = h('button', { type: 'button', class: 'tv-button tv-ghost sd-ghost', onclick: () => done(false) }, stay);
     const bar = h('div', { class: 'sd-row sd-confirm sd-discard', role: 'alertdialog', 'aria-label': 'unsaved changes' },
-      h('span', { class: 'sd-muted' }, 'Your changes are not written yet.'),
-      h('button', { type: 'button', class: 'tv-button tv-danger sd-danger', onclick: () => done(true) }, 'Discard'), keep);
+      h('span', { class: 'sd-muted' }, text),
+      h('button', { type: 'button', class: 'tv-button tv-danger sd-danger', onclick: () => done(true) }, drop), keep);
     bar.satexBack = () => done(false);
     bar.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } });
     root.insertBefore(bar, root.querySelector(':scope > footer, :scope > .tv-foot'));
@@ -2088,7 +2089,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (wrong) return say(wrong);
       if (fl.size > 50 * 2 ** 20) return say(`${fl.name} is larger than 50 MiB.`);
       try {
-        const got = await host.upload!(ctx.path, fl.name, new Uint8Array(await fl.arrayBuffer()));
+        const got = await host.upload!(ctx.path, fl.name, new Uint8Array(await fl.arrayBuffer()),
+          () => discard(note.closest<HTMLElement>('.sd')!, `The project has a file ${fl.name} there.`, 'Replace it', 'Keep it'));
+        if (!got) return say(`${fl.name} is kept as it was.`);
         const st = s(), at = st.file.lastIndexOf('/') + 1, old = st.file.slice(at), stem = fl.name.replace(/\.\w+$/, '');
         st.file = got?.beside === false ? fl.name : st.file.slice(0, at) + (!/\.\w+$/.test(old) && old === stem ? old : fl.name);
         Object.assign(st, { trim: null, viewport: false, clip: false, decode: null, natural: null });

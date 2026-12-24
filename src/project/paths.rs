@@ -235,6 +235,40 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
 }
 
+/// Whether `file` lies in `dir` or below it on the disk, symlinks resolved: [`within`] goes by the names alone.
+pub fn holds(dir: &Path, file: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p }).ok();
+    real(dir).zip(real(file)).is_some_and(|(dir, file)| file.starts_with(dir))
+}
+
+/// The folder of the project that `dir` is in: the repository around it, else `dir` itself, symlinks resolved. A home
+/// folder kept as a repository is no project.
+fn project_around(dir: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(dir).ok()?;
+    let repository = dir.ancestors().find(|d| d.join(".git").exists());
+    let repository = repository.filter(|d| home_dir().is_none_or(|home| !home.starts_with(d)));
+    Some(repository.map(Path::to_path_buf).unwrap_or(dir))
+}
+
+/// Whether `file` is of the project `main` is the root of, symlinks resolved. An unsaved document or file goes by its name.
+pub fn of_project(main: &Path, file: &Path) -> bool {
+    let (Ok(main), true) = (std::fs::canonicalize(main), file.exists()) else { return within(&dir_of(main), file) };
+    project_around(&dir_of(&main)).is_some_and(|home| holds(&home, file))
+}
+
+/// The file to write for `path`: a link's target, so the link stays. An error for a link out of the project, which may
+/// name any file of the user.
+pub fn behind_link(path: &Path) -> std::io::Result<PathBuf> {
+    if !path.is_symlink() {
+        return Ok(path.to_path_buf());
+    }
+    let real = std::fs::canonicalize(path)?;
+    match project_around(&dir_of(path)).is_some_and(|home| real.starts_with(home)) {
+        true => Ok(real),
+        false => Err(std::io::Error::other(format!("a link out of the project, to {}", real.display()))),
+    }
+}
+
 /// The directory `path` lives in, for a lookup against the working directory. A bare
 /// name gives `Some("")` from `Path::parent()`, which would silently act as the empty
 /// path. That case and a path with no parent (as `/` has) map to `.`.

@@ -431,7 +431,8 @@ pub fn render(records: &[Record], dot: bool) -> String {
         out.push_str("constraints\n");
     }
     for line in &lines {
-        let _ = writeln!(out, "    {line}");
+        // a name may hold a line end (`^^J`), which would start a statement of its own
+        let _ = writeln!(out, "    {}", line.replace(['\n', '\r'], " "));
     }
     out
 }

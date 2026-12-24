@@ -3731,10 +3731,14 @@ fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
 
 /// Project files a reconstruction needs beside it: local packages and classes, and the graphics and
 /// bibliographies it names, each at the path an exported project keeps it (relative to the main file).
-/// Only files the text names are listed, so a slice that never reaches a figure does not pull its image.
+/// Only files the text names are listed, so a slice that never reaches a figure does not pull its image, and only
+/// the project's own: a slice is made to be passed on, and a document can name any file of its reader.
 pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)> {
     let main_dir = analysis.main_path().parent().unwrap_or_else(|| Path::new(""));
-    let local = |path: &Path| !analysis.distribution.roots.iter().any(|root| path.starts_with(root));
+    let local = |path: &Path| {
+        !analysis.distribution.roots.iter().any(|root| path.starts_with(root))
+            && crate::project::paths::of_project(analysis.main_path(), path)
+    };
     // Both sides canonical: `-f paper.tex` has folder `""`, and its copy is named by the absolute path.
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let main_abs = canonical(if main_dir.as_os_str().is_empty() { Path::new(".") } else { main_dir });
@@ -3769,7 +3773,7 @@ pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)>
             } else {
                 ["pdf", "png", "jpg", "jpeg", "eps"].iter().map(|ext| main_dir.join(format!("{key}.{ext}"))).collect()
             };
-            let Some(found) = candidates.into_iter().find(|p| p.is_file()) else { continue };
+            let Some(found) = candidates.into_iter().find(|p| p.is_file() && local(p)) else { continue };
             if seen.insert(canonical(&found)) {
                 let relative = relative_to_main(&found);
                 out.push((found, relative));

@@ -33,7 +33,7 @@ declare global { interface Window { satexTex: typeof satexTex } }
 const satexTex = (() => {
   const DPI = 144, BP_PER_INCH = 72;
   const GUI = '<code class="satex-gui">satex gui</code>';
-  const escape = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c as '&']);
+  const escape = self.satexEsc;
   const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
   /** The file a log line opens with `(path` and closes with `)`, tracked on a stack. */

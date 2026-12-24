@@ -747,6 +747,25 @@ impl Command {
         )
     }
 
+    /// Whether the command runs nothing the project names and writes no file but the document's own fixes. A command
+    /// not known to is one that may.
+    pub fn reads_only(&self) -> bool {
+        match self {
+            Command::Lint { output, .. } => output.is_empty(),
+            Command::Slice { out, .. } => out.is_none(),
+            Command::Query { .. }
+            | Command::Summary { .. }
+            | Command::Scope { .. }
+            | Command::Explain { .. }
+            | Command::Controls { .. }
+            | Command::Dependencies
+            | Command::Trace { .. }
+            | Command::Clones { .. }
+            | Command::Tokens => true,
+            _ => false,
+        }
+    }
+
     /// `lint --fix` or `--diff`: the output is a diff or the findings left
     /// after fixing, which say themselves what the analysis could not follow.
     pub fn fixes(&self) -> bool {

@@ -36,27 +36,47 @@ pub(crate) fn temporary_for(target: &std::path::Path) -> std::path::PathBuf {
     target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
 }
 
-/// Writes `bytes` to `target` whole or not at all: to a [`temporary_for`] it, renamed over it. No reader sees
-/// half a file, and two writers never share a temporary. A missing folder is made, a link's target is
-/// replaced, the file's permissions stay, and a failure leaves no temporary. What is no regular file (a pipe,
-/// a device) is written in place: a rename would replace it.
-pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let target = &std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-    let old = std::fs::metadata(target).ok();
-    if old.as_ref().is_some_and(|m| !m.is_file()) {
-        return std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).open(target)?, bytes);
+/// A file made anew beside `target`, to rename into its place, and its path. Never one that stands there already:
+/// a link planted under a guessed name would be followed.
+pub(crate) fn fresh_beside(target: &std::path::Path) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    loop {
+        let path = temporary_for(target);
+        match std::fs::File::create_new(&path) {
+            // left by a killed process of the same number: the next name
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|file| (path, file)),
+        }
     }
-    let temporary = temporary_for(target);
-    let write = || std::fs::write(&temporary, bytes);
-    write()
-        .or_else(|e| match target.parent() {
-            Some(dir) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(dir).and_then(|()| write())
-            }
-            _ => Err(e),
-        })
+}
+
+/// Writes `bytes` to `target` whole or not at all: to a [`fresh_beside`] it, renamed over the name. No reader sees
+/// half a file, two writers never share a temporary, and a link at the name is replaced, never followed: a project
+/// or a restored cache may bring one that points at a file of the user. A missing folder is made, the file's
+/// permissions stay, and a failure leaves no temporary. What is no regular file (a pipe, `/dev/stdout`) is written in place.
+pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    // `/dev/stdout` is a link of the system's, to the terminal, a pipe or the file the shell opened
+    let device = target.starts_with("/dev") || target.starts_with("/proc");
+    if std::fs::metadata(target).is_ok_and(|m| device || !m.is_file()) {
+        return std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(target)?, bytes);
+    }
+    replace(target, bytes)
+}
+
+/// [`write_atomic`] where no device can stand: what is there is replaced, whatever it is.
+fn replace(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let old = std::fs::symlink_metadata(target).ok().filter(|m| m.is_file());
+    let (temporary, mut file) = fresh_beside(target).or_else(|e| match target.parent() {
+        Some(dir) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir).and_then(|()| fresh_beside(target))
+        }
+        _ => Err(e),
+    })?;
+    std::io::Write::write_all(&mut file, bytes)
         .and_then(|()| old.map_or(Ok(()), |m| std::fs::set_permissions(&temporary, m.permissions())))
-        .and_then(|()| std::fs::rename(&temporary, target))
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&temporary, target)
+        })
         .inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
@@ -116,6 +136,66 @@ pub fn message_text(text: &str) -> String {
     let first = lines.next().unwrap_or_default().to_string();
     let hung = |l: &str| if l.is_empty() || l.starts_with(' ') { format!("\n{l}") } else { format!("\n  {l}") };
     terminal_safe(&(first + &lines.map(hung).collect::<String>()))
+}
+
+/// `relative` below `root` as a path to write to, its folders made. An error when a name in it is no plain one
+/// (`..`, a drive) or a folder on the way is a link out of `root`. `root` itself is the caller's word and may be a link.
+pub fn place_within(root: &std::path::Path, relative: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let outside = || Error::other(format!("{} leads out of {}", relative.display(), root.display()));
+    let names: Vec<_> = (relative.components())
+        .filter(|c| *c != std::path::Component::CurDir)
+        .map(|c| if let std::path::Component::Normal(n) = c { Some(n) } else { None })
+        .collect::<Option<_>>()
+        .ok_or_else(outside)?;
+    let (name, folders) = names.split_last().ok_or_else(outside)?;
+    let root = if root.as_os_str().is_empty() { std::path::Path::new(".") } else { root };
+    std::fs::create_dir_all(root)?;
+    let root = std::fs::canonicalize(root)?;
+    let mut at = root.clone();
+    for folder in folders {
+        at.push(folder);
+        match std::fs::canonicalize(&at) {
+            Ok(real) if real.starts_with(&root) => at = real,
+            Ok(_) => return Err(outside()),
+            // a dangling link has no target yet, and making the folder fails on it
+            Err(e) if e.kind() == ErrorKind::NotFound => std::fs::create_dir(&at)?,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(at.join(name))
+}
+
+/// `bytes` as the file at [`place_within`] `root`, whole or not at all, in place of what a project may have prepared
+/// under that name: a link, a pipe.
+pub fn write_within(root: &std::path::Path, relative: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace(&place_within(root, relative)?, bytes)
+}
+
+/// `path` emptied, to append to: a log that other processes write to as well.
+pub(crate) fn fresh_log(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    write_atomic(path, b"")?;
+    std::fs::OpenOptions::new().append(true).open(path)
+}
+
+/// `path` to read and write, never truncated, and an error where a link stands. Windows locks only a handle opened
+/// so, not one to append.
+pub(crate) fn open_rw(path: &std::path::Path, create: bool) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.read(true).write(true).create(create).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    options.open(path)
+}
+
+/// Makes `dir` and what is missing above it, for this user alone: caches hold what was read from the documents.
+/// A folder that is there keeps its permissions, a shared cache is the user's choice.
+pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// `text` if it fits `limit` terminal columns, else its start with `…` in the last one. Every text that is

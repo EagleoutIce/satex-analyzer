@@ -241,12 +241,7 @@ fn serve(site: &Path, listener: std::net::TcpListener, dev: Option<PathBuf>) -> 
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let limit = satex::project::config::CompileConfig::default().max_request.as_u64();
     let site = site.canonicalize().map_err(|e| format!("{}: {e}", site.display()))?;
-    for stream in listener.incoming().flatten() {
-        let (site, dev) = (site.clone(), dev.clone());
-        std::thread::spawn(move || {
-            let _ = respond(stream, &site, dev.as_deref(), port, limit);
-        });
-    }
+    http::serve(&listener, move |stream| _ = respond(stream, &site, dev.as_deref(), port, limit));
     Ok(())
 }
 
@@ -257,7 +252,7 @@ fn respond(
     port: u16,
     limit: u64,
 ) -> std::io::Result<()> {
-    let Some(req) = http::accept(&mut stream, port, limit)? else { return Ok(()) };
+    let Some(req) = http::accept(&mut stream, port, limit, |_| true)? else { return Ok(()) };
     let (method, path) = (req.method.as_str(), req.path.as_str());
     // a newer server asks for the port ([`take_over`])
     if method == "POST" && path == "/__satex/quit" {

@@ -1002,7 +1002,7 @@ pub fn finish() {
         let (kernel, own): (Vec<&Step>, Vec<&Step>) = bars.total.steps.iter().partition(|s| s.stage == Stage::Kernel);
         for (at, steps) in [(keep.with_file_name(KERNEL_TIME), kernel), (keep, own)] {
             if !steps.is_empty() {
-                let _ = std::fs::write(at, steps.into_iter().map(line).collect::<String>());
+                let _ = crate::util::write_atomic(&at, steps.into_iter().map(line).collect::<String>().as_bytes());
             }
         }
     }

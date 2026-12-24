@@ -90,7 +90,7 @@ pub fn import(directory: &Path, source: &Path, json: bool, out: &mut impl Write)
             cache_key()
         )),
         Ok(a) => {
-            std::fs::create_dir_all(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+            crate::util::private_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
             for (name, data) in a.entries {
                 let target = directory.join(&name);
                 let reason = if Path::new(&name).file_name().is_none_or(|n| n.to_string_lossy() != name) {

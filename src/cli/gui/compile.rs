@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use serde_json::{Value, json};
 
-use super::http::{content_type, send_fresh, status};
+use super::http::{inert, send_fresh, status};
 use crate::cli::group::output_unless;
 
 /// Builds kept for their pages and SyncTeX data: the newest few.
@@ -152,9 +152,7 @@ pub fn respond(
         Some(f) => {
             let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
             let bytes = std::fs::read(&f)?;
-            // a text file of the build (.aux, .log, .fls) shows in the browser, not as a download
-            let text = content_type(&name) == "application/octet-stream" && std::str::from_utf8(&bytes).is_ok();
-            send_fresh(stream, method, &if text { format!("{name}.txt") } else { name }, bytes)
+            inert(stream, method, &name, bytes)
         }
         None => status(stream, "404 Not Found", ""),
     }

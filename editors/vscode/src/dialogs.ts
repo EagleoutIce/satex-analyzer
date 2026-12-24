@@ -50,7 +50,7 @@ export async function openDialog(context: vscode.ExtensionContext, client: Langu
         // the page is only for this dialog
         if (png) { p.onDidDispose(() => void vscode.workspace.fs.delete(png).then(undefined, () => undefined)); }
     }
-    web.html = page(context, web, ['lengths.js', 'dialogs.js'], `
+    web.html = page(context, web, ['escape.js', 'lengths.js', 'dialogs.js'], `
 const pending = new Map(); let next = 0;
 addEventListener('message', (e) => { const m = e.data; if (m.type === 'open') self.satexDialogs.open(m.view, host(m.image)); else pending.get(m.id)?.(m); });
 const call = (msg) => new Promise((done, fail) => { const id = ++next; pending.set(id, (m) => { pending.delete(id); m.error ? fail(new Error(m.error)) : done(m.result); }); vscode.postMessage({ ...msg, id }); });
@@ -76,6 +76,8 @@ vscode.postMessage({ type: 'ready' });`, 'html, body { height: 100%; margin: 0; 
             // beside the figure when it is the project's, else (the installation's) beside the document
             const beside = Boolean(m.old && vscode.workspace.getWorkspaceFolder(vscode.Uri.file(m.old)));
             const at = vscode.Uri.file(path.join(path.dirname(beside ? m.old! : doc.fsPath), path.basename(m.name ?? '')));
+            const there = await vscode.workspace.fs.stat(at).then(() => true, () => false);
+            if (there && await vscode.window.showWarningMessage(`SaTeX: ${at.fsPath} exists. Replace it?`, { modal: true }, 'Replace') !== 'Replace') { return undefined; }
             await vscode.workspace.fs.writeFile(at, Uint8Array.from(m.bytes ?? []));
             return { beside };
         },

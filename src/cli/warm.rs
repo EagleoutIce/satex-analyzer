@@ -261,8 +261,8 @@ fn put_back(path: &Path, dir: &Path, at: &Path) {
 
 /// Writes `text` to `path` through a new file put in its place: a pipe there is replaced, never fed.
 pub fn put(path: &Path, text: &[u8]) -> std::io::Result<()> {
-    let next = crate::util::temporary_for(path);
-    std::fs::write(&next, text)?;
+    let (next, mut file) = crate::util::fresh_beside(path)?;
+    std::io::Write::write_all(&mut file, text)?;
     std::fs::rename(&next, path)
 }
 

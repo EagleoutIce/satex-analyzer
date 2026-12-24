@@ -23,5 +23,6 @@ pub(crate) fn kept<T: serde::de::DeserializeOwned>(file: &std::path::Path) -> Op
 /// Keeps `value` at `file` ([`crate::util::write_atomic`]: other processes read it meanwhile), and says
 /// whether it is there. A cache that cannot be written only means the work is done again.
 pub(crate) fn keep<T: serde::Serialize + ?Sized>(file: &std::path::Path, value: &T) -> bool {
-    postcard::to_allocvec(value).is_ok_and(|bytes| crate::util::write_atomic(file, &bytes).is_ok())
+    let folder = file.parent().is_none_or(|dir| crate::util::private_dir(dir).is_ok());
+    folder && postcard::to_allocvec(value).is_ok_and(|bytes| crate::util::write_atomic(file, &bytes).is_ok())
 }

@@ -12,7 +12,7 @@ declare global {
   var satexSketch: Sketches;
 }
 (() => {
-  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c as '&']);
+  const esc = self.satexEsc;
   /** The box `[x, y, w, h]` grown to hold every extent `[x0, y0, x1, y1]` with `margin` around the extents. */
   const sketchBounds = (box: number[], exts: number[][], margin: number) => {
     let [x0, y0] = box, x1 = box[0]! + box[2]!, y1 = box[1]! + box[3]!;

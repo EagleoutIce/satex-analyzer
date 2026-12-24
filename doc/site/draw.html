@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="script-src-attr 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Draw a symbol · satex</title>
 <link rel="icon" href="{{root}}{{favicon}}" type="image/svg+xml">
 <link rel="stylesheet" href="{{root}}{{css}}">
 <script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }</script>
+<script src="{{root}}{{escapejs}}" defer></script>
 <script src="{{root}}{{sitejs}}" defer></script>
 <script src="{{root}}{{mathlayoutjs}}" defer></script>
 <script src="{{root}}{{strokesjs}}" defer></script>

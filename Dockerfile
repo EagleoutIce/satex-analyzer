@@ -35,7 +35,7 @@ LABEL org.opencontainers.image.source="https://github.com/EagleoutIce/satex-anal
       org.opencontainers.image.description="SaTeX: static analyzer and language server for TeX and LaTeX" \
       org.opencontainers.image.licenses="MIT"
 WORKDIR /work
-# `satex lsp --host 0.0.0.0 --port 2087` serves the language server over TCP.
+# `satex lsp --host 0.0.0.0 --port 2087` serves the language server over TCP, with a secret in `SATEX_LSP_TOKEN`.
 EXPOSE 2087
 ENTRYPOINT ["satex"]
 CMD ["--help"]

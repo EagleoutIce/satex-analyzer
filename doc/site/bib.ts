@@ -39,7 +39,7 @@ declare global {
   }
 }
 (() => {
-  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c as '&']);
+  const esc = self.satexEsc;
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, html?: string | null): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, html != null ? { innerHTML: html } : {});
   const button = (label: string, onclick: () => unknown, cls = '') => Object.assign(el('button', `tv-button ${cls}`, esc(label)), { type: 'button', onclick });
 

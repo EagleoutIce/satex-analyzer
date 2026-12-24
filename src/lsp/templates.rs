@@ -575,16 +575,16 @@ pub fn write(project: &Project, dir: &Path, force: bool) -> Result<PathBuf, Stri
     let paths: Vec<(PathBuf, &Vec<u8>)> = project
         .files
         .iter()
-        .map(|(p, b)| inside(p).map(|p| (dir.join(p), b)).ok_or_else(|| format!("{p}: a path outside the project")))
+        .map(|(p, b)| {
+            inside(p).map(|p| (PathBuf::from(p), b)).ok_or_else(|| format!("{p}: a path outside the project"))
+        })
         .collect::<Result<_, _>>()?;
-    if !force && let Some((p, _)) = paths.iter().find(|(p, _)| p.exists()) {
-        return Err(format!("{} exists: pass --force to write over it", p.display()));
+    let there = |(p, _): &&(PathBuf, &Vec<u8>)| dir.join(p).symlink_metadata().is_ok();
+    if !force && let Some((p, _)) = paths.iter().find(there) {
+        return Err(format!("{} exists: pass --force to write over it", dir.join(p).display()));
     }
     for (p, b) in paths {
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::write(&p, b).map_err(|e| format!("{}: {e}", p.display()))?;
+        crate::util::write_within(dir, &p, b).map_err(|e| format!("{}: {e}", dir.join(&p).display()))?;
     }
     Ok(dir.join(&project.main))
 }

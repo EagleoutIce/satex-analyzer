@@ -20,31 +20,70 @@ pub fn location(base: &str, path: &str) -> String {
     format!("Location: {base}{}\r\n", percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH))
 }
 
+/// Connections answered at once, more than a page opens. One past them is closed: threads and their stacks end somewhere.
+const CONNECTIONS: usize = 256;
+/// How long a client may say nothing inside a request. A browser opens connections it may never use.
+const SILENCE: std::time::Duration = std::time::Duration::from_secs(20);
+/// The longest request line with its headers.
+const HEAD: u64 = 64 * 1024;
+
+/// Answers each connection to `listener` by `respond`, on a thread of its own.
+pub fn serve(listener: &std::net::TcpListener, respond: impl Fn(TcpStream) + Send + Sync + 'static) {
+    let respond = std::sync::Arc::new(respond);
+    for stream in listener.incoming().flatten() {
+        // one owner here, one per thread under way
+        if std::sync::Arc::strong_count(&respond) > CONNECTIONS {
+            continue;
+        }
+        let respond = respond.clone();
+        std::thread::spawn(move || respond(stream));
+    }
+}
+
 /// The next request on `stream` that a server on `port` may answer: its own page's, or a
-/// program's on this machine. Others are answered here and give `None`: those sent by another
-/// site's page (`Origin`), those for another host name (DNS rebinding), and those over `limit` bytes.
-pub fn accept(stream: &mut TcpStream, port: u16, limit: u64) -> std::io::Result<Option<Request>> {
-    let Some(request) = Request::read(stream, limit)? else {
-        status(stream, "413 Content Too Large", "")?;
+/// program's on this machine, and one `admitted` lets in. Others are answered here and give `None`: those sent by
+/// another site's page (`Origin`), those for another host name (DNS rebinding), and those over `limit` bytes. The body
+/// is read last: nobody fills this process's memory before it is known who asks.
+pub fn accept(
+    stream: &mut TcpStream,
+    port: u16,
+    limit: u64,
+    admitted: impl Fn(&Request) -> bool,
+) -> std::io::Result<Option<Request>> {
+    stream.set_read_timeout(Some(SILENCE))?;
+    let mut reader = std::io::BufReader::new(stream.try_clone()?).take(HEAD);
+    let read = Request::head(&mut reader)?;
+    let refused = match &read {
+        None => Some("431 Request Header Fields Too Large"),
+        Some(request) if !request.own(port) || !admitted(request) => Some("403 Forbidden"),
+        // A chunked body read as none would save an empty file.
+        Some(request) if request.header("transfer-encoding").is_some() => Some("411 Length Required"),
+        Some(request) if request.length() > limit => Some("413 Content Too Large"),
+        Some(_) => None,
+    };
+    let (Some(mut request), None) = (read, refused) else {
+        status(stream, refused.unwrap_or_default(), "")?;
+        // closed over bytes still unread, the connection is reset and the answer may be lost: the first of them are taken
+        stream.shutdown(std::net::Shutdown::Write)?;
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+        reader.set_limit(HEAD);
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
         return Ok(None);
     };
-    if !request.own(port) {
-        status(stream, "403 Forbidden", "")?;
-        return Ok(None);
+    let length = request.length();
+    reader.set_limit(length);
+    // Memory grows with what arrives, not with what the head announces.
+    if reader.read_to_end(&mut request.body)? as u64 != length {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
-    // A chunked body read as none would save an empty file.
-    if request.header("transfer-encoding").is_some() {
-        status(stream, "411 Length Required", "")?;
-        return Ok(None);
-    }
+    // a page holds its session's connection open and says nothing on it
+    stream.set_read_timeout(None)?;
     Ok(Some(request))
 }
 
 impl Request {
-    /// `None` when its head or body is over `limit` bytes. Body memory grows with
-    /// what arrives, not with what the head announces.
-    fn read(stream: &TcpStream, limit: u64) -> std::io::Result<Option<Request>> {
-        let mut reader = std::io::BufReader::new(stream.try_clone()?).take(limit);
+    /// The request line and headers. `None` when they are over [`HEAD`].
+    fn head(reader: &mut std::io::Take<std::io::BufReader<TcpStream>>) -> std::io::Result<Option<Request>> {
         let mut line = String::new();
         reader.read_line(&mut line)?;
         let mut words = line.split_whitespace();
@@ -55,27 +94,23 @@ impl Request {
         let mut headers = Vec::new();
         loop {
             let mut line = String::new();
-            if reader.read_line(&mut line)? <= 2 {
-                break;
-            }
+            let read = reader.read_line(&mut line)?;
             if reader.limit() == 0 {
                 return Ok(None);
+            }
+            if read <= 2 {
+                break;
             }
             if let Some((k, v)) = line.split_once(':') {
                 headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
             }
         }
-        let mut request = Request { method, path, query, headers, body: Vec::new() };
-        // A length that is no number (or past `u64`) is not to be trusted.
-        let length = request.header("content-length").map_or(Ok(0), str::parse::<u64>).unwrap_or(u64::MAX);
-        if length > limit {
-            return Ok(None);
-        }
-        reader.set_limit(length);
-        match reader.read_to_end(&mut request.body)? as u64 == length {
-            true => Ok(Some(request)),
-            false => Err(std::io::ErrorKind::UnexpectedEof.into()),
-        }
+        Ok(Some(Request { method, path, query, headers, body: Vec::new() }))
+    }
+
+    /// The bytes its body has. A length that is no number (or past `u64`) is not to be trusted.
+    fn length(&self) -> u64 {
+        self.header("content-length").map_or(Ok(0), str::parse::<u64>).unwrap_or(u64::MAX)
     }
 
     /// Whether it is addressed to the server on `port`, and sent by its page or by no page.
@@ -115,6 +150,10 @@ pub fn send(
     answer(stream, "200 OK", method, name, cache, encoded, body)
 }
 
+/// What a page of this server may do: run the site's scripts, and none that came in with a text as an attribute
+/// (`onfocus=`). No text moves its links to another base.
+const PAGE: &str = "script-src-attr 'none'; base-uri 'none'";
+
 /// [`send`] with another status: `409 Conflict` and the like, with a body.
 pub fn answer(
     stream: &mut TcpStream,
@@ -125,13 +164,54 @@ pub fn answer(
     encoded: bool,
     body: Vec<u8>,
 ) -> std::io::Result<()> {
+    let kind = content_type(name);
+    let policy = if kind.starts_with("text/html") { PAGE } else { "" };
+    whole(stream, status, method, (kind, policy), cache, encoded, body)
+}
+
+/// A file a build wrote. The project chose its name and its text, and the page's address and cookie are the server's:
+/// opened in the browser it shows, and runs nothing. Known pictures and data keep their type, any other text is text.
+pub fn inert(stream: &mut TcpStream, method: &str, name: &str, body: Vec<u8>) -> std::io::Result<()> {
+    let kind = match content_type(name) {
+        // Browsers show a PDF in a viewer of their own, which a sandbox would block.
+        "application/pdf" => return whole(stream, "200 OK", method, ("application/pdf", ""), "no-cache", false, body),
+        kind if kind.starts_with("image/") || matches!(kind, "application/json" | "application/zip") => kind,
+        _ if std::str::from_utf8(&body).is_ok() => "text/plain; charset=utf-8", // not prose
+        _ => "application/octet-stream",
+    };
+    whole(
+        stream,
+        "200 OK",
+        method,
+        (kind, "sandbox; default-src 'none'; style-src 'unsafe-inline'"),
+        "no-cache",
+        false,
+        body,
+    )
+}
+
+/// One answer: its status, its type and what a document of it may do, its body.
+fn whole(
+    stream: &mut TcpStream,
+    status: &str,
+    method: &str,
+    (kind, policy): (&str, &str),
+    cache: &str,
+    encoded: bool,
+    body: Vec<u8>,
+) -> std::io::Result<()> {
     let mut head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nVary: Accept-Encoding\r\nConnection: close\r\n",
-        content_type(name),
+        kind,
         body.len(),
     );
     if encoded {
         head.push_str("Content-Encoding: gzip\r\n");
+    }
+    // the type given is the type taken: a text that looks like HTML is a text
+    head.push_str("X-Content-Type-Options: nosniff\r\n");
+    if !policy.is_empty() {
+        head.push_str(&format!("Content-Security-Policy: {policy}\r\n"));
     }
     // Cross-origin isolated from the first load, as doc/site/sw.js makes it later: the page shares
     // a SharedArrayBuffer with its worker, which a run polls to stop for a newer text.
@@ -214,6 +294,7 @@ pub fn content_type(name: &str) -> &'static str {
         "json" => "application/json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
         "ico" => "image/x-icon",
         "wasm" => "application/wasm",
         "gz" => "application/gzip",

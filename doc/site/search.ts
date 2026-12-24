@@ -152,7 +152,7 @@ function rank(ix: Index, query: string, kind = '', n = 60): Hit[] {
   return hits.slice(0, n);
 }
 
-const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c as '&']);
+const esc = self.satexEsc;
 /** The name as a document writes it: `\pingu`, `\begin{figure}`, `/pingu/hat`. */
 const spelled = (r: LibRow) => r.kind === 'environment' ? `\\begin{${r.name}}` : r.kind === 'key' ? r.name : `\\${r.name}`;
 /** The manual: the documentation's link, else the first file's package on texdoc.org; the engine's names have none. */

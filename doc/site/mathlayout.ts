@@ -527,7 +527,7 @@ const sampleOf = (name: string): string | null => {
 const isMath = (name: string): boolean => sampleOf(name) != null;
 /** A rough metric: half an em a character (an operator's glyph wider), ascenders 0.7, descenders 0.2. */
 const roughMetric: Metric = (t, face) => [[...t].length * (face === 'ex' ? 0.9 : 0.55), face === 'ex' ? 0.75 : 0.7, face === 'ex' ? 0.25 : 0.2];
-const xml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const xml = self.satexEsc;
 /** Math command `name` drawn small as an SVG string, in `currentColor` so it follows the theme: `\\sum` as ∑, `\\frac`
  * as a/b. Null for a command the preview does not know as math. */
 const preview = (name: string, metric: Metric = roughMetric): string | null => {

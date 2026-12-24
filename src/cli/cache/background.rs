@@ -114,7 +114,8 @@ pub fn offer(
         let kept = global.ok_or_else(|| "no global config directory".to_string()).and_then(|f| record(f, choice));
         if let Err(why) = kept {
             // Kept beside the caches instead, so it is not asked again.
-            let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(file(&dir, "answer"), choice.as_str()));
+            let _ = crate::util::private_dir(&dir)
+                .and_then(|()| crate::util::write_atomic(&file(&dir, "answer"), choice.as_str().as_bytes()));
             let _ = writeln!(
                 out,
                 "satex: {why}. Add `cache: {{background: {}}}` to the global config to keep it there",
@@ -157,7 +158,7 @@ fn file(dir: &Path, ext: &str) -> PathBuf {
 /// An exclusive lock on `path`, held while the file lives. `Ok(None)` when another process
 /// holds it; `Err` when it cannot be opened.
 pub(crate) fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
-    let file = crate::caches::format::open_rw(path, true)?;
+    let file = crate::util::open_rw(path, true)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
@@ -183,7 +184,7 @@ pub(crate) fn machine_lock() -> PathBuf {
 /// the file lives: concurrent documents explain one after another. `None` where the lock cannot be had.
 pub fn aside_turn() -> Option<std::fs::File> {
     let path = machine_lock().with_extension("aside");
-    let file = crate::caches::format::open_rw(&path, true).ok()?;
+    let file = crate::util::open_rw(&path, true).ok()?;
     file.lock().ok().map(|()| file)
 }
 
@@ -210,7 +211,8 @@ fn state(dir: &Path) -> Option<String> {
 }
 
 fn set_state(dir: &Path, state: &str) {
-    let _ = std::fs::write(file(dir, "state"), format!("{state} {}\n", crate::caches::format::cache_key()));
+    let text = format!("{state} {}\n", crate::caches::format::cache_key());
+    let _ = crate::util::write_atomic(&file(dir, "state"), text.as_bytes());
 }
 
 /// Starts the builder for `dir` unless it runs, was stopped, or has a state for this satex
@@ -229,13 +231,13 @@ pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String
     if !exe.is_file() {
         return Err(format!("{}: no such program", exe.display()));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::util::private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let Some(_deciding) = try_lock(&file(dir, "start")).map_err(|e| e.to_string())? else { return Ok(None) };
     if running(dir) {
         return Ok(None);
     }
     // The last builder's only: one appended to by every start grew to hundreds of megabytes.
-    let mut log = std::fs::File::create(file(dir, "log")).map_err(|e| e.to_string())?;
+    let mut log = crate::util::fresh_log(&file(dir, "log")).map_err(|e| e.to_string())?;
     let nice = nice_of(&NICE);
     let _ = writeln!(
         log,
@@ -360,7 +362,7 @@ pub fn run(
     };
     let dir = crate::caches::format::cache_dir(cfg).ok_or(super::NO_DIRECTORY)?;
     let dir = std::path::absolute(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::util::private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let Some(lock) = try_lock(&file(&dir, "run")).map_err(|e| e.to_string())? else {
         let _ = writeln!(out, "a background build runs already");
         return Ok(());
@@ -415,8 +417,8 @@ pub fn run(
 /// `satex cache stop`: the builder ends after its current item and is not restarted
 /// until `satex cache build --background`. Returns whether one was running.
 pub fn stop(dir: &Path) -> Result<bool, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(file(dir, "stop"), "").map_err(|e| e.to_string())?;
+    crate::util::private_dir(dir).map_err(|e| e.to_string())?;
+    crate::util::write_atomic(&file(dir, "stop"), b"").map_err(|e| e.to_string())?;
     Ok(running(dir))
 }
 

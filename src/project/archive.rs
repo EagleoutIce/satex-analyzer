@@ -97,8 +97,10 @@ impl Files<'_> {
     /// `name` as a path below the archive's folder. `None` for the folder itself.
     fn path(name: &str) -> Result<Option<PathBuf>, String> {
         let name = name.replace('\\', "/");
-        let drive = name.split('/').next().is_some_and(|c| c.len() == 2 && c.ends_with(':'));
-        if name.starts_with('/') || name.contains('\0') || drive {
+        // On Windows a drive in any part starts a path of its own (`pkg/C:x.sty`). Refused everywhere, so an archive is
+        // read the same on every system. `fig:x.pdf` is a name.
+        let drive = |part: &str| matches!(part.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+        if name.starts_with('/') || name.contains('\0') || name.split('/').any(drive) {
             return Err(format!("entry `{name}` is an absolute path"));
         }
         let mut out = PathBuf::new();
@@ -147,7 +149,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     let format = Format::sniff(bytes).ok_or("not an archive")?;
     let base = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir);
     let store = base.ok_or("no cache folder to unpack into")?.join("archives");
-    std::fs::create_dir_all(&store).map_err(|e| format!("{}: {e}", store.display()))?;
+    crate::util::private_dir(&store).map_err(|e| format!("{}: {e}", store.display()))?;
     let dir = store.join(&crate::util::digest::sha256(bytes)[..32]);
     let marker = dir.join(MARKER);
     if let Ok(done) = std::fs::read_to_string(&marker) {

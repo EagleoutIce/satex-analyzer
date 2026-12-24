@@ -69,7 +69,7 @@ declare global {
   interface Window { satexViews: typeof satexViews }
 }
 const satexViews = (() => {
-  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c as '&']);
+  const esc = self.satexEsc;
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, html?: string | null): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, html != null ? { innerHTML: html } : {});
   const btn = (cls: string, html: string) => Object.assign(el('button', cls, html), { type: 'button' as const });
   // `${name}` the value; `${?name}…${/name}` kept only when the value is not empty (an optional field)

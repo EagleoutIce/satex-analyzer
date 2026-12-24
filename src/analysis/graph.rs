@@ -1291,9 +1291,10 @@ impl DependencyGraph {
             };
             let file = files.get(v.span.file as usize).map(String::as_str).unwrap_or("?");
             s.push_str(&format!(
-                "  n{i} [label=\"{}\\n{}\\n{file}:{}\", shape={shape}, color=\"{color}\"];\n", // not prose
+                "  n{i} [label=\"{}\\n{}\\n{}:{}\", shape={shape}, color=\"{color}\"];\n", // not prose
                 v.tag.as_str(),
                 escape(&v.render(it)),
+                escape(file),
                 v.span,
             ));
             for cd in &v.cds {

@@ -2308,6 +2308,7 @@ def main():
     xmas = " ".join(emit(out, f"{n}.svg", (SITE / "season" / f"{n}.svg").read_bytes()) for n in ("penguin-wave", "penguin-gift"))
     assets |= {
         "css": emit(out, "style.css", (SITE / "style.css").read_bytes()),
+        "escapejs": emit(out, "escape.js", script("escape.js")),
         "sketchjs": emit(out, "sketch.js", script("sketch.js")),
         "strokesjs": emit(out, "strokes.js", script("strokes.js")),
         "sitejs": emit(out, "site.js", script("site.js")),
@@ -2610,7 +2611,7 @@ def showcase(out, live):
 
 
 # what a showcase capture shows: the playground's code and style, besides its example and its entry
-SHOT_SOURCES = ("tex.js", "playground.js", "lengths.js", "snapshot.js", "sketch.js", "strokes.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
+SHOT_SOURCES = ("escape.js", "tex.js", "playground.js", "lengths.js", "snapshot.js", "sketch.js", "strokes.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
 
 
 def recapture(out):

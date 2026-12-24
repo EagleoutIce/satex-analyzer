@@ -7,6 +7,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::tex::Span;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::project::paths::{dir_of, within};
+use crate::queries::query::Record;
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -90,13 +91,42 @@ fn foreign(analysis: &Analysis) -> Vec<PathBuf> {
     opened.into_iter().filter(|p| !homes.iter().any(|home| within(home, p))).collect()
 }
 
+/// [`foreign`] files of no kind that projects share: what `foreign-read` reports.
+fn unshared(analysis: &Analysis) -> Vec<PathBuf> {
+    let kinds = &analysis.settings.lints.foreign_read.kinds;
+    foreign(analysis).into_iter().filter(|file| !kinds.contains(&ending(file))).collect()
+}
+
+/// Leaves out what the findings quote where the run read a file that is not the project's to show. A lint goes into
+/// logs and annotations others read, and a document can put such a file into a message by any macro
+/// (`\csname` of a line it read), so no word is trusted: a finding keeps its rule, its place and the rule's summary.
+/// A file of the project's repository is the project's.
+pub(crate) fn withhold(analysis: &Analysis, records: &mut Vec<Record>) {
+    let mut files = unshared(analysis);
+    if files.is_empty() {
+        return;
+    }
+    files.retain(|file| !crate::project::paths::of_project(analysis.main_path(), file));
+    let Some(first) = files.first() else { return };
+    let note = format!("not quoted: `{}` outside the project was read", first.display());
+    let theirs = |r: &Record| {
+        let path = r.get("path").and_then(|p| Path::new(p.as_str()?).canonicalize().ok());
+        path.is_some_and(|p| files.contains(&p))
+    };
+    records.retain(|r| !theirs(r));
+    for record in records {
+        let code = record.get("code").and_then(|c| c.as_str()).unwrap_or_default();
+        let Some(rule) = crate::linter::explanation(code).filter(|r| !std::ptr::eq(*r, &RULES[0])) else { continue };
+        record.insert("message".into(), format!("{} ({note})", rule.summary).into());
+        record.insert("name".into(), "".into());
+        record.insert("fix".into(), serde_json::Value::Null);
+        ["edits", "applicability", "alternatives", "related"].iter().for_each(|k| _ = record.remove(*k));
+    }
+}
+
 fn foreign_read(report: &mut Report) {
     let analysis = report.analysis();
-    let kinds = &analysis.settings.lints.foreign_read.kinds;
-    for file in foreign(analysis) {
-        if kinds.contains(&ending(&file)) {
-            continue;
-        }
+    for file in unshared(analysis) {
         let (span, shown) = (named_at(report, &file), file.display().to_string());
         let message = format!("reads `{shown}`, which is outside the project and the TeX installation");
         report.add(span, &shown, message, Some("copy it into the project, or remove the command".into()));

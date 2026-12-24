@@ -4694,7 +4694,7 @@ impl Machine<'_> {
             return Some((rec.parent, rec.parent_id));
         }
         let dir = rec.cache.parent()?;
-        std::fs::create_dir_all(dir).ok()?;
+        crate::util::private_dir(dir).ok()?;
         let wait = std::time::Duration::from_secs(self.cfg.limits.lock_seconds);
         let Some(_lock) = crate::caches::format::StoreLock::take(&rec.cache, wait) else {
             self.out.package_caches.push((
@@ -4731,16 +4731,14 @@ impl Machine<'_> {
             file.trees.truncate(1);
         }
         // Streamed: the file is held as read, plus the chain, not a third copy.
-        let temporary = crate::util::temporary_for(&rec.cache);
-        let written = std::fs::File::create(&temporary).ok().and_then(|out| {
-            let mut out = std::io::BufWriter::new(out);
-            postcard::to_io(&file, &mut out).ok()?;
-            std::io::Write::flush(&mut out).ok()
-        });
+        let (temporary, out) = crate::util::fresh_beside(&rec.cache).ok()?;
+        let mut out = std::io::BufWriter::new(out);
+        let written = postcard::to_io(&file, &mut out).is_ok() && std::io::Write::flush(&mut out).is_ok();
+        drop(out);
         drop(file);
         drop(bytes);
         // The background builder stores nothing past `limits.cache_size`.
-        if written.is_some() && self.cfg.cache.index.background && crate::caches::format::full(&self.cfg, dir) {
+        if written && self.cfg.cache.index.background && crate::caches::format::full(&self.cfg, dir) {
             let _ = std::fs::remove_file(&temporary);
             self.out.package_caches.push((
                 rec.name.clone(),
@@ -4749,7 +4747,7 @@ impl Machine<'_> {
             ));
             return None;
         }
-        let stored = written.is_some() && std::fs::rename(&temporary, &rec.cache).is_ok();
+        let stored = written && std::fs::rename(&temporary, &rec.cache).is_ok();
         if !stored {
             let _ = std::fs::remove_file(&temporary);
             return None;

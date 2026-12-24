@@ -532,11 +532,27 @@ pub enum StyleChoice {
     Keep,
 }
 
+/// `dir`'s `satex.yaml` to record a choice in, made if missing, and its text. A project may bring any file under that
+/// name: one that is a link out of the project, or no settings, is the user's to edit, not satex's.
+pub fn recordable(dir: &Path) -> Result<(PathBuf, String), String> {
+    let path = dir.join(FILE_NAME);
+    let no = |why: &str| format!("{}: {why}, so nothing was written to it", path.display());
+    if path.symlink_metadata().is_err() {
+        return Ok((path, String::new()));
+    }
+    let real = path.canonicalize().map_err(|e| no(&e.to_string()))?;
+    if !dir.canonicalize().is_ok_and(|d| real.starts_with(d)) {
+        return Err(no("a link out of the project"));
+    }
+    read_config_value(&real)?;
+    let text = std::fs::read_to_string(&real).map_err(|e| no(&e.to_string()))?;
+    Ok((real, text))
+}
+
 /// Records `choice` for `code` in `dir`'s `satex.yaml`, made if missing.
 /// The text is edited in place, so the file's comments stay.
 pub fn record_style_choice(dir: &Path, code: &str, choice: StyleChoice) -> Result<PathBuf, String> {
-    let path = dir.join(FILE_NAME);
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let (path, text) = recordable(dir)?;
     let text = match choice {
         StyleChoice::Off => with_listed(&text, &[], "lint_off", code),
         StyleChoice::Keep => with_listed(&text, &["lints", "style-prompt"], "keep", code),
@@ -646,6 +662,9 @@ fn key_line(lines: &[String], mut within: std::ops::Range<usize>, indent: &str, 
 /// `text` with `key: value` under the nested mappings `path`, replacing
 /// the key's line if there is one.
 fn with_scalar(text: &str, path: &[&str], key: &str, value: &str) -> Option<String> {
+    if value.contains('\n') {
+        return None;
+    }
     let (mut lines, from, end, indent) = block(text, path)?;
     let line = format!("{indent}{key}: {value}");
     match key_line(&lines, from..end, &indent, &[key]) {

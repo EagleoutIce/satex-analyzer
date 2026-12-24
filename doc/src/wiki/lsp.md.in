@@ -7,8 +7,10 @@ What `satex lsp` serves, how it decides what to offer and how to start it. For r
 ```sh
 satex lsp                    # stdio, the default every editor client speaks
 satex lsp --port 9257        # TCP instead, bound to 127.0.0.1
-satex lsp --port 9257 --host 0.0.0.0
+SATEX_LSP_TOKEN=secret satex lsp --port 9257 --host 0.0.0.0
 ```
+
+A client on TCP can read and write files as you. An address other machines reach therefore needs a secret in `SATEX_LSP_TOKEN`, which the client sends as `initializationOptions.token`. On `127.0.0.1` it is optional.
 
 **How it runs.**
 

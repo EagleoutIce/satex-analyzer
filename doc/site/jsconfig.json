@@ -15,6 +15,7 @@
   },
   "files": [
     "dom.d.ts",
+    "escape.ts",
     "site.ts",
     "playground.js"
   ]

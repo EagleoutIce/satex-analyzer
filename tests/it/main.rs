@@ -125,6 +125,8 @@ mod no_installation;
 mod observed;
 mod offers;
 mod oracle;
+#[cfg(unix)]
+mod outside;
 mod package_cache;
 mod package_clones;
 mod packages;

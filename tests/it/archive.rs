@@ -157,7 +157,7 @@ fn the_package_of_an_archive_is_loaded_by_name() {
 fn an_archive_that_leaves_its_folder_is_refused() {
     let dir = scratch("evil");
     let cfg = config(&dir);
-    for name in ["../evil.sty", "/etc/evil.sty", "demo/../../evil.sty", "C:/evil.sty"] {
+    for name in ["../evil.sty", "/etc/evil.sty", "demo/../../evil.sty", "C:/evil.sty", "demo/C:evil.sty"] {
         let entries: Vec<(&str, &[u8])> = vec![("demo/demo.dtx", DTX.as_bytes()), (name, b"x")];
         for bytes in [zip(&entries), gzip(&tar(&entries))] {
             let why = open(&dir, "evil.bin", &bytes, &cfg).unwrap_err();
@@ -167,6 +167,9 @@ fn an_archive_that_leaves_its_folder_is_refused() {
     assert!(!dir.join("evil.sty").exists());
     let unpacked = std::fs::read_dir(dir.join("cache").join("archives")).map_or(0, |d| d.count());
     assert_eq!(unpacked, 0, "a refused archive leaves nothing behind");
+    // a colon elsewhere is a name's own
+    let named = zip(&[files(), vec![("demo/fig:one.txt", &b"x"[..])]].concat());
+    assert!(cfg!(windows) || open(&dir, "named.zip", &named, &cfg).is_ok());
 }
 
 /// The limits are named settings: more files, or more bytes, than they allow refuses the archive.

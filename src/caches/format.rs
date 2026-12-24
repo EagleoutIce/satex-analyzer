@@ -634,7 +634,7 @@ impl StoreLock {
 
     /// Takes the lock, waiting up to `wait`. A package store must add its variant, so it cannot skip a busy file.
     pub(crate) fn take(target: &Path, wait: std::time::Duration) -> Option<StoreLock> {
-        let file = open_rw(&lock_for(target), true).ok()?;
+        let file = crate::util::open_rw(&lock_for(target), true).ok()?;
         match wait_lock(&file, wait, std::time::Duration::from_millis(20)) {
             Ok(()) => {}
             // The browser's file system has no locks and no other writer.
@@ -668,17 +668,12 @@ pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<Bui
     if !crate::util::lock(&HELD).insert(path.clone()) {
         return None;
     }
-    let Ok(file) = open_rw(&path, true) else {
+    let Ok(file) = crate::util::open_rw(&path, true) else {
         crate::util::lock(&HELD).remove(&path);
         return None;
     };
     let lock = BuildLock(file, path);
     wait_lock(&lock.0, wait, std::time::Duration::from_millis(100)).ok().map(|()| lock)
-}
-
-/// `path` to read and write, never truncated: Windows locks only a handle opened so, not one to append.
-pub(crate) fn open_rw(path: &Path, create: bool) -> std::io::Result<std::fs::File> {
-    std::fs::File::options().read(true).write(true).create(create).truncate(false).open(path)
 }
 
 /// Locks `file`, trying every `poll` while another holds it, for at most `wait`.
@@ -744,7 +739,7 @@ fn in_use_mark(path: &Path, create: bool, cache: std::fs::File) -> Option<std::f
     if !cfg!(windows) {
         return Some(cache);
     }
-    open_rw(&path.with_extension("used.lock"), create).ok()
+    crate::util::open_rw(&path.with_extension("used.lock"), create).ok()
 }
 
 /// The release a kernel belongs to: the year of its `\fmtversion`, so a tree at any path (a bundle) is named as its distribution names it.
@@ -953,7 +948,7 @@ impl Format {
         if self.files.iter().zip(&self.hashes).any(changed) {
             return Ok(());
         }
-        std::fs::create_dir_all(dir)?;
+        crate::util::private_dir(dir)?;
         let bytes = postcard::to_allocvec(self).map_err(|e| std::io::Error::other(e.to_string()))?;
         save_hashes(dir);
         let target = cache_file(dir, source, engine, preload, roots);
@@ -1240,7 +1235,7 @@ mod tests {
         let dir = scratch("build-lock-held");
         let target = dir.join("k.cache");
         // another open file description stands for another process
-        let other = open_rw(&target.with_extension("building.lock"), true).unwrap();
+        let other = crate::util::open_rw(&target.with_extension("building.lock"), true).unwrap();
         other.lock().unwrap();
         let wait = std::time::Duration::from_millis(300);
         let start = std::time::Instant::now();

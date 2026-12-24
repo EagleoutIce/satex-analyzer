@@ -86,7 +86,7 @@ declare global {
   }
 }
 (() => {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const esc = self.satexEsc;
   const plugins: PaPlugin[] = [];
   const OFF = 'page-actions-off';
   const offSet = () => { try { return new Set<string>(self.satexStore?.get(OFF) ?? []); } catch { return new Set<string>(); } };

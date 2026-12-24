@@ -947,6 +947,7 @@ pub fn served(analysis: &Analysis, mut records: Vec<Record>) -> Vec<Record> {
             others.retain(|f| changeable(f.get("edits")));
         }
     }
+    files::withhold(analysis, &mut records);
     records
 }
 

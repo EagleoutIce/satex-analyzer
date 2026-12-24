@@ -376,3 +376,14 @@ fn uvl_follows_its_grammar() {
         }
     }
 }
+
+/// A name with a line end is one name: written as it is, what follows would be a line of the model of its own.
+#[test]
+fn a_name_starts_no_line_of_the_model() {
+    let mut rows = model("fmgrp");
+    for r in &mut rows {
+        r.insert("group".into(), serde_json::json!(["g\n    evil"]));
+    }
+    let uvl = satex::queries::features::render(&rows, false);
+    assert!(uvl.contains("evil") && !uvl.lines().any(|l| l.trim().starts_with("evil")), "{uvl}");
+}

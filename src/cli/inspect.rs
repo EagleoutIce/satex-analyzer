@@ -93,20 +93,28 @@ fn write_project(
     if crate::project::paths::same_file(&dir.join(&main_name), main_path) {
         return Err(format!("{} holds the document itself: name another folder", dir.display()));
     }
-    std::fs::write(dir.join(&main_name), &text)
-        .map_err(|e| format!("cannot write {}: {e}", dir.join(&main_name).display()))?;
+    // A folder the document lies in holds more of the project: nothing there is written over.
+    let ours = crate::project::paths::holds(dir, main_path);
+    let put = |relative: &Path, bytes: &[u8]| -> Result<(), String> {
+        let dest = dir.join(relative);
+        // a pipe is never read: the read may never end
+        let there = dest.is_file().then(|| std::fs::read(&dest)).unwrap_or(Err(std::io::ErrorKind::NotFound.into()));
+        match there {
+            Ok(there) if there == bytes => Ok(()),
+            Ok(_) if ours => Err(format!("{} is a file of the project: name another folder", dest.display())),
+            _ => crate::util::write_within(dir, relative, bytes)
+                .map_err(|e| format!("cannot write {}: {e}", dest.display())),
+        }
+    };
+    put(&main_name, text.as_bytes())?;
     // A standalone slice carries its files inside.
     let files = match context.analysis.settings.slice.standalone {
         true => Vec::new(),
         false => query::project_files(context.analysis, &text),
     };
     for (source, relative) in &files {
-        let dest = dir.join(relative);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        std::fs::copy(source, &dest)
-            .map_err(|e| format!("cannot copy {} to {}: {e}", source.display(), dest.display()))?;
+        let bytes = std::fs::read(source).map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
+        put(relative, &bytes)?;
     }
     let _ = writeln!(
         out,

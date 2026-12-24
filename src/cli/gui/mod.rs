@@ -20,6 +20,8 @@
 //! `Host` and `Origin` ([`http::accept`]), and needs the token it prints, as a `SameSite=Strict` cookie.
 //!
 //! A build runs what the project says (a `latexmkrc` is Perl), so a folder's first build needs a click: [`Gui::trusted`].
+//! Until then `run` takes only commands that read ([`crate::cli::Command::reads_only`]). What a build wrote is served so
+//! that it cannot act as the page ([`http::inert`]).
 
 pub mod compile;
 pub mod http;
@@ -141,7 +143,8 @@ impl Gui {
             )
         });
         if let Some(log) = &log {
-            let _ = std::fs::create_dir_all(log.parent().unwrap_or(&dir)).and_then(|()| std::fs::write(log, ""));
+            let _ = crate::util::private_dir(log.parent().unwrap_or(&dir))
+                .and_then(|()| crate::util::write_atomic(log, b""));
         }
         Ok(Arc::new(Gui {
             dir,
@@ -160,25 +163,20 @@ impl Gui {
     }
 
     pub fn serve(self: Arc<Self>, listener: std::net::TcpListener) {
-        for stream in listener.incoming().flatten() {
-            let gui = self.clone();
-            std::thread::spawn(move || {
-                let _ = gui.respond(stream);
-            });
-        }
+        http::serve(&listener, move |stream| _ = self.respond(stream));
     }
 
     fn respond(&self, mut stream: TcpStream) -> std::io::Result<()> {
-        let Some(req) = http::accept(&mut stream, self.port, self.max_request)? else { return Ok(()) };
         let cookie = format!("{COOKIE}={}", self.token);
-        let has_cookie = req.header("cookie").is_some_and(|c| c.split(';').any(|c| c.trim() == cookie));
-        if req.param("token").as_deref() == Some(&self.token) {
+        let by_link = |req: &http::Request| req.param("token").as_deref() == Some(&self.token);
+        let has_cookie =
+            |req: &http::Request| req.header("cookie").is_some_and(|c| c.split(';').any(|c| c.trim() == cookie));
+        let admitted = |req: &http::Request| by_link(req) || has_cookie(req);
+        let Some(req) = http::accept(&mut stream, self.port, self.max_request, admitted)? else { return Ok(()) };
+        if by_link(&req) {
             let cookie = format!("Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\n"); // not prose
             let to = format!("{cookie}{}", http::location("", &req.path));
             return http::status(&mut stream, "303 See Other", &to);
-        }
-        if !has_cookie {
-            return http::status(&mut stream, "403 Forbidden", "");
         }
         let (method, path) = (req.method.as_str(), req.path.as_str());
         let session = || {
@@ -384,7 +382,7 @@ impl Gui {
         if !self.inside(&self.dir.join(root)).is_some_and(|p| p.is_file()) {
             return Err(format!("{root}: no file of the project"));
         }
-        let file = self.dir.join(crate::project::config::FILE_NAME);
+        let (file, _) = crate::project::config::recordable(&self.dir)?;
         let value = serde_yaml_ng::to_string(root).map_err(|e| e.to_string())?;
         crate::project::config::record_scalar(&file, &["project"], "root", value.trim_end())?;
         *lock(&self.root) = Some(root.to_string());
@@ -411,7 +409,9 @@ impl Gui {
     fn command(&self, ask: &Value) -> Value {
         let started = std::time::Instant::now();
         let mut command = Command::new(std::env::current_exe().unwrap_or_else(|_| "satex".into()));
-        command.args(&self.flags).args(strings(&ask["args"])).current_dir(self.cwd(&ask["cwd"]));
+        // the page's console is no Compile click: what a folder nobody trusted may not run, it does not run here either
+        let gate = (!self.trusted(b"")).then_some("--read-only");
+        command.args(gate).args(&self.flags).args(strings(&ask["args"])).current_dir(self.cwd(&ask["cwd"]));
         let Ok(out) = crate::cli::group::output_unless(&mut command, || None) else {
             return json!({ "lines": [["err", "satex did not start"]], "status": "aborted", "ms": 0 });
         };
@@ -532,7 +532,8 @@ fn cache() -> PathBuf {
 }
 
 /// The answer to a build nobody clicked for in a folder that never was built.
-const UNTRUSTED: &str = "not built yet: a build may run programs this folder's files name. Click Compile to build it";
+pub const UNTRUSTED: &str =
+    "not built yet: a build may run programs this folder's files name. Click Compile to build it";
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
@@ -546,8 +547,8 @@ fn built_file() -> PathBuf {
 /// `cargo playground` built the pages in `site`: an installed `satex gui` finds them there.
 pub fn built(site: &Path) {
     if let (Ok(site), Some(dir)) = (site.canonicalize(), built_file().parent()) {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(built_file(), site.display().to_string());
+        let _ = crate::util::private_dir(dir);
+        let _ = crate::util::write_atomic(&built_file(), site.display().to_string().as_bytes());
     }
 }
 

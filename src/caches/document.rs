@@ -622,7 +622,7 @@ impl Recording {
             }
         };
         if let Some(dir) = self.file.parent()
-            && std::fs::create_dir_all(dir).is_ok()
+            && crate::util::private_dir(dir).is_ok()
             && crate::util::write_atomic(&self.file, &bytes).is_ok()
         {
             // Files named by the settings too (before one file per document) are never read again.

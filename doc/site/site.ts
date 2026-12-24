@@ -286,7 +286,7 @@ interface Stream {
   /** A card's list of names as chips (`chip` renders one): the first `shown`, the rest behind "+N", folding back on a second click. */
   const chipList = (names: string[], chip: (name: string) => string, shown = CHIPS_SHOWN) => `<span class="chips">${names.slice(0, shown).map(chip).join('')}${names.length > shown
     ? `<details class="chip-more"><summary title="show the other ${names.length - shown}">+${names.length - shown}</summary><span class="chips">${names.slice(shown).map(chip).join('')}</span></details>` : ''}</span>`;
-  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c as '&']);
+  const esc = self.satexEsc;
   /** A key's chip title, in the Typeset view and on the pages alike: what its occurrence does to the key, by the run's role. */
   const keyTitle = (k: Rec) => `${({ def: 'defines', use: 'refers to' } as Record<string, string>)[k.role] ?? k.kind} ${k.key}${k.role ? ` (${k.kind})` : ''}`;
   /** TeX source colored like the editor: commands, braces, parameters, comments. */
@@ -306,33 +306,36 @@ interface Stream {
   };
   /** `code`, links and bold of satex's Markdown; a `file:line` is a place. */
   // a code span between double backticks may hold one (`` `* ``)
-  const inline = (t: string) => {
+  // `commands`: satex's own Markdown (a hover), which may hold a command's link. A message quotes the document, so a
+  // link in it is text.
+  const inline = (t: string, commands = false) => {
     // code spans stand aside as placeholders, so bold or italic may hold one (`**Typesets `ab` here**`)
     const codes: string[] = [];
     const aside = (html: string) => `\u0000${codes.push(html) - 1}\u0000`;
     // a span ends at a run of as many backticks as opened it; `\[` is a character, no markup
-    const text = esc(t.replace(/\u0000/g, '')).replace(/\\(&(?:amp|lt|gt|quot);|[!-/:-@[-`{-~])|(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/g, (_, char, ticks, span) => {
+    const text = esc(t.replace(/\u0000/g, '')).replace(/\\(&(?:amp|lt|gt|quot|#39);|[!-/:-@[-`{-~])|(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/g, (_, char, ticks, span) => {
       if (char) return aside(char);
       const code = ticks.length > 1 ? span.trim() : span, at = code.match(/^([\w./-]+\.\w+):(\d+)$/);
       const bar = code.match(/^([\u2588-\u258F]+)(░*)$/);
       return aside(at ? placeLink(at[1]!, +at[2]!) : bar ? `<code class="bar"><b>${bar[1]}</b><i>${bar[2]}</i></code>` : `<code>${code}</code>`);
     });
     // a picture the server drew (a formula as the run set it), only as an inline SVG
-    return text.replace(/!\[([^\]]*)\]\((data:image\/svg\+xml;[^)\s]+)\)/g, '<img class="md-img" alt="$1" src="$2">')
-      .replace(/\[([^\]]+)\]\(command:satex\.applyEdit\?([^)\s]+)\)/g, (_, shown, args) => {
+    // Every tag with an attribute stands aside too: what follows acts on text alone.
+    const shown = text.replace(/!\[([^\]\u0000]*)\]\((data:image\/svg\+xml;[^)\s\u0000]+)\)/g, (_, alt, src) => aside(`<img class="md-img" alt="${alt}" src="${src}">`));
+    return (!commands ? shown : shown.replace(/\[([^\]]+)\]\(command:satex\.applyEdit\?([^)\s\u0000]+)\)/g, (_, shown, args) => {
       // `[uri, range, text, exact]`: the value is the action
       let to = '', exact: boolean | null = false;
       try { [, , to, exact] = JSON.parse(decodeURIComponent(args)); } catch {}
       // a null `exact`: no number, nothing rounded (a float's placement)
-      return `<a href="#" role="button" class="cmd-edit${exact ? ' exact' : ''}" data-args="${args}" title="write ${exact == null ? '' : 'as '}${esc(to || 'nothing')}${exact == null ? '' : exact ? ' (exact)' : ' (rounded)'}">${shown}</a>`;
+      return `${aside(`<a href="#" role="button" class="cmd-edit${exact ? ' exact' : ''}" data-args="${args}" title="write ${exact == null ? '' : 'as '}${esc(to || 'nothing')}${exact == null ? '' : exact ? ' (exact)' : ' (rounded)'}">`)}${shown}</a>`;
     })
       // a dialog's link (`satex.openDialog`), with or without its quoted tooltip: a button every host handles (`.sd-open`)
-      .replace(/\[([^\]]+)\]\(command:satex\.openDialog\?([^ )]+)(?: &quot;[^)]*&quot;)?\)/g, (_, title, q) => {
+      .replace(/\[([^\]]+)\]\(command:satex\.openDialog\?([^ )\u0000]+)(?: &quot;[^)]*&quot;)?\)/g, (_, title, q) => {
         let pos: unknown = null;
         try { pos = JSON.parse(decodeURIComponent(q))?.[0]?.position ?? null; } catch {}
-        return pos ? `<a href="#" role="button" class="sd-open" data-position='${esc(JSON.stringify(pos))}'>${title}</a>` : title;
-      })
-      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+        return pos ? `${aside(`<a href="#" role="button" class="sd-open" data-position="${esc(JSON.stringify(pos))}">`)}${title}</a>` : title;
+      }))
+      .replace(/\[([^\]]+)\]\((https?:[^)\s\u0000]+)\)/g, (_, title, to) => `${aside(`<a href="${to}" target="_blank" rel="noopener">`)}${title}</a>`).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
       .replace(/\*\(([^*]+)\)\*/g, '<span class="x-from">($1)</span>').replace(/\*([^*\s][^*]*)\*/g, '<em>$1</em>')
       .replace(/\u0000(\d+)\u0000/g, (_, i) => codes[+i]);
   };
@@ -1385,15 +1388,15 @@ interface Stream {
     const rows = b.trim().split('\n').map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
     // `--:` aligns a column right
     const right = rows[1]!.map((c) => /:$/.test(c) ? ' class="r"' : '');
-    return `<table class="md-table"><thead><tr>${rows[0].map((c, i) => `<th${right[i]}>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${r.map((c, i) => `<td${right[i]}>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    return `<table class="md-table"><thead><tr>${rows[0].map((c, i) => `<th${right[i]}>${inline(c, true)}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${r.map((c, i) => `<td${right[i]}>${inline(c, true)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   };
   const isTable = (b: string) => /^\s*\|.*\|\s*\n\s*\|?\s*:?-{3,}/.test(b);
   const markdown = (text: string): string => text.split(/^(`{3,})\w*\n([\s\S]*?)^\1\s*$/m).map((part, i) => i % 3 === 1 ? '' : i % 3 ? `<pre><code>${esc(part)}</code></pre>`
     : part.split(/\n{2,}/).filter((b) => b.trim()).map((b) => indented(b) ? `<pre><code>${esc(b.replace(/^ {4}/gm, ''))}</code></pre>`
       : isTable(b) ? table(b)
-      : /^#+ /.test(b.trim()) ? `<h4>${inline(b.trim().replace(/^#+ /, ''))}</h4>`
-        : /^[-*] /.test(b.trim()) ? `<ul>${b.trim().split(/\n(?=[-*] )/).map((li) => `<li>${inline(li.slice(2))}</li>`).join('')}</ul>`
-          : `<p>${inline(b.trim())}</p>`).join('')).join('');
+      : /^#+ /.test(b.trim()) ? `<h4>${inline(b.trim().replace(/^#+ /, ''), true)}</h4>`
+        : /^[-*] /.test(b.trim()) ? `<ul>${b.trim().split(/\n(?=[-*] )/).map((li) => `<li>${inline(li.slice(2), true)}</li>`).join('')}</ul>`
+          : `<p>${inline(b.trim(), true)}</p>`).join('')).join('');
   /** A lint rule's card, the parts and markup of its section on the rules page: name, number,
    * severity, category, engines, fixes, summary, text and references. */
   const ruleCard = (r: Rec, href = '', own = false) => {
@@ -2830,7 +2833,7 @@ interface Stream {
   mark();
 })();
 
-// Christmas on the landing page: a penguin on the header's line, one in the footer (season/*.tex draws them) and snow.
+// Christmas on the landing page: a penguin beside the logo, one in the footer (season/*.tex draws them) and snow.
 // Their files come in the body's data-xmas and are fetched only in season.
 (() => {
   const names = document.body?.dataset?.xmas;

@@ -152,8 +152,9 @@ fn process_exists(pid: u32) -> bool {
 pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<PathBuf>) -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
     wasm::serve(cfg, configure, root, main);
-    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)))?;
-    let params = match initialize(&client) {
+    let token = std::env::var(TOKEN_VAR).ok().filter(|t| cfg.lsp.port.is_some() && !t.is_empty());
+    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)), token.is_some())?;
+    let params = match initialize(&client, token.as_deref()) {
         Ok(params) => params,
         Err(why) => {
             client.close();
@@ -263,10 +264,16 @@ fn refused(req: Request, code: ErrorCode, when: &str) -> Out {
 const NO_SHUTDOWN: &str = "the language client sent `exit` without `shutdown`";
 
 /// Waits for `initialize` and answers it: its params.
-fn initialize(client: &Client) -> Result<Json, String> {
+fn initialize(client: &Client, token: Option<&str>) -> Result<Json, String> {
     loop {
         match client.incoming.recv() {
             Ok(In::Message(Message::Request(req))) if req.method == "initialize" => {
+                if token.is_some_and(|token| req.params["initializationOptions"]["token"] != token) {
+                    let why = format!("`initializationOptions.token` is not {TOKEN_VAR}");
+                    let error = Response::new_err(req.id, ErrorCode::InvalidRequest as i32, why.clone());
+                    let _ = client.out.send(Message::Response(error).into());
+                    return Err(why);
+                }
                 let result = serde_json::json!({ "capabilities": server_capabilities() });
                 let _ = client.out.send(Message::Response(Response::new_ok(req.id, result)).into());
                 return Ok(req.params);
@@ -284,6 +291,9 @@ fn initialize(client: &Client) -> Result<Json, String> {
         }
     }
 }
+
+/// The secret a client on TCP gives in its `initializationOptions`.
+const TOKEN_VAR: &str = "SATEX_LSP_TOKEN";
 
 /// How long the server waits for `exit` after `shutdown`.
 const EXIT_WAIT: Duration = Duration::from_secs(30);
@@ -1877,6 +1887,8 @@ impl Engine {
     /// Records a style prompt's answer. A rule turned off clears the open documents' diagnostics at once, not at the
     /// next start.
     fn answer_style(&mut self, code: String, choice: crate::project::config::StyleChoice) -> Result<Json, String> {
+        // the code goes into a YAML list as it is
+        crate::linter::explanation(&code).ok_or_else(|| format!("no rule `{code}`"))?;
         let path = crate::project::config::record_style_choice(&self.root, &code, choice)?;
         if choice == crate::project::config::StyleChoice::Off {
             self.silenced.push(code);

@@ -123,7 +123,7 @@ fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Pr
     let source = preamble_of(&run.cache.index.class, package);
     let safe: String = package.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let path = base.join(format!("cache-index-{safe}.tex"));
-    if let Err(e) = std::fs::write(&path, &source) {
+    if let Err(e) = crate::util::write_atomic(&path, source.as_bytes()) {
         return Prepared {
             engine: "",
             package: package.to_string(),
@@ -186,7 +186,7 @@ pub fn prepare(
 ) -> Result<Vec<Prepared>, String> {
     let directory = crate::caches::format::cache_dir(cfg).ok_or(super::NO_DIRECTORY)?;
     let base = directory.join("index");
-    std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+    crate::util::private_dir(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     // Nothing configured or named: prepare what ordinary runs (`cache.index.auto`) found expensive,
     // read from their caches. A fresh cache directory has none yet: then the packages installed packages load most.
     let discovered: Vec<String>;

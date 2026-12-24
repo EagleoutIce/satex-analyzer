@@ -414,6 +414,7 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
 /// and CRLF endings kept, so a fix's bare `\n` leaves no mixed endings. The original is read again,
 /// since a fix may name a file this thread never read.
 pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    let path = &super::paths::behind_link(path)?;
     let original = std::fs::read(path).unwrap_or_default();
     let text = if crlf(&original) { to_crlf(text) } else { text.to_string() };
     // Latin-1 is what `read_to_string` decoded, and only it reverses byte for byte;

@@ -28,7 +28,7 @@ declare global {
   }
 }
 (() => {
-  const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const esc = self.satexEsc;
   /** The groups, in the order they show. */
   const GROUPS: string[][] = [['structure', 'Structure'], ['layout', 'Layout'], ['analysis', 'Analysis']];
   /** Every layer: its name and group. A viewer shows the ones it draws, each with its own title. */

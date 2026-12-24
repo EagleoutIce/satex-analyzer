@@ -351,7 +351,8 @@ fn step_through(
                 let _ = writeln!(out);
             } else if ansi {
                 // Wipe the legend and the typed key: only the latest one shows.
-                let _ = write!(out, "\x1b[{}A\r\x1b[J", 2 + usize::from(!said.is_empty()));
+                let up = format!("\x1b[{}A\r\x1b[J", 2 + usize::from(!said.is_empty()));
+                let _ = out.write_all(up.as_bytes());
             }
             let to_line = line.trim().strip_prefix('s').and_then(|n| n.trim().parse().ok());
             match (read, line.trim()) {

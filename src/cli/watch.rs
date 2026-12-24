@@ -15,6 +15,9 @@ use crate::cli::render::{self, Links};
 use crate::project::config::{Config, WatchConfig};
 use crate::queries::query::Record;
 
+/// Clears the screen.
+const CLEAR: &[u8] = b"\x1b[2J\x1b[H";
+
 /// Why [`wait`] returned.
 pub enum Wake {
     Quit,
@@ -312,7 +315,7 @@ pub fn lint(
                 Round::Failed(e) => {
                     (code, rounds) = (1, rounds + 1);
                     if tty && args.format.is_text() {
-                        let _ = write!(out, "\x1b[2J\x1b[H");
+                        let _ = out.write_all(CLEAR);
                     }
                     crate::util::progress::note!("satex: {e}");
                 }
@@ -331,13 +334,14 @@ pub fn lint(
                     let body = document(args.format, &records, &analysis, args.group, args.links);
                     match (args.format, tty) {
                         (Format::Text, true) => {
-                            let mut screen = String::from("\x1b[2J\x1b[H") + &render::terminal_safe(&body);
+                            let mut screen = body;
                             let delta = |label: &str, rs: &[&Record]| {
                                 rs.iter().map(|r| format!("{label} {}\n", place(r))).collect::<String>()
                             };
                             if rounds > 1 {
                                 screen += &(delta("new ", &new) + &delta("gone", &gone));
                             }
+                            let _ = out.write_all(CLEAR);
                             let _ = writeln!(out, "{screen}{}", render::label(&status));
                         }
                         (format, _) => {
@@ -348,7 +352,7 @@ pub fn lint(
                             let _ = write!(out, "{text}");
                             // One document per round, ended by a form feed line (JSON: one line).
                             if serde_json::from_str::<serde_json::Value>(&body).is_err() {
-                                let _ = writeln!(out, "\x0c");
+                                let _ = out.write_all(b"\x0c\n");
                             }
                             let _ = out.flush();
                             anstream::eprintln!("{}", render::status(&format!("satex: {status}")));
