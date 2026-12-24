@@ -513,9 +513,11 @@ fn hovers_are_kept_between_sessions() {
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("hovers-")))
-        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|p| std::fs::read(p).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
         .collect();
-    assert!(stored.iter().any(|s| s.contains("\"hfil\"") && !s.contains("\"x\"")), "{stored:?}");
+    // A name is stored behind its length.
+    let holds = |s: &str, name: &str| s.contains(&format!("{}{name}", char::from(name.len() as u8)));
+    assert!(stored.iter().any(|s| holds(s, "hfil") && !holds(s, "x")), "{stored:?}");
     let (mut again, uri, _, dir) = open_unsaved("store", text);
     assert_eq!(hover(&mut again, &uri), first);
     again.shutdown();

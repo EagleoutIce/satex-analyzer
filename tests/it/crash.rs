@@ -794,7 +794,7 @@ fn a_bug_met_on_a_cache_is_tried_without_it_and_never_stored() {
     }
     let dir = folder("crash-retried", None);
     let mut cfg = config();
-    (cfg.cache.dir, cfg.limits.build_runs) = (Some(dir.join("cache")), 1);
+    (cfg.cache.dir, cfg.cache.document, cfg.limits.build_runs) = (Some(dir.join("cache")), true, 1);
     crate::support::seed_kernel(&cfg);
     let at = dir.join("main.tex");
     // each text its own: the stored run of the one before does not answer

@@ -174,19 +174,21 @@ fn damaged(k: usize) {
     type Pick = fn(&str) -> bool;
     let (kernel, stored): (Pick, Pick) = (|n| n.starts_with("format-"), |n| n.starts_with("document-"));
     let parts: Pick = |n| !n.starts_with("format-") && !n.starts_with("document-");
-    let mut rows: Vec<(String, Pick, Fault)> = Vec::new();
+    // The files that may stay as they are: a run reads one kernel, the suite has many.
+    let others = sound.files.keys().filter(|n| kernel(n)).count() - 1;
+    let mut rows: Vec<(String, Pick, usize, Fault)> = Vec::new();
     for (group, pick) in [("the stored run", stored), ("what a run reads", parts)] {
-        rows.extend(FAULTS.map(|fault| (format!("{group}: {}", fault.0), pick, fault)));
+        rows.extend(FAULTS.map(|fault| (format!("{group}: {}", fault.0), pick, 0, fault)));
     }
     // A kernel is built anew in each: the one fault that only the seal tells.
-    rows.push(("the kernel: a bit of the body".into(), kernel, FAULTS[6]));
+    rows.push(("the kernel: a bit of the body".into(), kernel, others, FAULTS[6]));
     let rows: Vec<_> = crate::part(rows, k).collect();
     let of = |kind: &str| sound.files.iter().find(|(n, _)| n.starts_with(kind)).expect("a file of each kind").1;
     let (index, package) = (of("index-"), of("package-"));
     table(
         &rows,
         |row| &row.0,
-        |(_, pick, fault)| {
+        |(_, pick, others, fault)| {
             // no stored run is there to answer in place of what is damaged
             sound.fill(|n| pick(n) || !stored(n));
             let mut then: BTreeMap<&String, Option<Vec<u8>>> = BTreeMap::new();
@@ -201,7 +203,7 @@ fn damaged(k: usize) {
             let now = kept(&sound.dir.join("cache"));
             let stands = |n: &String, was: &Option<Vec<u8>>| now.get(n).is_none_or(|now| was.as_ref() == Some(now));
             let stay: Vec<_> = then.iter().filter(|(n, was)| read_again(n) && stands(n, was)).map(|(n, _)| n).collect();
-            if !stay.is_empty() {
+            if stay.len() > *others {
                 return Some(format!("not replaced: {stay:?}"));
             }
             sound.differs("").map(|why| format!("on what the run left: {why}"))
