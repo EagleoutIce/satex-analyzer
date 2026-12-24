@@ -753,7 +753,7 @@
     // so do the offers of a place: with the text they are asked of, which the run does not have (it began before the key)
     const offers = method === 'textDocument/completion' && running > 0 && mailbox && params.textDocument.uri === uri();
     if (offers) message.params = { ...params, text: editor.text() };
-    if (!notify && running > 0 && mailbox && (read && (soon || method === 'textDocument/hover') || offers || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
+    if (!notify && running > 0 && mailbox && (read && (soon || method === 'textDocument/hover') || offers || params?.data?.fill || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
@@ -1115,7 +1115,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget, settled } = self.satexViews.complete;
+  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, unknown, itemWriting, argumentsLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget, settled } = self.satexViews.complete;
   const MATH_LOOKBACK = 20000; // chars read before a place to find its paragraph's math
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
@@ -1148,7 +1148,33 @@
   const rootNames = new Map();
   let installed = null;
   function namesSent({ file, records }) {
+    insertions.clear();
     if (file == null) installed = nameItems(records); else rootNames.set(file, nameItems(records));
+  }
+  /** What commands offered without their arguments known (`unknown`) write, by file, name and package: the text once the
+   * server said it, else the question under way. Of one run: the next one's names drop them. */
+  const insertions = new Map();
+  const insertionKey = (i) => `${uri()}|${i.label}|${i.data?.package ?? ''}`;
+  /** Asks what `i` writes: a trial call of it, or a load of its package. Null where the server cannot say. */
+  function insertionOf(i) {
+    const key = insertionKey(i), had = insertions.get(key);
+    if (had != null) return Promise.resolve(had);
+    const asks = lsp('completionItem/resolve', { label: i.label, data: { fill: true, uri: uri(), package: i.data?.package } })
+      .then((r) => r?.data?.insert ?? null).catch(() => null)
+      .then((text) => { if (insertions.get(key) === asks) { if (text == null) insertions.delete(key); else insertions.set(key, text); } return text; });
+    insertions.set(key, asks);
+    return asks;
+  }
+  /** `i` with its text where that is known by now. */
+  const saidNow = (i) => { const text = unknown(i) ? insertions.get(insertionKey(i)) : null; return typeof text === 'string' ? itemWriting(i, text) : i; };
+  /** The item a list shows first, asked before it is taken, once the word rests: no question per key, and no package
+   * loaded while a run goes on. */
+  let aheadTimer = 0;
+  function askAhead(i) {
+    clearTimeout(aheadTimer);
+    if (!i || !unknown(i) || insertions.has(insertionKey(i))) return;
+    const at = version;
+    aheadTimer = setTimeout(() => { if (version === at && !(running && i.data?.package)) insertionOf(i); }, REFINE_MS);
   }
   /** The names a `\\` in `file` completes from at once: its root's last run's, else the installation's. */
   const ranNames = () => rootNames.get(path(state.root ?? state.file));
@@ -1197,7 +1223,7 @@
   /** The commands a `\\` completed last visit, per project: the first `\\` of a visit answers before the first run ends. */
   const seedKey = () => `satex-complete:${state.root ?? state.file}`;
   function keepSeed(items) {
-    const slim = items.slice(0, 400).map(({ label, detail, kind, insertText, insertTextFormat, labelDetails, data }) => ({ label, detail, kind, insertText, insertTextFormat, labelDetails, data: data && { math: data.math, doc: data.doc, prior: data.prior } }));
+    const slim = items.slice(0, 400).map(({ label, detail, kind, insertText, insertTextFormat, labelDetails, data }) => ({ label, detail, kind, insertText, insertTextFormat, labelDetails, data: data && { math: data.math, doc: data.doc, prior: data.prior, args: data.args, known: data.known, package: data.package } }));
     try { localStorage.setItem(seedKey(), JSON.stringify(slim)); } catch {}
   }
   function loadSeed() {
@@ -1228,6 +1254,8 @@
   }
   /** How long a word rests before the server is asked for its own list of it. Until that answers, the page's stands. */
   const REFINE_MS = 120;
+  /** How long a `\\` waits for the server before a root's first run ended. */
+  const FIRST_MS = 600;
   /** The server's list of one place of one text (`asked`'s key), once answered: what an open list is refreshed with. */
   let served = null, refineTimer = 0, restedAt = -1;
   /** The caret has not moved and nothing was typed since `at`. */
@@ -1257,7 +1285,8 @@
     answerKept = false;
     const k = `${file}|${version}|${position.line}:${position.character}`, word = `${file}|${position.line}:${start}`;
     if (served?.k === k) return served.items;
-    if (running && lastItems?.length && lastWord === word && !patient) { keptShown = answerKept = true; return lastItems; }
+    // (a list cut short before the first run ended lacks names the letters typed since fit)
+    if (running && lastItems?.length && lastWord === word && !patient && !(place === '\\' && lastItems.incomplete && !ranNames())) { keptShown = answerKept = true; return lastItems; }
     // `\end{`: from the text alone (endItems)
     if (place === 'end' && file === uri()) return endItems(editor.text(), offsetIn(editor.text(), { line: position.line, character: start }), file);
     const kept = keptFor(place, file);
@@ -1283,6 +1312,17 @@
       return asked.get(k);
     };
     if (patient) return ask();
+    // no run of this root ended: the page has the kernel's names only, not the class's nor the packages' (`\\subsection`,
+    // where `\\subsectionmark` fits as well), which the server reads off the preamble at the run's next pause
+    if (place === '\\' && !ranNames() && !prefetching) {
+      const answer = ask(), at = { v: version, file, head: editor.cursor()[1] };
+      return Promise.race([answer, new Promise((late) => setTimeout(late, FIRST_MS, null))]).then((r) => {
+        if (r?.length) return r;
+        keptShown = answerKept = true;
+        if (r == null) answer.then((r) => { if (r.length && stayed(at) && document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); });
+        return now;
+      });
+    }
     // the server is asked once the run ends, and an open list then takes its items (`refreshKept`)
     if (running && kept) { keptShown = answerKept = true; return now; }
     if (!now.length) return ask();
@@ -1332,7 +1372,7 @@
       // list's first item that holds the word replaces it at once, the worker never waited for (a run may hold it)
       // a command's name ends where the letters there end (`\\sum_` in the body: none typed)
       const L = lettersAt(letterTables.get(state.file), line.number, head - line.from + 1), name = nameBefore(before, L), cmd = name ? [null, name] : null, word = cmd?.[1] ?? /[\w@*:./-]*$/.exec(before)[0];
-      const kept = cmd ? typeableItems(keptFor('\\') ?? [], L).filter((i) => !scattered(i, word)) : null;
+      const kept = cmd ? !ranNames() ? [] : typeableItems(keptFor('\\') ?? [], L).filter((i) => !scattered(i, word)) : null;
       const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), item = place && word && rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - MATH_LOOKBACK), head), Math.min(head, MATH_LOOKBACK) - word.length - 1)).find((i) => i.label.toLowerCase().includes(word.toLowerCase()));
       if (item) {
         const from = head - word.length, a = cmd ? commandApply(item) : itemApply(item);
@@ -1458,6 +1498,7 @@
       });
       // asked again while the list is open: what it showed keeps its order
       const shown = settled(options(typed), open0 && shownNow.key === `${uri()}|${from}|${typed}` ? shownNow.labels : undefined);
+      if (before === '\\') askAhead(shown.length ? typeableHere.find((i) => i.label === shown[0].label) : null);
       shownNow = { key: `${uri()}|${from}|${typed}`, labels: shown.map((i) => i.label) };
       // kept items of which none fits what is typed open no list: the server's items open it when they come, also where
       // this question was itself such a second one
@@ -1483,13 +1524,30 @@
     /** What taking `i` writes: its snippet (fields as CodeMirror's `#{n:text}`) or text. */
     const itemApply = (i) => again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet(fields(i.insertText ?? i.textEdit?.newText ?? i.label)) : i.textEdit?.newText ?? i.insertText ?? i.label));
     /** A command's item taken: the text then at its `\\` decides whether math goes around it (`mathWrap`), whenever the list was made. */
-    const commandApply = (i) => (v, c, from, to) => {
+    const commandApply = (item) => (v, c, from, to) => {
+      const i = saidNow(item);
       const start = from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), lead = Math.max(0, start - MATH_LOOKBACK);
       const wrap = start < from ? mathWrap(i, inMath(v.state.sliceDoc(lead, start), start - lead)) : null;
       const a = itemApply({ ...i, textEdit: undefined, insertText: wrap ?? bare(i), insertTextFormat: wrap ? 2 : i.insertTextFormat });
       if (wrap) from = start;
       if (typeof a === 'function') a(v, c, from, to); else v.dispatch({ changes: { from, to, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
+      if (unknown(i)) argumentsLater(v, i);
     };
+    /** The arguments of `i`, written by its name alone as they were not known: once the server says them. What a run under
+     * way does not say yet, its end does. */
+    function argumentsLater(v, i, tries = 40) {
+      const at = v.state.selection.main.head, length = v.state.doc.length, file = uri();
+      const ask = () => insertionOf(i).then((text) => {
+        const doc = v.state.doc.toString(), { head, empty } = v.state.selection.main;
+        if (uri() !== file || !empty || doc.slice(at - i.label.length, at) !== i.label) return;
+        if (text == null) { if ((running || pendingRun()) && tries-- > 0) setTimeout(ask, 250); return; }
+        const late = argumentsLate(text, i.label, at, length, doc, head);
+        if (!late) return;
+        if (head === at) return again(itemWriting(i, text), ac.snippet(fields(text.slice(i.label.length))))(v, null, at, at);
+        v.dispatch({ changes: { from: late.from, to: late.to, insert: late.insert }, selection: { anchor: late.caret }, userEvent: 'input.complete' });
+      });
+      ask();
+    }
     /** An item that writes its name's closing brace (`tabular}` after `\\end{tab`) takes the `}` already after the caret along, so
      * the name never ends in two (`\\end{tabular}}`, a list kept from another place has no range that would cover it). */
     function closing1(i, apply) {
@@ -15041,7 +15099,7 @@
   /** Enter's own edit: a paragraph, with Shift a line break (PE.key). */
   const pdfEnter = (shift) => { const k = shift ? 'Shift+Enter' : 'Enter'; pdfEdit((text, at, fresh) => PE.key(text, at, k, { fresh }), { row: k === 'Enter' }); pdfRebuild(true); };
   /** The server's item of a name from the names in force (it brings the snippet). */
-  const pdfServed = (item) => item.insertText || item.textEdit ? item : commandItems.get('\\')?.find((i) => i.label === item.label && i.insertText) ?? item;
+  const pdfServed = (item) => saidNow(item.insertText || item.textEdit ? item : commandItems.get('\\')?.find((i) => i.label === item.label && i.insertText) ?? item);
   const pdfWhole = (item, name) => !!item && whole(pdfServed(item), name);
   function pdfMenuItems(all, name) {
     const back = { label: 'textbackslash', detail: 'a backslash in the text: \\textbackslash{}', insertText: 'textbackslash{}' };

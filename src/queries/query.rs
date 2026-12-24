@@ -2618,7 +2618,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Exports => crate::linter::shared::export_names(analysis)
             .into_iter()
             .map(|(name, file, args, loads)| {
-                let args = (!args.is_empty()).then(|| ("args".to_string(), json!(args)));
+                let args = args.map(|args| ("args".to_string(), json!(args)));
                 let row = [("name", json!(name)), ("file", json!(file)), ("loads", json!(loads))];
                 row.map(|(k, v)| (k.to_string(), v)).into_iter().chain(args).collect()
             })
@@ -5250,16 +5250,13 @@ pub fn scope(analysis: &Analysis, before: Option<(FileId, u32, u32)>, all: bool)
 /// [`scope`] lean: each name with its tag, shape (`effective`) and package only, what a
 /// completion list shows; the rest (`usage`, `does`, the place) is what [`ScopeRow::full`] adds.
 pub fn scope_lean(analysis: &Analysis, all: bool) -> Vec<Record> {
-    let cfg = &analysis.settings.conventions.completion;
-    let common: BTreeSet<&str> = cfg.common.iter().chain(&cfg.pick).map(String::as_str).collect();
+    let probed: BTreeSet<u32> = crate::util::lock(&analysis.probes).keys().map(|(sym, _)| sym.0).collect();
     let mut records = Vec::new();
     for row in scope_named(analysis, None, all, |_| true) {
         let mut record = row.lean_known();
-        // a row is made once, maybe before [`probe_common`]
-        if common.contains(row.name.as_str())
-            && let Some(sym) = analysis.interner.lookup(&row.name)
+        // a row is made once, maybe before its name was probed
+        if let Some(sym) = analysis.interner.lookup(&row.name).filter(|s| probed.contains(&s.0))
             && let Some(args) = arg_letters(analysis, sym, analysis.env.meaning(sym).as_macro().map(|m| &**m))
-            && !args.is_empty()
         {
             record.insert("args".into(), json!(args));
         }
@@ -5574,10 +5571,10 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
 
 /// What a completion list needs of `sym` beyond its shape, cheap enough for every name in scope:
 /// `args`, the arguments a call reads as letters (`m` mandatory, `o` optional, `s` a star:
-/// `\\section` is `som`) when they are all of these, and `math` where its expansion reaches
-/// material only math mode takes (tex.web § 1046).
+/// `\\section` is `som`, empty for none) when they are all of these, absent while not known ([`known_items`]),
+/// and `math` where its expansion reaches material only math mode takes (tex.web § 1046).
 fn completion_fields(analysis: &Analysis, sym: Sym, mac: Option<&crate::engine::tex::MacroDef>, record: &mut Record) {
-    if let Some(args) = arg_letters(analysis, sym, mac).filter(|a| !a.is_empty()) {
+    if let Some(args) = arg_letters(analysis, sym, mac) {
         record.insert("args".into(), json!(args));
     }
     if math_only(analysis, sym, analysis.settings.conventions.completion.math_depth) {
@@ -5600,10 +5597,11 @@ pub fn probe_common(analysis: &Analysis) {
 }
 
 /// The arguments a call of `sym` reads as `m`, `o` and `s` letters ([`completion_fields`]), from
-/// [`call_items`] without a new probe. `None` where an argument is of another kind (delimited, a keyword).
+/// [`known_items`] without a new probe: empty where it reads none. `None` where that is not known, or an argument is
+/// of another kind (delimited, a keyword).
 pub fn arg_letters(analysis: &Analysis, sym: Sym, mac: Option<&crate::engine::tex::MacroDef>) -> Option<String> {
     use crate::engine::tex::ArgType as A;
-    (call_items(analysis, sym, mac, false)?.iter())
+    (known_items(analysis, sym, mac, false)?.iter())
         .map(|i| match i {
             A::Mandatory => Some('m'),
             A::Optional(_) | A::Delimited { open: '[', close: ']', required: false, .. } => Some('o'),
@@ -5611,6 +5609,59 @@ pub fn arg_letters(analysis: &Analysis, sym: Sym, mac: Option<&crate::engine::te
             _ => None,
         })
         .collect()
+}
+
+/// [`call_items`] where it says all a call reads, `None` while that is not known. The parameter text of a macro whose
+/// body reads on (`\newcommand` hands its star to `\new@command#1`) is a lower bound: written as the whole, a command
+/// loses its braces. A control sequence a macro reads as its argument (`\newcommand{\x}`) is a mandatory one.
+pub fn known_items(
+    analysis: &Analysis,
+    sym: Sym,
+    mac: Option<&crate::engine::tex::MacroDef>,
+    probe: bool,
+) -> Option<Vec<crate::engine::tex::ArgType>> {
+    use crate::engine::tex::ArgType as A;
+    let read = call_items(analysis, sym, mac, probe);
+    // a primitive reads no arguments, or tokens no brace holds
+    let Some(m) = mac else { return Some(read.unwrap_or_default()) };
+    let whole = m.arg_spec.is_some()
+        || kept_probe(analysis, sym).is_some_and(|p| p.complete)
+        || analysis.facts.shapes.get(&sym).is_some_and(|s| !s.is_empty())
+        || !hands_on(analysis, m);
+    let mut items = whole.then(|| read.unwrap_or_default())?;
+    if items.iter().any(|i| matches!(i, A::Quantity(k) if k == "cs")) && !hands_to_primitive(analysis, m) {
+        items.iter_mut().filter(|i| matches!(i, A::Quantity(k) if k == "cs")).for_each(|i| *i = A::Mandatory);
+    }
+    Some(items)
+}
+
+/// Whether `m` reads no argument itself and ends in a primitive that reads on (`\def\mylet{\let}`): a primitive takes
+/// a control sequence without braces.
+fn hands_to_primitive(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
+    const HANDOFF_STEPS: usize = 4;
+    let mut m = m.clone();
+    for _ in 0..HANDOFF_STEPS {
+        if m.arg_spec.is_some() || m.parameter_text.arity > 0 {
+            return false;
+        }
+        let Some(crate::engine::tex::Tok::Cs(next)) = m.replacement_text.last().map(|t| t.tok) else { return false };
+        match analysis.env.meaning(next) {
+            Meaning::Macro(next) => m = (*next).clone(),
+            Meaning::Primitive(_) => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The probe of `sym` this run has: one inside an environment, at the end, or at a state before it, that was not refused.
+fn kept_probe(analysis: &Analysis, sym: Sym) -> Option<crate::analysis::probe::Probed> {
+    use crate::analysis::probe::{EARLIER, State};
+    crate::analysis::probe::found_inside(analysis, sym).filter(|p| !p.refused()).or_else(|| {
+        let known = crate::util::lock(&analysis.probes);
+        let at = |state| known.get(&(sym, state)).and_then(|k| k.found.clone()).filter(|p| !p.refused());
+        std::iter::once(State::End).chain(EARLIER).find_map(at)
+    })
 }
 
 /// What a call of `sym` reads, item by item: with `probe` what a probe call shows it reads where it can be
@@ -5627,12 +5678,7 @@ pub fn call_items(
     use crate::engine::tex::ArgType as A;
     let probed = match probe {
         true => crate::analysis::probe::probe_inside(analysis, sym),
-        false => {
-            use crate::analysis::probe::{EARLIER, State};
-            let known = crate::util::lock(&analysis.probes);
-            let at = |state| known.get(&(sym, state)).and_then(|k| k.found.clone()).filter(|p| !p.refused());
-            std::iter::once(State::End).chain(EARLIER).find_map(at)
-        }
+        false => kept_probe(analysis, sym),
     };
     let probed = crate::analysis::probe::found_inside(analysis, sym).or(probed);
     // a primitive's probe counts only where it read some (`\def`, `\count0=` are no arguments)

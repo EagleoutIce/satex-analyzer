@@ -420,6 +420,93 @@ fn every_source_writes_a_name_the_same() {
     }
 }
 
+/// Every source of an offer says what a command takes or that this is not known, never "none" for "not known", and
+/// [`satex::lsp::insertion`], asked as such an item is taken, says it. Bug pinned (`\\usepackage`, four
+/// times, then three other commands): each source wrote the bare name, or the braces a macro inside it reads first.
+#[test]
+fn a_source_that_does_not_know_the_arguments_says_so() {
+    if !support::installed() {
+        return;
+    }
+    use satex::lsp::insertion;
+    use satex::queries::query::{probe_common, scope_lean};
+    let of = |text: &str| satex::analysis::machine::Machine::analyze(text, None, &support::config());
+    let bare = |s: &str| Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(s, "").into_owned();
+    let want = [
+        ("usepackage", "usepackage{}"),
+        ("includegraphics", "includegraphics{}"),
+        ("subsection", "subsection{}"),
+        ("newcommand", "newcommand{}{}"),
+        ("maketitle", "maketitle"),
+        ("noindent", "noindent"),
+    ];
+    let loads = document("\\usepackage{graphicx}\n");
+    let (blank, plain, whole) = (of(""), of(&document("")), of(&loads));
+    let mut wrong = Vec::new();
+    // an item's own text where it knows, else what the server says once it is taken
+    let mut check = |source: &str, run: &Analysis, name: &str, known: Option<String>, package: Option<&str>| {
+        let writes = want.iter().find(|w| w.0 == name).unwrap().1;
+        let got = known.clone().or_else(|| insertion(run, name, package).map(|s| bare(&s)));
+        if got.as_deref() != Some(writes) {
+            wrong.push(format!("{source}: \\{name}: known {known:?}, taken {got:?}, want {writes}"));
+        }
+    };
+    let letters = |name: &str, args: &str| format!("{name}{}", "{}".repeat(args.matches('m').count()));
+    for (source, run, probe) in
+        [("before a run", &blank, false), ("after a run", &whole, false), ("once idle", &whole, true)]
+    {
+        if probe {
+            probe_common(run);
+        }
+        let rows = scope_lean(run, true);
+        for (name, _) in want {
+            let Some(row) = rows.iter().find(|r| r["name"].as_str() == Some(format!("\\{name}").as_str())) else {
+                assert!(source == "before a run", "{source}: no \\{name}");
+                continue;
+            };
+            let args = row.get("args").and_then(|a| a.as_str());
+            check(source, run, name, args.map(|a| letters(name, a)), None);
+            if probe && !matches!(name, "maketitle") {
+                assert!(args.is_some(), "the idle work knows \\{name}");
+            }
+        }
+    }
+    // the server's lists: of a document no run read, of one without the package, after its run
+    for (source, run, text) in [
+        ("the preamble's names", &blank, &loads),
+        ("a package not loaded", &plain, &document("")),
+        ("the run's", &whole, &loads),
+    ] {
+        for (name, _) in want {
+            let items = offers(run, "main.tex", text, &format!("\\{name}"), "").0;
+            let item = items.iter().find(|i| i.label == name).unwrap_or_else(|| panic!("{source}: no \\{name}"));
+            let data = item.data.clone().unwrap_or_default();
+            let known = data["args"].is_string() || data["known"] == true || written(item) != name;
+            check(source, run, name, known.then(|| written(item)), data["package"].as_str());
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A command authors type most leads though its package is not loaded, and another package's name does not win by being
+/// what is typed so far. Bugs pinned: `\\includegraphic` offered itself (lnavicol's), `\\textcolo` the kernel's
+/// `\\textcolonmonetary`, and graphics was loaded for `\\includegraphics`, which reads no keys.
+#[test]
+fn a_common_command_leads_with_its_package() {
+    if !support::installed() {
+        return;
+    }
+    for (typed, name, load) in
+        [("\\includegraphic", "includegraphics", "{graphicx}"), ("\\textcolo", "textcolor", "{xcolor}")]
+    {
+        let items = ask("common", &document(""), &document(""), typed, "");
+        assert_eq!(listed(items.clone()).first().map(String::as_str), Some(name), "{typed}");
+        let item = items.iter().find(|i| i.label == name).unwrap();
+        let edits = item.additional_text_edits.clone().unwrap_or_default();
+        assert!(edits.iter().any(|e| e.new_text.contains(load)), "{typed}: {edits:?}");
+    }
+}
+
 /// The labels of `items` as an editor lists them before a letter is typed: by `sortText`, then label.
 fn listed(mut items: Vec<CompletionItem>) -> Vec<String> {
     items.sort_by_key(|i| (i.sort_text.clone().unwrap_or_else(|| i.label.clone()), i.label.clone()));

@@ -1794,10 +1794,12 @@ area! {
         /// Names of packages not loaded yet one completion offers, below those in scope, loading the package when taken.
         pub unloaded: usize = 20,
         /// Names whose package the installation's index cannot tell (pgf defines with `\def` in a `.code.tex`
-        /// file), with the package to load: commands with their `\`, environments without. A seed, used
-        /// only where that package is installed.
+        /// file; graphicx reads the keys of graphics' commands), with the package to load: commands with their `\`, environments
+        /// without. A seed, used only where that package is installed.
         pub unloaded_seed: BTreeMap<String, String> = texts(&[
             ("tikzpicture", "tikz"), (r"\tikz", "tikz"), (r"\usetikzlibrary", "tikz"),
+            (r"\includegraphics", "graphicx"), (r"\resizebox", "graphicx"), (r"\rotatebox", "graphicx"),
+            (r"\scalebox", "graphicx"),
         ]),
         /// Letters typed before names of packages not loaded are offered.
         pub unloaded_min: usize = 3,
@@ -1812,7 +1814,7 @@ area! {
         /// Commands authors type most, most first: among names equally close to what is typed and used equally
         /// often in the document, these lead (`\textb` takes `\textbf` before `\textbackslash`). A seed: the
         /// document's own uses rank before it.
-        pub common: Vec<String> = strs(&["textbf", "emph", "textit", "section", "subsection", "label", "ref", "cite", "begin", "end", "item", "includegraphics", "caption", "centering", "usepackage", "footnote", "url", "href", "frac", "sqrt", "sum", "int", "alpha", "beta", "mathbf", "mathrm", "texttt", "textsc", "newcommand", "hline", "vspace", "hspace", "noindent", "paragraph", "chapter", "subsubsection", "eqref", "cref", "left", "right", "figure", "table", "tabular", "itemize", "enumerate", "equation", "align", "tikzpicture", "minipage", "center", "description", "setlength", "setcounter", "geometry"]),
+        pub common: Vec<String> = strs(&["textbf", "emph", "textit", "section", "subsection", "label", "ref", "cite", "begin", "end", "item", "includegraphics", "caption", "centering", "usepackage", "footnote", "url", "href", "frac", "sqrt", "sum", "int", "alpha", "beta", "mathbf", "mathrm", "texttt", "textsc", "newcommand", "hline", "vspace", "hspace", "noindent", "paragraph", "chapter", "subsubsection", "eqref", "cref", "left", "right", "textcolor", "figure", "table", "tabular", "itemize", "enumerate", "equation", "align", "tikzpicture", "minipage", "center", "description", "setlength", "setcounter", "geometry"]),
         /// Commands whose argument is a name to pick from a list.
         pub pick: Vec<String> = strs(&["begin", "end", "usepackage", "documentclass", "ref", "cref", "cite"]),
         /// Environments whose `\begin` reads arguments through an inner macro, with how many.

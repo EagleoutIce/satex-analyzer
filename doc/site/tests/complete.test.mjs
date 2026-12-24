@@ -118,6 +118,26 @@ test('kept: one insertion for a name, from what is known of its arguments', () =
   assert.deepEqual(text([{ label: 'usepackage', insertText: 'usepackage{${1:package}}$0', insertTextFormat: 2 }]), ['usepackage{${1:package}}$0', 'Blinddocument']);
 });
 
+// Intuition: a command takes arguments, takes none, or that is not known yet. The third is no "takes none": such an item is
+// asked about, and what was typed meanwhile becomes its first argument. Pins `\includegraphics` and `\subsection` taken bare
+// where no source knew their arguments (user 2026-12-24, after `\usepackage` four times).
+test('unknown: arguments not known are said so, and written once known', () => {
+  const { unknown, itemWriting, argumentsLate } = self.satexViews.complete;
+  for (const [i, want] of [[{ label: 'subsection' }, true], [{ label: 'subsection', insertText: 'subsection', data: { args: null } }, true], [{ label: 'maketitle', args: '' }, false],
+    [{ label: 'maketitle', data: { args: '' } }, false], [{ label: 'node', insertText: 'node', data: { args: null, known: true } }, false], [{ label: 'section', insertText: 'section{$1}$0' }, false]]) assert.equal(unknown(i), want, JSON.stringify(i));
+  assert.deepEqual([itemWriting({ label: 'a' }, 'a{$1}$0').insertTextFormat, unknown(itemWriting({ label: 'a' }, 'a'))], [2, false]);
+  // the kept list says what the names in force know, and stays unknown where they do not
+  const names = [{ label: 'maketitle', args: '' }, { label: 'subsection' }];
+  assert.deepEqual(kept([{ label: 'maketitle', insertText: 'maketitle', data: { args: null } }], names).map(unknown), [false, true]);
+  const late = (snip, typed, more = '') => { const was = 'x \\newcommand\nrest', at = 13, doc = `${was.slice(0, at)}${typed}${was.slice(at)}${more}`, e = argumentsLate(snip, 'newcommand', at, was.length, doc, at + typed.length);
+    return e && [doc.slice(0, e.from) + e.insert + doc.slice(e.to), e.caret]; };
+  assert.deepEqual(late('newcommand{${1:cs}}{${2:text}}$0', 'Q'), ['x \\newcommand{Q}{}\nrest', 15]);
+  assert.deepEqual(late('newcommand{$1}{$2}$0', ''), ['x \\newcommand{}{}\nrest', 14]);
+  for (const typed of ['{', ' a', '[2]', '\\x']) assert.equal(late('newcommand{$1}$0', typed), null, `${typed}: the person writes on`);
+  assert.equal(late('newcommand{$1}$0', 'Q', 'z'), null, 'the text changed elsewhere');
+  assert.equal(late('newcommand', 'Q'), null, 'it takes none');
+});
+
 // Intuition: in math (`\( x - \su`) the math commands come first among equally close names, text ones after, by the
 // server's flag (`math`, `data.math`) or the preview's own symbol table; outside math nothing changes. Pins `\sum` typed
 // in `\(…\)` offering `\NeedsDocumentMetadata` first (user 2026-11-19).

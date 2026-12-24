@@ -293,7 +293,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
     unloaded_min: 3  # letters typed before names of packages not loaded are offered
       #! affects: output, speed
       #! example: `unloaded_min: 1`
-    unloaded_seed: {tikzpicture: tikz, \tikz: tikz, \usetikzlibrary: tikz}  # names whose package the index cannot tell (pgf defines with \def in a .code.tex file), commands with their backslash. Used where installed
+    unloaded_seed: {tikzpicture: tikz, \tikz: tikz, \usetikzlibrary: tikz, \includegraphics: graphicx, \resizebox: graphicx, \rotatebox: graphicx, \scalebox: graphicx}  # names whose package the index cannot tell (pgf defines with \def in a .code.tex file; graphicx reads the keys of graphics' commands), commands with their backslash. Used where installed
       #! affects: output
       #! example: `unloaded_seed+: {\pgfplotsset: pgfplots}`
     math_depth: 2  # expansions a command's body is followed to find math-only material (\over, a \mathchardef), which ranks it first in math
@@ -311,7 +311,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
     body: 80  # characters of an undocumented body its hover shows as what the command expands to
       #! affects: output
       #! example: `body: 0` hides it
-    common: [textbf, emph, textit, section, subsection, label, ref, cite, begin, end, item, includegraphics, caption, centering, usepackage, footnote, url, href, frac, sqrt, sum, int, alpha, beta, mathbf, mathrm, texttt, textsc, newcommand, hline, vspace, hspace, noindent, paragraph, chapter, subsubsection, eqref, cref, left, right]  # commands authors type most, most first: among equally close names these lead (\textb takes \textbf before \textbackslash)
+    common: [textbf, emph, textit, section, subsection, label, ref, cite, begin, end, item, includegraphics, caption, centering, usepackage, footnote, url, href, frac, sqrt, sum, int, alpha, beta, mathbf, mathrm, texttt, textsc, newcommand, hline, vspace, hspace, noindent, paragraph, chapter, subsubsection, eqref, cref, left, right, textcolor, figure, table, tabular, itemize, enumerate, equation, align, tikzpicture, minipage, center, description, setlength, setcounter, geometry]  # commands authors type most, most first: among equally close names these lead (\textb takes \textbf before \textbackslash)
       #! affects: output
       #! example: `common+: [SI]`
     pick: [begin, end, usepackage, documentclass, ref, cref, cite]  # commands whose argument is picked from a list, so completion opens again inside the braces

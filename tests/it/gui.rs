@@ -321,6 +321,53 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
 }
 
+/// The arguments of the names offered first reach the page: not with the run's findings, whose names go out at once,
+/// but in the round `satex/more` asks for once the page is quiet. Bug pinned: the server of one thread never did its
+/// idle work, so `\\includegraphics` and `\\subsection` were written without braces in the browser alone.
+#[test]
+fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nx\n\\end{document}\n";
+    let gui = Gui::start("arguments", &[("main.tex", text)]);
+    let reset = serde_json::json!({ "args": ["-f", "main.tex"], "cwd": gui.dir });
+    gui.page("POST", "/__satex/lsp/reset?s=t", &reset.to_string());
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
+    let doc = serde_json::json!({ "uri": uri, "languageId": "latex", "version": 1, "text": text });
+    gui.lsp(
+        serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }),
+    );
+    // asked as an item is taken, before a run: from the kernel, and from a load of the item's package
+    let taken = |label: &str, package: Option<&str>| {
+        let params = serde_json::json!({ "label": label, "data": { "fill": true, "uri": uri, "package": package } });
+        let out = gui.lsp(
+            serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": "completionItem/resolve", "params": params }),
+        );
+        let answer = out.iter().find(|m| m["id"] == 7).expect("an answer");
+        answer["result"]["data"]["insert"].as_str().unwrap_or_default().matches('{').count()
+            - answer["result"]["data"]["insert"].as_str().unwrap_or_default().matches("${").count()
+    };
+    assert_eq!(taken("newcommand", None), 2);
+    assert_eq!(taken("subsection", Some("article")), 1);
+    assert_eq!(taken("includegraphics", Some("graphicx")), 1);
+    let analyze = |params: serde_json::Value| {
+        gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": params }))
+    };
+    let ran = analyze(serde_json::json!({ "first": uri }));
+    assert!(ran.iter().any(|m| m["method"] == "satex/more"), "the idle work waits for a quiet page");
+    let quiet = analyze(serde_json::json!({}));
+    let names = quiet.iter().find(|m| m["method"] == "satex/names").expect("the names again, with their arguments");
+    let records = names["params"]["records"].as_array().unwrap();
+    for (name, want) in [("\\includegraphics", 1), ("\\subsection", 1), ("\\newcommand", 2), ("\\usepackage", 1)] {
+        let row = records.iter().find(|r| r["name"] == name).expect(name);
+        assert_eq!(row["args"].as_str().map(|a| a.matches('m').count()), Some(want), "{row}");
+    }
+    let again = analyze(serde_json::json!({}));
+    assert!(!again.iter().any(|m| m["method"] == "satex/more"), "done once: {again:?}");
+}
+
 /// The Typeset view does not wait for the lints: `satex/analyze` with `typeset` sends `satex/typesetRows`, of the text's version, before the findings,
 /// equal to what `satex/typeset` answers after the run.
 /// The rows must be the run's own, not a guess, and come before publishDiagnostics (2026-11-17).

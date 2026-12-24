@@ -1023,7 +1023,35 @@ def exports(satex, work, dist):
     # the index is what this binary's code reads off the trees (caches/exports.rs), not cached analysis: its key
     # a fast build takes the last index, and makes one where there is none: without it the page's
     # package fixes and completion know no package outside the bundle
-    return memo(work, "exports", [str(dist)], lambda: exports_run(satex, work), key=BINARY, stale=True)
+    return memo(work, "exports", [str(dist), *signed()], lambda: exports_run(satex, work), key=BINARY, stale=True)
+
+
+def signed():
+    """The files whose commands the index says the arguments of: the standard classes and the first download."""
+    return ["article.cls", "report.cls", "book.cls", *sorted(n if n.endswith(".cls") else f"{n}.sty" for n in first_download())]
+
+
+# what `satex query explain` calls the arguments of a command letters say: `som`, `O{0}m`, a name a macro reads
+LETTERS = re.compile(r"(?:[mos]|O\{[^{}]*\})*")
+
+
+def signatures(satex, work, names):
+    """`names` (file: its commands the text says no arguments of) to their letters where a call on trial shows them
+    all, empty for none. Without them a page whose document has not run writes `\\subsection` without braces."""
+    def asked(job):
+        file, commands = job
+        doc = probe_doc(work / "exports", file if file.endswith(".cls") else file.removesuffix(".sty"))
+        out = {}
+        # a few names a run: the command line has a longest length
+        for at in range(0, len(commands), 200):
+            part = [f"\\{n}" for n in commands[at:at + 200]]
+            got = proc([str(satex), "--format", "json", "query", "explain", *part, "-f", str(doc)], cwd=doc.parent, text=True, capture_output=True, check=False)
+            for r in json.loads(got.stdout or "[]"):
+                said = r.get("signature")
+                if said is not None and LETTERS.fullmatch(said) and r["name"].startswith("\\"):
+                    out.setdefault((file, r["name"][1:]), re.sub(r"O\{[^{}]*\}", "o", said))
+        return out
+    return {k: v for got in parallel("[4/4] arguments of the commands offered first", [(f, tuple(n)) for f, n in names.items() if n], asked) for k, v in got.items()}
 
 
 def exports_run(satex, work):
@@ -1032,8 +1060,11 @@ def exports_run(satex, work):
     doc.write_text("\\documentclass{article}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
     by, loads = {}, {r["file"]: r["loads"] for r in rows}
+    unsaid = {f: [r["name"] for r in rows if r["file"] == f and r.get("args") is None and re.fullmatch("[A-Za-z]{3,}", r["name"])] for f in signed()}
+    said = signatures(satex, work, unsaid)
     for r in rows:
-        by.setdefault(r["file"], []).append(r["name"] + (f"#{r['args']}" if r.get("args") else ""))
+        args = r["args"] if r.get("args") is not None else said.get((r["file"], r["name"]))
+        by.setdefault(r["file"], []).append(r["name"] + ("" if args is None else f"#{args}"))
     return "".join("\t".join([f"{f}#{loads[f]}", *names]) + "\n" for f, names in sorted(by.items())).encode()
 
 

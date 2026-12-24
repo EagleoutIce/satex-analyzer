@@ -23,7 +23,7 @@ pub struct Exports {
     /// Candidates a run confirms.
     mentions: HashMap<String, Vec<u32>>,
     loads: Vec<Vec<u32>>,
-    /// Name to the arguments its definition reads where the text shows some, per defining file, as
+    /// Name to the arguments its definition reads where that is known (empty: none), per defining file, as
     /// [`crate::queries::query::arg_letters`] writes them (`om`).
     takes: HashMap<String, Vec<(u32, String)>>,
     /// Per name, the shipped index's other packages that may provide it (`+name` in `exports.tsv`).
@@ -487,7 +487,8 @@ impl Exports {
     }
 
     /// The index of [`Exports::names`], one file a line: `file<TAB>name<TAB>name…`, `#n` after the file how many load it.
-    /// Each name has one defining file, and `#om` after it the arguments it reads; `+name` names another package that may provide it.
+    /// Each name has one defining file, and `#om` after it the arguments it reads (`#`: none; no `#`: not known);
+    /// `+name` names another package that may provide it.
     pub fn of_names(text: &str) -> Exports {
         let mut exports = Exports { version: VERSION, ..Exports::default() };
         let mut counts = Vec::new();
@@ -504,9 +505,9 @@ impl Exports {
                     // another package that may provide it ([`Exports::names`]' alternatives)
                     Some(name) => exports.alternatives.entry(name.to_string()).or_default().push(i),
                     None => {
-                        let (name, args) = name.split_once('#').unwrap_or((name, ""));
+                        let (name, args) = name.split_once('#').map_or((name, None), |(n, a)| (n, Some(a)));
                         exports.defines.insert(name.to_string(), vec![i]);
-                        if !args.is_empty() {
+                        if let Some(args) = args {
                             exports.takes.insert(name.to_string(), vec![(i, args.to_string())]);
                         }
                     }
@@ -525,15 +526,16 @@ impl Exports {
             .collect()
     }
 
-    /// The arguments `name` reads as `package`'s text (or a file it loads) defines it: letters, empty where it shows none.
-    pub fn arguments(&self, name: &str, package: &str) -> &str {
-        let Some(known) = self.takes.get(name) else { return "" };
+    /// The arguments `name` reads as `package`'s text (or a file it loads) defines it: letters, `None` where it
+    /// shows none. The body may read on (`\\includegraphics` declares nothing), so that is no "takes none".
+    pub fn arguments(&self, name: &str, package: &str) -> Option<&str> {
+        let known = self.takes.get(name)?;
         let own = self.position().get(&format!("{package}.sty")).copied();
         let reach = own.map(|f| self.reach(f)).unwrap_or_default();
         let of = known.iter().find(|(f, _)| Some(*f) == own).or_else(|| known.iter().find(|(f, _)| reach.contains(f)));
         // the shipped index names one file a name, its package's own
         let only = || if known.len() == 1 { known.first() } else { None };
-        of.or_else(only).map_or("", |(_, args)| args)
+        of.or_else(only).map(|(_, args)| args.as_str())
     }
 
     /// The names `keep` takes that one of `packages`, or what it loads, defines, each with that package
@@ -869,7 +871,12 @@ mod tests {
         let got = ["a", "b", "c", "d", "e", "f", "g", "h", "endh"].map(of);
         assert_eq!(got, ["om", "m", "", "mm", "", "som", "", "m", ""]);
         let e = super::Exports::of_names("x.sty\tone#om\ttwo\ny.sty\tthree#m\n");
-        assert_eq!([e.arguments("one", "x"), e.arguments("two", "x"), e.arguments("three", "y")], ["om", "", "m"]);
+        let got = [e.arguments("one", "x"), e.arguments("two", "x"), e.arguments("three", "y")];
+        assert_eq!(got, [Some("om"), None, Some("m")]);
+        // the shipped index says "takes none" too, apart from "not known"
+        let ships = super::Exports::of_names("x.sty#1\tone#om\ttwo#\tthree\n");
+        let of = |n: &str| ships.arguments(n, "x");
+        assert_eq!([of("one"), of("two"), of("three")], [Some("om"), Some(""), None]);
         let e2 = super::Exports::of_names("rare.sty\tgeografi\ngeometry.sty#90\tgeometry\n");
         assert_eq!([e2.fame("geometry"), e2.fame("geografi")], [90, 0], "the shipped counts");
         let x = vec![("one".to_string(), "x".to_string())];

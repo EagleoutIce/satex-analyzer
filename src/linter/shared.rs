@@ -1091,12 +1091,12 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
 /// ([`crate::caches::exports::Exports::names`]), the arguments that file's text gives it
 /// ([`crate::caches::exports::Exports::arguments`]) and how many files load it: `satex query exports`, which the site
 /// build ships.
-pub fn export_names(analysis: &Analysis) -> Vec<(String, String, String, usize)> {
+pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>, usize)> {
     let Some(e) = exports(analysis) else { return Vec::new() };
     let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();
     named
         .map(|(name, file)| {
-            let args = e.arguments(&name, file.trim_end_matches(".sty")).to_string();
+            let args = e.arguments(&name, file.trim_end_matches(".sty")).map(str::to_string);
             let loads = e.load_count(&file);
             (name, file, args, loads)
         })
@@ -1120,8 +1120,21 @@ pub fn brought(
 }
 
 /// The arguments `name` reads as `package` defines it, as letters ([`crate::caches::exports::Exports::arguments`]).
-pub fn export_arguments(analysis: &Analysis, name: &str, package: &str) -> String {
-    exports(analysis).map(|e| e.arguments(name, package).to_string()).unwrap_or_default()
+pub fn export_arguments(analysis: &Analysis, name: &str, package: &str) -> Option<String> {
+    exports(analysis)?.arguments(name, package).map(str::to_string)
+}
+
+/// The run of a document that only loads `package` (or the class of that name) under the class of `analysis`: what a
+/// name it defines means, before a run of the document says so. A run of the engine, under a [`probe`]'s limits. `None`
+/// where a limit ended it.
+pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
+    let class = !installed_package(analysis, package);
+    let text = match class {
+        true => trial(package, &[], ""),
+        false => trial(class_of(analysis), &[package.to_string()], ""),
+    };
+    let run = crate::analyze(&text, None, &crate::caches::document::probing(&analysis.settings));
+    (!run.stopped()).then_some(run)
 }
 
 /// Whether package `name` is installed: the exports index lists `name.sty`, or the installation's

@@ -55,7 +55,7 @@ impl Batch {
             })],
             // `{"files": true}`: files outside the documents changed, so all run again.
             // `{"first": URI}`: the document the page shows, analyzed before the others if edited;
-            // `satex/more` then says the others wait for a `satex/analyze` of their own. Unread
+            // `satex/more` then says the others, or the idle work, wait for a `satex/analyze` of their own. Unread
             // inputs would otherwise take the findings and answer a minute late.
             // `{"typeset": URI}`: its typeset rows go out as `satex/typesetRows` once its run ends.
             Message::Notification(not) if not.method == "satex/analyze" => {
@@ -79,9 +79,16 @@ impl Batch {
                     current.then(|| (p.clone(), doc.version))
                 };
                 let before = last(engine).map(|(p, _)| p);
+                // Asked of no file with none left to run: the page is quiet, so the idle work is done
+                // ([`super::Engine::settle`]), which a server with threads does between messages.
+                let quiet = first.is_none() && engine.dirty.is_empty();
                 let alone = first.as_ref().is_some_and(|f| engine.dirty.contains(f));
                 engine.flush_some(if alone { 1 } else { usize::MAX });
-                if alone && !engine.cancelled && !engine.dirty.is_empty() {
+                if quiet {
+                    engine.settle();
+                }
+                let files = alone && !engine.dirty.is_empty();
+                if !quiet && !engine.cancelled && (files || engine.settle.is_some()) {
                     let more = lsp_server::Notification::new("satex/more".into(), serde_json::Value::Null);
                     let _ = engine.outbox.send(more);
                 }

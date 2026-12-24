@@ -21,7 +21,7 @@ mod frames;
 mod graphic;
 mod handlers;
 pub use disk::Configure;
-pub use handlers::completion;
+pub use handlers::{completion, insertion};
 pub mod knowledge;
 mod labels;
 pub(crate) mod plugins;
@@ -1474,9 +1474,7 @@ impl Engine {
                 self.mark_dirty(uri);
                 return;
             }
-            if !cfg!(target_os = "emscripten") {
-                self.settle = Some(analysis.clone());
-            }
+            self.settle = Some(analysis.clone());
             if self.cfg.verbose >= 2 {
                 let slow: Vec<String> = (analysis.timings.rules().iter().take(SLOW_RULES))
                     .map(|(code, took, _)| format!("{code} {:.2}s", took.as_secs_f64()))
@@ -2337,15 +2335,17 @@ impl Engine {
     }
 
     /// Idle work after a run's findings went out: what completions and hovers read of the whole run
-    /// ([`handlers::warm`]), then the arguments of the names offered first. Stops at its next pause for a message the engine must take itself, and is tried again; a
-    /// finished part stays. A run replaced meanwhile is not built for.
+    /// ([`handlers::warm`]), then the arguments of the names offered first. Stops at its next pause for a message the
+    /// engine must take itself, or a newer text where one thread serves, and is tried again; a finished part stays. A
+    /// run replaced meanwhile is not built for.
     fn settle(&mut self) {
         let Some(analysis) = self.settle.take() else { return };
         if !self.docs.values().any(|d| d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis))) {
             return;
         }
         let (queue, had) = (self.deferred.clone(), self.deferred.borrow().len());
-        let waits = move || queue.borrow().len() > had;
+        let newer = self.inbox.is_none().then(|| self.newer_text());
+        let waits = move || queue.borrow().len() > had || newer.as_ref().is_some_and(|newer| newer());
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
             self.serving(|engine| {
                 handlers::warm(&analysis);
@@ -2881,6 +2881,24 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             // a key's documentation is its key hover
             let field = |f: &str| item.data.as_ref().and_then(|d| d[f].as_str()).map(str::to_string);
             let keyed = field("owner").zip(field("key"));
+            // An item whose arguments its list did not know (no `args`), asked as it is taken: `data.insert` is what
+            // it writes, absent where nothing says.
+            if item.data.as_ref().is_some_and(|d| d["fill"] == true) {
+                let package = field("package");
+                let insert = uri.and_then(|uri| {
+                    let bare = item.label.trim_start_matches('\\');
+                    with_doc_or(docs, blank, &uri, |analysis, _| {
+                        crate::util::progress::because("the arguments of an offer", || {
+                            handlers::insertion(analysis, bare, package.as_deref())
+                        })
+                    })
+                });
+                if let (Some(Some(insert)), Some(data)) = (insert, item.data.as_mut()) {
+                    data["insert"] = serde_json::json!(insert);
+                }
+                let _ = reply.send(*item);
+                return None;
+            }
             let markdown = uri.and_then(|uri| {
                 if let Some((owner, key)) = &keyed {
                     return with_doc(docs, &uri, |analysis, _| {

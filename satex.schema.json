@@ -818,6 +818,7 @@
                 "cref",
                 "left",
                 "right",
+                "textcolor",
                 "figure",
                 "table",
                 "tabular",
@@ -1059,8 +1060,24 @@
               "x-example": "`unloaded_min: 1`"
             },
             "unloaded_seed": {
-              "description": "names whose package the index cannot tell (pgf defines with \\def in a .code.tex file), commands with their backslash. Used where installed",
+              "description": "names whose package the index cannot tell (pgf defines with \\def in a .code.tex file; graphicx reads the keys of graphics' commands), commands with their backslash. Used where installed",
               "properties": {
+                "\\includegraphics": {
+                  "default": "graphicx",
+                  "type": "string"
+                },
+                "\\resizebox": {
+                  "default": "graphicx",
+                  "type": "string"
+                },
+                "\\rotatebox": {
+                  "default": "graphicx",
+                  "type": "string"
+                },
+                "\\scalebox": {
+                  "default": "graphicx",
+                  "type": "string"
+                },
                 "\\tikz": {
                   "default": "tikz",
                   "type": "string"

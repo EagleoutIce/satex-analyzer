@@ -79,7 +79,7 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | `satex/styleCandidates` | server to client | `{candidates}`: the rules that may be the project's style, for the prompt above |
 | `satex/typesetRows` | server to client | rows of the Typeset view while a run goes on and once it ends: `{uri, version, rows, part, more}`. A `preview` marks rows a later set replaces, `serial` a final set. `keep` and `base` say that the first `keep` rows of the set `serial = base` stand, `patch` replaces a paragraph of it. Sent only for the document named by `satex/analyze` `typeset` |
 | `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed. Used by the playground |
-| `satex/more` | server to client | other documents still wait for a `satex/analyze` of their own. Playground only |
+| `satex/more` | server to client | other documents, or work for a quiet moment (the arguments of the commands offered first), still wait for a `satex/analyze` of their own. Playground only |
 
 ### Completion
 

@@ -3201,7 +3201,7 @@ fn command_items(
             // what the run knows its call reads; the shown ones say it whole below
             let args = record.get("args").and_then(Json::as_str);
             let insert_text = match pick {
-                true => format!("{label}{{$1}}"),
+                true => picked(&label),
                 false => letters_snippet(&label, args.unwrap_or_default()),
             };
             let format = match insert_text == label {
@@ -3262,7 +3262,7 @@ fn command_items(
         let Some(sym) = analysis.interner.lookup(&item.label) else { continue };
         let meaning = analysis.env.meaning(sym);
         let mac = meaning.as_macro().map(|m| &**m);
-        let Some(read) = query::call_items(analysis, sym, mac, i < probes) else {
+        let Some(read) = query::known_items(analysis, sym, mac, i < probes) else {
             // a body that ends in a command may read on: say so, the name alone is written
             if mac.is_some_and(|m| query::hands_on(analysis, m)) {
                 let said = "arguments not known, writes the name only";
@@ -3273,6 +3273,11 @@ fn command_items(
             }
             continue;
         };
+        // the row was made before this: `known` where letters do not say it all
+        if let Some(data) = item.data.as_mut() {
+            data["args"] = serde_json::json!(query::arg_letters(analysis, sym, mac));
+            data["known"] = serde_json::json!(true);
+        }
         if item.command.is_none() {
             item.insert_text = Some(item.label.clone());
             item.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
@@ -3330,7 +3335,7 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         let kind = if env { CompletionItemKind::MODULE } else { CompletionItemKind::FUNCTION };
         let args = crate::linter::shared::export_arguments(analysis, name, package);
         let mut it = item(name.to_string(), kind, Some(detail), 0);
-        let insertion = letters_snippet(name, &args);
+        let insertion = letters_snippet(name, args.as_deref().unwrap_or_default());
         if insertion != name && !env {
             it.insert_text = Some(insertion);
             it.insert_text_format = Some(InsertTextFormat::SNIPPET);
@@ -3385,7 +3390,16 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         let adds =
             load.as_ref().map_or_else(|| format!("({package})"), |_| format!("(adds \\usepackage{{{package}}})"));
         let mut it = made(&name, &package, adds);
-        it.sort_text = Some(format!("~{i:04}{name}"));
+        // a command authors type most leads though its package is not loaded (`\\textcolor` before the kernel's
+        // `\\textcolonmonetary`)
+        it.sort_text = Some(match cfg.common.contains(&name) && !env {
+            true => {
+                let prior = prior(analysis, cfg.tiers.package, 0, &name);
+                it.data.as_mut().expect("set above")["prior"] = serde_json::json!(prior);
+                format!("{prior}{name}")
+            }
+            false => format!("~{i:04}{name}"),
+        });
         it.additional_text_edits = load.map(|l| vec![l]);
         Some(it)
     }));
@@ -3398,6 +3412,34 @@ fn letters_snippet(name: &str, args: &str) -> String {
     let fields: String = (1..=args.matches('m').count()).map(|i| format!("{{${i}}}")).collect();
     let end = if fields.is_empty() { "" } else { "$0" };
     format!("{name}{fields}{end}")
+}
+
+/// The insertion of a command whose argument is a name to pick (`completion.pick`).
+fn picked(name: &str) -> String {
+    format!("{name}{{$1}}")
+}
+
+/// What taking the command `name` writes, asked once it is taken or about to be: as its item says it, with a probe
+/// call where only one tells what it reads. A name `analysis` does not define is asked of `package`, by the
+/// installation's names, else by a run that loads it ([`crate::linter::shared::loading`]). `None` where none says.
+pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>) -> Option<String> {
+    use crate::linter::shared;
+    let defined =
+        |sym: &crate::engine::tex::Sym| !matches!(analysis.env.meaning(*sym), crate::engine::tex::Meaning::Undefined);
+    if analysis.settings.conventions.completion.pick.iter().any(|p| p == name) {
+        return Some(picked(name));
+    }
+    let Some(sym) = analysis.interner.lookup(name).filter(defined) else {
+        let package = package?;
+        return match shared::export_arguments(analysis, name, package) {
+            Some(args) => Some(letters_snippet(name, &args)),
+            None => insertion(&shared::loading(analysis, package)?, name, None),
+        };
+    };
+    let meaning = analysis.env.meaning(sym);
+    let read = query::known_items(analysis, sym, meaning.as_macro().map(|m| &**m), true)?;
+    let roles = crate::analysis::roles::roles(analysis, name);
+    Some(signature_snippet(name, &read, &roles).map_or_else(|| name.to_string(), |(_, snippet)| snippet))
 }
 
 /// Math-only items (`data.math`, tex.web § 1046) typed at `pos` in text write their math's delimiters

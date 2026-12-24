@@ -72,11 +72,12 @@ export async function braces(p, sc) {
     }
     await p.key(key);
     // a list that came late still takes the Tab: the next letter follows what it wrote
-    await p.until(`satexHealth().text.includes(${J(c.name)})`, 5000);
+    await p.until(`satexHealth().text.split(${J(c.name)}).length > ${before.split(c.name).length}`, 5000);
     await sleep(SEE_MS);
     await p.drv.type(c.args ? 'Q' : ' Q', () => KEY_MS);
     await sleep(SEE_MS);
-    const text = await p.eval(`satexHealth().text`), i = text.lastIndexOf(c.name, text.lastIndexOf('\\end{document}')), wrote = i < 0 ? '' : text.slice(i, i + c.name.length + 24);
+    // the call written on the empty line, not one the document had there before (`\\maketitle`)
+    const text = await p.eval(`satexHealth().text`), end = text.lastIndexOf('\\end{document}'), last = text.lastIndexOf(c.name, end), i = text.split(c.name).length > before.split(c.name).length ? last : -1, wrote = i < 0 ? '' : text.slice(i, i + c.name.length + 24);
     const rest = wrote.slice(c.name.length), ok = c.args ? rest.startsWith(`{Q${c.name === '\\begin' ? '' : '}'}${'{}'.repeat(c.args - 1)}`) : /^ Q/.test(rest);
     if (!ok) { fail(`${at}: wrote ${J(wrote || text.split('\n').slice(-5).join('\n'))}, want ${c.args ? `${c.name}{Q}${'{}'.repeat(c.args - 1)}` : `${c.name} Q`}`); await p.shot(`${sc.name}-${name}-${key}.png`); }
     if (c.load && !text.includes(c.load)) fail(`${at}: ${c.load} not written`);

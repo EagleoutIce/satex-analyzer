@@ -4540,7 +4540,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   };
   /** Completion lists the playground answers from while the worker is busy (playground.js `completions`). */
   type Completion = { label: string; detail?: string; filterText?: string; sortText?: string; insertText?: string; insertTextFormat?: number; textEdit?: { newText: string };
-    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; doc?: string; prior?: string };
+    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; known?: boolean; package?: string; doc?: string; prior?: string };
     labelDetails?: { detail?: string; description?: string } };
   /** A command's snippet from its argument letters (`m` mandatory, `o` optional, `s` star: the lean scope's `args`), as the
    * server writes one: a mandatory argument `{}` with a field, what may be left out (`[…]`, the star) left to the writer.
@@ -4549,6 +4549,22 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     let k = 0, out = label;
     for (const a of args ?? '') if (a === 'm') out += `{$${++k}}`;
     return k ? `${out}$0` : null;
+  };
+  /** Whether what command item `i` writes is not known yet. An item says its arguments (`args`, empty: it takes none, or
+   * `known`) or brings its text: one that does neither may take some, and its bare name is no answer. */
+  const unknown = (i: Completion): boolean => !i.data?.known && typeof (i.args ?? i.data?.args) !== 'string' && bare(i) === i.label;
+  /** Item `i` once its text is known (`\\subsection{$1}$0`, a name alone takes no argument). */
+  const itemWriting = <T extends Completion>(i: T, text: string): T => ({ ...i, insertText: text, insertTextFormat: text === i.label ? 1 : 2, data: { ...i.data, known: true } });
+  /** The change that writes the arguments of a command taken before they were known: `snippet` its text, `at` the end of
+   * its name in the text `length` long then, `doc` the text now, the caret at `head`. What was typed meanwhile is the
+   * first argument's: `\\subsectionQ|` is `\\subsection{Q|}`. Null where there is none, the text changed elsewhere, or the
+   * person writes the arguments (a brace, a space). */
+  const argumentsLate = (snip: string, name: string, at: number, length: number, doc: string, head: number): { from: number; to: number; insert: string; caret: number } | null => {
+    if (snip === name || !snip.startsWith(name) || head < at || doc.slice(at - name.length - 1, at) !== `\\${name}`) return null;
+    const typed = doc.slice(at, head);
+    if (doc.length - length !== typed.length || /[\s{}[\]\\%$&#~]/.test(typed)) return null;
+    const { text, caret } = plainSnippet(snip.slice(name.length).replace(/\$\{(\d+):[^}]*\}/g, '$$$1'));
+    return { from: at, to: head, insert: text.slice(0, caret) + typed + text.slice(caret), caret: at + caret + typed.length };
   };
   /** The arguments a command item shows beside its name (`*[⟨options⟩]{⟨arg⟩}`): the server's signature. */
   const argShape = (i: Completion): string => i.labelDetails?.detail ?? '';
@@ -4562,7 +4578,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     if (!m) return i;
     const doc = docOf(i) || docOf(m), snip = !i.insertText && m.insertText ? { insertText: m.insertText, insertTextFormat: m.insertTextFormat } : {};
     const bare = !i.detail || i.detail === `\\${i.label}`;
-    return { ...i, ...snip, labelDetails: i.labelDetails ?? m.labelDetails, ...(doc ? { doc } : {}), detail: bare ? m.detail ?? i.detail : i.detail };
+    return { ...i, ...snip, data: i.data ?? m.data, labelDetails: i.labelDetails ?? m.labelDetails, ...(doc ? { doc } : {}), detail: bare ? m.detail ?? i.detail : i.detail };
   };
   /** Whether a completion item is a math command: the server's flag (lean `math`, an item's `data.math`), else the preview's own
    * table of math symbols (mathlayout.ts), so a list the server never flagged still ranks `\\sum` first in math. */
@@ -4680,7 +4696,8 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   /** `math`: the caret is in math, so math commands come first among equally close ones, text ones after them. */
   // a name only a package the document does not load defines (its item loads it: `\\textb` of drm) comes after every
   // name the document has, however close: what the document loads and uses first (user 2026-11-21)
-  const unloaded = (i: Completion) => i.additionalTextEdits?.length || /^~/.test(i.sortText ?? '') ? 1 : 0;
+  // (one the server ranks with the loaded ones, `prior`: a command authors type most)
+  const unloaded = (i: Completion) => i.data?.prior ? 0 : i.additionalTextEdits?.length || /^~/.test(i.sortText ?? '') ? 1 : 0;
   /** The server's rank of a command whatever is typed (tier, the document's uses, the seed of common commands): kept
    * with the item, so a list answered from kept items ranks as the server does; `~` (after digits) where none. */
   const prior = (i: Completion): string => i.data?.prior ?? '~';
@@ -4703,7 +4720,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   const kept = (served: Completion[] | undefined, names: Completion[] | undefined, memo?: Map<string, Completion>) => {
     const have = new Set((served ?? []).map((i) => i.label)), args = new Map((names ?? []).map((n) => [n.label, n.args])), both = [...(served ?? []), ...(names ?? []).filter((n) => !have.has(n.label))];
     // what the server said of a name last, else (or where it knew no arguments then) a name in force's snippet from its `args`
-    const filled = (i: Completion) => { i = recall(memo, i); const s = (!i.insertText || i.insertText === i.label) && snippet(i.label, args.get(i.label) ?? i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : i; };
+    const filled = (i: Completion) => { i = recall(memo, i); const s = (!i.insertText || i.insertText === i.label) && snippet(i.label, args.get(i.label) ?? i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : args.get(i.label) != null ? { ...i, args: args.get(i.label) } : i; };
     return served || names ? both.map(({ textEdit, sortText, ...i }) => ({ ...(names ? {} : { sortText }), ...filled(textEdit ? { ...i, insertText: bare({ ...i, textEdit }) } : i), kept: true })) : null;
   };
   /** `items`, those among `was` (the labels an open list shows) in its order, each in a place one of them has: a list
@@ -4742,6 +4759,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, unknown, itemWriting, argumentsLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;
