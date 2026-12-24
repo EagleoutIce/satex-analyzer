@@ -487,9 +487,12 @@ def tex_blocks(body, satex, work):
     """The page's TeX blocks coloured, each command with its card (`data-cs`), and under each what SaTeX computes of it:
     the text it typesets and the errors TeX raises. A fragment runs as the body of an article."""
     def computed(source):
-        whole = "\\documentclass" in source
+        whole, plain = "\\documentclass" in source, "\\bye" in source
+        # a line of a package reads `@` as a letter
+        letters = "\\makeatletter" if re.search(r"\\[A-Za-z]*@", source) and "\\catcode" not in source and "\\makeat" not in source else ""
         first = 0 if whole else 1
-        text = source if whole else f"\\documentclass{{article}}\\begin{{document}}\n{source}\n\\end{{document}}\n"
+        text = (source if whole else f"% !TeX program = tex\n{source}\n" if plain
+                else f"\\documentclass{{article}}\\begin{{document}}{letters}\n{source}\n\\end{{document}}\n")
         dir = work / "blocks" / digest(text.encode())
         dir.mkdir(parents=True, exist_ok=True)
         (dir / "block.tex").write_text(text)
@@ -513,6 +516,25 @@ def tex_blocks(body, satex, work):
         said += [f'<span class="f-error">line {n}: {coded(t)}</span>' for n, t in errors]
         return f'<figure class="snip">{pre}<figcaption><b>SaTeX</b> {" · ".join(said)}</figcaption></figure>' if said else pre
     return re.sub(r'<pre class="(?:tex|latex)"><code>(.*?)</code></pre>', block, body, flags=re.S)
+
+
+def code_blocks(body):
+    """The page's other code (YAML, shell, JSON, …) coloured by pandoc in the editor's token classes, one call a page."""
+    found = re.compile(r'<pre class="(yaml|bash|sh|js|json|lua|rust|toml)"><code>(.*?)</code></pre>', re.S)
+    blocks = found.findall(body)
+    if not blocks:
+        return body
+    fence = "`" * 8
+    text = "\n\n".join(f"{fence}{lang}\n{html.unescape(code).rstrip(chr(10))}\n{fence}" for lang, code in blocks)
+    shown = run("pandoc", "-f", "gfm", "-t", "html5", "--wrap=none", input=text)
+    lines = [re.sub(r'<span id="cb[\d-]+"><a [^>]*></a>(.*?)</span>(?=\n|$)', r"\1", c, flags=re.S)
+             for c in re.findall(r'<code class="sourceCode[^"]*">(.*?)</code></pre></div>', shown, flags=re.S)]
+    assert len(lines) == len(blocks), "pandoc coloured another number of blocks"
+    tokens = {"co": "com", "st": "str", "ch": "str", "ss": "str", "vs": "str", "fu": "cmd", "ex": "cmd", "bu": "cmd", "at": "arg", "kw": "br",
+              "cf": "def", "dv": "num", "fl": "num", "bn": "num", "cn": "atom", "va": "atom", "dt": "atom"}
+    colour = lambda c: re.sub(r'<span class="(\w\w)">', lambda m: f'<span class="tok-{tokens[m[1]]}">' if m[1] in tokens else "<span>", c)
+    done = iter(lines)
+    return found.sub(lambda m: f'<pre class="{m[1]}"><code>{colour(next(done))}</code></pre>', body)
 
 
 def search_sections(dst, title, body):
@@ -2276,7 +2298,7 @@ def main():
                 body = commit_ranges(body)
             if dst == "wiki/formal-semantics.html":
                 body = formal(body)
-            body = tex_blocks(body, None if args.docs_only else args.satex.resolve(), work)
+            body = code_blocks(tex_blocks(body, None if args.docs_only else args.satex.resolve(), work))
             nav_html = chapter_nav(dst, order)
             body = body.replace("</h1>", "</h1>" + nav_html, 1) + nav_html if nav_html else body
             done.append((dst, title_of(text), body))

@@ -630,8 +630,8 @@ mod tests {
         let mut cfg = Config { engine: Some(Engine::XeTeX), ..Default::default() };
         cfg.cache.enabled = false;
         crate::engine::source::with(Encoding::Bytes, || {
-            let inside = once("a\\bye\n", &[], &cfg, |_| (crate::engine::source::encoding() == Encoding::Utf8, false));
-            assert_eq!((inside, crate::engine::source::encoding()), (true, Encoding::Bytes));
+            let inside = once("a\\bye\n", &[], &cfg, |_| (crate::engine::source::encoding(), false));
+            assert_eq!((inside, crate::engine::source::encoding()), (Encoding::Utf8, Encoding::Bytes));
         });
     }
 

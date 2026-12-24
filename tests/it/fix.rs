@@ -1270,3 +1270,129 @@ fn an_unknown_ref_is_not_renamed_to_def() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!records.is_empty() && records.iter().all(|r| !format!("{r:?}").contains("\\\\def")), "{records:?}");
 }
+
+/// Message and fix text of each `code` finding of `body` under `preamble`, in an article.
+fn told(name: &str, preamble: &str, body: &str, code: &str) -> Vec<(String, String)> {
+    let source = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let (records, dir) = lint_codes(name, &source, code);
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    records.iter().map(|r| (text(r.get("message")), format!("{r:?}"))).collect()
+}
+
+/// After an abandoned call a `}` may close the argument the author opened: no fix deletes it.
+/// Bug: `--fix` removed it.
+#[test]
+fn no_fix_deletes_a_brace_a_runaway_call_left_over() {
+    if !installed() {
+        return;
+    }
+    let found = told("runaway-brace", "\\newcommand*\\s[1]{[#1]}\n", "\\s{a\n\nb}", "raised-error");
+    assert!(found.iter().any(|(m, _)| m.starts_with("Too many")), "{found:?}");
+    assert!(found.iter().all(|(_, r)| !r.contains("closes no group")), "{found:?}");
+}
+
+/// A definition that only comes later is no definition in a group. Bug: a later use was named as one.
+#[test]
+fn a_later_definition_is_not_called_group_local() {
+    if !installed() {
+        return;
+    }
+    let found = told("later-def", "", "\\insec\n\\def\\insec{1}\n\\insec", "undefined-control-sequence");
+    assert!(found[0].0.contains("only later, at line 4"), "{found:?}");
+}
+
+/// A database that is not there stops BibTeX, and so does a `\bibliography` with no style. Bug: neither was said.
+#[test]
+fn a_bibliography_the_build_fails_on_is_reported() {
+    if !installed() {
+        return;
+    }
+    let body = "\\cite{k}\n\\bibliography{nosuchfile}";
+    assert_eq!(told("no-db", "", body, "missing-database").len(), 1);
+    assert_eq!(told("no-style", "", body, "missing-bibliography-style").len(), 1);
+    let styled = "\\bibliographystyle{plain}\n\\cite{k}\n\\bibliography{nosuchfile}";
+    assert!(told("styled", "", styled, "missing-bibliography-style").is_empty());
+}
+
+/// The environment `\renewenvironment` names is no near name of itself.
+#[test]
+fn an_unknown_renewed_environment_is_not_suggested_for_itself() {
+    if !installed() {
+        return;
+    }
+    let found = told("renew-env", "\\renewenvironment{nope}{(}{)}\n", "x", "undefined-environment");
+    assert!(!found.is_empty() && found.iter().all(|(_, r)| !r.contains("did you mean `nope`")), "{found:?}");
+}
+
+/// Declaring a variable and then setting it is how expl3 works, whatever its empty value is.
+#[test]
+fn an_expl3_declaration_is_no_dead_definition() {
+    if !installed() {
+        return;
+    }
+    let body = "\\ExplSyntaxOn\\seq_new:N \\g_a_seq \\seq_gset_split:Nnn \\g_a_seq {,} {a,b}\n\
+                \\fp_new:N \\g_a_fp \\fp_gset:Nn \\g_a_fp {2} \\seq_use:Nn \\g_a_seq {;} \\fp_use:N \\g_a_fp\\ExplSyntaxOff";
+    let found = told("declared", "", body, "unused-definition");
+    assert!(found.iter().all(|(m, _)| !m.contains("redefined")), "{found:?}");
+}
+
+/// An expl3 definer is `\long` by its name: the way out is its `_nopar` form, not a `\long` to drop.
+#[test]
+fn a_long_expl3_function_is_offered_its_nopar_form() {
+    if !installed() {
+        return;
+    }
+    let preamble = "\\ExplSyntaxOn\n\\cs_new:Npn \\my_hi: { hi }\n\\ExplSyntaxOff\n";
+    let found = told("nopar", preamble, "\\ExplSyntaxOn\\my_hi:\\ExplSyntaxOff", "long-without-arguments");
+    assert!(found[0].1.contains("cs_new_nopar:Npn"), "{found:?}");
+}
+
+/// A word of `wrong-dash.except` with several hyphens is left alone. Bug: it was compared up to the next one.
+#[test]
+fn a_listed_spelling_with_two_runs_of_hyphens_is_kept() {
+    if !installed() {
+        return;
+    }
+    assert!(told("dashes", "", "The Birch--Swinnerton-Dyer conjecture.", "wrong-dash").is_empty());
+}
+
+/// `Appendix~\ref` names what an appendix label counts, as `Chapter~\ref` does a chapter's.
+#[test]
+fn an_appendix_reference_is_not_bare() {
+    if !installed() {
+        return;
+    }
+    let body = "\\appendix\n\\section{Extra}\\label{a}\nSee Appendix~\\ref{a}.";
+    assert!(told("appendix", "", body, "bare-reference").is_empty());
+}
+
+/// A load in a list is reported at its name, and the fix says so.
+#[test]
+fn a_redundant_load_in_a_list_points_at_its_name() {
+    if !installed() {
+        return;
+    }
+    let found = told("listed", "\\usepackage{tabularx,array}\n", "x", "redundant-package-load");
+    assert!(found[0].1.contains("from this list") && found[0].1.contains("Number(22)"), "{found:?}");
+}
+
+/// The `$` TeX inserted for an earlier error is no written one: no other `$` is blamed for it.
+#[test]
+fn an_inserted_dollar_blames_no_written_one() {
+    if !installed() {
+        return;
+    }
+    let found = told("inserted", "", "Costs $5 and $10 in total.\nSee a_b now.", "math-still-open");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// `\end{document}` swallowed by an open argument is there: a second one helps nobody.
+#[test]
+fn a_swallowed_ending_is_not_appended_again() {
+    if !installed() {
+        return;
+    }
+    let found = told("swallowed", "", "$\\frac{1 and text.", "missing-end");
+    assert!(found.is_empty(), "{found:?}");
+}

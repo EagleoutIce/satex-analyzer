@@ -113,9 +113,16 @@ footer { margin-top: 3rem; padding: 1.2rem 0 2rem; border-top: 1px solid var(--b
 /* the logo as tall as a capital and a descender: it sits on the line like a word */
 footer > img { height: 1.1rem; width: auto; align-self: center; }
 footer nav { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
-/* the season's penguins (site.ts): as tall as the logo in the header, so nothing moves down */
-.xmas-head { height: 30px; width: auto; margin-left: -.35rem; pointer-events: none; }
-footer > img.xmas-foot { height: 3rem; margin: -.9rem 0; pointer-events: none; }
+/* the season's penguins (site.ts): the first stands on the header's line, whose height stays. On the dark page a rim
+   shows their dark bodies */
+:root { --rim: drop-shadow(0 0 .5px light-dark(transparent, #b9cdf5)) drop-shadow(0 0 .5px light-dark(transparent, #b9cdf5)); }
+.xmas-head { align-self: flex-end; height: 42px; width: auto; margin: -20px 0 calc(-.7rem - 1px) -.3rem; pointer-events: none; filter: var(--rim); }
+footer > img.xmas-foot { height: 3.4rem; margin: -1.1rem 0; pointer-events: none; filter: var(--rim); }
+/* snow behind the first screen's text */
+.snow { position: absolute; z-index: -1; inset: 0 0 auto; height: 100vh; overflow: hidden; pointer-events: none; mask-image: linear-gradient(#000 60%, transparent); }
+.snow i { position: absolute; top: -6px; aspect-ratio: 1; border-radius: 50%; background: light-dark(#a9bfe0, #e6eefc); animation: snow linear infinite; }
+@keyframes snow { 50% { transform: translate(var(--drift), 50vh); } to { transform: translate(0, calc(100vh + 6px)); } }
+@media (prefers-reduced-motion: reduce) { .snow { display: none; } }
 
 /* documentation pages: navigation, text, running contents */
 .layout { display: grid; grid-template-columns: 12.5rem minmax(0, 1fr) 12rem; gap: 1.6rem; }
@@ -129,11 +136,15 @@ main img[src$=".gif"] { display: block; width: min(100%, 44rem); height: auto; m
 .side ul { margin: 0; padding-left: 0; list-style: none; }
 .side ul a, .toc a { color: var(--muted); }
 .toc b { display: block; margin-bottom: .3rem; }
-.toc a { display: block; padding: .1rem 0 .1rem .6rem; border-left: 2px solid var(--border); line-height: 1.35; }
+.toc a { display: block; padding: .1rem 0 .1rem .6rem; border-left: 2px solid var(--border); line-height: 1.3; }
+.toc a.h2, .toc a.h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .toc a.h3 { padding-left: 1.3rem; font-size: .85rem; display: none; } .toc a.h3.open { display: block; }
 .toc a.on { color: var(--accent); border-left-color: var(--accent); }
 /* a map beside the page (site.ts): the column widens for it, and the copy in the text goes while it shows */
-.toc svg.side-map { margin: 0 0 1rem; max-width: 100%; } .toc svg.side-map a { display: inline; padding: 0; border: 0; }
+/* the map stays in sight, the list below it scrolls (site.ts keeps the current heading in view) */
+.has-side-map .toc { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; overflow: hidden; font-size: .8rem; }
+.has-side-map .toc-list { flex: 1; min-height: 0; overflow-y: auto; }
+.toc svg.side-map { flex: 0 1 auto; min-height: 0; margin: 0 0 .8rem; max-width: 100%; max-height: 56vh; } .toc svg.side-map a { display: inline; padding: 0; border: 0; }
 @media (min-width: 72.01rem) { body.has-side-map .layout { grid-template-columns: 12.5rem minmax(0, 1fr) 20rem; } body.has-side-map main svg.map[data-side] { display: none; } }
 main { min-width: 0; padding: 1rem 0; }
 /* documentation text: tight headings, blocks and tables */
@@ -174,7 +185,7 @@ body svg.film { display: block; width: 100%; max-width: calc(var(--w) * 1.15px);
 body svg.map { display: block; width: 100%; max-width: min(56rem, calc(var(--w) * 1.15px)); height: auto; margin: 1rem 0; --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-data: light-dark(#0f766e, #2dd4bf); }
 svg.map a:hover .mp-box rect, svg.map a:focus-visible .mp-box rect { fill-opacity: .34; }
 body .film .fm-bg { stroke: none; } .film.still .fm-f { animation: none !important; } .film.still .fm-f.on { opacity: 1; } .film.still .fm-f:not(.on) { visibility: hidden; } .film.still .fm-prog { display: none; }
-.film.still :is(text, .fm-dim, .fm-at, .fm-bar, .fm-edge) { pointer-events: none; } .film.still [data-say] { cursor: help; } .film.still :is(.fm-stage, .fm-vertex) { cursor: pointer; outline: 0; }
+.film.still :is(text, .fm-dim, .fm-at, .fm-bar, .fm-edge) { pointer-events: none; } .film.still :is([data-say], use) { cursor: help; } .film.still :is(.fm-stage, .fm-vertex) { cursor: pointer; outline: 0; }
 .film.still rect.fm-hit:hover { fill: var(--f-new); fill-opacity: .16; } .film.still :is(.fm-stage, .fm-vertex):is(:hover, :focus-visible) :is(.fm-chip, .fm-node) { stroke: var(--f-new); stroke-width: 2; } .film.still .fm-row:hover { stroke: var(--f-new); }
 .film.fm-focus .fm-edge:not(.fm-lit), .film.fm-focus .fm-vertex:not(.fm-near) { opacity: .2; } .film.fm-focus .fm-lit { stroke: var(--f-new); stroke-width: 2; }
 .film-box { margin: 1.2rem 0; max-width: 62rem; overflow-x: auto; } .film-box > svg.film { min-width: min(46rem, calc(var(--w) * 1px)); }
@@ -191,7 +202,7 @@ body .film .fm-bg { stroke: none; } .film.still .fm-f { animation: none !importa
 .film-bar i { position: relative; width: 0; } .film-bar .done i { width: 100%; } .film-bar .on i { animation: film-fill var(--hold) linear forwards; }
 .film-box:is(.paused, .away, .held) .film-bar .on i { animation-play-state: paused; } @keyframes film-fill { to { width: 100%; } }
 /* formulas */
-math { font-size: 1.05em; font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", "TeX Gyre Termes Math", "DejaVu Math TeX Gyre", "Noto Sans Math", math; } math[display=block] { margin: .9rem 0; overflow-x: auto; overflow-y: hidden; }
+math { font-size: 1.05em; font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", "TeX Gyre Termes Math", "DejaVu Math TeX Gyre", "Noto Sans Math", math; } math[display=block] { margin: .9rem 0; overflow-x: auto; overflow-y: hidden; } :is(p, div, li):has(> math[display=block]) { overflow-x: auto; overflow-y: hidden; }
 figure.snip { margin: .9rem 0; } body.doc main figure.snip pre { margin: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 figure.snip figcaption { border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--r-card) var(--r-card); padding: .35rem .85rem; font-size: .85rem; color: var(--muted); }
 /* an example of the challenges page, run through both programs: its source beside what came out, the edge in the verdict's colour */
@@ -490,7 +501,7 @@ button.small { padding: .05rem .6rem; font-size: .78rem; border-radius: var(--r-
 .explain p { margin: .35rem 0; } .explain p.refs { font-size: .82rem; margin: .5rem 0 0; padding: .35rem 0 .1rem; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
 #lsp-diagnostics li.open { padding-bottom: .35rem; }
 /* December: a background, so it takes no room and screen readers skip it (playground.js sets --xmas) */
-#lsp-diagnostics:empty:not(.loading) { background-image: var(--xmas, none); background-repeat: no-repeat; background-position: right .8rem bottom .8rem; background-size: 3.5rem auto; }
+#lsp-diagnostics:empty:not(.loading)::after { content: ""; position: absolute; right: .8rem; bottom: .8rem; width: 3.5rem; height: 4rem; background: var(--xmas, none) bottom / contain no-repeat; filter: var(--rim); pointer-events: none; }
 .chip { display: inline-block; font: 12px ui-monospace, Menlo, monospace; padding: 0 .45rem; border-radius: var(--r-tag); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 /* the editor: hover cards, underlines and gutter markers in the site's colors */
 .cm-tooltip.cm-tooltip-hover, .cm-tooltip-lint { background: var(--panel) !important; color: var(--fg); border: 1px solid var(--border) !important; border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }

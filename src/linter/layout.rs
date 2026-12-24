@@ -140,6 +140,10 @@ fn overfull_box(report: &mut Report) {
 
 fn wider_than_line(report: &mut Report) {
     for (span, o) in sure(report, Wide::Content) {
+        // No line was set up (text before `\begin{document}`): a width of nothing tells the user nothing.
+        if o.target <= 0 {
+            continue;
+        }
         let message = format!(
             "this is {} wider than the {} line and sticks out into the margin",
             render_dimen(o.excess),

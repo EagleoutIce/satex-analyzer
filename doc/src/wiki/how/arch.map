@@ -7,38 +7,38 @@ box inst data 140 28 180 28 - kernel, classes, packages
 box font data 330 28 90 28 - fonts
 arrow 114 66 114 94 | text, code, sizes
 zone 8 96 206 236 one step
-box s1 work 22 120 178 30 #1-characters-and-category-codes 1 characters
+box s1 work 22 120 178 30 #1-characters 1 characters
 box s2 work 22 160 178 30 #2-tokens 2 tokens
 box s3 work 22 200 178 30 #3-macro-expansion 3 expansion
-box s4 work 22 240 178 30 #4-commands-that-change-state 4 execution
+box s4 work 22 240 178 30 #4-execution 4 execution
 box s8 work 22 280 178 30 #8-typesetting 8 typesetting
 arrow 111 150 111 158
 arrow 111 190 111 198
 arrow 111 230 111 238
 arrow 111 270 111 278
 zone 226 96 206 236 the state of the path
-box I data 240 120 178 30 #1-characters-and-category-codes I input
-box S data 240 160 178 30 #4-commands-that-change-state S store
+box I data 240 120 178 30 #1-characters I input
+box S data 240 160 178 30 #4-execution S store
 box G data 240 200 178 30 #groups G groups
-box C data 240 240 178 30 #5-both-arms-of-an-undecided-conditional C conditionals
+box C data 240 240 178 30 #5-undecided-conditionals C conditionals
 box M data 240 280 178 30 #8-typesetting M mode
 arrow 202 175 238 175
 arrow 238 255 202 255
 arrow 300 332 300 360 | copied per arm
 arrow 140 360 140 332 | joined | -64 4
 zone 8 362 424 62 paths and passes
-box s5 work 20 384 126 28 #5-both-arms-of-an-undecided-conditional 5 both arms
+box s5 work 20 384 126 28 #5-undecided-conditionals 5 both arms
 box s6 work 157 384 126 28 #6-unknown-values 6 unknowns
 box s7 work 294 384 126 28 #7-loops-and-recursion 7 loops
 zone 8 446 424 62 between rounds
-box s9 work 20 468 195 28 #9-files-and-repeated-runs 9 files it writes
-box s12 work 225 468 195 28 #12-caches-and-the-run-after-an-edit 12 kept effects
+box s9 work 20 468 195 28 #9-files-and-rounds 9 files it writes
+box s12 work 225 468 195 28 #12-caches-and-edits 12 kept effects
 zone 8 530 424 62 the record of the run
-box U data 20 552 195 28 #10-the-graph-of-definitions-and-uses U uses
-box F data 225 552 195 28 #11-results-read-off-the-run F facts
+box U data 20 552 195 28 #10-definitions-and-uses U uses
+box F data 225 552 195 28 #11-results F facts
 arrow 220 592 220 612
 zone 8 614 424 62 what reads it
-box s11a work 20 636 92 28 #11-results-read-off-the-run lints
-box s11b work 118 636 92 28 #11-results-read-off-the-run queries
-box s11c work 216 636 92 28 #11-results-read-off-the-run editor
-box s11d work 314 636 106 28 #11-results-read-off-the-run PDF side
+box s11a work 20 636 92 28 #11-results lints
+box s11b work 118 636 92 28 #11-results queries
+box s11c work 216 636 92 28 #11-results editor
+box s11d work 314 636 106 28 #11-results PDF side

@@ -503,6 +503,14 @@ impl<'a> Edits<'a> {
         Some(vec![edit])
     }
 
+    /// Where `name` stands in the list of the `\usepackage{a,b}` call at `span`.
+    pub fn load_item(&self, span: Span, name: &str) -> Option<Span> {
+        let (_, _, mut scan, _) = self.command(span)?;
+        scan.optional();
+        let (start, ..) = list_items(&scan.group()?)?.into_iter().find(|(_, _, item)| item == name)?;
+        Some(Span::new(span.file, start.line, start.col))
+    }
+
     /// The options and names of the `\cs[…]{a,b}` call at `span`.
     pub fn load_request(&self, span: Span) -> Option<(Vec<String>, Vec<String>)> {
         let (_, text, mut scan, _) = self.command(span)?;

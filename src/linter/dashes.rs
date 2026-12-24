@@ -185,8 +185,7 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
     if allowed.contains(&n) {
         return None;
     }
-    let spelling = format!("{}{}{}", view.word_before(start), "-".repeat(n), view.word_after(end));
-    if settings.except.iter().any(|keep| keep == &spelling) {
+    if settings.except.iter().any(|keep| spelled_at(view, start, n, keep)) {
         return None;
     }
     let want = "-".repeat(*allowed.first()?);
@@ -199,6 +198,20 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
         dash(want.len())
     );
     Some(Rewrite::new(start..end, between.what(), message, want))
+}
+
+/// Whether `keep`, which may hold further hyphens (`Birch--Swinnerton-Dyer`), stands as a whole word with its run of
+/// `n` hyphens at `start`.
+fn spelled_at(view: &View, start: usize, n: usize, keep: &str) -> bool {
+    let chars: Vec<char> = keep.chars().collect();
+    let runs = |p: usize| chars[p..].iter().take_while(|&&c| c == '-').count() == n && (p == 0 || chars[p - 1] != '-');
+    (0..chars.len()).filter(|&p| runs(p)).any(|p| {
+        let Some(from) = start.checked_sub(p) else { return false };
+        let outside = |i: Option<usize>| !i.and_then(|i| view.char_at(i)).is_some_and(char::is_alphanumeric);
+        chars.iter().enumerate().all(|(k, &c)| view.char_at(from + k) == Some(c))
+            && outside(from.checked_sub(1))
+            && outside(Some(from + chars.len()))
+    })
 }
 
 /// Whether the word around the hyphens `start..end` is an identifier:

@@ -180,7 +180,8 @@ use crate::esc_attr as esc;
 
 /// What the site's card of an element says: its title, what it is, what it does in this step, the heading with more.
 fn card(title: &str, what: &str, here: &str, to: &str) -> String {
-    format!("data-say=\"{}\" data-what=\"{}\" data-here=\"{}\" data-to=\"{to}\"", esc(title), esc(what), esc(here))
+    let here = if here.is_empty() { String::new() } else { format!(" data-here=\"{}\"", esc(here)) };
+    format!("data-say=\"{}\" data-what=\"{}\"{here} data-to=\"{to}\"", esc(title), esc(what))
 }
 
 /// Monospace text held to the grid whatever font the reader has.
@@ -198,7 +199,46 @@ fn code(x: f32, y: usize, text: &str) -> String {
     });
     let body = esc(&body).replace('\u{1}', "<tspan class=\"fm-").replace('\u{2}', "\">").replace('\u{3}', "</tspan>");
     let width = n as f32 * CHAR;
-    format!("<text class=\"fm-m\" x=\"{x}\" y=\"{y}\" textLength=\"{width}\" xml:space=\"preserve\">{body}</text>")
+    format!("<text class=\"fm-m\" x=\"{x}\" y=\"{y}\" textLength=\"{width}\">{body}</text>")
+}
+
+/// `svg` with each part that stands in it more than twice written once and used from there. The frames share most of
+/// what they show, so this is over half of a film. Coordinates keep two decimals. A browser matches a used part's
+/// styles inside the part alone, so each brings its own ancestor, `fm-p`, for the film's rules.
+fn shared(svg: &str, name: &str) -> String {
+    static PART: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?s)<g data-say=.*?</g>|<rect data-say=[^>]*/>|<text class="fm-m".*?</text>"#)
+            .expect("valid regex")
+    });
+    static LONG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"([" MHVLC,]-?\d+\.\d{3,})(["\sMHVLCz,])"#).expect("valid regex")
+    });
+    let short = |c: &regex::Captures| {
+        let (sign, number) = c[1].split_at(1);
+        format!("{sign}{}{}", (number.parse::<f64>().unwrap_or(0.0) * 100.0).round() / 100.0, &c[2])
+    };
+    let (style, body) = svg.split_at(svg.find("<rect class=\"fm-bg\"").unwrap_or(0));
+    // twice: the end of one number is the start of the next
+    let body = LONG.replace_all(&LONG.replace_all(body, short), short).into_owned();
+    let mut count: std::collections::HashMap<&str, usize> = Default::default();
+    PART.find_iter(&body).for_each(|m| *count.entry(m.as_str()).or_default() += 1);
+    // short, as a film names parts thousands of times: `ps1-7` of `steps-s1-tikz-ref`. A page holds several films.
+    let short = name.trim_start_matches("steps-").trim_start_matches("how-").split('-').next().unwrap_or(name);
+    let mut ids: std::collections::HashMap<String, usize> = Default::default();
+    let mut parts = String::new();
+    let uses = PART.replace_all(&body, |c: &regex::Captures| {
+        let part = c.get(0).expect("the match").as_str();
+        if count[part] < 3 {
+            return part.to_string();
+        }
+        let new = ids.len();
+        let id = *ids.entry(part.to_string()).or_insert_with(|| {
+            let _ = write!(parts, "<g id=\"p{short}-{new}\" class=\"fm-p\">{part}</g>"); // not prose
+            new
+        });
+        format!("<use href=\"#p{short}-{id}\"/>")
+    });
+    format!("{}{parts}</defs>\n{uses}", style.trim_end().trim_end_matches("</defs>"))
 }
 
 fn parse(template: &str) -> Result<Film, String> {
@@ -557,16 +597,16 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
          xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"{alt}\">\n<style>\n\
          .film{{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}}\n\
          @media(prefers-color-scheme:dark){{.film{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#8b949e;--f-line:#30363d;--f-cs:#79c0ff;--f-data:#2dd4bf}}}}\n\
-         .film .fm-bg{{fill:var(--f-bg);stroke:var(--f-line)}}.film .fm-rule{{stroke:var(--f-line)}}.film text{{fill:var(--f-fg);font:13px system-ui,sans-serif}}.film .fm-m{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}}\n\
-         .film .fm-cs{{fill:var(--f-cs)}}.film .fm-where{{font:600 12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:var(--f-cs)}}.film .fm-no,.film .fm-h,.film .fm-st{{fill:var(--f-soft);font-size:11px}}.film .fm-st{{text-anchor:middle}}.film .fm-b{{fill:var(--f-data);font-weight:700}}.film .fm-alt{{fill:var(--f-open)}}.film .fm-dim{{fill:var(--f-bg);opacity:.5}}\n\
-         .film :is(.fm-row,.fm-node,.fm-chip){{--k:var(--f-soft);fill:var(--k);fill-opacity:.1}}.film .fm-node,.film .fm-chip{{stroke:var(--f-line)}}.film .fm-new{{--k:var(--f-new);fill-opacity:.28}}.film .fm-open{{--k:var(--f-open);fill-opacity:.18}}.film .fm-open.fm-new{{fill-opacity:.36}}.film :is(.fm-node,.fm-chip):is(.fm-new,.fm-open){{stroke:var(--k)}}.film .fm-on{{fill:var(--f-fg)}}.film .fm-lid{{fill:var(--f-bg)}}\n\
-         .film .fm-bar{{fill:var(--f-soft)}}.film .fm-bar.fm-new,.film .fm-run{{fill:var(--f-new);fill-opacity:1}}.film .fm-bar.fm-open{{fill:var(--f-open);fill-opacity:1}}.film .fm-at{{fill:var(--f-new);fill-opacity:.2;stroke:var(--f-new)}}\n\
-         .film .fm-edge{{fill:none;stroke:var(--f-soft);stroke-width:1.2}}.film .fm-fresh{{stroke:var(--f-new);stroke-width:2}}.film .fm-if{{stroke-dasharray:4 3}}.film marker path{{fill:var(--f-soft)}}.film .fm-tip path{{fill:var(--f-new)}}.film .fm-hit{{fill:transparent}}.film .fm-code{{text-anchor:middle;font-size:10px;fill:var(--f-soft)}}\n\
-         .film .fm-f{{opacity:{still};animation:film-{name} {total}s steps(1) infinite;animation-delay:calc(var(--i)*{HOLD}s)}}.film .fm-f:is(.fm-in,:only-of-type){{animation:none}}\n\
+         :is(.film,.fm-p) .fm-bg{{fill:var(--f-bg);stroke:var(--f-line)}}:is(.film,.fm-p) .fm-rule{{stroke:var(--f-line)}}:is(.film,.fm-p) text{{fill:var(--f-fg);font:13px system-ui,sans-serif}}:is(.film,.fm-p) .fm-m{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;white-space:pre}}\n\
+         :is(.film,.fm-p) .fm-cs{{fill:var(--f-cs)}}:is(.film,.fm-p) .fm-where{{font:600 12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:var(--f-cs)}}:is(.film,.fm-p) .fm-no,:is(.film,.fm-p) .fm-h,:is(.film,.fm-p) .fm-st{{fill:var(--f-soft);font-size:11px}}:is(.film,.fm-p) .fm-st{{text-anchor:middle}}:is(.film,.fm-p) .fm-b{{fill:var(--f-data);font-weight:700}}:is(.film,.fm-p) .fm-alt{{fill:var(--f-open)}}:is(.film,.fm-p) .fm-dim{{fill:var(--f-bg);opacity:.5}}\n\
+         :is(.film,.fm-p) :is(.fm-row,.fm-node,.fm-chip){{--k:var(--f-soft);fill:var(--k);fill-opacity:.1}}:is(.film,.fm-p) .fm-node,:is(.film,.fm-p) .fm-chip{{stroke:var(--f-line)}}:is(.film,.fm-p) .fm-new{{--k:var(--f-new);fill-opacity:.28}}:is(.film,.fm-p) .fm-open{{--k:var(--f-open);fill-opacity:.18}}:is(.film,.fm-p) .fm-open.fm-new{{fill-opacity:.36}}:is(.film,.fm-p) .fm-row{{stroke:var(--f-over,none)}}:is(.film,.fm-p) :is(.fm-node,.fm-chip):is(.fm-new,.fm-open){{stroke:var(--k)}}:is(.film,.fm-p) .fm-on{{fill:var(--f-fg)}}:is(.film,.fm-p) .fm-lid{{fill:var(--f-bg)}}\n\
+         :is(.film,.fm-p) .fm-bar{{fill:var(--f-soft)}}:is(.film,.fm-p) .fm-bar.fm-new,:is(.film,.fm-p) .fm-run{{fill:var(--f-new);fill-opacity:1}}:is(.film,.fm-p) .fm-bar.fm-open{{fill:var(--f-open);fill-opacity:1}}:is(.film,.fm-p) .fm-at{{fill:var(--f-new);fill-opacity:.2;stroke:var(--f-new)}}\n\
+         :is(.film,.fm-p) .fm-edge{{fill:none;stroke:var(--f-soft);stroke-width:1.2}}:is(.film,.fm-p) .fm-fresh{{stroke:var(--f-new);stroke-width:2}}:is(.film,.fm-p) .fm-if{{stroke-dasharray:4 3}}:is(.film,.fm-p) marker path{{fill:var(--f-soft)}}:is(.film,.fm-p) .fm-tip path{{fill:var(--f-new)}}:is(.film,.fm-p) .fm-hit{{fill:transparent}}:is(.film,.fm-p) .fm-code{{text-anchor:middle;font-size:10px;fill:var(--f-soft)}}\n\
+         :is(.film,.fm-p) .fm-f{{opacity:{still};animation:film-{name} {total}s steps(1) infinite;animation-delay:calc(var(--i)*{HOLD}s)}}:is(.film,.fm-p) .fm-f:is(.fm-in,:only-of-type){{animation:none}}\n\
          #film-{name} .fm-run{{transform-origin:0 0;animation:run-{name} {total}s linear infinite}}\n\
          @keyframes film-{name}{{0%{{opacity:1}}{share:.3}%,100%{{opacity:0}}}}\n\
          @keyframes run-{name}{{from{{transform:scaleX(0)}}}}\n\
-         @media(prefers-reduced-motion:reduce){{.film .fm-f,#film-{name} .fm-run{{animation:none}}.film .fm-f[data-key]{{opacity:1}}}}\n\
+         @media(prefers-reduced-motion:reduce){{:is(.film,.fm-p) .fm-f,#film-{name} .fm-run{{animation:none}}:is(.film,.fm-p) .fm-f[data-key]{{opacity:1}}}}\n\
          </style>\n<defs>{tip}{fresh}</defs>\n\
          <rect class=\"fm-bg\" x=\".5\" y=\".5\" width=\"{w}\" height=\"{h}\" rx=\"8\"/>\n",
         alt = esc(&alt),
@@ -766,14 +806,14 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
     }
     if n == 1 {
         out += "</svg>\n";
-        return Ok(out);
+        return Ok(shared(&out, name));
     }
     let bar = format!("x=\"16\" y=\"{}\" width=\"{}\" height=\"3\"", height - 7, width - 32.0);
     let _ = write!(
         out,
         "<g class=\"fm-prog\"><svg {bar}><rect class=\"fm-run\" width=\"100%\" height=\"3\"/></svg></g>\n</svg>\n"
     ); // not prose
-    Ok(out)
+    Ok(shared(&out, name))
 }
 
 #[cfg(test)]
@@ -849,6 +889,30 @@ mod tests {
         let read: Vec<_> = tokens.iter().map(|t| (t.text.as_str(), t.code, t.col)).collect();
         assert_eq!(read, [("\\x", None, 1), ("ab", Some(11), 3), (" ", Some(10), 5)]);
         assert!(super::svg(film, "t").expect("a picture").contains("Category code 11: letter."));
+    }
+
+    /// Frames repeat most of what they show: what stands in three of them is written once, and the rest as it was.
+    /// Bug pinned: the films took 13 MB, one row of the state written anew in every step.
+    #[test]
+    fn a_part_the_frames_share_is_written_once() {
+        let film =
+            "source doc/src/wiki/how/size.tex\nalt a\nframe 1 3\nset S #92;kept | 1\nframe 2 4\nframe 3 5\nframe 4 6\n";
+        let svg = super::svg(film, "t").expect("a picture");
+        assert_eq!(
+            svg.matches("data-say=\"\\kept\"").count(),
+            2,
+            "the row where it is new, and the one the others use"
+        );
+        let uses = regex::Regex::new(r##"<use href="#([^"]+)"/>"##).expect("valid regex");
+        let used: Vec<&str> = uses.captures_iter(&svg).map(|c| c.get(1).expect("a group").as_str()).collect();
+        assert!(
+            used.len() >= 3 && used.iter().all(|id| svg.matches(&format!(" id=\"{id}\"")).count() == 1),
+            "{used:?}"
+        );
+        assert!(
+            !regex::Regex::new(r#"="\d+\.\d{3,}""#).expect("valid regex").is_match(&svg),
+            "two decimals are enough"
+        );
     }
 
     /// The page inlining a film styles `.cs` and `.open` itself. Only `fm-` classes are the film's own.

@@ -1609,3 +1609,21 @@ fn explain_at_a_place_before_the_definition_has_no_meaning() {
     let relax = query::explain_at(&analysis, &["relax".into()], false, Some(&query::parse_explain_at("1").unwrap()));
     assert_eq!(relax.unwrap().0.len(), 1);
 }
+
+/// A register is read, not expanded: no count may call a used one unused.
+#[test]
+fn a_register_has_no_expansion_count() {
+    let analysis = analyze(r"\countdef\n=10 \n=2 \message{\the\n}");
+    assert!(explain_one(&analysis, "n").get("uses").is_none());
+}
+
+/// A robust command's body is no argument of the command itself. Bug: `#1` was typed `definition body`.
+#[test]
+fn a_robust_command_argument_is_no_definition_body() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex(r"\DeclareRobustCommand\rob[2]{#1#2}\rob{d}{e}");
+    let record = explain_one(&analysis, "rob");
+    assert!(!format!("{record:?}").contains("definition body"), "{record:?}");
+}

@@ -27,7 +27,7 @@ They come from `satex query type-plugins --format json` (see [queries](queries.m
 
 ## keys
 
-Key lists of pgfkeys, l3keys, kvoptions and xkeyval, and package options. The keys are those the packages' own code [defined in the run](how-satex-works.md#4-commands-that-change-state), yours among them. Completion opens at `{`, `[`, `,` and `=` with nothing typed. A family (`/demo`) inserts `/demo/` and opens again on its keys (`family_continue`). Hover shows the key's handler kind, its initial or default value, where it was defined and the comment next to it. A key written twice in one list says which value wins: keyval runs the keys in order, so the later one wins. Its view ("Edit keys…", a link in the hover) lists the same keys. A choice writes one at the cursor.
+Key lists of pgfkeys, l3keys, kvoptions and xkeyval, and package options. The keys are those the packages' own code [defined in the run](how-satex-works.md#4-execution), yours among them. Completion opens at `{`, `[`, `,` and `=` with nothing typed. A family (`/demo`) inserts `/demo/` and opens again on its keys (`family_continue`). Hover shows the key's handler kind, its initial or default value, where it was defined and the comment next to it. A key written twice in one list says which value wins: keyval runs the keys in order, so the later one wins. Its view ("Edit keys…", a link in the hover) lists the same keys. A choice writes one at the cursor.
 
 ## units
 
@@ -56,11 +56,11 @@ A code language is a key's value. It selects a listings language driver (`langua
 
 ## listing
 
-The content of a listing environment, which the run [read as plain text](how-satex-works.md#1-characters-and-category-codes). Outside its escapes, completion offers only what the listing reads: the replacement sequences of its `literate=` key, each with what it becomes, offered on the sequence's first characters. Inside an escape TeX runs, so completion, hover and the rules work as anywhere in the document. The sequences and the escape delimiters (`escapeinside`, `escapechar`, `mathescape`) are the run's options in effect at the listing: those the listing's own options set, else those in effect when the run ended (`\lstset`).
+The content of a listing environment, which the run [read as plain text](how-satex-works.md#1-characters). Outside its escapes, completion offers only what the listing reads: the replacement sequences of its `literate=` key, each with what it becomes, offered on the sequence's first characters. Inside an escape TeX runs, so completion, hover and the rules work as anywhere in the document. The sequences and the escape delimiters (`escapeinside`, `escapechar`, `mathescape`) are the run's options in effect at the listing: those the listing's own options set, else those in effect when the run ended (`\lstset`).
 
 ## environment
 
-On the name of a `\begin` or `\end` the run [met](how-satex-works.md#4-commands-that-change-state). Its view, "Change environment…", lists the environments defined there that make the same kind of material, with their required arguments. The kind is the first kernel builder the environment's code reaches, the most specific first: an alignment preamble (`tabular`, `array`, `longtable`), a list (`itemize`), a trivlist (`center`), a float (`figure`, `table`). An environment that reaches none, as `document`, offers no change. Picking one changes this occurrence only, through the snapshot printer: both names, and the arguments, kept where both environments take them, added empty or dropped otherwise. Renaming an environment the project does not define is refused: it would change only its uses.
+On the name of a `\begin` or `\end` the run [met](how-satex-works.md#4-execution). Its view, "Change environment…", lists the environments defined there that make the same kind of material, with their required arguments. The kind is the first kernel builder the environment's code reaches, the most specific first: an alignment preamble (`tabular`, `array`, `longtable`), a list (`itemize`), a trivlist (`center`), a float (`figure`, `table`). An environment that reaches none, as `document`, offers no change. Picking one changes this occurrence only, through the snapshot printer: both names, and the arguments, kept where both environments take them, added empty or dropped otherwise. Renaming an environment the project does not define is refused: it would change only its uses.
 
 ## table
 
@@ -81,7 +81,7 @@ A command or environment the edit adds that the run does not define loads its pa
 
 <a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/image-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/image-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/image-light.png" alt="Images: the image plugin in the playground" width="640"></picture></a>
 
-A figure is an `\includegraphics` that the run executed, with the [file it read](how-satex-works.md#9-files-and-repeated-runs). One that a command of your own loads has no dialog yet. Its code lens and hover link open a dialog with the figure: a PNG or JPEG as it is, a PDF's first page as `pdftocairo` renders it where one is installed (the playground's server, VS Code), else its box. The engine's own size of the file (`natural`, in bp) scales the crop. The dialog crops with drag handles, rotates in 90° steps or by any angle, and sizes by `width`, `height`, `scale` and `keepaspectratio`. It writes graphicx options:
+A figure is an `\includegraphics` that the run executed, with the [file it read](how-satex-works.md#9-files-and-reruns). One that a command of your own loads has no dialog yet. Its code lens and hover link open a dialog with the figure: a PNG or JPEG as it is, a PDF's first page as `pdftocairo` renders it where one is installed (the playground's server, VS Code), else its box. The engine's own size of the file (`natural`, in bp) scales the crop. The dialog crops with drag handles, rotates in 90° steps or by any angle, and sizes by `width`, `height`, `scale` and `keepaspectratio`. It writes graphicx options:
 
 - `trim=l b r t` in bp with `clip`, or `viewport=llx lly urx ury` where the figure had one
 - `angle` counterclockwise
@@ -102,7 +102,7 @@ A float is an environment whose code [reaches](how-satex-works.md#3-macro-expans
 
 <a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/tikz-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/tikz-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/tikz-light.png" alt="TikZ drawings: the tikz plugin in the playground" width="640"></picture></a>
 
-A `tikzpicture` the run met: a lens "Edit drawing…" on its `\begin` line and the view anywhere inside. pgf's own code runs, so the canvas shows the nodes [where pgf put each](how-satex-works.md#4-commands-that-change-state), with its shape and size (`\pgf@sh@ns@⟨node⟩` and its saved anchors). Plain paths between coordinates show too.
+A `tikzpicture` the run met: a lens "Edit drawing…" on its `\begin` line and the view anywhere inside. pgf's own code runs, so the canvas shows the nodes [where pgf put each](how-satex-works.md#4-execution), with its shape and size (`\pgf@sh@ns@⟨node⟩` and its saved anchors). Plain paths between coordinates show too.
 
 - Tools: add a rectangle or circle node, move one by drag (snapped to the grid, a free length field, `0.5cm` or `1in`), connect two with `->`, `<->` or `--`, delete, edit a label.
 - Draw (D) reads a pen stroke: a line, an arrow, corners, a curve, a box, a circle or a polygon. An end near a node connects to it, and a new box takes the style and the next name of the nodes like it. "Drawn as" offers the other readings of the stroke. Formulas are drawn in "Draw a symbol" with ∑ (F).
@@ -120,7 +120,7 @@ On the name of a `\begin` in the document's body. "Store in a box" moves the env
 
 ## history
 
-On a control sequence the run defined. Its view, "Definition history…", lists every [definition in the graph](how-satex-works.md#10-the-graph-of-definitions-and-uses) that changed the name's meaning, newest first: `\def`, `\let`, `\renewcommand`, `\appto`, `\g@addto@macro`, a patch, whatever the run recorded. Each event shows its place, the file or package that made it, its body and what it changed against the event before it (the text an augment appended). The list follows the path that ends with the meaning in force. Definitions on other paths come after it, each with the conditions it stands under: the other arm of an undecided conditional, a package loaded on one path only. A `\let` copy links to the definition it copied, and a call of a copy in a later body says whose text it holds (`\let\old\cmd` then `\def\cmd{\old x}`). Each name the final body calls opens its own history. "Trace a call" steps through a call of the name in the playground's trace. `entries` caps the events listed. The hover links the view, and VS Code offers it as a code action.
+On a control sequence the run defined. Its view, "Definition history…", lists every [definition in the graph](how-satex-works.md#10-definitions-and-uses) that changed the name's meaning, newest first: `\def`, `\let`, `\renewcommand`, `\appto`, `\g@addto@macro`, a patch, whatever the run recorded. Each event shows its place, the file or package that made it, its body and what it changed against the event before it (the text an augment appended). The list follows the path that ends with the meaning in force. Definitions on other paths come after it, each with the conditions it stands under: the other arm of an undecided conditional, a package loaded on one path only. A `\let` copy links to the definition it copied, and a call of a copy in a later body says whose text it holds (`\let\old\cmd` then `\def\cmd{\old x}`). Each name the final body calls opens its own history. "Trace a call" steps through a call of the name in the playground's trace. `entries` caps the events listed. The hover links the view, and VS Code offers it as a code action.
 
 ## pretty
 
@@ -138,7 +138,7 @@ On each frame of a document whose run defined `\includeonlyframes`: a lens "Comp
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/page-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/page-light.png" alt="Page layout: the page plugin in the playground" width="640"></picture>
 
-The page geometry the run [computed](how-satex-works.md#4-commands-that-change-state): `\paperwidth`, `\textwidth`, `\oddsidemargin`, `\topmargin`, `\headheight`, `\headsep`, `\footskip`, `\marginparwidth` and the rest of LaTeX's page model, as the run ended. A length the run left open is an interval. The dialog draws its middle, with a note. "Page layout…" is a lens on `\documentclass` and on geometry's calls, a link in the hover of geometry's keys, and a view on a sectioning command or a blank line.
+The page geometry the run [computed](how-satex-works.md#4-execution): `\paperwidth`, `\textwidth`, `\oddsidemargin`, `\topmargin`, `\headheight`, `\headsep`, `\footskip`, `\marginparwidth` and the rest of LaTeX's page model, as the run ended. A length the run left open is an interval. The dialog draws its middle, with a note. "Page layout…" is a lens on `\documentclass` and on geometry's calls, a link in the hover of geometry's keys, and a view on a sectioning command or a blank line.
 
 The dialog draws the page to scale, both pages when the class is two-sided: the text block, header, footer and margin notes, each margin labelled in the chosen unit.
 
@@ -172,7 +172,7 @@ The dialog draws the page to scale, both pages when the class is two-sided: the 
 
 ## class
 
-The options of the class, as its own code [declares them](how-satex-works.md#4-commands-that-change-state): `\DeclareOption`, and the keys of its own keyval, xkeyval or kvoptions family, read from the run. "Class options…" is a lens on `\documentclass`. A style the project ships beside the main file (`acl.sty`, `icml2026.sty`) gets "Style options…" on its `\usepackage`.
+The options of the class, as its own code [declares them](how-satex-works.md#4-execution): `\DeclareOption`, and the keys of its own keyval, xkeyval or kvoptions family, read from the run. "Class options…" is a lens on `\documentclass`. A style the project ships beside the main file (`acl.sty`, `icml2026.sty`) gets "Style options…" on its `\usepackage`.
 
 - Each declared option is a box to tick, the ones the document passes ticked. The common choices of a provider template come first (`hint` in `src/data/templates.yaml`).
 - Options with a value, or ones the class takes without declaring them, go in a key list field: `natbib=false, screen`.
@@ -205,7 +205,7 @@ Every key a document call declared (`\newglossaryentry`, `\newacronym`, acro's `
 
 ### bibliography
 
-The entries of the databases the run [read](how-satex-works.md#9-files-and-repeated-runs). The bibliography is set from a `.bbl` that satex writes itself from the cited entries, never LaTeX's. Search by key, author, title, year or type, sort by each. Fields are edited in the `.bib` file. The manager opens from a lens and the hover of `\cite`, `\bibliography`, `\printbibliography` and `\addbibresource`. An entry is deleted only while nothing cites it. A new entry gets the fields the document's style reads of its type: a `.bst` function's fields, or biblatex's data model.
+The entries of the databases the run [read](how-satex-works.md#9-files-and-reruns). The bibliography is set from a `.bbl` that satex writes itself from the cited entries, never LaTeX's. Search by key, author, title, year or type, sort by each. Fields are edited in the `.bib` file. The manager opens from a lens and the hover of `\cite`, `\bibliography`, `\printbibliography` and `\addbibresource`. An entry is deleted only while nothing cites it. A new entry gets the fields the document's style reads of its type: a `.bst` function's fields, or biblatex's data model.
 
 ### index
 
@@ -220,7 +220,7 @@ A gutter icon stands on each kind's definition and each instance's `\begin`. It 
 
 ### labels
 
-Every `\label` the run met, with what it points at: the environment, the number the build [wrote](how-satex-works.md#9-files-and-repeated-runs) and a caption or title. Each shows where it stands and where it is referenced. Search by label, number, caption or file. Completing a reference's key (`\ref`, `\cref`, `\autoref`, any command reading a label) offers "Browse all labels…" last. It opens this list, and choosing a label writes it into the reference.
+Every `\label` the run met, with what it points at: the environment, the number the build [wrote](how-satex-works.md#9-files-and-reruns) and a caption or title. Each shows where it stands and where it is referenced. Search by label, number, caption or file. Completing a reference's key (`\ref`, `\cref`, `\autoref`, any command reading a label) offers "Browse all labels…" last. It opens this list, and choosing a label writes it into the reference.
 
 ### tagging
 

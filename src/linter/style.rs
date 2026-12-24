@@ -206,11 +206,20 @@ fn long_without_arguments(report: &mut Report) {
         let message = format!(
             "`{name}` takes no arguments but is `\\long`: `\\ifx` finds it unequal to the same text without it"
         );
-        let fix = Fix::new(
-            "drop `\\long`, or write `*` after the command",
-            Applicability::Safe,
-            report.edits().unlong(def.span),
-        );
+        // expl3's definers say it in their names: `\cs_new_nopar:Npn` is the one that is not `\long`.
+        let nopar = report.analysis.interner.name(def.by).split_once(':').map(|(f, args)| format!("{f}_nopar:{args}"));
+        let fix = match nopar.filter(|n| report.analysis.defined(n)) {
+            Some(nopar) => Fix::new(
+                format!("write `\\{nopar}`"),
+                Applicability::Safe,
+                report.edits().rename_command(def.span, |_| Some(nopar.clone())),
+            ),
+            None => Fix::new(
+                "drop `\\long`, or write `*` after the command",
+                Applicability::Safe,
+                report.edits().unlong(def.span),
+            ),
+        };
         report.add_fix(def.span, &name, message, fix);
     }
 }
@@ -739,7 +748,10 @@ fn dead_definition(report: &mut Report) {
             let by = analysis.interner.name(first.by).to_ascii_lowercase();
             let fallback = by.starts_with("provide");
             // A name declared empty, then defined: `\newcommand\x{}` checks it is free, and expl3 wants `\tl_new:N` before `\tl_set:Nn`.
-            let declared = by.contains("new") && first.mac.as_ref().is_some_and(|m| m.replacement_text.is_empty());
+            // `\seq_new:N`, `\fp_new:N`: their variables start non-empty, and interface3 wants the declaration.
+            let declared = by.ends_with("_new:n")
+                || by.ends_with("_new:c")
+                || by.contains("new") && first.mac.as_ref().is_some_and(|m| m.replacement_text.is_empty());
             if first.span == second.span
                 || first.depth != second.depth
                 || fallback

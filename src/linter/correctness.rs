@@ -805,12 +805,21 @@ fn defined_elsewhere(analysis: &crate::analysis::machine::Analysis, name: crate:
     let around = |at: &crate::engine::tex::Span| {
         envs.iter().rfind(|(f, t, _)| f.file == at.file && (f.line, f.col) <= (at.line, at.col) && at.line <= t.line)
     };
-    // an environment that holds a definition says more than the group it opened; a bare group
-    // counts where the document spells the name, not where library code holds a meaning a moment
-    let spelled = || analysis.facts.defs.iter().any(|d| d.name == name && !d.global && d.spelled);
-    match sites.iter().find_map(around) {
-        Some((f, _, env)) => Some(format!("inside `{env}` (line {})", f.line)),
-        None => sites.first().filter(|_| spelled()).map(|at| format!("in a group at line {}", at.line)),
+    if let Some((f, _, env)) = sites.iter().find_map(around) {
+        return Some(format!("inside `{env}` (line {})", f.line));
+    }
+    // A definition the document spells, not one library code holds a moment: in a group when it is deeper
+    // than the document's own level there, else it only comes later.
+    let begin = crate::linter::shared::document_start(analysis);
+    let level = |at: crate::engine::tex::Span| match begin.is_some_and(|b| b.file == at.file && at < b) {
+        true => 0,
+        false => analysis.document_depth.unwrap_or(0),
+    };
+    let spelled =
+        || analysis.facts.defs.iter().filter(|d| d.name == name && d.spelled && analysis.project_file(d.span.file));
+    match spelled().find(|d| !d.global && d.depth > level(d.span)) {
+        Some(d) => Some(format!("in a group at line {}", d.span.line)),
+        None => spelled().next().map(|d| format!("later, at line {}", d.span.line)),
     }
 }
 
@@ -949,7 +958,10 @@ fn missing_end(report: &mut Report) {
                 .text(span.file)
                 .is_some_and(|(_, t)| crate::linter::shared::uncommented(t.body()).contains(ending))
         };
-        if (!exact || taken) && written() {
+        // A runaway argument swallowed it: its own finding says which brace to close.
+        let swallowed = analysis.facts.diagnostics.iter().any(|d| d.code == "runaway-argument")
+            || analysis.facts.occurrences.iter().any(|o| o.key.contains("File ended while scanning"));
+        if (!exact || taken || swallowed) && written() {
             continue;
         }
         // A file that ends with the ending already gets no second one.
@@ -1127,8 +1139,9 @@ fn undefined_environments(report: &mut Report) {
         let near = || {
             let names = scope_names(report.analysis);
             let set: crate::fixed::HashSet<&str> = names.iter().map(String::as_str).collect();
+            // `\renewenvironment{x}` of an unknown `x` defines `x` itself: no suggestion of the same name.
             let envs: Vec<String> =
-                names.iter().filter(|n| set.contains(format!("end{n}").as_str())).cloned().collect();
+                names.iter().filter(|n| **n != name && set.contains(format!("end{n}").as_str())).cloned().collect();
             let other = closest(&name, &envs)?.to_string();
             let edits = report.edits().replace_argument(span, &name, &other);
             Some(Fix::new(format!("did you mean `{other}`?"), Applicability::Unsafe, edits))
@@ -1138,7 +1151,11 @@ fn undefined_environments(report: &mut Report) {
             report.add_fixes(span, &name, message, loads);
             continue;
         }
+        // A name the file does not hold, like the byte of a pasted no-break space, is no environment to define.
+        let unwritten = !name.is_ascii()
+            && report.edits().text(span.file).is_some_and(|(_, t)| !t.line(span.line).contains(name.as_str()));
         match near() {
+            _ if unwritten => report.add(span, &name, message, Some("retype this line".to_string())),
             Some(fix) => report.add_fix(span, &name, message, fix),
             None => report.add(span, &name, message, Some(format!("`\\newenvironment{{{name}}}{{…}}{{…}}`"))),
         }
@@ -1379,7 +1396,9 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
     let sym = analysis.interner.lookup(name.trim_start_matches('\\'));
     let before = sym.and_then(|sym| {
         (analysis.facts.defs.iter())
-            .filter(|d| d.name == sym && d.span != span && d.mac.is_some())
+            .filter(|d| d.name == sym && d.mac.is_some())
+            // Not what the refused call itself defines where the run could not tell whether TeX stops at it.
+            .filter(|d| (d.span.file, d.span.line) != (span.file, span.line) || d.span.col < span.col)
             .max_by_key(|d| d.node)
     });
     let Some(before) = before else {
@@ -1635,9 +1654,20 @@ fn catcode_escapes_group(report: &mut Report) {
             "restored",
             at,
             &character.to_string(),
-            format!("`{character}` still has category code {code} at the end of the run"),
+            format!("{} still has category code {code} at the end of the run", character_name(character)),
             Some("restore it, or make the change inside {…}".to_string()),
         );
+    }
+}
+
+/// `character` as a reader can see it: a blank or control character by name.
+fn character_name(c: char) -> String {
+    match c {
+        ' ' => "the space character".to_string(),
+        '\r' => "the end-of-line character `^^M`".to_string(),
+        c if c.is_ascii_control() => format!("the control character `^^{}`", char::from(c as u8 ^ 0x40)),
+        c if c.is_whitespace() => format!("the character U+{:04X}", u32::from(c)),
+        c => format!("`{c}`"),
     }
 }
 

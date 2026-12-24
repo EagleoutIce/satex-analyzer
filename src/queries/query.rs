@@ -3416,7 +3416,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let peeks = peeks(analysis);
     let lines = loop {
         let lines = kept_lines(analysis, &nodes, &peeks, &framing, &mut texts);
-        let extra: Vec<NodeId> = on_kept_lines(analysis, &lines, &frame.ends)
+        let extra: Vec<NodeId> = on_kept_lines(analysis, &lines, &frame.ends, &loads)
             .into_iter()
             .chain(enclosing_environments(analysis, &lines))
             .chain(written_back(analysis, &nodes))
@@ -3761,21 +3761,26 @@ fn option_lines(analysis: &Analysis) -> Vec<u32> {
 
 /// Everything the run did on a kept line, read from the file itself rather
 /// than produced by an expansion.
-fn on_kept_lines(analysis: &Analysis, lines: &BTreeMap<FileId, BTreeSet<u32>>, ends: &[u32]) -> Vec<NodeId> {
+///
+/// So is what the calls there read in their bodies (`\maketitle`'s `\@title`), except inside `opaque` ones.
+fn on_kept_lines(
+    analysis: &Analysis,
+    lines: &BTreeMap<FileId, BTreeSet<u32>>,
+    ends: &[u32],
+    opaque: &crate::fixed::HashSet<NodeId>,
+) -> Vec<NodeId> {
     let main = analysis.main_file;
-    analysis
-        .graph
-        .vertices
-        .iter()
-        .enumerate()
+    let mut kept: Vec<bool> = Vec::with_capacity(analysis.graph.vertices.len());
+    // A body vertex comes after its call.
+    for (id, v) in analysis.graph.vertices.iter().enumerate() {
         // A token a library macro expands (`\state` inside `\typeout`) is
         // read on its line too, so not only straight vertices count.
-        .filter(|(_, v)| {
-            !(v.span.file == main && ends.contains(&v.span.line))
-                && lines.get(&v.span.file).is_some_and(|kept| kept.contains(&v.span.line))
-        })
-        .map(|(id, _)| NodeId::at(id))
-        .collect()
+        let own = !(v.span.file == main && ends.contains(&v.span.line))
+            && lines.get(&v.span.file).is_some_and(|kept| kept.contains(&v.span.line));
+        let called = v.within.is_some_and(|w| !opaque.contains(&w) && kept.get(w.index()) == Some(&true));
+        kept.push(own || called && !opaque.contains(&NodeId::at(id)));
+    }
+    (0..kept.len()).filter(|&i| kept[i]).map(NodeId::at).collect()
 }
 
 /// The writes a kept line read back depends on: a vertex of a file the run
@@ -6508,7 +6513,11 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     if primitive {
         record.insert("kind".into(), json!("primitive"));
     }
-    record.insert("uses".into(), json!(uses_in(analysis, def.name, window)));
+    // A register is read, not expanded: a count of expansions would call a used one unused.
+    if !matches!(analysis.env.meaning(def.name), crate::engine::tex::Meaning::Register(kind, _) if !kind.is_constant())
+    {
+        record.insert("uses".into(), json!(uses_in(analysis, def.name, window)));
+    }
     // What the run expanded while executing the body (`calls` gives the names it merely names).
     if let Some(mac) = def.mac.as_deref() {
         insert_expands(&mut record, analysis, def.name, mac);

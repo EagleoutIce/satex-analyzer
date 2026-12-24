@@ -261,11 +261,18 @@ fn redundant_package_load(report: &mut Report) {
         // the request stands in the kernel: name the document's line that led to it
         let at = root_load(loads, &analysis.interner, first).span;
         let edits = report.edits().delete_load(load);
+        // At the name in a `\usepackage{a,b}` list, not at the command.
+        let named = report.edits().load_item(load.span, &load.name);
+        let listed = report.edits().load_request(load.span).is_some_and(|(_, names)| names.len() > 1);
+        let fix = match listed {
+            true => format!("delete `{}` from this list", load.name),
+            false => format!("delete this `\\usepackage{{{}}}`", load.name),
+        };
         report.add_fix(
-            load.span,
+            named.unwrap_or(load.span),
             &load.name,
             format!("`{by}` loads `{}` already, by the request at {}", load.name, report.place(at)),
-            Fix::new(format!("delete this `\\usepackage{{{}}}`", load.name), Applicability::Safe, edits),
+            Fix::new(fix, Applicability::Safe, edits),
         );
     }
 }

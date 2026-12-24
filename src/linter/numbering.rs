@@ -703,7 +703,7 @@ fn bare_reference(report: &mut Report) {
         // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
         // (`Lemma~\ref` of a lemma that counts as a theorem).
         if name_before(&site.line, site.at).is_some_and(|(_, w)| {
-            kinds.iter().any(|c| names_counter(analysis, cleveref, c, &w))
+            kinds.iter().any(|c| names_label(analysis, cleveref, c, &site.label, &w))
                 || learned.names(&w)
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
         }) {

@@ -2565,9 +2565,11 @@ interface Stream {
       if (go) { e.preventDefault(); go.click(); }
     });
     parts.forEach((p, i) => { p.onclick = () => step(i); p.addEventListener('animationend', () => show(along(i, 1))); });
-    const partOf = (e: Event) => film.contains(e.target as Node) ? (e.target as Element).closest<SVGElement>('[data-say]') : null;
+    const partOf = (e: Event) => film.contains(e.target as Node) ? (e.target as Element).closest<SVGElement>('[data-say], use') : null;
+    // what several steps show stands once in the film: a `use` has the card of the part it names
+    const cardOf = (el: SVGElement) => (el.matches('use') ? film.querySelector<SVGElement>(`${el.getAttribute('href')!} > *`)! : el).dataset;
     const tell = (el: SVGElement) => {
-      const { say, what, here, to, stage } = el.dataset, lit = steps[at]!.dataset.stages!.split(' ');
+      const { say, what, here, to, stage } = cardOf(el), lit = steps[at]!.dataset.stages!.split(' ');
       const next = stage && !lit.includes(stage) ? steps.findIndex((s, i) => i > at && open(i) && s.dataset.stages!.split(' ').includes(stage)) : -1;
       note.show(el, `<div class="cs-card"><div class="cs-head"><b>${esc(say)}</b></div><p>${told(what!)}</p>${here ? `<p>${told(here)}</p>` : ''}` +
         `<div class="cs-src">${next > 0 ? `Used again in step ${next + 1}. ` : ''}<a href="#${to}">Read more</a></div></div>`);
@@ -2743,7 +2745,7 @@ interface Stream {
     const text = [...h.childNodes].filter((n) => !n.classList?.contains('self')).map((n) => n.textContent).join('').trim(), short = text.split(': ')[0];
     return `${close}${open}<a class="${h.localName}" href="#${h.id}" title="${esc(text)}">${esc(short)}</a>`;
   });
-  toc.innerHTML = '<b>On this page</b>' + blocks.join('') + (group ? '</div></div>' : '');
+  toc.innerHTML = '<b>On this page</b><div class="toc-list">' + blocks.join('') + (group ? '</div></div>' : '') + '</div>';
   toc.addEventListener('click', (e) => {
     const more = (e.target as Element).closest('.grp-more');
     if (more) {
@@ -2760,11 +2762,13 @@ interface Stream {
   const map = document.querySelector<SVGSVGElement>('body.doc main svg.map[data-side]')?.cloneNode(true) as SVGSVGElement | undefined;
   if (map) { map.classList.add('side-map'); toc.prepend(map); document.body.classList.add('has-side-map'); }
   const links = new Map([...toc.querySelectorAll<HTMLElement>('a.h2, a.h3')].map((a, i) => [heads[i], a]));
-  const seen = new Set<Element>();
-  const observer = new IntersectionObserver((entries) => {
-    for (const e of entries) e.isIntersecting ? seen.add(e.target) : seen.delete(e.target);
-    const first = heads.find((h) => seen.has(h));
-    if (!first) return;
+  const list = toc.querySelector<HTMLElement>('.toc-list')!;
+  let last: Element | undefined;
+  // the section read is the last heading above a third of the window, in either direction of scrolling
+  const mark = () => {
+    const first = heads.findLast((h) => h.getBoundingClientRect().top < innerHeight * .3) ?? heads[0]!;
+    if (first === last) return;
+    last = first;
     for (const a of links.values()) a.classList.remove('on');
     links.get(first)!.classList.add('on');
     const top = first.localName === 'h2' ? first : heads.slice(0, heads.indexOf(first)).findLast((h) => h.localName === 'h2');
@@ -2774,15 +2778,20 @@ interface Stream {
       if (h.localName === 'h2') open = h === top;
       else links.get(h)!.classList.toggle('open', open);
     }
-  }, { rootMargin: '0px 0px -70% 0px' });
-  heads.forEach((h) => observer.observe(h));
+    const at = links.get(first)!.getBoundingClientRect(), box = list.getBoundingClientRect();
+    if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - box.height / 3;
+  };
+  let due = 0;
+  addEventListener('scroll', () => { due ||= requestAnimationFrame(() => { due = 0; mark(); }); }, { passive: true });
+  mark();
 })();
 
-// Christmas on the landing page: a penguin beside the header's logo and one in the footer (season/*.tex draws them).
+// Christmas on the landing page: a penguin on the header's line, one in the footer (season/*.tex draws them) and snow.
 // Their files come in the body's data-xmas and are fetched only in season.
 (() => {
-  const files = document.body?.dataset?.xmas?.split(' ');
-  if (!files || !self.siteChristmas()) return;
+  const names = document.body?.dataset?.xmas;
+  if (!names || !self.siteChristmas()) return;
+  const files = names.split(' ');
   const add = (at: string, src: string, where: InsertPosition, name: string) => {
     const img = document.createElement('img');
     img.src = src; img.alt = ''; img.className = name; img.setAttribute('aria-hidden', 'true');
@@ -2790,4 +2799,14 @@ interface Stream {
   };
   add('header.top > .brand', files[0]!, 'afterend', 'xmas-head');
   add('body > footer', files[1]!, 'beforeend', 'xmas-foot');
+  const snow = document.createElement('div');
+  snow.className = 'snow'; snow.setAttribute('aria-hidden', 'true');
+  const any = (from: number, to: number) => from + Math.random() * (to - from);
+  for (let i = 0; i < 40; i++) {
+    const flake = document.createElement('i'), fall = any(12, 26);
+    flake.style.cssText = `left:${any(0, 100)}%;width:${any(2, 5)}px;opacity:${any(.25, .8)};--drift:${any(-4, 4)}rem;`
+      + `animation-duration:${fall}s;animation-delay:${-any(0, fall)}s`; // a negative delay: the snow is falling already
+    snow.append(flake);
+  }
+  document.body.prepend(snow);
 })();

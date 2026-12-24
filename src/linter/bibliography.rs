@@ -53,6 +53,40 @@ else `\\bibliographystyle{plain}` and `\\bibliography` at the end.",
         run: missing_bibliography,
     },
     Rule {
+        code: "missing-database",
+        since: "0.2.5",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "bibliography database not found",
+        explanation: "\
+`\\bibliography` or `\\addbibresource` names a `.bib` file that is neither in the
+project nor in the installation: BibTeX stops with `I couldn't open database
+file`, biber with `Cannot find`, and its citations print `?`.
+
+Fix by correcting the name, or by adding the file.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: missing_database,
+    },
+    Rule {
+        code: "missing-bibliography-style",
+        since: "0.2.5",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "bibliography without a style",
+        explanation: "\
+`\\bibliography` hands the databases to BibTeX, which also wants a style:
+without `\\bibliographystyle`, here or in a package or class, it stops with
+`I found no \\bibstyle command`. biblatex takes its style as an option.
+
+The quick fix writes `\\bibliographystyle{plain}` before `\\bibliography`.",
+        references: &[],
+        fixes: &[Applicability::Unsafe],
+        engines: &[],
+        run: missing_bibliography_style,
+    },
+    Rule {
         code: "duplicate-bibliography-entry",
         since: "0.1.0",
         category: Category::Correctness,
@@ -277,6 +311,45 @@ fn missing_bibliography(report: &mut Report) {
             report.add(span, &cite.key, message, Some(format!("name the `.bib` file with `{command}`")))
         }
     }
+}
+
+fn missing_database(report: &mut Report) {
+    let analysis = report.analysis;
+    let missing: Vec<(Span, String)> = (report.bib().loads.iter())
+        // A name the document computes, or a file its own run writes, may well be there.
+        .filter(|l| l.path.is_none() && !l.name.contains(['\\', '#']))
+        .map(|l| (l.span, format!("{}.bib", l.name.trim_end_matches(".bib"))))
+        .filter(|(_, file)| !analysis.facts.written_files.iter().any(|w| w.ends_with(file.as_str())))
+        .collect();
+    for (span, file) in missing {
+        let message = format!("database `{file}` is not found: the bibliography program stops at it");
+        report.add(span, &file, message, Some("correct the name or add the file".to_string()));
+    }
+}
+
+fn missing_bibliography_style(report: &mut Report) {
+    let analysis = report.analysis;
+    let called =
+        |names: &[&str]| analysis.facts.expansions.iter().find(|x| names.contains(&analysis.interner.name(x.name)));
+    if crate::linter::shared::loaded(analysis, "biblatex") || called(&["bibliographystyle", "bibstyle"]).is_some() {
+        return;
+    }
+    // Only a document that cites: with nothing cited, nothing needs BibTeX.
+    if !analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Cite) {
+        return;
+    }
+    let Some(span) = report.bib().loads.first().map(|l| l.span) else { return };
+    if called(&["bibliography"]).is_none() {
+        return;
+    }
+    let message = "no `\\bibliographystyle` is named: BibTeX stops without one".to_string();
+    if report.unread("named").is_some() {
+        report.add_absent("named", span, "bibliography", message, None);
+        return;
+    }
+    let edits = report.edits().insert_before(span, "\\bibliographystyle{plain}");
+    let fix = Fix::new("write `\\bibliographystyle{plain}`", Applicability::Unsafe, edits);
+    report.add_fix(span, "bibliography", message, fix);
 }
 
 fn duplicate_bibliography_entry(report: &mut Report) {

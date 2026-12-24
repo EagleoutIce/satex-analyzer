@@ -582,3 +582,17 @@ fn place_range_start_column_optional() {
     let at = satex::cli::parse_place("p.tex:45-48").unwrap();
     assert_eq!((at.file.as_deref(), at.line, at.col), (Some("p.tex"), 45, 1));
 }
+
+/// What a kept call reads in its body is part of the slice: `\maketitle` needs `\title`. Bug: the line was dropped.
+#[test]
+fn a_reconstruction_keeps_what_a_kept_call_reads() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\def\\x{1}\n\n\\title{T}\n\\begin{document}\n\\maketitle\n\
+                  \\section{M}\\label{sec:m}\n\\end{document}\n";
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let text = reconstruction(&analysis, source, &["sec:m"], None);
+    assert!(text.contains("\\title{T}"), "{text}");
+}

@@ -175,6 +175,15 @@ fn close_group(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
 /// TeX ignores a `}` that closes no group (tex.web § 1069): deleting it
 /// changes nothing.
 fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
+    // After an abandoned call the brace may be the one that closes the argument the author opened.
+    let facts = &edits.analysis.facts;
+    let before = |at: Span| at.file == span.file && at < span;
+    let cut = |text: &str| ["Paragraph ended before", "File ended while scanning"].iter().any(|h| text.starts_with(h));
+    if facts.diagnostics.iter().any(|d| d.code == "runaway-argument" && before(d.span))
+        || facts.occurrences.iter().any(|o| before(o.span) && cut(&o.key))
+    {
+        return None;
+    }
     let (path, start, end) = char_at(edits, span, '}')?;
     one(
         "delete the `}` that closes no group".into(),

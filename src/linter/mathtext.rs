@@ -615,6 +615,10 @@ fn math_still_open(report: &mut Report) {
     let raised = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-dollar");
     if let Some(d) = raised.min_by_key(|d| d.severity != Seen::Warning) {
         let end = d.origin.unwrap_or(d.span);
+        // The `$` TeX itself inserted for an earlier error has no character to blame: that error is reported.
+        if inserted_dollar_before(report, end) {
+            return;
+        }
         let opened = opening_dollar(report, end);
         let on = opened.map(|_| format!(" on line {}", end.line)).unwrap_or_default();
         let mut message = format!("math mode was still on where the paragraph ended{on}: {}", d.message);
@@ -650,6 +654,21 @@ fn math_still_open(report: &mut Report) {
         true => report.add(span, "unclosed", message.into(), fix),
         false => report.add_as(Severity::Warning, span, "unclosed", format!("{message} (may not be)"), fix),
     }
+}
+
+/// Whether TeX inserted a `$` (`Missing $ inserted`) earlier in the paragraph that ends at `end`.
+fn inserted_dollar_before(report: &Report, end: Span) -> bool {
+    let Some((_, text)) = report.edits().text(end.file) else { return false };
+    let blank = |line: &u32| text.line(*line).trim().is_empty();
+    let from = (1..end.line).rev().find(blank).unwrap_or(0);
+    let analysis = report.analysis;
+    analysis.facts.occurrences.iter().any(|o| {
+        o.span.file == end.file
+            && o.span.line > from
+            && o.span.line < end.line
+            && o.key.starts_with("Missing $ inserted")
+            && crate::linter::shared::is_error(analysis, o)
+    })
 }
 
 /// The `$` that opened the formula still on at `end`. `None` for a formula opened otherwise (`equation`, `\[`).

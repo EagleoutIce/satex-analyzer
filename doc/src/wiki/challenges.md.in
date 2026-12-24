@@ -215,7 +215,7 @@ Two macros with the same text can therefore differ, and only the order of the ru
 
 {{example: doc/src/wiki/challenges/12-expansion-time.tex}}
 
-**What SaTeX does.** It expands at the moment TeX expands, with the definition in force there. Each use in the [graph](how-satex-works.md#10-the-graph-of-definitions-and-uses) points to the definition it read.
+**What SaTeX does.** It expands at the moment TeX expands, with the definition in force there. Each use in the [graph](how-satex-works.md#10-definitions-and-uses) points to the definition it read.
 
 ### 13. Code runs far from where it stands
 
