@@ -240,8 +240,8 @@ fn a_luatex_space_is_as_wide_as_the_fonts_space() {
     let out = out_in(
         Engine::LuaTeX,
         r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}\font\x="[lmroman10-regular]:+tlig;" at 10pt \x
-        \sfcode`.=3000 \def\m#1{\setbox0\hbox{#1}\the\wd0}
-        \edef\out{\m{a b},\m{a\ b},\m{A b},\m{\spaceskip2pt plus 1pt a b},\m{a. b}}"#,
+        \sfcode`.=3000 \def\m#1#2{\setbox0\hbox{#2}\edef#1{\the\wd0}}
+        \m\a{a b}\m\b{a\ b}\m\c{A b}\m\d{\spaceskip2pt plus 1pt a b}\m\e{a. b}\edef\out{\a,\b,\c,\d,\e}"#,
     );
     let (known, wide) = out.rsplit_once(',').unwrap_or_default();
     assert_eq!(known, "13.89pt,13.89pt,16.39pt,12.56pt");

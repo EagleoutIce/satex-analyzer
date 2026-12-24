@@ -360,20 +360,24 @@ fn cleveref_reads_every_label_of_a_list() {
     assert_eq!(refs, ["a", "b", "c"], "{refs:?}");
 }
 
+/// Intuition: biblatex's control file names the databases in `bcf:datasource` alone. Bug pinned: its data model
+/// lists the field `library`, and beside a `library.bib` that element was read as a database the document names.
 #[test]
 fn biblatex_citations_and_resources_are_observed_from_what_it_writes() {
     if !installed() {
         return;
     }
-    let analysis = analyze(
-        r"\documentclass{article}
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-bcf-elements"));
+    std::fs::write(dir.join("library.bib"), "").expect("library.bib");
+    let source = r"\documentclass{article}
 \usepackage[backend=biber]{biblatex}
 \addbibresource{refs.bib}
 \begin{document}
 \autocite{knuth} \parencite[p.~3]{knuth,missing} \textcite{knuth}
 \printbibliography
-\end{document}",
-    );
+\end{document}";
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::discover(&dir) };
+    let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
     use satex::engine::builtins::OccKind;
     // pdflatex writes `\abx@aux@cite{0}{knuth}` and `{0}{missing}` to the
     // `.aux`, and `refs.bib` as the datasource of the `.bcf`.

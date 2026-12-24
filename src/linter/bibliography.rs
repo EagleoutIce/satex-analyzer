@@ -76,7 +76,7 @@ gives it, so `\\addbibresource{refs}` does not find `refs.bib`.
 
 Fix by correcting the name, or by adding the file.",
         references: &[],
-        fixes: &[],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: missing_database,
     },

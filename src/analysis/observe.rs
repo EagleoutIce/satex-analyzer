@@ -1514,8 +1514,13 @@ pub fn relate(m: &mut Machine) {
     for (i, line) in lines.iter().enumerate().filter(citing) {
         let keys = line.keys();
         // A key with a name the run knew before the body (`\l@ngerman`) is a package's, written for itself
-        // (babel's language): the `.aux` or `.bbl` read in the body names an entry.
-        let known = |name: Sym| m.out.preamble.as_ref().is_some_and(|start| start.0.is_defined(name));
+        // (babel's language): the `.aux` or `.bbl` read in the body names an entry. A font's name (`\OT1/cmr/m/n/10`)
+        // spells family, series and shape, no key: a citation of `n` stays one.
+        let known = |name: Sym| {
+            m.out.preamble.as_ref().is_some_and(|start| {
+                start.0.is_defined(name) && !matches!(start.0.meaning(name).prim(), Some(Primitive::FontIdent(_)))
+            })
+        };
         let named_before = |key: &String| {
             let mut reads = reads_at.get(&line.span).into_iter().flatten();
             reads.any(|r| known(r.name) && within(m.name(r.name), std::slice::from_ref(key)).is_some())
@@ -1739,6 +1744,8 @@ pub fn relate(m: &mut Machine) {
         for (n, arg) in line.args.iter().enumerate() {
             // What BibTeX (`\bibdata`) or biber (`bcf:datasource`) reads names databases, found or not.
             let by = match line.elements.get(n) {
+                // an XML file's other elements list no files: biber's data model names the field `library`
+                Some(element) if element != DATASOURCE => continue,
                 Some(element) => element.as_str(),
                 None => line.head.as_str(),
             };
