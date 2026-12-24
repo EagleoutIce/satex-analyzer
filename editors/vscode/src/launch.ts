@@ -72,10 +72,16 @@ function lastLine(text: string | undefined): string | undefined {
 
 const BUILD = 'Build it here with `cargo install satex-analyzer` and set `satex.path`.';
 
+/** That `subject` cannot run on this C library, when `stderr` says so. */
+function oldLibc(subject: string, stderr: string): string | undefined {
+    const glibc = /GLIBC_[\d.]+' not found/.exec(stderr);
+    return glibc ? `${subject} needs a newer C library than this system has (${glibc[0]}). ${BUILD}` : undefined;
+}
+
 /** Why `binary --version` (ran as `r`) shows the binary cannot serve here, with what to do. */
 export function binaryProblem(binary: string, r: Ran): string | undefined {
-    const glibc = /GLIBC_[\d.]+' not found/.exec(r.stderr ?? '');
-    if (glibc) { return `${binary} needs a newer C library than this system has (${glibc[0]}). ${BUILD}`; }
+    const libc = oldLibc(binary, r.stderr ?? '');
+    if (libc) { return libc; }
     if (r.error) {
         switch (r.error.code) {
             case 'ENOENT':
@@ -124,8 +130,8 @@ export async function findBinary(candidates: Candidate[], run: Run): Promise<{ b
 
 /** Why a server that exited (`code`, `signal`) stopped, from its `stderr`. */
 export function startProblem(code: number | null, signal: string | null, stderr: string): string {
-    const glibc = /GLIBC_[\d.]+' not found/.exec(stderr);
-    if (glibc) { return `the binary needs a newer C library than this system has (${glibc[0]}). ${BUILD}`; }
+    const libc = oldLibc('the binary', stderr);
+    if (libc) { return libc; }
     if (/memory allocation of \d+ bytes failed/.test(stderr)) {
         return 'it ran out of its memory cap. Raise `satex.server.maxMemory`, or lower `limits.memory` in satex.yaml so an analysis stops before.';
     }
