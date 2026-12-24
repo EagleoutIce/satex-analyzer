@@ -259,6 +259,44 @@ fn the_lean_names_the_mapping_lists_exist() {
     assert!(gone.is_empty(), "mapping.md lists Lean names that are gone: {gone:?}");
 }
 
+/// Intuition: a place in `mapping.md` is a file and names in it, so both can be checked. A line number cannot: it is
+/// wrong after the next edit. Pins 78 line numbers up to 2000 lines off and 13 names cited in files they had left.
+#[test]
+fn the_rust_names_the_mapping_lists_stand_in_the_files_it_cites() {
+    let (src, mapping) = (files("src", "rs"), repo("semantics/mapping.md"));
+    let words: BTreeMap<&str, BTreeSet<&str>> = src
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.split(|c: char| !c.is_alphanumeric() && c != '_').collect()))
+        .collect();
+    let path = regex::Regex::new(r"[\w/]+\.rs").expect("a pattern");
+    let code = regex::Regex::new(r"`([\w:. ]+)`").expect("a pattern");
+    let line = regex::Regex::new(r"\.rs:\d+").expect("a pattern");
+    let mut wrong: Vec<String> = line.find_iter(&mapping).map(|m| format!("a line number: {}", m.as_str())).collect();
+    let mut checked = 0;
+    for cell in mapping.lines().filter(|l| l.starts_with("| `")).filter_map(|l| l.split(" | ").nth(1)) {
+        let mut cited: Vec<&BTreeSet<&str>> = Vec::new();
+        for p in path.find_iter(cell).map(|m| m.as_str()) {
+            let before = cited.len();
+            cited.extend(words.iter().filter(|(f, _)| format!("/{f}").ends_with(&format!("/{p}"))).map(|(_, w)| w));
+            if cited.len() == before {
+                wrong.push(format!("no file {p}"));
+            }
+        }
+        if cited.is_empty() {
+            continue;
+        }
+        for name in code.captures_iter(cell).map(|c| c.get(1).expect("a name").as_str()) {
+            let last = name.rsplit([':', '.']).next().unwrap_or(name).trim();
+            checked += 1;
+            if !cited.iter().any(|w| w.contains(last)) {
+                wrong.push(format!("`{name}` is in none of the files its row cites: {cell}"));
+            }
+        }
+    }
+    assert!(checked > 80, "only {checked} names were read");
+    assert!(wrong.is_empty(), "mapping.md is stale:\n{}", wrong.join("\n"));
+}
+
 #[test]
 fn every_row_names_lean_rules() {
     let lean = repo("semantics/lean/Satex/Concrete.lean");
