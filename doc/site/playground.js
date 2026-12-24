@@ -6,6 +6,8 @@
   const $ = (id) => document.getElementById(id);
   const manifest = JSON.parse($('satex-play').textContent);
   let booted = false;
+  /** The engine's start (`init`'s answer), under way or done. */
+  let engineUp = /** @type {Promise<any>} */ (Promise.resolve());
   /** A failed start loads the page once more. Drafts, settings and layout stay: only the caches go, and only
    * when the error names one. A second failure is shown, with buttons to try again, clear caches or reset the layout. */
   const CACHE_FAULT = /indexeddb|idb|cache|bundle|digest|quota/i;
@@ -724,6 +726,8 @@
   /** `keep`: a question a newer text overtakes is asked again behind that text's run, else it answers null.
    * `soon`: a question of something the user did (a click, a menu): never behind a run, see the mailbox. */
   function lsp(method, params, notify = false, soon = false, keep = method === 'workspace/executeCommand' && !soon) {
+    // nor before the first start: restart() opens the files as they are then
+    if (!boot?.started && method !== 'initialize') return notify ? null : Promise.resolve(null);
     // while a new worker starts, nothing is asked of the old one: restart() then tells the new one everything
     if (recovering || halted) return notify ? null : Promise.resolve(null);
     // a widget never waits for a run: the run stops (the shared counter), the widget is answered from the last
@@ -3173,7 +3177,7 @@
   }
 
   /** How long after a key a finding at the caret waits (the word is still being typed). */
-  const TYPING_HOLD_MS = 4000;
+  const typingRest = () => play.check_delay;
   async function show(target, ds, of = null) {
     const actions = await lsp('textDocument/codeAction', { textDocument: { uri: target },
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, context: { diagnostics: [] } }).catch(() => []);
@@ -3192,9 +3196,9 @@
     }
     // A finding on the word under the cursor while it is typed (`\dra` on the way to `\draw`)
     // waits until typing pauses: it is about text that is not finished. Then it shows, with no new run needed.
-    const since = performance.now() - typedAt, typing = target === uri() && since < TYPING_HOLD_MS && editor?.position?.();
+    const since = performance.now() - typedAt, typing = target === uri() && since < typingRest() && editor?.position?.();
     const unfinished = (d) => typing && d.range.start.line === typing.line && d.range.start.character <= typing.character && typing.character <= d.range.end.character + 1;
-    if (ds.some(unfinished)) setTimeout(() => { if (diagnosticVersions[target] === of) show(target, ds, of); }, TYPING_HOLD_MS - since);
+    if (ds.some(unfinished)) setTimeout(() => { if (diagnosticVersions[target] === of) show(target, ds, of); }, typingRest() - since);
     // a file the build writes (.aux, .toc …) is no source of the reader's: its lines are never marked
     const generated = writtenFiles.some((f) => target.endsWith(`/${f.name}`));
     diagnostics[target] = generated ? [] : ds.filter((d) => !unfinished(d)).map((d) => ({ ...d, fixes: by.get(key(d)) ?? [], ignores: ignores.get(key(d)) ?? [] }));
@@ -3210,12 +3214,12 @@
     if (outdated(p) || writtenFiles.some((f) => p.uri.endsWith(`/${f.name}`))) return;
     for (const d of p.diagnostics) [d.number, d.code] = [d.code, d.data?.rule ?? d.code];
     // a run that lacked a package is never shown (`publish`); the files it probed absent are known only after the run
-    if (lackedBy(p.diagnostics.filter((d) => d.code === 'unresolved-file').map((d) => d.message), [], ranWith).length) return;
+    if (!p.stored && lackedBy(p.diagnostics.filter((d) => d.code === 'unresolved-file').map((d) => d.message), [], ranWith).length) return;
     if (p.uri === uri()) loadingFor = '';
     diagnostics[p.uri] = p.diagnostics.map((d) => ({ ...d, fixes: [] }));
     diagnosticVersions[p.uri] = p.version;
     ranOn('findings', p.uri, p.version);
-    provisionalRun = { run: p.run, runs: p.runs, partial: !!p.partial };
+    provisionalRun = { run: p.run, runs: p.runs, partial: !!p.partial, stored: !!p.stored };
     render();
     drawTree();
   }
@@ -3244,7 +3248,7 @@
     // the unsafe switch only where there is something to fix
     document.querySelector('.fix-bar').hidden = !$('fix-all').innerHTML;
     const dim = provisionalRun && listed.some((d) => d.data?.provisional);
-    lspStatus.textContent = state.file in state.ro ? 'read-only file' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? (provisionalRun.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: the dimmed findings are those of the lines read so far and may change` : `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run`) : provisionalRun?.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: ${listed.length ? 'the findings so far' : 'no findings on the lines read so far'}` : listed.length ? '' : 'none';
+    lspStatus.textContent = state.file in state.ro ? 'read-only file' : provisionalRun?.stored ? 'found when this page was built: the analyzer is starting' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? (provisionalRun.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: the dimmed findings are those of the lines read so far and may change` : `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run`) : provisionalRun?.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: ${listed.length ? 'the findings so far' : 'no findings on the lines read so far'}` : listed.length ? '' : 'none';
     list.classList.toggle('loading', !!loadingFor);
     markStale();
     if (pdfOverlayOn?.findings) pdfOverlay();
@@ -6161,6 +6165,9 @@
     if (running > 0 && !stopRun('restarted')) return false;
     worker.postMessage({ type: 'reset', args: [...flags(), '-f', state.root], cwd: state.dir });
     busy('Starting', 'Starting the language server…');
+    // its time is counted from the engine's start on: the downloads have their own (worker.ts STALL_MS)
+    await engineUp;
+    if (stale()) return false;
     persist('satex-start', JSON.stringify(configSet));
     // a server that does not answer, or stops, never leaves the page starting: it says so and offers another try
     const started = await Promise.race([lsp('initialize', { processId: null, rootUri: `file://${state.dir}`, capabilities: {} }),
@@ -6361,6 +6368,12 @@
   };
   tabs.ondblclick = (e) => { const n = e.target.closest('button')?.dataset.name; if (n && !(n in state.ro)) renameFile(n); };
 
+  /** The start document's findings as the site's build stored them, until the first run's replace them: only of exactly
+   * the texts, root, kernel and settings they were made with. */
+  function shippedFindings(ex) {
+    if (ex !== manifest.sample || state.root !== ex || state.kernel || configFlags().length || state.files.join('\n') !== shippedList(ex).join('\n') || state.files.some((n) => state.texts[n] !== manifest.texts[n])) return;
+    for (const [n, ds] of Object.entries(manifest.findings ?? {})) showProvisional({ uri: `file://${path(n)}`, version: null, diagnostics: structuredClone(ds), stored: true });
+  }
   /** An example in place of the project: its files (as last edited), its root, its command. */
   async function example(ex, { file = ex, list = null, root = null, command = null } = {}) {
     if (!editor || !(ex in sampleTexts)) return;
@@ -6381,6 +6394,9 @@
     restoreAt();
     history.replaceState(null, '', `#${encodeURIComponent(ex)}`);
     redraw();
+    // the text is there to read and type in: the start goes on in the status line
+    bootClose();
+    shippedFindings(ex);
     if (!await restart() || state.example !== ex) return; // another example was picked meanwhile: its own switch goes on
     args.value = command ?? commandOf(ex);
     outBox.hidden = true;
@@ -7114,7 +7130,7 @@
     }), 3000);
   }
   /** The browser's TeX of this site, when its build could fetch one. `satex gui` builds with the machine's. */
-  const TEX = manifest.tex && Object.fromEntries(Object.entries(manifest.tex).map(([k, v]) => [k, ['worker', 'engine', 'wasm', 'core', 'pdfjs', 'pdfWorker', 'notice'].includes(k) ? new URL(/** @type {string} */ (v), base).href : v]));
+  const TEX = manifest.tex && Object.fromEntries(Object.entries(manifest.tex).map(([k, v]) => [k, ['worker', 'engine', 'wasm', 'core', 'pdfjs', 'pdfWorker', 'notice'].includes(k) ? new URL(/** @type {string} */ (v), base).href : k === 'shipped' && v ? { ...v, at: new URL(/** @type {any} */ (v).at, base).href } : v]));
   const GUI = '<code class="satex-gui">satex gui</code>';
   const NO_TEX = `Compiling needs ${GUI}: it runs your TeX, on your folder. Everything else here keeps working without it.`;
   /** Where Compile looks for TeX files, for this viewer: the list set in Settings, else the site's. Off: none. */
@@ -7244,7 +7260,9 @@
   });
   /** The settings of the playground's runs (the kernel's and Settings'), as the `KEY=VALUE` of each `--set`. */
   const pdfSets = () => { const f = [...manifest.kernels[state.kernel].args, ...configFlags()]; return f.filter((_, i) => f[i - 1] === '--set'); };
-  /** Builds the project, or with `slice` only what the cursor's line needs. `cached` only shows a kept build. `alone`: a standalone slice's text, built on its own. */
+  /** Builds the project, or with `slice` only what the cursor's line needs. `cached` only shows a kept build, the server's
+   * or (`'shipped'`, or without one) the site's of its own unedited start document. `alone`: a standalone slice's text, built on its own.
+   * @param {boolean | 'shipped'} cached */
   async function compile(slice = false, cached = false, alone = null, auto = false) {
     // a build runs what the folder's files say (a latexmkrc): the first one there is the viewer's own click
     if (!cached && !auto) pdfTrusted = true;
@@ -7267,7 +7285,8 @@
     if (!cached && pdfProbing) pdfWait('compiling: looking for satex gui on this machine');
     // with the browser's TeX at hand a build does not wait for a probe: focus and network events probe
     const onServer = (await pdfServer) || serverUp || (TEX ? false : await probeServer());
-    if (!onServer && (cached || !TEX)) {
+    const shipped = cached && TEX && (!onServer || cached === 'shipped') ? await self.satexTex.shipped(TEX, pdfFiles((d) => d), state.root ?? state.file) : null;
+    if (cached === 'shipped' && !shipped || !onServer && (cached ? !shipped : !TEX)) {
       $('play-pdf').classList.remove('pdf-running');
       pdfWait(null);
       if (!cached) { pdfStatus.innerHTML = `<span class="x-err">${NO_TEX}</span>`; toast('Compiling needs satex gui, which this page cannot reach'); }
@@ -7312,7 +7331,7 @@
       $('pdf-zip').removeAttribute('aria-disabled');
       const next = pdfQueued;
       pdfQueued = null;
-      if (data.none || cached && pdf?.slice) pdfStatus.textContent = pdfSummary;
+      if (data.none || cached && pdf?.slice) { pdfStatus.textContent = pdfSummary; if (data.none && !pdf && TEX && !next) compile(false, 'shipped'); }
       else {
         pdfSummary = data.error ? '' : `${what} in ${data.cached ? 'cache' : secs(performance.now() - start)}`;
         const gen = ++pdfGen, built = { ...data, gen, slice, root, dir, text: pdfSent, texts: pdfSentAll, version: pdfSentVersion, sets: sets.join('\n') };
@@ -7364,6 +7383,12 @@
       // (a build nobody clicked for waits while a name is typed, as pdfRebuild's: `\\s` of `\\sum` is no command)
       if (next && !again) next[3] && !next[0] && next[2] === null ? pdfRebuild(true) : compile(...next);
     };
+    if (shipped) {
+      pdfSentAll = pdfFiles((d) => d); pdfSent = pdfSentAll[state.file]; pdfSentVersion = version;
+      pdfOpen(shipped.answer);
+      pdfWorker.postMessage(shipped);
+      return;
+    }
     if (!onServer) {
       const parser = pdfWorker;
       const files = alone === null ? pdfFiles((d) => d) : { [root]: alone };
@@ -7540,7 +7565,7 @@
     // built once this version's analysis lands (`pdfAutoNow`), the delay a backstop for an analysis that never does.
     // This machine's TeX needs no analysis: with `compile_rest` it builds once the edits rest that long
     pdfAuto.want = true;
-    pdfAuto.timer = setTimeout(pdfAutoNow, serverUp && play.compile_rest > 0 ? play.compile_rest : pdfAuto.delay);
+    pdfAuto.timer = setTimeout(pdfAutoNow, serverUp && play.compile_rest > 0 ? play.compile_rest : pdfRest(play.live_editor));
     // an edit pdfTeX would not read is known at once, from the last run: no build waits for this one's analysis
     const ask = ++pdfAuto.asked, root = state.root ?? state.file;
     if (!pdfBusy) pdfHolds(root).then((held) => {
@@ -7610,8 +7635,15 @@
     if (pdfAuto.on && !pdfButtons[0].disabled) compile(false, false, null, true);
   }
   addEventListener('satex-pdf-shown', () => { if (pdfAuto.on && pdfAuto.want) pdfAutoNow(); });
-  /** The last build of this very text, kept by the server, shown when the page opens. */
+  /** The last build of this very text, kept by the server or shipped with the site, shown when the page opens. */
   const pdfRestore = () => compile(false, true);
+  /** An example's first build, made once its first analysis rests, before anyone asks: TeX is up then, its format dumped
+   * and its references written, so an edit's build is one short pass. Never a folder's or an upload's (it may run what
+   * they name), nor on a connection that saves data. */
+  function pdfAhead() {
+    if (!TEX || !pdfAuto.on || state.upload || manifest.local || navigator.connection?.saveData || pdfBusy || pdf && !pdf.shipped || state.example !== manifest.sample) return;
+    compile(false, false, null, true);
+  }
   // Ctrl+S builds, as in an editor with a build on save. Ctrl+Enter in the PDF pane too: in the editor it runs the command.
   // shortcut actions outside editor and Type caret
   addEventListener('keydown', (e) => {
@@ -7929,7 +7961,7 @@
       + `<div class="pdf-text" data-view="messages">${records.length ? `<ul class="diagnostics pdf-records">${records.map(pdfRecord).join('')}</ul>` : '<p class="muted">The log has no error or warning.</p>'}</div>`
       + `<div class="pdf-text pdf-log" data-view="log">${(pdf.logs ? Object.entries(pdf.logs).map(([n, t]) => log(escape(n), t)).join('') : log('TeX log', pdf.log)) + log('Console: what satex compile and latexmk printed', pdf.stderr) || '<p class="muted">The build wrote no log.</p>'}</div>`
       + `<div class="pdf-text" data-view="files"><p class="muted">What the build wrote beside the sources. Each opens in a new tab, ↓ saves it.${pdf.base ? ` <a href="${escape(zip.href)}" download="${escape(zip.download)}">All of them with the sources as compiled, as one zip</a>.` : ''}</p><ul class="pdf-cmds">${(pdf.outputs ?? []).map((o) => `<li><a href="${file(o.name)}" target="_blank" rel="noopener">${escape(o.name)}</a> <a href="${file(o.name)}" download="${escape(o.name.split('/').pop())}" title="save ${escape(o.name)}" aria-label="save ${escape(o.name)}">↓</a> <span class="muted">${size(o.size)}</span></li>`).join('')}</ul></div>`
-      + `<div class="pdf-text" data-view="commands"><p class="muted">${pdf.browser ? `Run in this browser by pdfTeX, with TeX Live 2026. No latexmkrc, no programs through shell escape. ${pdf.asked?.length ? `Asked in order: ${escape(pdf.asked.join(', '))}.` : 'Downloads are off.'} ${(pdf.from ?? []).map(([h, n]) => `${plural(n, 'file')} newly fetched from ${escape(h)}.`).join(' ')} ${pdf.dead?.length ? `No answer from ${escape(pdf.dead.join(', '))}.` : ''} ${GUI} builds with your own TeX and packages.` : `Run in a fresh directory on this machine${pdfSetsShown()}. <code>satex compile</code> runs latexmk where it is installed, else the engine, and reads the project's latexmkrc and satex.yaml.`}</p>`
+      + `<div class="pdf-text" data-view="commands"><p class="muted">${pdf.shipped ? 'Built with this site, from exactly this text.' : pdf.browser ? `Run in this browser by pdfTeX, with TeX Live 2026. No latexmkrc, no programs through shell escape. ${pdf.asked?.length ? `Asked in order: ${escape(pdf.asked.join(', '))}.` : 'Downloads are off.'} ${(pdf.from ?? []).map(([h, n]) => `${plural(n, 'file')} newly fetched from ${escape(h)}.`).join(' ')} ${pdf.dead?.length ? `No answer from ${escape(pdf.dead.join(', '))}.` : ''} ${GUI} builds with your own TeX and packages.` : `Run in a fresh directory on this machine${pdfSetsShown()}. <code>satex compile</code> runs latexmk where it is installed, else the engine, and reads the project's latexmkrc and satex.yaml.`}</p>`
       + `<ol class="pdf-cmds">${runs.map(pdfCommand).join('')}</ol>`
       + (shows.length ? `<details class="pdf-shows"><summary class="muted">How the playground shows the build (${shows.length})</summary><ol class="pdf-cmds">${shows.map(pdfCommand).join('')}</ol></details>` : '') + '</div>'
       + '<div data-view="tags"></div>';
@@ -8004,7 +8036,8 @@
    * (each would redraw every page's layers: a book of hundreds of pages held the page for minutes). */
   let pdfLoadTimer = 0;
   function pdfLoaded_() {
-    if (pdfRound.start) { pdfRound.ms = performance.now() - pdfRound.start; pdfRound.start = 0; pdfLiveShow(); }
+    // (an edit's build does without what came before the last pass: `ahead`)
+    if (pdfRound.start) { pdfRound.ms = Math.max(0, performance.now() - pdfRound.start - (pdf?.ahead ?? 0)); pdfRound.start = 0; pdfLiveShow(); }
     pdfSettle();
   }
   function pdfSettle() {
@@ -10174,6 +10207,9 @@
    * lands before the keys' rest would even start one is never later). One build runs at once, the newest waits (`compile`). */
   const pdfLiveMs = () => Math.max(LIVE_MS, pdfAuto?.on ? pdfAuto.delay : 0);
   const pdfLive = () => pdfRound.ms <= pdfLiveMs();
+  /** How long edits rest before their build: with `live` no longer than the last build ran past the live bound, so
+   * one slightly slower than it (a busy machine) does not add the whole delay. */
+  function pdfRest(live) { return live && pdfRound ? Math.min(pdfAuto.delay, Math.max(0, pdfRound.ms - pdfLiveMs())) : pdfAuto.delay; }
   const PE = self.satexPdfEdit;
   function pdfColsAsk() {
     const asked = uri(), file = state.file, v = version;
@@ -16332,15 +16368,17 @@
   const lackedBy = (unresolved, absent, saw) => self.satexViews.loads.lacked([...new Set([...missing(unresolved, true), ...absent, ...wanted_(named(projectTexts()), state.kernel, true), ...inFlight])],
     fetchedPackages, [inFlight, background], landedAt, saw);
   /** Findings of the open file at a command name the caret is still typing (`\\su` on the way to `\\sum`): held until
-   * the name ends or 1.5 s pass, then shown as they are (a run of the finished name replaces them before). */
+   * the keys rest (`typingRest`), in the pages until the name ends or 1.5 s pass, then shown as they are (a run of the
+   * finished name replaces them before). */
   let namingP = null, namingSince = 0;
   function namingHold(p) {
     const text = editor.text(), at = pdfCaret?.at ?? editor.cursor?.()[1], from = at == null ? -1 : at - (/\\[A-Za-z@]*$/.exec(text.slice(0, at))?.[0].length ?? 0);
-    const hit = p.uri === uri() && from >= 0 && (pdfCaret ? pdfNaming() : nameAt(text, at)) && p.diagnostics.some((d) => offsetIn(text, d.range.start) <= at && offsetIn(text, d.range.end) >= from);
-    if (!hit || namingSince && performance.now() - namingSince > 1500 && !pdfListing()) { namingP = null; namingSince = 0; return false; }
+    const over = pdfCaret ? namingSince && performance.now() - namingSince > 1500 && !pdfListing() : performance.now() - typedAt >= typingRest();
+    const hit = !over && p.uri === uri() && from >= 0 && (pdfCaret ? pdfNaming() : nameAt(text, at)) && p.diagnostics.some((d) => offsetIn(text, d.range.start) <= at && offsetIn(text, d.range.end) >= from);
+    if (!hit) { namingP = null; namingSince = 0; return false; }
     namingSince ||= performance.now();
     namingP = p;
-    setTimeout(() => { if (namingP === p && !outdated(p)) publish(p); }, 250);
+    setTimeout(() => { if (namingP === p && !outdated(p)) publish(p); }, pdfCaret ? 250 : Math.max(0, typingRest() - (performance.now() - typedAt)));
     return true;
   }
   async function publish(p, ended = false, final = false) {
@@ -16605,12 +16643,15 @@
       const [js, wasm, bundle] = await Promise.all([manifest.js, manifest.wasm, manifest.kernels[0].bundle].map(local));
       given = { js, wasm, bundle };
     }
-    const ready = await ask({ type: 'init', base, manifest, given, cancel: textsSent, mail: mailbox }, given ? Object.values(given).map((b) => b.buffer) : []);
-    booted = true;
-    try { sessionStorage.removeItem('satex-recovered'); } catch {}
-    timing('t-init', secs(performance.now() - started), 'time to fetch SaTeX and the pdfTeX kernel and set them up');
-    idle();
-    sampleTexts = ready.samples;
+    // the editor and the project's text do not wait for the engine: what is asked of the worker meanwhile takes its turn after the start
+    engineUp = ask({ type: 'init', base, manifest, given, cancel: textsSent, mail: mailbox }, given ? Object.values(given).map((b) => b.buffer) : []).then((ready) => {
+      booted = true;
+      try { sessionStorage.removeItem('satex-recovered'); } catch {}
+      timing('t-init', secs(performance.now() - started), 'time to fetch SaTeX and the pdfTeX kernel and set them up');
+      return ready;
+    });
+    engineUp.catch(() => {});
+    sampleTexts = manifest.texts;
     const setting = location.hash.startsWith('#setting=') ? new URLSearchParams(location.hash.slice(1)) : null;
     const [named, asked] = linkWidget(setting ? '' : location.hash.slice(1)), hash = decodeURIComponent(named);
     const link = hash.startsWith('s=') ? await restore(hash.slice(2)) : null;
@@ -16650,7 +16691,8 @@
     button.disabled = false;
     if (setting) cfgFromLink(setting);
     if (asked && !link) widgetAsked(asked);
-    if (ready.local) await openLocal(ready.local);
+    const local_ = manifest.local && (await engineUp).local;
+    if (local_) await openLocal(local_);
     else if (link && await openLink(link, hash)) {}
     else if (upload) await project(Object.fromEntries(Object.entries(upload.texts).map(([n, t]) => [n, encode(t)])), 'Your project, kept in this browser', upload.root, undefined, upload.id);
     else await example(ex, { file: shared.has(hash) ? hash : ex });
@@ -16663,5 +16705,6 @@
     if (!act.phase) status.textContent = restLine();
     status.dataset.done = 'ready';
     pdfRestore();
+    nextRun(pdfAhead);
   })().catch((e) => { status.textContent = `the playground failed: ${e.message}`; status.dataset.done = 'error'; bootClose(); });
 })();

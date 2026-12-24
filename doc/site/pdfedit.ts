@@ -491,33 +491,23 @@ declare global {
   /** The environments whose body TeX reads as characters, not markup. */
   const VERB_ENV = /^(verbatim|Verbatim|BVerbatim|LVerbatim|lstlisting|minted|filecontents|comment)\*?$/;
   /** The verbatim bodies of `text`, in order: environments (`\begin{lstlisting}[…]`, `\begin{minted}{lang}`) and inline
-   * `\verb|…|`, `\verb*|…|`, `\lstinline[…]|…|` or `{…}`, `\mintinline{lang}|…|`. Comments are skipped. Once per text. */
-  let verbs: { of: string; spans: Verb[] } = { of: '', spans: [] };
+   * (site.ts `satexVerb`). Comments are skipped. Once per text. */
+  let verbs: { of: string; spans: Verb[] } = { of: '', spans: [] }, VERBS: RegExp | undefined;
   function verbatim(text: string): Verb[] {
     if (verbs.of === text) return verbs.spans;
-    const spans: Verb[] = [], re = /%|\\begin\s*\{([^}]*)\}|\\(verb\*?|lstinline|mintinline)(?![A-Za-z@])/g;
+    const spans: Verb[] = [], re = VERBS ??= new RegExp(`${self.satexVerb.rule.source}|\\\\begin\\s*\\{([^}]*)\\}|\\\\[^A-Za-z]|%`, 'g');
+    re.lastIndex = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(text));) {
-      if (m[0] === '%') { if (text[m.index - 1] === '\\') continue; const nl = text.indexOf('\n', m.index); re.lastIndex = nl < 0 ? text.length : nl; continue; }
-      let i = re.lastIndex;
-      if (m[1] != null) {
-        if (!VERB_ENV.test(m[1])) continue;
-        // its options and minted's language
-        const args = /^(\s*\[[^\]\n]*\])?(\s*\{[^}\n]*\})?/.exec(text.slice(i))!;
-        i += m[1].startsWith('minted') ? args[0].length : (args[1]?.length ?? 0);
-        const end = text.indexOf(`\\end{${m[1]}}`, i), to = end < 0 ? text.length : end;
-        spans.push({ from: i, to, block: true, close: `\\end{${m[1]}}` });
-        re.lastIndex = to;
-        continue;
-      }
-      const opt = m[2] === 'verb*' || m[2] === 'verb' ? null : /^\s*\[[^\]\n]*\]/.exec(text.slice(i));
-      if (opt) i += opt[0].length;
-      if (m[2] === 'mintinline') { const lang = /^\{[^}\n]*\}/.exec(text.slice(i)); if (lang) i += lang[0].length; }
-      const d = text[i];
-      if (!d || /[\s*]/.test(d) && m[2].startsWith('verb')) continue;
-      const close = d === '{' && !m[2].startsWith('verb') ? '}' : d, end = text.indexOf(close, i + 1), nl = text.indexOf('\n', i + 1);
-      if (end < 0 || nl >= 0 && nl < end) continue;
-      spans.push({ from: i + 1, to: end, block: false, close });
-      re.lastIndex = end + 1;
+      if (m[0] === '%') { const nl = text.indexOf('\n', m.index); re.lastIndex = nl < 0 ? text.length : nl; continue; }
+      if (m[1]) { const { from, to, close } = self.satexVerb.body(m); spans.push({ from: m.index + from, to: m.index + to, block: false, close }); continue; }
+      const env = m[5];
+      if (!env || !VERB_ENV.test(env)) continue;
+      // its options and minted's language
+      const args = /^(\s*\[[^\]\n]*\])?(\s*\{[^}\n]*\})?/.exec(text.slice(re.lastIndex))!;
+      const from = re.lastIndex + (env.startsWith('minted') ? args[0].length : (args[1]?.length ?? 0));
+      const end = text.indexOf(`\\end{${env}}`, from), to = end < 0 ? text.length : end;
+      spans.push({ from, to, block: true, close: `\\end{${env}}` });
+      re.lastIndex = to;
     }
     verbs = { of: text, spans };
     return spans;

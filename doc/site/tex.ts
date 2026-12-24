@@ -10,8 +10,10 @@ interface LogRecord { path: string; line: number | null; severity: 'error' | 'wa
 /** What tex-worker.js answers a build. */
 interface TexRun {
   outputs: { name: string; bytes: Uint8Array }[]; job: string; commands: unknown; from: Record<string, number>; asked: string[]; dead: string[]; failed: string[];
-  biblatex?: boolean; nopdf?: boolean;
+  biblatex?: boolean; nopdf?: boolean; ahead?: number;
 }
+/** A build the site ships (build.py `first_answer`): of exactly `files` (texts by name), what it wrote (name, size) in one blob at `at`. */
+interface Shipped { main: string; files: Record<string, string>; at: string; job: string; outputs: [string, number][]; command: string }
 /** The pdf.js objects used here. */
 interface PdfPage {
   view: number[]; pageNumber: number; getViewport(o: { scale: number }): { width: number; height: number };
@@ -307,6 +309,24 @@ const satexTex = (() => {
       return ask(message, tell);
     });
     tell('reading the log');
+    return answerOf(run, files, main, engine);
+  }
+  /** The build the site ships of `main`, for exactly these files: null for any other text. Its pages stand until a build of the page's own. */
+  async function shipped(tex: TexSetup, files: Record<string, unknown>, main: string) {
+    const s = tex.shipped as Shipped | undefined, names = Object.keys(files);
+    if (!s || main !== s.main || names.length !== Object.keys(s.files).length || names.some((n) => files[n] !== s.files[n])) return null;
+    const r = await fetch(s.at).catch(() => null);
+    if (!r?.ok) return null;
+    const got = new Uint8Array(await r.arrayBuffer());
+    const all = got[0] === 0x1f && got[1] === 0x8b ? new Uint8Array(await new Response(new Blob([got as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : got;
+    let at = 0;
+    const outputs = s.outputs.map(([name, size]) => ({ name, bytes: all.slice(at, at += size) }));
+    if (at !== all.length) return null;
+    const { answer, gz } = answerOf({ outputs, job: s.job, commands: [{ command: s.command, status: 0, ms: 0 }], from: {}, asked: [], dead: [], failed: [] }, files, main);
+    return { answer: { ...answer, shipped: true, cached: true }, gz };
+  }
+  /** The pane's answer and the SyncTeX data of what a run wrote. */
+  function answerOf(run: TexRun, files: Record<string, unknown>, main: string, engine?: string) {
     const by: Record<string, Uint8Array> = Object.fromEntries(run.outputs.map((o) => [o.name, o.bytes]));
     const decoded: Record<string, string> = {};
     for (const n of Object.keys(by)) if (/\.(log|blg|ilg)$/.test(n)) decoded[n] = text(by[n]!);
@@ -316,7 +336,7 @@ const satexTex = (() => {
     const blobs: Record<string, string> = {};
     for (const [name, bytes] of Object.entries(by)) blobs[name] = URL.createObjectURL(new Blob([bytes as BlobPart], { type: name.endsWith('.pdf') ? 'application/pdf' : /\.(log|aux|toc|lof|lot|out|bbl|blg|ilg|ind|idx)$/.test(name) ? 'text/plain' : 'application/octet-stream' }));
     const answer = {
-      browser: true, pdf: by[`${run.job}.pdf`] ? `${run.job}.pdf` : null, dpi: DPI, records, logs: decoded, stderr: '',
+      browser: true, ahead: run.ahead, pdf: by[`${run.job}.pdf`] ? `${run.job}.pdf` : null, dpi: DPI, records, logs: decoded, stderr: '',
       blobs,
       commands: run.commands, from: Object.entries(run.from).map(([h, n]) => [hostName(h), n]), asked: run.asked.map(hostName), dead: run.dead.map(hostName), outputs: run.outputs.map((o) => ({ name: o.name, size: o.bytes.length })),
       note: advice(log, { ...run, nopdf: !by[`${run.job}.pdf`] }, engine),
@@ -336,6 +356,6 @@ const satexTex = (() => {
   const ready = () => warm;
   /** chaos tests: the worker dies under the build (an error event, as a crash gives). */
   const kill = () => { const w = worker; w?.terminate(); w?.dispatchEvent(new ErrorEvent('error', { message: 'the TeX worker crashed' })); return !!w; };
-  return { build, stop, open, firstPage, parseLog, advice, hostName, ready, kill };
+  return { build, shipped, stop, open, firstPage, parseLog, advice, hostName, ready, kill };
 })();
 self.satexTex = satexTex;

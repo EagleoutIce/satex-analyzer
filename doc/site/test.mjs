@@ -46,7 +46,7 @@ const store = {
 const engine = SatexEngine(createSatex, () => {}, store);
 let t = performance.now();
 const given = local ? { js: undefined, wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {};
-const { samples, imported } = await engine.init(base, manifest, given);
+const { imported } = await engine.init(base, manifest, given), samples = manifest.texts;
 console.log(`init: ${Math.round(performance.now() - t)} ms, ${imported.lines.map((l) => l[1]).join(' ')}`);
 // The bundles a document's files name (a package or class), and those they need, not loaded into `have` yet:
 // what the page fetches before a project's first run.
@@ -141,7 +141,8 @@ check(`${sampled.length} of ${offered.length} packages on demand resolve`, offer
 // Its findings are the ones the build found against the whole installation.
 {
   const second = (await load(null, manifest.worker))(await load(manifest.js));
-  const { samples: texts } = await second.init(base, manifest, local ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
+  const texts = manifest.texts;
+  await second.init(base, manifest, local ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
   const home = await text('index.html');
   const tabs = [...home.matchAll(/<button role="tab"[^>]*id="ex-tab-\d+">([^<]+)<\/button>/g)].map((m) => m[1]).filter((n) => n.endsWith('.tex'));
   // each example panel's own data, not the live showcase's before them
@@ -158,9 +159,32 @@ check(`${sampled.length} of ${offered.length} packages on demand resolve`, offer
   }
 }
 
-// The language server: a finding for the default file, a completion, a hover.
-const uri = `file:///work/${manifest.sample}`;
-let source = samples[manifest.sample];
+// The start document's stored findings, shown before the engine is up, are those its first run publishes.
+{
+  const eng = (await load(null, manifest.worker))(await load(manifest.js), () => {});
+  await eng.init(base, manifest, local ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
+  const files = [manifest.sample, ...(manifest.projects[manifest.sample] ?? [])], dir = `/work/ex/${manifest.sample.replace(/\.[^.]+$/, '')}`;
+  fetchedHere.clear();
+  await fetchFor(eng, manifest.kernels[0], files);
+  eng.project(dir, Object.fromEntries(files.map((n) => [n, new TextEncoder().encode(samples[n])])));
+  eng.reset([...manifest.kernels[0].args, '-f', manifest.sample], dir);
+  const say = (method, params, id) => eng.lsp({ jsonrpc: '2.0', method, params, ...(id ? { id } : {}) }), heard = [];
+  await say('initialize', { processId: null, rootUri: `file://${dir}`, capabilities: {} }, 1);
+  await say('initialized', {});
+  for (const n of Object.keys(manifest.findings)) heard.push(...await say('textDocument/didOpen', { textDocument: { uri: `file://${dir}/${n}`, languageId: 'latex', version: 1, text: samples[n] } }));
+  heard.push(...await say('satex/analyze', {}));
+  for (const [n, stored] of Object.entries(manifest.findings)) {
+    const own = heard.findLast((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === `file://${dir}/${n}`)?.params.diagnostics;
+    const said = (ds) => (ds ?? []).map((d) => JSON.stringify([d.range, d.severity, d.code, d.message])).sort();
+    const [a, b] = [said(stored), said(own)];
+    check(`${n}'s stored findings are its first run's`, own && a.join() === b.join(), `${a.length}; only stored: ${a.filter((x) => !b.includes(x))}; only found: ${b.filter((x) => !a.includes(x))}`);
+  }
+  check('the start document has stored findings', Object.values(manifest.findings).flat().length > 0);
+}
+
+// The language server: a finding for hello.tex, a completion, a hover.
+const demo = 'hello.tex', uri = `file:///work/${demo}`;
+let source = samples[demo];
 const lsp = (method, params, id) => engine.lsp({ jsonrpc: '2.0', method, params, ...(id ? { id } : {}) });
 // An edit, then the analysis the page asks for once typing pauses: its messages.
 const edit = async (version, text) => [
@@ -187,11 +211,11 @@ const card = hover?.result?.contents?.value ?? '';
 check('hover shows a usage line, no raw signature', /⟨arg1⟩/.test(card) && !/signature:/.test(card), card.split('\n').filter(Boolean).slice(0, 3).join(' | '));
 
 // The same findings as `satex lint`, info ones included, on an unsaved buffer.
-const unsaved = samples[manifest.sample].replace('\\begin{document}', '\\def\\foo{}\n\\begin{document}');
+const unsaved = samples[demo].replace('\\begin{document}', '\\def\\foo{}\n\\begin{document}');
 const pub = (await edit(3, unsaved))
   .find((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === uri);
 const lspFound = (pub?.params.diagnostics ?? []).map((d) => `${d.data?.rule ?? d.code}/${['', 'error', 'warning', 'info', 'info'][d.severity]}`);
-const lintRun = await engine.run(['lint', '--format', 'json', '-f', manifest.sample], { [`/work/${manifest.sample}`]: new TextEncoder().encode(unsaved) });
+const lintRun = await engine.run(['lint', '--format', 'json', '-f', demo], { [`/work/${demo}`]: new TextEncoder().encode(unsaved) });
 const lintFound = JSON.parse(lintRun.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n') || '[]').map((r) => `${r.code}/${r.severity}`);
 check('unused-definition shown as by lint', lspFound.includes('unused-definition/info') && lspFound.sort().join() === lintFound.sort().join(), `lsp [${lspFound}] lint [${lintFound}]`);
 

@@ -42,8 +42,11 @@ pub struct Ran {
 }
 
 /// Whether snapshots serve a LaTeX document: one with an `\include`, an `\input` or `lines` lines,
-/// and its file named.
+/// and its file named. Never where the library is not built in: the warm engine serves there.
 pub fn fits(source: &str, file: &str, lines: usize) -> bool {
+    if LIBRARY.is_empty() {
+        return false;
+    }
     let parts = source.contains("\\include") || source.contains("\\input");
     (parts || source.lines().count() >= lines.max(1)) && !file.starts_with(['\\', '&'])
 }

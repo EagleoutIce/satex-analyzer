@@ -1031,6 +1031,7 @@ impl<'a> Machine<'a> {
         if self.probe.is_some() || self.halted {
             return;
         }
+        self.stream_error(at);
         self.tex_errors += 1;
         if self.tex_errors == MAX_ERRORS {
             // on TeX's own path, with no approximation or gap behind it, the run ends as TeX's does

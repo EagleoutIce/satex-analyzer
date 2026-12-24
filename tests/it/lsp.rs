@@ -7473,6 +7473,54 @@ fn a_run_sends_the_findings_of_the_lines_it_read_while_it_goes_on() {
     }
 }
 
+/// An error on a line just edited shows as soon as the run read the line, not after `stream.after_ms`, and the run's end
+/// keeps it. An edit that errs nowhere gets no such set. Bug pinned: `\\usepack` typed in a thesis was marked seconds later.
+#[test]
+fn an_error_on_an_edited_line_shows_before_the_run_ends() {
+    let text = "\\documentclass{article}\n\\begin{document}\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-stream-edited-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let uri = fixture_uri(&dir.join("main.tex"));
+    // no set comes for its time alone
+    let set = ["--set", "stream.after_ms=600000", "--set", "lsp.provisional=false"];
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &set);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    let has = |set: &Value| set.as_array().unwrap().iter().any(|d| d["message"].to_string().contains("usepack"));
+    let ended = |server: &mut Server, version: i64| {
+        let mut partial = Vec::new();
+        loop {
+            let msg = server.read();
+            let own = msg["params"]["uri"] == uri.as_str() && msg["params"]["version"] == version;
+            if msg["method"] == "satex/settled" && own && msg["params"]["partial"] == true {
+                partial.push(msg["params"]["diagnostics"].clone());
+            } else if msg["method"] == "textDocument/publishDiagnostics" && own && !provisional(&msg) {
+                return (partial, msg["params"]["diagnostics"].clone());
+            }
+        }
+    };
+    ended(&mut server, 1);
+    let edit = |server: &mut Server, version: i64, text: String| {
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
+        );
+        ended(server, version)
+    };
+    let (partial, last) = edit(&mut server, 2, text.replace("Two.", "Two \\usepack."));
+    let (calm, _) = edit(&mut server, 3, text.replace("Two.", "Two more."));
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(partial.first().is_some_and(has) && has(&last), "{partial:?} then {last}");
+    assert!(calm.is_empty(), "{calm:?}");
+}
+
 /// On lines a running run has not reached, the last run's findings stand, marked provisional. On lines it read,
 /// its own replace the old ones. Bug pinned: the first cut sent only the prefix's findings, so an edit at the top of
 /// a long document dropped every finding below until the run reached it.

@@ -894,12 +894,13 @@ fn seed() -> &'static str {
     SEED.get_or_init(|| {
         let ltx = std::fs::read(crate::util::process::kpsewhich(&["latex.ltx"], None).trim()).unwrap_or_default();
         let needle = b"\\@abspage@last";
-        match ltx.windows(needle.len()).any(|w| w == needle) {
-            true => "\\relax \n\\gdef \\@abspage@last{1}\n",
-            false => "\\relax \n",
-        }
+        SEEDS[usize::from(!ltx.windows(needle.len()).any(|w| w == needle))]
     })
 }
+
+/// [`seed`] of a kernel that writes `\@abspage@last`, and of an older one. Which it is takes a `kpsewhich`, half an
+/// edit's build: a build that finds an `.aux` asks only whether it is one of them.
+const SEEDS: [&str; 2] = ["\\relax \n\\gdef \\@abspage@last{1}\n", "\\relax \n"];
 
 /// satex's own build in `at`: engine passes until the build files rest (at most `passes`), with
 /// BibTeX, Biber and makeindex where their inputs changed. The preamble is read from a format
@@ -1046,7 +1047,7 @@ fn own(
     // the last build's pass count is the estimate; a build with no `.aux` of its own takes two or more
     let counted = keep.join(format!("{job}.passes"));
     let last: Option<u32> = std::fs::read_to_string(&counted).ok().and_then(|t| t.trim().parse().ok());
-    let fresh = std::fs::read(&aux).is_ok_and(|t| t == seed().as_bytes());
+    let fresh = std::fs::read(&aux).is_ok_and(|t| SEEDS.iter().any(|s| t == s.as_bytes()));
     let estimate = match last {
         Some(0..=1) if !fresh => "~1 pass".to_string(),
         Some(n) if !fresh => format!("~{n} passes"),

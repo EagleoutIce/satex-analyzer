@@ -1,5 +1,6 @@
 // Images, dev mode, the typeset view, colors, lengths, undo, tokenizer, console. Moved from views.test.mjs; the runner is tests/run.mjs.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, load } from './harness.mjs';
 import { loadSite } from './site-page.mjs';
@@ -272,6 +273,39 @@ test("The editor's TeX tokenizer (site.js `siteTex`)", async () => {
   // under \ExplSyntaxOn any name; elsewhere a math subscript stays apart
   assert.ok(toks('\\ExplSyntaxOn \\foo_x:').includes('\\foo_x::tag'));
   assert.deepEqual(toks('$\\alpha_i: x$').slice(0, 2), ['$:keyword', '\\alpha:tag']);
+});
+
+// Inline verbatim (site.ts `satexVerb`) is characters up to its delimiter in the editor, in the site's own snippets and
+// for the PDF's caret alike. Pins `\lstinline|\section{x} 100% & $|` colored as a comment from its `%` on.
+test('inline verbatim holds no comment and no math', async () => {
+  loadSite();
+  const cm = await import('../codemirror.js');
+  self.siteCM = () => Promise.resolve(cm);
+  const p = (await self.siteTex()).language.streamParser;
+  const toks = (line) => {
+    const st = p.startState(2), s = new cm.language.StringStream(line, 2, 2), out = [];
+    while (!s.eol()) { const t = p.token(s, st); if (t) out.push(`${s.current()}:${t}`); s.start = s.pos; }
+    return out;
+  };
+  const after = [' \\dots', '% end'].join(''), tail = ['\\dots:tag', '% end:comment'];
+  for (const [src, body, open, close] of [['\\lstinline|\\section{x} 100% & $|', '\\section{x} 100% & $', '|', '|'], ['\\verb*+a%b$+', 'a%b$', '+', '+'],
+    ['\\verb|%|', '%', '|', '|'], ['\\lstinline{50% $x}', '50% $x', '{', '}'], ['\\mintinline{tex}{100% $}', '100% $', '{', '}'], ['\\mintinline{tex}|a%|', 'a%', '|', '|']]) {
+    const got = toks(src + after), name = /^\\[a-z]+\*?/.exec(src)[0], v = self.satexPdfEdit.verbatim(src)[0];
+    assert.equal(got[0], `${name}:tag`);
+    assert.deepEqual(got.slice(-5), [`${open}:bracket`, `${body}:string`, `${close}:bracket`, ...tail], src);
+    assert.equal(src.slice(v.from, v.to), body, `pdfedit.ts reads ${src} alike`);
+  }
+  assert.ok(toks('\\lstinline[language=C]|a%|').includes('a%:string'), 'after options');
+  // no closing delimiter on the line, another command, a comment: nothing verbatim
+  assert.ok(toks('\\verb|a% b').at(-1) === '% b:comment');
+  assert.ok(toks('\\verbose|a% b|').at(-1) === '% b|:comment');
+  assert.deepEqual(toks('% \\verb|x|'), ['% \\verb|x|:comment']);
+  assert.deepEqual(toks('\\\\verb|a% b|').at(-1), '% b|:comment', '`\\\\` then text');
+  assert.deepEqual(self.satexPdfEdit.verbatim('\\\\verb|a|'), []);
+  assert.equal(self.satexCards.tex('\\verb|<% $| % c'), '<span class="tok-cmd">\\verb</span><span class="tok-br">|</span><span class="tok-str">&lt;% $</span><span class="tok-br">|</span> <span class="tok-com">% c</span>');
+  // the landing page's snippets, colored without scripts (build.py `tex_html`)
+  const html = execFileSync('python3', ['-c', 'import sys; sys.argv = ["build.py"]; import build; print(build.tex_html(r"\\lstinline|\\section{x} 100% & $| % c", 0), end="")'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }).toString();
+  assert.match(html, /<span class="tok-str">\\section\{x\} 100% &amp; \$<\/span><span class="tok-br">\|<\/span> <span class="tok-com">% c<\/span>$/);
 });
 
 // The tokenizer over the run's letters (`withLetters`, the playground's table of the file): a command's name is the `\`

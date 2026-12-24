@@ -1971,6 +1971,7 @@ impl<'a> Checkpoints<'a> {
         let at = |c: &Change| c.path.clone().unwrap_or_else(|| main.clone());
         let edit = change.as_ref().map(|c| (at(c), c.lo)).or(edit);
         let past = change.as_ref().map(|c| (at(c), c.hi.1, self.cfg.limits.checkpoints_after_edit));
+        let streamed = change.as_ref().map(|c| (at(c), c.lo, c.hi.1));
         if let (Some(then), Some((path, line))) = (self.hooks.preview.take(), &edit) {
             self.preview(&mut m, id, source, path, *line, then);
         }
@@ -2010,7 +2011,7 @@ impl<'a> Checkpoints<'a> {
         m.env.touched.track(std::mem::take(&mut self.used), now, m.out.steps);
         m.env.kind_touched.track(Vec::new(), now, m.out.steps);
         let (clock, from) = (std::time::Instant::now(), m.out.steps);
-        m.stream(id, source);
+        m.stream(id, source, streamed);
         m.run_guarded();
         let mut skipped = 0;
         // Halted where it rejoined the last run: it goes on from that run's state.

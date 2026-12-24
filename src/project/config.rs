@@ -865,7 +865,7 @@ area! {
     pub struct TypingPlugin {
         pub enabled: bool = true,
         /// How long typing pauses before the run follows the provisional results.
-        pub pause_ms: u64 = 1500,
+        pub pause_ms: u64 = 400,
     }
 }
 

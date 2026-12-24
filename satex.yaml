@@ -990,7 +990,7 @@ stream:  # findings while a run goes on, marked provisional in the editor and pl
   enabled: true  # hand on what a run found so far
     #! affects: speed
     #! example: `false`: findings show only once a run ended
-  after_ms: 1000  # how long a run goes on before its first findings show
+  after_ms: 1000  # how long a run goes on before its first findings show. An error on a line just edited shows as soon as the line is read
     #! affects: speed
     #! example: `5000`: only runs longer than five seconds show findings early
   every_ms: 2000  # how long a run goes on between two updates at least
@@ -1163,7 +1163,7 @@ type_plugins:  # editor features by type, grouped by category: widget, hover, co
     enabled: true  # the last results stand, marked provisional, until typing pauses
       #! affects: speed
       #! example: `enabled: false`: each pause of the debounce runs the document again
-    pause_ms: 1500  # how long typing pauses before the run follows
+    pause_ms: 400  # how long typing pauses before the run follows
       #! affects: speed
       #! example: `3000`: a name typed slowly is run once
   frame:  # a beamer frame the run met
@@ -1193,7 +1193,7 @@ playground:  # what only the web playground reads
     #! affects: output
   line_numbers: true  # line numbers in the editor's gutter
     #! affects: output
-  check_delay: 400  # how long the analysis waits after the last key, in ms. A command still being typed waits at least 1.5 s
+  check_delay: 400  # how long the analysis waits after the last key, in ms. A finding at the command being typed shows once the keys rested as long
     #! affects: speed
     #! example: `check_delay: 1000`: fewer runs on a slow machine
   compile_after: 1000  # how long the edits rest before a PDF build, in ms. 0 builds only on request. The Compile menu sets it too

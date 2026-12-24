@@ -8,8 +8,9 @@ interface Mod {
   FS: Rec; HEAPU8: Uint8Array; callMain(args: string[]): number; kpse_remote_register(name: string, format: number, bytes: Uint8Array): void;
   kpse_remote_clear(): void; _flush_streams?(): void; PATH: Rec; ENV: Rec;
 }
-/** A preamble dumped as a format (mylatexformat): what it was dumped from, its file (none: unusable), the dump's log. */
-interface Dumped { key: string; fmt: string | null; log: string }
+/** A preamble dumped as a format (mylatexformat): what it was dumped from (`key`: the preamble and the project's file
+ * names; `reads`: the other files it read, with their content), its file (none: unusable), the dump's log. */
+interface Dumped { key: string; reads: [string, string | null][]; fmt: string | null; log: string }
 interface Instance { m: Mod; out: { lines: string[] }; keep: Cache | null | undefined; header: Uint8Array; core: Set<string>; asked?: string; last?: { main: string; inputs: string[] }; dumped?: Dumped }
 /** `tried`: its failure costs the build nothing, the runs after it do without. */
 interface Command { command: string; status: number; ms: number; tried?: boolean }
@@ -228,6 +229,7 @@ function run({ m, out, header }: Instance, args: string[], commands: Command[]) 
 
 /** Builds `main` of `files`: pdfTeX until its references rest, BibTeX and makeindex where the run asks for them. */
 async function build(instance: Instance, files: Record<string, Uint8Array | string>, main: string, want: string[], engine?: string) {
+  let last = performance.now(); // the start of the last pass
   const { m } = instance, { FS, PATH } = m;
   // a new list or a host that failed: what the engine remembers as absent is asked for again
   const asked = sources.join('\n');
@@ -278,6 +280,7 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   let was = seeded ? own().join('\0') : null, biblatex = false;
   for (let pass = 1; pass <= passes; pass++) {
     post({ phase: context ? 'ConTeXt MkII on pdfTeX' : `pdfTeX, pass ${pass}${pass === 1 && !seeded ? ' (writes the .aux, no PDF)' : ''}` });
+    last = performance.now();
     tex(pass === 1 && !seeded);
     if (pass === 1) {
       if (/\\bibdata\{/.test(read(`${job}.aux`))) { post({ phase: 'BibTeX' }); run(instance, ['bibtex8', '--8bit', `${job}.aux`], commands); }
@@ -308,7 +311,7 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   if (instance.keep) for (const key of missed) { absent.add(key); instance.keep.put(ABSENT + key, new Response('', { headers: said })).catch(() => {}); }
   const from: Record<string, number> = {};
   for (const { host } of got.values()) from[host] = (from[host] ?? 0) + 1;
-  return { job, outputs, commands, biblatex, from, asked: [...new Set(sources.map(hostOf))], dead: [...dead], failed: [...failed] };
+  return { job, last, outputs, commands, biblatex, from, asked: [...new Set(sources.map(hostOf))], dead: [...dead], failed: [...failed] };
 }
 
 /** ConTeXt's MkII, the one for pdfTeX, dumped once as a format. */
@@ -323,28 +326,33 @@ function contextFormat(instance: Instance, dir: string, commands: Command[]) {
   return fmt;
 }
 
-/** The format of `main`'s preamble, dumped again when the preamble or another file of the project changed.
+/** The format of `main`'s preamble, dumped again when the preamble, a file its dump read or the project's file names
+ * changed (compile.rs `Dump`): an edit of a chapter keeps it.
  * None where the dump fails or reports an error: the runs then read the preamble themselves and report it. */
 function preamble(instance: Instance, files: Record<string, Uint8Array | string>, main: string, dir: string, file: string, job: string, commands: Command[]) {
+  const { FS, PATH } = instance.m;
   // the page sends its texts as strings, images as bytes
-  const str = (d: Uint8Array | string, enc = 'utf-8') => typeof d === 'string' ? d : new TextDecoder(enc).decode(d);
-  const source = str(files[main]!), at = source.indexOf('\\begin{document}');
+  const source = typeof files[main] === 'string' ? files[main] : new TextDecoder().decode(files[main]), at = source.indexOf('\\begin{document}');
   if (at < 0 || source.startsWith('%&')) return null;
-  const others = Object.keys(files).filter((n) => n !== main).sort().map((n) => `${n}\0${str(files[n]!, 'latin1')}`);
-  const key = [main, source.slice(0, at), ...others].join('\0');
-  if (instance.dumped?.key !== key) {
-    const { FS, PATH } = instance.m;
+  const content = (path: string): string | null => FS.analyzePath(path).exists ? new TextDecoder('latin1').decode(FS.readFile(path)) : null;
+  const key = [main, source.slice(0, at), ...Object.keys(files).sort()].join('\0'), was = instance.dumped;
+  if (was?.key !== key || was.reads.some(([path, text]) => content(path) !== text)) {
     FS.mkdirTree(DUMPS);
-    const log = PATH.join(DUMPS, `${job}.log`);
+    const log = PATH.join(DUMPS, `${job}.log`), fls = PATH.join(DUMPS, `${job}.fls`), fmt = PATH.join(DUMPS, `${job}.fmt`);
+    for (const f of [log, fls, fmt]) if (FS.analyzePath(f).exists) FS.unlink(f);
     post({ phase: 'building the format of the preamble (pdfTeX -ini)' });
-    const status = run(instance, ['pdftex', '-ini', '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', `-output-directory=${DUMPS}`, `-jobname=${job}`, `&${FMT.replace(/\.fmt$/, '')}`, 'mylatexformat.ltx', file], commands);
+    const status = run(instance, ['pdftex', '-ini', '-recorder', '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', `-output-directory=${DUMPS}`, `-jobname=${job}`, `&${FMT.replace(/\.fmt$/, '')}`, 'mylatexformat.ltx', file], commands);
     const said = FS.analyzePath(log).exists ? FS.readFile(log, { encoding: 'utf8' }) as string : '';
-    const fmt = PATH.join(DUMPS, `${job}.fmt`), usable = !status && FS.analyzePath(fmt).exists && !/^(! |\S+:\d+: )/m.test(said);
+    // without the recorder's file every file counts as read
+    const recorded = FS.analyzePath(fls).exists ? (FS.readFile(fls, { encoding: 'utf8' }) as string).split('\n').filter((l) => l.startsWith('INPUT ')).map((l) => l.slice(6)) : Object.keys(files).map((n) => PATH.join(PROJECT, n));
+    const own = PATH.join(dir, file), read = new Set(recorded.map((n) => n.startsWith('/') ? PATH.normalize(n) : PATH.join(dir, n)));
+    const reads = [...read].filter((n) => n.startsWith(`${PROJECT}/`) && n !== own).map((n): [string, string | null] => [n, content(n)]);
+    const usable = !status && FS.analyzePath(fmt).exists && !/^(! |\S+:\d+: )/m.test(said);
     if (!usable) commands.at(-1)!.tried = true;
-    instance.dumped = { key, fmt: usable ? fmt : null, log: said };
+    instance.dumped = { key, reads, fmt: usable ? fmt : null, log: said };
     FS.chdir(dir);
   }
-  return instance.dumped.fmt ? instance.dumped as { fmt: string; log: string } : null;
+  return instance.dumped!.fmt ? instance.dumped as Dumped & { fmt: string } : null;
 }
 
 let booting: Promise<Instance> | null = null;
@@ -352,12 +360,14 @@ self.onmessage = async ({ data: { req, tex, files, main, from, want = [], engine
   // the page gathers what to build meanwhile: a failed start is said by the build that waits for it
   if (boot) { sources = from; timeout = boot.timeoutMs; booting ??= start(boot); booting.catch(() => {}); return; }
   try {
+    const asked = performance.now();
     sources = from;
     timeout = tex.timeoutMs;
     lacking = new Set(tex.absent ?? []);
     const instance = await (booting ??= start(tex));
-    const answer = await build(instance, files, main, want, engine);
-    post({ ...answer, req }, answer.outputs.map((o) => o.bytes.buffer));
+    const { last, ...answer } = await build(instance, files, main, want, engine);
+    // what the next build of an edit does without: the engine's start, the format, the passes that wrote the references
+    post({ ...answer, ahead: Math.round(last - asked), req }, answer.outputs.map((o) => o.bytes.buffer));
   } catch (e) {
     post({ type: 'error', req, message: String((e as Error)?.message ?? e) });
   }

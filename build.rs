@@ -213,6 +213,8 @@ fn snap() {
         .is_ok_and(|s| s.success());
     if built {
         println!("cargo:rustc-cfg=satex_snap");
+    } else {
+        println!("cargo:warning=src/cli/snap.c does not compile: builds go without engine snapshots");
     }
 }
 

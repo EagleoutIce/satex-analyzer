@@ -5,6 +5,7 @@
 import { readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { tests, from } from './harness.mjs';
+import { loadSite } from './site-page.mjs';
 
 const dir = new URL('./', import.meta.url);
 
@@ -12,6 +13,7 @@ const dir = new URL('./', import.meta.url);
 export async function main(only = []) {
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs') && (!only.length || only.some((o) => f.includes(o)))).sort();
   for (const f of files) { from(f); await import(new URL(f, dir).href); }
+  loadSite(); // the rules every script shares (`satexVerb`)
   const t0 = performance.now(), per = new Map();
   let failed = 0;
   for (const [file, name, fn] of tests) {

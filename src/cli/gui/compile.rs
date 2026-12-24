@@ -259,6 +259,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         flags.extend(["--set", "compile.warm=true"]);
     }
     let ran = warm.clone().unwrap_or_else(|| work.clone());
+    let started = std::time::SystemTime::now();
     let out = run(
         runs,
         stop,
@@ -362,6 +363,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     let error = no_pdf_why(gave, &records, &out);
     let answer = json!({
         "error": error,
+        "ahead": passes_ahead(&ran.join(&wrote.rest).join(crate::cli::compile::KEEP).join(format!("{}.stats", wrote.job)), started),
         "key": key,
         "base": format!("{base}/"),
         "pdf": gave.then(|| wrote.file("pdf")),
@@ -383,6 +385,16 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     });
     std::fs::write(dir.join("answer.json"), answer.to_string()).map_err(|e| e.to_string())?;
     Ok(answer)
+}
+
+/// How long the build that began at `started` ran passes before its last one, in ms: the next edit of
+/// a text needs the last alone.
+fn passes_ahead(stats: &Path, started: std::time::SystemTime) -> u64 {
+    if stats.metadata().and_then(|m| m.modified()).is_ok_and(|at| at < started) {
+        return 0;
+    }
+    let all = crate::cli::board::Stats::load(stats);
+    all.iter().rev().skip(1).map(|s| s.millis).sum()
 }
 
 /// Whether TeX's log says the run wrote no PDF (a fatal error, tex.web § 93 as pdfTeX ends it, or no page,
@@ -885,6 +897,20 @@ fn pagelabels(pdf: &Path) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    /// The page takes the passes before the last off a build's time, and none of a build that ran no pass.
+    #[test]
+    fn the_last_pass_is_what_the_next_edit_costs() {
+        let dir = std::env::temp_dir().join(format!("satex-passes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (at, now) = (dir.join("a.stats"), std::time::SystemTime::now());
+        let pass = |millis| crate::cli::board::Stats { millis, ..Default::default() };
+        crate::cli::board::Stats::store(&at, &[pass(300), pass(200), pass(100)]);
+        assert_eq!(passes_ahead(&at, now - std::time::Duration::from_secs(9)), 500);
+        assert_eq!(passes_ahead(&at, now + std::time::Duration::from_secs(9)), 0);
+        assert_eq!(passes_ahead(&dir.join("none"), now), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Two servers of one site root warm in the same folder. Intuition: the second one emptied it under the
     /// first and then waited minutes for the first one's build; it has nothing to do, the caches are shared.
     #[test]

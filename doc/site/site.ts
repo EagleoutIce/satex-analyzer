@@ -44,6 +44,7 @@ declare global {
     siteChristmas(date?: Date): boolean;
     siteCM: { (): Promise<any>; loaded?: Promise<any> };
     siteTex: { (): Promise<SiteTex>; loaded?: Promise<SiteTex> };
+    satexVerb: { rule: RegExp; body(m: RegExpMatchArray): { from: number; to: number; close: string } };
     satexCards: SiteCards;
     satexTip: { card: SiteFloat; note: SiteFloat };
     satexCalls(gone?: (why: string) => void, silentMs?: number): SatexCalls;
@@ -109,6 +110,15 @@ interface Stream {
       tabs[to]!.focus();
     };
   }
+  // Inline verbatim, one rule for the editor, `tex` below, pdfedit.ts and build.py (which reads this line): the command
+  // with its options, then `|…|`, for listings and minted `{…}` too, on one line
+  const INLINE_VERB = /(\\(?:verb\*?(?![A-Za-z@*])|lstinline(?![A-Za-z@])(?:\s*\[[^\]\n]*\])?|mintinline(?![A-Za-z@])(?:\s*\[[^\]\n]*\])?(?:\{[^}\n]*\})?))(?:(?<!verb)(?<!verb\*)\{([^}\n]*)\}|([^\s])([^\n]*?)\3)/;
+  self.satexVerb = {
+    rule: INLINE_VERB,
+    /** The body's place in the matched text and the character that closes it. */
+    body: (m) => { const from = m[1]!.length + 1; return { from, to: from + (m[2] ?? m[4]!).length, close: m[2] != null ? '}' : m[3]! }; },
+  };
+  const VERB_HERE = new RegExp(`^${INLINE_VERB.source}`);
   // The TeX tokenizer of the playground's editor, CodeMirror's stex mode. The landing
   // page's examples come colored from build.py.
   // CodeMirror, vendored (codemirror.js): the page names its hashed file, a dev server the plain one beside site.js
@@ -207,8 +217,8 @@ interface Stream {
     const texFor = (lettersAt: ((line: number, col: number) => string) | null) => ({
       ...stex,
       tokenTable: { ...stex.tokenTable, ...Object.fromEntries(PARAMS.map((tag, i) => [`param${i + 1}`, tag])) },
-      startState: () => ({ ...stex.startState(), magic: false, verb: null, opening: null, expl: false, line: 0 }),
-      copyState: (st: Rec) => ({ ...stex.copyState(st), magic: st.magic, verb: st.verb, opening: st.opening, expl: st.expl, line: st.line }),
+      startState: () => ({ ...stex.startState(), magic: false, verb: null, inline: null, opening: null, expl: false, line: 0 }),
+      copyState: (st: Rec) => ({ ...stex.copyState(st), magic: st.magic, verb: st.verb, inline: st.inline, opening: st.opening, expl: st.expl, line: st.line }),
       blankLine: (st: Rec) => { st.line++; },
       token: (s: Stream, st: Rec) => {
         if (s.sol()) { st.line++; st.magic = false; if (st.opening) [st.verb, st.opening] = [st.opening, null]; }
@@ -223,8 +233,21 @@ interface Stream {
         if (st.magic) { s.skipToEnd(); return 'attributeValue'; }
         if (s.sol() && s.match(MAGIC)) { st.magic = true; return 'meta'; }
         if (s.match(/^%\s*\\satex@[A-Za-z]+/)) return 'processingInstruction';
+        // characters to the closing delimiter: no `%` a comment, no `$` math
+        if (st.inline && s.pos >= st.inline[0] - 1) {
+          if (s.pos < st.inline[0] || s.pos >= st.inline[1]) { if (s.pos >= st.inline[1]) st.inline = null; s.next(); return 'bracket'; }
+          s.pos = st.inline[1];
+          return 'string';
+        }
         // a space alone, so a number after it starts its own token (`- 0.05pt`)
         if (s.eatSpace()) return null;
+        const verb = !st.inline && s.peek() === '\\' && s.match(VERB_HERE, false);
+        if (verb) {
+          const at = self.satexVerb.body(verb as RegExpMatchArray);
+          st.inline = [s.pos + at.from, s.pos + at.to];
+          s.match(/^\\[A-Za-z]+\*?/);
+          return 'tag';
+        }
         if (lettersAt && s.peek() === '\\') {
           // the name by the letters there; where stex reads it alike, stex goes on (its `\\begin{…}` arguments)
           const letters = lettersAt(st.line, s.pos + 1), rest = s.string.slice(s.pos + 1);
@@ -267,8 +290,20 @@ interface Stream {
   /** A key's chip title, in the Typeset view and on the pages alike: what its occurrence does to the key, by the run's role. */
   const keyTitle = (k: Rec) => `${({ def: 'defines', use: 'refers to' } as Record<string, string>)[k.role] ?? k.kind} ${k.key}${k.role ? ` (${k.kind})` : ''}`;
   /** TeX source colored like the editor: commands, braces, parameters, comments. */
-  const tex = (text: string, link = false) => esc(text).replace(/(%[^\n]*)|(\\(?:[A-Za-z@_:]+|.))|([{}[\]])|(#+\d)/g, (m, com, cmd, br) =>
-    `<span class="tok-${com ? 'com' : cmd ? 'cmd' : br ? 'br' : 'arg'}">${link && cmd && /^\\[A-Za-z@_:]+$/.test(m) ? `<a class="cs bl" href="#" data-cs="${m}">${m}</a>` : m}</span>`);
+  const TEX_TOKEN = new RegExp(`${INLINE_VERB.source}|(%[^\\n]*)|(\\\\(?:[A-Za-z@_:]+|.))|([{}[\\]])|(#+\\d)`, 'g');
+  const tex = (text: string, link = false) => {
+    const src = String(text ?? ''), tok = (c: string, t: string) => `<span class="tok-${c}">${link && c === 'cmd' && /^\\[A-Za-z@_:]+$/.test(t) ? `<a class="cs bl" href="#" data-cs="${t}">${t}</a>` : esc(t)}</span>`;
+    let out = '', at = 0;
+    for (const m of src.matchAll(TEX_TOKEN)) {
+      out += esc(src.slice(at, m.index));
+      at = m.index + m[0].length;
+      if (m[1]) {
+        const v = self.satexVerb.body(m), name = /^\\[a-z]+/.exec(m[1])![0];
+        out += tok('cmd', name) + esc(m[0].slice(name.length, v.from - 1)) + tok('br', m[0][v.from - 1]!) + tok('str', m[0].slice(v.from, v.to)) + tok('br', v.close);
+      } else out += tok(m[5] ? 'com' : m[6] ? 'cmd' : m[7] ? 'br' : 'arg', m[0]);
+    }
+    return out + esc(src.slice(at));
+  };
   /** `code`, links and bold of satex's Markdown; a `file:line` is a place. */
   // a code span between double backticks may hold one (`` `* ``)
   const inline = (t: string) => {

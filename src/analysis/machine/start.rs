@@ -1298,7 +1298,7 @@ impl<'a> Machine<'a> {
         // Memory is counted per run, apart from runs beside it in the process.
         let (_run, _entered) = crate::analysis::budget::Run::start();
         let (mut m, id) = Machine::begin(source, path, cfg);
-        m.stream(id, source);
+        m.stream(id, source, None);
         m.run_guarded();
         m.stream_end();
         m.conclude(id, source)

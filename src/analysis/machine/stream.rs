@@ -37,8 +37,18 @@ pub fn streaming<T>(then: Stream, f: impl FnOnce() -> T) -> T {
 }
 
 /// A run handing on prefixes: its main file and text, when the next is due, the last prefix's line,
-/// and the step the clock was last read at before it was due.
-pub(super) struct Streaming(crate::engine::tex::FileId, Rc<str>, Instant, (crate::engine::tex::FileId, u32), u64);
+/// the step the clock was last read at before it was due, and the lines edited since the last run.
+pub(super) struct Streaming(
+    crate::engine::tex::FileId,
+    Rc<str>,
+    Instant,
+    (crate::engine::tex::FileId, u32),
+    u64,
+    Option<Edited>,
+);
+
+/// The file edited since the last run, its first and last changed line.
+pub(super) type Edited = (std::path::PathBuf, u32, u32);
 
 impl Analysis {
     /// Whether this is a prefix of a run that goes on.
@@ -54,12 +64,28 @@ impl Analysis {
 }
 
 impl Machine<'_> {
-    /// The document's run begins: its prefixes go to who asked for them ([`streaming`]).
-    pub(super) fn stream(&mut self, id: crate::engine::tex::FileId, source: &str) {
+    /// The document's run begins, after the edit `edited`: its prefixes go to who asked for them ([`streaming`]).
+    pub(super) fn stream(&mut self, id: crate::engine::tex::FileId, source: &str, edited: Option<Edited>) {
         let on = self.cfg.stream.enabled && STREAM.with_borrow(Option::is_some) && !ARMED.replace(true);
         let due = Instant::now() + Duration::from_millis(self.cfg.stream.after_ms);
         let looked = self.out.steps.wrapping_sub(super::CHECK_INTERVAL);
-        self.checkpoints.stream = on.then(|| Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked)));
+        self.checkpoints.stream = on.then(|| Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, edited)));
+    }
+
+    /// TeX's error at `at`. On an edited line it is what the edit's author waits for: a prefix is due once
+    /// that line is read, not after `stream.after_ms`.
+    pub(super) fn stream_error(&mut self, at: crate::engine::tex::Span) {
+        let Some(stream) = self.checkpoints.stream.as_mut() else { return };
+        let files = &self.out.files;
+        let here = |(path, lo, hi): &Edited| {
+            (*lo..=*hi).contains(&at.line)
+                && files.get(usize::from(at.file)).is_some_and(|f| std::path::Path::new(&f.path) == path)
+        };
+        if stream.5.as_ref().is_some_and(here) {
+            stream.5 = None;
+            (stream.2, stream.3) = (Instant::now(), (at.file, at.line));
+            stream.4 = self.out.steps.wrapping_sub(super::CHECK_INTERVAL);
+        }
     }
 
     /// The run [`Machine::stream`] armed is over.

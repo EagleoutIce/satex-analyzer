@@ -86,7 +86,8 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
 
   /** `url`'s response, its body counted into `progress(label, loaded, total)` as it
    * arrives: `total` from the manifest, since a compressed transfer's length is not
-   * the length the body has once the browser decoded it. */
+   * the length the body has once the browser decoded it. The answer is the browser's own (a clone is counted): only of
+   * such a one does it keep compiled wasm for the next visit. */
   async function fetched(url: string, label: string, total: number) {
     // a download that stalls (no byte for STALL_MS) fails, saying so, instead of waiting for good
     const stop = new AbortController();
@@ -101,11 +102,12 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     const size = total || Number(response.headers.get('Content-Length')) || 0;
     let loaded = 0;
     progress(label, 0, size);
-    const counted = response.body.pipeThrough(new TransformStream({
-      transform(chunk, out) { watch(); loaded += chunk.byteLength; progress(label, loaded, size); out.enqueue(chunk); },
-      flush() { clearTimeout(stall || undefined); },
-    }));
-    return new Response(counted, { headers: response.headers });
+    const count = async (body: ReadableStreamDefaultReader<Uint8Array>) => {
+      for (let part; !(part = await body.read()).done;) { watch(); loaded += part.value.byteLength; progress(label, loaded, size); }
+    };
+    // a download that breaks off fails where the answer is read
+    count(response.clone().body!.getReader()).catch(() => {}).finally(() => clearTimeout(stall || undefined));
+    return response;
   }
 
   async function bytes(url: string | Uint8Array, label = String(url), total = 0): Promise<Uint8Array> {
@@ -343,7 +345,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
    * the memory ran out). */
   async function bundles(base: string, entries: Entry[], given: (Uint8Array | undefined)[] = []): Promise<RunResult> {
     const downloads = entries.map((entry, i) => obtain(base, entry, given[i]));
-    await Promise.all(downloads); // one failing fails the call; from here on nothing waits for a message's turn
+    await Promise.all([...downloads, up]); // one failing fails the call; from here on nothing waits for a message's turn
     const ids: string[] = [];
     for (const [i, entry] of entries.entries()) {
       const id = await unpack(entry, downloads[i]);
@@ -408,8 +410,11 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     saving = saving.then(() => store?.remove(space, [...paths, ...markers])).catch(() => {});
   }
 
+  /** The start, under way or done: a bundle asked for meanwhile downloads beside it and joins the tree after it. */
+  let up: Promise<unknown> = Promise.resolve();
+  const init = (base: string, manifest: Rec, given: Rec = {}) => (up = begin(base, manifest, given)) as Promise<Rec>;
   /** Fetches the binary and the default kernel, unless `given` has them. */
-  async function init(base: string, manifest: Rec, given: Rec = {}) {
+  async function begin(base: string, manifest: Rec, given: Rec) {
     space = manifest.wasm;
     // the kept caches are a head start, never a wait
     const loading = store?.load(space).catch(() => null);
@@ -427,10 +432,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     store?.pruneBundles?.(new Set([...manifest.kernels, ...manifest.packages ?? []].map((e: Entry) => e.bundle))).catch(() => {});
     wasm = await compile(given.wasm ?? base + manifest.wasm, manifest.wasmSize);
     const kernel = await bundle(base, entry, null, fetching);
-    const decoder = new TextDecoder();
-    const shown = [...new Set([...manifest.samples, ...Object.values(manifest.projects ?? {}).flat()])];
-    const samples = Object.fromEntries(shown.map((name: string) => [name, decoder.decode(files.get(`/work/${name}`))]));
-    return { samples, imported: kernel };
+    return { imported: kernel };
   }
 
   return { init, run, lsp, reset, bundle, bundles, ahead, project, read, caches, uncache };
@@ -462,7 +464,7 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     async init() {
       const local = await (await call('local')).json();
       dir = local.dir;
-      return { samples: {}, imported: nothing, local };
+      return { imported: nothing, local };
     },
     async run(args: string[], edits: Record<string, any> = {}, cwd = dir) {
       for (const [path, text] of Object.entries(edits)) await call('file', { method: 'PUT', body: text }, { path }).catch(() => {});
@@ -585,7 +587,7 @@ if (typeof cjs === 'object' && cjs.exports) {
   /** Messages are handled in the order they came,
    * one at a time, except downloads, which the page sends one at a time itself. Two `lsp` messages after a
    * `reset` would otherwise each start a server of their own. */
-  let serial = Promise.resolve();
+  let serial = Promise.resolve(), begun = Promise.resolve();
   /** The page's count of texts sent (an Int32Array on a SharedArrayBuffer), when the page is cross-origin isolated. */
   let cancelFlag: Int32Array | null = null;
   /** Texts the page sent, and files it showed: each message knows how many came before it. */
@@ -595,7 +597,10 @@ if (typeof cjs === 'object' && cjs.exports) {
     if (/^textDocument\/did(Open|Change)$/.test(m.method) || (m.method === 'satex/analyze' && m.params?.first !== shown)) texts++;
     if (m.method === 'satex/analyze') shown = m.params?.first ?? shown;
     data.texts = texts;
-    if (['init', 'bundle', 'bundles', 'ahead', 'mail'].includes(data.type)) handle(data);
+    // the start is the first message's turn: what the page asks meanwhile waits for it
+    if (data.type === 'init') serial = begun = handle(data);
+    else if (data.type === 'bundles' || data.type === 'ahead') handle(data); // downloads beside the start
+    else if (data.type === 'bundle' || data.type === 'mail') begun.then(() => handle(data));
     else serial = serial.then(turn).then(() => handle(data));
   };
   /** One turn of the event loop: the messages that came meanwhile are counted before the next is handled,

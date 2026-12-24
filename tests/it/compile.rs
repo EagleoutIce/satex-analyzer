@@ -1620,6 +1620,14 @@ fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
     }
 }
 
+/// Intuition: the snapshot library is built in wherever it can run. Pins `snap.c` failing to compile
+/// (`rename` defined twice), where build.rs left it out and the tests below went with it, unnoticed.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn the_snapshot_library_is_built_in() {
+    assert!(cfg!(satex_snap), "src/cli/snap.c does not compile: see build.rs `snap`");
+}
+
 /// Engine snapshots (`compile.snapshots`, src/cli/snap.rs): a build after an edit resumes the engine
 /// forked as it opened the edited chapter's `.aux` (its `\include`), or the last `.aux` before an edit
 /// of the main file, and restores what the pass had written there. With the clock fixed, its PDF, log

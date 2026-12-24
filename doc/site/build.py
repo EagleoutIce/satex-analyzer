@@ -679,7 +679,7 @@ EXPERIMENTAL = {"luatex": ("experimental", "Experimental. LaTeX documents run on
 UNAVAILABLE = []
 
 
-SAMPLE = "hello.tex"  # the document the playground opens with: the first download holds what it reads
+SAMPLE = "thesis.tex"  # the document the playground opens with: the first download holds what it reads
 
 
 def file_of(name):
@@ -711,8 +711,9 @@ def kernel_caches(satex, work, project, kernel, flags):
     shared, alone = work / f"cache-{kernel}", work / f"cache-{kernel}-sample"
     archive = work / f"satex-cache-{kernel}.bin"
     stamp = archive.with_suffix(".key")
+    want = f"{KEY} {digest(json.dumps([SAMPLE, *((project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]])]).encode())}"
     built = stamp.read_text() if stamp.is_file() else None
-    if archive.is_file() and built == KEY:
+    if archive.is_file() and built == want:
         return archive
     # A fast pass keeps another kernel's last archive (the page rebuilds what this binary cannot use),
     # never pdfTeX's: its kernel is what the first visit analyzes with, minutes to build in the browser.
@@ -732,7 +733,7 @@ def kernel_caches(satex, work, project, kernel, flags):
         if not f.name.startswith(own):
             f.unlink()
     run(str(satex), "cache", "export", str(archive), env=kenv)
-    stamp.write_text(KEY)
+    stamp.write_text(want)
     # a format built here keeps the shared directory warm for the next build
     for f in alone.glob("format-*"):
         if not (shared / f.name).exists():
@@ -1326,7 +1327,23 @@ def projects():
     return out
 
 
-TOKEN = re.compile(r"(?P<com>%.*)|(?P<cmd>\\(?:[A-Za-z@]+|.))|(?P<br>[{}\[\]])|(?P<num>\d+(?:\.\d+)?)")
+# inline verbatim, by the editor's own rule: its groups 1-4 are site.ts's
+INLINE_VERB = re.search(r"^  const INLINE_VERB = /(.*)/;$", (SITE / "site.ts").read_text(), re.M).group(1)
+TOKEN = re.compile(INLINE_VERB + r"|(?P<com>%.*)|(?P<cmd>\\(?:[A-Za-z@]+|.))|(?P<br>[{}\[\]])|(?P<num>\d+(?:\.\d+)?)")
+
+
+def tex_tokens(line):
+    """The tokens of a source line: `(from, to, class, text)`. An inline verbatim's body is one string: no `%` a comment there."""
+    out = []
+    for m in TOKEN.finditer(line):
+        if m[1] is None:
+            out.append((m.start(), m.end(), m.lastgroup))
+            continue
+        a, b = m.span(2 if m[2] is not None else 4)
+        out += [(m.start(), re.compile(r"\\[a-z]+").match(line, m.start()).end(), "cmd"), (a - 1, a, "br"), (a, b, "str"), (b, b + 1, "br")]
+    return [(a, b, c, line[a:b]) for a, b, c in out if a < b]
+
+
 # Findings about the typeset text itself: marked on their few characters, not only underlined.
 TYPOGRAPHIC = re.compile(r"dash|spac|quote|ellips|ligature|hyphen|tie|punct")
 
@@ -1345,7 +1362,7 @@ def tex_html(line, n, lints=()):
             a, b = (a, a + 1) if a < len(line) else (max(a - 1, 0), a)
         if b > a:
             cover.append((a, b, k))
-    tokens = [(m.start(), m.end(), m.lastgroup, m.group()) for m in TOKEN.finditer(line)]
+    tokens = tex_tokens(line)
     cuts = sorted({0, len(line), *(x for t in tokens for x in t[:2]), *(x for c in cover for x in c[:2])})
     out = []
     for a, b in zip(cuts, cuts[1:]):
@@ -1455,7 +1472,7 @@ def examples(satex, work, project):
     def rendered(project, name, source):
         """The source as HTML, its findings underlined and marked at the line's end, and the data site.js reads."""
         lints = findings(satex, project, env, name, source)
-        used = {m.group() for line in source.splitlines() for m in TOKEN.finditer(line) if m.lastgroup == "cmd"}
+        used = {t[3] for line in source.splitlines() for t in tex_tokens(line) if t[2] == "cmd"}
         cs = explained(satex, project, env, name, used, dist)
         called = {x for rs in cs.values() for r in rs for x in r.get("expands", []) + [r.get("by")] if x and x not in cs}
         cs |= explained(satex, project, env, name, called, dist)
@@ -1702,7 +1719,81 @@ def lm_faces(out):
     return [{"url": emit(out, f"play/fonts/{f.name}", f.read_bytes()), "weight": w, "style": st} for f, w, st in faces if f.exists()]
 
 
-def browser_tex(out, work, tables, packages, project):
+def first_answer(satex, out, work, project):
+    """The build of the unedited start document the page shows before TeX runs in the browser (tex.ts `shipped`):
+    exactly the texts it was made from, and what satex's own build with this machine's TeX wrote of them."""
+    files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]}
+    def built():
+        at = work / "first-answer"
+        shutil.rmtree(at, ignore_errors=True)
+        at.mkdir(parents=True)
+        for name, text in files.items():
+            (at / name).parent.mkdir(parents=True, exist_ok=True)
+            (at / name).write_text(text)
+        env = dict(os.environ, SATEX_CACHE=str(work / "cache-install"), SOURCE_DATE_EPOCH="0")
+        done = proc([str(satex), "--set", "compile.system=satex", "--set", "compile.explain=false", "--set", "compile.warm=false", "compile", "-f", SAMPLE],
+                    cwd=at, env=env, capture_output=True, text=True, errors="replace", check=False)
+        wrote = {p.relative_to(at).as_posix(): p.read_bytes() for p in sorted(at.rglob("*"))
+                 if p.is_file() and not p.is_relative_to(at / ".satex-build") and p.relative_to(at).as_posix() not in files and p.suffix != ".fls"}
+        shutil.rmtree(at, ignore_errors=True)
+        return wrote if done.returncode == 0 and f"{Path(SAMPLE).stem}.pdf" in wrote else {}
+    wrote = memo(work, "first-answer", [files, installation_stamp(), inspect.getsource(first_answer)], built)
+    if not wrote:
+        print(f"::warning::playground: {SAMPLE} does not build here: the page opens without its PDF", file=sys.stderr)
+        return None
+    return {"main": SAMPLE, "files": files, "job": Path(SAMPLE).stem, "command": f"satex compile {SAMPLE}",
+            "outputs": [[n, len(d)] for n, d in wrote.items()], "at": emit(out, "play/first.bin.gz", gz(b"".join(wrote.values())))}
+
+
+def first_findings(satex, work, project):
+    """The start document's findings, which the page shows until its own first run ends: what the language server
+    publishes of exactly the shipped texts, under the page's settings, with the caches the page starts with."""
+    kernel, _, flags = KERNELS[0]
+    files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]}
+    def asked():
+        at = work / "first-findings"
+        shutil.rmtree(at, ignore_errors=True)
+        at.mkdir(parents=True)
+        for name, text in files.items():
+            (at / name).write_text(text)
+        # only the finished run's findings are published
+        rest = [w for k in ("stream.enabled", "lsp.provisional", "lints.early.enabled") for w in ("--set", f"{k}=false")]
+        server = subprocess.Popen([str(satex), *flags, *rest, "lsp", "-f", SAMPLE], cwd=at, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, env=dict(os.environ, SATEX_CACHE=str(work / f"cache-{kernel}-sample")))
+        def send(method, params, **more):
+            body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params, **more}).encode()
+            server.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            server.stdin.flush()
+        def heard():
+            size = 0
+            while (line := server.stdout.readline().strip()):
+                size = int(line.split(b":")[1]) if line.lower().startswith(b"content-length") else size
+            return json.loads(server.stdout.read(size)) if size else None
+        found = {}
+        try:
+            send("initialize", {"processId": None, "rootUri": at.as_uri(), "capabilities": {}}, id=1)
+            send("initialized", {})
+            sources = [n for n in files if n.endswith(".tex")]
+            for name in sources:
+                send("textDocument/didOpen", {"textDocument": {"uri": (at / name).as_uri(), "languageId": "latex", "version": 1, "text": files[name]}})
+            while set(found) != set(sources) and (m := heard()):
+                if m.get("method") == "textDocument/publishDiagnostics":
+                    found[m["params"]["uri"].removeprefix(f"{at.as_uri()}/")] = m["params"]["diagnostics"]
+        finally:
+            server.kill()
+            server.wait()
+        shutil.rmtree(at, ignore_errors=True)
+        here = f"/work/ex/{Path(SAMPLE).stem}"
+        return json.loads(json.dumps(found).replace(str(at), here)) if set(found) == set(sources) else {}
+    return memo(work, "first-findings", [files, inspect.getsource(first_findings)], asked, key=BINARY)
+
+
+def sample_texts(project, samples):
+    """The texts of the documents the page offers: it shows them before the engine and its bundle are there."""
+    return {n: (project / n).read_text() for n in sorted({*samples, *(c for cs in projects().values() for c in cs)})}
+
+
+def browser_tex(satex, out, work, tables, packages, project):
     """The manifest's `tex`, or None when a download fails: Compile on a static host then says it has none."""
     keep = work / "browser-tex"
     keep.mkdir(parents=True, exist_ok=True)
@@ -1745,6 +1836,7 @@ def browser_tex(out, work, tables, packages, project):
             # per example, what its build reads beyond the core: fetched side by side before its first pass;
             # and what any example's build looks up that TeX Live lacks (a font's `.vf`): asked of nobody
             "reads": {doc: sorted(set(found) - {Path(p).name for p, _ in files}) for doc, (found, _) in compiles.items()},
+            "shipped": first_answer(satex, out, work, project),
             # what any ConTeXt document needs
             "context": sorted({n for d in sources() if is_context(d) for n in compiles[d.name][0]} - {Path(p).name for p, _ in files}),
             "absent": sorted({n for _, absent in compiles.values() for n in absent} | set(novf))}
@@ -1828,8 +1920,8 @@ def playground(satex, wasm, work, out):
         "js": emit_local(out, "play/satex.js", (wasm / "satex.js").read_bytes()),
         "wasm": emit_local(out, "play/satex.wasm", wasm_bytes), "wasmSize": len(wasm_bytes),
         "kernels": kernels, "packages": extra, "seeds": seeds(satex, work, project, packages), "preload": first_download(), "unavailable": UNAVAILABLE, "queries": queries, "queryAbout": query_about, "filtered": filtered, "rules": rules,
-        "tex": browser_tex(out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
-        "completion": completion, "samples": samples, "sample": "hello.tex", "root": "../",
+        "tex": browser_tex(satex, out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
+        "completion": completion, "samples": samples, "sample": SAMPLE, "texts": sample_texts(project, samples), "findings": first_findings(satex, work, project), "root": "../",
         "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": projects(), "plugins": plugins(), "typePlugins": tiles,
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
@@ -2647,7 +2739,7 @@ def offline(out):
     manifest = json.loads(re.search(r'id="satex-play" type="application/json">(.*?)</script>', page, re.S).group(1).replace("<\\/", "</"))
     symbols = json.loads((out / manifest["symbols"]).read_text())
     core = sorted({m for m in re.findall(r"(?:\.\./)+([\w./-]+-[0-9a-f]{12}\.[\w.]+)", page)} | {
-        manifest["js"], manifest["wasm"], manifest["schema"], manifest["symbols"], manifest["kernels"][0]["bundle"], symbols["glyphs"], *symbols["fonts"], "rules.json"})
+        manifest["js"], manifest["wasm"], manifest["schema"], manifest["symbols"], manifest["kernels"][0]["bundle"], *filter(None, [((manifest["tex"] or {}).get("shipped") or {}).get("at")]), symbols["glyphs"], *symbols["fonts"], "rules.json"})
     first = set(manifest.get("preload") or [])
     packages = sorted(manifest["packages"], key=lambda p: (p["id"] not in first, p["id"]))
     more = [[e["bundle"], e["size"]] for e in [*manifest["kernels"][1:], *packages]]
