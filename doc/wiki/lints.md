@@ -2557,6 +2557,8 @@ See [The TeXbook, chapter 7](https://ctan.org/pkg/texbook).
 
 The run saw the macro's expansion reach the macro again, could not see the recursion end, and found no conditional (no `\if…`, `\else` or `\fi`) to end it, in any macro of the cycle or in one their replacement texts name. A macro nothing expands is judged by the names its replacement text holds, and it calls a name only where the name stands to be expanded: not inside braces, not as the target of a definition or after `\string`, and not as a quark (`\def\q{\q}`, compared and never expanded). A real run expands until TeX runs out of memory: `TeX capacity exceeded, sorry [main memory size]`.
 
+A loop with a test is reported too, where it comes back to the state it was in: `\loop\ifnum\n<5 \repeat` never changes `\n`. It is an error where TeX surely runs it, and a warning where only some runs do.
+
 Fix by adding the test that stops it, or by removing the self-reference.
 
 ### uninstalled-package

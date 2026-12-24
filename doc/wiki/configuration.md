@@ -173,6 +173,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.completion.tiers.primitive` | `2` | the engine's primitives |
 | `conventions.completion.unloaded` | `20` | names of packages not loaded yet that one completion offers (\begin{tikzpic} offers tikzpicture), below those in scope. Taking one loads it |
 | `conventions.completion.unloaded_min` | `3` | letters typed before names of packages not loaded are offered |
+| `conventions.completion.unloaded_seed` | `{}` | names of yours whose package the installation's index does not tell, commands with their backslash, each with the package to load. Used where installed |
 | `conventions.completion.wrap_math` | `true` | a math-only command completed in text is set in math (math.inline), the caret inside |
 | `conventions.csname.def` | `["csdef", "@namedef"]` | defining one by name |
 | `conventions.csname.edef` | `["csedef"]` | defining one by name with \edef |
@@ -333,6 +334,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.links.doi_resolver` | `"https://doi.org/"` | where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it |
 | `lints.links.host_interval_ms` | `500` | milliseconds between two requests to one host |
 | `lints.links.network` | `false` | ask the hosts for dead-link and moved-link. Only your own config or --set turns it on, never a project's |
+| `lints.links.private_hosts` | `false` | also ask hosts on this machine and its network (loopback, private, link-local addresses). Only your own config or --set turns it on |
 | `lints.links.redirects` | `5` | redirects followed before a link counts as giving no answer |
 | `lints.links.timeout` | `10` | seconds one request may take |
 | `lints.links.wait` | `30` | seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint |
@@ -386,7 +388,8 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `lsp.ahead_ms` | `15000` | how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead |
+| `lsp.ahead_ms` | `2000` | how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead |
+| `lsp.answer_ms` | `600` | how long an answer someone waits for takes at most: a completion, a hover, a signature, a definition, a code action, the start of a rename. Then what is known so far answers. 0 always waits for the full answer |
 | `lsp.client_check_ms` | `2000` | how often the server checks that its editor still runs, and exits when it is gone. 0 never checks |
 | `lsp.debounce_ms` | `100` | how long to wait after an edit before analyzing again. Lower answers sooner but runs more often |
 | `lsp.files_check_ms` | `2000` | how often an idle server looks whether a file its findings stand on changed on disk. 0 only listens to the editor |
@@ -460,7 +463,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `playground.check_delay` | `400` | how long the analysis waits after the last key, in ms. A command still being typed waits at least 1.5 s |
+| `playground.check_delay` | `400` | how long the analysis waits after the last key, in ms. A finding at the command being typed shows once the keys rested as long |
 | `playground.compile_after` | `1000` | how long the edits rest before a PDF build, in ms. 0 builds only on request. The Compile menu sets it too |
 | `playground.compile_rest` | `0` | with automatic compile on: how long the edits rest before a build on this machine's TeX (satex gui), in ms. 0 waits for the analysis |
 | `playground.complete_while_typing` | `true` | the completion list opens while typing. Off, only Ctrl+Space opens it |
@@ -536,7 +539,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `stream.after_ms` | `1000` | how long a run goes on before its first findings show |
+| `stream.after_ms` | `1000` | how long a run goes on before its first findings show. An error on a line just edited shows as soon as the line is read |
 | `stream.command_line` | `false` | whether satex lint on the command line shows them too. Off, its rules run once, after the last run of the build |
 | `stream.enabled` | `true` | hand on what a run found so far |
 | `stream.every_ms` | `2000` | how long a run goes on between two updates at least |
@@ -632,8 +635,8 @@ A package is cached per **read set**: the meanings, registers, hooks, options an
 - **Size**: a text a segment grew or edited is stored as the change to the text it began with. A replay checks that text by digest first. A site defined again in one segment keeps one fact.
 - **`satex cache build`** prepares the kernel and `cache.index.packages` (or named packages) for `cache.index.engines`, in parallel on `limits.threads`. It reports progress per package and only rebuilds stale ones (`--refresh` forces).
 - **Background builder** (`cache.background: ask|yes|no`, default `ask`). The first run on a terminal asks once whether satex may prepare the kernels and the installed packages in the background. The editor asks the same once. The answer goes into the global config. On yes, a detached process at the lowest priority runs `satex cache build --background`: the kernel of each engine cached here, then `cache.index.common`, then the packages this machine's runs loaded, then the `cache.index.most_loaded` (200) installed packages that load most often. There is one builder per cache directory. It takes no build lock, so a run never waits on it. It ends `full` when the cache directory reaches `limits.cache_size`, and it never evicts another cache to make room. Once it is done, full or failed, it does not start again until a new satex build. Without `nice` in `/usr/bin` or `/bin` it runs at normal priority, which `satex cache` shows. Only a terminal run whose input and output are both terminals asks, and never `install`, `query`, `gui` or an interactive trace. `satex cache` shows its state, `satex cache stop` stops it until `satex cache build --background` resumes it. `SATEX_NO_SETUP` or `CI` set never asks nor starts it.
-- **Pruning** keeps this build's kernel and the `cache.keep_versions` (4) kernels of other satex builds used last, with their packages. Then it trims to `limits.cache_size` (2 GiB), the least recently used first. Every use of a cache counts, also of a stored run or the trees' index. It runs after each store. `satex cache prune` does only that, and `--size 500MiB` trims further once.
-- **Checking** is `satex cache verify`: it decodes every kernel, package and stored run of this build and removes what does not decode. A run rebuilds what is missing. `satex cache` shows the directory's size, its files and the bound.
+- **Pruning** keeps this build's kernels and the kernels and packages of the `cache.keep_versions` (4) other satex builds used last. Builds of satex that share a directory, as a shell's and an editor's, keep their caches beside each other. Then it trims to `limits.cache_size` (2 GiB), the least recently used first. Every use of a cache counts, also of a stored run or the trees' index. It runs after each store. `satex cache prune` does only that, and `--size 500MiB` trims further once.
+- **Checking** is `satex cache verify`: it reads every cache of this build and removes the damaged ones. Each cache file ends in a digest of its name and bytes, so a run believes none that is damaged. It works as with an empty cache and stores the file again. `satex cache` shows the directory's size, its files and the bound.
 - **Keys** hold content, never times or locations. A kernel or package cache names its files relative to their TeX tree and checks each by a digest of its bytes. So it serves a tree at another prefix, a restored archive, another checkout path and another user. The cache directory itself may move. Answers of `kpsewhich` and of the engines are kept per program (by digest) and per environment (`HOME`, `PATH`, `TEX*`, `KPSE*`).
 - **On CI** restore the cache directory (`SATEX_CACHE`) before the run and save it after. A new satex version reads none of an older one's caches: `cache.keep_versions: 0` in the runner's own config drops them at the next prune.
 

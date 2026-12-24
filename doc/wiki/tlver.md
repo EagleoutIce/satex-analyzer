@@ -98,7 +98,7 @@ A program asks for this with `tlver::extract::on_demand(cache, root, packages)`.
 
 ### The base pack from GitHub
 
-`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-2` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another URL or a local file.
+`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-2` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another `https://` URL, then only with `--sha256`, or a local file.
 A database written by another extractor is refused as stale, never read.
 
 The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedule and by hand. Per TeX Live image it copies the tree out of the image, extracts it, and uploads the release's layer. A last job joins the layers, writes the pack and its checksum, and uploads them as a workflow artifact. Publishing them as a release asset is a manual step.

@@ -46,7 +46,7 @@ In CI, the [GitHub Action](ci.md) fails the step with `fail-on`.
 
 ## The build view of `satex compile`
 
-`satex compile` builds the PDF with the build system `compile.system` names. `--system NAME` picks another one: `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. `--incremental` (`-i`) is `--system satex`, which reruns the engine only while the auxiliary files change. `--view` opens the PDF in `compile.viewer` after the build.
+`satex compile` builds the PDF with the build system `compile.system` names. `--system NAME` picks another one: `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. A `latexmkrc`, `% arara:` directives and xindy styles are programs of the project: they run only with `--trust`, which is remembered for the folder, and with `compile.trust: true` in your own config. Without it SaTeX builds the document itself and says what it left out. `--system make`, `l3build` and `arara` ask for the project's own build. `--incremental` (`-i`) is `--system satex`, which reruns the engine only while the auxiliary files change. `--view` opens the PDF in `compile.viewer` after the build.
 
 Off a terminal `compile` prints `satex: label: text` lines, which scripts read. On a capable terminal (stderr is one, `TERM` is not `dumb`, `CI` is unset, at least 60x16) it opens a full-screen view for the build and closes it with the build. `--tui` and `--watch` keep it until `q`. `--no-tui` gives labelled lines and one progress line per pass instead. A build that wrote its PDF says `satex: wrote: m.pdf (3 pages)`, a failed one says no such line.
 

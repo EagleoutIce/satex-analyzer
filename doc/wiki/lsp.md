@@ -9,8 +9,10 @@ What `satex lsp` serves, how it decides what to offer and how to start it. For r
 ```sh
 satex lsp                    # stdio, the default every editor client speaks
 satex lsp --port 9257        # TCP instead, bound to 127.0.0.1
-satex lsp --port 9257 --host 0.0.0.0
+SATEX_LSP_TOKEN=secret satex lsp --port 9257 --host 0.0.0.0
 ```
+
+A client on TCP can read and write files as you. An address other machines reach therefore needs a secret in `SATEX_LSP_TOKEN`, which the client sends as `initializationOptions.token`. On `127.0.0.1` it is optional.
 
 **How it runs.**
 
@@ -78,7 +80,7 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | `satex/styleCandidates` | server to client | `{candidates}`: the rules that may be the project's style, for the prompt above |
 | `satex/typesetRows` | server to client | rows of the Typeset view while a run goes on and once it ends: `{uri, version, rows, part, more}`. A `preview` marks rows a later set replaces, `serial` a final set. `keep` and `base` say that the first `keep` rows of the set `serial = base` stand, `patch` replaces a paragraph of it. Sent only for the document named by `satex/analyze` `typeset` |
 | `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed. Used by the playground |
-| `satex/more` | server to client | other documents still wait for a `satex/analyze` of their own. Playground only |
+| `satex/more` | server to client | other documents, or work for a quiet moment (the arguments of the commands offered first), still wait for a `satex/analyze` of their own. Playground only |
 
 ### Completion
 

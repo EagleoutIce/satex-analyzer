@@ -29,7 +29,7 @@ Replace `vX.Y.Z` with the release tag you want to use, the action then installs 
 | `fail-on` | satex's default | Passed as `satex lint --fail-on`: `error`, `warning`, `incomplete` or `never`. The default fails on errors. |
 | `upload-sarif` | `false` | With `format: sarif`, upload the files to code scanning. |
 | `sarif-dir` | `satex-sarif` | Directory of the SARIF files, one per root document. |
-| `version` | the action's tag | A release tag such as `v1.2.3`, or `latest`. Any other ref uses `latest`. |
+| `version` | the action's tag | A release tag such as `v1.2.3`, or `latest`. Any other ref (a commit, `v1`) uses the release of that commit. The download must match the release's `SHA256SUMS`. |
 | `binary` | none | A satex binary to use instead of a download. |
 | `texlive` | `auto` | `auto` installs TeX Live only when the runner has none. `true` always, `false` never. |
 | `texlive-version` | `latest` | The release to install, a year or `latest`. |
@@ -74,11 +74,11 @@ The action keeps the exit code of `satex lint`. By default it is non-zero when t
 
 The action is a thin wrapper. Install the binary from a [release](https://github.com/EagleoutIce/satex-analyzer/releases), or use the container image `ghcr.io/eagleoutice/satex`, then run `satex lint --format github` (annotations) or `--format sarif`. Keep `SATEX_CACHE` between runs.
 
-The image holds LaTeX with the recommended packages and fonts, latexmk and the interpreted kernel, about 420 MB in all. Mount the project as the working directory. The second line serves the language server over TCP:
+The image holds LaTeX with the recommended packages and fonts, latexmk and the interpreted kernel, about 420 MB in all. Mount the project as the working directory. The second line serves the language server over TCP to clients that send the [secret](lsp.md) as `initializationOptions.token`:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/eagleoutice/satex lint -f main.tex
-docker run --rm -p 2087:2087 -v "$PWD:/work" ghcr.io/eagleoutice/satex lsp --host 0.0.0.0 --port 2087
+docker run --rm -p 127.0.0.1:2087:2087 -e SATEX_LSP_TOKEN=secret -v "$PWD:/work" ghcr.io/eagleoutice/satex lsp --host 0.0.0.0 --port 2087
 ```
 
-`docker build -t satex .` builds the image from the repository. `--build-arg TEX_PACKAGES=texlive-full` installs every TeX Live package, at about 5 GB more.
+The container runs as user `satex` (uid 1000). Where a build writes into a folder of another user, add `--user "$(id -u):$(id -g)"`. `docker build -t satex .` builds the image from the repository. `--build-arg TEX_PACKAGES=texlive-full` installs every TeX Live package, at about 5 GB more.

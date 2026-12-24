@@ -8,7 +8,7 @@
   - [IntelliJ](Intellij)
   - [Neovim, TeXstudio, others](Lsp#editor-setup)
 - [Lint rules](Lints)
-- [chktex warnings](Chktex-Coverage)
+  - [ChkTeX warnings](Chktex-Coverage)
 - [Queries](Queries)
 - [Debugging](Debugging)
 - [Types](Types)
