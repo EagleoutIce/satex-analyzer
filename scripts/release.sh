@@ -118,8 +118,6 @@ EOF
 # Update Cargo.toml
 swap "^version = \"${CURRENT_VERSION}\"" "version = \"${NEW_VERSION}\"" Cargo.toml editors/intellij/build.gradle.kts
 swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
-swap "^Current version: ${CURRENT_VERSION}\." "Current version: ${NEW_VERSION}." README.md
-swap "^satex ${CURRENT_VERSION}$" "satex ${NEW_VERSION}" README.md
 (cd editors/vscode && npm version --no-git-tag-version --allow-same-version "$NEW_VERSION" > /dev/null)
 
 # Update Cargo.lock
@@ -131,7 +129,7 @@ echo ""
 echo "Files changed:"
 echo "  - Cargo.toml (version: $CURRENT_VERSION -> $NEW_VERSION)"
 echo "  - Cargo.lock (updated)"
-echo "  - CITATION.cff, README.md, editors/vscode, editors/intellij"
+echo "  - CITATION.cff, editors/vscode, editors/intellij"
 echo "  - CHANGELOG.md (Unreleased -> v${NEW_VERSION})"
 echo "  - doc/release-notes/${NEW_VERSION}.md (created)"
 echo ""
