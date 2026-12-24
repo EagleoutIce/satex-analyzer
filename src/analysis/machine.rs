@@ -2613,6 +2613,8 @@ pub(crate) struct Scratch {
     /// Where the source stood as a drive's paths last became one, and the steps by then
     /// ([`Machine::paths_met`]).
     pub(crate) met: (u64, u64),
+    /// How many conditionals known values decided so far. Only monotone.
+    pub(crate) decided: u64,
     /// The loops met since then, for telling those that get somewhere from those that go round.
     pub(crate) followed: HashMap<LoopId, explore::Followed>,
     /// The loops whose summary this path continues: never dropped as their re-entry.

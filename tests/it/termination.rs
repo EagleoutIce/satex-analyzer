@@ -1192,6 +1192,22 @@ Some text with microtype protrusion and expansion.
         assert!(a.forks <= 2 * u64::from(SITE_FORKS), "{} forks", a.forks);
     }
 
+    /// A loop a known test ends is followed to its end, however often an undecided test in it parts paths that meet
+    /// again: `limits.site_forks` counts the choices since they last did.
+    #[test]
+    fn arms_that_meet_in_a_counted_loop_spend_no_fork_budget() {
+        let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\count1=\\pdfelapsedtime
+\\def\\x{\\ifnum\\count1>\\count2 \\count3=1 \\fi\\advance\\count2 1 \\ifnum\\count2<100 \\expandafter\\x\\fi}\\x
+\\edef\\R{\\the\\count2}
+";
+        let mut cfg = super::cfg(1_000_000);
+        cfg.limits.site_forks = 4;
+        let a = Machine::analyze(source, None, &cfg);
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        assert!(!codes.contains(&"site-forks-widened"), "{codes:?}");
+        assert_eq!(crate::support::body(&a, "R"), "100", "{codes:?}");
+    }
+
     /// A widened conditional runs what its arms may do, but a `\let` separator (expl3's
     /// `\__int_sep:`) after `\expandafter` defines nothing: the name past it expands first. An alias
     /// of `\number` there keeps its meaning.

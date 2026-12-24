@@ -1479,6 +1479,7 @@ impl Machine<'_> {
                 let site = CondSite(self.stood_at(t.span));
                 let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(kind), many: false, site };
                 let by = self.fast_sym(t).filter(|_| lists.record);
+                self.scratch.decided += 1;
                 if holds {
                     *steps += read + 1;
                     if let Some(by) = by {
@@ -2511,6 +2512,7 @@ impl Machine<'_> {
         };
         let Some((found, end, passed, _, align)) = skipped else { return self.fast_give_back(lists, t, taken, steps) };
         *steps += passed;
+        self.scratch.decided += 1;
         lists.align += align;
         let site = CondSite(self.stood_at(t.span));
         let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(17), many: false, site };

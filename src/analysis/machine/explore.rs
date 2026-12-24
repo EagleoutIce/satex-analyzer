@@ -219,6 +219,8 @@ struct Loop {
 pub(crate) struct Followed {
     /// How often all paths were one again after the loop was met, or its choice was refused.
     meets: u32,
+    /// [`super::Scratch::decided`] at the last of them.
+    decided: u64,
     /// A round left the state it began in, but for unknown text: later rounds count as passes.
     idle: bool,
     /// Its choice got `limits.site_forks` afresh, once, for the summary ([`Machine::forks_to_summarize`]).
@@ -872,6 +874,7 @@ impl Machine<'_> {
                     self.env.part(&mut fresh);
                     paths.heads.clear();
                     paths.fork = Some(fresh);
+                    self.paths_met(&mut paths);
                 } else {
                     paths.fork = Some(fork);
                 }
@@ -888,25 +891,33 @@ impl Machine<'_> {
         self.enclosing_unknown_arm = enclosing;
     }
 
-    /// All paths of a drive are one again: no arm left a loop it met, so the run itself decides
+    /// All paths of a drive are one again, but for dropped ones: no arm left a loop it met, so the run itself decides
     /// whether another pass comes (`\foreach` around an undecided `\if`), and that pass is a call
     /// of its own. Such passes start from the exact join of the last one, where a summary leaves
     /// the rest to run on unknown text: pgf parted 30 times as many paths on it as in 6 passes.
     /// Only while they get somewhere: once a round changed nothing but unknown text ([`Machine::goes_round`]),
-    /// or past `limits.loop_steps` steps with no source read, they count as passes.
+    /// or past `limits.loop_steps` steps with no source read, they count as passes. A choice whose arms all met parts
+    /// no more paths than one: its site gets `limits.site_forks` afresh, unless no known test came since it was met
+    /// last. Then nothing satex knows ends the loop. amsmath reads a display as one line of the document and asks for
+    /// the largest box in every cell.
     fn paths_met(&mut self, paths: &mut Paths) {
         if self.passes_spent() {
             return;
         }
         let mut followed = std::mem::take(&mut self.scratch.followed);
         let (mut met, mut idle): (Vec<LoopId>, Vec<LoopId>) = Default::default();
+        let line = self.guard_key(self.position_span());
         for id in paths.loops.iter().chain(&paths.stopped).map(|l| l.id) {
             if met.contains(&id) {
                 continue;
             }
             met.push(id);
-            if self.goes_round(followed.entry(id).or_default()) {
+            let loop_ = followed.entry(id).or_default();
+            let tested = std::mem::replace(&mut loop_.decided, self.scratch.decided) != self.scratch.decided;
+            if self.goes_round(loop_) {
                 idle.push(id);
+            } else if tested {
+                self.guard.forks.remove(&(line, id.0));
             }
         }
         self.scratch.followed = followed;

@@ -486,6 +486,47 @@ fn a_build_run_holds_no_earlier_run() {
     assert!(two * 5 <= one * 7, "two runs peak at {two} MiB, one at {one} MiB");
 }
 
+/// Intuition: amsmath asks in every cell of a display whether its box is the largest so far. A fraction or matrix is
+/// of a size satex only bounds, so both answers are followed, and they meet at the `\fi`: a row costs the same on a
+/// page of any length. Bug pinned: a display is one line of the document, so `limits.site_forks` ran out after some
+/// rows. The next ones ran on unknown text, for ten times the steps and with errors TeX never raises.
+#[test]
+fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
+    const ROWS: usize = 6;
+    const LONGER: usize = 8;
+    if !crate::support::installed() {
+        return;
+    }
+    let steps = |body: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        let analysis = run("display-rows", &source);
+        without("display-rows", &analysis, &["site-forks-widened", "undecided-condition"]);
+        analysis_steps(&analysis)
+    };
+    // An error only one path meets: that path waits for the end, and the display is as cheap.
+    let dropped = "\\ifnum\\pdfuniformdeviate2=0 \\undefined\\fi\n\n";
+    let displays = [
+        ("", "align*", "", r"\frac{a}{b} & \begin{matrix} 1 & 2 \end{matrix}"),
+        ("", "align", "", r"\frac{a}{b} & \frac{a}{b}"),
+        ("", "alignat*", "{2}", r"\frac{a}{b} & \frac{a}{b} & \frac{a}{b} & \frac{a}{b}"),
+        ("", "gather", "", r"\frac{a}{b}"),
+        ("", "align*", "", r"x & \frac{\begin{matrix} 1 & 2 \end{matrix}}{\begin{matrix} 1 & 2 \end{matrix}}"),
+        ("", "align*", "", r"x & \frac{\frac{\frac{a}{b}}{\text{c}}}{\binom{a}{\sqrt{b}}}"),
+        (dropped, "align*", "", r"\frac{a}{b} & \begin{matrix} 1 & 2 \end{matrix}"),
+    ];
+    for (before, name, argument, row) in displays {
+        let page = steps(&format!("{before}x"));
+        let of = |rows: usize| {
+            let rows = vec![row; rows].join("\\\\\n");
+            steps(&format!("{before}\\begin{{{name}}}{argument}\n{rows}\n\\end{{{name}}}")) - page
+        };
+        let (short, long) = (of(ROWS), of(LONGER * ROWS));
+        assert!(long <= short * LONGER as u64, "{name} of {row}: {short} steps, {LONGER} times as long {long}");
+    }
+}
+
 /// A build whose second run a budget stops reports run 1, rerun from the files it read
 /// ([`a_build_run_holds_no_earlier_run`]). Run 1 defines `\First`; run 2 reads the `.aux`
 /// it wrote and loops past `limits.steps`. The report is run 1's, decoded whole, and says

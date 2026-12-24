@@ -837,6 +837,7 @@ impl Machine<'_> {
     ) {
         let base = base.min(self.conds.len());
         let dep = on.is_some();
+        self.scratch.decided += u64::from(!dep);
         let open = |m: &mut Self, limit: CondLimit, at: usize| {
             if let Some(on) = on {
                 let dep = ControlDep { on, taken: holds };
@@ -1066,6 +1067,7 @@ impl Machine<'_> {
         on: Option<crate::engine::env::NodeId>,
     ) {
         self.record_with(Step::Branch, by, span, || Some(format!("case {n}")));
+        self.scratch.decided += u64::from(on.is_none());
         let mut remaining = if n < 0 { i64::MAX } else { n };
         let base = base.min(self.conds.len());
         let mut marks = Vec::new();
