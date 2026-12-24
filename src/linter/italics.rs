@@ -309,8 +309,13 @@ fn zero_italic_correction(report: &mut Report) {
         let next = view.char_at(at + 1).filter(|b| *b != ' ' && view.beside(at + 1));
         let same = view.font(at).zip(view.font(at + 1)).filter(|(x, y)| x == y);
         let parted = next.is_some_and(|b| same.is_none_or(|(font, _)| fonts.joins(font, c, b)));
-        // Two spaces around it are two glues, which TeX reads as one once nothing parts them (tex.web § 354).
-        let spaced = c == ' ' && view.char_at(at + 1) == Some(' ');
+        // The spaces around it are glues of their own: without it TeX reads two as one (tex.web § 354), and a cell, a
+        // title or a paragraph drops the one at its end (§ 1105).
+        let (after, beside) = (view.char_at(at + 1), view.beside(at + 1));
+        let spaced = match c {
+            ' ' => !beside || after.is_none_or(|b| b == ' '),
+            _ => !beside && after == Some(' '),
+        };
         let applicability = if parted || spaced { Applicability::Unsafe } else { Applicability::Safe };
         findings.push(Stray { span, name, message: why, applicability });
     }

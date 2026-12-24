@@ -49,8 +49,7 @@ pub(crate) fn fix_files(name: &str, files: &[(&str, &str)], code: &str, unsafe_f
     let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
     assert!(!records.is_empty(), "{code} reports nothing");
     assert!(records.iter().any(|r| r.get("edits").is_some()), "{code} has no edits: {records:?}");
-    let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, unsafe_fixes);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, unsafe_fixes);
     apply::write(&outcome).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     Fixed { dir, text, remaining: outcome.remaining }
@@ -128,8 +127,7 @@ fn a_fix_never_deletes_the_label_a_reference_fix_names() {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let keep = |r: &Record| r["origin"] == "document";
-    let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     let (_, text) = outcome.changed.values().next().expect("a fix applied");
     assert!(text.contains("\\label{sec:intro}") && text.contains("ref{sec:intro}"), "{text}");
     assert!(!outcome.remaining.iter().any(|r| r["code"] == "undefined-reference"), "{text}");
@@ -334,8 +332,7 @@ fn option_clash_moves_the_options_to_the_first_load() {
     let keep = |r: &Record| {
         matches!(r["code"].as_str(), Some("option-clash" | "duplicate-package")) && r["origin"] == "document"
     };
-    let outcome =
-        apply::fixpoint(analysis.file_name(analysis.main_file), &cfg, satex::linter::lint(&analysis), &keep, true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     apply::write(&outcome).unwrap();
     let fixed = Fixed { text: std::fs::read_to_string(&path).unwrap(), dir, remaining: outcome.remaining };
     assert_eq!(outcome.rounds, 2);
@@ -745,8 +742,7 @@ fn typography_fixes_introduce_nothing_new() {
         let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
         let analysis = Machine::analyze(&source, Some(&path), &cfg);
         let select = |record: &Record| record["origin"] == "document";
-        let main = analysis.file_name(analysis.main_file).to_string();
-        let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &select, true);
+        let outcome = crate::support::fixpoint(&analysis, &cfg, &select, true);
         assert!(
             outcome.rounds < apply::MAX_ROUNDS,
             "{name}: fixing never settled in {} rounds, so two rules cycle",
@@ -1066,8 +1062,7 @@ fn fixes_of_one_round_that_clash_go_in_one_at_a_time() {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let keep = |r: &Record| r["origin"] == "document";
-    let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     apply::write(&outcome).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\\label{s:a}") && text.contains("\\ref{s:a}"), "{text}");
@@ -1317,8 +1312,7 @@ fn missing_end_fix_is_idempotent() {
     let cfg = crate::support::config();
     let analysis = Machine::analyze(&std::fs::read_to_string(&path).unwrap(), Some(&path), &cfg);
     let keep = |_: &Record| true;
-    let main = analysis.file_name(analysis.main_file).to_string();
-    apply::write(&apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true)).unwrap();
+    apply::write(&crate::support::fixpoint(&analysis, &cfg, &keep, true)).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(text.matches("\\bye").count() <= 1, "{text}");

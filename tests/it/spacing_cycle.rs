@@ -78,8 +78,7 @@ fn each_spacing_fix_restores_the_clean_text() {
         let records = found(&analysis, code);
         assert_eq!(records.len(), 1, "{code} on `{wrong}`: {records:?}");
         let keep = |r: &Record| r["code"] == *code && r["origin"] == "document";
-        let main = analysis.file_name(analysis.main_file).to_string();
-        let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
+        let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
         apply::write(&outcome).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), CLEAN, "{code}: fixing `{wrong}`");
     }

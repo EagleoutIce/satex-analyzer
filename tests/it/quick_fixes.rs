@@ -305,8 +305,7 @@ fn a_recovery_brace_before_right_is_no_fix() {
     let records: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
     let raised = |r: &&satex::queries::query::Record| r["code"] == "raised-error" && r.get("edits").is_some();
     assert!(records.iter().filter(raised).all(|r| r["applicability"] != "safe"), "{records:?}");
-    let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = satex::linter::apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     let (_, text) = outcome.changed.values().next().expect("the delimiter fix applied");
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(text, "\\documentclass{article}\n\\begin{document}\n$\\left\\{ x \\right\\}$\n\\end{document}\n");
@@ -353,8 +352,7 @@ fn an_entry_a_second_document_may_cite_is_never_deleted() {
     let analysis = satex::analysis::machine::Machine::analyze(&first, Some(&path), &cfg);
     let keep = |r: &satex::queries::query::Record| r["code"] == "uncited-bibliography-entry";
     let records: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
-    let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = satex::linter::apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     let bib = std::fs::read_to_string(dir.join("refs.bib")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!records.is_empty(), "the finding stays");

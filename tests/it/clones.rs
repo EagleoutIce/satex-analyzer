@@ -105,7 +105,7 @@ fn figures_differing_in_values_get_one_macro() {
     let before = errors(&analysis);
     let main = analysis.file_name(analysis.main_file).to_string();
     let keep = |r: &Record| r["code"] == "clones";
-    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     apply::write(&outcome).unwrap();
     let fixed = std::fs::read_to_string(&main).unwrap();
     assert!(fixed.contains("\\newcommand{\\figureblock}[4]{\\begin{figure}[ht]"), "{fixed}");
@@ -373,8 +373,7 @@ fn a_block_does_not_begin_with_an_option_of_the_environment_before_it() {
     let (_project, analysis) = analyze("option", &source, &cfg);
     assert!(!clones(&analysis).is_empty());
     let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome =
-        apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &|r: &Record| r["code"] == "clones", true);
+    let outcome = crate::support::fixpoint(&analysis, &cfg, &|r: &Record| r["code"] == "clones", true);
     apply::write(&outcome).unwrap();
     let fixed = std::fs::read_to_string(&main).unwrap();
     assert!(fixed.contains("\\newcommand{\\centeringblock}"), "{fixed}");

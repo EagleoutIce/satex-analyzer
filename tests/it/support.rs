@@ -2,8 +2,27 @@
 #![allow(dead_code)]
 
 use satex::analysis::machine::Analysis;
+use satex::linter::apply::{self, Outcome};
 use satex::project::config::{Cache, Config, Load, Texmf};
+use satex::queries::query::Record;
 use std::path::{Path, PathBuf};
+
+/// `apply::fixpoint` as every fix test runs it. The safe fixes among those `keep` picks go first, alone: SaTeX's own
+/// page text must stay for each, else one is not safe. Works without TeX.
+pub fn fixpoint(analysis: &Analysis, cfg: &Config, keep: &dyn Fn(&Record) -> bool, unsafe_fixes: bool) -> Outcome {
+    let main = analysis.file_name(analysis.main_file);
+    let read = apply::read(analysis);
+    let judged = |outcome: Outcome| {
+        let changing: Vec<_> = outcome.skipped.iter().filter(|s| s.why.contains(apply::CHANGED)).collect();
+        let told: Vec<String> = changing.iter().map(|s| format!("{} at {}", s.code, s.place)).collect();
+        assert!(told.is_empty(), "safe fixes that change what the page reads: {told:?}");
+        outcome
+    };
+    if unsafe_fixes && read.0.iter().any(|r| keep(r) && apply::applicable(r, false)) {
+        judged(apply::fixpoint(main, cfg, read.clone(), keep, false));
+    }
+    judged(apply::fixpoint(main, cfg, read, keep, unsafe_fixes))
+}
 
 /// `Config::default()` with `limits.seconds = 0`: tests are bounded only by step limits,
 /// so machine load cannot change them. Use it for any config that drives an analysis.

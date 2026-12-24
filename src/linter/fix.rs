@@ -1332,7 +1332,9 @@ pub(super) fn parted(text: &Text, mut edit: Edit, lone: bool) -> Edit {
         head.len() < t.len() && (head.len() - head.trim_end_matches('\\').len()) % 2 == 1
     };
     let next = after.chars().next();
-    if control_word(before) {
+    let blank_next = next.is_some_and(char::is_whitespace);
+    // the blanks a control word took before the cut do not end its reach either (`\foo \/ bar`)
+    if control_word(before) || blank_next && control_word(before.trim_end_matches([' ', '\t', '\n'])) {
         match next {
             Some(c) if letter(c) => edit.replacement = " ".into(),
             Some(c) if c.is_whitespace() && !control_word(cut) && !cut.starts_with(char::is_whitespace) => {
@@ -1549,6 +1551,8 @@ mod parted_tests {
         for (text, cut, want) in [
             ("\\foo\\/bar", "\\/", "\\foo bar"),
             ("\\foo\\/ bar", "\\/", "\\foo{} bar"),
+            ("\\foo \\/ bar", "\\/", "\\foo {} bar"),
+            ("\\foo \\/bar", "\\/", "\\foo bar"),
             ("\\foo\\relax bar", "\\relax", "\\foo bar"),
             ("\\foo\\/, bar", "\\/", "\\foo, bar"),
             ("\\\\foo\\/bar", "\\/", "\\\\foobar"),

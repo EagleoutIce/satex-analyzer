@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value as Json;
 
-use crate::analysis::machine::Machine;
+use crate::analysis::machine::{Analysis, Machine};
 use crate::linter::fix::{Applicability, Edit, Pos, Text};
 use crate::project::config::Config;
 use crate::queries::query::Record;
@@ -19,6 +19,9 @@ pub const MAX_ROUNDS: usize = 8;
 /// Rounds undone at most, each one analysis for nothing.
 const MAX_UNDONE: usize = 16;
 
+/// Why a safe fix was undone that [`read`] shows to change the page.
+pub const CHANGED: &str = "the page would read otherwise";
+
 /// One finding's fix, as its record carries it.
 #[derive(Clone)]
 struct Planned {
@@ -27,6 +30,8 @@ struct Planned {
     code: String,
     place: String,
     edits: Vec<Edit>,
+    /// It keeps what the page reads ([`Applicability::Safe`]).
+    safe: bool,
     /// What tells its finding from others ([`site`]).
     site: Site,
 }
@@ -78,6 +83,7 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
                 code: record.get("code").and_then(Json::as_str).unwrap_or_default().to_string(),
                 place: place(record),
                 edits: edits.filter(|edits| !edits.is_empty())?,
+                safe: applicable(record, false),
                 site: site(record),
             })
         })
@@ -171,14 +177,32 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
     applied
 }
 
-/// The findings of the document with `texts` in place of the files.
-fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>) -> Option<Vec<Record>> {
+/// The findings of a run, and what its pages read: the characters set, a line per paragraph, one space for several.
+pub fn read(analysis: &Analysis) -> (Vec<Record>, String) {
+    let text = &analysis.facts.text;
+    let (taken, mut pars) = (text.taken(), text.pars.iter().peekable());
+    let taken: crate::fixed::HashSet<u32> = taken.into_iter().collect();
+    let mut page = String::new();
+    for (i, c) in (0u32..).zip(text.chars.chars()) {
+        if std::iter::from_fn(|| pars.next_if(|end| **end <= i)).count() > 0 && !page.is_empty() {
+            page.truncate(page.trim_end().len());
+            page.push('\n');
+        }
+        if c != ' ' || !taken.contains(&i) && !page.is_empty() && !page.ends_with([' ', '\n']) {
+            page.push(c);
+        }
+    }
+    page.truncate(page.trim_end().len());
+    (crate::linter::lint(analysis), page)
+}
+
+/// [`read`] of the document with `texts` in place of the files.
+fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>) -> Option<(Vec<Record>, String)> {
     for (path, text) in texts {
         crate::project::overlay::set(Path::new(path), text.clone());
     }
     let source = crate::project::overlay::read_to_string(Path::new(main)).ok()?;
-    let analysis = Machine::analyze(&source, Some(Path::new(main)), cfg);
-    Some(crate::linter::lint(&analysis))
+    Some(read(&Machine::analyze(&source, Some(Path::new(main)), cfg)))
 }
 
 /// Whether `after` holds an error or warning, by rule and message, that `before` lacks.
@@ -259,6 +283,8 @@ struct State {
     texts: BTreeMap<String, String>,
     /// All findings of `texts`.
     found: Vec<Record>,
+    /// What its pages read ([`read`]).
+    page: String,
     applied: usize,
     rounds: usize,
     skipped: Vec<Skipped>,
@@ -266,10 +292,11 @@ struct State {
 }
 
 impl State {
-    /// Leave `fix` out from here on, for the errors it added or the finding it left.
-    fn refuse(&mut self, fix: Planned, more: usize) {
+    /// Leave `fix` out from here on, for the errors it added, the page it changed or the finding it left.
+    fn refuse(&mut self, fix: Planned, more: usize, reads: bool) {
         self.refused.insert(identity(&fix, &self.texts));
         let why = match more {
+            0 if !reads => format!("was undone: {CHANGED}"),
             0 => "was undone: its finding stays".to_string(),
             n => format!("was undone: {} more", crate::util::plural(n, "error")),
         };
@@ -281,16 +308,17 @@ impl State {
         for (path, text) in originals {
             before.texts.entry(path.clone()).or_insert_with(|| text.clone());
         }
-        before.refuse(fix, errors(&self.found).saturating_sub(errors(&before.found)));
+        before.refuse(fix, errors(&self.found).saturating_sub(errors(&before.found)), true);
         *self = before;
     }
 }
 
 /// Fix and re-analyze until no fix applies, none changes anything, or
-/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `found` all of its findings.
+/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `found` what [`read`] gives of it.
 /// `select` keeps those to fix.
 ///
-/// A round stands only if each of its fixes removed its finding and the document has no more errors than before.
+/// A round stands only if each of its fixes removed its finding, the document has no more errors than before, and,
+/// with safe fixes alone, the pages read the same ([`read`]).
 /// Else its text goes back and the fixes at fault are out, or, with none known, fewer of them go in together: each
 /// holds for the text before the round, not for the others' results (one deletes a `\label` another's `\ref` names).
 ///
@@ -300,13 +328,14 @@ impl State {
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
-    found: Vec<Record>,
+    (found, page): (Vec<Record>, String),
     select: &dyn Fn(&Record) -> bool,
     unsafe_fixes: bool,
 ) -> Outcome {
     let mut now = State {
         texts: BTreeMap::new(),
         found,
+        page,
         applied: 0,
         rounds: 0,
         skipped: Vec::new(),
@@ -343,7 +372,7 @@ pub fn fixpoint(
             if done.is_empty() || now.texts == before {
                 break 'rounds;
             }
-            let Some(next) = analyze(main, cfg, &now.texts) else {
+            let Some((next, page)) = analyze(main, cfg, &now.texts) else {
                 now.texts = before;
                 break 'rounds;
             };
@@ -351,13 +380,14 @@ pub fn fixpoint(
             let more = errors(&next).saturating_sub(errors(&now.found));
             let alone = done.len() == 1;
             let uncovers = more > 0 && alone && done[0].rank == 0 && trial.is_none();
-            if !stays.contains(&true) && (uncovers || more == 0 && (alone || !new_errors(&now.found, &next))) {
+            let reads = page == now.page || !done.iter().all(|fix| fix.safe);
+            if !stays.contains(&true) && reads && (uncovers || more == 0 && (alone || !new_errors(&now.found, &next))) {
                 if uncovers {
                     trial = Some((State { texts: before, ..now.clone() }, done[0].clone()));
                 }
                 now.applied += done.len();
                 now.skipped.append(&mut put_off);
-                now.found = next;
+                (now.found, now.page) = (next, page);
                 trial = trial.filter(|(start, _)| errors(&now.found) > errors(&start.found));
                 break;
             }
@@ -369,7 +399,7 @@ pub fn fixpoint(
                 done.drain(..).partition(|_| stays.next() == Some(true) && more == 0 || alone);
             let refuse = !out.is_empty();
             for fix in out {
-                now.refuse(fix, more);
+                now.refuse(fix, more, reads);
             }
             fixes = kept;
             if !refuse {
@@ -387,7 +417,7 @@ pub fn fixpoint(
         now.roll_back(failed, &originals);
     }
     crate::project::overlay::clear();
-    let State { texts, found, applied, rounds, skipped, refused } = now;
+    let State { texts, found, applied, rounds, skipped, refused, .. } = now;
     let open =
         [false, true].map(|all| open(&found, all).iter().filter(|f| !refused.contains(&identity(f, &texts))).count());
     let changed = texts
@@ -604,6 +634,7 @@ mod tests {
             code: code.into(),
             place: "1".into(),
             edits: vec![edit],
+            safe: true,
             site: (code.into(), String::new(), "virtual.tex".into(), Pos::new(1, 1)),
         };
         let mut texts = BTreeMap::from([("virtual.tex".to_string(), "abcdef\n".to_string())]);

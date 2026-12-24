@@ -117,8 +117,7 @@ fn fix(dir: &Path, files: &Files, keep: &dyn Fn(&Record) -> bool) -> Outcome {
     let path = dir.join("doc.tex");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(&files[0].1, Some(&path), &cfg);
-    let main = analysis.file_name(analysis.main_file).to_string();
-    apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), keep, false)
+    crate::support::fixpoint(&analysis, &cfg, keep, false)
 }
 
 /// The page text pdflatex sets of the project in `dir`, None without a PDF, and the errors it names.
@@ -299,7 +298,8 @@ fn a_fix_that_does_not_help_is_undone() {
     files.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
     let path = dir.join("doc.tex");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    // A finding no edit removes, and one whose edit raises an error.
+    // A finding no edit removes, one whose edit raises an error, and one whose edit changes the page.
+    let page = apply::read(&Machine::analyze(&files[0].1, Some(&path), &cfg)).1;
     let edit = |replacement: &str| {
         let at = serde_json::json!({"line": 3, "col": 1});
         serde_json::json!([{"path": path, "start": at, "end": at, "replacement": replacement}])
@@ -314,8 +314,8 @@ fn a_fix_that_does_not_help_is_undone() {
         vec![r]
     };
     let main = path.to_str().unwrap();
-    for (text, applied) in [("\\undefinedhere ", 0), ("\\undefinedhere\\undefinedtoo ", 0), ("y", 1)] {
-        let outcome = apply::fixpoint(main, &cfg, planted(text), &|_| true, false);
+    for (text, applied) in [("\\undefinedhere ", 0), ("\\undefinedhere\\undefinedtoo ", 0), ("y", 0), ("\\relax ", 1)] {
+        let outcome = apply::fixpoint(main, &cfg, (planted(text), page.clone()), &|_| true, false);
         assert_eq!(outcome.applied, applied, "{text}");
         assert_eq!(outcome.changed.len(), applied, "{text}");
         assert_eq!(outcome.skipped.len(), 1 - applied, "{text}");
@@ -341,8 +341,8 @@ fn a_fix_may_uncover_errors_only_if_they_get_fixed() {
     let error = |r: &Record| r["severity"] == "error";
     let first = |r: &Record| error(r) && r["line"] == 3 && r["col"] == 1;
     let run = |select: &dyn Fn(&Record) -> bool| {
-        let found = satex::linter::lint(&Machine::analyze(&files[0].1, Some(&path), &cfg));
-        assert!(found.iter().any(first), "no error at \\sum");
+        let found = apply::read(&Machine::analyze(&files[0].1, Some(&path), &cfg));
+        assert!(found.0.iter().any(first), "no error at \\sum");
         apply::fixpoint(main, &cfg, found, select, true)
     };
     let all = run(&error);
