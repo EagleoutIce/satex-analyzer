@@ -4828,11 +4828,11 @@ mod tests {
     }
 
     /// Intuition: a typo in `--set` is fixed from the options where the path stops. Bug pinned:
-    /// `limits.memry` was answered with no option to try instead.
+    /// `limits.memry` was answered with no option to try instead, then with `memory`, which cannot be typed as it is.
     #[test]
     fn set_names_the_options_where_an_unknown_path_stops() {
         let e = Config::default().set("limits.memry", "1G").unwrap_err();
-        assert!(e.ends_with("Did you mean `memory`?"), "{e}");
+        assert!(e.ends_with("Did you mean `limits.memory`?"), "{e}");
         let e = Config::default().set("limits.xyzzy", "1").unwrap_err();
         assert!(e.contains("Options there:") && e.contains("memory"), "{e}");
     }
