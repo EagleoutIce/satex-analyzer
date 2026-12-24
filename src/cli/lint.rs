@@ -43,7 +43,9 @@ pub fn failure(records: &[Record], analysis: &crate::analysis::machine::Analysis
         FailOn::Error | FailOn::Incomplete => (count(&["error"]), "error"),
         FailOn::Warning => (count(&["error", "warning"]), "error or warning"),
     };
-    match (found, fail_on == FailOn::Incomplete && analysis.coverage().partial()) {
+    // the printed verdict and this one are one function
+    let incomplete = || crate::cli::render::incomplete(analysis, crate::cli::render::unchecked(records)).is_some();
+    match (found, fail_on == FailOn::Incomplete && incomplete()) {
         ((0, _), false) => None,
         ((0, _), true) => Some("the run did not read the whole document".into()),
         ((n, what), _) => Some(format!(
@@ -150,14 +152,15 @@ pub fn run(
         anstream::eprintln!("{summary}");
         return Ok(Output::Done);
     }
-    apply::write(&outcome)?;
-    if context.format.is_text() {
-        let _ = write!(out, "{}", render::lint(&outcome.remaining, context.links, true));
-        let _ = writeln!(out, "{}", render::label(&summary));
-        return Ok(Output::Done);
+    // a rename over a read-only file would lift the protection
+    let protected = |p: &str| std::fs::metadata(p).is_ok_and(|m| m.permissions().readonly());
+    if let Some(path) = outcome.changed.keys().find(|p| protected(p)) {
+        return Err(format!("{path} is read-only: nothing was fixed"));
     }
-    anstream::eprintln!("{summary}");
-    Ok(Output::Lint(outcome.remaining))
+    apply::write(&outcome)?;
+    let changed = !outcome.changed.is_empty();
+    // the caller ends it like every lint: listing, verdict, exit code
+    Ok(Output::Fixed { remaining: outcome.remaining, summary, changed })
 }
 
 /// `fixed 3 in 2 rounds, 4 remaining (1 more with --unsafe-fixes)`, and a

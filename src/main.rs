@@ -181,7 +181,7 @@ fn main() {
     // an engine pass latexmk starts through snapshots (src/cli/snap.rs)
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).is_some_and(|f| f == satex::cli::snap::WRAP) {
-        let args: Vec<String> = std::env::args().skip(2).collect();
+        let args: Vec<String> = std::env::args_os().skip(2).map(|a| a.to_string_lossy().into_owned()).collect();
         std::process::exit(satex::cli::snap::wrap(&args));
     }
     // a reader that went away (`satex compile | head`) ends the run as SIGPIPE would, not as a panic:
@@ -234,8 +234,9 @@ fn main() {
         }
     };
     if let Err(message) = run().and_then(|()| satex::cli::out::written()) {
-        // no message glued to a live row
+        // no message glued to a live row, and none inside what stdout still holds
         satex::util::progress::finish();
+        let _ = satex::cli::out::stdout().flush();
         let message = render::terminal_safe(&without_os_code(&message));
         match satex::util::progress::terminal(io::stderr()) {
             true => {
@@ -474,12 +475,19 @@ fn run() -> Result<(), String> {
             return Ok(());
         }
     };
+    // before a query that is a command of its own is folded into it, which drops what it does not take
+    if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, args, .. }) =
+        &cli.command
+    {
+        satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref(), args)?;
+    }
     // the queries that were commands: the command runs, and a hidden old name says what replaces it
     if let Some(note) = cli.command.as_ref().and_then(Command::alias_note) {
         anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
     }
     cli.command = cli.command.take().map(|c| c.folded(cli.format));
-    cli.set = every_set(std::env::args().skip(1), std::mem::take(&mut cli.set));
+    let words = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
+    cli.set = every_set(words, std::mem::take(&mut cli.set));
     // `satex lint DOCUMENT` and `satex compile DOCUMENT`: the document as `-f` names it
     if let Some(Command::Compile { document: Some(doc), .. } | Command::Lint { document: Some(doc), .. }) = &cli.command
     {
@@ -500,10 +508,6 @@ fn run() -> Result<(), String> {
                 eprintln!("satex: {flag} has no effect here: the command runs no analysis");
             }
         }
-    }
-    if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, .. }) = &cli.command
-    {
-        satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref())?;
     }
     // a query's words are names: a file among them would be passed over (`clones` compares folders)
     if let Some(Command::Query { name, args, .. }) = &cli.command
@@ -549,6 +553,11 @@ fn run() -> Result<(), String> {
         satex::util::progress::disable();
     }
 
+    // `satex -f main.tex` in a script must not pass for a checked document
+    if let (None, false, Some(file)) = (&cli.command, cli.version, &cli.file) {
+        let why = format!("no command: to check the document, run `satex lint -f {}`", file.display());
+        <Cli as clap::CommandFactory>::command().error(clap::error::ErrorKind::MissingSubcommand, why).exit();
+    }
     if cli.version || cli.command.is_none() {
         if !matches!(cli.format, Format::Text | Format::Json) {
             return Err(format!("`--format {}` does not apply to `--version`. Try text or json", cli.format.as_str()));
@@ -567,6 +576,11 @@ fn run() -> Result<(), String> {
     }
     // before anything of the document is in memory
     let _turn = std::env::var_os(satex::cli::compile::ASIDE).and_then(|_| satex::cli::cache::background::aside_turn());
+    // `-f -`, `/dev/stdin`, `<(…)`, a named pipe: a text piped in, read once, its folder the current one
+    let stream = cli.file.clone().filter(|f| is_stream(f) && cli.command.as_ref().is_some_and(Command::needs_source));
+    if stream.is_some() {
+        cli.file = None;
+    }
     // A package given as a folder or an archive is analyzed as itself: `lint` checks each of its sources,
     // documented sources and documents, any other command the one that stands for it. Its files stand
     // on the search path ahead of the distribution. A pipe is neither: opening one waits for its writer, and
@@ -591,11 +605,7 @@ fn run() -> Result<(), String> {
     let explaining = matches!(cli.command, Some(Command::Explain { .. } | Command::Scope { .. }));
     // `satex cache` reports the kernel and caches, never a project's documents or stdin
     let caching = matches!(cli.command, Some(Command::Cache { .. }));
-    // `-f -` names stdin
-    let named_stdin = cli.file.as_deref() == Some(Path::new("-"));
-    if named_stdin {
-        cli.file = None;
-    }
+    let named_stdin = stream.is_some();
     let reads_input = cli.file.is_none() && !caching && cli.command().needs_source();
     let here = std::env::current_dir().unwrap_or_default();
     // A document piped in, read once. Empty stdin (`</dev/null`) is nothing piped. Unnamed, stdin is
@@ -603,7 +613,13 @@ fn run() -> Result<(), String> {
     let found = (reads_input && !named_stdin).then(|| scan(&cli, &here, false));
     let unnamed = !satex::util::progress::terminal(io::stdin()) && found.as_ref().is_some_and(|f| f.roots().is_empty());
     let piped = match reads_input && (named_stdin || unnamed) {
-        true => Some(read_stdin()?).filter(|text| named_stdin || !text.trim().is_empty()),
+        true => Some(match &stream {
+            Some(path) if path != Path::new("-") => std::fs::read(path)
+                .map(satex::engine::source::read_piped)
+                .map_err(|e| format!("{}: {e}", path.display()))?,
+            _ => read_stdin()?,
+        })
+        .filter(|text| named_stdin || !text.trim().is_empty()),
         false => None,
     };
     if reads_input && piped.is_none() {
@@ -613,6 +629,16 @@ fn run() -> Result<(), String> {
     // `satex cache` without a document: the smallest LaTeX document, for the kernel
     let smallest = explaining || (caching && cli.file.is_none());
     run_on(&mut cli, None, smallest, piped, false)
+}
+
+/// Whether `-f path` names a stream, not a document with a folder of its own: `-`, a standard input
+/// or descriptor path (a redirect makes it look like a file), a pipe or device.
+fn is_stream(path: &Path) -> bool {
+    path == Path::new("-")
+        || path == Path::new("/dev/stdin")
+        || path.starts_with("/dev/fd")
+        || path.starts_with("/proc/self/fd")
+        || std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir())
 }
 
 /// Whether a word of the command line is a file or folder meant as the input: one spelled as a path or as
@@ -1087,6 +1113,18 @@ fn run_on(
         None => cli.command().run(&context, &mut out)?,
     };
     satex::util::progress::finish();
+    let mut fixed = None;
+    // what `--fix` left is judged by the run of the fixed text
+    let mut after = None;
+    if let Output::Fixed { remaining, summary, changed } = output {
+        if changed && let Some(path) = cli.file.as_deref() {
+            let text = satex::project::overlay::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            after = Some(std::mem::ManuallyDrop::new(Machine::analyze(&text, Some(path), &cfg)));
+        }
+        fixed = Some(summary);
+        output = Output::Lint(remaining);
+    }
+    let judged: &Analysis = after.as_deref().unwrap_or(&analysis);
     if matches!(cli.command, Some(Command::Summary { .. })) && cli.format.is_text() {
         let project = project_of(cli, &cfg);
         let _ = write!(out, "{}", environment_text(&cfg, &project));
@@ -1125,16 +1163,16 @@ fn run_on(
         records.extend(open);
     }
     if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command) {
-        written = satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
+        written = satex::cli::watch::write_outputs(files, records, judged, !cli.no_group());
     }
     let end = match &output {
-        Output::Lint(records) if text && written.is_ok() => render::lint_end(&analysis, records),
+        Output::Lint(records) if text && written.is_ok() => render::lint_end(judged, records),
         _ => String::new(),
     };
     // `lint` is a check: what `lints.fail-on` names fails the run after the findings are shown
     if let (Output::Lint(records), Some(Command::Lint { fail_on, .. })) = (&output, &cli.command)
         && written.is_ok()
-        && let Some(why) = satex::cli::lint::failure(records, &analysis, fail_on.unwrap_or(cfg.lints.fail_on))
+        && let Some(why) = satex::cli::lint::failure(records, judged, fail_on.unwrap_or(cfg.lints.fail_on))
     {
         written = Err(why);
     }
@@ -1153,7 +1191,7 @@ fn run_on(
         anstream::eprintln!("{}", render::report(&format!("satex: `{name}` has no results here")));
     }
     let (body, hint) = match output {
-        Output::Done => (String::new(), None),
+        Output::Done | Output::Fixed { .. } => (String::new(), None),
         // `compat`'s columns are the releases: no column list of the generic table knows them
         Output::Records(records)
             if text
@@ -1165,7 +1203,15 @@ fn run_on(
         Output::Partial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
         Output::Detail(records) if text => (render::fields(&records, links), None),
         Output::DetailPartial(records, hint) if text => (render::fields(&records, links), Some(hint)),
-        Output::Lint(records) if text => (tidy(render::lint(&records, links, !cli.no_group())), None),
+        // after `--fix`, the summary says what was done: no `no findings` above it
+        Output::Lint(records) if text => {
+            let listed = match &fixed {
+                Some(_) if records.is_empty() => String::new(),
+                _ => render::lint(&records, links, !cli.no_group()),
+            };
+            let done = fixed.as_deref().map(|s| format!("{}\n", render::label(s))).unwrap_or_default();
+            (tidy(listed + &done), None)
+        }
         Output::Detail(records) | Output::Lint(records) => (rendered_owned(records, cli, links), None),
         Output::DetailPartial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
     };
@@ -1181,6 +1227,14 @@ fn run_on(
         false => (body, end),
     };
     let _ = write!(out, "{}{}", safe_for(text, &body), safe_for(text, &end));
+    // a JSON document ends its line, and stands whole before anything goes to stderr
+    if !text && !body.is_empty() && !body.ends_with('\n') {
+        let _ = writeln!(out);
+    }
+    let _ = out.flush();
+    if let Some(summary) = fixed.filter(|_| !text) {
+        anstream::eprintln!("{summary}");
+    }
     if let Some(verdict) = verdict {
         let _ = out.flush();
         anstream::eprintln!("{}", render::report(&format!("satex: {verdict}")));

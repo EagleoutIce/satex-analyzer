@@ -417,7 +417,9 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
     };
     roots.sort_by_key(rank);
     if roots.is_empty() && batches.is_empty() {
-        return Err("no package files (.dtx, .ins, .sty, .cls or a document) in it".into());
+        return Err(
+            "no package files (.dtx, .ins, .sty, .cls or a document) in it: -f takes a document or a package".into()
+        );
     }
     roots.extend(batches.first().filter(|_| roots.is_empty()).cloned());
     let readable = ["sty", "cls", "clo", "def", "cfg", "tex", "dtx", "ins", "fd", "ldf", "code"];

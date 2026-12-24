@@ -798,15 +798,21 @@ pub(crate) fn cache_entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf
 
 /// This build's kernel caches in `directory` as (engine and release, bytes), from file names alone.
 pub fn kernel_caches(directory: &Path) -> Vec<(String, u64)> {
-    let mut found: Vec<(String, u64)> = cache_entries(directory)
+    let mut found: Vec<(String, String, u64)> = cache_entries(directory)
         .filter_map(|(name, _, meta)| {
-            let (family, key, _) = split_cache_name(&name)?;
+            let (family, key, hash) = split_cache_name(&name)?;
             let family = family.strip_prefix("format-").filter(|_| key == cache_key())?;
-            Some((family.to_string(), meta.len()))
+            Some((family.to_string(), hash.to_string(), meta.len()))
         })
         .collect();
     found.sort();
-    found
+    // kernels of one engine and year (other trees, other settings) are told apart by their file's hash
+    let shared = |family: &str| found.iter().filter(|(f, ..)| f == family).count() > 1;
+    let named = |(family, hash, bytes): &(String, String, u64)| match shared(family) {
+        true => (format!("{family} [{}]", hash.get(..8).unwrap_or(hash)), *bytes),
+        false => (family.clone(), *bytes),
+    };
+    found.iter().map(named).collect()
 }
 
 /// How many package caches the directory holds, and their total size.

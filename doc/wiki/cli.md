@@ -8,7 +8,7 @@ Every `satex` command follows the same rules for its input, its configuration an
 
 ### Input
 
-- `-f FILE` names the document. `-f -` reads it from stdin.
+- `-f FILE` names the document. `-f -` reads it from stdin, as do `-f /dev/stdin`, `<(…)` and a named pipe: such a document stands in the current directory. Without a command, `-f` is a usage error.
 - Without `-f`, each root document in the current directory is analyzed in turn, and stdin is left unread, as in ruff. An open pipe from an editor or CI never holds the run.
 - Without `-f` and with no root document there, a document piped in is read. An empty stdin (`</dev/null`) counts as nothing piped.
 - A format of lines that each stand alone (`text`, `compact`, `github`, `texlog`) runs every root in turn. The others (`json`, `sarif`, `csv`, `markdown`, `lsp`) hold one document, so with several roots name one with `-f`. Files no root reads are named on stderr.

@@ -942,6 +942,15 @@ pub fn incomplete(analysis: &crate::analysis::machine::Analysis, unchecked: usiz
 
 /// The verdict of [`lint_end`] in its short (`terminal`) or long wording, with its style.
 fn coverage(analysis: &crate::analysis::machine::Analysis, unchecked: usize, terminal: bool) -> (Style, String) {
+    let (style, verdict) = wording(analysis, unchecked, terminal);
+    // never `complete` over a run that left something out, whatever cut it
+    match !verdict.starts_with("incomplete") && analysis.coverage().partial() {
+        true => (WARNING, "incomplete: the run did not read the whole document".to_string()),
+        false => (style, verdict),
+    }
+}
+
+fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, terminal: bool) -> (Style, String) {
     let place = |hit: &crate::analysis::machine::LimitHit| match hit.at.line {
         0 => String::new(),
         line => format!(" at {}:{line}", analysis.short_name(hit.at.file)),

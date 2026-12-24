@@ -760,7 +760,14 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     if view {
         open_viewer(&analysis.settings.compile.viewer, &log_path.with_extension("pdf"));
     }
-    let log = std::fs::read(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
+    let log = std::fs::read(&log_path).map_err(|e| match e.kind() {
+        // the real cause stands in the engine's own output: a name TeX cannot open is one
+        std::io::ErrorKind::NotFound if !status.success() => format!(
+            "TeX stopped before it wrote {}: its output above says why (special characters in a file name can do this)",
+            log_path.display()
+        ),
+        _ => format!("{}: {e}", log_path.display()),
+    })?;
     // a preamble read from a format said its messages while the format was dumped
     let mut logged = parse_log(&preamble, &dir);
     logged.extend(parse_log(&String::from_utf8_lossy(&log), &dir));
@@ -1769,7 +1776,10 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> 
     let failure = (!out.status.success()).then(|| {
         let said = String::from_utf8_lossy(&text);
         let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        let why = lines.iter().find(|l| l.to_lowercase().contains("error")).or(lines.last()).copied().unwrap_or("");
+        // bibtex marks each error `⟨what⟩---⟨where⟩`; `(There was 1 error message)` only counts them
+        let marked = lines.iter().find(|l| program == "bibtex" && l.contains("---"));
+        let error = || lines.iter().find(|l| l.to_lowercase().contains("error"));
+        let why = marked.or_else(error).or(lines.last()).copied().unwrap_or("");
         format!("{program} failed ({}): {why}", out.status.code().map_or("killed".into(), |c| format!("exit {c}")))
     });
     Ok((text, failure))

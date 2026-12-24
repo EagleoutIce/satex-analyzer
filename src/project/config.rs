@@ -3831,13 +3831,14 @@ impl Config {
         // `key+` appends to a list, as in a satex.yaml (`merge_value`)
         let (keys, append) = migrated.strip_suffix('+').map_or((migrated.as_str(), false), |k| (k, true));
         for key in keys.split('.') {
-            // the options where the path stops: the next step for a typo
+            // the options where the path stops
             let known: Vec<String> = slot
                 .as_mapping()
                 .map(|map| map.keys().filter_map(|k| k.as_str().map(String::from)).collect())
                 .unwrap_or_default();
             slot = slot.as_mapping_mut().and_then(|map| map.get_mut(key)).ok_or_else(|| {
-                let next = match crate::util::nearest::closest(key, &known) {
+                // the whole path that was meant, so that it can be typed as it is
+                let next = match crate::util::nearest::closest(keys, &paths()) {
                     Some(near) => format!(". Did you mean `{near}`?"),
                     None if known.is_empty() => String::new(),
                     None => format!(". Options there: {}", known.join(", ")),
@@ -3903,7 +3904,7 @@ impl Config {
             }
         }
         // Such a project still has no say in what only the user sets.
-        if let Some(global) = global_config_file() {
+        if let Some(global) = global_config_file().filter(|p| p.is_file()) {
             merge_file(&mut value, &global, &mut files, if rooted { Layer::UserOnly } else { Layer::User });
         }
         for candidate in layers.into_iter().rev() {
@@ -3957,9 +3958,13 @@ impl Config {
     /// `discover_layers` finds on its own, a file named this way is meant
     /// to exist: `Err` when it cannot be read or does not fit `Config`.
     pub fn merge(&mut self, path: &Path) -> Result<(), String> {
-        let incoming = read_config_value(path)?;
+        // only a file that cannot be read fails: its contents are read as a discovered layer's are
+        std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if path.is_dir() {
+            return Err(format!("{}: a folder, not a config file", path.display()));
+        }
         let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
-        merge_value(&mut value, &incoming);
+        merge_file(&mut value, path, &mut Vec::new(), Layer::User);
         let source = self.source.take();
         *self = read_checked(value).map_err(|e| format!("{}: {e}", path.display()))?;
         self.source = source.or_else(|| Some(path.to_path_buf()));
@@ -4159,9 +4164,6 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
 /// result still fits `Config`. A file that does not (unknown key, wrong type, unreadable, absent)
 /// is left out and `base` stays, so it never blanks out an outer layer.
 fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<PathBuf>, layer: Layer) {
-    if !path.is_file() {
-        return;
-    }
     // one spelling, so a file reached as `satex.yaml` and `./satex.yaml` warns once
     let shown = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     // A layer that does not read is left out, but never silently.
@@ -4169,7 +4171,12 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         Ok(incoming) => incoming,
         Err(e) => {
             let e = e.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&e).to_string();
-            return warn(format!("satex: {}: ignored: {e}", shown.display()));
+            let tabbed = |t: String| t.lines().any(|l| l.trim_start_matches(' ').starts_with('\t'));
+            let hint = match std::fs::read_to_string(path).is_ok_and(tabbed) {
+                true => " (YAML takes no tab for indentation: use spaces)",
+                false => "",
+            };
+            return warn(format!("satex: {}: ignored: {e}{hint}", shown.display()));
         }
     };
     if layer != Layer::User {
@@ -4323,6 +4330,16 @@ pub fn keys() -> serde_json::Map<String, serde_json::Value> {
     let mut out = serde_json::Map::new();
     walk("", &serde_json::to_value(Config::default()).unwrap_or_default(), &mut out);
     out
+}
+
+/// Every option and section by its dotted path.
+fn paths() -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for key in keys().keys() {
+        all.extend(key.match_indices('.').map(|(at, _)| key[..at].to_string()));
+        all.push(key.clone());
+    }
+    all
 }
 
 /// What `documented`, the repository's own `satex.yaml`, says about each

@@ -48,6 +48,12 @@ pub enum Output {
     Detail(Vec<Record>),
     /// `lint` findings, grouped by severity and apart from performance and precision notes.
     Lint(Vec<Record>),
+    /// [`Output::Lint`] after `lint --fix`: what remains, what was done, and whether a file changed.
+    Fixed {
+        remaining: Vec<Record>,
+        summary: String,
+        changed: bool,
+    },
     /// Records plus a line naming what was left out, and the flag that shows it.
     Partial(Vec<Record>, String),
     /// [`Output::Detail`] plus a footer line, as [`Output::Partial`] adds to [`Output::Records`]: `explain` when a name has more definitions than shown.

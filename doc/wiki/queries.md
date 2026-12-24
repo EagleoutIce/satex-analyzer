@@ -6,7 +6,7 @@
 
 This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)).
 
-`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error, as is comparing with `<`, `<=`, `>` or `>=` to what is no number, or a name given to a query that takes none. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
 
 **[Names](#names)**
@@ -693,12 +693,12 @@ macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy
   * `explain`: `names` (array), `all` (bool), `at` (a place as in [Locations](#locations)). Its answer also holds `hints`, the notes the CLI prints as a footer.
   * `controls`: `names` (array), `all` (bool).
   * `feature-model`: `names` (array).
-  * `scope`: `all` (bool), `lean` (bool). Every name in force at the document's end, as `satex query scope` lists them. `lean` gives the short form completion uses.
+  * `scope`: `all` (bool), `lean` (bool), `at` (a place as in [Locations](#locations)). Every name in force there, else at the document's end, as `satex query scope` lists them. `lean` gives the short form completion uses, without `at`.
   * `slice`: `names` (array), `at` (a range as for `--at`), `forward` (bool). One of `names` and `at` is required.
   * `providers`: `names` (array). For each name, the installed package or class that defines it while loading the fewest files.
   * `docs`: no arguments. What the manuals of the packages and classes the run read say about their commands, one record per command with the directory it was mined from.
 
-Each answer is `{"type": …, "records": […]}`, or `{"type": …, "error": …}` for a query that named something wrong. One bad query in the batch does not stop the rest of it.
+Each answer is `{"type": …, "records": […]}`, or `{"type": …, "error": …}` for a query that named something wrong. One bad query in the batch does not stop the rest of it. A field the type does not take, or of the wrong JSON type, is such an error. A request of the wrong shape ends the run with exit code 1.
 
 ```json
 {

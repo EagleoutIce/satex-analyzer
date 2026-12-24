@@ -256,6 +256,10 @@ impl FilterParser {
             return Err(format!("`{field}` has no value to compare against{quoted}"));
         };
         self.pos += 1;
+        // `arity>x` would select nothing, which reads as "none found"
+        if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge) && operand.parse::<f64>().is_err() {
+            return Err(format!("`{field}` is compared with a number, and `{operand}` is none"));
+        }
         let regex = matches!(op, Op::Match | Op::NotMatch)
             .then(|| Regex::new(&operand))
             .transpose()
@@ -6810,6 +6814,59 @@ pub fn parse_explain_at(loc: &str) -> Result<ExplainAt, String> {
         _ => At::parse(loc, u32::MAX).ok().filter(|at| at.end.is_none()).map(ExplainAt::At),
     };
     at.ok_or_else(|| format!("`{loc}` is no place: use preamble, document, [FILE:]LINE[:COL] or after:PACKAGE"))
+}
+
+/// `--at TEXT` as `explain` and `scope` take it, on the command line and in a request: parsed, and
+/// naming a line its file has.
+fn asked_at(analysis: &Analysis, source: &str, text: &str) -> Result<ExplainAt, String> {
+    let at = parse_explain_at(text)?;
+    if let ExplainAt::At(place) = &at {
+        place.placed(analysis, source)?;
+    }
+    Ok(at)
+}
+
+/// [`explain_at`] as asked for by `satex query explain` and a request's `explain` entry.
+pub fn explain_asked(
+    analysis: &Analysis,
+    source: &str,
+    names: &[String],
+    all: bool,
+    at: Option<&str>,
+) -> Result<(Vec<Record>, Vec<String>), String> {
+    let at = at.map(|text| asked_at(analysis, source, text)).transpose()?;
+    if names.is_empty() {
+        return Err("`explain` needs a name, such as `\\par`".into());
+    }
+    explain_at(analysis, names, all, at.as_ref())
+}
+
+/// [`scope`] at the place `at` names, as `satex query scope` and a request's `scope` entry ask.
+pub fn scope_asked(analysis: &Analysis, source: &str, at: Option<&str>, all: bool) -> Result<Vec<Record>, String> {
+    let at = at.map(|text| asked_at(analysis, source, text)).transpose()?;
+    let main = analysis.main_file;
+    let here = |span: crate::engine::tex::Span| (span.file, span.line, span.col);
+    let before = match &at {
+        None | Some(ExplainAt::Doc) => None,
+        Some(ExplainAt::At(place)) => {
+            // a bare line is its start
+            let col = if place.col == u32::MAX { 1 } else { place.col };
+            Some((place.placed(analysis, source)?, place.line, col))
+        }
+        Some(at @ ExplainAt::Preamble) => {
+            explain_boundary(analysis, at)?;
+            let begin =
+                |o: &&crate::analysis::facts::Occurrence| o.kind == OccKind::BeginEnvironment && o.key == "document";
+            analysis.facts.occurrences.iter().find(begin).map(|o| here(o.span))
+        }
+        // what the document does first once the package is done
+        Some(at @ ExplainAt::After(_)) => {
+            let boundary = explain_boundary(analysis, at)?;
+            let calls = analysis.facts.expansions.iter().filter(|e| e.span.file == main);
+            calls.filter(|e| e.node > boundary).min_by_key(|e| e.node).map(|e| here(e.span))
+        }
+    };
+    Ok(scope(analysis, before, all))
 }
 
 /// The graph node a location names: every definition at or before it is in

@@ -5,27 +5,19 @@ use super::{Context, Format, Output, parse_filter, parse_place};
 use crate::queries::query;
 
 pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: bool) -> Result<Output, String> {
-    let place = at.map(parse_place).transpose()?;
-    let position = match &place {
-        Some(place) => Some((place.placed(context.analysis, context.source)?, place.line, place.col)),
-        None => None,
-    };
     let filter = parse_filter(filter)?;
-    Ok(Output::Records(
-        query::scope(context.analysis, position, all).into_iter().filter(|record| filter.accepts(record)).collect(),
-    ))
+    let mut records = query::scope_asked(context.analysis, context.source, at, all)?;
+    super::known_fields(&filter, &records, "record")?;
+    records.retain(|record| filter.accepts(record));
+    Ok(Output::Records(records))
 }
 
 pub fn explain(context: &Context, names: &[String], all: bool, at: Option<&str>) -> Result<Output, String> {
-    let at = at.map(query::parse_explain_at).transpose()?;
-    if let Some(query::ExplainAt::At(place)) = &at {
-        place.placed(context.analysis, context.source)?;
-    }
     // the manuals are mined here once: the usage line takes its argument names from them
     for name in names {
         crate::queries::said::said(context.analysis, crate::engine::tex::bare_name(name), None, true);
     }
-    let (records, hints) = query::explain_at(context.analysis, names, all, at.as_ref())?;
+    let (records, hints) = query::explain_asked(context.analysis, context.source, names, all, at)?;
     Ok(match hints.is_empty() {
         true => Output::Detail(records),
         false => Output::DetailPartial(records, hints.join(". ")),

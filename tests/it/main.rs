@@ -49,6 +49,7 @@ mod cache_concurrency;
 mod cache_semantics;
 mod chktex;
 mod classes;
+mod cli_checks;
 mod cli_rules;
 mod clones;
 mod coldwarm;

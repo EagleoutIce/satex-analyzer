@@ -16,23 +16,95 @@ pub fn reads_arguments(name: &str) -> bool {
     matches!(Query::parse(name), Some(Query::Options | Query::Controls | Query::Keys | Query::FeatureModel))
 }
 
-/// The query `name` names, with the flags only some queries take checked against it: what
+/// What a query takes besides `filter`: the fields of a request entry, on the command line `--for`
+/// is `name` and ARG is `names`.
+fn takes(kind: &str) -> &'static [&'static str] {
+    match Query::parse(kind) {
+        Some(Query::Produces) => &["text"],
+        Some(Query::Keys) => &["prefix"],
+        Some(Query::Options) => &["name"],
+        Some(Query::Explain) => &["names", "all", "at"],
+        Some(Query::Controls) => &["names", "all"],
+        Some(Query::Scope) => &["all", "lean", "at"],
+        Some(Query::FeatureModel | Query::Clones | Query::Tlver) => &["names"],
+        Some(_) => &[],
+        // request types that are no query
+        None => match kind {
+            "slice" => &["names", "at", "forward"],
+            "providers" => &["names"],
+            _ => &[],
+        },
+    }
+}
+
+/// The query `name` names, with the arguments only some queries take checked against it: what
 /// `satex query` tells before any analysis runs.
-pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>) -> Result<Query, String> {
+pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[String]) -> Result<Query, String> {
     let query =
         Query::parse(name).ok_or_else(|| format!("unknown query `{name}`. `satex query --list` names them all"))?;
+    let takes = takes(name);
     match (query, text, for_) {
         (Query::Produces, false, _) => Err("the `produces` query needs the text to look for: --text TEXT".into()),
-        (Query::Options, _, None) => Err("the `options` query needs a name: --for NAME".into()),
-        (q, true, _) if q != Query::Produces => {
+        (Query::Options, _, None | Some("")) => Err("the `options` query needs a name: --for NAME".into()),
+        (_, true, _) if !takes.contains(&"text") => {
             Err(format!("`--text` is what the `produces` query looks for, not `{name}`"))
         }
-        (q, _, Some(for_)) if q != Query::Options => {
+        (_, _, Some(for_)) if !takes.contains(&"name") => {
             Err(format!("`--for {for_}` is what the `options` query takes, not `{name}`"))
         }
-        (q, _, _) if prefix && q != Query::Keys => Err(format!("`--prefix` narrows the `keys` query, not `{name}`")),
+        _ if prefix && !takes.contains(&"prefix") => Err(format!("`--prefix` narrows the `keys` query, not `{name}`")),
+        _ if !args.is_empty() && !takes.contains(&"names") => Err(format!(
+            "`{name}` takes no name: `{}` would be passed over. Narrow its rows with --filter",
+            args.join(" ")
+        )),
         _ => Ok(query),
     }
+}
+
+/// The request's own shape, before anything is read: an object whose `queries` are objects.
+fn check_request(body: &Json) -> Result<&[Json], String> {
+    let object = body.as_object().ok_or("the request is no JSON object with a `queries` array")?;
+    if let Some(key) = object.keys().find(|k| !["file", "config", "inject", "queries"].contains(&k.as_str())) {
+        return Err(format!("the request has no field `{key}`: it takes file, config, inject and queries"));
+    }
+    if object.get("file").is_some_and(|f| !f.is_string()) {
+        return Err("`file` is a string".into());
+    }
+    if object.get("config").is_some_and(|c| !c.is_object()) {
+        return Err("`config` is an object".into());
+    }
+    let queries = match object.get("queries") {
+        Some(Json::Array(queries)) if !queries.is_empty() => queries,
+        None | Some(Json::Array(_)) => return Err("the request has no `queries` to run".into()),
+        Some(_) => return Err("`queries` is an array of query objects".into()),
+    };
+    match queries.iter().all(Json::is_object) {
+        true => Ok(queries),
+        false => Err("`queries` is an array of query objects".into()),
+    }
+}
+
+/// A request entry's fields: only those its type takes, each of its JSON type.
+fn check_entry(kind: &str, entry: &Json) -> Result<(), String> {
+    let takes = takes(kind);
+    for (key, value) in entry.as_object().into_iter().flatten() {
+        let key = key.as_str();
+        if !["type", "filter"].contains(&key) && !takes.contains(&key) {
+            return Err(format!("`{kind}` takes no `{key}`"));
+        }
+        let (fits, want) = match key {
+            "all" | "lean" | "forward" => (value.is_boolean(), "true or false"),
+            "names" => {
+                let listed = value.as_array().is_some_and(|a| a.iter().all(Json::is_string));
+                (listed || value.is_string(), "a list of strings")
+            }
+            _ => (value.is_string(), "a string"),
+        };
+        if !fits {
+            return Err(format!("`{key}` is {want}"));
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -59,7 +131,7 @@ pub fn run(
         return Ok(Output::Records(names.collect()));
     }
     let name = name.ok_or("expected a query name. Try --list")?;
-    let query = known(name, text.is_some(), prefix.is_some(), for_)?;
+    let query = known(name, text.is_some(), prefix.is_some(), for_, args)?;
     let filter = parse_filter(filter)?;
     let keep = |found: Vec<Record>| -> Result<Vec<Record>, String> {
         super::known_fields(&filter, &found, "record")?;
@@ -353,6 +425,7 @@ pub fn run_request(
 /// [`run_request`]'s body, taking the request already parsed: `satex lsp`'s `workspace/executeCommand`
 /// runs a request an editor sent as an object, with no file to read it from.
 pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> Result<Vec<Json>, String> {
+    let queries = check_request(body)?;
     let mut cfg = cfg.clone();
     if let Some(overrides) = body.get("config").and_then(Json::as_object) {
         for (path, value) in overrides {
@@ -366,10 +439,6 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         .or_else(|| cli_file.map(Path::to_path_buf))
         .ok_or("the request names no `file`, and none was given with -f")?;
     let mut source = crate::project::overlay::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let queries = body.get("queries").and_then(Json::as_array).cloned().unwrap_or_default();
-    if queries.is_empty() {
-        return Err("the request has no `queries` to run".into());
-    }
     let mut restore = None;
     // `"inject": {"text", "at": "LINE[:COL]"}`: the text read there as if it
     // stood in the main file, as `--inject` does; the trace covers just it.
@@ -456,7 +525,25 @@ fn scalar(value: &Json) -> String {
 /// bad query, which keeps the rest of the batch running.
 fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &Json) -> Json {
     let kind = entry.get("type").and_then(Json::as_str).unwrap_or_default();
-    let error = |message: String| json!({ "type": kind, "error": message });
+    match answered(analysis, source, kind, entry) {
+        Ok((records, None)) => json!({ "type": kind, "records": records }),
+        Ok((records, Some(hints))) => json!({ "type": kind, "records": records, "hints": hints }),
+        Err(message) => json!({ "type": kind, "error": message }),
+    }
+}
+
+/// The records of one entry, and the `hints` of an `explain`.
+fn answered(
+    analysis: &crate::analysis::machine::Analysis,
+    source: &str,
+    kind: &str,
+    entry: &Json,
+) -> Result<(Vec<Record>, Option<Vec<String>>), String> {
+    if Query::parse(kind).is_none() && !["slice", "providers", "docs"].contains(&kind) {
+        return Err(format!("unknown query type `{kind}`"));
+    }
+    check_entry(kind, entry)?;
+    let string = |key: &str| entry.get(key).and_then(Json::as_str);
     let strings = |key: &str| -> Vec<String> {
         match entry.get(key) {
             Some(Json::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
@@ -464,56 +551,44 @@ fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &J
             _ => Vec::new(),
         }
     };
-    let filter = match parse_filter(entry.get("filter").and_then(Json::as_str)) {
-        Ok(filter) => filter,
-        Err(message) => return error(message),
-    };
+    let filter = parse_filter(string("filter"))?;
     let flag = |key: &str| entry.get(key).and_then(Json::as_bool).unwrap_or(false);
-    let records = match kind {
+    let needed = |key: &str| string(key).filter(|v| !v.is_empty()).ok_or_else(|| format!("`{kind}` needs `{key}`"));
+    let mut hints = None;
+    let mut records = match kind {
         "explain" => {
-            let at = match entry.get("at").and_then(Json::as_str).map(query::parse_explain_at).transpose() {
-                Ok(at) => at,
-                Err(message) => return error(message),
-            };
-            return match query::explain_at(analysis, &strings("names"), flag("all"), at.as_ref()) {
-                Ok((records, hints)) => json!({ "type": kind, "records": records, "hints": hints }),
-                Err(message) => error(message),
-            };
+            let (records, said) = query::explain_asked(analysis, source, &strings("names"), flag("all"), string("at"))?;
+            hints = Some(said);
+            records
         }
         "controls" => query::controls_of(analysis, &strings("names"), flag("all")),
         "feature-model" => crate::queries::features::feature_model(analysis, &strings("names")),
         // Every name in force at the document's end, as `satex query scope` lists them.
-        "scope" if flag("lean") => query::scope_lean(analysis, flag("all")),
-        "scope" => query::scope(analysis, None, flag("all")),
+        "scope" if flag("lean") && string("at").is_none() => query::scope_lean(analysis, flag("all")),
+        "scope" => query::scope_asked(analysis, source, string("at"), flag("all"))?,
         "slice" => {
-            let at = match entry.get("at").and_then(Json::as_str).map(super::parse_place) {
-                Some(Ok(at)) => Some(at),
-                Some(Err(message)) => return error(message),
-                None => None,
-            };
+            let at = string("at").map(super::parse_place).transpose()?;
+            if let Some(at) = &at {
+                at.placed(analysis, source)?;
+            }
             let names = strings("names");
             if names.is_empty() && at.is_none() {
-                return error("`slice` needs `names` or `at`".into());
+                return Err("`slice` needs `names` or `at`".into());
             }
             let direction = if flag("forward") { query::Direction::Forward } else { query::Direction::Backward };
             query::slice(analysis, &names, at.as_ref(), direction)
         }
-        "options" => match entry.get("name").and_then(Json::as_str) {
-            Some(name) => query::options(analysis, name),
-            None => return error("`options` needs `name`".into()),
-        },
-        "produces" => match entry.get("text").and_then(Json::as_str) {
-            Some(text) => query::produces(analysis, source, text),
-            None => return error("`produces` needs `text`".into()),
-        },
+        "options" => query::options(analysis, needed("name")?),
+        "produces" => query::produces(analysis, source, needed("text")?),
         "providers" => query::providers(analysis, &strings("names")),
         "docs" => query::docs(analysis),
         other => match Query::parse(other) {
-            Some(Query::Keys) => query::all_keys(analysis, entry.get("prefix").and_then(Json::as_str)),
+            Some(Query::Keys) => query::all_keys(analysis, string("prefix")),
             Some(query) => query::run(analysis, query, &query::Filter::Always),
-            None => return error(format!("unknown query type `{other}`")),
+            None => return Err(format!("unknown query type `{other}`")),
         },
     };
-    let records: Vec<Record> = records.into_iter().filter(|r| filter.accepts(r)).collect();
-    json!({ "type": kind, "records": records })
+    super::known_fields(&filter, &records, "record")?;
+    records.retain(|r| filter.accepts(r));
+    Ok((records, hints))
 }

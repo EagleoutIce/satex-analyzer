@@ -670,7 +670,9 @@ fn preamble_cost(report: &mut Report) {
         ),
     };
     // A format the build already starts from leaves nothing to suggest.
-    if analysis.plugins.preload.is_some() {
+    // nor does a text piped in, which has no file to name in the command
+    if analysis.plugins.preload.is_some() || analysis.file_name(analysis.main_file) == crate::project::overlay::NO_FILE
+    {
         report.add(span, "", message, None);
         return;
     }
