@@ -180,7 +180,7 @@ fn arara_directives_pick_arara_and_unknown_systems_are_named() {
             .output()
             .unwrap()
     };
-    let out = run(&[]);
+    let out = run(&["--set", "compile.trust=true"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("$ arara"), "{stderr}");
     assert!(dir.join("doc.pdf").is_file(), "{stderr}");
@@ -189,10 +189,10 @@ fn arara_directives_pick_arara_and_unknown_systems_are_named() {
     assert!(!out.status.success() && stderr.contains("latexmk, arara, tectonic"), "{stderr}");
 }
 
-/// The project's own cache under its keep, gone with the project. Its formats are made anew each
+/// The project's own cache beside its keep, gone with the project. Its formats are made anew each
 /// test run, since the suite's cache would keep them across runs.
 fn own_cache(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.join(".satex-build/cache")
+    dir.join(".satex-cache")
 }
 
 /// satex's own build (`--system satex`) in `dir`, explained by rules only: its findings and stderr.
@@ -1440,7 +1440,7 @@ fn a_latexmk_build_dumps_with_its_rc_paths_and_asks_for_the_format_each_pass() {
         let out = crate::support::satex()
             .env("SATEX_CACHE", own_cache(&dir))
             .args(["compile", "-f", "doc.tex", "--format", "json", "--system", "latexmk"])
-            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
+            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false", "--set", "compile.trust=true"])
             .current_dir(&dir)
             .output()
             .unwrap();

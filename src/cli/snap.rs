@@ -344,7 +344,8 @@ fn library(keep: &Path) -> Option<PathBuf> {
         return None;
     }
     let lib = keep.join(format!("snap-{:016x}.so", fnv(LIBRARY)));
-    if !lib.is_file() {
+    // an engine runs what stands there: its bytes decide, not its name
+    if !std::fs::read(&lib).is_ok_and(|b| b == LIBRARY) {
         crate::util::write_atomic(&lib, LIBRARY).ok()?;
     }
     Some(lib)
@@ -440,7 +441,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             let term_file = std::fs::OpenOptions::new().create(true).append(true).open(&term).ok()?;
             term_file.set_len(0).ok()?;
             let mut engine = Command::new(&p.command[0]);
-            engine.args(&p.command[1..]).arg(p.file);
+            engine.args(&p.command[1..]).arg(&*super::compile::operand(p.file));
             engine.current_dir(p.dir).envs(p.env.iter().copied()).env("LD_PRELOAD", &lib);
             engine.env("SX_SNAP_DIR", &ctl).env("SX_SNAP_UNTIL", until.to_string());
             engine.env("SX_SNAP_LINES", p.lines.to_string());

@@ -27,12 +27,13 @@ pub mod http;
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use crate::project::trust;
 use crate::util::lock;
 
 /// The cookie that carries the token.
@@ -147,7 +148,7 @@ impl Gui {
             root: Mutex::new(root),
             site,
             src,
-            token: token(),
+            token: trust::token(),
             port,
             sessions: Mutex::default(),
             seen: Mutex::default(),
@@ -284,7 +285,7 @@ impl Gui {
             }
             (_, "/play/" | "/play/index.html") => {
                 let page = http::page(&self.site, self.src.as_deref(), |m| {
-                    m["local"] = json!({ "dir": self.dir, "trusted": self.known() });
+                    m["local"] = json!({ "dir": self.dir, "trusted": trust::known(&self.dir) });
                     // this machine's TeX has the packages: none is fetched
                     m["packages"] = json!([]);
                     m["preload"] = json!([]);
@@ -313,28 +314,18 @@ impl Gui {
         }
     }
 
-    /// Whether the user built this folder before.
-    fn known(&self) -> bool {
-        let known = std::fs::read_to_string(trust_file()).unwrap_or_default();
-        known.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| d == self.dir))
-    }
-
-    /// Whether the build `body` may run: the user clicked for it (`asked`) or did so before for this folder.
-    /// A kept build (`cached`) runs nothing.
+    /// Whether the build `body` may run: the user clicked for it (`asked`) or trusted this folder before
+    /// ([`trust`]). A kept build (`cached`) runs nothing.
     fn trusted(&self, body: &[u8]) -> bool {
         let ask: Value = serde_json::from_slice(body).unwrap_or_default();
-        if ask["cached"] == true || self.known() {
+        if ask["cached"] == true || trust::known(&self.dir) {
             return true;
         }
         if ask["asked"] != true {
             return false;
         }
-        let file = trust_file();
-        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&self.dir));
         // not written: this build runs, the next page asks again
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
-            let _ = writeln!(f, "{}", json!(self.dir));
-        }
+        let _ = trust::remember(&self.dir);
         true
     }
 
@@ -462,27 +453,9 @@ impl Gui {
             .unwrap_or_else(|| self.dir.clone())
     }
 
-    /// `path` resolved, when it lies in the project: symbolic links followed,
-    /// `..` refused, a file not there yet allowed.
+    /// `path` resolved, when it lies in the project ([`trust::inside`]).
     pub fn inside(&self, path: &Path) -> Option<PathBuf> {
-        if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-            return None;
-        }
-        let mut rest = Vec::new();
-        let mut at = path;
-        let real = loop {
-            if let Ok(real) = at.canonicalize() {
-                break real;
-            }
-            // a dangling link: writing would replace the link, not reach its target
-            if at.symlink_metadata().is_ok() {
-                return None;
-            }
-            rest.push(at.file_name()?);
-            at = at.parent()?;
-        };
-        let real = rest.iter().rev().fold(real, |p, n| p.join(n));
-        real.starts_with(&self.dir).then_some(real)
+        trust::inside(&self.dir, path)
     }
 
     /// `path` itself, its folder resolved, when that lies in the project: deleting a link deletes the link.
@@ -558,27 +531,11 @@ fn cache() -> PathBuf {
     crate::project::paths::cache_dir().unwrap_or_else(std::env::temp_dir).join("satex-gui")
 }
 
-/// Folders whose builds the user allowed, a JSON string per line, beside the pruned builds.
-fn trust_file() -> PathBuf {
-    cache().with_extension("trusted")
-}
-
 /// The answer to a build nobody clicked for in a folder that never was built.
 const UNTRUSTED: &str = "not built yet: a build may run programs this folder's files name. Click Compile to build it";
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
-}
-
-/// 128 random bits as hex, from the keys the standard library seeds from the system.
-fn token() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let half = || {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u128(crate::util::unix_now().as_nanos());
-        h.finish()
-    };
-    format!("{:016x}{:016x}", half(), half())
 }
 
 /// Where the last `cargo playground` built its site, in whichever checkout.

@@ -164,6 +164,7 @@ mod typed_mistakes;
 mod typeset_glyphs;
 mod umath;
 mod units;
+mod untrusted;
 mod updates;
 mod user_settings;
 mod uses;

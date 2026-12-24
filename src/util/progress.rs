@@ -616,7 +616,11 @@ pub fn bar(
     let mut said = vec![text.to_string()];
     said.extend(file.map(|(name, path, line)| {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
-        format!("\x1b]8;;{}\x1b\\{name}:{line}\x1b]8;;\x1b\\", crate::util::url::file_url(&path))
+        format!(
+            "\x1b]8;;{}\x1b\\{}:{line}\x1b]8;;\x1b\\",
+            crate::util::url::file_url(&path),
+            crate::util::one_line(name)
+        )
     }));
     if stage == Stage::Pass(1) {
         said.push(packages_said(packages(Path::new(""))));
@@ -882,17 +886,20 @@ pub fn why() -> String {
 
 /// Print a message above the bars, which are drawn again below it.
 pub fn message(args: std::fmt::Arguments) {
+    let text = args.to_string();
+    // satex's own lines: a block of several is styled already
+    let text = if text.starts_with("satex: ") { crate::util::message_text(&text) } else { text };
     // the lock is free again before the sink writes
     let held = lock(&BARS).held;
     if let Some(sink) = held {
-        return sink(&args.to_string());
+        return sink(&text);
     }
     if !active() {
-        eprintln!("{args}");
+        eprintln!("{text}");
         return;
     }
     let mut bars = lock(&BARS);
-    bars.draw(now_ms(), &mut std::io::stderr().lock(), &format!("{}\n", quiet(&args.to_string())));
+    bars.draw(now_ms(), &mut std::io::stderr().lock(), &format!("{}\n", quiet(&text)));
 }
 
 /// On a terminal, a `satex: ` line (diagnostic, warning) loses its prefix, gets the margin and is dimmed. Other lines are already styled.

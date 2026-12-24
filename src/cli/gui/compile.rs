@@ -226,9 +226,15 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     let satex = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("satex");
     // The page's settings: `--set KEY=VALUE` pairs only.
     let sets: Vec<&str> = request["sets"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // a project's folder: the gui let this build start because the user trusts it (`Gui::trusted`), but it runs in a copy
+    let trust = if base.is_some() { "compile.trust=true" } else { "compile.trust=false" };
     // satex's own build, explained by rules: the page's analysis explains the rest
-    let flags: Vec<&str> =
-        ["compile.system=satex", "compile.explain=false"].iter().chain(&sets).flat_map(|s| ["--set", s]).collect();
+    let flags: Vec<&str> = ["compile.system=satex", "compile.explain=false"]
+        .iter()
+        .chain(&sets)
+        .chain([&trust])
+        .flat_map(|s| ["--set", s])
+        .collect();
     // the last build of this lineage seeds this one, as latexmk's directory would
     let lineage = request_key(&json!({ "main": main, "at": request["at"], "sets": sets }));
     seed(root, &dir, &lineage, base, main);

@@ -509,7 +509,7 @@
         },
         "format_timeout": {
           "default": 120,
-          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit",
+          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -532,7 +532,7 @@
         },
         "max_request": {
           "default": "256.0 MiB",
-          "description": "the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included",
+          "description": "the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "output"
@@ -567,7 +567,7 @@
         },
         "preview_timeout": {
           "default": 120,
-          "description": "seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit",
+          "description": "seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit. Only your own config sets it",
           "minimum": 0,
           "type": "integer"
         },
@@ -581,7 +581,7 @@
         },
         "snapshot_holders": {
           "default": 64,
-          "description": "snapshots kept at most. Past it the one that saves the least CPU time ends",
+          "description": "snapshots kept at most. Past it the one that saves the least CPU time ends. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -590,7 +590,7 @@
         },
         "snapshot_hours": {
           "default": 8,
-          "description": "hours a snapshot waits for a build before it ends",
+          "description": "hours a snapshot waits for a build before it ends. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -608,7 +608,7 @@
         },
         "snapshot_memory": {
           "default": 0.25,
-          "description": "share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends",
+          "description": "share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends. Only your own config sets it",
           "minimum": 0,
           "type": "number",
           "x-affects": [
@@ -625,7 +625,7 @@
         },
         "system": {
           "default": "auto",
-          "description": "the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build",
+          "description": "the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "output"
@@ -634,11 +634,19 @@
         },
         "timeout": {
           "default": 600,
-          "description": "seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit",
+          "description": "seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
             "speed"
+          ]
+        },
+        "trust": {
+          "default": false,
+          "description": "run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it",
+          "type": "boolean",
+          "x-affects": [
+            "output"
           ]
         },
         "viewer": {
@@ -9038,7 +9046,7 @@
           "type": "boolean"
         },
         "root": {
-          "description": "the folder that holds each year's TeX Live, used when kpsewhich cannot say where it is",
+          "description": "the folder that holds each year's TeX Live, used when kpsewhich cannot say where it is. Only your own config sets it",
           "x-affects": [
             "precision"
           ],
@@ -9066,7 +9074,12 @@
     "texmf": {
       "description": "where a run looks for the installation besides texlive",
       "properties": {
-        "bundle": {},
+        "bundle": {
+          "description": "one file that holds a TeX tree, searched before the installation. Only your own config sets it",
+          "x-affects": [
+            "precision"
+          ]
+        },
         "fallback": {
           "default": true,
           "description": "may look in well-known install paths when nothing else finds TeX",
@@ -9088,7 +9101,7 @@
         },
         "roots": {
           "default": [],
-          "description": "TeX trees to search instead of the ones kpsewhich names",
+          "description": "TeX trees to search instead of the ones kpsewhich names. Only your own config sets it",
           "items": {
             "type": "string"
           },

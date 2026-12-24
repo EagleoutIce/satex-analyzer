@@ -67,48 +67,12 @@ pub(crate) fn hyperlink(text: &str, target: &str, links: Links) -> String {
     format!("\x1b]8;;{target}\x1b\\{text}\x1b]8;;\x1b\\")
 }
 
-/// Text for a terminal: the styles and file links satex writes (`ESC [ … m`,
-/// `ESC ] 8 ; ; … ESC \`) stay, and every other control character, which a
-/// document's text or a file name may carry, shows as `�`: nothing printed
-/// moves the cursor, clears the screen or retitles the terminal.
-pub fn terminal_safe(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        let kept = match c {
-            '\x1b' => {
-                let style = rest[1..].strip_prefix('[').and_then(|r| {
-                    let params = r.find(|c: char| !c.is_ascii_digit() && c != ';' && c != ':')?;
-                    r[params..].starts_with('m').then_some(2 + params + 1)
-                });
-                // not prose: an OSC 8 hyperlink
-                let link = rest[1..].strip_prefix("]8;").and_then(|r| {
-                    let end = r.find("\x1b\\")?;
-                    (!r[..end].contains(|c: char| c.is_control())).then_some(4 + end + 2)
-                });
-                style.or(link)
-            }
-            '\n' | '\t' => Some(1),
-            c if c.is_control() => None,
-            c => Some(c.len_utf8()),
-        };
-        match kept {
-            Some(n) => {
-                out.push_str(&rest[..n]);
-                rest = &rest[n..];
-            }
-            None => {
-                out.push('\u{FFFD}');
-                rest = &rest[c.len_utf8()..];
-            }
-        }
-    }
-    out
-}
+pub use crate::util::terminal_safe;
 
 pub fn plain(value: &Json) -> String {
     match value {
-        Json::String(s) => s.clone(),
+        // the text's own escape sequences are no styles of satex's
+        Json::String(s) => s.replace('\x1b', "\u{FFFD}"),
         Json::Null => String::new(),
         Json::Array(items) => items.iter().map(plain).collect::<Vec<_>>().join(", "),
         // `takes`: `{"min": N, "max": M}` prints as `N-M`, `N` when they
@@ -136,7 +100,8 @@ pub fn plain(value: &Json) -> String {
 /// The page a record's `documentation` names, for the link on it.
 /// `key`'s value in `record` as plain text, empty when it has none.
 fn field(record: &Record, key: &str) -> String {
-    record.get(key).map(plain).unwrap_or_default()
+    let text = record.get(key).map(plain).unwrap_or_default();
+    if key == "file" { crate::util::one_line(&text) } else { text }
 }
 
 fn reference(record: &Record) -> &str {
@@ -830,10 +795,11 @@ const EARLY_SHOWN: usize = 3;
 /// A status line of the run for stderr: on a terminal without the `satex:` prefix and a margin
 /// like the rows of the progress, elsewhere as it is.
 pub fn report(line: &str) -> String {
-    terminal_safe(&match (crate::util::progress::terminal(std::io::stderr()), line.strip_prefix("satex: ")) {
+    let line = &if line.starts_with("satex: ") { crate::util::message_text(line) } else { terminal_safe(line) };
+    match (crate::util::progress::terminal(std::io::stderr()), line.strip_prefix("satex: ")) {
         (true, Some(rest)) => format!("  {}", status(rest)),
         _ => status(line),
-    })
+    }
 }
 
 /// `satex lint`'s text output: findings grouped by category, with build costs and unresolved cases kept apart.
@@ -1046,7 +1012,7 @@ fn position(record: &Record) -> String {
     if line.is_null() {
         return String::new();
     }
-    match record.get("file").map(plain).filter(|f| !f.is_empty()) {
+    match Some(field(record, "file")).filter(|f| !f.is_empty()) {
         Some(file) => format!("{DIM}@ {file}:{line}:{col}{DIM:#}"),
         None => format!("{DIM}@ {line}:{col}{DIM:#}"),
     }

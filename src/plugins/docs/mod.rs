@@ -139,7 +139,9 @@ pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> Has
             let mut found = Vec::new();
             match crate::util::guard::caught(|| plugin.mine(config, &file, &text, &mut found)) {
                 Ok(()) => entries.append(&mut found),
-                Err(bug) => eprintln!("satex: {}", bug.message(&format!("reading {}", file.display()))),
+                Err(bug) => {
+                    crate::util::progress::note!("satex: {}", bug.message(&format!("reading {}", file.display())))
+                }
             }
         }
     }

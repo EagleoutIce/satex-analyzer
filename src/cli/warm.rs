@@ -207,19 +207,56 @@ pub const REAP: &str = "--warm-reap";
 /// What the reaper starts: the engine's directory, its environment, its command.
 const SPEC: &str = "spec";
 
-/// The main file's text while an older satex's pipe took its place.
+/// The main file's text while the pipe of satex 0.2.5 took its place.
 const SOURCE: &str = "source";
 
-/// A run reading `path` while an older satex's warm pipe sits there would wait forever: the
+/// A run reading `path` while the warm pipe of satex 0.2.5 sits there would wait forever: the
 /// engine is stopped and its kept text put back first. Other pipes stay.
 pub fn reclaim(path: &Path) {
-    let pipe = std::fs::symlink_metadata(path).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type()));
-    let keep = path.parent().unwrap_or(Path::new(".")).join(super::compile::KEEP);
-    let Ok(text) = std::fs::read(keep.join(DIR).join(SOURCE)) else { return };
-    if pipe {
-        stop(&keep);
-        let _ = put(path, &text);
+    let dir = crate::project::paths::dir_of(path);
+    if is_pipe(path) {
+        states(&dir).iter().filter(|_| is_pipe(path)).for_each(|at| put_back(path, &dir, at));
     }
+}
+
+/// [`reclaim`] for each file of `dir`, before a scan or a build reads one: the file's pipe is the state
+/// folder's own (`warm/pipe`), linked in its place.
+pub fn reclaim_all(dir: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &Path| std::fs::symlink_metadata(p).ok().filter(|_| is_pipe(p)).map(|m| (m.dev(), m.ino()));
+    for at in states(dir) {
+        let Some(pipe) = id(&at.join(super::compile::KEEP).join(DIR).join("pipe")) else { continue };
+        let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+        files.filter(|p| id(p) == Some(pipe)).for_each(|p| put_back(&p, dir, &at));
+    }
+}
+
+/// Where builds of `dir` may have kept their state: there, and in the output folder its build files name.
+fn states(dir: &Path) -> Vec<PathBuf> {
+    let project = crate::project::build_files::Project::discover_with(dir, &Default::default());
+    // only read: whether the folder is trusted does not matter
+    let out = super::compile::output_dir(&project, dir, true);
+    std::iter::once(dir.to_path_buf()).chain(out).collect()
+}
+
+fn is_pipe(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type()))
+}
+
+/// The text kept in `at` put in place of the pipe `path` of `dir`. The state may be a stranger's: no link in it is
+/// followed, and only an engine seen waiting in `dir` is stopped.
+fn put_back(path: &Path, dir: &Path, at: &Path) {
+    let keep = at.join(super::compile::KEEP);
+    let (warm, source) = (keep.join(DIR), keep.join(DIR).join(SOURCE));
+    let is = |p: &Path, kind: fn(&std::fs::Metadata) -> bool| std::fs::symlink_metadata(p).is_ok_and(|m| kind(&m));
+    if !is(&keep, |m| m.is_dir()) || !is(&warm, |m| m.is_dir()) || !is(&source, |m| m.is_file()) {
+        return;
+    }
+    let Ok(text) = std::fs::read(source) else { return };
+    if read(&keep).is_some_and(|r| waiting(r.pid, dir)) {
+        stop(&keep);
+    }
+    let _ = put(path, &text);
 }
 
 /// Writes `text` to `path` through a new file put in its place: a pipe there is replaced, never fed.

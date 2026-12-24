@@ -316,7 +316,7 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<CacheAction>,
     },
-    /// Build with the document's build system (arara directives, a Tectonic.toml, latexmk or the engine) and explain each log error and warning by what the analysis found there. The build runs the project's own code and build files: build only projects you trust.
+    /// Build with the document's build system (arara directives, a Tectonic.toml, latexmk or the engine) and explain each log error and warning by what the analysis found there. A latexmkrc, arara directives and xindy styles are programs: they run only with --trust, else satex builds without them.
     Compile {
         /// The document to build, as `-f` names it.
         #[arg(value_name = "DOCUMENT")]
@@ -325,6 +325,9 @@ pub enum Command {
         /// tectonic, make, l3build, engine or satex.
         #[arg(long, conflicts_with = "incremental")]
         system: Option<String>,
+        /// Run what this folder's build files say (latexmkrc, arara directives, xindy styles), now and in later builds.
+        #[arg(long)]
+        trust: bool,
         /// Build incrementally: `--system satex` (a preamble format, reruns
         /// only while the build files move).
         #[arg(short, long)]

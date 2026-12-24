@@ -20,14 +20,12 @@ pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
         |f| a.file_name(f) == path || std::path::Path::new(path).ends_with(a.file_name(f).trim_start_matches("./"));
     let text = &a.facts.text;
     // spans count lines and columns from 1: the character before the place stands at its column
-    let hit = (text.chars.chars().zip(&text.at))
-        .filter(|(c, s)| {
-            (s.span.line, s.span.col) == (line + 1, col)
-                && s.font_state != 0
-                && want.is_none_or(|w| w == *c)
-                && same(s.span.file)
-        })
-        .last();
+    let hit = (text.chars.chars().zip(&text.at)).rfind(|(c, s)| {
+        (s.span.line, s.span.col) == (line + 1, col)
+            && s.font_state != 0
+            && want.is_none_or(|w| w == *c)
+            && same(s.span.file)
+    });
     let Some((_, spot)) = hit else { return Json::Null };
     let Some(state) = a.font_states.get(usize::from(spot.font_state)) else { return Json::Null };
     let styles = font_styles(a);

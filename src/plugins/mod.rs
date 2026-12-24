@@ -321,8 +321,8 @@ impl Plugins {
         // latexmk's `$pdflatex`, `$lualatex`, `$xelatex` and `$latex` name the program; its first word is the binary.
         let program = project
             .setting(engine.program())
-            .and_then(|command| command.split_whitespace().next())
-            .unwrap_or(engine.program())
+            .and_then(|command| Engine::named(command.split_whitespace().next()?))
+            .map_or(engine.program(), |(program, _)| program)
             .to_string();
         let build = project.describe();
         if !build.is_empty() {
@@ -412,13 +412,14 @@ impl Plugins {
         if self.sources.contains(&(Kind::Engine, "configured")) {
             return;
         }
-        if let Some(engine) = Engine::from_program(&program) {
+        // the name satex knows, never the text: `./pdftex` would name a program of the project
+        if let Some((program, engine)) = Engine::named(&program) {
             self.engine = engine;
-            if Engine::writes_dvi(&program) && !self.sources.contains(&(Kind::Output, "configured")) {
+            if Engine::writes_dvi(program) && !self.sources.contains(&(Kind::Output, "configured")) {
                 self.output = Output::Dvi;
                 self.decide(Kind::Output, "magic comment");
             }
-            self.program = program;
+            self.program = program.to_string();
             self.decide(Kind::Engine, "magic comment");
         }
     }

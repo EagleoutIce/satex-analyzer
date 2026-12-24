@@ -240,7 +240,7 @@ pub fn lint(
         let (cfg, layers) = match configure() {
             Ok(c) => c,
             Err(e) => {
-                anstream::eprintln!("satex: {e}");
+                crate::util::progress::note!("satex: {e}");
                 code = 1;
                 // Settings are reread when one of their files changes: wait on what was watched.
                 let mut times = WatchConfig::default();
@@ -314,13 +314,13 @@ pub fn lint(
                     if tty && args.format.is_text() {
                         let _ = write!(out, "\x1b[2J\x1b[H");
                     }
-                    anstream::eprintln!("satex: {e}");
+                    crate::util::progress::note!("satex: {e}");
                 }
                 Round::Done(analysis, records) => {
                     (code, rounds) = (0, rounds + 1);
                     let seconds = started.elapsed().as_secs_f64();
                     if let Err(e) = write_outputs(args.outputs, &records, &analysis, args.group) {
-                        anstream::eprintln!("satex: {e}");
+                        crate::util::progress::note!("satex: {e}");
                     }
                     let (new, gone) = (
                         records.iter().filter(|r| !last.iter().any(|l| key(l) == key(r))).collect::<Vec<_>>(),

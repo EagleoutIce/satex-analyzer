@@ -482,7 +482,7 @@ fn setup_answered(cfg: &Config, title: Option<&str>) {
         && let Some(file) = crate::project::config::global_config_file()
         && let Err(why) = crate::cli::cache::background::record(&file, choice)
     {
-        eprintln!("satex: {why}");
+        crate::util::progress::note!("satex: {why}");
     }
     if choice == Background::Yes
         && let (Some(dir), Ok(exe)) = (crate::caches::format::enabled_cache_dir(cfg), std::env::current_exe())
@@ -1727,7 +1727,7 @@ impl Engine {
         }
         plugins::incremental::count(plugin);
         let text = format!("{}: {plugin}", if how == Reuse::Provisional { "provisional" } else { "reused" });
-        eprintln!("satex: {text}");
+        crate::util::progress::note!("satex: {text}");
         crate::util::progress::tell(crate::util::progress::Status { text, ..Default::default() });
         true
     }
@@ -2059,7 +2059,7 @@ impl Engine {
         }
         // The server's stderr is the client's log.
         for note in analysis.limit_notes() {
-            eprintln!("satex: {note}");
+            crate::util::progress::note!("satex: {note}");
         }
         let reads: HashSet<PathBuf> = analysis.file_names().iter().map(|f| canonical(Path::new(f))).collect();
         // A document's run says which root each file it reads belongs to.

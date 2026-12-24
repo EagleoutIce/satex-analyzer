@@ -3,9 +3,11 @@
 //! warning: by the finding satex made at that place, else by the rule for
 //! that message.
 //!
-//! The build reads the project's latexmkrc. satex adds only what keeps the
-//! log readable (`-file-line-error`, long lines) and never opens a viewer
-//! (`-pv-`). It asks for SyncTeX data, which editors and the playground's
+//! What runs code of the project (its latexmkrc, arara lines, Makefile, an xindy
+//! style) runs only in a folder the user trusts ([`trusted`]); elsewhere satex builds
+//! itself, or latexmk without the project's rc, and says what it left out. satex adds
+//! only what keeps the log readable (`-file-line-error`, long lines) and never opens a
+//! viewer (`-pv-`). It asks for SyncTeX data, which editors and the playground's
 //! PDF view link source by.
 use crate::util::lock;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,7 @@ use std::process::Command;
 
 use super::board::Board;
 use super::{Context, Output};
+use crate::project::trust;
 use crate::queries::query::Record;
 use crate::util::digest::bytes_hash;
 use serde_json::json;
@@ -93,9 +96,9 @@ impl Built {
 
     /// In a satex started aside ([`ASIDE`]): the build to explain, as its starter recorded it.
     /// `None`: not such a satex. `Some(None)`: nothing to explain (another satex has it, or the record is gone).
-    pub fn resumed(context: &Context) -> Option<Option<Built>> {
+    pub fn resumed(context: &Context, system: Option<&str>) -> Option<Option<Built>> {
         std::env::var_os(ASIDE)?;
-        let place = Place::of(context.analysis);
+        let place = Place::of(context.analysis, system);
         let (keep, job) = (place.keep(), place.job.clone());
         let resume = || {
             let explaining = super::cache::background::try_lock(&keep.join(format!("{job}.explaining"))).ok()??;
@@ -142,20 +145,48 @@ struct Place {
     out_dir: Option<PathBuf>,
 }
 
+/// Whether a build of the document in `dir` may run what the project's files say: the user trusts the
+/// folder ([`trust`]) or every one (`compile.trust`), or named a `system` that is nothing but such files.
+fn trusted(c: &crate::project::config::CompileConfig, system: Option<&str>, dir: &Path) -> bool {
+    matches!(system.unwrap_or(&c.system), "make" | "l3build" | "arara") || c.trust || trust::known(dir)
+}
+
+/// Where a build in `dir` writes, as its build files say. An untrusted one's only below `dir`: the text
+/// of a Makefile or latexmkrc must not send a build's files anywhere else.
+pub fn output_dir(project: &crate::project::build_files::Project, dir: &Path, trusted: bool) -> Option<PathBuf> {
+    let at = dir.join(project.output_dir()?.0);
+    (trusted || trust::inside(dir, &at).is_some()).then_some(at)
+}
+
+/// What a tool is given for the file `name`: one that begins with a dash is no option of the tool's.
+pub(crate) fn operand(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.starts_with('-') { format!("./{name}").into() } else { name.into() }
+}
+
+/// Says what of the project's a build left out for want of trust.
+fn untrusted(what: &str) {
+    Board::new().fresh("trust", &format!("{what} not run, --trust runs this folder's build files"));
+}
+
 impl Place {
-    fn of(analysis: &crate::analysis::machine::Analysis) -> Place {
+    fn of(analysis: &crate::analysis::machine::Analysis, system: Option<&str>) -> Place {
         let main = analysis.main_path().to_path_buf();
         let main = main.canonicalize().unwrap_or(main);
         let dir =
             main.parent().map(Path::to_path_buf).filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| ".".into());
         let job = main.file_stem().and_then(|f| f.to_str()).unwrap_or_default().to_string();
-        let out_dir = analysis.project.output_dir().map(|(d, _)| dir.join(d));
+        let out_dir = output_dir(&analysis.project, &dir, trusted(&analysis.settings.compile, system, &dir));
         Place { main, dir, job, out_dir }
     }
 
     /// Where satex keeps its state of this build.
     fn keep(&self) -> PathBuf {
-        self.out_dir.clone().unwrap_or_else(|| self.dir.clone()).join(KEEP)
+        self.at().join(KEEP)
+    }
+
+    /// Where the build writes.
+    fn at(&self) -> &Path {
+        self.out_dir.as_ref().unwrap_or(&self.dir)
     }
 }
 
@@ -175,7 +206,7 @@ pub fn watch(
     use super::board::{QUIT, REBUILD, screen};
     use super::watch::{self, Wake, wait};
     use std::sync::atomic::Ordering::SeqCst;
-    let place = Place::of(context.analysis);
+    let place = Place::of(context.analysis, system);
     let board = Board::new();
     let key = |r: &Record| format!("{:?}{:?}{:?}", r.get("file"), r.get("line"), r.get("message"));
     let mut last: Vec<String> = Vec::new();
@@ -536,11 +567,19 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     #[cfg(not(target_os = "emscripten"))]
     super::group::die_together();
     let analysis = context.analysis;
-    let place = Place::of(analysis);
+    let place = Place::of(analysis, system);
     let Place { main, dir, job, out_dir } = &place;
     let (main, dir, job, out_dir) = (main.clone(), dir.clone(), job.clone(), out_dir.clone());
     let file = main.file_name().and_then(|f| f.to_str()).ok_or("the document has no file name")?;
     let project = &analysis.project;
+    let trusted = trusted(&analysis.settings.compile, system, &dir);
+    // a text satex 0.2.5 kept is back in its place before its folder may go
+    #[cfg(target_os = "linux")]
+    super::warm::reclaim_all(&dir);
+    let old = trust::claim(&dir, place.at()).map_err(|e| format!("cannot create {}: {e}", place.keep().display()))?;
+    if let Some(old) = old {
+        Board::new().say("moved", &format!("{KEEP} of an older satex or a stranger to {}", old.display()));
+    }
     // one build at a time per output directory: a second (a watch, the gui, another shell) waits
     let _lock = exclusive(&place.keep(), &job)?;
     // an explanation of an earlier text is of no use now
@@ -573,16 +612,20 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     };
     let installed = |p: &str| crate::project::paths::which(p).is_ok();
     let arara = analysis.plugins.magic.iter().any(|m| m.key == "arara");
+    // the project's own rc is code of the project's, the user's own is not
+    let own_rc = crate::project::paths::latexmkrc();
+    let rc = project.files.iter().find(|f| f.tool == "latexmk" && Some(&f.path) != own_rc.as_ref());
+    let rc = rc.filter(|_| !trusted).and_then(|f| f.path.file_name()).map(|n| n.to_string_lossy().into_owned());
     let asked = system.unwrap_or(&analysis.settings.compile.system);
     // satex's own build yields to a build the project configures itself
     let configured = arara || project.files.iter().any(|f| f.tool == "latexmk" || f.tool == "tectonic");
     let asked = if asked == "satex" && configured { "auto" } else { asked };
     let mut preamble = String::new();
     let chosen = match asked {
-        "auto" if arara && installed("arara") => "arara",
+        "auto" if arara && trusted && installed("arara") => "arara",
         "auto" if dir.join("Tectonic.toml").is_file() && installed("tectonic") => "tectonic",
         // a latexmkrc is the project's own build, else satex's build does latexmk's work, faster
-        "auto" if latex && configured && installed("latexmk") => "latexmk",
+        "auto" if latex && configured && !(arara && !trusted) && rc.is_none() && installed("latexmk") => "latexmk",
         "satex" if context_run => "engine",
         "auto" if latex => "satex",
         "auto" => "engine",
@@ -596,8 +639,28 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             ));
         }
     };
+    // the folders an rc left out names for TeX's searches are no code: the build still has them
+    let paths = &analysis.settings.paths;
+    *lock(&PATHS) = match rc.is_some() {
+        true => crate::project::paths::effective_all(project, paths, &dir)
+            .into_iter()
+            .filter(|p| p.source == crate::project::paths::Source::Latexmkrc)
+            .map(|p| (p.variable, p.raw))
+            .collect(),
+        false => Vec::new(),
+    };
     // a first line at once: what builds, before any check or tool runs
     Board::new().say("build", &format!("{chosen} {file}"));
+    if !trusted {
+        let arara = (arara && asked == "auto").then(|| "arara lines".to_string());
+        let left: Vec<String> = arara.into_iter().chain(rc).collect();
+        if !left.is_empty() {
+            untrusted(&left.join(" and "));
+        }
+        if let Some((d, _)) = project.output_dir().filter(|_| out_dir.is_none() && !context_run) {
+            Board::new().say("trust", &format!("output folder {d} is outside the project, not used, --trust uses it"));
+        }
+    }
     // these two have a line per step: the others keep the engine's output, and `-v` latexmk's
     QUIET.set(chosen == "satex" || (chosen == "latexmk" && analysis.settings.verbose == 0));
     super::board::set(|v| {
@@ -610,15 +673,21 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         // each reads its own config. Never `--verbose`: arara leaves each tool's input open, and TeX waits at `?` forever
         "arara" => build("arara", &[], file, &dir)?,
         "tectonic" => {
-            build("tectonic", &["-X", "compile", "--synctex", "--keep-logs", "--keep-intermediates"], file, &dir)?
+            let mut args = vec!["-X", "compile", "--synctex", "--keep-logs", "--keep-intermediates"];
+            args.extend((!trusted).then_some("--untrusted"));
+            build("tectonic", &args, file, &dir)?
         }
         "make" => build("make", &[], "", &dir)?,
         "l3build" => build("l3build", &["doc"], "", &dir)?,
         // latexmk reruns as needed and reads the latexmkrc; the engine is ours only where that names none.
         "latexmk" => {
             // `-f`: past an error, so the references the later runs resolve are not reported.
-            let mut args = vec!["-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f", "-pv-", "-pvc-"];
-            if !["pdf_mode", "pdflatex", "lualatex", "xelatex", "latex"].iter().any(|k| project.setting(k).is_some()) {
+            let rcs = if trusted { Vec::new() } else { user_rc_only(own_rc.as_deref()) };
+            let at = out_dir.as_ref().filter(|_| !trusted).map(|d| format!("-outdir={}", d.display()));
+            let mut args: Vec<&str> = rcs.iter().chain(&at).map(String::as_str).collect();
+            args.extend(["-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f", "-pv-", "-pvc-"]);
+            let setting = |key: &str| project.setting(key).filter(|_| trusted);
+            if !["pdf_mode", "pdflatex", "lualatex", "xelatex", "latex"].iter().any(|k| setting(k).is_some()) {
                 args.push(match engine {
                     crate::project::config::Engine::LuaTeX => "-lualatex",
                     crate::project::config::Engine::XeTeX => "-xelatex",
@@ -626,7 +695,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 });
             }
             // the preamble from our format: latexmk's engine command (its rc's, with any `flock` or `-shell-escape`) gets `-fmt` first
-            let command = project.setting("pdflatex").unwrap_or("pdflatex %O %S");
+            let command = setting("pdflatex").unwrap_or("pdflatex %O %S");
             let shell = command.contains("-shell-escape") || command.contains("--shell-escape");
             let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let root = format_root(analysis, &place);
@@ -642,7 +711,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let _ = std::fs::create_dir_all(&keep);
             // the dump reads the preamble as latexmk's passes do: with the paths its rc sets
             if let Some(d) = dump.as_mut().filter(|d| !d.usable()) {
-                d.env = latexmk_env(&dir);
+                d.env = latexmk_env(&dir, &rcs);
             }
             let state = dump.as_ref().map_or_else(|| "none".to_string(), Dump::state);
             // each pass asks for the format as it starts (unix: a shell runs the command), so a format
@@ -688,7 +757,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                         r#"for my $c (\$pdflatex, \$lualatex, \$xelatex) {{ $$c = q{{{wrap}}} . $$c if $$c =~ /^[\w-]+ / && $$c !~ /[;&|<>`]/ }}"#
                     )
                 });
-            let mut args: Vec<&str> = args;
             for e in rule.iter().flatten().chain(snap_rule.iter()) {
                 args.extend(["-e", e.as_str()]);
             }
@@ -735,7 +803,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             // the file as the engine reads it now: the analysis may be of an older text (a watch)
             let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let (status, dumped) =
-                own(program, latex, &now, file, &job, &dir, &at, c, warm, &format_root(analysis, &place))?;
+                own(program, latex, &now, file, &job, &dir, &at, c, warm, &format_root(analysis, &place), trusted)?;
             preamble = dumped;
             status
         }
@@ -813,7 +881,11 @@ fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     let _ = std::fs::write(&mark, "");
     let Some(since) = since else { return false };
     let outputs = std::fs::read_to_string(keep.join(format!("{job}.outputs"))).unwrap_or_default();
-    for path in outputs.lines().map(|p| dir.join(p)) {
+    // the recorder's names are the document's: none leads out of where the build writes
+    let roots: Vec<PathBuf> =
+        [dir, keep.parent().unwrap_or(dir)].iter().filter_map(|d| d.canonicalize().ok()).collect();
+    let within = |p: &PathBuf| roots.iter().any(|r| p.starts_with(r));
+    for path in outputs.lines().filter_map(|p| dir.join(p).canonicalize().ok()).filter(within) {
         if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t >= since) {
             let _ = std::fs::remove_file(&path);
         }
@@ -857,11 +929,22 @@ fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
 /// Adds to latexmk's `.aux` hash ignore pattern the lines [`unread`] drops, on top of the rc's own.
 const HASH_IGNORE: &str = r"$hash_calc_ignore_pattern{aux} = join q!|!, grep { length } ($hash_calc_ignore_pattern{aux} // q!!), q!^\\\@writefile[{]!";
 
+/// latexmk's options to read no rc file but the user's `own`.
+fn user_rc_only(own: Option<&Path>) -> Vec<String> {
+    let own = own.map(|rc| ["-r".to_string(), rc.display().to_string()]);
+    std::iter::once("-norc".to_string()).chain(own.into_iter().flatten()).collect()
+}
+
 /// The environment latexmk runs its passes in, where it differs from satex's: its rc files run
 /// first (`ensure_path('TEXINPUTS', …)` sets the variable there).
-fn latexmk_env(dir: &Path) -> Vec<(String, String)> {
+fn latexmk_env(dir: &Path, rcs: &[String]) -> Vec<(String, String)> {
     let print = r#"print STDOUT map { "$_=$ENV{$_}\0" } sort keys %ENV; exit 0;"#;
-    let out = Command::new("latexmk").args(["-e", print]).current_dir(dir).stdin(std::process::Stdio::null()).output();
+    let out = Command::new("latexmk")
+        .args(rcs)
+        .args(["-e", print])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output();
     let out = out.map(|o| o.stdout).unwrap_or_default();
     String::from_utf8_lossy(&out)
         .split('\0')
@@ -885,7 +968,7 @@ pub fn is_build_output(file: &Path) -> bool {
 }
 
 /// Where satex's build keeps its formats and the stamps of its tools' inputs.
-pub const KEEP: &str = ".satex-build";
+pub const KEEP: &str = trust::STATE;
 
 /// What a one-page document's `.aux` holds without references, as latexmk seeds it: a pass that
 /// reads and rewrites it is at rest. Kernels before 2020-10 (TeX Live 2019) write no `\@abspage@last`.
@@ -921,6 +1004,7 @@ fn own(
     c: &crate::project::config::CompileConfig,
     warm: bool,
     store: &Path,
+    trusted: bool,
 ) -> Result<(std::process::ExitStatus, String), String> {
     let (passes, clock, memoize) = (c.passes, c.clock.as_str(), c.memoize);
     let started = std::time::Instant::now();
@@ -1000,6 +1084,7 @@ fn own(
     let mut dump = if none.is_none() { Dump::of(source, file, job, dir, store, false) } else { None };
     if let Some(d) = dump.as_mut() {
         d.timeout = c.format_timeout.into();
+        d.env = lock(&PATHS).iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     }
     let pointer = keep.join(format!("{job}.format"));
     let _ = match &dump {
@@ -1021,7 +1106,7 @@ fn own(
     };
     let board = Board::new();
     // a changed .bib reruns BibTeX first: its new .bbl is a changed input
-    let (mut tooled, mut tool_failures, mut tool_broke) = tools(job, dir, at, &keep)?;
+    let (mut tooled, mut tool_failures, mut tool_broke) = tools(job, dir, at, &keep, trusted)?;
     let done = keep.join(format!("{job}.done"));
     // a pass reads the same from the format as from the preamble: the format is no part of the key
     let way = format!("{:016x}", format_way());
@@ -1131,7 +1216,7 @@ fn own(
         stats.push(super::board::pass_ended(formatted));
         status = Some(ran_pass?);
         let failures;
-        (tooled, failures, tool_broke) = tools(job, dir, at, &keep)?;
+        (tooled, failures, tool_broke) = tools(job, dir, at, &keep, trusted)?;
         tool_failures = failures;
         // an extern made now leaves its page in this pass's PDF: one more pass drops it
         let mut extracted = false;
@@ -1185,6 +1270,9 @@ fn own(
             break;
         }
         was = now;
+    }
+    if !trusted && glossary_style(&String::from_utf8_lossy(&read("aux"))).is_some_and(|s| s.ends_with(".xdy")) {
+        untrusted("xindy");
     }
     let mut status = status.ok_or("no pass ran")?;
     let pages = at.join(format!("{job}.xdv"));
@@ -1241,7 +1329,7 @@ fn own(
     // only on a format: that is the start a warm engine saves, and the document has no `%&` line then
     #[cfg(target_os = "linux")]
     if warm && formats(&args) {
-        let held = super::warm::start(&keep, dir, &command(&args), main, &[(PRINT_LINE.0, PRINT_LINE.1)]);
+        let held = super::warm::start(&keep, dir, &command(&args), main, &borrowed(&engine_env()));
         if let Some(seconds) = held {
             match board.tty {
                 true => {
@@ -1303,6 +1391,7 @@ fn snapped(
         let command: Vec<String> = [program.to_string()].into_iter().chain(args.iter().cloned()).collect();
         let (grain, hours) = (c.snapshots.as_str(), c.snapshot_hours);
         let (lines, holders, memory) = (c.snapshot_lines, c.snapshot_holders, c.snapshot_memory);
+        let env = engine_env();
         let pass = super::snap::Pass {
             keep,
             dir,
@@ -1315,7 +1404,7 @@ fn snapped(
             lines,
             holders,
             memory,
-            env: &[PRINT_LINE],
+            env: &borrowed(&env),
         };
         let echo = !std::io::IsTerminal::is_terminal(&std::io::stderr());
         let out = |b: &[u8]| {
@@ -1508,7 +1597,7 @@ fn warmed(
                 }
             }
         });
-        let status = super::warm::take(keep, dir, command, file, log, &[PRINT_LINE]);
+        let status = super::warm::take(keep, dir, command, file, log, &borrowed(&engine_env()));
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = tail.join();
         let status = status?;
@@ -1525,6 +1614,18 @@ thread_local! {
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// The search paths this build gives its engines and tools ([`crate::project::paths::VARIABLES`]).
+static PATHS: std::sync::Mutex<Vec<(&'static str, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn borrowed<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
+    env.iter().map(|(k, v)| (*k, v.as_str())).collect()
+}
+
+/// What satex sets in the environment of each engine and tool.
+fn engine_env() -> Vec<(&'static str, String)> {
+    std::iter::once((PRINT_LINE.0, PRINT_LINE.1.to_string())).chain(lock(&PATHS).iter().cloned()).collect()
+}
+
 /// Unwrapped log lines keep paths and messages whole. BibTeX refuses 20000 and more ("3 is a bad bad").
 const PRINT_LINE: (&str, &str) = ("max_print_line", "10000");
 
@@ -1538,6 +1639,11 @@ struct Tool {
     output: String,
 }
 
+/// The style file glossaries names in the `.aux`: xindy's (`.xdy`, a Lisp program) or makeindex's.
+fn glossary_style(aux: &str) -> Option<&str> {
+    aux.lines().find_map(|l| l.strip_prefix("\\@istfilename{")?.strip_suffix('}'))
+}
+
 /// The tools the last pass asked for: BibTeX per `.aux` naming databases (multibib, bibunits) or
 /// Biber, makeindex per index (imakeidx, index), nomencl's makeindex, makeglossaries and bib2gls.
 /// Each runs where its input changed or its output is missing. Due tools run at once; their output
@@ -1546,13 +1652,21 @@ struct Tool {
 /// BibTeX's and biber's messages about the databases at their places ([`placed`]): the failed tool's
 /// stamp is not written, but its failure is kept under the input's hash: it is not run again until
 /// the input changes. The last value says a tool failed (the build fails with it).
-fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>, bool), String> {
-    let read = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
+fn tools(
+    job: &str,
+    dir: &Path,
+    at: &Path,
+    keep: &Path,
+    trusted: bool,
+) -> Result<(Vec<String>, Vec<String>, bool), String> {
+    // files only: a device or a pipe an `.aux` names never ends
+    let load = |p: PathBuf| if p.is_file() { std::fs::read_to_string(p).unwrap_or_default() } else { String::new() };
+    let read = |name: &str| load(at.join(name));
     let text = |ext: &str| read(&format!("{job}.{ext}"));
     // the files a tool reads beside the document, as it names them: their edits rerun it
     let files = |ext: &str, names: &mut dyn Iterator<Item = &str>| -> String {
         let file = |n: &str| crate::plugins::bib::bibtex_file(n.trim(), ext);
-        names.map(|n| std::fs::read_to_string(dir.join(file(n))).unwrap_or_default()).collect()
+        names.map(|n| load(dir.join(file(n)))).collect()
     };
     let bib = |names: &mut dyn Iterator<Item = &str>| files("bib", names);
     let mut listed: Vec<String> =
@@ -1585,27 +1699,27 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             let named = |p: &str| aux.lines().filter_map(|l| l.strip_prefix(p)?.strip_suffix('}')).collect::<Vec<_>>();
             let style = files("bst", &mut named("\\bibstyle{").into_iter());
             let input = cites.clone() + &bib(&mut named("\\bibdata{").into_iter().flat_map(|d| d.split(','))) + &style;
-            runs.push(tool("bibtex", &[&stem], input, format!("{stem}.bbl")));
+            runs.push(tool("bibtex", &[&operand(&stem)], input, format!("{stem}.bbl")));
         }
     } else {
         let sources =
             bcf.split("<bcf:datasource").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(n, _)| n));
         let input = bcf.clone() + &bib(&mut sources.map(|n| n.trim_end_matches(".bib")));
-        runs.push(tool("biber", &[job], input, format!("{job}.bbl")));
+        runs.push(tool("biber", &[&operand(job)], input, format!("{job}.bbl")));
     }
     for stem in stems("idx") {
         // an emptied index sets an empty one: no entry is no reason to keep the last
-        runs.push(tool("makeindex", &[&stem], read(&format!("{stem}.idx")), format!("{stem}.ind")));
+        runs.push(tool("makeindex", &[&operand(&stem)], read(&format!("{stem}.idx")), format!("{stem}.ind")));
     }
     // nomencl: its entries in `.nlo`, set by makeindex with its own style
     if at.join(format!("{job}.nlo")).is_file() {
         let (from, to) = (format!("{job}.nlo"), format!("{job}.nls"));
-        runs.push(tool("makeindex", &[&from, "-s", "nomencl.ist", "-o", &to], text("nlo"), to.clone()));
+        runs.push(tool("makeindex", &[&operand(&from), "-s", "nomencl.ist", "-o", &to], text("nlo"), to.clone()));
     }
     // glossaries' `\makeglossaries` names its style in the `.aux`, the entries are in `.glo`, `.acn`, …
     let kinds = ["glo", "acn", "slo"];
-    let ist = aux.lines().find_map(|l| l.strip_prefix("\\@istfilename{")?.strip_suffix('}'));
-    if let Some(ist) = ist
+    let ist = glossary_style(&aux);
+    if let Some(ist) = ist.filter(|_| trusted)
         && kinds.iter().any(|k| at.join(format!("{job}.{k}")).is_file())
     {
         let glossaries = kinds.map(text).concat() + &read(ist);
@@ -1613,14 +1727,34 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             .into_iter()
             .find(|t| crate::project::paths::which(t).is_ok())
             .unwrap_or("makeglossaries");
-        runs.push(tool(program, &[job], glossaries, format!("{job}.gls")));
+        runs.push(tool(program, &[&operand(job)], glossaries, format!("{job}.gls")));
+    } else if let Some(ist) = ist.filter(|s| !s.ends_with(".xdy")) {
+        // makeglossaries hands the names of the `.aux` to a shell: makeindex is run as it would, by satex
+        let letters = aux.lines().any(|l| l == "\\@glsorder{letter}");
+        // `\@newglossary{type}{glg}{gls}{glo}`: the log, what is set, the entries
+        for l in aux.lines().filter_map(|l| l.strip_prefix("\\@newglossary{")?.strip_suffix('}')) {
+            let [_, log, set, entries] = l.split("}{").collect::<Vec<_>>()[..] else { continue };
+            // extensions, not a way out of the folder
+            if [log, set, entries].iter().any(|e| !e.chars().all(char::is_alphanumeric)) {
+                continue;
+            }
+            let [log, set, from] = [log, set, entries].map(|ext| format!("{job}.{ext}"));
+            let input = read(&from);
+            if input.is_empty() {
+                continue;
+            }
+            let mut args = vec![operand(&from), "-s".into(), ist.into(), "-t".into(), log.into(), "-o".into()];
+            args.extend([operand(&set)].into_iter().chain(letters.then(|| "-l".into())));
+            let args: Vec<&str> = args.iter().map(|a| &**a).collect();
+            runs.push(tool("makeindex", &args, input + &read(ist), set.clone()));
+        }
     }
     // glossaries-extra's `record`: bib2gls reads the resources the `.aux` names, and their databases
     if aux.contains("\\glsxtr@resource") {
         let resources: String = aux.lines().filter(|l| l.starts_with("\\glsxtr@")).collect::<Vec<_>>().join("\n");
         let sources = resources.split("src={").skip(1).filter_map(|r| r.split_once('}').map(|(n, _)| n));
         let input = resources.clone() + &bib(&mut sources.flat_map(|s| s.split(',')));
-        runs.push(tool("bib2gls", &[job], input, format!("{job}.glstex")));
+        runs.push(tool("bib2gls", &[&operand(job)], input, format!("{job}.glstex")));
     }
     let due: Vec<_> = runs
         .into_iter()
@@ -1762,7 +1896,7 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> 
     let out = Command::new(program)
         .args(args)
         .current_dir(dir)
-        .env(PRINT_LINE.0, PRINT_LINE.1)
+        .envs(engine_env())
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| match e.kind() {
@@ -2126,7 +2260,7 @@ impl Dump {
             }
             // a name with a space is TeX's file name only quoted
             None if self.file.contains(' ') => format!("\"{}\"", self.file),
-            None => self.file.clone(),
+            None => operand(&self.file).into_owned(),
         };
         let out = format!("-output-directory={}", self.fmt.parent().unwrap_or(&self.root).display());
         let job = self.fmt.file_name().map(|j| j.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2567,7 +2701,7 @@ fn quiet_here(board: &Board) -> bool {
 fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool {
     let quiet = quiet_here(board);
     if !quiet {
-        board.note(&format!("$ {program} {} {file}", args.join(" ")));
+        board.note(&format!("$ {program} {} {}", args.join(" "), operand(file)));
     }
     quiet
 }
@@ -2580,9 +2714,9 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     let quiet = say_command(&board, program, args, file);
     let mut child = Command::new(program)
         .args(args)
-        .args((!file.is_empty()).then_some(file))
+        .args((!file.is_empty()).then(|| operand(file).into_owned()))
         .current_dir(dir)
-        .env(PRINT_LINE.0, PRINT_LINE.1)
+        .envs(engine_env())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         // hidden, latexmk's notes still say its steps and what it failed on

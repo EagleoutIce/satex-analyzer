@@ -1402,7 +1402,11 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
             })
         };
         for site in super::unreached::sites(analysis, path, &name).into_iter().filter(|s| !shown(s)) {
-            eprintln!("satex: \\{name} at {}:{} not reached by the analysis (source scan)", site.path, site.pos.line);
+            crate::util::progress::note!(
+                "satex: \\{name} at {}:{} not reached by the analysis (source scan)",
+                site.path,
+                site.pos.line
+            );
             let position = to_lsp(&site.text, site.pos);
             locations.push(Location { uri: path_uri(&site.path), range: Range::new(position, position) });
         }

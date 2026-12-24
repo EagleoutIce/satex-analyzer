@@ -116,6 +116,8 @@ pub fn may_load(source: &str, log: &Path) -> bool {
 }
 
 /// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`) whose file is missing: path, page, width, height.
+/// Each becomes a file name and TeX text of a run, and a project may bring a `.mmz`: only a plain path below `at`,
+/// a number and two lengths, as memoize writes them, are taken.
 fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
     let args = |line: &str| -> Option<[String; 4]> {
         let mut rest = line.trim().strip_prefix(r"\mmzNewExtern")?;
@@ -126,20 +128,48 @@ fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
         };
         Some([arg()?, arg()?, arg()?, arg()?])
     };
-    mmz.lines().filter_map(args).filter(|[path, ..]| !at.join(path).is_file()).collect()
+    let known = |[path, page, width, height]: &[String; 4]| {
+        let length = |l: &String| l.strip_suffix("pt").is_some_and(|n| n.parse::<f64>().is_ok_and(f64::is_finite));
+        let absolute = std::path::absolute(at).unwrap_or_else(|_| at.to_path_buf()).join(path);
+        plain(path)
+            && Path::new(path).is_relative()
+            && crate::project::trust::inside(at, &absolute).is_some()
+            && !page.is_empty()
+            && page.bytes().all(|b| b.is_ascii_digit())
+            && length(width)
+            && length(height)
+    };
+    mmz.lines().filter_map(args).filter(known).filter(|[path, ..]| !at.join(path).is_file()).collect()
+}
+
+/// Whether TeX reads the file name `name` as its characters: letters, digits and what names join them with.
+fn plain(name: &str) -> bool {
+    name.chars().all(|c| c.is_alphanumeric() || "._-+/, ()".contains(c))
 }
 
 /// The pdfTeX runs extracting each extern `<job>.mmz` asks for from `<job>.pdf`, as memoize's TeX method
 /// does (memoize-extract-one.tex: the page at its recorded size, checked within 0.01pt): each run's
 /// arguments, first line, and the extern it makes.
-pub fn extractions(job: &str, at: &Path) -> Vec<([String; 3], String, String)> {
+pub fn extractions(job: &str, at: &Path) -> Vec<([String; 4], String, String)> {
+    if !plain(job) {
+        return Vec::new();
+    }
     let mmz = std::fs::read_to_string(at.join(format!("{job}.mmz"))).unwrap_or_default();
     let run = |[path, page, width, height]: [String; 4]| {
         let base = path.strip_suffix(".pdf")?.to_string();
         let script = format!(
             r"\def\fromdocument{{{job}.pdf}}\def\pagenumber{{{page}}}\def\expectedwidth{{{width}}}\def\expectedheight{{{height}}}\input memoize-extract-one"
         );
-        Some((["-halt-on-error".into(), "-interaction=batchmode".into(), format!("-jobname={base}")], script, path))
+        Some((
+            [
+                "-halt-on-error".into(),
+                "-interaction=batchmode".into(),
+                "-no-shell-escape".into(),
+                format!("-jobname={base}"),
+            ],
+            script,
+            path,
+        ))
     };
     wanted(&mmz, at).into_iter().filter_map(run).collect()
 }

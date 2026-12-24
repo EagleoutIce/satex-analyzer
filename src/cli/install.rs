@@ -43,7 +43,7 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
         let said = format!("{files}: not installed, and no package of the distribution is known to ship it");
         match targets.is_empty() {
             true => return Err(said),
-            false => eprintln!("satex: {said}"),
+            false => crate::util::progress::note!("satex: {said}"),
         }
     }
     if targets.is_empty() && !packages.is_empty() {
@@ -144,7 +144,7 @@ fn named(manager: &Manager, packages: &[String]) -> Vec<Target> {
     let mut targets = Vec::new();
     for name in packages {
         if !manager.knows(name) {
-            eprintln!("satex: `{name}` is no package of this distribution");
+            crate::util::progress::note!("satex: `{name}` is no package of this distribution");
             continue;
         }
         targets.push(Target { wanted: name.clone(), package: name.clone() });

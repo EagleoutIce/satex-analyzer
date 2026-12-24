@@ -8,7 +8,7 @@ use std::path::Path;
 /// counts with its keys), never a section. A new setting is added here, or marked `user_only` at its definition.
 const FREE: &str = "
     analysis.join_paths_at answer cache.index.class cache.index.common cache.index.engines
-    cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots compile.system
+    cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots
     depp.renames depp.rules docs.comment_markers docs.declaration_commands docs.declaration_environments
     docs.declare_environments docs.describe docs.doc_root docs.option_declarers docs.option_tables
     docs.engine_manuals docs.extensions docs.l3doc_environments docs.labels
@@ -28,8 +28,8 @@ const FREE: &str = "
     paths.encfonts paths.output_directory paths.texinputs paths.tfmfonts playground.font
     playground.math_inline playground.pdf_zoom playground.shortcuts playground.theme
     playground.tint_argument playground.tint_macro playground.tint_moved playground.typeset_layers
-    plugins.augment preload pretex project.frozen project.root search_paths stubs texlive.root
-    texlive.max texlive.min texlive.year texlive.years texmf.bundle texmf.roots trace_file trace_lines trace_steps trace_stop
+    plugins.augment preload pretex project.frozen project.root search_paths stubs
+    texlive.max texlive.min texlive.year texlive.years trace_file trace_lines trace_steps trace_stop
     type_plugins.color.name type_plugins.font.fonts type_plugins.font.sizes
     type_plugins.units.units
 ";
@@ -216,7 +216,7 @@ fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
     {
         assert!(user_key(key), "%\\satex@configure may set {key}");
     }
-    assert!(!user_key("limits.steps") && !user_key("compile.system"));
+    assert!(!user_key("limits.steps") && !user_key("compile.passes"));
 }
 
 /// A folder outside the tests' own, where `ignore_other_configs` leaves the user's config out.

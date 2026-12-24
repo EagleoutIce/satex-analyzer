@@ -23,11 +23,19 @@ SITE = ROOT / "doc" / "site"
 os.environ.setdefault("SATEX_NO_SETUP", "1")
 
 
+def ours(cwd):
+    """The options that make the `satex.yaml` in `cwd`, which this build wrote, the user's own: a project's may not
+    name the TeX trees to read."""
+    own = Path(cwd or "/nowhere") / "satex.yaml"
+    return ["--config", str(own.resolve())] if own.is_file() else []
+
+
 def proc(cmd, **kw):
     """`subprocess.run`, with a satex run holding one of the JOBS slots: every step's pool may be
     as wide as it likes, never more than JOBS satex processes run at once. Its seconds go to RUNS."""
     if not (SATEX and cmd and str(cmd[0]) == str(SATEX)):
         return subprocess.run(cmd, **kw)
+    cmd = [cmd[0], *ours(kw.get("cwd")), *cmd[1:]]
     with SLOTS:
         start = time.monotonic()
         try:
@@ -1758,7 +1766,7 @@ def first_findings(satex, work, project):
             (at / name).write_text(text)
         # only the finished run's findings are published
         rest = [w for k in ("stream.enabled", "lsp.provisional", "lints.early.enabled") for w in ("--set", f"{k}=false")]
-        server = subprocess.Popen([str(satex), *flags, *rest, "lsp", "-f", SAMPLE], cwd=at, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        server = subprocess.Popen([str(satex), *ours(at), *flags, *rest, "lsp", "-f", SAMPLE], cwd=at, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, env=dict(os.environ, SATEX_CACHE=str(work / f"cache-{kernel}-sample")))
         def send(method, params, **more):
             body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params, **more}).encode()

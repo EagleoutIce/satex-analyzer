@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn a_cut_ligature_shows_its_letters() {
         let text = Text {
-            chars: "waffles".into(),
+            chars: crate::fixed::Letters("waffles".chars().collect()),
             par_starts: vec![(0, Default::default())],
             lines: vec![(3, LineEnd::Hyphen), (7, LineEnd::Line)],
             ..Text::default()

@@ -171,6 +171,7 @@ static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Co
 const EMPTY_DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}\n\\end{document}\n";
 
 fn main() {
+    satex::project::paths::fix_path();
     // a warm engine's reaper (src/cli/warm.rs): not a command of the user's
     #[cfg(target_os = "linux")]
     if let (Some(flag), Some(keep)) = (std::env::args_os().nth(1), std::env::args_os().nth(2))
@@ -238,7 +239,7 @@ fn main() {
         // no message glued to a live row, and none inside what stdout still holds
         satex::util::progress::finish();
         let _ = satex::cli::out::stdout().flush();
-        let message = render::terminal_safe(&without_os_code(&message));
+        let message = satex::util::message_text(&without_os_code(&message));
         match satex::util::progress::terminal(io::stderr()) {
             true => {
                 let red = anstyle::Style::new().bold().fg_color(Some(anstyle::AnsiColor::Red.into()));
@@ -652,6 +653,11 @@ fn names_an_input(path: &Path) -> bool {
     spelled && path.exists()
 }
 
+/// `path` as satex names it in a line of its own.
+fn name_of(path: &Path) -> String {
+    satex::util::one_line(&path.display().to_string())
+}
+
 /// The command on each of `roots`: one root runs as `-f` would name it.
 fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(), String> {
     if roots.len() < 2 {
@@ -659,16 +665,16 @@ fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(),
     }
     // One document (JSON, SARIF, a table with its header) per run: several roots would concatenate them.
     if !cli.format.concatenates() {
-        let names: Vec<String> = roots.iter().map(|p| p.display().to_string()).collect();
+        let names: Vec<String> = roots.iter().map(|p| name_of(p)).collect();
         return Err(format!("{} are each a root: name one with -f", names.join(", ")));
     }
     // Several roots: each its own run, in turn; one that fails stops none of the others.
     let mut failed = Vec::new();
     for root in roots {
-        anstream::eprintln!("{}", render::report(&format!("satex: root {}", root.display())));
+        anstream::eprintln!("{}", render::report(&format!("satex: root {}", name_of(&root))));
         if let Err(why) = run_on(cli, Some(root.clone()), explaining, None, false) {
-            anstream::eprintln!("satex: {}: {why}", root.display());
-            failed.push(root.display().to_string());
+            satex::util::progress::message(format_args!("satex: {}: {why}", name_of(&root)));
+            failed.push(name_of(&root));
         }
     }
     match failed.is_empty() {
@@ -764,7 +770,11 @@ fn run_on(
     if let Some(path) = cli.file.clone().filter(|_| cli.command().needs_source() && !alone)
         && let Some(root) = root_of_input(cli, &path, &source)
     {
-        eprintln!("satex: {} is read through its root {}", path.display(), root.display());
+        satex::util::progress::message(format_args!(
+            "satex: {} is read through its root {}",
+            name_of(path),
+            name_of(&root)
+        ));
         source = satex::project::overlay::read_to_string(&root).map_err(|e| format!("{}: {e}", root.display()))?;
         cli.file = Some(root);
         through = Some(path);
@@ -965,9 +975,16 @@ fn run_on(
     let mut written: Result<(), String> = Ok(());
     // The checkpoints the run leaves are written after the findings are said.
     let mut deferred = None;
-    let analysis = if let Some(Command::Compile { system, incremental, view, watch, tui, no_tui, .. }) = &cli.command {
+    let analysis = if let Some(Command::Compile { system, incremental, trust, view, watch, tui, no_tui, .. }) =
+        &cli.command
+    {
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
+        if *trust {
+            let main = sketch.main_path();
+            let dir = satex::project::paths::dir_of(&main.canonicalize().unwrap_or(main.to_path_buf()));
+            satex::project::trust::remember(&dir).map_err(|e| format!("cannot record the trust: {e}"))?;
+        }
         let context = Context { analysis: &sketch, source: &source, format: cli.format, links };
         let held = satex::util::progress::hold(satex::cli::board::aside);
         // the full screen: asked for, a watch's, or the default on a capable terminal. A one-shot
@@ -983,7 +1000,7 @@ fn run_on(
             return satex::cli::compile::watch(&context, system, &mut show, true, *watch);
         }
         // a satex started aside explains the build its starter ran
-        let build = match satex::cli::compile::Built::resumed(&context) {
+        let build = match satex::cli::compile::Built::resumed(&context, system) {
             Some(None) => return Ok(()),
             Some(Some(build)) => build,
             None => {
@@ -1030,15 +1047,19 @@ fn run_on(
         let root = cli.file.clone().unwrap_or_else(|| path.clone());
         // a part `\includeonly` leaves out is read as the root reads it once listed there
         if let Some(text) = with_part(&source, &root, &path) {
-            eprintln!(
+            satex::util::progress::message(format_args!(
                 "satex: {} leaves out {}: read as if its \\includeonly listed it",
-                root.display(),
-                path.display()
-            );
+                name_of(&root),
+                name_of(&path)
+            ));
             satex::project::overlay::set(&root, text);
             return run_on(cli, Some(path), explaining, None, false);
         }
-        eprintln!("satex: {} does not read {}: it is analyzed alone", root.display(), path.display());
+        satex::util::progress::message(format_args!(
+            "satex: {} does not read {}: it is analyzed alone",
+            name_of(&root),
+            name_of(path)
+        ));
         return run_on(cli, Some(path), explaining, None, true);
     }
     // The process ends with it: its memory goes back as a whole, not name by name.
@@ -1377,6 +1398,8 @@ fn layered(
 /// The documents in and below `dir` (`top`: in it alone), found under the settings the command
 /// line gives that folder, as a run on one of them reads them. Settings it cannot read are told by that run.
 fn scan(cli: &Cli, dir: &Path, top: bool) -> satex::plugins::discovery::Discovery {
+    #[cfg(target_os = "linux")]
+    satex::cli::warm::reclaim_all(dir);
     let cfg = layered(cli, dir, |_| Ok(None)).map_or_else(|_| Config::default(), |(cfg, _)| cfg);
     satex::plugins::discovery::scan_in(dir, &cfg, top)
 }

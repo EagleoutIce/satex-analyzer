@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::cli::compile::operand;
+
 use crate::analysis::machine::Machine;
 use crate::queries::query::{self, At, Direction};
 
@@ -69,7 +71,7 @@ pub fn build(dir: &Path, main: &str, engine: &str) -> bool {
         run(Command::new(engine)
             .current_dir(dir)
             .args(["-synctex=1", "-interaction=nonstopmode", "-halt-on-error"])
-            .arg(main))
+            .arg(&*operand(main)))
     };
     if !pass() {
         return false;
@@ -77,7 +79,7 @@ pub fn build(dir: &Path, main: &str, engine: &str) -> bool {
     let stem = Path::new(main).file_stem().unwrap_or_default().to_string_lossy().to_string();
     let aux = std::fs::read_to_string(dir.join(format!("{stem}.aux"))).unwrap_or_default();
     if aux.contains("\\bibdata") {
-        run(Command::new("bibtex").current_dir(dir).arg(&stem));
+        run(Command::new("bibtex").current_dir(dir).arg(&*operand(&stem)));
     }
     pass() && pass()
 }

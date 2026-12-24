@@ -10,7 +10,8 @@ use crate::engine::linebreak::Tables;
 /// own (a character of `\lccode` 0 ends one); anything unknown marks every gap.
 pub fn points(facts: &mut Facts, words: &[String]) -> Vec<Vec<u32>> {
     let tables = facts.patterns();
-    let mins = facts.mins();
+    // unknown: every place some minimum allows
+    let mins = facts.mins().unwrap_or((1, 1));
     words
         .iter()
         .map(|w| {

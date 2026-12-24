@@ -694,7 +694,12 @@ area! {
         /// latexmkrc's latexmk, then satex's own incremental build for LaTeX, the
         /// engine for plain TeX), or one of `latexmk`, `arara`, `tectonic`, `make`,
         /// `l3build`, `engine`, `satex`.
+        #[serde(serialize_with = "user_only")]
         pub system: String = "auto".into(),
+        /// Whether a build runs what each project's files say (latexmkrc, arara lines, xindy styles),
+        /// as `--trust` allows it for one folder ([`crate::project::trust`]).
+        #[serde(serialize_with = "user_only")]
+        pub trust: bool = false,
         /// Whether the build's messages are explained by a full analysis. Off,
         /// the build waits for none and explains by the message's rule only.
         pub explain: bool = true,
@@ -720,14 +725,17 @@ area! {
         /// PDF dates the snapshot's). `minute`: within the minute. `off`.
         pub snapshots: String = "day".into(),
         /// Hours a snapshot waits for a build before it ends.
+        #[serde(serialize_with = "user_only")]
         pub snapshot_hours: u32 = 8,
         /// Lines of the project's `.tex` files the engine reads between two snapshots. 0: snapshots
         /// at `.aux` files and `\input`s only.
         pub snapshot_lines: usize = 500,
         /// Snapshots kept at most: past it, the one that saves the least CPU time ends.
+        #[serde(serialize_with = "user_only")]
         pub snapshot_holders: usize = 64,
         /// The share of the RAM the snapshots may take together (their proportional set size and the
         /// copies of written files on disk): past it, the one that saves the least CPU time ends.
+        #[serde(serialize_with = "user_only")]
         pub snapshot_memory: f64 = 0.25,
         /// The clock a document may read, for the `satex` build's skip: a build whose read files, the
         /// directories it looked in and this clock are as its last one left them is not run again.
@@ -752,15 +760,18 @@ area! {
         pub skip: bool = true,
         /// Seconds a build asked for by a page (`satex gui`, the playground's server) may run before
         /// the server stops it with every process it started. 0: no limit.
+        #[serde(serialize_with = "user_only")]
         pub timeout: u32 = 600,
         /// Seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is
         /// stopped. 0: no limit.
+        #[serde(serialize_with = "user_only")]
         pub preview_timeout: u32 = 120,
         /// Seconds one run of a preamble format's dump may take: a dump past four times this is
         /// stopped and started again, three tries per preamble. 0: no limit.
+        #[serde(serialize_with = "user_only")]
         pub format_timeout: u32 = 120,
         /// The largest request the local page servers (`satex gui`, the playground's) take.
-        #[serde(serialize_with = "exact_size")]
+        #[serde(serialize_with = "user_size")]
         pub max_request: bytesize::ByteSize = bytesize::ByteSize::mib(256),
         /// A PDF viewer to open after a build: `none`, `auto` (the system's
         /// default opener), or a program. Only the user's own config sets it.
@@ -1985,6 +1996,7 @@ impl Load {
 pub struct Texlive {
     /// The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its
     /// `texmf-dist` and `texmf-local` are the trees, unless `texmf.roots` names some.
+    #[serde(serialize_with = "user_only")]
     pub root: Option<PathBuf>,
     /// The release to run against. Without `root` it picks among the installed ones, else the
     /// one whose `tex` is on the path is used.
@@ -2062,11 +2074,13 @@ area! {
     /// `texmf:` in `satex.yaml`: where a run looks for the installation besides
     /// `texlive:`.
     pub struct Texmf {
+        #[serde(serialize_with = "user_only")]
         pub roots: Vec<PathBuf> = Vec::new(),
         /// A directory of TeX sources laid out like `texmf-dist`, searched after
         /// `roots`. Without `roots` it is the whole installation: no
         /// `kpsewhich`, no fallback paths. Its cache archive is
         /// `satex-cache.bin` (`satex cache import <bundle>`).
+        #[serde(serialize_with = "user_only")]
         pub bundle: Option<PathBuf> = None,
         /// May run `kpsewhich` to find them.
         pub kpsewhich: bool = true,
@@ -2561,8 +2575,13 @@ impl Engine {
     /// The engine a program name drives: `lualatex` is LuaTeX with the LaTeX
     /// format, and a magic comment names the program.
     pub fn from_program(program: &str) -> Option<Engine> {
+        Self::named(program).map(|(_, engine)| engine)
+    }
+
+    /// The program of [`Self::PROGRAMS`] that `program` names, whatever folder it is given with.
+    pub fn named(program: &str) -> Option<(&'static str, Engine)> {
         let name = program_name(program);
-        Self::PROGRAMS.iter().find(|(p, _)| *p == name).map(|(_, e)| *e)
+        Self::PROGRAMS.iter().find(|(p, _)| *p == name).copied()
     }
 
     /// The programs a magic comment or a build may name, with the engine each drives. `latex`
@@ -4187,7 +4206,8 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
             return warn(format!("satex: {}: ignored: {e}{hint}", shown.display()));
         }
     };
-    if layer != Layer::User {
+    // in the browser the page's project is the only place for the user's settings, and nothing there starts a program
+    if layer == Layer::UserOnly || (layer != Layer::User && !cfg!(target_os = "emscripten")) {
         for key in part_user_keys(&mut incoming, base, layer) {
             let own = global_config_file().map(|f| format!(" ({})", f.display())).unwrap_or_default();
             warn(format!(

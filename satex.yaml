@@ -596,7 +596,7 @@ profiles:  # the settings each kind of input (document, package, class, literate
 #! example: `output: dvi`
 #! example: `\includegraphics{fig}` looks for `fig.eps`, not `fig.pdf`
 #! plugin: pdf
-# texlive.root: /usr/local/texlive  # the folder that holds each year's TeX Live, used when kpsewhich cannot say where it is
+# texlive.root: /usr/local/texlive  # the folder that holds each year's TeX Live, used when kpsewhich cannot say where it is. Only your own config sets it
 #! affects: precision
 #! example: `texlive.root: /opt/texlive`
 #! plugin: provider
@@ -606,9 +606,11 @@ profiles:  # the settings each kind of input (document, package, class, literate
 #! plugin: provider
 
 texmf:  # where a run looks for the installation besides texlive
-  roots: []  # TeX trees to search instead of the ones kpsewhich names
+  roots: []  # TeX trees to search instead of the ones kpsewhich names. Only your own config sets it
     #! affects: precision
     #! example: `roots: [/opt/texlive/2026/texmf-dist]`
+  # bundle: /opt/texmf.bundle  # one file that holds a TeX tree, searched before the installation. Only your own config sets it
+    #! affects: precision
   kpsewhich: true  # may run kpsewhich to find the installation
     #! affects: precision, speed
     #! example: off: only roots and well-known install paths are searched
@@ -884,10 +886,12 @@ watch:  # how satex lint --watch and satex compile --watch wait for an edit
     #! example: `0`: the first change starts a run, a save in parts may start two
 
 compile:  # what satex compile runs and shows
-  system: auto  # the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build
+  system: auto  # the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build. Only your own config sets it
     #! affects: output
     #! example: `system: arara`: the `% arara:` directives of the main file build it
     #! example: `system: satex`: a body edit is one pdfTeX pass from the dumped preamble, an unchanged build none
+  trust: false  # run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it
+    #! affects: output
   explain: true  # explain the build's messages by a full analysis. false explains by rule only
     #! affects: speed
   lint: true  # list the analysis's own findings (style, spelling, typography: every rule of satex lint) beside the build's messages
@@ -899,20 +903,20 @@ compile:  # what satex compile runs and shows
     #! affects: speed
   snapshots: day  # engine snapshots at each .aux the engine writes, each \input and every snapshot_lines lines (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off
     #! affects: speed
-  snapshot_hours: 8  # hours a snapshot waits for a build before it ends
+  snapshot_hours: 8  # hours a snapshot waits for a build before it ends. Only your own config sets it
     #! affects: speed
   snapshot_lines: 500  # lines of the project's .tex files between two snapshots. 0: at .aux files and \input only
     #! affects: speed
-  snapshot_holders: 64  # snapshots kept at most. Past it the one that saves the least CPU time ends
+  snapshot_holders: 64  # snapshots kept at most. Past it the one that saves the least CPU time ends. Only your own config sets it
     #! affects: speed
-  snapshot_memory: 0.25  # share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends
+  snapshot_memory: 0.25  # share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends. Only your own config sets it
     #! affects: speed
-  timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit
+  timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit. Only your own config sets it
     #! affects: speed
-  preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit
-  format_timeout: 120  # seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit
+  preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit. Only your own config sets it
+  format_timeout: 120  # seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit. Only your own config sets it
     #! affects: speed
-  max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included
+  max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included. Only your own config sets it
     #! affects: output
   clock: minute  # the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH does not change the skip key
     #! affects: speed

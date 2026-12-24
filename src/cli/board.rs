@@ -304,6 +304,7 @@ impl Board {
         Board { tty: stderr_tty() || SCREEN.load(Ordering::SeqCst) }
     }
     pub fn say(&self, label: &str, text: &str) {
+        let text = &crate::util::one_line(text);
         let mut live = live();
         let line = format!("{label:>9} {text}");
         if label == "tools" {
@@ -339,6 +340,7 @@ impl Board {
         match self.tty {
             true => self.say(label, text),
             false => {
+                let text = crate::util::one_line(text);
                 live().view.log.push(format!("{label:>9} {text}"));
                 eprintln!("satex: {text}");
             }
@@ -346,6 +348,7 @@ impl Board {
     }
     /// A note of no label: on the screen into its log, else on stderr as it is.
     pub fn note(&self, text: &str) {
+        let text = &crate::util::one_line(text);
         match SCREEN.load(Ordering::SeqCst) {
             true => live().view.log.push(text.to_string()),
             false => self.say_raw(text),

@@ -381,7 +381,37 @@ pub fn which(name: impl AsRef<std::ffi::OsStr>) -> Result<PathBuf, NotOnPath> {
         return candidates(Path::new("")).into_iter().find(|p| runnable(p)).ok_or_else(missing);
     }
     let path = std::env::var_os("PATH").ok_or_else(missing)?;
-    std::env::split_paths(&path).flat_map(|dir| candidates(&dir)).find(|p| runnable(p)).ok_or_else(missing)
+    std::env::split_paths(&path)
+        .filter(|d| d.is_absolute())
+        .flat_map(|dir| candidates(&dir))
+        .find(|p| runnable(p))
+        .ok_or_else(missing)
+}
+
+/// Drops the `PATH` entries that name no fixed folder (an empty one, `.`): in a project's folder they find the
+/// project's own `kpsewhich`. For this process and all it starts, so a program is never named by satex's caller.
+/// Called first in `main`, before any thread.
+pub fn fix_path() {
+    let Some(path) = std::env::var_os("PATH") else { return };
+    let all: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let mut fixed: Vec<&Path> = all.iter().map(PathBuf::as_path).filter(|d| d.is_absolute()).collect();
+    if fixed.is_empty() {
+        // an empty PATH is the working folder again
+        fixed.push(Path::new("/"));
+    }
+    if fixed != all
+        && let Ok(fixed) = std::env::join_paths(fixed)
+    {
+        // SAFETY: no other thread runs yet that could read the environment meanwhile
+        unsafe { std::env::set_var("PATH", fixed) };
+    }
+}
+
+/// The user's own latexmk settings, as latexmk looks for them.
+pub fn latexmkrc() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(home_dir()?.join(".config")));
+    let places = [xdg.map(|d| d.join("latexmk/latexmkrc")), home_dir().map(|h| h.join(".latexmkrc"))];
+    places.into_iter().flatten().find(|f| f.is_file())
 }
 
 /// The user's home directory: `HOME`, on Windows `USERPROFILE`.

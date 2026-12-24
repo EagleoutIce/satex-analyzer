@@ -60,6 +60,64 @@ pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
         .inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
+/// Whether a terminal acts on `c` instead of showing it: a control, or a mark that reorders the line's text.
+pub fn acts(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `text` as one line for a terminal, what [`acts`] in it as `�`: a file may have any name.
+pub fn one_line(text: &str) -> String {
+    text.chars().map(|c| if acts(c) { '\u{FFFD}' } else { c }).collect()
+}
+
+/// Text for a terminal: the styles and file links satex writes (`ESC [ … m`,
+/// `ESC ] 8 ; ; … ESC \`) stay, and every other control character, which a
+/// document's text or a file name may carry, shows as `�`: nothing printed
+/// moves the cursor, clears the screen or retitles the terminal.
+pub fn terminal_safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let kept = match c {
+            '\x1b' => {
+                let style = rest[1..].strip_prefix('[').and_then(|r| {
+                    let params = r.find(|c: char| !c.is_ascii_digit() && c != ';' && c != ':')?;
+                    r[params..].starts_with('m').then_some(2 + params + 1)
+                });
+                // not prose: an OSC 8 hyperlink
+                let link = rest[1..].strip_prefix("]8;").and_then(|r| {
+                    let end = r.find("\x1b\\")?;
+                    (!r[..end].contains(|c: char| c.is_control())).then_some(4 + end + 2)
+                });
+                style.or(link)
+            }
+            '\n' | '\t' => Some(1),
+            c if acts(c) => None,
+            c => Some(c.len_utf8()),
+        };
+        match kept {
+            Some(n) => {
+                out.push_str(&rest[..n]);
+                rest = &rest[n..];
+            }
+            None => {
+                out.push('\u{FFFD}');
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// A message of satex's as every one is printed: [`terminal_safe`], and a line break in it (in a file's name, in what
+/// a tool said) starts no line at the margin, where satex's own messages start.
+pub fn message_text(text: &str) -> String {
+    let mut lines = text.split('\n');
+    let first = lines.next().unwrap_or_default().to_string();
+    let hung = |l: &str| if l.is_empty() || l.starts_with(' ') { format!("\n{l}") } else { format!("\n  {l}") };
+    terminal_safe(&(first + &lines.map(hung).collect::<String>()))
+}
+
 /// `text` if it fits `limit` terminal columns, else its start with `…` in the last one. Every text that is
 /// cut short is cut here.
 pub fn elide(text: &str, limit: usize) -> String {

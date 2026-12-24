@@ -86,7 +86,7 @@ impl Engine {
                 self.settled_on(cfg)
             }
             Err(why) => {
-                eprintln!("satex: {why}");
+                crate::util::progress::note!("satex: {why}");
                 faults.push(why);
                 last
             }
