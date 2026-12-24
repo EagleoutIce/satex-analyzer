@@ -117,6 +117,9 @@ pub struct FileInfo {
     /// Written by the run or by a program it ran before the first read ([`Analysis::build_file`]).
     #[serde(default)]
     pub built: bool,
+    /// Numbered where a build's run looked for it ([`Machine::number_sought`]), and not read since.
+    #[serde(default)]
+    pub sought: bool,
 }
 
 /// Whether the file `name` the run writes, beside the main file in `dir`, is `path`.
@@ -2254,6 +2257,19 @@ fn stream_slot(n: i64) -> usize {
 
 /// Names written and what they held then.
 type Written = Vec<(Sym, Option<Binding>)>;
+
+/// What the round before a site's last expansion wrote.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct RoundWrites {
+    /// [`SiteRest::assigned`] of that expansion, 0 before one is noted.
+    at: u64,
+    /// How many rounds in a row changed only numbers.
+    rounds: u32,
+    /// The names written and what they held then.
+    names: Written,
+    /// [`Env::categories`] then, with the categories themselves once a round assigned some.
+    categories: (u64, Option<Box<CatcodeTable>>),
+}
 /// The files this run opened with `\openout`, by name: the text written so far, or `None` once
 /// unknown (a deferred `\write`, an unpinned stream). Ordered: states are compared as printed
 /// ([`provisional::comparable_path`]), and a hash table prints by how it grew.
@@ -2541,6 +2557,8 @@ pub(crate) struct Scratch {
     pub(crate) page_rounds: HashMap<Span, (u64, usize)>,
     /// Where the file stood as a command asked how full the page is.
     pub(crate) page_asked: Option<Span>,
+    /// [`Analysis::steps`] as a box or rule last reached the page.
+    pub(crate) page_fed: u64,
     pub(crate) split_rests: HashMap<(Span, Tok), u16>,
     /// The marks of one-of arguments used more than once
     /// ([`Machine::mark_one_choice`]).
@@ -2828,7 +2846,7 @@ pub struct Machine<'a> {
     waiting: usize,
     /// The expansion that carries a loop whose body met a state it was in
     /// before: cut at its next call.
-    loop_cut: Option<Sym>,
+    loop_cut: Option<(Sym, bool)>,
     /// When the call sites' loop checks run ([`Machine::watch_loops`]).
     loop_watch: LoopWatch,
     /// The bodies the fast path expanded last with nothing read ([`Machine::expand_concrete`]).
@@ -3129,10 +3147,8 @@ pub struct Machine<'a> {
     site_one_ofs: crate::fixed::SharedMap<Sym, Rc<[Rc<MacroDef>]>>,
     /// Persistent, so a checkpoint or a fork shares it instead of copying it.
     expansion_sites: Sites,
-    /// Per site, the names written in the round before its last expansion and what they held
-    /// then, under [`Site::assigned`] of that one, with how many rounds in a row changed only
-    /// numbers.
-    site_writes: crate::fixed::LookupMap<(Span, Sym), (u64, u32, Written)>,
+    /// What each site's last round wrote ([`Machine::rewrites_last_round`]).
+    site_writes: crate::fixed::LookupMap<(Span, Sym), RoundWrites>,
     /// Hashes of input lists' pending heads, by list and position: a deep input below a call is
     /// hashed once, not at every call.
     #[serde(skip, default = "empty_shape_memo")]

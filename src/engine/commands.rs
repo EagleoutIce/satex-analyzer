@@ -3705,6 +3705,7 @@ impl Machine<'_> {
         match self.locate_input(name) {
             Some(path) => {
                 self.note_found(&path);
+                self.number_sought(&path);
                 Some(Some(path))
             }
             None if self.written_text(name).is_some() => None,
@@ -3712,6 +3713,10 @@ impl Machine<'_> {
                 // what an installation that has it would read (`\IfFileExists`)
                 if !name.trim().is_empty() && self.out.facts.absent.len() < facts {
                     self.out.facts.absent.insert(name.trim().to_string());
+                }
+                if !name.trim().is_empty() {
+                    let at = self.base().join(name.trim());
+                    self.number_sought(&at);
                 }
                 Some(None)
             }

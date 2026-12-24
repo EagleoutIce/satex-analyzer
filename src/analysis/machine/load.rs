@@ -24,6 +24,27 @@ impl<'a> Machine<'a> {
         self.package_capture.is_some()
     }
 
+    /// Inside a build, a file the build writes takes its number in the file table where a run first
+    /// looks for it, there or not. The run that finds a first `.aux` then numbers every later file as
+    /// the run before, which did not, and its states compare with that run's ([`Machine::rejoin`]).
+    pub(crate) fn number_sought(&mut self, path: &std::path::Path) {
+        if !super::IN_BUILD.get() || !self.cfg.load.is_build_file(path) {
+            return;
+        }
+        let known = self.out.files.len();
+        let file = usize::from(self.register_file(path.display().to_string(), LoadKind::Input));
+        if file >= known {
+            self.out.files[file].sought = true;
+        }
+    }
+
+    /// Whether `file`, read now, is read for the first time: numbered only now (past `known` files), or
+    /// where it was looked for.
+    pub(crate) fn first_read(&mut self, file: FileId, known: usize) -> bool {
+        let info = &mut self.out.files[usize::from(file)];
+        std::mem::take(&mut info.sought) || usize::from(file) >= known
+    }
+
     pub fn register_file(&mut self, path: String, kind: LoadKind) -> FileId {
         // One spelling per file, however its path was joined: cold and replayed runs name it alike.
         let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
@@ -66,7 +87,7 @@ impl<'a> Machine<'a> {
         }
         self.file_ids.insert(PathBuf::from(&path), self.out.files.len());
         self.read_marks.entry(path.clone()).or_insert_with(|| crate::caches::distribution::Mark::of(Path::new(&path)));
-        self.out.files.push(FileInfo { path, kind, short, built: false });
+        self.out.files.push(FileInfo { path, kind, short, built: false, sought: false });
         self.out.entry.push(None);
         (self.out.files.len() - 1) as FileId
     }
@@ -248,7 +269,7 @@ impl<'a> Machine<'a> {
         });
         // First read after the run wrote it, or after a program that names no output may have:
         // the file is built, never the document's code.
-        if let Some(f) = file.map(usize::from).filter(|&f| f >= known) {
+        if let Some(f) = file.filter(|&f| self.first_read(f, known)).map(usize::from) {
             let tool = self.outputs.contains_key(ANY_OUTPUT) && !self.project_file(span.file);
             self.out.files[f].built = self.written_named(&search).is_some() || tool;
         }

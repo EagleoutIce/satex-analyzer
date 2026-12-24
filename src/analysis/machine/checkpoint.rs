@@ -30,6 +30,9 @@ struct Checkpoint<'a> {
     anchor: bool,
     /// An anchor taken before `\\begin{document}` ran: the next such one replaces it.
     opens: bool,
+    /// Taken inside a line, under the token lists its commands left ([`Machine::within_due`]): only to
+    /// resume from. The latest stays, and the one before the run first looked for a build file.
+    within: bool,
     /// What copying the state allocated: the parts it does not share with the run.
     bytes: usize,
     /// What the run copied after it because this one still holds it ([`crate::fixed::copied`]), up to the next.
@@ -168,6 +171,10 @@ pub(super) struct Taking<'a> {
     toward: u32,
     /// Whether `\begin{document}` had been read at the last checkpoint.
     document: bool,
+    /// Whether the run looked for a file the build writes since it began or resumed.
+    sought: bool,
+    /// The steps to the next state inside a line, once one was taken there.
+    within: u64,
     /// Past the edit's line: the pages shipped at the last checkpoint, and how many more to take (`limits.checkpoints_after_edit`).
     after: Option<(u64, u32)>,
     /// Where the last edit began. The next edit is likely nearby, so a checkpoint is taken there.
@@ -222,6 +229,8 @@ impl<'a> Taking<'a> {
     /// Taking checkpoints from where `m` stands, with none yet and no edit.
     fn new(m: &Machine<'a>, every: u64, least: u64, source: Rc<str>) -> Self {
         let facts = &m.out.facts;
+        // What the run before read of the build's files is not this run's.
+        crate::project::overlay::own_read(true);
         Taking {
             list: Vec::new(),
             log: Vec::new(),
@@ -233,6 +242,8 @@ impl<'a> Taking<'a> {
             pinned: false,
             toward: u32::MAX,
             document: m.out.document_depth.is_some(),
+            sought: false,
+            within: 0,
             after: None,
             edit: None,
             past: None,
@@ -365,7 +376,9 @@ impl Machine<'_> {
             !name.is_some_and(|n| matches!(self.env.observed_meaning(n), crate::engine::tex::Meaning::Macro(_)))
         };
         let body = document && !taking.document && hooked();
-        let Some((mouth, lookahead)) = reading_file_after(&self.input, usize::from(body)) else { return false };
+        let Some((mouth, lookahead)) = reading_file_after(&self.input, usize::from(body)) else {
+            return self.within_due(taking);
+        };
         // A library file, as [`Machine::own_file`] found once: no checkpoint in it, whatever is due.
         if self.own_files.get(usize::from(mouth.file)) == Some(&1) {
             return false;
@@ -419,6 +432,33 @@ impl Machine<'_> {
         // Not inside `\include`: TeX continues reading after the included file.
         !self.input.iter().any(|f| matches!(f, Frame::Boundary))
             && settled
+            && self.project_file(mouth.file)
+            && self.scans.is_empty()
+            && self.scan_starts.is_empty()
+            && self.cacheable_load.is_none()
+            && self.recording_package().is_none()
+    }
+
+    /// Whether to take a state inside a line, under the token lists its commands left. A build's run does
+    /// so in a line that runs long before it first looks for a file the build writes: `\begin{document}`
+    /// sets the document up and then reads the `.aux`, so the rerun that finds another `.aux` resumes
+    /// from the last such state, not from the line's start. The first is due as a state between the
+    /// body's lines is, each next one later by that share than the one before, so a line takes few.
+    fn within_due(&self, taking: &Taking) -> bool {
+        let share = self.cfg.limits.checkpoint_body_share.max(1);
+        let since = self.out.steps - taking.last;
+        if since < taking.within.max(taking.every / share).max(1)
+            || taking.sought
+            || !super::IN_BUILD.get()
+            || crate::project::overlay::own_read(false)
+            || self.halted
+            || self.env.forking()
+        {
+            return false;
+        }
+        let Some(mouth) = reading_file_within(&self.input) else { return false };
+        !self.input.iter().any(|f| matches!(f, Frame::Boundary))
+            && self.own_files.get(usize::from(mouth.file)) != Some(&1)
             && self.project_file(mouth.file)
             && self.scans.is_empty()
             && self.scan_starts.is_empty()
@@ -487,6 +527,7 @@ impl Machine<'_> {
         let budget = self.cfg.limits.checkpoint_memory.as_u64() as usize;
         let (steps, document) = (self.out.steps, self.out.document_depth.is_some());
         let opens = reading_file_after(&self.input, 1).is_some_and(|(mouth, _)| !document && opens_document(mouth));
+        let within = reading_file_after(&self.input, 1).is_none();
         let (gap, past) = match (&self.checkpoints.on, reading_file_after(&self.input, 1)) {
             (Some(taking), Some((mouth, _))) => (self.edit_gap(taking, mouth), self.past_edit(taking, mouth)),
             _ => (None, None),
@@ -534,7 +575,7 @@ impl Machine<'_> {
         if self.cfg.verbose >= 2 {
             crate::util::progress::note!(
                 "satex: checkpoint at {:?}, step {steps}, {} MiB in {:.3}s",
-                reading_file_after(&self.input, 1).map(|(m, _)| m.position()),
+                reading_file_within(&self.input).map(Mouth::position),
                 bytes >> 20,
                 copied.as_secs_f64()
             );
@@ -552,12 +593,23 @@ impl Machine<'_> {
             taking.list.iter_mut().for_each(|c| c.toward = false);
         }
         // Kept right after a build file's read in the preamble, where a rerun meets this run.
-        let built = !document && crate::project::overlay::own_read(true) && self.cfg.cache.rejoin;
-        // And the state before that read, where the rerun resumes.
-        if let Some(before) = taking.list.last_mut().filter(|_| built) {
+        let own = crate::project::overlay::own_read(true);
+        let built = !document && own && self.cfg.cache.rejoin;
+        // And the state before that read, where the rerun resumes: also one inside the line that read it.
+        if let Some(before) = taking.list.last_mut().filter(|c| built || own && c.within) {
             before.anchor = true;
         }
-        let anchor = opens || built || document != taking.document;
+        taking.sought |= own;
+        // Of the states inside lines only the latest stays, until a state between lines follows.
+        used = then_uses(retain_uses(&mut taking.list, |c| !c.within || c.anchor), used);
+        // The next one inside this line is due later by the body's share than this one was.
+        let share = self.cfg.limits.checkpoint_body_share.max(1);
+        taking.within = match within {
+            true => (steps - taking.last).max(1).saturating_add((steps - taking.last) / share + 1),
+            false => 0,
+        };
+        // One inside a line is no state the document begins at: that one follows at the line's end.
+        let anchor = !within && (opens || built || document != taking.document);
         // Each command on the line that opens the document is nearer to it: the latest one stays.
         if opens {
             used = then_uses(retain_uses(&mut taking.list, |c| !c.opens), used);
@@ -566,7 +618,20 @@ impl Machine<'_> {
         taking.list.extend(match (machine, again) {
             (Some(machine), _) => {
                 let machine = Rc::new(disk::roundtrip(machine));
-                Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, after: 0, used, clock })
+                Some(Checkpoint {
+                    machine,
+                    drive,
+                    reads,
+                    pinned,
+                    toward,
+                    anchor,
+                    opens,
+                    within,
+                    bytes,
+                    after: 0,
+                    used,
+                    clock,
+                })
             }
             // The same state, with the files as this run reads them.
             (None, Some(last)) => {
@@ -581,6 +646,7 @@ impl Machine<'_> {
                     toward,
                     anchor,
                     opens,
+                    within,
                     bytes: last.bytes,
                     after: last.after,
                     used,
@@ -590,7 +656,8 @@ impl Machine<'_> {
             (None, None) => None,
         });
         thin(&mut taking.list, &mut taking.every, self.cfg.limits.checkpoints, budget);
-        (taking.next, taking.last, taking.document) = (steps + taking.every, steps, document);
+        (taking.next, taking.last, taking.document) =
+            (steps + taking.every, steps, document && (!within || taking.document));
     }
 
     /// At a line start, compares the state with the last run's checkpoint on the same line with the
@@ -1480,6 +1547,15 @@ pub(super) fn reading_file(input: &super::Input) -> Option<(&Mouth, bool)> {
     reading_file_after(input, 0)
 }
 
+/// The file being read under whatever token lists its commands left, with no other input between.
+fn reading_file_within(input: &super::Input) -> Option<&Mouth> {
+    input.iter().rev().find_map(|frame| match frame {
+        Frame::Tokens { .. } | Frame::Returned(_) => None,
+        Frame::File { mouth, .. } => Some(Some(&**mouth)),
+        _ => Some(None),
+    })?
+}
+
 /// [`reading_file`], where token lists with at most `tail` tokens left count as a lookahead.
 fn reading_file_after(input: &super::Input, tail: usize) -> Option<(&Mouth, bool)> {
     let mut lookahead = false;
@@ -1968,14 +2044,17 @@ impl<'a> Checkpoints<'a> {
         // A build's rerun numbers the last run's vertices as that run did, its own new ones after
         // ([`DependencyGraph::seed`]), so its states compare as they are, whatever else the grown `.aux`
         // made it number first ([`Machine::rejoin`]). Not after a run that looked for a file it then
-        // wrote (a first `.aux`): this run finds it where that run did not, and so numbers its files
-        // otherwise. No state of that run past the read can be met ([`Machine::probe_convergence`]), so
-        // its vertices would stand unmade, in this run's tables and the next one's.
+        // wrote, unless the file took its number at that look (a first `.aux`,
+        // [`Machine::number_sought`]): this run finds it where that run did not, and so numbers its
+        // files otherwise. No state of that run past the read can be met
+        // ([`Machine::probe_convergence`]), so its vertices would stand unmade, in this run's tables
+        // and the next one's.
         let read = |end: &Machine| {
             let name = |p: &str| Path::new(p).file_name().map(std::ffi::OsStr::to_os_string);
             let wrote: std::collections::HashSet<_> =
                 end.out.facts.written_files.iter().filter_map(|w| name(w)).collect();
-            !end.out.facts.absent.iter().filter_map(|a| name(a)).any(|a| wrote.contains(&a))
+            let numbered = |a: &str| self.cfg.load.is_build_file(&end.base().join(a));
+            !end.out.facts.absent.iter().filter(|a| !numbered(a)).filter_map(|a| name(a)).any(|a| wrote.contains(&a))
         };
         // The most a rejoin can skip lies between the last run's states ahead.
         let worth = old.first().map_or(0, |c| skippable(&old, c.machine.out.steps)) >= self.least;
@@ -2423,7 +2502,7 @@ impl<'a> Checkpoints<'a> {
             m.out.caching = self.build_caching;
             m.checkpoints.resume = Some(Box::new(drive));
             crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
-            if let Some((mouth, _)) = reading_file_after(&m.input, 1) {
+            if let Some(mouth) = reading_file_within(&m.input) {
                 if self.cfg.verbose >= 2 {
                     crate::util::progress::note!("satex: resuming at {:?}, step {}", mouth.position(), m.out.steps);
                 }

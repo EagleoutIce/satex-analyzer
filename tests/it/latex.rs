@@ -4276,6 +4276,11 @@ fn a_loop_with_a_test_that_never_ends_is_an_error() {
     for body in [
         r"\def\a{\ifnum1=1 \expandafter\a\fi}\a",
         r"\newcount\n \loop\ifnum\n<5 \repeat",
+        // Intuition: what a round typesets does not change what its test reads. Bug: a group that closed counted as a
+        // change of state, so a body with math, a box or a group ran to the line budget (a minute, no finding).
+        r"\newcount\n x\loop\ifnum\n<5 $x$\repeat",
+        r"\newcount\n \loop\ifnum\n<5 \setbox0\hbox{x}\repeat",
+        r"\newcount\n x\loop\ifnum\n<5 {\catcode`\~=12 \def\a{b}x}\repeat",
         r"\ExplSyntaxOn \int_do_until:nNnn { \l_tmpa_int } > { 5 } { \iow_term:n {x} } \ExplSyntaxOff",
         r"\def\x{\y}\def\y{\x}\edef\z{\x}",
     ] {
@@ -4288,6 +4293,24 @@ fn a_loop_with_a_test_that_never_ends_is_an_error() {
         assert_eq!(errors[0]["line"], 3, "{body}: {errors:?}");
         assert!(satex::cli::render::incomplete(&analysis, 0).is_some(), "{body}");
     }
+}
+
+/// Intuition: each round adds a line to the page, a full page runs the output routine, and that counts the pages the
+/// test reads. pdflatex ends after two pages. satex breaks no page by itself, so the same state met again is only a
+/// possible endless loop there. Pinned with the paragraph loops of [`a_loop_with_a_test_that_never_ends_is_an_error`].
+#[test]
+fn a_loop_that_fills_pages_is_no_sure_endless_loop() {
+    if !installed() {
+        return;
+    }
+    let source =
+        "\\documentclass{article}\n\\begin{document}\n\\loop\\ifnum\\value{page}<3 x\\par\\repeat\n\\end{document}\n";
+    let mut cfg = crate::support::config();
+    cfg.limits.line_steps = 2_000_000;
+    let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let lints = satex::linter::lint(&analysis);
+    assert!(!lints.iter().any(|r| r["severity"] == "error"), "{lints:?}");
+    assert!(lints.iter().any(|r| r["code"] == "unguarded-recursion"), "{lints:?}");
 }
 
 /// A group left open by the run's own cut is not the document's. Bug: `\foreach` in `\foreach` over

@@ -167,6 +167,7 @@ impl Machine<'_> {
     /// is not the page.
     pub(super) fn freeze_page(&mut self) {
         if !self.output_active() {
+            self.scratch.page_fed = self.out.steps;
             self.set_engine("page.built", Value::Int(1), true);
         }
     }

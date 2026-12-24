@@ -454,7 +454,8 @@ impl<'a> Machine<'a> {
         let Some(path) = file else { return };
         self.out.facts.raw_read.insert(path.display().to_string());
         // The first `\read` takes the text ([`Machine::open_in`]).
-        self.register_file(path.display().to_string(), LoadKind::Input);
+        let (known, file) = (self.out.files.len(), self.register_file(path.display().to_string(), LoadKind::Input));
+        self.first_read(file, known);
         let bytes = crate::project::overlay::read_held(&path).unwrap_or_default();
         let text = crate::engine::source::decode(&bytes);
         // One text with every line known is read line by line: the run sees the lines it takes

@@ -846,7 +846,8 @@ impl<'a> Machine<'a> {
             // Only a file the run read, or looked for, sends it round again.
             // Still goes to the overlay, as TeX leaves it on disk.
             let looked = checkpoints.looked();
-            let read_files: Vec<&Path> = analysis.files.iter().map(|f| Path::new(&f.path)).collect();
+            let read_files: Vec<&Path> =
+                analysis.files.iter().filter(|f| !f.sought).map(|f| Path::new(&f.path)).collect();
             let missing = |at: &Path| !read_files.iter().any(|p| p.components().eq(at.components()));
             // Files this run left changed, and whether that means another run.
             let mut changed: Vec<(PathBuf, Option<String>, bool)> = analysis

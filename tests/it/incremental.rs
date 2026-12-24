@@ -133,6 +133,44 @@ fn a_rerun_resumes_where_the_document_begins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: `\begin{document}` sets the document up (its hooks, the backend's file) and only then looks for the
+/// `.aux`. Of a short article's steps most are that line's, and nearly all of those come before the look. A run keeps
+/// a state inside the line, before it first looks for a file the build writes, and the rerun resumes there.
+/// Bug pinned: the rerun that found the first `.aux` resumed at the line's start and ran the whole set-up again,
+/// three quarters of the first run's steps. The build says what one says whose rerun resumes at the line's start
+/// (states too far apart to fall inside the line).
+#[test]
+fn a_rerun_resumes_inside_the_line_that_reads_the_aux() {
+    if !installed() {
+        return;
+    }
+    let dir =
+        crate::support::tmp_root().join(format!("incremental-within-{}-{}", std::process::id(), THREAD.with(|t| *t)));
+    let text = "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n";
+    let build = |spacing: u64| {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        std::fs::write(&main, text).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.limits.checkpoint_steps = spacing;
+        let mut checkpoints = Checkpoints::new(&cfg);
+        let a = Machine::build(&mut checkpoints, text, &main, &cfg, false);
+        satex::project::overlay::clear();
+        (a.build_runs, said_but_steps(&a), graph_and_facts(&a), checkpoints.ran.0, checkpoints.resumed.map(|r| r.1))
+    };
+    // A sixteenth of the default spacing puts several states inside the line; a spacing no run reaches puts none.
+    let default = crate::support::config().limits.checkpoint_steps;
+    let (within, start) = (build(default / 16), build(u64::MAX / 4));
+    let _ = std::fs::remove_dir_all(&dir);
+    let opens = 1 + text.lines().position(|l| l.starts_with("\\begin{document}")).unwrap() as u32;
+    assert_eq!((within.0, start.0), (2, 2), "build runs");
+    assert_eq!((within.4, start.4), (Some(opens), Some(opens)), "the line the rerun resumed in");
+    assert!(within.3 * 2 < start.3, "the rerun took {} steps itself, from the line's start {}", within.3, start.3);
+    assert_eq!(first_difference(&within.1, &start.1), None);
+    assert_eq!(within.2, start.2, "graph and facts");
+}
+
 /// A build of a document whose preamble opens and sums a file (a note column's `.slnc`), with `between` on the
 /// line before `\begin{document}`, and whose body writes the sum to `\jobname.sum`. Returns what the file held and
 /// the steps the last run skipped. The file is read as `a`, then `b` for good: three runs. With `steady` it reads
@@ -3409,14 +3447,19 @@ fn a_build_that_rejoins_says_what_one_run_in_full_says() {
         assert_eq!(rejoined.2, full.2, "{name}: graph and facts");
         assert_eq!(rejoined.3, full.3, "{name}: files written");
         assert!(rejoined.4 <= full.4, "{name}: the last run took {} steps itself, in full {}", rejoined.4, full.4);
+        // A body that reads nothing the first `.aux` binds: the second run goes on from a state of the first.
+        if name == "plain" {
+            assert!(rejoined.5 > 0, "{name}: the run that read the first .aux ran its body again");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A thesis's rerun meets the run before by the numbers it seeded from it, and no run is seeded that cannot meet its
 /// last. Pins two bugs: (1) the run after the first, which found the `.aux` files the first looked for in vain, was
-/// seeded with all of the first run's vertices though no state of that run can be met (they stood unmade in the
-/// tables, a third more vertices); every later run is seeded now. (2) A rejoin was refused at every state ("expansions")
+/// seeded with all of the first run's vertices though no state of that run could be met (they stood unmade in the
+/// tables, a third more vertices). A build file now takes its number where a run first looks for it, so that run
+/// numbers its files as the first and is seeded as every later one. (2) A rejoin was refused at every state ("expansions")
 /// where this run had expanded a site more often than the last run at that state, as a chapter's `\ref` does when its `.aux` grew.
 #[test]
 fn a_thesis_rerun_rejoins_by_shared_numbers() {
@@ -3427,7 +3470,7 @@ fn a_thesis_rerun_rejoins_by_shared_numbers() {
     let (said, graph, ..) = thesis(false, apart);
     let (joined_said, joined_graph, skipped, (runs, seeded), _) = thesis(true, apart);
     assert!(skipped > 0, "the last run did not rejoin the run before");
-    assert_eq!(seeded, runs - 2, "seeded otherwise than every run after the second");
+    assert_eq!(seeded, runs - 1, "seeded otherwise than every run after the first");
     assert_eq!(joined_said, said);
     assert_eq!(joined_graph, graph);
 }
@@ -3435,15 +3478,41 @@ fn a_thesis_rerun_rejoins_by_shared_numbers() {
 /// A rerun keeps the last run's states only where it can meet one: numbered as that run did (seeded), or renumbering a
 /// graph small enough. Pins memory a thesis held for nothing: the rerun after the first run, not seeded, with a graph
 /// too big to renumber, kept every state of the run before beside its own all run long (a gigabyte more at once on a 100-page thesis).
+/// A thesis's reruns are all seeded now (its `.aux` files are numbered where the first run looked for them). The
+/// unseeded rerun here follows a run that looked in vain for a file of its own, no build file by its name, and then
+/// wrote it: the rerun reads it and numbers every later file otherwise.
 #[test]
 fn a_rerun_keeps_no_state_of_the_last_run_it_cannot_meet() {
     if !installed() {
         return;
     }
     let (.., kept) = thesis(true, 0);
-    assert_eq!(kept.first(), Some(&0), "the unseeded rerun kept states it can only renumber");
-    assert!(kept.get(1).is_some_and(|&k| k > 0), "the seeded rerun kept none to meet: {kept:?}");
+    assert!(!kept.is_empty() && kept.iter().all(|&k| k > 0), "a seeded rerun kept none to meet: {kept:?}");
+    let dir =
+        crate::support::tmp_root().join(format!("incremental-own-{}-{}", std::process::id(), THREAD.with(|t| *t)));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = r"\documentclass{article}\newwrite\own
+\begin{document}
+\IfFileExists{\jobname.own}{\input{\jobname.own}}{}
+\immediate\openout\own=\jobname.own \immediate\write\own{\string\def\string\seen{}}\immediate\closeout\own
+Text.
+
+More.
+\end{document}
+";
+    std::fs::write(&main, text).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.cache.rejoin_apart, cfg.limits.checkpoint_steps) = (true, 0, 0, 1);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let a = Machine::build(&mut checkpoints, text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((a.build_runs, checkpoints.seeded), (2, 0), "the rerun reads a file the first run lacked");
+    assert_eq!(checkpoints.kept.first(), Some(&0), "the unseeded rerun kept states it can only renumber");
 }
+
 /// Intuition: a call at a place of the document gets the edges of what its run expanded and read, charged to that call.
 /// A replay of a kept effect stands for the run, so the graph is that of a run without kept effects, edges included.
 /// Bug pinned: a replay added no edges, so the second and later calls lacked theirs and slicing from them missed what they used.

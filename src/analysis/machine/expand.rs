@@ -678,7 +678,8 @@ impl<'a> Machine<'a> {
         shape: u64,
         nest: (usize, usize),
     ) -> bool {
-        let repeat = site.rest.shape == shape && site.rest.nest == nest && site.unread > 1;
+        let innermost = site.rest.group == self.env.group_id();
+        let repeat = site.rest.shape == shape && site.rest.nest == nest && innermost && site.unread > 1;
         if !repeat || site.rest.effective == self.env.effective {
             return false;
         }
@@ -693,9 +694,15 @@ impl<'a> Machine<'a> {
         let surely = self.surely_run();
         let after = if surely { self.limits.count_rounds.max(1) } else { u32::from(self.limits.recursion_depth) };
         // A site met for the first time holds no round yet: never the same.
-        let (at, rounds, then) = self.site_writes.entry(key).or_insert_with(|| (u64::MAX, 0, Vec::new()));
+        let RoundWrites { at, rounds, names: then, categories: (count, table) } =
+            self.site_writes.entry(key).or_default();
         // One pass: each name compared with the round before and noted for the next, in place.
-        let mut same = *at != u64::MAX && *at == site.rest.assigned && then.len() == names.len();
+        let mut same = *at == site.rest.assigned && then.len() == names.len();
+        // Categories set in a group of the round are back as they were (tex.web § 283).
+        if std::mem::replace(count, self.env.categories) != self.env.categories {
+            same &= table.as_deref() == Some(&*self.catcodes);
+            *table = Some(Box::new((*self.catcodes).clone()));
+        }
         if then.len() != names.len() {
             *at = self.env.assignments;
             then.clear();
@@ -1137,22 +1144,28 @@ impl<'a> Machine<'a> {
             // The state of the last round again, through an arm `page_arm`
             // assumed: the next meeting of that choice takes the exit, no cut.
             let flipped = (cycled > 0 || vagued > 0) && self.flip_page_arm(last.rest.stepped);
-            if !flipped && self.loop_cut.take_if(|s| *s == sym).is_some() {
-                self.cut_call(
-                    sym,
-                    span,
-                    "cycle_after",
-                    false,
-                    "it carries a loop that meets a state it was in before".into(),
-                );
-                return;
+            let carried = self.loop_cut.take_if(|(s, _)| !flipped && *s == sym).map(|(_, cycle)| cycle);
+            if carried == Some(false) {
+                let reason = "it carries a loop over unknown text that meets a state it was in before".into();
+                return self.cut_call(sym, span, "widen_after", false, reason);
             }
             // A state seen before repeats forever (tex.web § 366). The path ends if
             // another one waits; otherwise it is summarized and the run continues.
-            if !flipped && self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
+            let after = u32::from(self.limits.cycle_after);
+            let cycle = !flipped && after > 0 && cycled >= after;
+            let alone = !self.on_paths() || self.waiting == 0;
+            // A call in a loop's body (`\null` in `\@whilesw`) repeats with the loop, and cutting it alone
+            // leaves the loop running. The loop is the outermost expansion opened since this call's last
+            // round. A carrier not called again leaves the cut to the next round here.
+            let carrier = self.loop_carrier(since).filter(|&c| cycle && alone && cycled == after && c != sym);
+            if carried.is_none()
+                && let Some(carrier) = carrier
+            {
+                self.loop_cut = Some((carrier, true));
+            } else if cycle || carried.is_some() {
                 // On TeX's own path it never returns. On an arm it may, and past an approximation satex may
-                // have made the loop.
-                let certain = self.surely_run();
+                // have made the loop. A page it fills breaks, and the output routine may end it (tex.web § 1005).
+                let certain = self.surely_run() && self.scratch.page_fed <= last.rest.stepped;
                 let severity = match certain {
                     true => Severity::Warning,
                     false if self.approximated => Severity::Imprecision,
@@ -1161,26 +1174,10 @@ impl<'a> Machine<'a> {
                 let ends = if certain { "an endless loop" } else { "possible endless loop" };
                 let said = format!("\\{} meets the state it was in before: {ends}", self.name(sym));
                 self.diagnose(severity, "endless-loop", span, said);
-                let alone = !self.on_paths() || self.waiting == 0;
-                // A call in a loop's body (`\null` in `\@whilesw`) repeats with the loop, and cutting it alone
-                // leaves the loop running. The loop is the outermost expansion opened since this call's last
-                // round. A carrier not called again leaves the cut to the next round here.
-                let carrier = self.loop_carrier(since);
-                match (alone, carrier) {
-                    (true, Some(carrier)) if carrier != sym && cycled == u32::from(self.limits.cycle_after) => {
-                        self.loop_cut = Some(carrier)
-                    }
-                    (true, _) => {
-                        return self.cut_call(
-                            sym,
-                            span,
-                            "cycle_after",
-                            false,
-                            "it meets the state it was in before".into(),
-                        );
-                    }
-                    (false, _) => return self.end_path(),
+                if !alone && carried.is_none() {
+                    return self.end_path();
                 }
+                return self.cut_call(sym, span, "cycle_after", false, "it meets the state it was in before".into());
             }
             // The state of the last round but for the rests of unknown text the call walks, `widen_after`
             // rounds in a row: a loop over unknown text that need not fork. Cut like a loop (forced
@@ -1191,7 +1188,7 @@ impl<'a> Machine<'a> {
             let after = u32::from(self.limits.widen_after).max(1);
             if !flipped && vagued >= after {
                 match self.loop_carrier(since) {
-                    Some(carrier) if carrier != sym && vagued == after => self.loop_cut = Some(carrier),
+                    Some(carrier) if carrier != sym && vagued == after => self.loop_cut = Some((carrier, false)),
                     _ => {
                         let reason = "re-entered in the state it was in but for which unknown text it walks".into();
                         return self.cut_call(sym, span, "widen_after", false, reason);

@@ -247,8 +247,11 @@ pub struct Env {
     pub assignments: u64,
     /// Writes that changed a name or register, or other state a later read may see (catcodes, `\\read`). Equal counts mean no change.
     pub effective: u64,
-    /// The part of `effective` made by slot writes (each logged in `recent`). The rest is state no slot holds.
+    /// The part of `effective` made by slot writes (each logged in `recent`) and by categories, whose tables compare.
+    /// The rest is state no slot holds.
     pub slot_changes: u64,
+    /// Category assignments so far.
+    pub categories: u64,
     /// How large a set of meanings or values a join keeps.
     pub sets: SetLimits,
     /// While a package cache is captured: every slot read, as a bit set.
@@ -2756,9 +2759,9 @@ impl Env {
         self.marks.last().map(|m| m.kind)
     }
 
-    /// Pop a group, restoring assignments. Returns `\aftergroup` tokens (tex.web § 269).
+    /// Pop a group, restoring assignments. Returns `\aftergroup` tokens (tex.web § 269). No change of its own: what
+    /// it undoes counted as it was written, inside the group.
     pub fn pop_group(&mut self, catcodes: &mut CatcodeTable) -> Option<Vec<Token>> {
-        self.effective += 1;
         self.group_kind()?;
         let mark = self.pop_mark()?;
         self.lower();
@@ -2793,6 +2796,8 @@ impl Env {
     /// `Some(false)` means global on some path only.
     pub fn save_catcode(&mut self, character: char, catcodes: &mut CatcodeTable, global: Option<bool>) {
         self.effective += 1;
+        self.slot_changes += 1;
+        self.categories += 1;
         if self.marks.is_empty() {
             return;
         }
