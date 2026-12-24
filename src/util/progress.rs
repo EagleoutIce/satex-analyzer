@@ -772,12 +772,18 @@ pub type Pause = Box<dyn FnMut()>;
 
 thread_local! {
     static PAUSE: std::cell::RefCell<Option<Pause>> = const { std::cell::RefCell::new(None) };
-    static PAUSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// When this thread last looked, and where: the caller of [`pause`] or [`pausing`].
+    static LOOKED: std::cell::Cell<Option<(std::time::Instant, &'static std::panic::Location<'static>)>> =
+        const { std::cell::Cell::new(None) };
+    static LONGEST: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
 }
 
 /// Runs `f` with `pause` called between the runs' commands, where the LSP answers from its last analysis.
+#[track_caller]
 pub fn pausing<T>(pause: Pause, f: impl FnOnce() -> T) -> T {
     let _restore = Restore(PAUSE.replace(Some(pause)));
+    // the caller looked itself until here
+    LOOKED.set(Some((std::time::Instant::now(), std::panic::Location::caller())));
     f()
 }
 
@@ -798,46 +804,51 @@ impl Drop for Restore {
     }
 }
 
-/// A run stands between two of its commands: every so often, the pause runs.
-pub fn pause() {
-    let n = PAUSED.get().wrapping_add(1);
-    PAUSED.set(n);
-    if n.is_multiple_of(64) {
-        pause_now();
-    }
-}
-
-/// Between two long steps of work (a lint rule each): the pause runs now.
-pub fn pause_now() {
-    if let Some(mut pause) = PAUSE.take() {
-        pause();
-        PAUSE.set(Some(pause));
-        PAUSED_AT.set(Some(std::time::Instant::now()));
-    }
-}
-
 /// Most ms of work between two pauses: what a request waits during a run
 /// (`lsp.pause_ms`, set by the server; until then at every look).
 static PAUSE_EVERY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Whether a stretch of [`STRETCH`] or more without a pause is noted (the server's `-vv`).
+static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Work without a pause a typist feels.
+const STRETCH: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Sets [`PAUSE_EVERY`].
-pub fn pause_every(ms: u64) {
+/// Sets [`PAUSE_EVERY`], and whether long stretches without a pause are noted.
+pub fn pause_every(ms: u64, noted: bool) {
     PAUSE_EVERY.store(ms, Ordering::Relaxed);
+    NOTED.store(noted, Ordering::Relaxed);
 }
 
-thread_local! {
-    static PAUSED_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
-}
-
-/// Asked every few steps in a long command: the pause runs once [`PAUSE_EVERY`] has passed. A step count alone waits as long as steps are slow.
-pub fn pause_if_due() {
+/// Work on this thread may stop here for a moment: between two commands of a run, two rules of a lint, every few
+/// steps of a long command. The pause runs once [`PAUSE_EVERY`] has passed since the last, so the clock alone
+/// decides and a caller asks as often as it likes: a count of calls waits as long as the calls are slow.
+#[track_caller]
+pub fn pause() {
     if PAUSE.with_borrow(Option::is_none) {
         return;
     }
+    let (now, last) = (std::time::Instant::now(), LOOKED.get());
     let every = std::time::Duration::from_millis(PAUSE_EVERY.load(Ordering::Relaxed));
-    if PAUSED_AT.get().is_none_or(|t| t.elapsed() >= every) {
-        pause_now();
+    if last.is_some_and(|(at, _)| now.duration_since(at) < every) {
+        return;
     }
+    let here = std::panic::Location::caller();
+    if let Some((at, from)) = last {
+        let worked = now.duration_since(at);
+        LONGEST.set(LONGEST.get().max(worked));
+        if worked >= STRETCH && NOTED.load(Ordering::Relaxed) {
+            message(format_args!("satex: no pause for {:.2}s, from {from} to {here}", worked.as_secs_f64()));
+        }
+    }
+    if let Some(mut pause) = PAUSE.take() {
+        pause();
+        PAUSE.set(Some(pause));
+    }
+    LOOKED.set(Some((std::time::Instant::now(), here)));
+}
+
+/// The longest work between two pauses on this thread so far.
+pub fn longest_stretch() -> std::time::Duration {
+    LONGEST.get()
 }
 
 /// Times of parts of some work, written as one note (`satex: <what>: a 0.01s, …`) on drop at `-vv`.
@@ -1063,6 +1074,31 @@ pub fn compact(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Bars, Detail, Stage, Total};
+
+    /// Intuition: a request waits for the next pause of the run, so the time since the last pause decides when
+    /// one is due, and the longest wait is known. Bug pinned: one kind of pause came every 64th call only, so
+    /// calls that were slow each (a top-level command, a probe) held a completion back for most of a second.
+    #[test]
+    fn a_pause_is_due_by_the_clock_not_by_the_count_of_calls() {
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        let looks = Rc::new(Cell::new(0));
+        let seen = looks.clone();
+        super::pausing(Box::new(move || seen.set(seen.get() + 1)), || {
+            // longer apart than `lsp.pause_ms` in any test of this process
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(15));
+                super::pause();
+            }
+            assert_eq!(looks.get(), 5);
+            std::thread::sleep(Duration::from_millis(60));
+            super::pause();
+        });
+        assert_eq!(looks.get(), 6);
+        assert!(super::longest_stretch() >= Duration::from_millis(60), "{:?}", super::longest_stretch());
+        // none is installed: nothing runs
+        super::pause();
+        assert_eq!(looks.get(), 6);
+    }
 
     /// Intuition: an editor and the tests take an idle status for "the findings are out". A run that starts
     /// right after one must say so, though the throttle held its text back for 500 ms. Pins the server

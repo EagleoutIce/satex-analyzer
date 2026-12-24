@@ -3088,10 +3088,10 @@ pub fn warm(analysis: &Analysis) {
     let mut laps = crate::util::progress::Laps::new(analysis.settings.verbose >= 2, "warm");
     takes(analysis);
     laps.lap("takes");
-    crate::util::progress::pause_now();
+    crate::util::progress::pause();
     crate::analysis::roles::roles(analysis, "documentclass");
     laps.lap("roles");
-    crate::util::progress::pause_now();
+    crate::util::progress::pause();
     query::scope_named(analysis, None, false, |_| false);
     laps.lap("scope");
 }

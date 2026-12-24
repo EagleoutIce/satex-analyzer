@@ -1340,7 +1340,7 @@ fn lint_kept(
             phase: "lint".into(),
             ..Default::default()
         });
-        crate::util::progress::pause_now();
+        crate::util::progress::pause();
         let mut report = Report::new(analysis, (&sources, &text, &index), rule, document);
         let since = std::time::Instant::now();
         let keeps = KEPT.contains(&rule.code);

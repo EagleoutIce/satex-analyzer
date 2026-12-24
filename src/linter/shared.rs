@@ -270,6 +270,8 @@ pub struct Index<'a> {
     objects: OnceCell<Vec<(Span, Span, &'static str)>>,
     /// The `.bib` databases and the style's model, for the rules on them.
     pub(crate) bib: OnceCell<crate::linter::bibdb::Bib>,
+    /// What rules read off the whole run and more than one asks for ([`Index::derived`]), by type and key.
+    derived: RefCell<HashMap<(std::any::TypeId, String), std::rc::Rc<dyn std::any::Any>>>,
 }
 
 impl<'a> Index<'a> {
@@ -301,7 +303,33 @@ impl<'a> Index<'a> {
             looked: OnceCell::new(),
             objects: OnceCell::new(),
             bib: OnceCell::new(),
+            derived: RefCell::default(),
         }
+    }
+
+    /// What a rule reads off the whole run (the tables, the references by number, a command's kin), made by the
+    /// first rule that asks under `key` and handed to the others of this lint: one place for all of them, where
+    /// each rule that made its own paid for the whole document again.
+    pub fn derived<T: 'static>(&self, key: &str, make: impl FnOnce() -> T) -> std::rc::Rc<T> {
+        let id = (std::any::TypeId::of::<T>(), key.to_string());
+        if let Some(found) = self.derived.borrow().get(&id) {
+            return found.clone().downcast().expect("stored under its type");
+        }
+        // `make` may ask for another derivation: no borrow is held meanwhile
+        let made = std::rc::Rc::new(make());
+        let kept: std::rc::Rc<dyn std::any::Any> = made.clone();
+        self.derived.borrow_mut().insert(id, kept);
+        made
+    }
+
+    /// [`crate::queries::xref::Kin`] of `listed`, once per list.
+    pub(crate) fn kin(&self, listed: &[String]) -> std::rc::Rc<crate::queries::xref::Kin> {
+        self.derived(&listed.join("\n"), || crate::queries::xref::Kin::of(self.analysis, listed))
+    }
+
+    /// [`crate::queries::xref::records_set`], once.
+    pub(crate) fn records_set(&self) -> std::rc::Rc<HashMap<Span, (usize, bool)>> {
+        self.derived("", || crate::queries::xref::records_set(self.analysis))
     }
 
     /// [`written_definition`], against the prebuilt load lines.

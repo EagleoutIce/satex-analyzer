@@ -509,7 +509,7 @@ fn hand_written_author(report: &mut Report) {
     }
     // One citation per call: a call citing several keys names no one author. A citation that prints words of the
     // sentence itself (`conventions.ties.naming`, or a command that comes down to one) has its author already.
-    let naming = crate::queries::xref::Kin::of(analysis, &analysis.settings.conventions.ties.naming);
+    let naming = report.index().kin(&analysis.settings.conventions.ties.naming);
     let mut keys: crate::fixed::HashMap<Span, Vec<(&str, Span)>> = Default::default();
     for o in &analysis.facts.occurrences {
         if let (OccKind::Cite, true, Some((_, close))) = (o.kind, view.document(o.span.file), o.arg) {

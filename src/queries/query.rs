@@ -5250,7 +5250,22 @@ pub fn scope(analysis: &Analysis, before: Option<(FileId, u32, u32)>, all: bool)
 /// [`scope`] lean: each name with its tag, shape (`effective`) and package only, what a
 /// completion list shows; the rest (`usage`, `does`, the place) is what [`ScopeRow::full`] adds.
 pub fn scope_lean(analysis: &Analysis, all: bool) -> Vec<Record> {
-    scope_named(analysis, None, all, |_| true).into_iter().map(ScopeRow::lean_known).collect()
+    let cfg = &analysis.settings.conventions.completion;
+    let common: BTreeSet<&str> = cfg.common.iter().chain(&cfg.pick).map(String::as_str).collect();
+    let mut records = Vec::new();
+    for row in scope_named(analysis, None, all, |_| true) {
+        let mut record = row.lean_known();
+        // a row is made once, maybe before [`probe_common`]
+        if common.contains(row.name.as_str())
+            && let Some(sym) = analysis.interner.lookup(&row.name)
+            && let Some(args) = arg_letters(analysis, sym, analysis.env.meaning(sym).as_macro().map(|m| &**m))
+            && !args.is_empty()
+        {
+            record.insert("args".into(), json!(args));
+        }
+        records.push(record);
+    }
+    records
 }
 
 /// The first sentence of `does`, at most [`DOC_CHARS`] characters, its Markdown marks dropped:
@@ -5562,17 +5577,25 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
 /// `\\section` is `som`) when they are all of these, and `math` where its expansion reaches
 /// material only math mode takes (tex.web § 1046).
 fn completion_fields(analysis: &Analysis, sym: Sym, mac: Option<&crate::engine::tex::MacroDef>, record: &mut Record) {
-    // the names offered first are probed, so a list made of these rows alone writes them as the server's own does
-    let cfg = &analysis.settings.conventions.completion;
-    let name = analysis.interner.name(sym);
-    if cfg.common.iter().chain(&cfg.pick).any(|n| n == name) {
-        call_items(analysis, sym, mac, true);
-    }
     if let Some(args) = arg_letters(analysis, sym, mac).filter(|a| !a.is_empty()) {
         record.insert("args".into(), json!(args));
     }
     if math_only(analysis, sym, analysis.settings.conventions.completion.math_depth) {
         record.insert("math".into(), json!(true));
+    }
+}
+
+/// Probes the names completion offers first (`completion.common`, `completion.pick`), so a list made of [`scope_lean`]
+/// alone writes them as the server's own does. A run of the engine each: for a listing or an idle server, never
+/// for an answer.
+pub fn probe_common(analysis: &Analysis) {
+    let cfg = &analysis.settings.conventions.completion;
+    for sym in cfg.common.iter().chain(&cfg.pick).filter_map(|n| analysis.interner.lookup(n)) {
+        let meaning = analysis.env.meaning(sym);
+        if !matches!(meaning, Meaning::Undefined) {
+            call_items(analysis, sym, meaning.as_macro().map(|m| &**m), true);
+        }
+        crate::util::progress::pause();
     }
 }
 

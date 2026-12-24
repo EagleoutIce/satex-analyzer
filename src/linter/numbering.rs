@@ -11,7 +11,7 @@ use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, Text, inser
 use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
-use crate::queries::xref::{number_refs, records_set};
+use crate::queries::xref::number_refs;
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -287,6 +287,7 @@ const SECTIONING: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 
 /// One reference by number in the document's prose ([`number_refs`]).
+#[derive(Clone)]
 struct Site {
     span: Span,
     path: String,
@@ -315,10 +316,17 @@ impl Site {
     }
 }
 
+/// Shared by the rules on them ([`crate::linter::shared::Index::derived`]).
 fn ref_sites(report: &Report) -> Vec<Site> {
-    let (view, edits) = (report.text(), report.edits());
+    report.index().derived("", || read_ref_sites(report)).to_vec()
+}
+
+fn read_ref_sites(report: &Report) -> Vec<Site> {
+    let (view, edits, analysis, index) = (report.text(), report.edits(), report.analysis(), report.index());
+    analysis.timings.made("reference sites");
+    let (set, bare) = (index.records_set(), index.kin(&analysis.settings.conventions.ties.bare));
     let refs =
-        number_refs(report.analysis()).into_iter().filter(|r| view.prose_at(r.span) && r.close.line == r.span.line);
+        number_refs(analysis, &set, &bare).into_iter().filter(|r| view.prose_at(r.span) && r.close.line == r.span.line);
     refs.filter_map(|r| {
         let (path, text) = edits.text(r.span.file)?;
         let text = text.line(r.span.line);
@@ -395,7 +403,7 @@ impl Learned {
 fn unnumbered_label(report: &mut Report) {
     // References that print the number: those that set none of the record's other groups (the page, the title).
     let analysis = report.analysis();
-    let set = records_set(analysis);
+    let set = report.index().records_set();
     let mut refs: HashMap<&str, usize> = HashMap::default();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Ref) {
         if set.get(&o.span).is_none_or(|s| s.0 == 0) {
@@ -743,7 +751,8 @@ fn bare_reference(report: &mut Report) {
         // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
         // (`Lemma~\ref` of a lemma that counts as a theorem).
         if site.name(&edits).is_some_and(|(_, _, w)| {
-            kinds.iter().any(|c| counters.names(analysis, cleveref, c, &site.label, &w))
+            let mut named = kinds.iter().copied().chain(["figure", "table"]);
+            named.any(|c| counters.names(analysis, cleveref, c, &site.label, &w))
                 || learned.names(&w)
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
         }) {

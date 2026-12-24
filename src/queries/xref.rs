@@ -44,6 +44,7 @@ pub(crate) fn label_text(analysis: &Analysis, key: &str) -> Option<String> {
 /// each stands where its token was read, and a record's tokens stand in its `.aux` line. A reference that set
 /// nothing of the record (an empty number) has no entry, nor has one whose characters no rule below assigns.
 pub(crate) fn records_set(analysis: &Analysis) -> HashMap<Span, (usize, bool)> {
+    analysis.timings.made("records set");
     let text = &analysis.facts.text;
     let place = |s: Span| (s.line, s.col);
     let call = |o: &Occurrence| o.call.map_or(o.span, |c| c.1);
@@ -120,9 +121,12 @@ pub(crate) struct NumberRef<'a> {
 /// Every reference of the document's files that sets its label's number and nothing of its own around it, once
 /// per place, in order: `\ref`, its starred form, and a command of the document that comes down to it. Where
 /// the run kept no characters to tell (a stretch served from a cache), [`Kin`] of `conventions.ties.bare` is one.
-pub(crate) fn number_refs(analysis: &Analysis) -> Vec<NumberRef<'_>> {
-    let set = records_set(analysis);
-    let bare = Kin::of(analysis, &analysis.settings.conventions.ties.bare);
+/// `set` is [`records_set`] and `bare` that [`Kin`]: the caller's, which shares them.
+pub(crate) fn number_refs<'a>(
+    analysis: &'a Analysis,
+    set: &HashMap<Span, (usize, bool)>,
+    bare: &Kin,
+) -> Vec<NumberRef<'a>> {
     let alone = |o: &Occurrence| match set.get(&o.span) {
         Some(set) => *set == (0, true),
         None => o.call.is_some_and(|c| bare.has(analysis, c.0)),
@@ -146,6 +150,7 @@ pub(crate) struct Kin {
 
 impl Kin {
     pub(crate) fn of(analysis: &Analysis, listed: &[String]) -> Kin {
+        analysis.timings.made("kin");
         let named = listed.iter().filter_map(|n| analysis.interner.lookup(n.trim_start_matches('\\')));
         let mut kin = Kin { names: named.collect(), means: Vec::new() };
         // A copy of a listed macro. A name left as `\relax` by a test for it is no command.

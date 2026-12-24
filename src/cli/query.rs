@@ -565,7 +565,10 @@ fn answered(
         "controls" => query::controls_of(analysis, &strings("names"), flag("all")),
         "feature-model" => crate::queries::features::feature_model(analysis, &strings("names"))?,
         // Every name in force at the document's end, as `satex query scope` lists them.
-        "scope" if flag("lean") && string("at").is_none() => query::scope_lean(analysis, flag("all")),
+        "scope" if flag("lean") && string("at").is_none() => {
+            query::probe_common(analysis);
+            query::scope_lean(analysis, flag("all"))
+        }
         "scope" => query::scope_asked(analysis, source, string("at"), flag("all"))?,
         "slice" => {
             let at = string("at").map(super::parse_place).transpose()?;

@@ -397,10 +397,11 @@ fn every_source_writes_a_name_the_same() {
     let braces = |i: &CompletionItem| written(i).matches("{}").count();
     // asked of the page's list first, before any question to the server probed the name
     let whole = of(&document("\\usepackage{graphicx}\n\\usepackage{booktabs}\n"));
-    let rows = satex::queries::query::scope_named(&whole, None, true, |_| true);
+    satex::queries::query::probe_common(&whole);
+    let rows = satex::queries::query::scope_lean(&whole, true);
     for (name, want) in [("usepackage", 1), ("documentclass", 1), ("section", 1), ("frac", 2), ("includegraphics", 1)] {
-        let row = rows.iter().find(|r| r.lean()["name"].as_str() == Some(format!("\\{name}").as_str())).expect(name);
-        let args = row.lean().get("args").and_then(|a| a.as_str()).unwrap_or_default();
+        let row = rows.iter().find(|r| r["name"].as_str() == Some(format!("\\{name}").as_str())).expect(name);
+        let args = row.get("args").and_then(|a| a.as_str()).unwrap_or_default();
         assert_eq!(fields(args), want, "the kept list's {name}: {args:?}");
         let items = offers(&whole, "main.tex", &document(""), &format!("\\{name}"), "").0;
         let item = items.iter().find(|i| i.label == name).expect(name);

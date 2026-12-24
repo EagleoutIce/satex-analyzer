@@ -107,14 +107,20 @@ struct Number {
     unit: Option<String>,
 }
 
-fn tables(report: &Report) -> Vec<Table> {
+/// Shared by the rules on them ([`crate::linter::shared::Index::derived`]).
+fn tables(report: &Report) -> std::rc::Rc<Vec<Table>> {
+    report.index().derived("", || read_tables(report))
+}
+
+fn read_tables(report: &Report) -> Vec<Table> {
     let analysis = report.analysis();
+    analysis.timings.made("tables");
     let view = report.text();
     let mut out = Vec::new();
     // Where the run set a rule across, and which of those commands come down to a plain one.
     let across = |r: &&(u32, crate::analysis::facts::Rule, Span, u32)| r.1 == crate::analysis::facts::Rule::Horizontal;
     let across: crate::fixed::HashSet<Span> = analysis.facts.text.rules.iter().filter(across).map(|r| r.2).collect();
-    let kin = crate::queries::xref::Kin::of(analysis, &analysis.settings.conventions.tables.plain_rules);
+    let kin = report.index().kin(&analysis.settings.conventions.tables.plain_rules);
     let rule = |at: Span| across.contains(&at).then(|| view.commands_at(at).iter().any(|c| kin.has(analysis, *c)));
     for occurrence in &analysis.facts.occurrences {
         if occurrence.kind != OccKind::BeginEnvironment || !occurrence.certain {
@@ -345,9 +351,8 @@ fn all_equal<T: PartialEq>(mut values: impl Iterator<Item = T>) -> bool {
 }
 
 fn numbers_not_aligned(report: &mut Report) {
-    for table in tables(report) {
-        for (column, kind, numbers, at, header) in
-            number_columns(&table, &report.analysis().settings.conventions.tables)
+    for table in tables(report).iter() {
+        for (column, kind, numbers, at, header) in number_columns(table, &report.analysis().settings.conventions.tables)
         {
             if !matches!(kind.as_str(), "l" | "c" | "r" | "p" | "X") {
                 continue;
@@ -366,14 +371,14 @@ fn numbers_not_aligned(report: &mut Report) {
                 ),
             };
             let subject = Subject::Alignment { kind: &kind, column, header: &header, decimals };
-            report.add_reviewed(span_at(&table, at), "tabular", Draft { subject, message, fix, keep: true });
+            report.add_reviewed(span_at(table, at), "tabular", Draft { subject, message, fix, keep: true });
         }
     }
 }
 
 fn inconsistent_precision(report: &mut Report) {
-    for table in tables(report) {
-        for (column, kind, numbers, at, _) in number_columns(&table, &report.analysis().settings.conventions.tables) {
+    for table in tables(report).iter() {
+        for (column, kind, numbers, at, _) in number_columns(table, &report.analysis().settings.conventions.tables) {
             let places = numbers.iter().map(|n| n.decimals.unwrap_or(0));
             let (low, high) = (places.clone().min().unwrap_or(0), places.max().unwrap_or(0));
             if low == high {
@@ -386,18 +391,18 @@ fn inconsistent_precision(report: &mut Report) {
             let keep = matches!(kind.as_str(), "l" | "c" | "r" | "p" | "X" | "D");
             let subject = Subject::Precision { kind: &kind, column, low, high };
             let fix = Some("round them by hand".to_string());
-            report.add_reviewed(span_at(&table, at), "tabular", Draft { subject, message, fix, keep });
+            report.add_reviewed(span_at(table, at), "tabular", Draft { subject, message, fix, keep });
         }
     }
 }
 
 fn unit_in_cells(report: &mut Report) {
-    for table in tables(report) {
-        for (column, _, numbers, at, header) in number_columns(&table, &report.analysis().settings.conventions.tables) {
+    for table in tables(report).iter() {
+        for (column, _, numbers, at, header) in number_columns(table, &report.analysis().settings.conventions.tables) {
             let Some(unit) = numbers[0].unit.clone() else { continue };
             if numbers.iter().all(|n| n.unit.as_deref() == Some(unit.as_str())) {
                 report.add(
-                    span_at(&table, at),
+                    span_at(table, at),
                     "tabular",
                     format!("every number in column {column} repeats the unit `{unit}`: name it once in the header"),
                     Some(format!("head the column `{header} / {unit}` and leave bare numbers in the cells")),
@@ -409,7 +414,7 @@ fn unit_in_cells(report: &mut Report) {
 
 fn table_rules(report: &mut Report) {
     let rows = report.analysis().settings.lints.table_rules.rows;
-    for table in tables(report).into_iter().filter(|t| t.lines >= rows) {
+    for table in tables(report).iter().filter(|t| t.lines >= rows) {
         let how = match (table.vertical, table.hline) {
             (true, true) => "vertical rules and `\\hline`",
             (true, false) => "vertical rules",

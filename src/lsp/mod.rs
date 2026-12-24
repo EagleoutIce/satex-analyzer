@@ -1313,7 +1313,7 @@ impl Engine {
         main: Option<PathBuf>,
         outbox: Sender<Notification>,
     ) -> Self {
-        crate::util::progress::pause_every(cfg.lsp.pause_ms);
+        crate::util::progress::pause_every(cfg.lsp.pause_ms, cfg.verbose >= 2);
         let part = cfg.lsp.rows_per_message;
         // One spelling per file: a run cached under a canonical key keeps its start name, so a relative `-f` would
         // leave the open document unmatched.
@@ -2338,7 +2338,7 @@ impl Engine {
     }
 
     /// Idle work after a run's findings went out: what completions and hovers read of the whole run
-    /// ([`handlers::warm`]). Stops at its next pause for a message the engine must take itself, and is tried again; a
+    /// ([`handlers::warm`]), then the arguments of the names offered first. Stops at its next pause for a message the engine must take itself, and is tried again; a
     /// finished part stays. A run replaced meanwhile is not built for.
     fn settle(&mut self) {
         let Some(analysis) = self.settle.take() else { return };
@@ -2351,6 +2351,8 @@ impl Engine {
             self.serving(|engine| {
                 handlers::warm(&analysis);
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
+                crate::queries::query::probe_common(&analysis);
+                engine.send_names(&analysis, Some(analysis.main_path()));
             });
         });
         if done.is_none() {

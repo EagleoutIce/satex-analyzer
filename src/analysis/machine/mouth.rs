@@ -407,7 +407,7 @@ impl<'a> Machine<'a> {
         }
         // a language server answers from its last analysis meanwhile, even inside one long command
         if self.out.steps & PAUSE_MASK == 0 {
-            crate::util::progress::pause_if_due();
+            crate::util::progress::pause();
         }
         if self.out.timings.is_enabled() {
             self.out.timings.count_token();

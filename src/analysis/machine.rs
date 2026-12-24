@@ -791,7 +791,7 @@ impl Since {
 static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Steps between two looks at the clock: a language server answers requests in a pause
-/// once [`crate::util::progress::pause_if_due`] finds the last one long enough ago.
+/// once [`crate::util::progress::pause`] finds the last one long enough ago.
 const PAUSE_MASK: u64 = (1 << 10) - 1;
 /// Collection sizes change slowly: checking them on every token would cost more than it saves.
 const CHECK_INTERVAL: u64 = 256;

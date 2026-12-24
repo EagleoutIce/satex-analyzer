@@ -58,6 +58,8 @@ pub struct Timings {
     main_since: u64,
     /// Each lint rule's last run over this analysis: its time and findings.
     rules: crate::fixed::Mutex<crate::fixed::HashMap<&'static str, (Duration, usize)>>,
+    /// How often each derivation the rules share was made over this analysis ([`Timings::made`]).
+    made: crate::fixed::Mutex<crate::fixed::HashMap<&'static str, usize>>,
 }
 
 impl Timings {
@@ -189,6 +191,20 @@ impl Timings {
         if let Ok(mut rules) = self.rules.lock() {
             rules.insert(code, (elapsed, found));
         }
+    }
+
+    /// `what`, read off the whole run for the rules (the tables, a command's kin), was made once more.
+    pub fn made(&self, what: &'static str) {
+        if let Ok(mut made) = self.made.lock() {
+            *made.entry(what).or_default() += 1;
+        }
+    }
+
+    /// How often each derivation was made, by name.
+    pub fn makes(&self) -> Vec<(&'static str, usize)> {
+        let mut out: Vec<_> = self.made.lock().map(|m| m.iter().map(|(w, n)| (*w, *n)).collect()).unwrap_or_default();
+        out.sort_unstable();
+        out
     }
 
     /// The rules' last runs, slowest first.
