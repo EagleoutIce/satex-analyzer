@@ -134,7 +134,7 @@ impl Shaping {
         features: &str,
         lua: bool,
         glyph_heights: bool,
-        mapping: impl Fn(&str) -> Option<Vec<u32>>,
+        mut mapping: impl FnMut(&str) -> Option<Vec<u32>>,
     ) -> Option<Shaping> {
         let face = map.face()?;
         // Variable font instances and AAT shaping (`morx`, `kerx`) are not followed.

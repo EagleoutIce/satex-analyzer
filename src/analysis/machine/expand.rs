@@ -798,8 +798,15 @@ impl<'a> Machine<'a> {
         let mark = self.expansion_sites.get(&(span, sym)).map_or(0, |site| site.recent);
         self.widen_since(mark);
         self.taint_after_cut();
-        let unknown = self.unknown_text(Unk::Any, span);
-        self.push_tokens(Rc::from(vec![unknown]));
+        let mut next = Vec::new();
+        let goes_on = !nested && self.ends_walk(sym);
+        // What the skipped rounds give a number is part of it: the scan's value is unknown.
+        match goes_on && self.scanning > 0 {
+            true => self.scan_undecided = true,
+            false => next.push(self.unknown_text(Unk::Any, span)),
+        }
+        next.extend(goes_on.then(|| Token::new(Tok::Cs(sym), span)));
+        self.push_tokens(Rc::from(next));
     }
 
     pub(super) fn expand_macro(&mut self, sym: Sym, m: Rc<MacroDef>, span: Span) {

@@ -109,8 +109,8 @@ test('pageOf: the paper by the server\'s names for the run\'s size', () => {
 test('styleNow: the page style in force as a sentence', () => {
   const side = (l, c, r) => ({ left: l, center: c, right: r });
   const plain = { head: { odd: side('', '', ''), even: side('', '', '') }, foot: { odd: side('', '\\thepage', ''), even: side('', '\\thepage', '') } };
-  assert.equal(P.styleNow(plain, false), 'The page style in force prints: footer centre `\\thepage`.');
-  assert.equal(P.styleNow(plain, true), 'The page style in force prints: footer centre (odd pages) `\\thepage`.', 'even pages alike: once');
+  assert.equal(P.styleNow(plain, false), 'The page style in force prints: footer center `\\thepage`.');
+  assert.equal(P.styleNow(plain, true), 'The page style in force prints: footer center (odd pages) `\\thepage`.', 'even pages alike: once');
   const empty = { head: { odd: side('', '', '') }, foot: { odd: side('', '', '') } };
   assert.equal(P.styleNow(empty, false), 'The page style in force prints no header or footer.');
   assert.equal(P.styleNow({ head: { odd: side(null, null, null) }, foot: { odd: side(null, null, null) } }, false), '', 'not known: nothing');

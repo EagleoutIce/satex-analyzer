@@ -1264,6 +1264,8 @@ impl Machine<'_> {
                 });
             };
             match self.env.meaning(sym) {
+                // A meaning that expands gives its own operands, on its path.
+                Meaning::Unknown if self.may_expand(sym) && self.split_meaning(sym, token.span) => self.unread(token),
                 // One of several meanings: the operands they give, when
                 // none expands.
                 Meaning::Unknown => return Some((smallvec::smallvec![self.meaning_operands(sym, false)], None)),

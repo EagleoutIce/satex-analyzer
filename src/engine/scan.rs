@@ -223,18 +223,19 @@ impl Machine<'_> {
     /// `get_x_token` (tex.web § 380): the next token expansion leaves.
     #[inline]
     pub fn next_x_token(&mut self) -> Option<Token> {
-        self.next_x(false)
+        self.next_x(false, false)
     }
 
     /// As [`Machine::next_x_token`], but a `\protected` macro stays unexpanded
     /// where an alignment looks for a cell or row start (§§ 785, 791).
     #[inline]
     pub fn next_x_or_protected(&mut self) -> Option<Token> {
-        self.next_x(true)
+        self.next_x(true, false)
     }
 
+    /// With `signs`, a name of several texts that are all signs is left to the reader of a sign.
     #[inline]
-    fn next_x(&mut self, protected: bool) -> Option<Token> {
+    fn next_x(&mut self, protected: bool, signs: bool) -> Option<Token> {
         loop {
             let token = self.next_token()?;
             if self.read_noexpanded(token) {
@@ -252,14 +253,22 @@ impl Machine<'_> {
                     noexpand,
                     m.expandable_meaning(meaning)
                         && !(protected && matches!(meaning, Meaning::Macro(d) if d.protected)),
+                    matches!(meaning, Meaning::Unknown),
                 )
             };
-            let (noexpand, expands) = match self.env.tagged(sym) {
+            let (noexpand, expands, open) = match self.env.tagged(sym) {
                 true => look(self, &self.env.meaning_to_move(sym)),
-                false => self.env.read_meaning(sym).map_or((false, false), |b| look(self, &b.meaning)),
+                false => self.env.read_meaning(sym).map_or((false, false, false), |b| look(self, &b.meaning)),
             };
             if noexpand {
                 return self.noexpanded_next();
+            }
+            if open && self.may_expand(sym) && !(signs && self.signs_within(sym, 4)) {
+                if self.split_meaning(sym, token.span) {
+                    self.unread(token);
+                    continue;
+                }
+                self.unexpanded(sym, token.span);
             }
             if !expands && !self.undefined_name(sym) {
                 return Some(token);
@@ -270,6 +279,27 @@ impl Machine<'_> {
                 return None;
             }
         }
+    }
+
+    /// A scan met a name whose meanings no path tells apart ([`Machine::split_meaning`] refused), and ends before it.
+    /// A value scan answers unknown. Other scans have no such answer, so the run says what it did.
+    #[cold]
+    fn unexpanded(&mut self, sym: Sym, span: Span) {
+        self.approximated = true;
+        if self.scanning == 0 && self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
+            let name = self.out.interner.cs(sym).to_string();
+            let message = format!("{name} may expand here, and is read as if it did not");
+            let gap = crate::analysis::facts::Severity::Unsupported;
+            self.note_gap_with("unexpanded-name", sym, span, gap, message);
+        }
+    }
+
+    /// Whether a name of unknown meaning may expand: a scanner that expands (tex.web § 380) reads on in what it
+    /// expands to, so it needs a path per meaning ([`Machine::split_meaning`]), or does not know what it reads.
+    pub(crate) fn may_expand(&self, sym: Sym) -> bool {
+        matches!(self.env.meaning(sym), Meaning::Unknown)
+            && !self.is_unknown_marker(sym)
+            && !self.joined_unexpandable(sym)
     }
 
     /// The token after `\noexpand`, read with the scanner normal (tex.web § 367).
@@ -333,7 +363,10 @@ impl Machine<'_> {
     fn scan_signs(&mut self) -> Option<(bool, Token)> {
         let mut negative = false;
         loop {
-            let token = self.next_non_blank_x_token()?;
+            let token = self.next_x(false, true)?;
+            if self.is_spacer(token) {
+                continue;
+            }
             let plain = self.plain_token(token);
             match token.tok {
                 Tok::Chr('-', Catcode::Other) => negative = !negative,
@@ -350,7 +383,7 @@ impl Machine<'_> {
                         Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), token.span),
                     ));
                 }
-                // A name of several meanings splits before the internal-quantity
+                // One of several texts splits before the internal-quantity
                 // test: each path reads its member, a register whole (tex.web § 449).
                 _ if self.split_scanned(token) => {}
                 _ => return Some((negative, token)),
@@ -768,32 +801,11 @@ impl Machine<'_> {
         Some((hull?, exact))
     }
 
-    /// A token a join left as several texts or parameterless macros: a path per
-    /// text, each read as TeX reads it ([`Machine::split_meaning`]). Texts with
-    /// unknown parts read as unknown digits. Returns `true` when the run parted.
+    /// A token that is one of several texts: a path per text, each read as TeX reads it.
+    /// Texts with unknown parts read as unknown digits. Returns `true` when the run parted.
     fn split_scanned(&mut self, token: Token) -> bool {
-        let texts: Option<Vec<std::rc::Rc<[Token]>>> = self.one_of_members(token).or_else(|| {
-            let may = token.cs().and_then(|sym| self.env.slot(sym)?.may.clone())?;
-            (may.iter())
-                .map(|m| match m {
-                    Meaning::Macro(d) if d.parameter_text.items.is_empty() => Some(d.replacement_text.rc()),
-                    // Never defined, `\relax`: the scan reads no number there.
-                    m if !self.expandable_meaning(m) => Some(std::rc::Rc::from([])),
-                    _ => None,
-                })
-                .collect()
-        });
-        if !texts.is_some_and(|texts| texts.iter().all(|t| self.exact_text(t))) {
-            return false;
-        }
-        if self.split_one_of_refining(token) {
-            return true;
-        }
-        let split = token.cs().is_some_and(|sym| self.split_meaning(sym, token.span));
-        if split {
-            self.unread(token);
-        }
-        split
+        self.one_of_members(token).is_some_and(|texts| texts.iter().all(|t| self.exact_text(t)))
+            && self.split_one_of_refining(token)
     }
 
     /// A one-of token whose texts each are empty or start with a known non-digit
@@ -2024,6 +2036,13 @@ impl Machine<'_> {
                 }
                 _ if read.is_empty() && self.is_spacer(token) => {}
                 _ => {
+                    // Not parted, it may have been the keyword.
+                    if let Some(sym) = token.cs().or_else(|| self.active_cs(token))
+                        && self.may_expand(sym)
+                        && !self.read_noexpanded(token)
+                    {
+                        self.undecided_scan();
+                    }
                     read.push(token);
                     self.unread_all(&read);
                     return false;

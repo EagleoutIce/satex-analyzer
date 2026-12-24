@@ -379,7 +379,20 @@ impl Machine<'_> {
 
     fn tpl_depth(&mut self) -> i64 {
         let depth = self.intern_static("\u{4}tpl.depth");
-        self.env.value(depth).as_int().unwrap_or(0)
+        self.tpl_count(depth)
+    }
+
+    /// A counter of the templates, 0 where unset: a path per value where a join left several.
+    fn tpl_count(&mut self, sym: Sym) -> i64 {
+        self.split_values(sym, self.read_at);
+        match self.env.read_value(sym).map(|b| b.value.clone()) {
+            None => 0,
+            Some(value) => value.as_int().unwrap_or_else(|| {
+                let message = "the alignment's cell is not known here, read as its first".to_string();
+                self.note_gap_with("open-alignment", sym, self.read_at, Severity::Unsupported, message);
+                0
+            }),
+        }
     }
 
     /// Found by its parts: spelled and looked up as text once only.
@@ -398,7 +411,7 @@ impl Machine<'_> {
 
     pub(super) fn tpl_int(&mut self, what: &'static str) -> i64 {
         let sym = self.tpl(what);
-        self.env.value(sym).as_int().unwrap_or(0)
+        self.tpl_count(sym)
     }
 
     /// Set at the alignment's level, from within the groups a template
@@ -424,7 +437,7 @@ impl Machine<'_> {
     /// `false` where the input ended first.
     pub(super) fn capture_templates(&mut self, span: Span) -> bool {
         let depth = self.intern("\u{4}tpl.depth");
-        let d = self.env.value(depth).as_int().unwrap_or(0) + 1;
+        let d = self.tpl_count(depth) + 1;
         self.env.set_value(depth, Value::Int(d), false);
         // Each template with the `\tabskip` glue that follows its column.
         let mut columns: Vec<(Vec<Token>, Vec<Token>, Dim)> = Vec::new();
@@ -1030,7 +1043,7 @@ impl Machine<'_> {
         let spans: Vec<(i64, i64, Value)> = (0..self.tpl_int("nspan"))
             .map(|k| {
                 let (q, w) = (self.tpl_col("sq", k), self.tpl_col("sw", k));
-                let q = self.env.value(q).as_int().unwrap_or(0);
+                let q = self.tpl_count(q);
                 (q >> 16, q & 0xffff, self.env.value(w))
             })
             .collect();

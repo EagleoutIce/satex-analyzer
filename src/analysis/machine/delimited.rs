@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// In [`Scratch::split_rests`]: the next read of the rest finds no delimiter in it.
+const WALKED: u16 = u16::MAX;
+
 impl<'a> Machine<'a> {
     /// Everything up to the next `delimiter` at brace level 0.
     /// `last`: no parameter follows, so an end no path took is covered on one path
@@ -213,7 +216,9 @@ impl<'a> Machine<'a> {
             // In a group no delimiter matches (tex.web § 392). Typed text
             // (balanced) that cannot hold all of the delimiter can only straddle
             // it ([`straddles`]), so it is read on as it is: its most tokens.
+            let walked = depth == 0 && self.walked_rest(t);
             let short = match (depth, self.typed_shape(t)) {
+                _ if walked => None,
                 // one at a time: two close ones may hold it between them
                 (0, Some(_))
                     if !digits_pass
@@ -226,7 +231,8 @@ impl<'a> Machine<'a> {
                 _ => None,
             };
             let apart = split_codes && t.tok == Tok::Cs(self.unknown) && self.last_file == Some(t.span.file);
-            let unknown_text = short.is_none()
+            let unknown_text = !walked
+                && short.is_none()
                 && !apart
                 && !digits_pass
                 && (self.is_unknown_text(t, first) || (t.cs().is_some() && self.may_hold(t, first) == Some(true)))
@@ -561,6 +567,34 @@ impl<'a> Machine<'a> {
         // The reads are taken at once where the run stops.
         self.take_reads(&toks[at..at + read]);
         (read, false)
+    }
+
+    /// Whether unknown text `t` is the rest a walk was cut at ([`Machine::ends_walk`]), asked where the call after
+    /// the cut reads it. Once: the token may stand for another rest later.
+    fn walked_rest(&mut self, t: Token) -> bool {
+        let limit = self.limits.rest_splits;
+        let key = self.scratch.arg_site.map(|site| (site, t.tok));
+        key.and_then(|k| self.scratch.split_rests.get_mut(&k))
+            .is_some_and(|n| *n == WALKED && std::mem::replace(n, limit) == WALKED)
+    }
+
+    /// Whether a cut of `sym` goes on with one more call of it. It does where the call walks unknown text from
+    /// delimiter to delimiter and the rest it peeled off last is read next. Every round took both ends, so the rounds
+    /// that end in the rest are those that ran: what they leave is unknown, and the last one reads the rest up to the
+    /// real delimiter. Without it, the code past the rest (`\fi:`, the closing call) would run on its own.
+    pub(super) fn ends_walk(&mut self, sym: Sym) -> bool {
+        let limit = self.limits.rest_splits;
+        let Some(site) = (self.env.meaning(sym).as_macro()).and_then(|m| m.replacement_text.first().map(|t| t.span))
+        else {
+            return false;
+        };
+        let next = self.input.iter().rev().find_map(|f| match f {
+            Frame::Tokens { toks, pos, .. } => toks.get(*pos).copied(),
+            Frame::Returned(back) => back.last().copied(),
+            _ => None,
+        });
+        next.and_then(|t| self.scratch.split_rests.get_mut(&(site, t.tok)))
+            .is_some_and(|n| *n < limit && std::mem::replace(n, WALKED) < limit)
     }
 
     /// A delimiter token `d` of typed digits against the digit `t` of the text: one token

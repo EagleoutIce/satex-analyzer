@@ -452,7 +452,11 @@ impl Machine<'_> {
             return Some(c);
         }
         self.unread(token);
-        if token.cs().is_some_and(|sym| self.is_unknown_marker(sym)) {
+        if token
+            .cs()
+            .or_else(|| self.active_cs(token))
+            .is_some_and(|sym| self.is_unknown_marker(sym) || self.may_expand(sym))
+        {
             return None;
         }
         if known && !self.scan_undecided && !self.is_unknown(token) {

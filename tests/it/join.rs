@@ -1785,10 +1785,10 @@ fn pgfmath_reads_a_typed_signed_number_without_errors() {
 
 /// A document with one undecided test, written `<`, which sets a parameter or a category on one arm only, and what it
 /// goes on to do. It ends with `\v` a text of category 12 characters.
-struct OneArm {
+struct OneArm<'a> {
     what: &'static str,
     engine: Engine,
-    source: &'static str,
+    source: &'a str,
 }
 
 /// Intuition: after a test nobody can decide, whatever TeX would do on either arm must still be possible. A join leaves
@@ -1901,13 +1901,21 @@ fn a_value_joined_from_two_arms_is_read_as_either() {
             "\\savecatcodetable6 \\savecatcodetable7 \\savecatcodetable8 < \\catcodetable6 \\else \\catcodetable7 \\fi\\catcode`\\|=11 \\catcodetable8 \\catcodetable6 \\edef\\v{\\the\\catcode`\\|}",
         ),
     ];
+    read_as_either(&rows, None);
+}
+
+/// Checks both arms of each row against its engine, then that the joined run allows either answer. With `splits`
+/// choices per command a run may instead say that it did not follow TeX.
+fn read_as_either(rows: &[OneArm], splits: Option<u16>) {
+    use Engine::PdfTeX;
     table(
-        &rows,
+        rows,
         |r| r.what,
         |r| {
             let run = |text: &str| {
                 let kernel = Some(satex::plugins::Kernel::None);
-                let cfg = Config { arm_joins: true, engine: Some(r.engine), kernel, ..crate::support::bare() };
+                let mut cfg = Config { arm_joins: true, engine: Some(r.engine), kernel, ..crate::support::bare() };
+                cfg.limits.meaning_splits = splits.unwrap_or(cfg.limits.meaning_splits);
                 Machine::analyze(&format!("{PRELUDE}{text}"), None, &cfg)
             };
             let mut answers = Vec::new();
@@ -1936,9 +1944,47 @@ fn a_value_joined_from_two_arms_is_read_as_either() {
                 .filter(|(_, name)| undefined(&joined, name))
                 .map(|a| a.0)
                 .collect();
-            (!lost.is_empty()).then(|| format!("never {lost:?}, only {:?}", last_body(&joined, "v")))
+            let gap = |d: &satex::analysis::facts::Diagnostic| d.severity == Severity::Unsupported;
+            let says = splits.is_some() && joined.facts.diagnostics.iter().any(gap);
+            (!lost.is_empty() && !says).then(|| format!("never {lost:?}, only {:?}", last_body(&joined, "v")))
         },
     );
+}
+
+/// Intuition: TeX expands while it looks for a keyword, a brace, a relation or an operand, so a macro that is one of
+/// two texts gives one of two readings. Bug: only number scans parted a path per meaning. The others took the name as
+/// a token that does not expand: `\skip2=1pt \u` was `1.0pt` for certain with `\u` either `plus 1fil` or `minus 2pt`,
+/// and the text of `\u` was typeset. Where no path may part the answer must be open or the gap reported.
+#[test]
+fn a_joined_macro_is_expanded_by_every_scan() {
+    let row = |what, source| OneArm { what, engine: Engine::PdfTeX, source };
+    let rows = [
+        row("glue keyword", r"< \def\u{plus 1fil}\else\def\u{minus 2pt}\fi\skip2=1pt \u\relax\edef\v{\the\skip2}"),
+        row(
+            "keyword or nothing",
+            r"< \def\u{plus}\else\def\u{}\fi\setbox1\hbox{\global\skip2=1pt \u 3pt}\edef\v{\the\skip2}",
+        ),
+        row(
+            "keyword of an argument",
+            r"< \def\u#1{plus #1pt}\else\def\u#1{minus #1pt}\fi\skip2=1pt \u3\relax\edef\v{\the\skip2}",
+        ),
+        row("order of infinity", r"< \def\u{l}\else\def\u{}\fi\skip2=1pt plus 2fil\u\relax\edef\v{\the\skip2}"),
+        row("rule", r"< \def\u{width}\else\def\u{height}\fi\setbox1\hbox{\vrule \u 5pt}\edef\v{\the\wd1/\the\ht1}"),
+        row("box size", r"< \def\u{to}\else\def\u{spread}\fi\setbox1\hbox\u 5pt{\kern3pt}\edef\v{\the\wd1}"),
+        row("box brace", r"\let\b={ < \def\u{\b\kern1pt}\else\def\u{\b\kern2pt}\fi\setbox1\hbox\u}\edef\v{\the\wd1}"),
+        row("advance", r"< \def\u{by}\else\def\u{by1}\fi\count2=5 \advance\count2\u3 \edef\v{\the\count2}"),
+        row("equals", r"< \def\u{=}\else\def\u{=1}\fi\count2\u5 \edef\v{\the\count2}"),
+        row("number", r"< \def\u#1{#1}\else\def\u#1{1#1}\fi\count2=\u5\relax\edef\v{\the\count2}"),
+        row("relation", r"< \def\u{=}\else\def\u{>}\fi\ifnum2\u1 \def\v{1}\else\def\v{2}\fi"),
+        row("if", r"< \def\u{aa}\else\def\u{ab}\fi\if\u\def\v{1}\else\def\v{2}\fi"),
+        row("ifcat", r"< \def\u{ab}\else\def\u{a1}\fi\ifcat\u\def\v{1}\else\def\v{2}\fi"),
+    ];
+    read_as_either(&rows, None);
+    read_as_either(&rows, Some(0));
+    // The keyword `by` may be left out: no reading lacks a number.
+    let source = r"\ifnum\pdfuniformdeviate2=0 \def\u{by}\else\def\u{}\fi\count2=5 \advance\count2 \u 3 ";
+    let lacks = analyze(source).facts.diagnostics.into_iter().find(|d| d.code == "missing-number");
+    assert!(lacks.is_none(), "{lacks:?}");
 }
 
 /// Intuition: how far a word may be cut decides whether it breaks at all, so a `\lefthyphenmin` that is 6 or 2 leaves
@@ -1984,4 +2030,30 @@ fn infinite_shrink_of_one_arm_is_a_possible_error() {
             (got != want).then(|| format!("{got:?}, expected {want:?}"))
         },
     );
+}
+
+/// Intuition: a helper called again with an unknown argument is not run but answered from its first runs, so the answer
+/// may only be used where all the helper reads is as it was. Bug: only the names it read and found set were compared.
+/// In another mode, under other categories or conditionals, after other glue, or once a name was set for the first
+/// time, `\xdef\r{#1\the\catcode`\~}` was still the old `13`, stated as the only outcome.
+#[test]
+fn a_call_is_answered_only_where_it_reads_the_same() {
+    let rows = [
+        ("category", r"\the\catcode`\~", r"\catcode`\~=12 \x"),
+        ("conditional depth", r"\the\currentiflevel", r"\iftrue\iftrue\x\fi\fi"),
+        ("conditional", r"\the\currentiftype", r"\ifnum1=1 \x\fi"),
+        ("inner mode", r"\ifinner1\else2\fi", r"\setbox2\vbox{\x}"),
+        ("horizontal mode", r"\ifhmode1\else2\fi", r"\setbox2\hbox{\x}"),
+        ("last glue", r"\the\lastskip", r"\setbox2\vbox{\vskip3pt \x}"),
+        ("code table", r"\the\lccode`\~", r"\lccode`\~=5 \x"),
+        ("register", r"\the\count7", r"\count7=5 \x"),
+        ("defined name", r"\ifdefined\y1\else2\fi", r"\def\y{}\x"),
+    ];
+    let sources = rows.map(|(_, reads, then)| {
+        let before = r"\catcode`\~=13 < \def\u{a}\else\def\u{b}\fi\def\x{\h{\u}}";
+        format!(r"\def\h#1{{\xdef\r{{#1{reads}}}}}{before}\x\x\x\x {then}\edef\v{{\r}}")
+    });
+    let rows: Vec<_> =
+        (rows.iter().zip(&sources)).map(|(r, source)| OneArm { what: r.0, engine: Engine::PdfTeX, source }).collect();
+    read_as_either(&rows, None);
 }

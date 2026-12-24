@@ -710,7 +710,19 @@ impl Machine<'_> {
     fn last_item(&mut self, item: LastItem) -> Option<Value> {
         use LastItem as L;
         // Where a call stands, not what it was given: no summary of its runs holds elsewhere.
-        if matches!(item, L::InputLineNo | L::GroupLevel | L::GroupType) {
+        if matches!(
+            item,
+            L::InputLineNo
+                | L::GroupLevel
+                | L::GroupType
+                | L::IfLevel
+                | L::IfType
+                | L::IfBranch
+                | L::Skip
+                | L::Kern
+                | L::Penalty
+                | L::NodeType
+        ) {
             self.leak_call_summaries();
         }
         let int = |n: i64| Some(Value::Int(n));

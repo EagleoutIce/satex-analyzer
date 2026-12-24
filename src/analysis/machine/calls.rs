@@ -50,8 +50,8 @@ pub(crate) struct CallRec {
     /// Position of the input frame below the call's text. A run ends cleanly
     /// only if that frame is still where the call left it.
     below: Option<FrameMark>,
-    /// Whether it records a run for this call site, not only for the definition.
-    site: bool,
+    /// Set where it records a run for this call site, not only for the definition.
+    site: Option<Met>,
     /// Group depth at the start (a group standing for many counts once).
     depth: usize,
     /// [`Machine::learn_forks`] at the start of the run.
@@ -1387,8 +1387,11 @@ fn memo_key(code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>], files:
 struct Run {
     writes: Vec<(Sym, Option<Binding>)>,
     reads: Vec<Sym>,
-    /// Values of names it read but did not write. A later call that sees other values may behave differently.
+    /// Values of names it read but did not write, `None` one not set. A later call that sees other values may behave
+    /// differently.
     read_values: Vec<(Sym, Option<Binding>)>,
+    /// Where it ran, as its body reads it past the names. Kept for a site's runs only.
+    met: Option<Met>,
     /// The names it wrote after reading them (a stack pop, a counter step), `None` where the
     /// read log overflowed. A stack's text joined over runs says nothing of what it held below.
     updated: Option<Vec<Sym>>,
@@ -1408,6 +1411,15 @@ struct Run {
     /// did not matter to the run (scratch like `\toks0`), unlike state it
     /// read as it met it. Kept for loose runs only.
     outputs: Vec<Sym>,
+}
+
+/// The mode, the list's modes and the categories a call ran under: a test (`\\ifinner`) or a text (`\\the\\catcode`)
+/// of its body may differ under others.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Met {
+    mode: (crate::engine::mode::Modes, crate::engine::mode::Modes),
+    #[serde(with = "crate::fixed::shared")]
+    catcodes: Rc<crate::engine::tex::CatcodeTable>,
 }
 
 /// The position of an input frame: a token list and offset (the `Rc` is held
@@ -1677,7 +1689,7 @@ impl Machine<'_> {
                 unknown,
                 args: args.into(),
                 below: self.input.last().map(frame_mark),
-                site,
+                site: site.then(|| self.met()),
                 depth: self.env.depth(),
                 forks_at: self.learn_forks,
                 code: code.clone(),
@@ -1755,7 +1767,8 @@ impl Machine<'_> {
                 .any(|&sym| self.env.slot(sym).is_some_and(|b| self.imprecise(b)));
         // The join holds where the call reads what one of the runs read: in names and in the known
         // tokens of its arguments, which the key ignores where they are characters (`\ifx#1c`).
-        if !unknown || !runs.runs.iter().any(|r| !self.reads_otherwise(r) && self.args_alike(&r.args, arguments)) {
+        let met = self.met();
+        if !unknown || !runs.runs.iter().any(|r| self.reads_alike_at(r, &met) && self.args_alike(&r.args, arguments)) {
             return false;
         }
         self.apply_summary(key, key.1, arguments)
@@ -1779,22 +1792,26 @@ impl Machine<'_> {
     /// The names a run read but did not write, with their precise values.
     fn read_values(&self, reads: &[Sym], writes: &[(Sym, Option<Binding>)]) -> Vec<(Sym, Option<Binding>)> {
         let held = |&sym: &Sym| {
-            Some((sym, self.env.slot_recorded(sym.0))).filter(|(_, b)| b.as_ref().is_some_and(|b| !self.imprecise(b)))
+            Some((sym, self.env.slot_recorded(sym.0))).filter(|(_, b)| b.as_ref().is_none_or(|b| !self.imprecise(b)))
         };
         reads.iter().filter(|&&sym| !writes.iter().any(|w| w.0 == sym)).filter_map(held).collect()
     }
 
-    /// Whether a name the run read now holds another precise value. The call may then decide
-    /// differently (like a note column reading the page), so the run does not describe it.
-    fn reads_otherwise(&self, run: &Run) -> bool {
-        self.read_otherwise(run).next().is_some()
+    /// Whether a call here reads what `run` read: no name it read holds another precise value, and the mode and the
+    /// categories are the run's. Else the call may decide differently (like a note column reading the page).
+    fn reads_alike_at(&self, run: &Run, met: &Met) -> bool {
+        run.met.as_ref() == Some(met) && self.read_otherwise(run).next().is_none()
+    }
+
+    fn met(&self) -> Met {
+        Met { mode: (self.mode, self.list), catcodes: shared_catcodes(&self.catcodes) }
     }
 
     /// The names `run` read that now hold another precise value.
     fn read_otherwise<'r>(&'r self, run: &'r Run) -> impl Iterator<Item = Sym> + 'r {
         let differs = |(sym, b): &&(Sym, Option<Binding>)| {
             let now = self.env.slot_at(sym.0);
-            now.as_ref().is_some_and(|n| !self.imprecise(n)) && !crate::engine::env::same_slot(&now, b)
+            now.as_ref().is_none_or(|n| !self.imprecise(n)) && !crate::engine::env::same_slot(&now, b)
         };
         run.read_values.iter().filter(differs).map(|v| v.0)
     }
@@ -1828,7 +1845,8 @@ impl Machine<'_> {
     fn apply_summary(&mut self, key: CallKey, span: Span, arguments: &[Vec<Token>]) -> bool {
         let all = std::mem::take(&mut self.runs_of(key).runs);
         // The runs that read what the call reads now: their writes, not every run's.
-        let runs: Vec<Run> = all.iter().filter(|r| !self.reads_otherwise(r)).cloned().collect();
+        let met = self.met();
+        let runs: Vec<Run> = all.iter().filter(|r| self.reads_alike_at(r, &met)).cloned().collect();
         let syms = Self::learned_names(&runs);
         let typed_syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, typed_syms);
@@ -1992,7 +2010,7 @@ impl Machine<'_> {
                 self.refloor();
             }
             self.learn_run(&rec, ended && (listed || rec.soft) && (balanced || closes), closes, peeks, typeset);
-            if !rec.site {
+            if rec.site.is_none() {
                 continue;
             }
             let clean = whole && balanced && !peeks && !rec.soft;
@@ -2040,6 +2058,7 @@ impl Machine<'_> {
                 writes,
                 reads,
                 read_values,
+                met: rec.site.clone(),
                 updated,
                 args: rec.args.clone(),
                 closes: false,
@@ -2119,6 +2138,7 @@ impl Machine<'_> {
             writes,
             reads: Vec::new(),
             read_values: read_values.unwrap_or_default(),
+            met: None,
             updated: met.filter(|_| read_values_known),
             args: rec.args.clone(),
             closes,
@@ -2480,7 +2500,7 @@ impl Machine<'_> {
     pub(crate) fn drop_call_recs(&mut self) {
         self.set_memo_floor(None);
         for rec in std::mem::take(Rc::make_mut(&mut self.call_recs)) {
-            if rec.site
+            if rec.site.is_some()
                 && let Some(entry) = self.call_runs.get_mut(&rec.key)
             {
                 let entry = Rc::make_mut(entry);
