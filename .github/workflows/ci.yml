@@ -284,10 +284,12 @@ jobs:
         if: steps.test.outcome == 'failure'
         run: echo "::warning title=Newest TeX Live::tests fail on texlive/texlive:latest, see the Test step's log"
 
-  quick-other:
+  # Every tier runs it. The non-blocking reports at its end take half as long as the tests, so only
+  # the release tier has them.
+  other:
     name: Test ${{ matrix.os }}
     needs: changes
-    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     # Usually 20 minutes; room for a slow runner.
     timeout-minutes: 90
@@ -379,6 +381,7 @@ jobs:
       # What the typesetting sets depends on the package versions, and these runners install the latest
       # ones: reported here, blocking on Linux, whose image pins TL2025-historic.
       - name: Typesetting on the latest packages (non-blocking)
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         shell: bash
         continue-on-error: true
         env:
@@ -386,6 +389,7 @@ jobs:
         run: "bash scripts/ci-test.sh quick differential::"
 
       - name: Compliance ledger (known-red, non-blocking)
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         shell: bash
         continue-on-error: true
         env:
@@ -394,10 +398,10 @@ jobs:
 
   passed:
     name: Mark the tree as passed
-    needs: [changes, quick-linux, quick-other, lint]
+    needs: [changes, quick-linux, other, lint]
     if: >-
       always() && needs.changes.outputs.rust == 'true' &&
-      needs.quick-linux.result == 'success' && needs.quick-other.result == 'success' && needs.lint.result == 'success'
+      needs.quick-linux.result == 'success' && needs.other.result == 'success' && needs.lint.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -486,86 +490,6 @@ jobs:
           SATEX_REQUIRE_TEX: '1'
           SATEX_COMPLIANCE: full
         run: bash scripts/ci-test.sh compliance
-
-  full-other:
-    name: Full ${{ matrix.os }} (current)
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-
-      - uses: TeX-Live/setup-texlive-action@eb78d21f41941476d9121e3a0abcab73265c876f # v4
-        with:
-          packages: scheme-basic
-          cache: true
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: full-${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: The distribution is really there
-        shell: bash
-        run: kpsewhich latex.ltx
-
-      - name: The checkout has LF line ends
-        shell: bash
-        run: |
-          if git ls-files --eol | grep 'w/crlf'; then
-            echo "files checked out with CRLF line ends (see .gitattributes)" >&2
-            exit 1
-          fi
-
-      - name: Test
-        shell: bash
-        env:
-          SATEX_REQUIRE_TEX: '1'
-        run: |
-          # the integration tests run after failed unit tests too: one round shows every failure
-          failed=0
-          cargo test --locked --profile ci --no-fail-fast --lib || failed=1
-          bash scripts/ci-test.sh quick \
-            distribution_guard:: \
-            engine:: \
-            engine_truth:: \
-            engine_trace:: \
-            format_flags:: \
-            lua:: \
-            no_hang:: \
-            no_installation:: \
-            paths:: \
-            positions:: \
-            primitives:: \
-            termination:: \
-            tex_compliance:: \
-            trace_range:: || failed=1
-          exit $failed
-
-      # What the typesetting sets depends on the package versions, and these runners install the latest
-      # ones: reported here, blocking on Linux, whose image pins TL2025-historic.
-      - name: Typesetting on the latest packages (non-blocking)
-        shell: bash
-        continue-on-error: true
-        env:
-          SATEX_REQUIRE_TEX: '1'
-        run: "bash scripts/ci-test.sh quick differential::"
-
-      - name: Compliance ledger (known-red, non-blocking)
-        shell: bash
-        continue-on-error: true
-        env:
-          SATEX_REQUIRE_TEX: '1'
-        run: cargo test --locked --profile ci --no-fail-fast --test it -- 'compliance_matrix::'
 
   lint:
     name: Lint ${{ matrix.os }}
