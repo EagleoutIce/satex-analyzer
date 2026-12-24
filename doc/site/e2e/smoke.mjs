@@ -136,6 +136,12 @@ try {
       const sent = [...names.ran, ...names.unread ?? []].filter((r) => !r.load && !r.class);
       const known = new Map(slow[0].records.map((r) => [r.name, r.args])), must = (args) => /m/.test(args ?? '');
       const wrong = sent.filter((r) => typeof r.args === 'string' && typeof known.get(r.name) === 'string' && must(r.args) !== must(known.get(r.name)));
+      // each list of names says what these take, or that it does not know: then the page asks
+      const takes = { usepackage: 1, documentclass: 1, section: 1, subsection: 1, caption: 1, footnote: 1, ref: 1, includegraphics: 1, newacronym: 3, maketitle: 0 };
+      for (const [when, list] of Object.entries(names)) for (const r of list) {
+        const want = r.class ? undefined : takes[r.name.slice(1)];
+        if (want !== undefined && typeof r.args === 'string' && r.args.split('m').length - 1 !== want) wrong.push({ name: `${r.name} (${when})`, args: r.args });
+      }
       if (wrong.length) throw Object.assign(new Error(`${wrong.length} of ${sent.length} names`), { lines: wrong.slice(0, 12).map((r) => `${r.name}: sent ${JSON.stringify(r.args)}, takes ${JSON.stringify(known.get(r.name))}`) });
     }],
     // What a Tab after a name but its last letter takes, by the page's own order, for every name the class and the

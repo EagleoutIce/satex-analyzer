@@ -130,10 +130,14 @@ fn close_argument(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
 /// inserts the `}` right before it (tex.web § 1065 `off_save`). Written out before a primitive or a
 /// character, which is what TeX reads; before a macro it closes before the macro's own code runs, which
 /// needs a review.
-fn close_group(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
+fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let (path, text) = edits.text(span.file)?;
     let mut scan = Scan::at(&text, Pos::of(span), edits.cats(span.file))?;
     let token = scan.advance()?;
+    // A command closed the group, yet a character stands here: a macro read on over it (a `\verb` in an argument).
+    if scan.name(&token).is_none() && message.contains(" inserted before \\") {
+        return None;
+    }
     let meaning =
         scan.name(&token).and_then(|n| edits.analysis.interner.lookup(n)).map(|s| edits.analysis.env.meaning(s));
     let safety = match meaning {
@@ -420,11 +424,13 @@ fn drop_newline(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     if scan.name(&cs)? != "\\" {
         return None;
     }
-    scan.star();
+    let star = scan.star();
     let Some(space) = scan.optional() else {
-        let line = text.line(cs.end.line);
-        let rest = &line[crate::engine::source::byte_of_col(line, cs.end.col)..];
-        let end = Pos::new(cs.end.line, cs.end.col + (rest.len() - rest.trim_start().len()) as u32);
+        let from = text.offset(cs.end)?;
+        // the star is a part of the command (`\\*`)
+        let from = if star { from + text.body()[from..].find('*')? + 1 } else { from };
+        let rest = text.body()[from..].split('\n').next()?;
+        let end = text.pos(from + rest.len() - rest.trim_start().len());
         return one(
             "delete the `\\\\`".into(),
             Applicability::Safe,

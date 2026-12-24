@@ -695,8 +695,9 @@ impl Exports {
         let own = [".sty", ".cls"].iter().find_map(|ext| self.position().get(&format!("{package}{ext}")).copied());
         let reach = own.map(|f| self.brings(f)).unwrap_or_default();
         let of = known.iter().find(|(f, _)| Some(*f) == own).or_else(|| known.iter().find(|(f, _)| reach.contains(f)));
-        // the shipped index names one file a name, its package's own
-        let only = || if known.len() == 1 { known.first() } else { None };
+        // the shipped index names one file a name, its package's own; another definer's say nothing of it
+        let first = self.defines.get(name).filter(|_| self.definers.is_empty()).and_then(|f| f.first());
+        let only = || known.iter().find(|(f, _)| Some(f) == first);
         of.or_else(only).map(|(_, args)| args.as_str())
     }
 
@@ -714,10 +715,10 @@ impl Exports {
         let of = |name: &str| -> Option<Brought> {
             let at = |map: &HashMap<String, Vec<u32>>| map.get(name).map_or(none, Vec::as_slice).to_vec();
             let inner = at(&self.inner);
-            // another provider may only load a definer: said where the file's own loads are not
-            let mut by = at(&self.alternatives);
-            by.retain(|&f| self.always.get(f as usize).is_none_or(Vec::is_empty));
-            by.extend(at(&self.defines).into_iter().chain(at(&self.also)).filter(|f| !inner.contains(f)));
+            // no `+name`: that file may only load a definer, on an option (xcolor's `table`, etoolbox's etex)
+            let mut by = at(&self.defines);
+            by.extend(at(&self.also));
+            by.retain(|f| !inner.contains(f));
             by.retain(|f| reach.iter().any(|(_, r)| r.contains(f)));
             let from = by.iter().find_map(|f| reach.iter().find(|(_, r)| r.contains(f)))?.0.to_string();
             let takes = |f: &u32| self.takes.get(name)?.iter().find(|(d, _)| d == f).map(|(_, args)| args);
@@ -1373,13 +1374,15 @@ mod tests {
         let e = super::Exports::of_names(
             "achemso.sty#0\tsection\tabbrev\narticle.cls#198\t=section#som\t=maketitle#\n\
              graphics.sty#46#graphicx.sty\tincludegraphics#soom\ngraphicx.sty#580###graphics.sty\t+includegraphics\n\
-             opt.sty#1\tcellcolor\nxcolor.sty#539##\t+cellcolor\n=x.sty#0\t=\n",
+             opt.sty#1\tcellcolor\nxcolor.sty#539##\t+cellcolor\tcolorlet#omm\n=x.sty#0\t=\n",
         );
         let brought = |file: &str| -> Vec<(String, String, Option<String>)> {
             e.brought(&[file.into()], |_| true, false).into_iter().map(|b| (b.name, b.package, b.args)).collect()
         };
         let row = |n: &str, p: &str, a: &str| (n.to_string(), p.to_string(), Some(a.to_string()));
         assert_eq!(brought("article.cls"), [row("maketitle", "article", ""), row("section", "article", "som")]);
+        // a `+name` may come with an option alone. Bug pinned: thesis.tex was offered `\\cellcolor` and etex's names
+        assert_eq!(brought("xcolor.sty"), [row("colorlet", "xcolor", "omm")]);
         assert_eq!(brought("graphicx.sty"), [row("includegraphics", "graphicx", "soom")]);
         assert_eq!(e.arguments("includegraphics", "graphicx"), Some("soom"));
         assert!(e.defines.contains_key("=") && !e.defines.contains_key("maketitle"));
@@ -1397,8 +1400,8 @@ mod tests {
             write(&format!("{class}.cls"), "\\newcommand\\chapter[1]{x}\\newcommand\\framed{x}\\newcommand\\only{x}");
         }
         write("mine.cls", "\\LoadClass{book}");
-        write("book.sty", "\\newcommand\\chapter{x}");
-        write("framed.sty", "\\newcommand\\framed{x}");
+        write("book.sty", "\\newcommand\\chapter{x}\\newcommand\\lone{x}");
+        write("framed.sty", "\\newcommand\\framed{x}\\newcommand\\lone[1]{x}");
         write("user.sty", "\\RequirePackage{framed}");
         let native = super::Exports::of(std::slice::from_ref(&dir), None, &["newcommand".to_string()]);
         let text = |e: &super::Exports| {
@@ -1407,6 +1410,8 @@ mod tests {
             let line = |(f, n): (String, Vec<String>)| format!("{f}#{}\t{}\n", e.load_count(&f), n.join("\t"));
             by.into_iter().map(line).collect::<String>()
         };
+        // one definer's arguments are not another's. Bug pinned: glossaries' `\\entryname` with apacdoc's `[1]`
+        assert_eq!([native.arguments("lone", "book"), native.arguments("lone", "framed")], [None, Some("m")]);
         let shipped = super::Exports::of_names(&text(&native));
         for (index, e) in [("native", &native), ("shipped", &shipped)] {
             let class = |n: &str| e.class_for(n);

@@ -78,6 +78,8 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ("raised-error", doc(article("", "Before\n}\nafter."))),
         ("raised-error", doc(article("", "\\\\ Start."))),
         ("raised-error", doc(article("", "One\n\n\\par\\\\ Start."))),
+        ("raised-error", doc(article("", "\\\\* Start."))),
+        ("raised-error", doc(article(foo, "We like \\foo } more."))),
         ("raised-error", doc(article("", "A\\vspace{3}\n\nB"))),
         ("raised-error", doc(article("", "\\csname foo\\relax"))),
         ("raised-error", doc(article("", "$\\left( {a \\right)$"))),

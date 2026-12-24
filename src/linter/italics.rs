@@ -144,6 +144,16 @@ fn prev_char(spots: &[(Span, usize)], span: Span) -> Option<(Span, usize)> {
     spots.get(at.checked_sub(1)?).copied().filter(|(other, _)| other.file == span.file)
 }
 
+/// Whether a `\/` behind the character at `at` keeps a space apart from what stands there: without it TeX reads two
+/// spaces as one (tex.web § 354), and a cell, a title or a paragraph drops the one at its start or end (§ 1105).
+fn keeps_space(view: &View, at: usize) -> bool {
+    let (after, beside) = (view.char_at(at + 1), view.beside(at + 1));
+    match view.char_at(at) {
+        Some(' ') => !beside || after.is_none_or(|c| c == ' '),
+        _ => !beside && after == Some(' '),
+    }
+}
+
 /// Whether the run set any character between `from` and `to`.
 fn nothing_between(spots: &[(Span, usize)], from: Span, to: Span) -> bool {
     next_char(spots, from).is_none_or(|(span, _)| key(span) > key(to))
@@ -224,7 +234,10 @@ fn stray_italic_correction(report: &mut Report) {
                 message: "nothing was set since the \\/ before, so this one finds a kern at the end of the list \
                           and adds zero (tex.web § 1113)"
                     .into(),
-                applicability: Applicability::Safe,
+                applicability: match prev_char(&spots, span) {
+                    Some((_, at)) if !keeps_space(view, at) => Applicability::Safe,
+                    _ => Applicability::Unsafe,
+                },
             });
             continue;
         }
@@ -309,14 +322,7 @@ fn zero_italic_correction(report: &mut Report) {
         let next = view.char_at(at + 1).filter(|b| *b != ' ' && view.beside(at + 1));
         let same = view.font(at).zip(view.font(at + 1)).filter(|(x, y)| x == y);
         let parted = next.is_some_and(|b| same.is_none_or(|(font, _)| fonts.joins(font, c, b)));
-        // The spaces around it are glues of their own: without it TeX reads two as one (tex.web § 354), and a cell, a
-        // title or a paragraph drops the one at its end (§ 1105).
-        let (after, beside) = (view.char_at(at + 1), view.beside(at + 1));
-        let spaced = match c {
-            ' ' => !beside || after.is_none_or(|b| b == ' '),
-            _ => !beside && after == Some(' '),
-        };
-        let applicability = if parted || spaced { Applicability::Unsafe } else { Applicability::Safe };
+        let applicability = if parted || keeps_space(view, at) { Applicability::Unsafe } else { Applicability::Safe };
         findings.push(Stray { span, name, message: why, applicability });
     }
     strays(report, findings);

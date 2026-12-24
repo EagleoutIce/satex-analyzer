@@ -30,13 +30,14 @@ character set in math mode, reads the source before it with TeX's tokenizer,
 and reports the math shift characters standing there, so math an environment
 opened is left alone.
 
-Fix by writing `\\[ … \\]`.",
+Fix by writing `\\[ … \\]`. Where the display starts a paragraph, `\\[` sets another
+first line than `$$`, so the text below moves and the fix needs a review.",
         references: &[
             Ref { source: Source::Chktex, at: "45" },
             Ref { source: Source::Chktex, at: "46" },
             Ref { source: Source::Source2e, at: "ltmath.dtx" },
         ],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Safe, Applicability::Unsafe],
         engines: &[],
         run: math_shift_dollars,
     },
@@ -393,15 +394,18 @@ fn math_shift_dollars(report: &mut Report) {
                 replace(lexed.path.clone(), lexed.tokens[close.start].start, lexed.tokens[close.end - 1].end, close_as),
             ]
         });
-        findings.push((span_at(region.first.file, at), open_as, close_as, edit));
+        // at a paragraph's start `\[` sets a first line of its own (`\nointerlineskip\makebox`, ltmath.dtx)
+        let starts = report.analysis.facts.text.par_starts.iter().any(|(start, _)| *start as usize == region.start);
+        let applicability = if starts { Applicability::Unsafe } else { Applicability::Safe };
+        findings.push((span_at(region.first.file, at), open_as, close_as, edit, applicability));
     }
-    for (span, open, close, edit) in findings {
+    for (span, open, close, edit, applicability) in findings {
         report.add_fix_as(
             Severity::Info,
             span,
             "display",
             format!("$$ … $$ is plain TeX's display math, where LaTeX spells it `{open} … {close}`"),
-            Fix::new(format!("write `{open} … {close}`"), Applicability::Safe, edit),
+            Fix::new(format!("write `{open} … {close}`"), applicability, edit),
         );
     }
 }

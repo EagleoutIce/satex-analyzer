@@ -879,7 +879,7 @@ fix_cases! {
     an_inserted_control_word_is_delimited_before_a_letter("ellipsis-letter", article("Wait...then go.\nFoo... \nBar...\n"), "ellipsis-dots", true, &article("Wait\\dots{}then go.\nFoo\\dots{} \nBar\\dots{}\n"));
     /// Each `$$ ... $$` has its own opening and closing pair in the run, so two displays on one line become two.
     /// Pins `$$ a $$ $$ b $$` becoming one `\[ a $$ $$ b \]`.
-    two_displays_on_one_line_are_two_fixes("shift-two", article("$$ a $$ $$ b $$\n"), "math-shift-dollars", false, &article("\\[ a \\] \\[ b \\]\n"));
+    two_displays_on_one_line_are_two_fixes("shift-two", article("So $$ a $$ $$ b $$\n"), "math-shift-dollars", false, &article("So \\[ a \\] \\[ b \\]\n"));
 }
 
 // TeX's own errors, each with the edit that repairs it (`raised-error`): the fixed text runs and pdflatex accepts it.
@@ -1473,6 +1473,22 @@ fn no_fix_deletes_a_brace_a_runaway_call_left_over() {
     assert!(found.iter().all(|(_, r)| !r.contains("closes no group")), "{found:?}");
 }
 
+/// Intuition: an error a macro raises is no place for a safe edit in the document. `\verb` in an argument ends its group
+/// itself, so no `}` belongs before the `_` it read, and a library makes `initial` set its text. Both changed the page
+/// of a document of 2026-12-24 as safe fixes.
+#[test]
+fn an_error_inside_a_macro_gets_no_safe_edit() {
+    if !installed() {
+        return;
+    }
+    let verb = told("verb-moving", "", "\\section{By \\verb|a_b|.}", "raised-error");
+    assert!(verb.iter().all(|(_, r)| !r.contains("close the group")), "{verb:?}");
+    let key = told("tikz-key", "\\usepackage{tikz}\n", "\\tikz\\node[initial] {a};", "raised-error");
+    let library = |(_, r): &&(String, String)| r.contains("which declares it");
+    assert!(key.iter().filter(library).all(|(_, r)| r.contains("\"unsafe\"")), "{key:?}");
+    assert_eq!(key.iter().filter(library).count(), 1, "{key:?}");
+}
+
 /// A definition that only comes later is no definition in a group. Bug: a later use was named as one.
 #[test]
 fn a_later_definition_is_not_called_group_local() {
@@ -1644,6 +1660,19 @@ fn prose_rules_read_ligatures_lines_and_neighbours() {
         ),
         ("apart", spc, "A\\spc{} b".into(), "stray-space", &["unsafe"]),
         ("beside", spc, "A \\spc{} b".into(), "stray-space", &["\"safe\""]),
+        // a paragraph's start: `\[` sets another first line than `$$`, so the text moves (pdflatex)
+        ("display-start", "", "So\n\n$$ a $$".into(), "math-shift-dollars", &["\"unsafe\""]),
+        ("display-in-line", "", "So $$ a $$ on.".into(), "math-shift-dollars", &["\"safe\""]),
+        // a kern between two spaces, or at a cell's end, keeps a space (tex.web §§ 354, 1105)
+        ("kern-spaces", "", "So a \\/ b.".into(), "zero-italic-correction", &["\"unsafe\""]),
+        (
+            "kern-cell",
+            "",
+            "\\begin{tabular}{l}a \\/\\\\\\end{tabular}".into(),
+            "zero-italic-correction",
+            &["\"unsafe\""],
+        ),
+        ("kern-before-word", "", "So a \\/b.".into(), "zero-italic-correction", &["\"safe\""]),
         // tex.web § 1034: each period asks its own `\sfcode`
         ("french-later", "", french.into(), "sentence-spacing", &["\"line\": Number(3)"]),
         ("french-group", "", "{\\frenchspacing As etc. and so on.}".into(), "sentence-spacing", &[]),

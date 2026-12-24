@@ -1280,7 +1280,10 @@ fn raised_errors(report: &mut Report) {
                 let begin = crate::linter::shared::document_start(analysis);
                 let edits = library_fix(&report.edits(), &load)
                     .or_else(|| report.edits().insert_before(begin.unwrap_or(span), &load));
-                let fix = Fix::new(format!("add `{load}`, which declares it"), Applicability::Safe, edits);
+                // a key (`/tikz/initial`) sets its text once it is known, an arrow tip has none
+                let key = single_quoted(&message).is_some_and(|q| q.contains('/'));
+                let applicability = if key { Applicability::Unsafe } else { Applicability::Safe };
+                let fix = Fix::new(format!("add `{load}`, which declares it"), applicability, edits);
                 report.add_fix(span, "", format!("{message} `{load}` declares it"), fix);
             }
             (None, None) => {

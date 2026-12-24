@@ -5,6 +5,11 @@ export const LOADED = [
   { type: '\\textb', name: '\\textbf', args: 1 }, // robust: its own definition takes none
   { type: '\\subsectio', name: '\\subsection', args: 1 }, // a star, then \@ifstar's reader
   { type: '\\includegraphic', name: '\\includegraphics', args: 1 }, // its arguments read by a later macro
+  { type: '\\sectio', name: '\\section', args: 1 },
+  { type: '\\captio', name: '\\caption', args: 1 }, // an error outside a float, a hand-off behind `\fi`
+  { type: '\\footnot', name: '\\footnote', args: 1 }, // looks ahead for its `[`
+  { type: '\\re', name: '\\ref', args: 1 }, // the labels' list opens in its braces
+  { type: '\\newacrony', name: '\\newacronym', args: 3 }, // a \newcommand with an optional argument
   { type: '\\newcomman', name: '\\newcommand', args: 2 },
   { type: '\\labe', name: '\\label', args: 1 },
   { type: '\\begi', name: '\\begin', args: 1 }, // the environments' list opens in its braces
@@ -13,6 +18,7 @@ export const LOADED = [
 ];
 /** Commands no package of the document defines: from the installation's index, their load written along. */
 export const INDEXED = [
+  ...LOADED.filter((c) => /usepack|sectio|captio|footnot/.test(c.type)), // the kernel's and the class's need no load
   { type: '\\includegraphic', name: '\\includegraphics', args: 1, load: '\\usepackage{graphicx}' },
   { type: '\\textcolo', name: '\\textcolor', args: 2, load: '{xcolor}' }, // color defines it too: xcolor is asked for
   { type: '\\toprul', name: '\\toprule', args: 0, load: '\\usepackage{booktabs}' },

@@ -5937,10 +5937,15 @@ fn reads_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
     let body = |m: &crate::engine::tex::MacroDef| -> Vec<Tok> {
         m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect()
     };
+    // the end of a branch is no argument: an `\expandafter` before took it away, and what stands there reads past `\fi`
+    let branch = |t: Option<&Tok>| {
+        let prim = t.and_then(|t| if let Tok::Cs(s) = t { analysis.env.meaning(*s).prim() } else { None });
+        matches!(prim, Some(P::Else | P::Or | P::Fi))
+    };
     let mut toks = body(m);
     'expand: for _ in 0..TAIL_STEPS {
-        let mut i = 0;
-        while let Some(&tok) = toks.get(i) {
+        let (mut i, mut carried) = (0, false);
+        'read: while let Some(&tok) = toks.get(i) {
             let meaning = match tok {
                 Tok::Cs(sym) => analysis.env.meaning(sym),
                 _ => Meaning::Undefined,
@@ -5955,7 +5960,9 @@ fn reads_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
                 Meaning::Primitive(P::Let { .. }) => {
                     i += 3 + usize::from(matches!(toks.get(i + 2), Some(Tok::Chr('=', _))));
                 }
-                Meaning::Primitive(P::Fi) if i + 1 < toks.len() && leftovers(&toks, i + 1) == toks.len() => {
+                Meaning::Primitive(P::Fi)
+                    if (carried || i + 1 < toks.len()) && leftovers(&toks, i + 1) == toks.len() =>
+                {
                     return true;
                 }
                 Meaning::Primitive(P::ExpandAfter) if carries(&toks[i + 1..]) => return true,
@@ -5975,13 +5982,24 @@ fn reads_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
                                 }
                                 (end < toks.len()).then_some(end)
                             }
+                            (ParamItem::Param(..), _) if branch(toks.get(at)) => {
+                                carried = true;
+                                None
+                            }
                             (ParamItem::Param(..), _) => match past(&toks, at) {
                                 None => return true,
                                 next => next,
                             },
                         };
-                        // another form of call than this reading knows
-                        let Some(next) = next else { return false };
+                        // Not called as it stands: a macro before took it as an argument, and may read past the
+                        // groups left (`\newcommand{\x}[2][]` ends in `\@protected@testopt\x\\x{}`).
+                        let Some(next) = next else {
+                            if leftovers(&toks, at) == toks.len() {
+                                return true;
+                            }
+                            i += 1;
+                            continue 'read;
+                        };
                         at = next;
                     }
                     // the last call: only its arguments' leftovers stand after it

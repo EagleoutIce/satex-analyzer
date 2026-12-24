@@ -528,7 +528,9 @@ fn every_source_writes_a_name_the_same() {
 
 /// A body that ends in a group may still read on: the command called last lacks arguments, or looks ahead. Its letters
 /// are not known then; where the last call has all it reads they are none. Bugs pinned: `\\setbeamercolor` and what
-/// ends in `\\setkeys{family}` counted as reading nothing, and were written bare.
+/// ends in `\\setkeys{family}` counted as reading nothing, and were written bare; `\\caption`, whose `\\@gobble` took the
+/// `\\else` behind it, and every `\\newcommand` with an optional argument (`\\newacronym`), whose test of the `[` is
+/// handed the macro and its default.
 #[test]
 fn a_body_that_ends_in_a_group_may_read_on() {
     if !support::installed() {
@@ -539,14 +541,14 @@ fn a_body_that_ends_in_a_group_may_read_on() {
         \\def\\stars{\\@ifstar{a}{b}}\n\\def\\looks{\\@ifnextchar[{a}{b}}\n\\def\\heads{\\section{X}}\n\
         \\def\\bolds{\\textbf{a}}\n\
         \\def\\picks{\\ifx\\a\\b\\expandafter\\@firstoftwo\\else\\expandafter\\@secondoftwo\\fi{a}{b}}\n\
-        \\NewDocumentCommand\\grabs{+m m}{}\n\\makeatother\n",
+        \\NewDocumentCommand\\grabs{+m m}{}\n\\newcommand{\\opts}[2][]{}\n\\newcommand\\opt[1][x]{}\n\\makeatother\n",
     );
     let run = satex::analysis::machine::Machine::analyze(&text, None, &support::config());
     let known = |name: &str| {
         let sym = run.interner.lookup(name).unwrap();
         satex::queries::query::known_items(&run, sym, run.env.meaning(sym).as_macro().map(|m| &**m), false)
     };
-    for name in ["lacks", "stars", "looks", "picks", "grabs", "subsection"] {
+    for name in ["lacks", "stars", "looks", "picks", "grabs", "opts", "opt", "subsection", "caption", "footnote"] {
         assert_eq!(known(name), None, "\\{name} reads on");
     }
     for name in ["has", "heads", "bolds"] {
@@ -570,6 +572,10 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
         ("usepackage", "usepackage{}"),
         ("includegraphics", "includegraphics{}"),
         ("subsection", "subsection{}"),
+        ("section", "section{}"),
+        ("caption", "caption{}"),
+        ("footnote", "footnote{}"),
+        ("ref", "ref{}"),
         ("newcommand", "newcommand{}{}"),
         ("maketitle", "maketitle"),
         ("noindent", "noindent"),
