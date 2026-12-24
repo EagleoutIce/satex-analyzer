@@ -210,6 +210,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### VS Code and IntelliJ
 
+- `fix` **Playground from the extension.** The bundled `satex` is the release's own binary, so its `satex gui` has the pages.
 - `fix` **Unsaved files.** VS Code asks to save an unsaved document, serves `.dtx` and `.ins`, and counts columns in characters. [`80fb209`](https://github.com/EagleoutIce/satex-analyzer/commit/80fb209)
 - `fix` **VS Code widgets.** Hover links and listed uses open, and widgets in `\input` files load their package in place. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
 - `fix` **IntelliJ settings.** A new path or memory limit applies without a restart, and server threads default to 2. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
