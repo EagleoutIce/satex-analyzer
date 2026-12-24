@@ -108,7 +108,8 @@ fn names(package: &Package) -> Vec<String> {
 }
 
 /// Intuition: gzip members in a row are one file (RFC 1952 § 2.2), and the limit holds over them all. Pins: only the
-/// first was read, so the package lost files without a word.
+/// first was read, so the package lost files without a word. Bytes behind the last member are no gzip: `gzip` warns
+/// and `tar` fails on them, only zeros are padding.
 #[test]
 fn gzip_members_are_read_to_the_last() {
     let dir = scratch("members");
@@ -121,6 +122,8 @@ fn gzip_members_are_read_to_the_last() {
     let junk = [gzip(&whole), b"no gzip".to_vec()].concat();
     assert!(open(&dir, "junk.tar.gz", &junk, &cfg).unwrap_err().contains("gzip"));
     assert!(open(&dir, "short.tar.gz", &members[..members.len() - 9], &cfg).unwrap_err().contains("gzip"));
+    // Into a new folder: an archive unpacked before is judged by its files, not unpacked again.
+    cfg.cache.dir = Some(dir.join("other"));
     cfg.archive.max_size = bytesize::ByteSize::b(whole.len() as u64 - 1);
     assert!(open(&dir, "long.tar.gz", &members, &cfg).unwrap_err().contains("archive.max_size"));
     let _ = std::fs::remove_dir_all(&dir);

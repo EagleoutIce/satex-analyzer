@@ -1010,9 +1010,14 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
     let gaps = match gaps.len() {
         0 => String::new(),
         n => {
+            // a limit by its setting, which its message begins with
+            let name = |code: &str, d: &crate::analysis::facts::Diagnostic| match code {
+                "limit-reached" => format!("{} reached", d.message.split(' ').next().unwrap_or(code)),
+                code => code.to_string(),
+            };
             let at = |(code, d): &(&str, &crate::analysis::facts::Diagnostic)| match d.span.line {
-                0 => format!("{code} in {}", analysis.short_name(d.span.file)),
-                line => format!("{code} at {}:{line}", analysis.short_name(d.span.file)),
+                0 => format!("{} in {}", name(code, d), analysis.short_name(d.span.file)),
+                line => format!("{} at {}:{line}", name(code, d), analysis.short_name(d.span.file)),
             };
             let shown: Vec<String> = gaps.iter().take(3).map(at).collect();
             let more = if n > 3 { format!(" and {} more", n - 3) } else { String::new() };
@@ -1029,11 +1034,7 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
             (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.shown(), place(hit))),
             (None, true, ..) => (WARNING, "incomplete: budget ran out".to_string()),
             (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
-            (None, false, _, _) if !gaps.is_empty() => {
-                let first =
-                    gaps.strip_prefix("limit-reached").map_or(gaps.clone(), |at| format!("a limit was reached{at}"));
-                (WARNING, format!("incomplete: {first}"))
-            }
+            (None, false, _, _) if !gaps.is_empty() => (WARNING, format!("incomplete: {gaps}")),
             (None, false, _, false) => (IMPRECISION, format!("complete, approximated by {}", cut.join(", "))),
             _ => (GOOD, "complete".to_string()),
         };

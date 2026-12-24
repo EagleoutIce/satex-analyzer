@@ -64,7 +64,7 @@ pub fn brought(
     // the user's own rc is no code of the project's
     let own = crate::project::paths::latexmkrc();
     for file in project.files.iter().filter(|f| Some(&f.path) != own.as_ref()) {
-        add(&file.tool, file.path.clone());
+        add(file.tool, file.path.clone());
     }
     let job = main.file_stem().unwrap_or_default();
     // `JOB.xdy` is what glossaries writes anew

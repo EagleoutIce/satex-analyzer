@@ -471,15 +471,16 @@ pub(crate) fn file_of(lua: &State, unknown: &mlua::Function) -> R<mlua::Function
 }
 
 /// Gives the next run `steps` and `seconds` (0: no end). Returns the steps the last one had left, negative where a limit
-/// stopped it.
-pub(crate) fn limit(lua: &State, steps: u64, seconds: u64) -> R<i64> {
+/// stopped it, and whether it ran out of memory, caught by a `pcall` or not.
+pub(crate) fn limit(lua: &State, steps: u64, seconds: u64) -> R<(i64, bool)> {
     let units = i64::try_from(steps.saturating_mul(UNITS_A_STEP)).unwrap_or(i64::MAX);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
     // The clock counts whole seconds: one more, so none is cut short.
     let until = if seconds == 0 { 0 } else { i64::try_from(now.saturating_add(seconds) + 1).unwrap_or(i64::MAX) };
-    let left = lua.named_registry_value::<mlua::Function>(LIMIT)?.call::<i64>((units, until))?;
+    let (left, full) = lua.named_registry_value::<mlua::Function>(LIMIT)?.call::<(i64, bool)>((units, until))?;
     // A step begun is not used up.
-    Ok(if left < 0 { -1 } else { left.saturating_add(UNITS_A_STEP as i64 - 1) / UNITS_A_STEP as i64 })
+    let left = if left < 0 { -1 } else { left.saturating_add(UNITS_A_STEP as i64 - 1) / UNITS_A_STEP as i64 };
+    Ok((left, full))
 }
 
 /// Sets Lua's library functions, the LuaTeX globals and the prelude up.
@@ -782,11 +783,12 @@ fn enter(
         (shared.failed.replace(false), shared.failed_writes.take())
     };
     let steps = m.cfg.limits.steps.saturating_sub(m.out.steps).min(m.cfg.lua.steps);
+    let seconds = match m.cfg.limits.seconds {
+        0 => 0,
+        all => all.saturating_sub(m.clocked().as_secs()).max(1),
+    };
+    let began = std::time::Instant::now();
     if outer {
-        let seconds = match m.cfg.limits.seconds {
-            0 => 0,
-            all => all.saturating_sub(m.clocked().as_secs()).max(1),
-        };
         limit(&lua, steps, seconds).ok()?;
     }
     let track: mlua::Function = lua.named_registry_value(TRACK).ok()?;
@@ -928,12 +930,23 @@ fn enter(
     let Run { m, out, room, stopped, calls, digest, .. } = run.into_inner();
     m.lua.depth -= 1;
     let memory = |e: &mlua::Error| ["memory error", "not enough memory"].iter().any(|w| e.to_string().contains(w));
-    let left = if outer { limit(&lua, m.cfg.lua.steps, 0).ok()? } else { 0 };
+    let (left, full) = if outer { limit(&lua, m.cfg.lua.steps, 0).ok()? } else { (0, false) };
     let cut = if left < 0 {
-        Some(("steps", m.cfg.lua.steps.to_string()))
+        // The one of the three it was held to that is used up.
+        Some(if seconds > 0 && began.elapsed().as_secs() >= seconds {
+            ("limits.seconds", m.cfg.limits.seconds.to_string())
+        } else if steps < m.cfg.lua.steps {
+            ("limits.steps", m.cfg.limits.steps.to_string())
+        } else {
+            ("lua.steps", m.cfg.lua.steps.to_string())
+        })
+    } else if full || room == 0 || result.as_ref().is_err_and(memory) {
+        Some(match lua_memory(m) < m.cfg.lua.memory.as_u64() {
+            true => ("limits.memory", m.cfg.limits.memory.display().iec().to_string()),
+            false => ("lua.memory", m.cfg.lua.memory.display().iec().to_string()),
+        })
     } else {
-        let full = room == 0 || result.as_ref().is_err_and(memory);
-        full.then(|| ("memory", m.cfg.lua.memory.to_string()))
+        None
     };
     let lost = spoiled || cut.is_some();
     let failed = {
@@ -961,8 +974,7 @@ fn enter(
         m.spoil_recording(if spoiled { "an outcome of its Lua changed the state" } else { "a limit cut its Lua" });
     }
     if let Some((key, value)) = cut {
-        let what =
-            format!("lua.{key} ({value}) or what the run has left was reached: the result of this Lua is unknown");
+        let what = format!("{key} ({value}) was reached. The result of this Lua is unknown");
         m.diagnose(crate::analysis::facts::Severity::Unsupported, "limit-reached", span, what);
     }
     let mut unfinished = Taint::default();

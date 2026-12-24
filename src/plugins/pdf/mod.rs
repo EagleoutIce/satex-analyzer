@@ -103,7 +103,7 @@ fn push(bytes: &mut Vec<u8>, c: char) {
 fn string(bytes: &[u8]) -> String {
     match bytes.strip_prefix(b"\xFE\xFF") {
         Some(wide) => {
-            let units: Vec<u16> = wide.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            let units: Vec<u16> = wide.as_chunks().0.iter().map(|&b| u16::from_be_bytes(b)).collect();
             String::from_utf16_lossy(&units)
         }
         None => String::from_utf8_lossy(bytes).into_owned(),

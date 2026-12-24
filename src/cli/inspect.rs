@@ -98,7 +98,7 @@ fn write_project(
     let put = |relative: &Path, bytes: &[u8]| -> Result<(), String> {
         let dest = dir.join(relative);
         // a pipe is never read: the read may never end
-        let there = dest.is_file().then(|| std::fs::read(&dest)).unwrap_or(Err(std::io::ErrorKind::NotFound.into()));
+        let there = crate::util::read(&dest);
         match there {
             Ok(there) if there == bytes => Ok(()),
             Ok(_) if ours => Err(format!("{} is a file of the project: name another folder", dest.display())),

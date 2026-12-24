@@ -307,7 +307,7 @@ where
 }
 
 /// [`known`], else what a run's answer goes under, and where it is kept (`None`: nowhere).
-fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, (Asked, Option<Kept>)>
+fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, Box<(Asked, Option<Kept>)>>
 where
     T: Clone + Send + serde::de::DeserializeOwned + 'static,
 {
@@ -328,7 +328,7 @@ where
             answer(asked, &value, reads);
             Ok(value)
         }
-        Err(kept) => Err((asked, kept)),
+        Err(kept) => Err(Box::new((asked, kept))),
     }
 }
 
@@ -347,7 +347,7 @@ where
 {
     let (asked, kept) = match held(source, roots, cfg) {
         Ok(value) => return value,
-        Err(open) => open,
+        Err(open) => *open,
     };
     // kept nowhere, the answer still knows what it read
     let log = kept.is_none().then(crate::project::overlay::Recorder::start);

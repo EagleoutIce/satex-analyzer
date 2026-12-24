@@ -108,9 +108,20 @@ fn every_input_ends_and_names_its_limit() {
             doc(lua("tex.print(string.find(string.rep('a', 100000), '.-.-.-.-b') or 0)")),
             "lua.steps",
         ),
-        ("print", vec![plain, luatex], doc(lua("while true do tex.print(string.rep('a', 100000)) end")), "lua."),
+        (
+            "print",
+            vec![plain, luatex],
+            doc(lua("while true do tex.print(string.rep('a', 100000)) end")),
+            "limits.memory",
+        ),
+        (
+            "caught memory",
+            vec![plain, luatex],
+            doc(lua("local ok = pcall(string.rep, 'a', 1000000000) tex.print(ok and 'y' or 'n')")),
+            "limits.memory",
+        ),
         ("itself", vec![plain, luatex], doc(lua("local t = {} t[1] = t tex.print(t)")), ""),
-        ("strings", vec![plain, luatex], doc(lua("local s = 'a' while true do s = s .. s end")), "lua."),
+        ("strings", vec![plain, luatex], doc(lua("local s = 'a' while true do s = s .. s end")), "limits.memory"),
         (
             "build loop",
             vec![plain, "l3build.seconds=1"],

@@ -310,7 +310,8 @@ fn evaluate(root: &Path, build: &str, source: &str, defaults: Option<&Path>, sec
     let lua = run::bounded(mlua::StdLib::OS, memory, u64::MAX, seconds.into()).ok()?;
     let defaults = defaults.and_then(|p| crate::util::read_to_string(p).ok());
     let ran = run_in(&lua, root, build, source, defaults, lua_settings);
-    if run::limit(&lua, 0, 0).is_ok_and(|left| left < 0) {
+    let (left, full) = run::limit(&lua, 0, 0).ok()?;
+    if left < 0 {
         crate::util::lock(&STOPPED).get_or_insert_default().insert(state);
         crate::project::config::warn(format!(
             "satex: {}: not finished after {seconds} s (`l3build.seconds`) and stopped: only its plain assignments are read",
@@ -322,6 +323,8 @@ fn evaluate(root: &Path, build: &str, source: &str, defaults: Option<&Path>, sec
         let why = e.to_string().replace(char::is_control, " ");
         crate::project::config::warn(format!("satex: {}: {why}: only its plain assignments are read", path.display()));
     };
+    // a `pcall` may have caught it: what ran on is no result
+    let ran = if full { Err(mlua::Error::MemoryError("not enough memory".into())) } else { ran };
     ran.inspect_err(said).ok()
 }
 

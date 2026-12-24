@@ -692,6 +692,8 @@ void satex_spend (lua_State *L, size_t units) {
   if (g->satex_until != 0 && (lua_Integer)time(NULL) >= g->satex_until)
     g->satex_left = -1;
   satex_charge(L, units);
+  if (g->satex_full)
+    luaG_runerror(L, "not enough memory");
   if (g->satex_left < 0)
     luaG_runerror(L, "satex: step limit");
 }
@@ -703,7 +705,7 @@ static void satex_hook (lua_State *L, lua_Debug *ar) {
 
 /* 'limit(units, until)', a lua_CFunction, gives the next run its work and the
 ** second it ends at (0 none), and returns what the last run had left, below 0
-** if it was stopped.  The hook is the main thread's, so every coroutine has it. */
+** if it was stopped, and whether it ran out of memory.  The hook is the main thread's, so every coroutine has it. */
 int satex_limit (lua_State *L) {
   global_State *g = G(L);
   lua_Integer left = g->satex_left;
@@ -712,7 +714,9 @@ int satex_limit (lua_State *L) {
   lua_sethook(g->mainthread, satex_hook, LUA_MASKCOUNT, SATEX_PERIOD);
   lua_sethook(L, satex_hook, LUA_MASKCOUNT, SATEX_PERIOD);
   lua_pushinteger(L, left);
-  return 1;
+  lua_pushboolean(L, g->satex_full);
+  g->satex_full = 0;
+  return 2;
 }
 
 

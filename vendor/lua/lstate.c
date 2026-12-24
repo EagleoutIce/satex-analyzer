@@ -320,6 +320,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->satex_asked = 0;
   g->satex_left = LUA_MAXINTEGER;
   g->satex_until = 0;
+  g->satex_full = 0;
   L->satex_epoch = 0;
   g->gcpause = LUAI_GCPAUSE;
   g->gcstepmul = LUAI_GCMUL;
