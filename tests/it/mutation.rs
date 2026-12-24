@@ -204,12 +204,16 @@ fn mutate(source: &str, rng: &mut Rng) -> String {
     chars.into_iter().collect()
 }
 
-#[test]
-fn mutants_never_run_away() {
+/// How many random edits of [`CORPUS`] must end within their budgets.
+const RANDOM_MUTANTS: usize = 4000;
+
+/// Part `k` of the random mutants: none runs past a budget or a ceiling.
+fn runs_end(k: usize) {
     let cfg = config();
     let mut rng = Rng(0x5A7E_C0DE_1234_5678);
-    for seed in 0..4000 {
-        let source = mutate(CORPUS[seed % CORPUS.len()], &mut rng);
+    // every part draws the whole sequence, so a seed names the same mutant in each
+    let sources = (0..RANDOM_MUTANTS).map(|seed| (seed, mutate(CORPUS[seed % CORPUS.len()], &mut rng)));
+    for (seed, source) in crate::part(sources, k) {
         let analysis = Machine::analyze(&source, None, &cfg);
         assert!(
             analysis.steps <= cfg.limits.steps,
@@ -224,6 +228,7 @@ fn mutants_never_run_away() {
         );
     }
 }
+parts!(mutants_never_run_away => runs_end);
 
 fn fingerprint(analysis: &Analysis) -> Vec<String> {
     let mut out: Vec<String> = analysis
