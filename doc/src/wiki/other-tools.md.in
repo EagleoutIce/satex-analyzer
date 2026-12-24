@@ -12,6 +12,8 @@ What each kind of LaTeX tool reads, what it can answer, and where SaTeX is weake
 | Classic abstract interpretation | a program whose syntax is fixed before the analysis | has neither | every run, by over-approximation | has no such step |
 | SaTeX | the document, the kernel, the packages | yes, by TeX's rules | every run, by over-approximation | only as far as a test reads it |
 
+Three more tools cover a part each. [Featherweight TeX](https://doi.org/10.1007/978-3-642-19440-5_26) is a formal model of TeX's macro system and reads no real documents. [Tylax](https://github.com/scipenai/tylax) converts between LaTeX and Typst and expands basic macros. [unravel](https://ctan.org/pkg/unravel) steps through the expansion of one concrete run.
+
 ## The same as other tools
 
 - It follows ChkTeX's warnings where they apply. The [coverage table](../chktex-coverage.md) lists the rule for each.

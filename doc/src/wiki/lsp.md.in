@@ -2,7 +2,7 @@
 
 # Language Server
 
-What `satex lsp` serves, how it decides what to offer and how to start it. For ready-made clients see [VS Code](vscode.md) and [IntelliJ](intellij.md). It serves the Language Server Protocol on top of the existing lints and queries, which read one run of the document ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)): diagnostics from [lint](lints.md), hover and definitions from [`explain`](queries.md#explain), completion from [`scope`](../../README.md#comprehension), and any [query request](queries.md#json-requests) through `workspace/executeCommand`.
+What `satex lsp` serves, how it decides what to offer and how to start it. For ready-made clients see [VS Code](vscode.md) and [IntelliJ](intellij.md). It serves the Language Server Protocol on top of the existing lints and queries, which read one run of the document ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)): diagnostics from [lint](lints.md), hover and definitions from [`explain`](queries.md#explain), completion from [`scope`](queries.md#scope), and any [query request](queries.md#json-requests) through `workspace/executeCommand`.
 
 ```sh
 satex lsp                    # stdio, the default every editor client speaks
