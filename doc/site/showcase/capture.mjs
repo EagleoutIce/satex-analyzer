@@ -132,7 +132,8 @@ async function record(s, stem, [w, h]) {
     const vf = `${crop},scale=${wide}:-2:flags=lanczos,fps=25,format=yuv420p`;
     const input = ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(dir, 'list.txt')];
     // a keyframe every 2 s: a loop's restart and a resumed clip decode from near where they are
-    execFileSync('ffmpeg', [...input, '-vf', vf, '-c:v', 'libvpx-vp9', '-crf', '40', '-b:v', '0', '-g', '50', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '2', '-an', `${stem}.webm`]);
+    // one whole picture at the start: a clip is never sought in, and one every two seconds tripled the file
+    execFileSync('ffmpeg', [...input, '-vf', vf, '-c:v', 'libvpx-vp9', '-crf', '36', '-b:v', '0', '-g', '9999', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '1', '-an', `${stem}.webm`]);
     // the still: the first frame, cut alike
     const still = join(dir, 'still.png');
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', frames[0][0], '-vf', crop, still]);
