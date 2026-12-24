@@ -843,7 +843,9 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
 
     let (mut out, mut sources) = (String::new(), Sources::default());
     let all: Vec<&Record> = document.iter().copied().chain(&hidden).collect();
-    let lines: Vec<String> = reaches(&all).into_iter().chain(switched_off(&hidden)).collect();
+    let left_out = hidden.iter().filter(|r| field(r, crate::linter::SUPPRESSED) == crate::linter::SETTINGS);
+    let left_out = left_out.map(|r| field(r, "message"));
+    let lines: Vec<String> = reaches(&all).into_iter().chain(switched_off(&hidden)).chain(left_out).collect();
     if !lines.is_empty() {
         let _ = writeln!(out, "{WARNING}{}{WARNING:#}\n", lines.join("\n"));
     }
@@ -902,8 +904,9 @@ fn switched_off(hidden: &[Record]) -> Option<String> {
         (false, true) => "the project's satex.yaml",
         (false, false) => return None,
     };
-    let is = if hidden.len() == 1 { "is" } else { "are" };
-    Some(format!("{} {is} switched off by {who}", plural(hidden.len(), "security finding")))
+    let n = hidden.iter().filter(|r| field(r, crate::linter::SUPPRESSED) != crate::linter::SETTINGS).count();
+    let is = if n == 1 { "is" } else { "are" };
+    Some(format!("{} {is} switched off by {who}", plural(n, "security finding")))
 }
 
 /// What the document does beyond its own project, in one line for who did not write it, counted from the findings.
@@ -919,7 +922,7 @@ fn reaches(findings: &[&Record]) -> Option<String> {
         counted("shell-escape", &|n| format!("asks to run {}", plural(n, "program"))),
         counted("foreign-read", &|n| format!("reads {} outside the project", plural(n, "file"))),
         counted("runnable-write", &|n| format!("writes {} outside the project or run as code", plural(n, "file"))),
-        counted("build-runs-code", &|n| format!("brings {} to read first", plural(n, "build file"))),
+        counted("build-runs-code", &|n| format!("brings {} with code", plural(n, "build file"))),
         counted("unread-lua", &|n| format!("has {} satex cannot judge", plural(n, "Lua call"))),
     ]
     .into_iter()
@@ -946,9 +949,10 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
     }
 }
 
-/// The parts of the document the rules left unchecked: their `unread-document` gaps.
+/// The parts of the document the rules left unchecked: their `unread-document` gaps, not a hidden note.
 pub fn unchecked(records: &[Record]) -> usize {
-    records.iter().filter(|r| r.get("code").and_then(|v| v.as_str()) == Some("unread-document")).count()
+    let gap = |r: &&Record| r.get("code").and_then(|v| v.as_str()) == Some("unread-document");
+    records.iter().filter(gap).filter(|r| !crate::linter::suppressed(r)).count()
 }
 
 /// The reason the run is incomplete, `None` when its findings are all there is: `lint_end`'s
@@ -1773,8 +1777,11 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             }
             // § 3.35: `inSource` a comment, `external` a file beside it
             if let Some(by) = record.get(crate::linter::SUPPRESSED).and_then(Json::as_str) {
-                let (kind, whose) = if by == "document" { ("inSource", "document") } else { ("external", "project") };
-                let why = format!("switched off by the {whose} itself, not by the user");
+                let kind = if by == "document" { "inSource" } else { "external" };
+                let why = match by == crate::linter::SETTINGS {
+                    true => "set by the project itself, not by the user".to_string(),
+                    false => format!("switched off by the {by} itself, not by the user"),
+                };
                 result["suppressions"] = serde_json::json!([{ "kind": kind, "justification": why }]);
             }
             if let Some(related) = record.get("related").and_then(Json::as_array) {

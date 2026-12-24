@@ -145,10 +145,10 @@ struct Place {
     out_dir: Option<PathBuf>,
 }
 
-/// Whether a build of the document in `dir` may run what the project's files say: the user trusts the
-/// folder ([`trust`]) or every one (`compile.trust`), or named a `system` that is nothing but such files.
-fn trusted(c: &crate::project::config::CompileConfig, system: Option<&str>, dir: &Path) -> bool {
-    matches!(system.unwrap_or(&c.system), "make" | "l3build" | "arara") || c.trust || trust::known(dir)
+/// Whether a build of the document `main` may run what the project's files say: the user trusts its
+/// folder ([`trust::trusted`]) or named a `system` that is nothing but such files.
+fn trusted(settings: &crate::project::config::Config, system: Option<&str>, main: &Path) -> bool {
+    matches!(system.unwrap_or(&settings.compile.system), "make" | "l3build" | "arara") || trust::trusted(settings, main)
 }
 
 /// Where a build in `dir` writes, as its build files say. An untrusted one's only below `dir`: the text
@@ -175,7 +175,7 @@ impl Place {
         let dir =
             main.parent().map(Path::to_path_buf).filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| ".".into());
         let job = main.file_stem().and_then(|f| f.to_str()).unwrap_or_default().to_string();
-        let out_dir = output_dir(&analysis.project, &dir, trusted(&analysis.settings.compile, system, &dir));
+        let out_dir = output_dir(&analysis.project, &dir, trusted(&analysis.settings, system, &main));
         Place { main, dir, job, out_dir }
     }
 
@@ -572,7 +572,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let (main, dir, job, out_dir) = (main.clone(), dir.clone(), job.clone(), out_dir.clone());
     let file = main.file_name().and_then(|f| f.to_str()).ok_or("the document has no file name")?;
     let project = &analysis.project;
-    let trusted = trusted(&analysis.settings.compile, system, &dir);
+    let trusted = trusted(&analysis.settings, system, &main);
     // a text satex 0.2.5 kept is back in its place before its folder may go
     #[cfg(target_os = "linux")]
     super::warm::reclaim_all(&dir);

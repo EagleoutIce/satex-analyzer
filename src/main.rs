@@ -794,7 +794,7 @@ fn run_on(
     {
         satex::util::progress::message(format_args!(
             "satex: {} is read through its root {}",
-            name_of(path),
+            name_of(&path),
             name_of(&root)
         ));
         source = satex::project::overlay::read_to_string(&root).map_err(|e| format!("{}: {e}", root.display()))?;
@@ -1080,7 +1080,7 @@ fn run_on(
         satex::util::progress::message(format_args!(
             "satex: {} does not read {}: it is analyzed alone",
             name_of(&root),
-            name_of(path)
+            name_of(&path)
         ));
         return run_on(cli, Some(path), explaining, None, true);
     }
@@ -1433,17 +1433,16 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
     if let Some(range) = cli.command.as_ref().and_then(Command::texlive) {
         cfg.texlive.restrict(range)?;
     }
-    cfg.load.packages &= !cli.no_packages;
-    cfg.load.classes &= !cli.no_classes;
-    if let Some(memory) = cli.max_memory {
-        cfg.limits.memory = memory;
-    }
-    if let Some(threads) = cli.threads {
-        cfg.limits.threads = threads;
-    }
-    if let Some(steps) = cli.max_steps {
-        cfg.limits.steps = steps;
-    }
+    let asked = |cfg: &mut Config| {
+        cfg.load.packages &= !cli.no_packages;
+        cfg.load.classes &= !cli.no_classes;
+        cfg.limits.memory = cli.max_memory.unwrap_or(cfg.limits.memory);
+        cfg.limits.threads = cli.threads.unwrap_or(cfg.limits.threads);
+        cfg.limits.steps = cli.max_steps.unwrap_or(cfg.limits.steps);
+        Ok(())
+    };
+    cfg.both(asked)?;
+    asked(&mut cfg)?;
     cfg.verbose = cli.verbose;
     cfg.trace |= cli.command.as_ref().is_some_and(Command::wants_trace);
     if let Some(Command::Trace { lines, steps, from, to, include_internal, interactive, state, .. }) = &cli.command {

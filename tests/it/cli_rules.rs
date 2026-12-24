@@ -777,7 +777,12 @@ fn lint_exits_nonzero_on_what_fail_on_names() {
     let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let (clean, warning, error) = (doc("Hello."), doc("See \\ref{nolabel}. \\label{unused}"), doc("\\undefinedmacro"));
     let cut = "limits:\n  steps: 200\nlint_off: [unread-document]\n";
-    let cases: [(&str, &str, &str, &[&str], i32); 13] = [
+    // switched off by a comment: hidden from the count, whoever wrote it
+    let launch = "\\immediate\\pdfobj{<</S/Launch/F(a.exe)>>}";
+    let (told, hushed) = (doc(launch), doc(&format!("% satex-disable-next-line pdf-action\n{launch}")));
+    let cases: [(&str, &str, &str, &[&str], i32); 15] = [
+        ("told-warning", &told, "", &["--fail-on", "warning"], 1),
+        ("hushed-warning", &hushed, "", &["--fail-on", "warning"], 0),
         ("clean", &clean, "", &[], 0),
         ("clean-warning", &clean, "", &["--fail-on", "warning"], 0),
         ("warn", &warning, "", &[], 0),

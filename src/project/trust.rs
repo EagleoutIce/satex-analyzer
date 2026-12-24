@@ -1,7 +1,8 @@
 //! What a project may make satex do on this machine. A project's files may be a stranger's, so what
 //! runs code of theirs (a latexmkrc, a Makefile, arara lines, an xindy style) runs only once the user
 //! said so: `satex compile --trust` or a Compile click in `satex gui` (both recorded here, per
-//! folder), or `compile.trust` in the user's own config. No project file grants it.
+//! folder), or `compile.trust` in the user's own config. No project file grants it. Only
+//! in such a folder do the project's comments and `satex.yaml` switch security findings off unsaid.
 //!
 //! Beside it, what keeps a build inside its project: [`inside`] for paths a project's files name,
 //! [`claim`] for the state satex keeps in the project.
@@ -18,6 +19,12 @@ pub fn known(dir: &Path) -> bool {
     let said = record().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
     let real = dir.canonicalize().ok();
     said.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| Some(d) == real))
+}
+
+/// Whether the user trusts the document `main`'s folder: this one ([`known`]) or every one (`compile.trust`).
+pub fn trusted(settings: &crate::project::config::Config, main: &Path) -> bool {
+    let main = main.canonicalize().unwrap_or_else(|_| main.to_path_buf());
+    settings.compile.trust || known(&crate::project::paths::dir_of(&main))
 }
 
 /// A file a project brings that a build tool runs, or that tells one what to run.
@@ -39,7 +46,7 @@ impl Brought {
 
 /// Everything of the kind that comes with the document `main`, in the order a build meets it. The one list of it:
 /// `satex compile` leaves out what of it an untrusted folder's build would run and names it, and the lint rule
-/// `build-runs-code` judges each, so neither knows a kind the other does not.
+/// `build-runs-code` judges those that can be judged, so neither knows a kind the other does not.
 pub fn brought(
     project: &crate::project::build_files::Project,
     magic: &[crate::plugins::magic::Magic],

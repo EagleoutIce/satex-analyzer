@@ -2884,6 +2884,7 @@ named_enum! {
 pub struct Lints {
     /// What makes `satex lint` exit 1: `error` (an error finding, the default), `warning` (a warning
     /// too), `incomplete` (an error finding or a run that did not read the whole document) or `never`.
+    /// A finding that a comment or a `satex.yaml` switched off does not count.
     pub fail_on: FailOn,
     pub unused_definition: UnusedDefinition,
     pub wrong_dash: WrongDash,
@@ -3932,8 +3933,8 @@ impl Config {
         self.user.as_deref().unwrap_or(self)
     }
 
-    /// A change the user makes, on [`Config::users`] too.
-    fn both(&mut self, change: impl Fn(&mut Config) -> Result<(), String>) -> Result<(), String> {
+    /// A change the user makes, on [`Config::users`]: who changes the settings themselves makes it there too.
+    pub fn both(&mut self, change: impl Fn(&mut Config) -> Result<(), String>) -> Result<(), String> {
         self.user.as_mut().map_or(Ok(()), |user| change(std::sync::Arc::make_mut(user)))
     }
 
@@ -4238,12 +4239,6 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
     let mut refused = Vec::new();
     walk(tree, ("", ""), Some(base), &mut refused, (base, layer == Layer::UserOnly));
     refused
-}
-
-/// The settings the project file at `path` holds that only the user's own config sets, which satex ignores there.
-pub fn refused(path: &Path) -> Vec<String> {
-    let Ok(base) = serde_yaml_ng::to_value(Config::default()) else { return Vec::new() };
-    read_config_value(path).map_or_else(|_| Vec::new(), |mut tree| part_user_keys(&mut tree, &base, Layer::Project))
 }
 
 /// Merges `path` onto `base` with `merge_value` and records it in `files`, but only when the

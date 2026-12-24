@@ -334,7 +334,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
         #! affects: output
         #! example: `internal: 9`
 lints:  # what a single rule reads, under its code
-  fail-on: error  # what makes `satex lint` exit 1: error | warning | incomplete | never
+  fail-on: error  # what makes `satex lint` exit 1: error | warning | incomplete | never. A finding that a comment or a satex.yaml switched off does not count
     #! affects: output
     #! example: `fail-on: warning` also fails on a warning
   unused-definition:

@@ -402,3 +402,94 @@ fn the_lint_and_the_build_know_the_same_files() {
         ["arara lines", "arararc.yaml", "latexmkrc", ".latexmkrc", "Makefile", "Tectonic.toml", "mine.xdy", "doc.mmz"];
     assert_eq!(names, wanted);
 }
+
+/// `satex lint` of `doc.tex` below `root`: what it listed. The folders the user trusts are those of `root/caches`.
+fn lint(root: &Path, args: &[&str]) -> String {
+    let mut command = crate::support::satex();
+    command.current_dir(root.join("project")).env("HOME", root.join("home")).env("XDG_CACHE_HOME", root.join("caches"));
+    command.args(["lint", "-f", "doc.tex", "--set", "limits.seconds=0"]).args(args);
+    String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
+}
+
+/// Records `folder` as trusted, as `satex compile --trust` does.
+fn trust(root: &Path, folder: &Path) {
+    let line = serde_json::to_string(&folder.canonicalize().unwrap()).unwrap() + "\n";
+    // where macOS keeps the caches, and every other Unix
+    for caches in ["home/Library/Caches", "caches"] {
+        std::fs::create_dir_all(root.join(caches)).unwrap();
+        std::fs::write(root.join(caches).join("satex-gui.trusted"), &line).unwrap();
+    }
+}
+
+/// Intuition: a comment or a satex.yaml in the user's own folder is the user's word, so nothing is said about it. Trust is
+/// for the very folder. Pins a line about switched-off findings on every document of the user's own.
+#[test]
+fn a_trusted_folder_switches_findings_off_without_a_word() {
+    if missing(&["pdflatex"]) {
+        return;
+    }
+    let act = "% satex-disable-next-line pdf-action\n\\immediate\\pdfobj{<</S/Launch/F(a.exe)>>}\n";
+    let text = DOC.replace("Hi.", &format!("{act}\\input{{part}}\\write18{{touch x}}Hi."));
+    let settings = "lint_off: [shell-escape]\nload: {inputs: false}\n";
+    let root = project("own", &[("doc.tex", &text), ("part.tex", "x\n"), ("satex.yaml", settings)]);
+    let says = |said: &str| said.contains("switched off by") || said.contains("the project sets");
+    let foreign = |when: &str| {
+        let said = lint(&root, &[]);
+        assert!(said.contains("switched off by the document itself and its satex.yaml"), "{when}: {said}");
+        assert_eq!(said.matches("the project sets `load.inputs`, so").count(), 1, "{when}: {said}");
+        assert!(lint(&root, &["--format", "json"]).contains("\"suppressed\""), "{when}");
+    };
+    let own = |args: &[&str]| {
+        let said = lint(&root, args);
+        assert!(!says(&said) && !said.contains("a.exe"), "{args:?}: {said}");
+        let json = lint(&root, &[args, &["--format", "json"]].concat());
+        assert!(!json.contains("\"suppressed\"") && !json.contains("a.exe"), "{args:?}: {json}");
+    };
+    foreign("no trust");
+    own(&["--set", "compile.trust=true"]);
+    trust(&root, &root);
+    foreign("the folder above is trusted");
+    trust(&root, &root.join("project"));
+    own(&[]);
+}
+
+/// Intuition: no finding tells of what a run never read, so a project's setting that kept something out is named, once.
+/// One that kept nothing out hides nothing, and what the user sets is the user's word. Pins `load.inputs: false` beside
+/// a document whose only trace was a missing finding.
+#[test]
+fn a_project_setting_that_keeps_facts_out_is_named() {
+    if missing(&["pdflatex"]) {
+        return;
+    }
+    let text =
+        "\\documentclass{article}\n\\usepackage{url}\n\\begin{document}\n\\input{part}\\textbf{x}\n\\end{document}\n";
+    // satex.yaml, what the user sets, and the setting named
+    let cases: [(&str, &[&str], Option<&str>); 15] = [
+        ("load: {inputs: false}\n", &[], Some("load.inputs")),
+        ("load: {packages: false}\n", &[], Some("load.packages")),
+        ("load: {classes: false}\n", &[], Some("load.classes")),
+        ("load: {skip: [url]}\n", &[], Some("load.skip")),
+        ("load: {skip: [url], inputs: false}\n", &[], Some("load.inputs`, `load.skip")),
+        ("stubs: {'\\textbf': {args: m, result: text}}\n", &[], Some("stubs")),
+        ("limits: {steps: 200}\n", &[], Some("limits.steps")),
+        // nothing kept out
+        ("", &[], None),
+        ("load: {skip: [tikz]}\n", &[], None),
+        ("stubs: {'\\textsf': {args: m, result: text}}\n", &[], None),
+        ("limits: {steps: 1000000000}\n", &[], None),
+        // the user's word
+        ("load: {inputs: false}\n", &["--set", "load.inputs=false"], None),
+        ("load: {skip: [url]}\n", &["--set", "load.skip=[url]"], None),
+        ("lint_off: [unused-label]\n", &["--no-packages"], None),
+        ("lint_off: [unused-label]\n", &["--max-steps", "200"], None),
+    ];
+    for (i, (yaml, args, named)) in cases.into_iter().enumerate() {
+        let files = [("doc.tex", text), ("part.tex", "part\n"), ("satex.yaml", yaml)];
+        let said = lint(&project(&format!("keeps-{i}"), &files), args);
+        let lines: Vec<&str> = said.lines().filter(|l| l.contains("the project sets")).collect();
+        match named {
+            None => assert!(lines.is_empty(), "{yaml}{args:?}: {said}"),
+            Some(key) => assert!(lines.len() == 1 && lines[0].contains(&format!("`{key}`")), "{yaml}{said}"),
+        }
+    }
+}

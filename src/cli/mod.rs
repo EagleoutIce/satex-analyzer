@@ -189,7 +189,8 @@ pub enum Command {
         texlive: Option<String>,
         /// What makes the exit status 1: `error` (an error finding), `warning` (a warning too),
         /// `incomplete` (an error finding or an incomplete run), `never`. Default: `lints.fail-on`
-        /// in satex.yaml, else `error`.
+        /// in satex.yaml, else `error`. A finding that a comment or a satex.yaml switched off does
+        /// not count.
         #[arg(long, value_name = "LEVEL", value_parser = fail_on, help_heading = "Output",
             conflicts_with_all = ["rules", "explain", "chktex", "style"])]
         fail_on: Option<crate::project::config::FailOn>,

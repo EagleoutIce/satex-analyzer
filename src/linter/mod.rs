@@ -798,25 +798,13 @@ impl<'a> Report<'a> {
     /// A finding in a file the run did not read as TeX: a build
     /// configuration beside the document.
     pub fn add_in(&mut self, path: &std::path::Path, line: u32, name: &str, message: String, fix: Option<String>) {
-        self.add_in_as(self.rule.severity, path, line, name, message, fix);
-    }
-
-    pub fn add_in_as(
-        &mut self,
-        severity: Severity,
-        path: &std::path::Path,
-        line: u32,
-        name: &str,
-        message: String,
-        fix: Option<String>,
-    ) {
         let short = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let mut record = serde_json::Map::new();
         record.insert("file".into(), json!(short));
         record.insert("path".into(), json!(path.display().to_string()));
         record.insert("line".into(), json!(line));
         record.insert("col".into(), json!(1));
-        self.stamp(&mut record, severity, name);
+        self.stamp(&mut record, self.rule.severity, name);
         record.insert("origin".into(), json!("build"));
         record.insert("message".into(), json!(message));
         record.insert("fix".into(), json!(fix));
@@ -907,9 +895,12 @@ const RAISED: &str = "raised-error";
 const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
 
 /// Who switched a security finding off: `document` by a comment, `project` by its `satex.yaml`. The user's own config
-/// and command line are the user's word, and what they switch off is gone. One the document or its project
-/// switched off stays among the findings with this field: no document hides what it does.
+/// and command line are the user's word, and what they switch off is gone. So is what a folder the user trusts
+/// switches off ([`crate::project::trust::trusted`]). One any other document or project switched off stays among
+/// the findings with this field: no document hides what it does. `settings`: see [`kept_out`].
 pub const SUPPRESSED: &str = "suppressed";
+/// The [`SUPPRESSED`] of [`kept_out`].
+pub const SETTINGS: &str = "settings";
 
 pub fn suppressed(record: &Record) -> bool {
     record.contains_key(SUPPRESSED)
@@ -988,13 +979,70 @@ pub fn served(analysis: &Analysis, mut records: Vec<Record>) -> Vec<Record> {
         }
     }
     files::withhold(analysis, &mut records);
-    records
+    // the trust is a word of the user's, no part of the key either
+    match records.iter().any(suppressed) && crate::project::trust::trusted(&analysis.settings, analysis.main_path()) {
+        true => standing(records),
+        false => records,
+    }
 }
 
 /// [`lint`] with [`with_products`]: what `satex lint` reports. Of the findings `filter` does not accept, any may lack.
 pub fn lint_products(analysis: &Analysis, source: &str, filter: &Filter) -> Vec<Record> {
     let lint = |analysis: &Analysis| lint_asked(analysis, filter);
-    with_products(analysis, source, lint(analysis), lint)
+    let mut found = with_products(analysis, source, lint(analysis), lint);
+    found.extend(kept_out(analysis));
+    found
+}
+
+/// The project's settings that kept a part of the document from this run, where the user neither set them nor trusts
+/// the folder: no finding tells of what was never read. By what the run met, not by what the file says: a limit
+/// no line reached or a package no line loads hides nothing.
+fn kept_out(analysis: &Analysis) -> Option<Record> {
+    use crate::analysis::facts::LoadStatus;
+    use crate::engine::builtins::LoadKind;
+    let (all, users) = (&analysis.settings, analysis.settings.users());
+    let mut keys = std::collections::BTreeSet::new();
+    for load in &analysis.facts.loads {
+        let (key, theirs, user) = match (load.status, load.kind) {
+            (LoadStatus::Skipped, _) => ("load.skip", true, !users.load.skip.contains(&load.name)),
+            (LoadStatus::NotFollowed, LoadKind::Package | LoadKind::Inherited) => {
+                ("load.packages", !all.load.packages, users.load.packages)
+            }
+            (LoadStatus::NotFollowed, LoadKind::Class) => ("load.classes", !all.load.classes, users.load.classes),
+            (LoadStatus::NotFollowed, _) => ("load.inputs", !all.load.inputs, users.load.inputs),
+            _ => continue,
+        };
+        if theirs && user {
+            keys.insert(key.to_string());
+        }
+    }
+    let users_stub = |message: &str| {
+        let is = |name: &String| message.starts_with(&format!("\\{} ", crate::engine::tex::bare_name(name)));
+        users.stubs.keys().any(is)
+    };
+    if analysis.facts.diagnostics.iter().any(|d| d.code == "stubbed" && !users_stub(&d.message)) {
+        keys.insert("stubs".into());
+    }
+    // 0 lifts a limit
+    let lower = |hit: &crate::analysis::machine::LimitHit| {
+        users.limits.value(hit.key).is_some_and(|own| hit.value != own && (own == 0 || hit.value < own))
+    };
+    keys.extend(analysis.limits.iter().filter(|hit| lower(hit)).map(|hit| format!("limits.{}", hit.key)));
+    let main = analysis.main_path();
+    if keys.is_empty() || crate::project::trust::trusted(all, main) {
+        return None;
+    }
+    let keys: Vec<String> = keys.into_iter().map(|key| format!("`{key}`")).collect();
+    let path = all.source.as_deref().unwrap_or(main);
+    let rule = explanation(GAP)?;
+    let record = json!({
+        "code": rule.code, "number": rule.number(), "category": rule.category.as_str(), "severity": "info",
+        "name": SETTINGS, "reference": cites(rule), "origin": "build", SUPPRESSED: SETTINGS,
+        "file": path.file_name().unwrap_or_default().to_string_lossy(), "path": path.display().to_string(),
+        "line": 1, "col": 1,
+        "message": format!("the project sets {}, so satex left a part of the document out", keys.join(", ")),
+    });
+    record.as_object().cloned()
 }
 
 /// `found`, the findings of `analysis`, and for a `.dtx` read as written what `lint` finds in each file

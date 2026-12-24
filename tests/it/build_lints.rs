@@ -298,8 +298,8 @@ fn the_report_begins_with_what_the_document_reaches() {
     assert!(!text(&[finding("misleading-link", "a")]).contains("this document"));
 }
 
-/// The kinds of file a build takes orders from, each once. What satex cannot judge is said to be so, and what it can is
-/// quiet when harmless. Pins a project whose Makefile or xindy style no finding named.
+/// The kinds of file a build takes orders from, each once: a finding where satex can judge that it does something.
+/// Pins the note every project with a Makefile got, which nobody could act on.
 #[test]
 fn each_file_a_build_takes_orders_from_is_judged() {
     if !installed() {
@@ -307,16 +307,16 @@ fn each_file_a_build_takes_orders_from_is_judged() {
     }
     let extern_ = |path: &str| format!("\\mmzNewExtern {{{path}}}{{1}}{{10.0pt}}{{5.0pt}}\n");
     let (good, bad) = (extern_("main.memo.dir/a.pdf"), extern_("../../a.pdf"));
-    let cases: [(&str, &str, Option<(&str, &str)>); 11] = [
-        ("Makefile", "all:\n\ttouch x\n", Some(("info", "cannot judge"))),
-        ("build.lua", "module = 'x'\n", Some(("info", "cannot judge"))),
-        ("mine.xdy", "(markup-index)\n", Some(("info", "cannot judge"))),
+    let cases: [(&str, &str, Option<&str>); 11] = [
+        ("Makefile", "all:\n\ttouch x\n", None),
+        ("build.lua", "module = 'x'\n", None),
+        ("mine.xdy", "(markup-index)\n", None),
         ("main.xdy", "(markup-index)\n", None),
-        ("Tectonic.toml", "[[output]]\nshell_escape = true\n", Some(("warning", "every program"))),
+        ("Tectonic.toml", "[[output]]\nshell_escape = true\n", Some("every program")),
         ("Tectonic.toml", "[[output]]\nshell_escape = false\n", None),
-        ("main.mmz", &bad, Some(("warning", "not one memoize writes"))),
+        ("main.mmz", &bad, Some("not one memoize writes")),
         ("main.mmz", &good, None),
-        ("satex.yaml", "compile: {trust: true}\n", Some(("info", "`compile.trust`"))),
+        ("satex.yaml", "compile: {trust: true}\n", None),
         ("satex.yaml", "compile: {trust: false}\nlint_off: [unused-label]\n", None),
         ("notes.lua", "os.execute('touch x')\n", None),
     ];
@@ -329,15 +329,10 @@ fn each_file_a_build_takes_orders_from_is_judged() {
         let mut found = satex::linter::lint(&analysis);
         found.retain(|r| r["code"] == "build-runs-code");
         let _ = std::fs::remove_dir_all(&directory);
-        let found: Vec<_> = found.iter().map(|r| (r["severity"].as_str(), r["message"].to_string())).collect();
+        let found: Vec<_> = found.iter().map(|r| r["message"].to_string()).collect();
         match says {
             None => assert!(found.is_empty(), "{file}: {found:?}"),
-            Some((severity, part)) => {
-                assert!(
-                    found.len() == 1 && found[0].0 == Some(severity) && found[0].1.contains(part),
-                    "{file}: {found:?}"
-                );
-            }
+            Some(part) => assert!(found.len() == 1 && found[0].contains(part), "{file}: {found:?}"),
         }
     }
 }
