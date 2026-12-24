@@ -114,12 +114,12 @@ fn parse(log: &str) -> Vec<Rec> {
 
 /// The records of the log file `path`.
 fn read_log(path: &Path) -> Vec<Rec> {
-    parse(&std::fs::read_to_string(path).unwrap_or_default())
+    parse(&crate::util::read_to_string(path).unwrap_or_default())
 }
 
 /// The pid of the run in `ctl`, while it is recorded.
 fn running(ctl: &Path) -> Option<u32> {
-    std::fs::read_to_string(ctl.join("running")).ok()?.trim().parse().ok()
+    crate::util::read_to_string(ctl.join("running")).ok()?.trim().parse().ok()
 }
 
 /// Whether holder `pid` of snapshot `k` lives.
@@ -164,7 +164,7 @@ fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(usize, usize)> {
 
 /// Whether the files read before pause `i` read the same now ([`Rec`]); `snap` is its directory.
 fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
-    let said = |name: &str| std::fs::read_to_string(snap.join(name)).ok();
+    let said = |name: &str| crate::util::read_to_string(snap.join(name)).ok();
     // a name looked for in vain before the pause: still not there
     if recs[..i].iter().any(|r| matches!(r, Rec::Missing(p) if dir.join(p).exists())) {
         return false;
@@ -184,7 +184,7 @@ fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
     let prefix_holds = |j: usize, n: usize, hash: &str| {
         let (Rec::Read(path, ..) | Rec::Reopen(path, ..)) = &recs[j] else { return false };
         // a file gone fails its reopen: never a prefix, also of none read yet
-        let Ok(bytes) = std::fs::read(dir.join(path)) else { return false };
+        let Ok(bytes) = crate::util::read_whole(dir.join(path)) else { return false };
         bytes.len() >= n && digest(&bytes[..n]) == hash
     };
     if !open.iter().all(|&(j, n, h)| prefix_holds(j, n, h)) {
@@ -220,12 +220,14 @@ fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
             _ => None,
         });
         match later.flatten() {
-            Some(h) => std::fs::read(&file).is_ok_and(|b| digest(&b) == *h),
+            Some(h) => crate::util::read_whole(&file).is_ok_and(|b| digest(&b) == *h),
             // a project file saved again with the same text: its hash at the pause decides
             None => {
                 meta(&file) == *was
                     || said("hashes").is_some_and(|h| {
-                        h.lines().any(|l| *l == format!("{j}\t{}", digest(&std::fs::read(&file).unwrap_or_default())))
+                        h.lines().any(|l| {
+                            *l == format!("{j}\t{}", digest(&crate::util::read_whole(&file).unwrap_or_default()))
+                        })
                     })
             }
         }
@@ -252,7 +254,7 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
     written.dedup();
     let mut list = String::new();
     for (n, path) in written.iter().enumerate() {
-        if std::fs::copy(dir.join(path), snap.join(n.to_string())).is_ok() {
+        if crate::util::copy(dir.join(path), snap.join(n.to_string())).is_ok() {
             list += &format!("{n}\t{path}\n");
         }
     }
@@ -271,7 +273,7 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
         let Some((j, Rec::Read(path, was, _) | Rec::Reopen(path, was, _))) = opened.map(|j| (j, &recs[j])) else {
             return;
         };
-        let bytes = std::fs::read(dir.join(path)).unwrap_or_default();
+        let bytes = crate::util::read_whole(dir.join(path)).unwrap_or_default();
         // changed since its open: no prefix of it is known, the snapshot never holds
         if *was != meta(&dir.join(path)) || bytes.len() < n {
             return;
@@ -288,7 +290,8 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
             continue;
         }
         let key = format!("{path}\t{was}");
-        let hash = memo.entry(key).or_insert_with(|| digest(&std::fs::read(dir.join(path)).unwrap_or_default()));
+        let hash =
+            memo.entry(key).or_insert_with(|| digest(&crate::util::read_whole(dir.join(path)).unwrap_or_default()));
         hashes += &format!("{j}\t{hash}\n");
     }
     let _ = std::fs::write(snap.join("hashes"), hashes);
@@ -345,7 +348,7 @@ fn library(keep: &Path) -> Option<PathBuf> {
     }
     let lib = keep.join(format!("snap-{:016x}.so", fnv(LIBRARY)));
     // an engine runs what stands there: its bytes decide, not its name
-    if !std::fs::read(&lib).is_ok_and(|b| b == LIBRARY) {
+    if !crate::util::read_whole(&lib).is_ok_and(|b| b == LIBRARY) {
         crate::util::write_atomic(&lib, LIBRARY).ok()?;
     }
     Some(lib)
@@ -371,8 +374,8 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     let recs = read_log(&log_path);
     let session = session(p);
     let job_log = p.at.join(format!("{}.log", p.job));
-    let shell = std::fs::read_to_string(&job_log).is_ok_and(|l| l.contains("runsystem("));
-    let same = std::fs::read_to_string(ctl.join("session")).is_ok_and(|s| s == session) && !shell;
+    let shell = crate::util::read_to_string(&job_log).is_ok_and(|l| l.contains("runsystem("));
+    let same = crate::util::read_to_string(ctl.join("session")).is_ok_and(|s| s == session) && !shell;
     let pick = same.then(|| usable(&recs, &ctl, p.dir)).flatten();
     // a resumed run of an earlier build still going writes what this pass writes
     let ours = |pid: &u32| {
@@ -396,11 +399,11 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     let resumed = pick.and_then(|(i, n)| {
         let Rec::Pause(k, _, end, _) = recs[i] else { return None };
         let snap = ctl.join(k.to_string());
-        let list = std::fs::read_to_string(snap.join("written")).ok()?;
+        let list = crate::util::read_to_string(snap.join("written")).ok()?;
         let log = std::fs::OpenOptions::new().write(true).open(&log_path).ok()?;
         log.set_len(end).ok()?;
         for (n, path) in list.lines().filter_map(|l| l.split_once('\t')) {
-            std::fs::copy(snap.join(n), p.dir.join(path)).ok()?;
+            crate::util::copy(snap.join(n), p.dir.join(path)).ok()?;
         }
         Some((k, n))
     });
@@ -502,7 +505,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
 /// Feeds what the engine writes to `term` from `from` on to `out`, until `done`.
 fn tail(term: &Path, from: u64, done: &std::sync::atomic::AtomicBool, out: &(dyn Fn(&[u8]) + Sync)) {
     use std::io::{Read, Seek};
-    let Ok(mut f) = std::fs::File::open(term) else { return };
+    let Ok(mut f) = crate::util::open(term) else { return };
     let _ = f.seek(std::io::SeekFrom::Start(from));
     let mut chunk = [0u8; 4096];
     loop {
@@ -528,7 +531,7 @@ pub fn wrap(args: &[String]) -> i32 {
     let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
     let job = named("--jobname=").map_or(stem, str::to_string);
     let at = named("--output-directory=").map_or(dir.clone(), |d| dir.join(d));
-    let source = std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+    let source = crate::util::read_to_string(dir.join(file)).unwrap_or_default();
     if command.is_empty() || !fits(&source, file, lines) {
         return plain();
     }

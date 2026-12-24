@@ -104,7 +104,7 @@ impl Built {
             let explaining = super::cache::background::try_lock(&keep.join(format!("{job}.explaining"))).ok()??;
             let _ = std::fs::write(keep.join(format!("{job}.explaining")), std::process::id().to_string());
             let record: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(keep.join(format!("{job}.explain"))).ok()?).ok()?;
+                serde_json::from_slice(&crate::util::read_whole(keep.join(format!("{job}.explain"))).ok()?).ok()?;
             let logged: Vec<Logged> = serde_json::from_value(record["logged"].clone()).ok()?;
             let failed = record["failed"].as_str().map(str::to_string);
             let head = head(&logged, &failed, &place.main, context);
@@ -131,7 +131,7 @@ fn supersede(keep: &Path, job: &str) {
     if !file.is_file() || !matches!(super::cache::background::try_lock(&file), Ok(None)) {
         return;
     }
-    let pid = std::fs::read_to_string(&file).unwrap_or_default();
+    let pid = crate::util::read_to_string(&file).unwrap_or_default();
     if cfg!(unix) && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) {
         crate::util::process::kill(&pid, "TERM");
     }
@@ -214,7 +214,7 @@ pub fn watch(
     let (mut builds, mut files) = (0u32, Vec::new());
     let mut pending = first;
     // the main text the PDF is of, and the run an edit is judged by ([`skips`]); without `first` the caller built it
-    let mut built: Option<String> = if first { None } else { std::fs::read_to_string(&place.main).ok() };
+    let mut built: Option<String> = if first { None } else { crate::util::read_to_string(&place.main).ok() };
     let mut judge: Option<Judge> = None;
     // seconds of the last build: a run is made again only while it is the cheaper
     let mut building = 0.0;
@@ -265,7 +265,7 @@ pub fn watch(
                 eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
             }
             // the PDF stands where the run proves pdfTeX reads no changed byte
-            let now = std::fs::read_to_string(&place.main).ok();
+            let now = crate::util::read_to_string(&place.main).ok();
             let alone = changed == std::slice::from_ref(&place.main) && skip && !forced;
             let by = match (ours, &judge, built.as_deref().zip(now.as_deref())) {
                 _ if !alone => None,
@@ -284,7 +284,7 @@ pub fn watch(
             }
             board.say("changed", &format!("{} · build {}", names.join(", "), builds + 1));
         }
-        built = std::fs::read_to_string(&place.main).ok();
+        built = crate::util::read_to_string(&place.main).ok();
         let started = std::time::Instant::now();
         pending = false;
         builds += 1;
@@ -433,7 +433,7 @@ fn by_file(records: &[Record]) -> Vec<(String, usize, usize)> {
 /// inside the project, minus the build's own files.
 fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<PathBuf> {
     let at = place.out_dir.clone().unwrap_or_else(|| place.dir.clone());
-    let fls = std::fs::read_to_string(at.join(format!("{}.fls", place.job))).unwrap_or_default();
+    let fls = crate::util::read_to_string(at.join(format!("{}.fls", place.job))).unwrap_or_default();
     let read = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).map(PathBuf::from);
     let analyzed = analysis.files.iter().map(|f| PathBuf::from(&f.path));
     let mut files: Vec<PathBuf> = std::iter::once(place.main.clone())
@@ -478,7 +478,9 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
     let findings = if asked { crate::linter::lint(analysis) } else { Vec::new() };
     // what the last analysis said of a message this build repeats, while none of this text is there
     let earlier: Vec<Record> = match wanted && !analyzed {
-        true => std::fs::read(built.file("explained.json")).ok().and_then(|j| serde_json::from_slice(&j).ok()),
+        true => {
+            crate::util::read_whole(built.file("explained.json")).ok().and_then(|j| serde_json::from_slice(&j).ok())
+        }
         false => None,
     }
     .unwrap_or_default();
@@ -533,10 +535,10 @@ fn store(built: &Built, analysis: &crate::analysis::machine::Analysis, records: 
 /// The stored records of `head`'s explanation, when its key holds.
 #[cfg(unix)]
 fn stored(keep: &Path, job: &str, head: &str) -> Option<Vec<Record>> {
-    let key = std::fs::read_to_string(keep.join(format!("{job}.explained"))).ok()?;
+    let key = crate::util::read_to_string(keep.join(format!("{job}.explained"))).ok()?;
     let written = std::fs::metadata(keep.join(format!("{job}.explained"))).and_then(|m| m.modified()).ok();
     holds(key.strip_prefix(head)?, written).then_some(())?;
-    serde_json::from_slice(&std::fs::read(keep.join(format!("{job}.explained.json"))).ok()?).ok()
+    serde_json::from_slice(&crate::util::read_whole(keep.join(format!("{job}.explained.json"))).ok()?).ok()
 }
 /// Stamps of where kpathsea finds files the project lacks: its `ls-R` databases and the search
 /// path's disk directories (no `!!`), to every level.
@@ -697,7 +699,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             // the preamble from our format: latexmk's engine command (its rc's, with any `flock` or `-shell-escape`) gets `-fmt` first
             let command = setting("pdflatex").unwrap_or("pdflatex %O %S");
             let shell = command.contains("-shell-escape") || command.contains("--shell-escape");
-            let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
+            let now = crate::util::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let root = format_root(analysis, &place);
             let mut dump = match () {
                 _ if !latex || program != "pdflatex" => None,
@@ -764,7 +766,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             args.extend(["-e", HASH_IGNORE]);
             // latexmk would keep a PDF an older satex built from a format made another way
             let (way, made) = (keep.join(format!("{job}.way")), format!("{:016x}", format_way()));
-            if dump.is_some() && std::fs::read_to_string(&way).ok().as_ref() != Some(&made) {
+            if dump.is_some() && crate::util::read_to_string(&way).ok().as_ref() != Some(&made) {
                 args.push("-g");
                 let _ = std::fs::write(&way, made);
             }
@@ -786,7 +788,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             }
             super::board::Stats::store(&counted, &ran);
             if let Some(d) = dump.filter(|_| rule.is_some()) {
-                let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+                let log = crate::util::read_to_string(&log_path).unwrap_or_default();
                 // the format broke a pass the preamble does not: never again, the next build reads the preamble
                 if log.contains(BROKEN) {
                     d.refuse();
@@ -801,7 +803,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let c = &analysis.settings.compile;
             let warm = c.warm && cfg!(target_os = "linux");
             // the file as the engine reads it now: the analysis may be of an older text (a watch)
-            let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
+            let now = crate::util::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let (status, dumped) =
                 own(program, latex, &now, file, &job, &dir, &at, c, warm, &format_root(analysis, &place), trusted)?;
             preamble = dumped;
@@ -816,7 +818,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             args.extend(output.as_deref());
             let mut status = build(program, &args, file, &dir)?;
             for _ in 0..2 {
-                let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+                let log = crate::util::read_to_string(&log_path).unwrap_or_default();
                 if !log.contains("Rerun to get") {
                     break;
                 }
@@ -828,7 +830,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     if view {
         open_viewer(&analysis.settings.compile.viewer, &log_path.with_extension("pdf"));
     }
-    let log = std::fs::read(&log_path).map_err(|e| match e.kind() {
+    let log = crate::util::read_whole(&log_path).map_err(|e| match e.kind() {
         // the real cause stands in the engine's own output: a name TeX cannot open is one
         std::io::ErrorKind::NotFound if !status.success() => format!(
             "TeX stopped before it wrote {}: its output above says why (special characters in a file name can do this)",
@@ -880,7 +882,7 @@ fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     let _ = std::fs::create_dir_all(keep);
     let _ = std::fs::write(&mark, "");
     let Some(since) = since else { return false };
-    let outputs = std::fs::read_to_string(keep.join(format!("{job}.outputs"))).unwrap_or_default();
+    let outputs = crate::util::read_to_string(keep.join(format!("{job}.outputs"))).unwrap_or_default();
     // the recorder's names are the document's: none leads out of where the build writes
     let roots: Vec<PathBuf> =
         [dir, keep.parent().unwrap_or(dir)].iter().filter_map(|d| d.canonicalize().ok()).collect();
@@ -895,7 +897,7 @@ fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
 
 /// After a build that ran to its end: what it wrote, for [`recover`], and its mark taken away.
 fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
-    let fls = std::fs::read_to_string(out.unwrap_or(dir).join(format!("{job}.fls"))).unwrap_or_default();
+    let fls = crate::util::read_to_string(out.unwrap_or(dir).join(format!("{job}.fls"))).unwrap_or_default();
     let mut outputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("OUTPUT ")).collect();
     outputs.sort_unstable();
     outputs.dedup();
@@ -943,6 +945,7 @@ fn latexmk_env(dir: &Path, rcs: &[String]) -> Vec<(String, String)> {
         .args(rcs)
         .args(["-e", print])
         .current_dir(dir)
+        .envs(engine_env())
         .stdin(std::process::Stdio::null())
         .output();
     let out = out.map(|o| o.stdout).unwrap_or_default();
@@ -975,7 +978,8 @@ pub const KEEP: &str = trust::STATE;
 fn seed() -> &'static str {
     static SEED: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     SEED.get_or_init(|| {
-        let ltx = std::fs::read(crate::util::process::kpsewhich(&["latex.ltx"], None).trim()).unwrap_or_default();
+        let ltx =
+            crate::util::read_whole(crate::util::process::kpsewhich(&["latex.ltx"], None).trim()).unwrap_or_default();
         let needle = b"\\@abspage@last";
         SEEDS[usize::from(!ltx.windows(needle.len()).any(|w| w == needle))]
     })
@@ -1038,7 +1042,7 @@ fn own(
     // memoize gains only if its pictures cost less than its own work: the mark's timings with and
     // without it decide; without it first
     let timed = |with: bool| -> Option<u64> {
-        let text = std::fs::read_to_string(&mark).ok()?;
+        let text = crate::util::read_to_string(&mark).ok()?;
         text.lines().find_map(|l| l.strip_prefix(if with { "with " } else { "without " })?.parse().ok())
     };
     let slower = timed(true).zip(timed(false)).is_some_and(|(with, without)| with >= without);
@@ -1095,7 +1099,7 @@ fn own(
     // the program's name only under an output directory: without one, the recorder's first file
     // lands beside the format, where a warm engine's stays out of the stamped directories
     let named = (at != dir).then_some(PROGNAME);
-    let read = |ext: &str| std::fs::read(at.join(format!("{job}.{ext}"))).unwrap_or_default();
+    let read = |ext: &str| crate::util::read_whole(at.join(format!("{job}.{ext}"))).unwrap_or_default();
     let rested = || -> Vec<Vec<u8>> { OWN.iter().map(|e| unread(e, read(e))).collect() };
     // Build files the last pass read (`.fls`). latexmk reruns only for changes to those, so an
     // unread `.toc` lets the build rest.
@@ -1115,7 +1119,7 @@ fn own(
     if let Some(raw) = current(&done, &head) {
         let secs = started.elapsed().as_secs_f64();
         board.tell("done", &format!("up to date, nothing it reads changed ({secs:.2} s)"));
-        let read = std::fs::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
+        let read = crate::util::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
         let dumped = dump.filter(|_| read).map(|d| d.said()).unwrap_or_default();
         let status = std::os::unix::process::ExitStatusExt::from_raw(raw);
         return Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)));
@@ -1131,8 +1135,8 @@ fn own(
     let mut was = rested();
     // the last build's pass count is the estimate; a build with no `.aux` of its own takes two or more
     let counted = keep.join(format!("{job}.passes"));
-    let last: Option<u32> = std::fs::read_to_string(&counted).ok().and_then(|t| t.trim().parse().ok());
-    let fresh = std::fs::read(&aux).is_ok_and(|t| SEEDS.iter().any(|s| t == s.as_bytes()));
+    let last: Option<u32> = crate::util::read_to_string(&counted).ok().and_then(|t| t.trim().parse().ok());
+    let fresh = crate::util::read_whole(&aux).is_ok_and(|t| SEEDS.iter().any(|s| t == s.as_bytes()));
     let estimate = match last {
         Some(0..=1) if !fresh => "~1 pass".to_string(),
         Some(n) if !fresh => format!("~{n} passes"),
@@ -1203,7 +1207,7 @@ fn own(
             let given = (format!("**{piped}"), format!(" %&-line parsing enabled.\n**{main}"));
             for (ext, name) in [("log", format!("./{main}")), ("fls", main.to_string())] {
                 let path = at.join(format!("{job}.{ext}"));
-                let text = std::fs::read(&path).unwrap_or_default();
+                let text = crate::util::read_whole(&path).unwrap_or_default();
                 let text = replaced(&text, given.0.as_bytes(), given.1.as_bytes());
                 let _ = std::fs::write(&path, replaced(&text, piped.as_bytes(), name.as_bytes()));
             }
@@ -1407,10 +1411,11 @@ fn snapped(
             env: &borrowed(&env),
         };
         let echo = !std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let held = std::sync::Mutex::new(Vec::new());
         let out = |b: &[u8]| {
             super::board::feed(b);
             if echo {
-                let _ = std::io::Write::write_all(&mut std::io::stderr(), b);
+                super::board::echo(&mut lock(&held), b);
             }
         };
         let start =
@@ -1460,7 +1465,11 @@ fn stamp(path: &Path, deep: bool) -> String {
     }
     if !meta.as_ref().is_ok_and(|m| m.is_dir()) {
         let said = meta.as_ref().map(|m| format!("\t{}", self::meta(m))).unwrap_or_default();
-        return format!("{}\t{:016x}{said}\n", path.display(), bytes_hash(&std::fs::read(path).unwrap_or_default()));
+        return format!(
+            "{}\t{:016x}{said}\n",
+            path.display(),
+            bytes_hash(&crate::util::read_whole(path).unwrap_or_default())
+        );
     }
     fn names(dir: &Path, deep: bool, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -1491,7 +1500,7 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
     // the dump's only when the pass read the format: one dumped aside is still being written
     let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| PathBuf::from(format!("{}.fls", f.display())))];
     let store = fmt.and_then(Path::parent).unwrap_or(keep);
-    let text: String = fls.iter().flatten().map(|f| std::fs::read_to_string(f).unwrap_or_default()).collect();
+    let text: String = fls.iter().flatten().map(|f| crate::util::read_to_string(f).unwrap_or_default()).collect();
     let mut files: Vec<PathBuf> = text
         .lines()
         .filter_map(|l| l.strip_prefix("INPUT ").or_else(|| l.strip_prefix("OUTPUT ")))
@@ -1521,7 +1530,7 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
 /// The status of the build whose key in `done` still holds: head `head`, every stamp unchanged.
 #[cfg(unix)]
 fn current(done: &Path, head: &str) -> Option<i32> {
-    let key = std::fs::read_to_string(done).ok()?;
+    let key = crate::util::read_to_string(done).ok()?;
     let (raw, rest) = key.strip_prefix(head)?.split_once('\n')?;
     let written = std::fs::metadata(done).and_then(|m| m.modified()).ok();
     holds(rest, written).then(|| raw.parse().ok()).flatten()
@@ -1584,7 +1593,7 @@ fn warmed(
             let done = done.clone();
             move || {
                 use std::io::{Read, Seek};
-                let Ok(mut f) = std::fs::File::open(&out) else { return };
+                let Ok(mut f) = crate::util::open(&out) else { return };
                 let _ = f.seek(std::io::SeekFrom::Start(from));
                 let mut chunk = [0u8; 4096];
                 loop {
@@ -1602,7 +1611,7 @@ fn warmed(
         let _ = tail.join();
         let status = status?;
         if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-            eprintln!("$ {} (warm)", command.join(" "));
+            eprintln!("$ {} (warm)", crate::util::one_line(&command.join(" ")));
         }
         return Some(status);
     }
@@ -1660,7 +1669,8 @@ fn tools(
     trusted: bool,
 ) -> Result<(Vec<String>, Vec<String>, bool), String> {
     // files only: a device or a pipe an `.aux` names never ends
-    let load = |p: PathBuf| if p.is_file() { std::fs::read_to_string(p).unwrap_or_default() } else { String::new() };
+    let load =
+        |p: PathBuf| if p.is_file() { crate::util::read_to_string(p).unwrap_or_default() } else { String::new() };
     let read = |name: &str| load(at.join(name));
     let text = |ext: &str| read(&format!("{job}.{ext}"));
     // the files a tool reads beside the document, as it names them: their edits rerun it
@@ -1762,9 +1772,9 @@ fn tools(
             let stamp = keep.join(format!("{job}.{}-{}", t.program, t.output));
             let hash = format!("{:016x}", bytes_hash(t.input.as_bytes()));
             let missing = !at.join(&t.output).is_file();
-            let stale = missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash);
+            let stale = missing || crate::util::read_to_string(&stamp).ok().as_deref() != Some(&hash);
             // a failure of this very input, kept by an earlier run
-            let broke = std::fs::read_to_string(stamp.with_extension("failed")).ok();
+            let broke = crate::util::read_to_string(stamp.with_extension("failed")).ok();
             let broke = broke.filter(|b| b.starts_with(&hash)).and_then(|b| Some(b.split_once('\n')?.1.to_string()));
             (t, stamp, hash, missing, stale && broke.is_none(), broke)
         })
@@ -1807,7 +1817,7 @@ fn tools(
         super::board::feed(&output);
         let board = Board::new();
         if !quiet_here(&board) {
-            super::board::echo(&output);
+            super::board::echo(&mut Vec::new(), &output);
         }
         if let Some(why) = failure {
             did.push(format!("{name} failed"));
@@ -1833,7 +1843,7 @@ fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, boo
     if !matches!(program, "bibtex" | "biber") {
         return (Vec::new(), false);
     }
-    let blg = std::fs::read_to_string(at.join(format!("{stem}.blg"))).unwrap_or_default();
+    let blg = crate::util::read_to_string(at.join(format!("{stem}.blg"))).unwrap_or_default();
     let file = |name: &str| [at, dir].map(|d| d.join(name)).into_iter().find(|p| p.is_file());
     let (mut out, mut erred) = (Vec::new(), false);
     let mut say = |path: &Path, line: u64, error: bool, message: String, read: &str| {
@@ -1861,7 +1871,7 @@ fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, boo
         for l in lines {
             if let Some((name, _)) = l.split_once("data source '").and_then(|(_, n)| n.split_once('\'')) {
                 let entries =
-                    |p: &PathBuf| crate::plugins::bib::entries(&std::fs::read_to_string(p).unwrap_or_default());
+                    |p: &PathBuf| crate::plugins::bib::entries(&crate::util::read_to_string(p).unwrap_or_default());
                 source = file(name).map(|p| (p.clone(), entries(&p)));
                 continue;
             }
@@ -2025,13 +2035,13 @@ impl Dump {
     /// A key line: the path as the recorder wrote it (relative for the project's own files, so a
     /// copy elsewhere keeps the key) and its content hash in `dir`.
     fn stamp(dir: &Path, path: &str) -> String {
-        format!("{path}\t{:016x}\n", bytes_hash(&std::fs::read(dir.join(path)).unwrap_or_default()))
+        format!("{path}\t{:016x}\n", bytes_hash(&crate::util::read_whole(dir.join(path)).unwrap_or_default()))
     }
 
     /// The key's lines after its head, if it is this preamble's and every file the dump read
     /// (but the main one) is unchanged.
     fn fresh(&self) -> Option<String> {
-        let stored = std::fs::read_to_string(self.key()).ok()?;
+        let stored = crate::util::read_to_string(self.key()).ok()?;
         let rest = stored.strip_prefix(&self.head)?;
         let same = |l: &str| {
             // a note, not a file's line: those have a tab
@@ -2133,7 +2143,7 @@ impl Dump {
 
     /// The running dump's process (its group) and since when it runs, as it wrote them in its lock.
     fn holder(&self) -> (Option<u32>, Option<std::time::SystemTime>) {
-        let text = std::fs::read_to_string(self.at("dumping")).unwrap_or_default();
+        let text = crate::util::read_to_string(self.at("dumping")).unwrap_or_default();
         let mut words = text.split_whitespace().map(|w| w.parse::<u64>().ok());
         let pid = words.next().flatten().map(|p| p as u32);
         let since = words.next().flatten().map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
@@ -2146,7 +2156,7 @@ impl Dump {
         let Some(lock) = self.lock().filter(|_| self.done().is_none()) else { return false };
         drop(lock);
         // no key until the dump is done: one that ends early is started again, a few times
-        let tries = std::fs::read_to_string(self.at("tries")).ok().and_then(|t| t.trim().parse::<u32>().ok());
+        let tries = crate::util::read_to_string(self.at("tries")).ok().and_then(|t| t.trim().parse::<u32>().ok());
         if tries.unwrap_or(0) >= TRIES {
             let why =
                 format!("{UNUSABLE}: {TRIES} dumps ended without a format, see {}\n", self.at("dump.err").display());
@@ -2175,7 +2185,7 @@ impl Dump {
     /// longest prefix that does (bisecting its lines, the first error's line first); passes read
     /// the rest. The first failure's log stays beside the format.
     pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path, shell: bool) {
-        let Ok(source) = std::fs::read(dir.join(file)) else { return };
+        let Ok(source) = crate::util::read_whole(dir.join(file)) else { return };
         let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep, shell) else { return };
         // a build or a pass asking for the format holds the lock a moment: wait that out
         let mut lock = None;
@@ -2208,7 +2218,7 @@ impl Dump {
         let whole = dump.attempt(None, &run);
         let mut note = None;
         if let Some(why) = &whole {
-            let _ = std::fs::copy(dump.at("log"), dump.at("failed.log"));
+            let _ = crate::util::copy(dump.at("log"), dump.at("failed.log"));
             let lines = cuts(&dump.preamble);
             // try the cut before the first error's line, else bisect: prefixes that dump are downward closed
             let hint = dump.erred_at().and_then(|l| lines.iter().rposition(|&c| c as u64 <= l));
@@ -2233,7 +2243,7 @@ impl Dump {
                 None => format!("{UNUSABLE}: {why}"),
             });
         }
-        let fls = std::fs::read_to_string(dump.at("fls")).unwrap_or_default();
+        let fls = crate::util::read_to_string(dump.at("fls")).unwrap_or_default();
         let mut inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
         inputs.sort_unstable();
         inputs.dedup();
@@ -2321,7 +2331,7 @@ impl Dump {
             args.extend(self.shell.then(|| "-shell-escape".to_string()));
             args.push(probe.display().to_string());
             let ran = written && run("pdflatex", &args.iter().map(String::as_str).collect::<Vec<_>>());
-            let log = std::fs::read_to_string(at.join(format!("{job}.log"))).unwrap_or_default();
+            let log = crate::util::read_to_string(at.join(format!("{job}.log"))).unwrap_or_default();
             let _ = std::fs::remove_dir_all(&at);
             let errors: Vec<String> =
                 parse_log(&log, &self.dir).into_iter().filter(|l| l.error).map(|l| l.message).collect();
@@ -2344,7 +2354,7 @@ impl Dump {
     /// `satex --compile-format DIR FILE JOB ROOT KEEP [shell]`: the engine's option that reads the
     /// format, when a pass may now. A latexmk pass asks as it starts.
     pub fn ask(dir: &Path, file: &str, job: &str, root: &Path, keep: &Path, shell: bool) -> Option<String> {
-        let source = std::fs::read(dir.join(file)).ok()?;
+        let source = crate::util::read_whole(dir.join(file)).ok()?;
         let dump = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, root, shell)?;
         let link = dump.linked(keep).display().to_string();
         (dump.usable() && !link.contains(char::is_whitespace)).then(|| {
@@ -2355,13 +2365,13 @@ impl Dump {
 
     /// Marks the format unusable: a pass that read it broke where a pass on the preamble does not.
     fn refuse(&self) {
-        let key = std::fs::read_to_string(self.key()).unwrap_or_default();
+        let key = crate::util::read_to_string(self.key()).unwrap_or_default();
         let _ = std::fs::write(self.key(), format!("{key}{UNUSABLE}: broke a pass\n"));
     }
 
     /// The dump's log: what the preamble said while the format was dumped.
     fn said(&self) -> String {
-        std::fs::read_to_string(self.at("log")).unwrap_or_default()
+        crate::util::read_to_string(self.at("log")).unwrap_or_default()
     }
 }
 
@@ -2589,7 +2599,7 @@ fn follow(at: &Path, job: &str, named: Option<(String, String)>) -> Followed {
     let ended = done.clone();
     let thread = std::thread::spawn(move || {
         let pause = || std::thread::sleep(std::time::Duration::from_millis(2));
-        let open = || std::fs::File::open(&busy).or_else(|_| std::fs::File::open(&plain));
+        let open = || crate::util::open(&busy).or_else(|_| crate::util::open(&plain));
         let mut data = loop {
             let last = ended.load(Ordering::SeqCst);
             match open() {
@@ -2720,10 +2730,9 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         // hidden, latexmk's notes still say its steps and what it failed on
-        .stderr(match quiet {
-            true if program == "latexmk" => std::process::Stdio::piped(),
+        .stderr(match quiet && program != "latexmk" {
             true => std::process::Stdio::null(),
-            false => std::process::Stdio::inherit(),
+            false => std::process::Stdio::piped(),
         })
         .spawn()
         .map_err(|e| match e.kind() {
@@ -2733,26 +2742,33 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     super::board::ENGINE.store(child.id(), std::sync::atomic::Ordering::SeqCst);
     let errors = child.stderr.take().map(|mut piped| {
         std::thread::spawn(move || {
-            let mut chunk = [0u8; 4096];
+            let (mut chunk, mut held) = ([0u8; 4096], Vec::new());
             while let Ok(n @ 1..) = std::io::Read::read(&mut piped, &mut chunk) {
-                super::board::feed(&chunk[..n]);
+                match quiet {
+                    true => super::board::feed(&chunk[..n]),
+                    false => super::board::echo(&mut held, &chunk[..n]),
+                }
             }
         })
     });
     super::board::ECHO.store(!quiet, std::sync::atomic::Ordering::SeqCst);
     if let Some(mut piped) = child.stdout.take() {
-        let mut chunk = [0u8; 4096];
+        let (mut chunk, mut held) = ([0u8; 4096], Vec::new());
         while let Ok(n @ 1..) = std::io::Read::read(&mut piped, &mut chunk) {
             super::board::feed(&chunk[..n]);
             if !quiet {
-                super::board::echo(&chunk[..n]);
+                super::board::echo(&mut held, &chunk[..n]);
             }
         }
     }
     let status = child.wait().map_err(|e| format!("cannot run {program}: {e}"));
     super::board::ENGINE.store(0, std::sync::atomic::Ordering::SeqCst);
-    // not joined: an engine snapshot waiting for the next build holds the pipe open for hours
-    drop(errors);
+    // what it said last is still read, but never waited for: an engine snapshot waiting for the next build holds the
+    // pipe open for hours
+    let ended = std::time::Instant::now();
+    while errors.as_ref().is_some_and(|e| !e.is_finished()) && ended.elapsed().as_millis() < 100 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     status
 }
 

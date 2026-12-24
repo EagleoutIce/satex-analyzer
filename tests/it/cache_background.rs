@@ -42,6 +42,23 @@ fn files(dir: &Path, part: &str) -> Vec<String> {
     found
 }
 
+/// Intuition: an engine that cannot run the kernel can load no package on it, so its packages fail at once. Bug pinned:
+/// each package built the kernel anew first, about 200 times for plain `tex`, over an hour in the background.
+#[test]
+fn an_engine_without_a_kernel_tries_no_package() {
+    let (dir, cfg) = setup("no-kernel");
+    for kernel in walk(&dir).into_iter().filter(|p| p.ends_with("latex.ltx")) {
+        std::fs::remove_file(kernel).unwrap();
+    }
+    let mut out = Vec::new();
+    background::run(&cfg, &[], true, &mut out).expect("the builder");
+    let log = String::from_utf8(out).unwrap();
+    assert!(log.contains("no latex.ltx was found"), "{log}");
+    assert!(log.contains("failed: this engine has no kernel to load it in"), "{log}");
+    assert!(!dir.join("cache/index/cache-index-demo.tex").exists(), "demo was run: {log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The builder prepares the kernel, then the packages, and stamps the directory done. A rerun
 /// finds all fresh, so a stop or crash resumes. The builder takes no build lock. A foreground
 /// run does, which shows the check would see one.

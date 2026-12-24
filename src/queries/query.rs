@@ -3762,17 +3762,17 @@ pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)>
             continue;
         }
         for key in occurrence.key.split(',').map(str::trim).filter(|k| !k.is_empty()) {
-            if !text.contains(key) {
+            // a picture's key is the file TeX found: the text may leave out its folder (`\graphicspath`) and extension
+            let (found, spelled) = match occurrence.kind {
+                OccKind::Bibliography => (main_dir.join(format!("{key}.bib")), Some(key)),
+                _ => (
+                    occurrence.detail.as_deref().map_or_else(|| main_dir.join(key), PathBuf::from),
+                    Path::new(key).file_stem().and_then(|stem| stem.to_str()),
+                ),
+            };
+            if !spelled.is_some_and(|name| text.contains(name)) || !found.is_file() || !local(&found) {
                 continue;
             }
-            let candidates: Vec<PathBuf> = if occurrence.kind == OccKind::Bibliography {
-                vec![main_dir.join(format!("{key}.bib"))]
-            } else if Path::new(key).extension().is_some() {
-                vec![main_dir.join(key)]
-            } else {
-                ["pdf", "png", "jpg", "jpeg", "eps"].iter().map(|ext| main_dir.join(format!("{key}.{ext}"))).collect()
-            };
-            let Some(found) = candidates.into_iter().find(|p| p.is_file() && local(p)) else { continue };
             if seen.insert(canonical(&found)) {
                 let relative = relative_to_main(&found);
                 out.push((found, relative));

@@ -226,7 +226,7 @@ pub(crate) fn content_hash(path: &Path) -> Option<u64> {
         return Some(*hash);
     }
     drop(memo);
-    let hash = bytes_hash(&std::fs::read(path).ok()?);
+    let hash = bytes_hash(&crate::util::read(path).ok()?);
     let mut memo = crate::util::lock(&HASHES);
     memo.known.insert(path.to_path_buf(), (stamp, hash));
     memo.dirty = true;
@@ -845,7 +845,7 @@ impl Format {
     ) -> Option<Format> {
         content_hash(source)?;
         let hashes = files.iter().map(|(path, _)| content_hash(Path::new(path))).collect();
-        let lines = files.iter().filter_map(|(path, _)| std::fs::read(path).ok());
+        let lines = files.iter().filter_map(|(path, _)| crate::util::read(path).ok());
         let lines = lines.map(|text| text.iter().filter(|&&c| c == b'\n').count() as u64).sum();
         let files = files.into_iter().map(|(path, kind)| (roots.encode(&path), kind)).collect();
         let (mut numbers, mut macros, mut bindings): (Vec<Numbers>, Vec<_>, Vec<_>) = Default::default();

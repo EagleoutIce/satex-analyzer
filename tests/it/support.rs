@@ -407,6 +407,23 @@ pub fn poll(bound: std::time::Duration, mut done: impl FnMut() -> bool) -> bool 
     }
 }
 
+/// Runs `command` with no input, killed after `bound` on an idle machine: its code (`None` for a signal or the kill)
+/// and all it says, kept in the file `said`.
+pub fn said_within(
+    command: &mut std::process::Command,
+    said: &Path,
+    bound: std::time::Duration,
+) -> (Option<i32>, String) {
+    let out = std::fs::File::create(said).unwrap();
+    command.stdin(std::process::Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out);
+    let mut child = command.spawn().unwrap();
+    let mut code = None;
+    if !poll(bound, || child.try_wait().unwrap().inspect(|status| code = status.code()).is_some()) {
+        let _ = (child.kill(), child.wait());
+    }
+    (code, String::from_utf8_lossy(&std::fs::read(said).unwrap()).into_owned())
+}
+
 /// Recreate `dir` empty. Used to give each test its own scratch directory.
 pub fn scratch_dir(dir: PathBuf) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);

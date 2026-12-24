@@ -90,7 +90,7 @@ fn release(name: &str, u: &UpdatesConfig, dir: Option<&Path>) -> Result<(Value, 
     let url = u.index.replace("{name}", name);
     let file = dir.map(|d| d.join(format!("{name}.json")));
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let cached = file.as_ref().and_then(|f| serde_json::from_slice::<Value>(&std::fs::read(f).ok()?).ok());
+    let cached = file.as_ref().and_then(|f| serde_json::from_slice::<Value>(&crate::util::read_whole(f).ok()?).ok());
     let cached = cached.filter(|c| c["url"] == url);
     let at = cached.as_ref().and_then(|c| c["fetched"].as_i64()).unwrap_or_default();
     match cached {
@@ -126,7 +126,7 @@ fn limits(u: &UpdatesConfig) -> TemplatesConfig {
 /// The body at `url`: a `file://` path is read, anything else needs `updates.fetch`.
 fn bytes(url: &str, u: &UpdatesConfig) -> Result<Vec<u8>, String> {
     if let Some(p) = crate::util::url::from_file_url(url) {
-        return std::fs::read(p).map_err(|e| format!("{url}: {e}"));
+        return crate::util::read_whole(p).map_err(|e| format!("{url}: {e}"));
     }
     if !u.fetch {
         return Err(format!("{url}: fetching is off (`updates.fetch`)"));

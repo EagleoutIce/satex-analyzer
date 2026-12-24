@@ -728,6 +728,7 @@ impl Recording {
             }
             // What the encoding leaves out is this run's own.
             copy.timings = std::mem::take(&mut analysis.timings);
+            copy.settings = std::mem::take(&mut analysis.settings);
             (copy.started, copy.hot) = (analysis.started, analysis.hot.take());
             copy.package_caches.push(("document".into(), self.file.display().to_string(), "stored".into()));
             *analysis = copy;

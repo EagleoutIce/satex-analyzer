@@ -52,7 +52,7 @@ pub fn warm(root: &Path, examples: &Path) {
                 .into_iter()
                 .flatten()
                 .flatten()
-                .all(|e| std::fs::copy(e.path(), dir.join(e.file_name())).is_ok());
+                .all(|e| crate::util::copy(e.path(), dir.join(e.file_name())).is_ok());
         let satex = std::env::current_exe().map(|e| e.with_file_name("satex"));
         if let (true, Ok(satex)) = (copied, satex) {
             // Example by example, each stopped and taken again later when the page asks for a build.
@@ -82,7 +82,7 @@ fn mains(dir: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("\\documentclass")))
+        .filter(|e| crate::util::read_to_string(e.path()).is_ok_and(|t| t.contains("\\documentclass")))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n.ends_with(".tex"))
         .collect();
@@ -151,7 +151,7 @@ pub fn respond(
     match file.filter(|f| root.canonicalize().is_ok_and(|r| f.starts_with(r)) && f.is_file()) {
         Some(f) => {
             let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-            let bytes = std::fs::read(&f)?;
+            let bytes = crate::util::read_whole(&f)?;
             inert(stream, method, &name, bytes)
         }
         None => status(stream, "404 Not Found", ""),
@@ -169,7 +169,7 @@ fn render(root: &Path, pdf: &[u8]) -> Option<Vec<u8>> {
         .current_dir(&dir)
         .status()
         .is_ok_and(|s| s.success());
-    let png = ok.then(|| std::fs::read(dir.join("page.png")).ok()).flatten();
+    let png = ok.then(|| crate::util::read_whole(dir.join("page.png")).ok()).flatten();
     let _ = std::fs::remove_dir_all(&dir);
     png
 }
@@ -208,7 +208,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     for (file, name) in &copied {
         let to = dir.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
-        match std::fs::copy(file, &to) {
+        match crate::util::copy(file, &to) {
             // gone since the listing (a build or an editor renamed it): the build goes without it
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             r => _ = r.map_err(|e| format!("{}: {e}", file.display()))?,
@@ -284,7 +284,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     }
     let wrote = Wrote::of(&work, main);
     let pdf = work.join(wrote.file("pdf"));
-    let log = std::fs::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
+    let log = crate::util::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
     let gave = pdf.is_file() && !no_output(&log);
     let (labels, keys) = if gave {
         // A page with pdf.js draws the pages itself, as they come into view (`pages: false`)
@@ -360,7 +360,10 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
             continue;
         }
         if [".log", ".blg", ".ilg"].iter().any(|e| name.ends_with(e)) {
-            logs.insert(name.clone(), json!(String::from_utf8_lossy(&std::fs::read(&entry).unwrap_or_default())));
+            logs.insert(
+                name.clone(),
+                json!(String::from_utf8_lossy(&crate::util::read_whole(&entry).unwrap_or_default())),
+            );
         }
         outputs.push(json!({ "name": name, "size": entry.metadata().map(|m| m.len()).unwrap_or(0) }));
     }
@@ -478,7 +481,7 @@ fn fill(w: &Path, dir: &Path) -> std::io::Result<()> {
         }
         let to = w.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(w))?;
-        crate::cli::warm::put(&to, &std::fs::read(&from)?)?;
+        crate::cli::warm::put(&to, &crate::util::read_whole(&from)?)?;
     }
     Ok(())
 }
@@ -498,7 +501,7 @@ fn mirror(w: &Path, dir: &Path) -> std::io::Result<()> {
         }
         let to = dir.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(dir))?;
-        std::fs::copy(&from, &to)?;
+        crate::util::copy(&from, &to)?;
     }
     Ok(())
 }
@@ -511,7 +514,7 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
     let last = builds
         .into_iter()
         .rev()
-        .find(|b| b != dir && std::fs::read_to_string(b.join(LINEAGE)).is_ok_and(|l| l == lineage));
+        .find(|b| b != dir && crate::util::read_to_string(b.join(LINEAGE)).is_ok_and(|l| l == lineage));
     let _ = std::fs::write(dir.join(LINEAGE), lineage);
     // a first build starts from the project's own (its .aux, .bbl, .toc): fewer passes, as latexmk
     // gets from its directory. Not its build state: that names the project's files, not this copy's.
@@ -529,7 +532,7 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
             let (from, name) = (e.path(), e.file_name());
             let ext = from.extension().and_then(|e| e.to_str()).unwrap_or_default();
             if e.file_type().is_ok_and(|t| t.is_file()) && crate::cli::compile::rests(ext) && !to.join(&name).exists() {
-                let _ = std::fs::copy(&from, to.join(&name));
+                let _ = crate::util::copy(&from, to.join(&name));
             }
         }
         return;
@@ -547,7 +550,7 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
         let to = dir.join(name);
         let _ = std::fs::create_dir_all(to.parent().unwrap_or(dir));
         // a format is only read: linked, not copied
-        let _ = std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(drop));
+        let _ = std::fs::hard_link(&from, &to).or_else(|_| crate::util::copy(&from, &to).map(drop));
     }
 }
 
@@ -568,7 +571,7 @@ fn request_key(request: &Value) -> String {
 fn kept(root: &Path, key: &str) -> Option<Value> {
     std::fs::read_dir(root).ok()?.find_map(|d| {
         let mut answer: Value =
-            serde_json::from_slice(&std::fs::read(d.ok()?.path().join("answer.json")).ok()?).ok()?;
+            serde_json::from_slice(&crate::util::read_whole(d.ok()?.path().join("answer.json")).ok()?).ok()?;
         (answer["key"] == key && answer["error"].is_null()).then(|| {
             answer["cached"] = json!(true);
             answer
@@ -698,7 +701,7 @@ fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
         if ours(&name) || name.starts_with("slice/") {
             continue;
         }
-        let bytes = std::fs::read(&path)?;
+        let bytes = crate::util::read_whole(&path)?;
         let (sum, size, at) = (crc(&bytes), bytes.len() as u32, out.len() as u32);
         // version 2.0, no flags, stored, no time; the sizes, the name
         let common = |head: &mut Vec<u8>| {
@@ -1065,7 +1068,7 @@ mod tests {
         assert_eq!(out.unwrap_err().to_string(), "stopped");
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "the stop waited for the build's end");
         for name in ["inner", "outer"] {
-            let pid = std::fs::read_to_string(dir.join(name)).unwrap();
+            let pid = crate::util::read_to_string(dir.join(name)).unwrap();
             let gone = || !runs(pid.trim());
             let waited = (0..200).any(|_| {
                 gone() || {

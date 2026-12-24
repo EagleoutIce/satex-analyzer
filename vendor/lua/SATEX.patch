@@ -1150,6 +1150,53 @@ at the state's close leaves no message on the stack, which overflowed.
  } global_State;
  
  
+--- lua-5.3.6/ldebug.c
++++ lua-5.3.6/ldebug.c
+@@ -685,6 +685,13 @@
+   if (g->satex_left < 0 || units > SATEX_PERIOD) L->hookcount = 1;
+ }
+ 
++/* Notes that the run met the end of its memory, and ends it.  For code that
++** calls the allocator itself: 'luaM_realloc_' notes its own. */
++int satex_nomemory (lua_State *L) {
++  G(L)->satex_full = 1;
++  luaG_runerror(L, "not enough memory");
++}
++
+ /* Counts, and ends the run past its limits.  Every instruction after that
+ ** ends it again, so no 'pcall', coroutine or finalizer goes on. */
+ void satex_spend (lua_State *L, size_t units) {
+@@ -692,8 +699,7 @@
+   if (g->satex_until != 0 && (lua_Integer)time(NULL) >= g->satex_until)
+     g->satex_left = -1;
+   satex_charge(L, units);
+-  if (g->satex_full)
+-    luaG_runerror(L, "not enough memory");
++  if (g->satex_full) satex_nomemory(L);
+   if (g->satex_left < 0)
+     luaG_runerror(L, "satex: step limit");
+ }
+--- lua-5.3.6/lauxlib.c
++++ lua-5.3.6/lauxlib.c
+@@ -476,7 +476,7 @@
+   void *temp = allocf(ud, box->box, box->bsize, newsize);
+   if (temp == NULL && newsize > 0) {  /* allocation error? */
+     resizebox(L, idx, 0);  /* free buffer */
+-    luaL_error(L, "not enough memory for buffer allocation");
++    satex_nomemory(L);
+   }
+   box->box = temp;
+   box->bsize = newsize;
+--- lua-5.3.6/lua.h
++++ lua-5.3.6/lua.h
+@@ -329,6 +329,7 @@
+ LUA_API void  (satex_charge) (lua_State *L, size_t units);
+ LUA_API void  (satex_spend) (lua_State *L, size_t units);
+ LUA_API int   (satex_limit) (lua_State *L);
++LUA_API int   (satex_nomemory) (lua_State *L);
+ LUA_API void  (lua_len)    (lua_State *L, int idx);
+ 
+ LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);
 --- lpeg/lpvm.c
 +++ lpeg/lpvm.c
 @@ -237,8 +237,10 @@
@@ -1185,6 +1232,27 @@ at the state's close leaves no message on the stack, which overflowed.
 +
 +/* satex: the work a run may do (vendor/lua/ldebug.c 'satex_spend') */
 +LUA_API void  (satex_spend) (lua_State *L, size_t units);
+ LUA_API void  (lua_len)    (lua_State *L, int idx);
+ 
+ LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);
+--- lpeg/lpcode.c
++++ lpeg/lpcode.c
+@@ -395,7 +395,7 @@
+ static void finishrelcode (lua_State *L, Pattern *p, Instruction *block,
+                                          int size) {
+   if (block == NULL)
+-    luaL_error(L, "not enough memory");
++    satex_nomemory(L);
+   block->codesize = size;
+   p->code = (Instruction *)block + 1;
+ }
+--- lpeg/lua.h
++++ lpeg/lua.h
+@@ -323,6 +323,7 @@
+ 
+ /* satex: the work a run may do (vendor/lua/ldebug.c 'satex_spend') */
+ LUA_API void  (satex_spend) (lua_State *L, size_t units);
++LUA_API int   (satex_nomemory) (lua_State *L);
  LUA_API void  (lua_len)    (lua_State *L, int idx);
  
  LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);

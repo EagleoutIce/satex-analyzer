@@ -508,7 +508,7 @@ fn read_request(request: &str) -> Result<String, String> {
         static PIPED: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
         return PIPED.get_or_init(|| std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())).clone();
     }
-    std::fs::read_to_string(request).map_err(|e| format!("{request}: {e}"))
+    crate::util::open_given(request.as_ref()).and_then(std::io::read_to_string).map_err(|e| format!("{request}: {e}"))
 }
 
 /// A JSON value read the way `--set path=value` reads it: a string as written (no quotes to strip),

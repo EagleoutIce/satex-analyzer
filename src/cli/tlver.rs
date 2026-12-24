@@ -103,7 +103,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
         }
         Action::Pack { out } => {
             extract::pack(&dir, out)?;
-            format!("{} ({})\n", out.display(), crate::util::digest::sha256(&std::fs::read(out)?))
+            format!("{} ({})\n", out.display(), crate::util::digest::sha256(&crate::util::read_whole(out)?))
         }
         Action::Fetch { url, sha256: want } => {
             // a server's own checksum vouches for nothing: another address than satex's release needs one known before
@@ -129,7 +129,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             summary(&store, &path)
         }
         Action::Report { files } => {
-            let db = tlver::Db::open(std::fs::read(dir.join("db.tlv"))?)?;
+            let db = tlver::Db::open(crate::util::read_whole(dir.join("db.tlv"))?)?;
             let mut out = String::new();
             for (i, v) in db.versions().iter().enumerate() {
                 let shipped = db.packages().iter().filter(|(_, p)| p.presence.present.has(i)).count();
@@ -276,7 +276,9 @@ const MAX_PACK: u64 = 512 << 20;
 /// An `https://` URL's bytes through `curl`, or a local file's.
 fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if !url.contains("://") {
-        return Ok(std::fs::read(url)?);
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut crate::util::open_given(url.as_ref())?, &mut bytes)?;
+        return Ok(bytes);
     }
     let out = std::process::Command::new("curl")
         .args([

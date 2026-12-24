@@ -395,7 +395,7 @@ static void codegen (CompileState *compst, TTree *tree, int opt, int tt,
 static void finishrelcode (lua_State *L, Pattern *p, Instruction *block,
                                          int size) {
   if (block == NULL)
-    luaL_error(L, "not enough memory");
+    satex_nomemory(L);
   block->codesize = size;
   p->code = (Instruction *)block + 1;
 }

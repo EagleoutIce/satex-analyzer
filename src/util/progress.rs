@@ -521,7 +521,7 @@ pub fn title(name: &str, keep: Option<PathBuf>) {
     }
     let mut bars = lock(&BARS);
     (bars.title, bars.keep) = (name.to_string(), keep);
-    let read = |at: PathBuf| std::fs::read_to_string(at).unwrap_or_default();
+    let read = |at: PathBuf| crate::util::read_to_string(at).unwrap_or_default();
     let kept = bars.keep.iter().map(|at| read(at.with_file_name(KERNEL_TIME)) + &read(at.clone())).collect::<String>();
     bars.total.last = kept.lines().filter_map(kept_time).collect();
 }

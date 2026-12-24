@@ -264,7 +264,7 @@ pub fn file(
     let zipped = file.with_file_name(format!("{name}.gz"));
     // A page `fill` changes goes out as it is.
     let encoded = req.gzip() && zipped.is_file() && !name.ends_with(".html");
-    let body = std::fs::read(if encoded { &zipped } else { &file })?;
+    let body = crate::util::read_whole(if encoded { &zipped } else { &file })?;
     let body = if encoded { body } else { fill(&name, body) };
     send(stream, &req.method, &name, cache_control(&name), encoded, body)
 }
@@ -317,7 +317,7 @@ pub fn bind(port: u16) -> Result<std::net::TcpListener, String> {
 /// `patch`. With `src` (doc/site), the page's body is `src/play.html` and
 /// the worker `src/worker.ts` (transpiled), so a source edit shows without a site build.
 pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json::Value)) -> Option<Vec<u8>> {
-    let built = std::fs::read_to_string(site.join("play/index.html")).ok()?;
+    let built = crate::util::read_to_string(site.join("play/index.html")).ok()?;
     let marker = "id=\"satex-play\" type=\"application/json\">";
     let m = built.find(marker)? + marker.len();
     let end = m + built[m..].find("</script>")?;
@@ -326,7 +326,7 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
         manifest["worker"] = String::from_utf8(source("worker.js", src)?.1).ok()?.into();
         // The playground's defaults from the source schema, as build.py takes them (a map's: its keys' defaults).
         let schema: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(src.join("../../satex.schema.json")).ok()?).ok()?;
+            serde_json::from_slice(&crate::util::read_whole(src.join("../../satex.schema.json")).ok()?).ok()?;
         let defaults = schema["properties"]["playground"]["properties"].as_object()?.iter().map(|(k, p)| {
             let keys = p["properties"].as_object().map(|m| m.iter().map(|(n, q)| (n.clone(), q["default"].clone())));
             (k.clone(), p.get("default").cloned().or_else(|| keys.map(|m| m.collect())).unwrap_or_default())
@@ -339,7 +339,7 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
         return Some(format!("{}{json}{}", &built[..m], &built[end..]).into_bytes());
     };
     let (lo, hi) = (built.find("<main>")? + 6, built.find("</main>")?);
-    let body = std::fs::read_to_string(src.join("play.html")).ok()?;
+    let body = crate::util::read_to_string(src.join("play.html")).ok()?;
     let filled = fill(
         &body,
         |key| match key {
@@ -399,13 +399,14 @@ pub fn source(path: &str, src: &Path) -> Option<(String, Vec<u8>)> {
             std::env::var_os("ESBUILD").map_or(if local.is_file() { local } else { "esbuild".into() }, PathBuf::from);
         let out = std::process::Command::new(tool)
             .args(["--loader=ts", "--format=iife", "--log-level=error"])
-            .stdin(std::fs::File::open(&ts).ok()?)
+            .stdin(crate::util::open(&ts).ok()?)
             .output()
             .ok()?;
         return out.status.success().then(|| (name.to_string(), out.stdout));
     }
     let file: PathBuf = src.join(format!("{stem}.{ext}"));
-    (matches!(ext, "css" | "js") && file.is_file()).then(|| (name.to_string(), std::fs::read(file).unwrap_or_default()))
+    (matches!(ext, "css" | "js") && file.is_file())
+        .then(|| (name.to_string(), crate::util::read_whole(file).unwrap_or_default()))
 }
 
 #[cfg(test)]

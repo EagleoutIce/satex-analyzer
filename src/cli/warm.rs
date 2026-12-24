@@ -42,7 +42,7 @@ fn read(keep: &Path) -> Option<Record> {
 }
 
 fn read_at(record: &Path) -> Option<Record> {
-    let text = std::fs::read_to_string(record).ok()?;
+    let text = crate::util::read_to_string(record).ok()?;
     let mut lines = text.lines();
     let pid = lines.next()?.parse().ok()?;
     let minute = lines.next()?.parse().ok()?;
@@ -131,7 +131,8 @@ pub fn reap(keep: &Path) {
     // a taken engine runs on: this process stays its parent until it ends
     let _ = child.wait();
     // the engine's directory: the spec's first line
-    let cwd = std::fs::read_to_string(keep.join(DIR).join(SPEC)).ok().and_then(|s| s.lines().next().map(PathBuf::from));
+    let cwd =
+        crate::util::read_to_string(keep.join(DIR).join(SPEC)).ok().and_then(|s| s.lines().next().map(PathBuf::from));
     unrecorded(&r, cwd.as_deref());
 }
 
@@ -151,7 +152,7 @@ fn unrecorded(r: &Record, cwd: Option<&Path>) {
 
 /// The engine of `keep`'s spec, started here: its record written, its parent this process.
 fn spawn(keep: &Path) -> Option<std::process::Child> {
-    let spec = std::fs::read_to_string(keep.join(DIR).join(SPEC)).ok()?;
+    let spec = crate::util::read_to_string(keep.join(DIR).join(SPEC)).ok()?;
     let mut lines = spec.lines();
     let dir = lines.next()?;
     let count: usize = lines.next()?.parse().ok()?;
@@ -252,7 +253,7 @@ fn put_back(path: &Path, dir: &Path, at: &Path) {
     if !is(&keep, |m| m.is_dir()) || !is(&warm, |m| m.is_dir()) || !is(&source, |m| m.is_file()) {
         return;
     }
-    let Ok(text) = std::fs::read(source) else { return };
+    let Ok(text) = crate::util::read_whole(source) else { return };
     if read(&keep).is_some_and(|r| waiting(r.pid, dir)) {
         stop(&keep);
     }
@@ -316,7 +317,7 @@ pub fn take(
         && environment(r.pid).is_some_and(|theirs| theirs == read_by_tex(std::env::vars_os(), env))
         && waiting(r.pid, dir)
         && std::fs::symlink_metadata(dir.join(file)).is_ok_and(|m| m.is_file());
-    let text = usable.then(|| std::fs::read(dir.join(file)).ok()).flatten();
+    let text = usable.then(|| crate::util::read_whole(dir.join(file)).ok()).flatten();
     let Some(text) = text else {
         end(&r);
         return None;
@@ -343,7 +344,7 @@ pub fn take(
         }
     }
     // web2c exits 1 once TeX's history is past warnings (tex.web § 76): an error in the log
-    let failed = std::fs::read_to_string(log).is_ok_and(|l| super::compile::has_error(&l, dir));
+    let failed = crate::util::read_to_string(log).is_ok_and(|l| super::compile::has_error(&l, dir));
     Some(std::os::unix::process::ExitStatusExt::from_raw(i32::from(failed) << 8))
 }
 

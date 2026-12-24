@@ -28,11 +28,14 @@ fn satex(root: &Path) -> Command {
     command
 }
 
-/// `satex compile -f FILE ARGS`: what it said.
+/// `satex compile -f FILE ARGS`: what it said. A build that hangs is stopped and fails.
 fn compile(root: &Path, file: &str, args: &[&str]) -> String {
     let mut command = satex(root);
     command.args(["compile", "-f", file, "--set", "limits.seconds=0", "--set", "compile.explain=false"]).args(args);
-    String::from_utf8_lossy(&command.output().unwrap().stderr).into_owned()
+    let (code, said) =
+        crate::support::said_within(&mut command, &root.join("said"), std::time::Duration::from_secs(60));
+    assert!(code.is_some(), "stopped: {said}");
+    said
 }
 
 fn pwned(root: &Path) -> bool {

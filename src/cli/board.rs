@@ -568,13 +568,14 @@ pub fn pass_started(n: u32, last: Option<Stats>) {
 /// What the engine printed, while a pass runs.
 pub fn feed(bytes: &[u8]) {
     let mut steps = Vec::new();
+    let text = crate::util::tool_text(&String::from_utf8_lossy(bytes));
     {
         let mut live = live();
         live.heard = Some(Instant::now());
         if live.view.now.is_some() {
-            live.meter.feed(bytes);
+            live.meter.feed(text.as_bytes());
         }
-        live.line.push_str(&String::from_utf8_lossy(bytes));
+        live.line.push_str(&text);
         while let Some(i) = live.line.find('\n') {
             let line: String = live.line.drain(..=i).collect();
             let line = line.trim_end().to_string();
@@ -778,11 +779,17 @@ fn draw_line() {
     }
 }
 
-/// What a tool printed, as it is, in the place of the progress line (lines mode).
-pub fn echo(bytes: &[u8]) {
+/// What a tool printed ([`crate::util::tool_text`]) in the place of the progress line (lines mode). `held`: the start
+/// of a character whose rest comes with the next bytes.
+pub fn echo(held: &mut Vec<u8>, bytes: &[u8]) {
+    held.extend_from_slice(bytes);
+    let from_end = |i: &usize| held[held.len() - i];
+    let long = |lead: u8| if lead >= 0xF0 { 4 } else { 3 - usize::from(lead < 0xE0) };
+    let lead = (1..=held.len().min(3)).find(|i| from_end(i) >= 0xC0).filter(|i| *i < long(from_end(i)));
+    let whole: Vec<u8> = held.drain(..held.len() - lead.unwrap_or(0)).collect();
     let mut live = live();
     clear_drawn(&mut live);
-    let _ = std::io::stderr().write_all(bytes);
+    let _ = std::io::stderr().write_all(crate::util::tool_text(&String::from_utf8_lossy(&whole)).as_bytes());
 }
 
 /// A message of the analysis while the build has the terminal (`progress::hold`), as a line of the board's.

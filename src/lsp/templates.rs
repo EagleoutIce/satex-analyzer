@@ -265,9 +265,9 @@ fn fetched(id: &str, fetch: &Fetch, cfg: &TemplatesConfig) -> Result<Provided, S
     let dir = crate::project::paths::cache_dir().map(|d| d.join("satex").join("templates").join(id));
     let now = time::OffsetDateTime::now_utc();
     let cached = dir.as_ref().and_then(|d| {
-        let m: Manifest = serde_json::from_slice(&std::fs::read(d.join("manifest.json")).ok()?).ok()?;
+        let m: Manifest = serde_json::from_slice(&crate::util::read(d.join("manifest.json")).ok()?).ok()?;
         let files: Option<BTreeMap<String, Vec<u8>>> =
-            m.files.iter().map(|f| Some((f.clone(), std::fs::read(d.join(f)).ok()?))).collect();
+            m.files.iter().map(|f| Some((f.clone(), crate::util::read(d.join(f)).ok()?))).collect();
         Some((m, files?))
     });
     let fresh =

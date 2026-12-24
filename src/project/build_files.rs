@@ -287,7 +287,9 @@ fn add_kpse_path(out: &mut Vec<(String, String)>, variable: &str, value: String)
     }
     match out.iter_mut().find(|(name, _)| name == variable) {
         Some((_, existing)) => {
-            existing.push(crate::project::paths::SEPARATOR);
+            if !existing.ends_with(crate::project::paths::SEPARATOR) {
+                existing.push(crate::project::paths::SEPARATOR);
+            }
             existing.push_str(&value);
         }
         None => out.push((variable.to_string(), value)),
@@ -316,10 +318,12 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
             };
             let mut arguments = inner.split(',').map(str::trim);
             let Some(variable) = arguments.next().and_then(quoted_literal) else { continue };
-            let dirs: Vec<String> = arguments.filter_map(quoted_literal).collect();
-            if !dirs.is_empty() {
-                add_kpse_path(&mut out, &variable, dirs.join(&crate::project::paths::SEPARATOR.to_string()));
-            }
+            // each before what is there, as latexmk joins them: TeX's own folders stay in the path
+            let dirs: String = arguments
+                .filter_map(quoted_literal)
+                .map(|dir| dir + &crate::project::paths::SEPARATOR.to_string())
+                .collect();
+            add_kpse_path(&mut out, &variable, dirs);
         }
     }
     out
@@ -384,7 +388,8 @@ mod tests {
     }
 
     /// A latexmkrc names its bundled packages relative to where latexmk runs (`getcwd() . '/lib/pkg'`).
-    /// Pins such a package reported as not installed.
+    /// Pins such a package reported as not installed, and a build that found it but no longer the document: the folders
+    /// took the place of TeX's own.
     #[test]
     fn ensure_path_joins_the_working_directory() {
         let sep = crate::project::paths::SEPARATOR;
@@ -394,7 +399,7 @@ mod tests {
         std::fs::write(&rc, "use Cwd;\nensure_path('TEXINPUTS', getcwd() . '/lib/a', 'lib/b', cwd().\"/c\");\n")
             .unwrap();
         let at = Path::new("/project");
-        let want = ["/project/lib/a", "lib/b", "/project/c"].join(&sep.to_string());
+        let want = ["/project/lib/a", "lib/b", "/project/c", ""].join(&sep.to_string());
         assert_eq!(latexmkrc_paths(&rc, at), vec![("TEXINPUTS".to_string(), want)]);
         let _ = std::fs::remove_dir_all(&dir);
     }

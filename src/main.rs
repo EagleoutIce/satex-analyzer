@@ -373,7 +373,9 @@ fn env_shell() -> String {
 fn completion_set_up(home: &std::path::Path, shell: &str) -> bool {
     match completion_file(home, shell) {
         Some((file, _)) if shell == "fish" => file.exists(),
-        Some((file, _)) => std::fs::read_to_string(file).is_ok_and(|t| t.contains(&format!("COMPLETE={shell} satex"))),
+        Some((file, _)) => {
+            satex::util::read_to_string(file).is_ok_and(|t| t.contains(&format!("COMPLETE={shell} satex")))
+        }
         None => true,
     }
 }
@@ -412,7 +414,7 @@ fn install_completions(target: Option<&str>) -> Result<(), String> {
         let (file, line) = completion_file(&home, shell)
             .ok_or_else(|| format!("no automatic setup for the shell `{shell}`. See `satex completions --help`"))?;
         // bytes, appended: a startup file in any encoding keeps every line, and one that cannot be read stays
-        let text = match std::fs::read(&file) {
+        let text = match satex::util::read(&file) {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(format!("{}: {e}", file.display())),
@@ -598,6 +600,9 @@ fn run() -> Result<(), String> {
     }
     // before anything of the document is in memory
     let _turn = std::env::var_os(satex::cli::compile::ASIDE).and_then(|_| satex::cli::cache::background::aside_turn());
+    // the pipe satex 0.2.5 left in the main file's place is no text piped in
+    #[cfg(target_os = "linux")]
+    cli.file.iter().for_each(|file| satex::cli::warm::reclaim(file));
     // `-f -`, `/dev/stdin`, `<(…)`, a named pipe: a text piped in, read once, its folder the current one
     let stream = cli.file.clone().filter(|f| is_stream(f) && cli.command.as_ref().is_some_and(Command::needs_source));
     if stream.is_some() {
@@ -636,7 +641,7 @@ fn run() -> Result<(), String> {
     let unnamed = !satex::util::progress::terminal(io::stdin()) && found.as_ref().is_some_and(|f| f.roots().is_empty());
     let piped = match reads_input && (named_stdin || unnamed) {
         true => Some(match &stream {
-            Some(path) if path != Path::new("-") => std::fs::File::open(path)
+            Some(path) if path != Path::new("-") => satex::util::open_given(path)
                 .map_err(|e| e.to_string())
                 .and_then(|file| all_of(file, cfg_file_limit(&cli)?))
                 .map(satex::engine::source::read_piped)
@@ -727,7 +732,7 @@ fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBu
         let rel = from.zip(at).and_then(|(from, at)| {
             at.strip_prefix(from).ok().map(|r| r.with_extension("").to_string_lossy().replace('\\', "/"))
         });
-        rel.is_some_and(|r| std::fs::read_to_string(root).is_ok_and(|t| t.contains(&r)))
+        rel.is_some_and(|r| satex::util::read_to_string(root).is_ok_and(|t| t.contains(&r)))
     };
     let roots = |(k, d): (usize, &std::path::Path)| match k {
         // of several naming it, one that spells its path comes first: a copy of the project in a folder below reads its own

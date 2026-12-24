@@ -141,6 +141,47 @@ fn an_open_value_is_never_a_default_number() {
     assert!(guesses.is_empty(), "a value that may be one of several is read as a number:\n{}", guesses.join("\n"));
 }
 
+/// The folders whose files no project brings: satex's own caches, the TeX Live database, and what only its developers
+/// run. `util` holds the way in.
+const OWN: [&str; 8] = [
+    "util/mod.rs",
+    "caches/",
+    "cli/cache/",
+    "analysis/machine/package_cache.rs",
+    "analysis/machine/checkpoint/",
+    "tlver/",
+    "oracle/",
+    "bin/",
+];
+
+/// Intuition: a file of a project may be a named pipe, and opening one waits for its writer for ever. So each is opened
+/// by `satex::util` (`open`, `read`, `read_to_string`, `read_whole`, `head`, `copy`), which asks first. Pins reads that
+/// went around it: a pipe called `doc.aux` held `satex lint` up for good. `/proc` and `/dev` are the system's.
+#[test]
+fn a_file_of_a_project_is_opened_by_util() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = Vec::new();
+    files(&src, &mut paths);
+    let direct = regex::Regex::new(r"\b(fs::read|fs::read_to_string|File::open|fs::copy)\b").unwrap();
+    let (mut found, mut way_in) = (Vec::new(), 0);
+    for path in paths {
+        let rel = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let code = text.split("\n#[cfg(test)]\nmod ").next().unwrap();
+        way_in += code.matches("util::read").count();
+        if OWN.iter().any(|own| rel.starts_with(own)) {
+            continue;
+        }
+        for (n, line) in code.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
+            if direct.is_match(line) && !line.contains("\"/proc/") && !line.contains("\"/dev/") {
+                found.push(format!("src/{rel}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(way_in > 50, "only {way_in} reads through `util` found");
+    assert!(found.is_empty(), "opened directly, a pipe there is waited for:\n{}", found.join("\n"));
+}
+
 /// Intuition: a workflow token does what its job needs and no more, and no job
 /// runs code changed since review. The holes: release builds could write to the
 /// repository, the site build ran a script from another project's branch, and

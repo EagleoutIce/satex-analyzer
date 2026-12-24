@@ -29,7 +29,7 @@ pub enum Wake {
 
 /// Each file's content hash (`0`: gone), cheap next to a run.
 pub fn contents(files: &[PathBuf]) -> Vec<u64> {
-    files.iter().map(|f| std::fs::read(f).map_or(0, |b| crate::util::digest::bytes_hash(&b))).collect()
+    files.iter().map(|f| crate::util::read_whole(f).map_or(0, |b| crate::util::digest::bytes_hash(&b))).collect()
 }
 
 /// Waits until a file's contents differ from `seen` and hold still for `settle_ms`. A touch, a save
@@ -125,7 +125,7 @@ fn one_line(text: &str) -> String {
 /// A non-regular file (a device, a pipe) is never read: the read may never end.
 pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     let regular = !std::fs::metadata(path).is_ok_and(|there| !there.is_file());
-    if regular && std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+    if regular && crate::util::read_whole(path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
     }
     crate::util::write_atomic(path, text.as_bytes())

@@ -1416,7 +1416,7 @@ fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<V
         }
         command.args(["-interaction=batchmode", "probe.tex"]).current_dir(&dir).output().ok()
     });
-    let found = ran.and_then(|_| std::fs::read_to_string(dir.join("absent.txt")).ok());
+    let found = ran.and_then(|_| crate::util::read_to_string(dir.join("absent.txt")).ok());
     let _ = std::fs::remove_dir_all(&dir);
     let lines: Vec<String> = found?.lines().map(str::to_string).collect();
     (lines.last()? == PROBED).then_some(lines)

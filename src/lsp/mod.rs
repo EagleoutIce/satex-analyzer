@@ -2580,7 +2580,7 @@ impl Engine {
                 // read.
                 if let Some(path) = closed {
                     let unsaved = crate::project::overlay::text(&path)
-                        .is_some_and(|text| std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()));
+                        .is_some_and(|text| crate::util::read_to_string(&path).ok().as_deref() != Some(text.as_str()));
                     crate::project::overlay::remove(&path);
                     if unsaved {
                         self.outside_changed();

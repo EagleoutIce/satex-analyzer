@@ -121,20 +121,23 @@ fn a_slice_is_written_where_it_was_asked_for() {
 }
 
 /// A slice carries the project's own files, to be passed on. A picture outside the project stays where it is.
-/// Pins `\includegraphics{../../private}` copying that file into what the user then sends.
+/// Pins `\includegraphics{../../private}` copying that file into what the user then sends, and a picture named without
+/// its extension or its `\graphicspath` folder left out of the slice.
 #[test]
 fn a_slice_holds_files_of_the_project_only() {
     if !crate::support::installed() {
         return;
     }
-    let source = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\
-                  \\includegraphics[width=1cm]{own}\\includegraphics[width=1cm]{../outside/private}\n\\end{document}\n";
-    let (project, _) =
-        trap("slice-files", &[("main.tex", source), ("own.png", "own"), ("../outside/private.png", "key")]);
+    let source = "\\documentclass{article}\n\\usepackage{graphicx}\\graphicspath{{figs/}}\n\\begin{document}\n\
+                  \\includegraphics[width=1cm]{own}\\includegraphics[width=1cm]{plot}\\includegraphics[width=1cm]{../outside/private}\n\\end{document}\n";
+    let (project, _) = trap(
+        "slice-files",
+        &[("main.tex", source), ("own.png", "own"), ("figs/plot.png", "plot"), ("../outside/private.png", "key")],
+    );
     let args = ["slice", "--at", "4:1", "-f", "main.tex", "--out", "../new", "--set", "slice.standalone=false"];
     let (ok, said) = satex(&project, &args);
     let new = project.join("../new");
-    assert!(ok && new.join("own.png").is_file(), "{said}");
+    assert!(ok && new.join("own.png").is_file() && new.join("figs/plot.png").is_file(), "{said}");
     assert!(!new.join("private.png").exists() && !new.join("../outside/private").exists(), "{said}");
 }
 

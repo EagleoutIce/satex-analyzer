@@ -37,11 +37,7 @@ pub fn open(path: &Path, cfg: &Config) -> Result<Option<Package>, String> {
         path.to_path_buf()
     } else {
         // What it is stands in its first tar header: only an archive is read whole here.
-        let mut head = Vec::new();
-        let start = std::fs::File::open(path).map(|file| std::io::Read::take(file, 512));
-        if start.and_then(|mut start| std::io::Read::read_to_end(&mut start, &mut head)).is_err()
-            || Format::sniff(&head).is_none()
-        {
+        if crate::util::head(path, 512).ok().and_then(|head| Format::sniff(&head)).is_none() {
             return Ok(None);
         }
         let bytes = crate::util::read(path).map_err(|e| fail(e.to_string()))?;
@@ -157,7 +153,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     crate::util::private_dir(&store).map_err(|e| format!("{}: {e}", store.display()))?;
     let dir = store.join(&crate::util::digest::sha256(bytes)[..32]);
     let marker = dir.join(MARKER);
-    if let Ok(done) = std::fs::read_to_string(&marker) {
+    if let Ok(done) = crate::util::read_to_string(&marker) {
         // the limits hold for a folder a looser run unpacked as for a new one
         let mut counts = done.split_whitespace().filter_map(|n| n.parse::<u64>().ok());
         let (files, size) = (counts.next().unwrap_or(u64::MAX), counts.next().unwrap_or(u64::MAX));

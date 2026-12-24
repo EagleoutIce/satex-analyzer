@@ -685,6 +685,13 @@ void satex_charge (lua_State *L, size_t units) {
   if (g->satex_left < 0 || units > SATEX_PERIOD) L->hookcount = 1;
 }
 
+/* Notes that the run met the end of its memory, and ends it.  For code that
+** calls the allocator itself: 'luaM_realloc_' notes its own. */
+int satex_nomemory (lua_State *L) {
+  G(L)->satex_full = 1;
+  luaG_runerror(L, "not enough memory");
+}
+
 /* Counts, and ends the run past its limits.  Every instruction after that
 ** ends it again, so no 'pcall', coroutine or finalizer goes on. */
 void satex_spend (lua_State *L, size_t units) {
@@ -692,8 +699,7 @@ void satex_spend (lua_State *L, size_t units) {
   if (g->satex_until != 0 && (lua_Integer)time(NULL) >= g->satex_until)
     g->satex_left = -1;
   satex_charge(L, units);
-  if (g->satex_full)
-    luaG_runerror(L, "not enough memory");
+  if (g->satex_full) satex_nomemory(L);
   if (g->satex_left < 0)
     luaG_runerror(L, "satex: step limit");
 }

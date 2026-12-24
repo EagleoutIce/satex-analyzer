@@ -552,7 +552,7 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
         // Stamped before it is read: what changes meanwhile shows at the next check.
         let mut stamp =
             TreeStamp { root: root.display().to_string(), ls_r: Mark::of(&root.join("ls-R")), directories: Vec::new() };
-        match std::fs::read_to_string(root.join("ls-R")) {
+        match crate::util::open(root.join("ls-R")).and_then(std::io::read_to_string) {
             Ok(text) => {
                 read_ls_r(root, &text, &mut tree, &mut listed);
             }

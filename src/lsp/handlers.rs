@@ -2843,10 +2843,7 @@ fn provided(head: &str) -> Option<String> {
 
 /// A file's first lines, where it identifies itself.
 fn head(path: &std::path::Path) -> Option<String> {
-    use std::io::Read;
-    let mut head = Vec::new();
-    std::fs::File::open(path).ok()?.take(16 * 1024).read_to_end(&mut head).ok()?;
-    Some(String::from_utf8_lossy(&head).into_owned())
+    Some(String::from_utf8_lossy(&crate::util::head(path, 16 * 1024).ok()?).into_owned())
 }
 
 /// The engines a file says it needs: `\RequireLuaTeX`, or a message such as "requires either

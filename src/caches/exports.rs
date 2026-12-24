@@ -58,7 +58,7 @@ pub fn written(
     for def in defs {
         let file = def.span.file;
         let pairs = named.entry(file).or_insert_with(|| {
-            let text = path(file).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+            let text = path(file).and_then(|p| crate::util::read_to_string(p).ok()).unwrap_or_default();
             let (tokens, names) = tokenize(&text);
             let mut lines = Lines::default();
             for (line, cmd, name, _) in pairs(&tokens, &names) {
@@ -205,7 +205,7 @@ impl Exports {
         let definers: HashSet<&str> = definers.iter().map(String::as_str).collect();
         for (i, (name, path)) in found.iter().enumerate() {
             exports.files.push(name.clone());
-            let Ok(bytes) = std::fs::read(path) else {
+            let Ok(bytes) = crate::util::read(path) else {
                 exports.loads.push(Vec::new());
                 continue;
             };
@@ -222,7 +222,7 @@ impl Exports {
             let mut read: HashSet<String> = HashSet::default();
             while let Some(input) = inputs.pop() {
                 let Some(path) = code.get(&input).filter(|_| read.insert(input.clone())) else { continue };
-                let Ok(bytes) = std::fs::read(path) else { continue };
+                let Ok(bytes) = crate::util::read(path) else { continue };
                 let (more, also, _) = scan(&String::from_utf8_lossy(&bytes), &definers);
                 defined.extend(more);
                 inputs.extend(also.into_iter().filter(|l| l.ends_with(".code.tex")));
@@ -251,7 +251,7 @@ impl Exports {
             if !name.to_ascii_lowercase().contains("math") {
                 continue;
             }
-            let Some((family, regular)) = std::fs::read(&path).ok().as_deref().and_then(otf_math_family) else {
+            let Some((family, regular)) = crate::util::read(&path).ok().as_deref().and_then(otf_math_family) else {
                 continue;
             };
             if families.get(&family).is_some_and(|&(_, r)| r || !regular) {
@@ -618,7 +618,7 @@ pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
         .get_or_insert_with(HashMap::default)
         .entry((crate::project::overlay::fingerprint(file), by))
         .or_insert_with(|| {
-            let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let text = crate::util::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
             std::sync::Arc::new(defines(&text, definers).into_iter().collect())
         });
     names.contains(name)

@@ -445,7 +445,7 @@ struct FaceNames {
 /// entry per font of a collection.
 fn font_names(path: &Path) -> Vec<FaceNames> {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
+    let Ok(mut file) = crate::util::open(path) else { return Vec::new() };
     let mut read = |at: u64, len: usize| -> Option<Vec<u8>> {
         let mut bytes = vec![0; len];
         file.seek(SeekFrom::Start(at)).ok()?;

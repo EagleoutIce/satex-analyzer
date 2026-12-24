@@ -16,7 +16,7 @@ fn record() -> Option<PathBuf> {
 
 /// Whether the user trusted `dir`, this very folder: one above or below was another question.
 pub fn known(dir: &Path) -> bool {
-    let said = record().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let said = record().and_then(|f| crate::util::read_to_string(f).ok()).unwrap_or_default();
     let real = dir.canonicalize().ok();
     said.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| Some(d) == real))
 }
@@ -136,7 +136,7 @@ pub fn token() -> String {
 fn mark() -> String {
     let made = token();
     let Some(file) = crate::project::paths::cache_dir().map(|d| d.join("satex-build.mark")) else { return made };
-    let read = || std::fs::read_to_string(&file).ok().filter(|m| m.len() == made.len());
+    let read = || crate::util::read_to_string(&file).ok().filter(|m| m.len() == made.len());
     if let Some(mark) = read() {
         return mark;
     }
@@ -179,7 +179,7 @@ pub fn claim(project: &Path, at: &Path) -> std::io::Result<Option<PathBuf>> {
         std::fs::create_dir(dir)?;
     }
     let (mark, owner) = (mark(), dir.join(OWNER));
-    let ours = || !linked(dir) && !linked(&owner) && std::fs::read_to_string(&owner).is_ok_and(|m| m == mark);
+    let ours = || !linked(dir) && !linked(&owner) && crate::util::read_to_string(&owner).is_ok_and(|m| m == mark);
     let mut kept = None;
     if !ours() {
         // asked again: another build may have made it meanwhile
@@ -220,8 +220,8 @@ fn irreplaceable(project: &Path, dir: &Path) -> bool {
     if linked(&warm) || source.symlink_metadata().is_err() {
         return linked(&warm);
     }
-    let bytes = std::fs::read(&source).ok().filter(|_| plain_file(&source));
-    let same = |p: PathBuf| plain_file(&p) && std::fs::read(p).ok() == bytes;
+    let bytes = crate::util::read_whole(&source).ok().filter(|_| plain_file(&source));
+    let same = |p: PathBuf| plain_file(&p) && crate::util::read_whole(p).ok() == bytes;
     bytes.is_none() || !entries(project).any(same)
 }
 

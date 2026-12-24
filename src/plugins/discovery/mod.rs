@@ -81,12 +81,7 @@ struct Found {
 }
 
 fn head_of(path: &Path) -> String {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else { return String::new() };
-    let mut buffer = vec![0u8; HEAD];
-    let read = file.read(&mut buffer).unwrap_or(0);
-    buffer.truncate(read);
-    String::from_utf8_lossy(&buffer).into_owned()
+    String::from_utf8_lossy(&crate::util::head(path, HEAD as u64).unwrap_or_default()).into_owned()
 }
 
 /// Whether `text` is a document's own: it names its class or opens it,

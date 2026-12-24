@@ -22,28 +22,10 @@ fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
 /// `satex lint` of `t.tex` in `dir`, killed after `bound` on an idle machine: its code (`None` for a signal or
 /// the kill) and all it says.
 fn lint(dir: &Path, sets: &[&str], bound: u64) -> (Option<i32>, String) {
-    let out = std::fs::File::create(dir.join("said")).unwrap();
-    let mut child = crate::support::satex()
-        .args(["lint", "-f", "t.tex"])
-        .args(sets.iter().flat_map(|s| ["--set", s]))
-        .current_dir(dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(out.try_clone().unwrap())
-        .stderr(out)
-        .spawn()
-        .unwrap();
-    let mut code = None;
-    if !crate::support::poll(Duration::from_secs(bound), || match child.try_wait().unwrap() {
-        Some(status) => {
-            code = status.code();
-            true
-        }
-        None => false,
-    }) {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    (code, String::from_utf8_lossy(&std::fs::read(dir.join("said")).unwrap()).into_owned())
+    let sets = sets.iter().flat_map(|s| ["--set", s]);
+    let mut command = crate::support::satex();
+    command.args(["lint", "-f", "t.tex"]).args(sets).current_dir(dir);
+    crate::support::said_within(&mut command, &dir.join("said"), Duration::from_secs(bound))
 }
 
 /// Doubles a value `n` times by `@string`s that name each other.
@@ -120,6 +102,14 @@ fn every_input_ends_and_names_its_limit() {
             doc(lua("local ok = pcall(string.rep, 'a', 1000000000) tex.print(ok and 'y' or 'n')")),
             "limits.memory",
         ),
+        (
+            "caught growth",
+            vec![plain, luatex],
+            doc(lua(
+                "local ok = pcall(function() local s = 'a' while true do s = s .. s end end) tex.print(ok and 'y' or 'n')",
+            )),
+            "limits.memory",
+        ),
         ("itself", vec![plain, luatex], doc(lua("local t = {} t[1] = t tex.print(t)")), ""),
         ("strings", vec![plain, luatex], doc(lua("local s = 'a' while true do s = s .. s end")), "limits.memory"),
         (
@@ -180,6 +170,54 @@ fn a_file_too_long_is_named_and_left_out() {
     let (code, said) = lint(&dir, &sets, 40);
     assert!(code == Some(1) && said.contains("limits.file"), "{code:?}: {said}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a folder of someone else's may hold a named pipe under any name satex reads, and opening one waits for
+/// its writer. A row: the command, the pipe, what is said. Pins two waits for ever: `lint` hashing a pipe `t.aux`, and
+/// a main file that is a pipe, taken for one the user feeds. One that is fed is still read.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_folder_holds_nothing_up() {
+    if !crate::support::installed() || satex::project::paths::which("mkfifo").is_err() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nx\\ref{a}\\cite{b}\n\\input{part}\n\
+                \\includegraphics{fig.png}\n\\bibliography{refs}\n\\end{document}\n";
+    let (lint, compile) = (&["lint"][..], &["compile", "--set", "compile.explain=false"][..]);
+    let (refused, unfed) = ("is not read: no regular file", "a pipe that nothing writes to");
+    let rows = [
+        (lint, "t.aux", refused),
+        (lint, "t.tex", unfed),
+        (compile, "t.tex", unfed),
+        (lint, "part.tex", refused),
+        (lint, "refs.bib", ""),
+        (lint, "fig.png", ""),
+        (lint, "satex.yaml", ""),
+        (lint, "latexmkrc", ""),
+        (lint, "Makefile", ""),
+        (lint, "other.tex", ""),
+        (lint, "fed", ""),
+    ];
+    let mut wrong = Vec::new();
+    for (args, pipe, says) in rows {
+        let dir = scratch(&format!("pipe-{}-{pipe}", args[0]), &[("t.tex", text)]);
+        let _ = std::fs::remove_file(dir.join(pipe));
+        assert!(std::process::Command::new("mkfifo").arg(dir.join(pipe)).status().unwrap().success());
+        let fed = pipe == "fed";
+        if fed {
+            let to = dir.join(pipe);
+            // ends with the test at the latest: a run that never opens the pipe leaves the thread waiting
+            std::thread::spawn(move || std::fs::write(to, "\\undefinedhere\n"));
+        }
+        let mut command = crate::support::satex();
+        command.args(args).args(["-f", if fed { "fed" } else { "t.tex" }]).current_dir(&dir);
+        let (code, said) = crate::support::said_within(&mut command, &dir.join("said"), Duration::from_secs(40));
+        if code.is_none() || !said.contains(says) || fed && !said.contains("undefinedhere") {
+            wrong.push(format!("{} {pipe}: {code:?}, expected {says:?} in: {said}", args[0]));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Intuition: linting a folder is no word of trust in it, so its `build.lua` learns what its bundle holds and nothing

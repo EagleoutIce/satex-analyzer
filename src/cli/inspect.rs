@@ -113,7 +113,7 @@ fn write_project(
         false => query::project_files(context.analysis, &text),
     };
     for (source, relative) in &files {
-        let bytes = std::fs::read(source).map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
+        let bytes = crate::util::read_whole(source).map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
         put(relative, &bytes)?;
     }
     let _ = writeln!(

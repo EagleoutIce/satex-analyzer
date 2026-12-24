@@ -341,9 +341,9 @@ pub(crate) fn detached(exe: &Path, nice: Option<&Path>, breakaway: bool) -> std:
 
 pub(crate) use crate::caches::format::full;
 
-/// Whether the builder should end before its next item: stopped or full.
+/// Whether the builder should end before its next item: stopped, full, or its directory deleted under it.
 pub(crate) fn should_stop(cfg: &Config, dir: &Path) -> bool {
-    file(dir, "stop").exists() || full(cfg, dir)
+    file(dir, "stop").exists() || !file(dir, "run").exists() || full(cfg, dir)
 }
 
 /// `satex cache build --background`: the builder itself. Ends at once when another runs.
@@ -640,6 +640,8 @@ mod tests {
         let dir = scratch("full");
         let mut cfg = Config::default();
         cfg.limits.cache_size = bytesize::ByteSize::b(100);
+        assert!(should_stop(&cfg, &dir), "a directory without the builder's lock file was deleted under it");
+        std::fs::write(file(&dir, "run"), "").unwrap();
         assert!(!should_stop(&cfg, &dir));
         std::fs::create_dir_all(dir.join("index")).unwrap();
         std::fs::write(dir.join("index/kernel.tex"), vec![0u8; 60]).unwrap();

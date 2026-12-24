@@ -341,7 +341,7 @@ fn papers(a: &Analysis) -> Vec<Json> {
         .collect();
     if out.is_empty() {
         let sty = crate::caches::distribution::tex_file(&a.distribution.roots, "geometry.sty")
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|p| crate::util::read_to_string(p).ok())
             .unwrap_or_default();
         out = sty
             .lines()

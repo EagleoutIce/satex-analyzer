@@ -202,10 +202,12 @@ impl Gui {
                 let asked = PathBuf::from(req.param("path").unwrap_or_default());
                 let seen = |p: &Path, bytes: &[u8]| lock(&self.seen).insert(p.to_path_buf(), bytes.to_vec());
                 let done = match method {
-                    "GET" => self.readable(&asked).and_then(|p| std::fs::read(&p).ok().inspect(|b| _ = seen(&p, b))),
+                    "GET" => self
+                        .readable(&asked)
+                        .and_then(|p| crate::util::read_whole(&p).ok().inspect(|b| _ = seen(&p, b))),
                     "PUT" => match self.inside(&asked) {
                         // changed on disk since the page read it (another editor): the disk's text wins and goes back
-                        Some(p) => match (std::fs::read(&p).ok(), self.seen_text(&p)) {
+                        Some(p) => match (crate::util::read_whole(&p).ok(), self.seen_text(&p)) {
                             (Some(now), Some(was)) if now != was && now != req.body => {
                                 seen(&p, &now);
                                 return http::answer(
@@ -219,7 +221,7 @@ impl Gui {
                                 );
                             }
                             _ => save(&p, &req.body).ok().map(|()| {
-                                std::fs::read(&p).ok().map(|b| seen(&p, &b));
+                                crate::util::read_whole(&p).ok().map(|b| seen(&p, &b));
                                 vec![]
                             }),
                         },
@@ -298,7 +300,7 @@ impl Gui {
                 if self.src.as_deref().is_some_and(|s| s.join("search.html").is_file()) =>
             {
                 let src = self.src.as_deref().unwrap_or(Path::new(""));
-                let page = http::filled(&std::fs::read_to_string(src.join("search.html")).unwrap_or_default());
+                let page = http::filled(&crate::util::read_to_string(src.join("search.html")).unwrap_or_default());
                 http::send_fresh(&mut stream, method, "index.html", page.into_bytes())
             }
             _ => match self.src.as_deref().and_then(|src| http::source(path, src)) {
@@ -387,7 +389,7 @@ impl Gui {
         crate::project::config::record_scalar(&file, &["project"], "root", value.trim_end())?;
         *lock(&self.root) = Some(root.to_string());
         Ok(
-            json!({ "name": crate::project::config::FILE_NAME, "text": std::fs::read_to_string(&file).map_err(|e| e.to_string())? }),
+            json!({ "name": crate::project::config::FILE_NAME, "text": crate::util::read_to_string(&file).map_err(|e| e.to_string())? }),
         )
     }
 
@@ -484,7 +486,7 @@ impl Gui {
 /// Writes `bytes` to `path` by a rename, unless it holds them already (a build watching it sees no change).
 /// The page's `\n` line ends keep a file's `\r\n`. A file not in UTF-8 is left alone.
 fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let old = std::fs::read(path).ok();
+    let old = crate::util::read_whole(path).ok();
     let crlf = old.as_deref().is_some_and(|o| o.windows(2).any(|w| w == b"\r\n")) && !bytes.contains(&b'\r');
     let bytes = if crlf { String::from_utf8_lossy(bytes).replace('\n', "\r\n").into_bytes() } else { bytes.to_vec() };
     match old {
@@ -597,7 +599,7 @@ fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
             match (here, PAGES) {
                 (None, Some(pages)) => Some(unpacked(pages, cache().parent().unwrap_or(&std::env::temp_dir()))?),
                 (here, _) => {
-                    here.or_else(|| std::fs::read_to_string(built_file()).ok().map(PathBuf::from).filter(usable))
+                    here.or_else(|| crate::util::read_to_string(built_file()).ok().map(PathBuf::from).filter(usable))
                 }
             }
         }

@@ -554,8 +554,9 @@ pub fn recordable(dir: &Path) -> Result<(PathBuf, String), String> {
     if !dir.canonicalize().is_ok_and(|d| real.starts_with(d)) {
         return Err(no("a link out of the project"));
     }
+    // a pipe or device is refused here, before it is taken for one the user named
+    let text = crate::util::read_to_string(&real).map_err(|e| no(&e.to_string()))?;
     read_config_value(&real)?;
-    let text = std::fs::read_to_string(&real).map_err(|e| no(&e.to_string()))?;
     Ok((real, text))
 }
 
@@ -589,7 +590,10 @@ pub fn record_scalar(file: &Path, path: &[&str], key: &str, value: &str) -> Resu
     let lock = dir.join(format!(".{name}.lock"));
     let held = std::fs::File::options().create(true).write(true).truncate(false).open(&lock).map_err(at(&lock))?;
     held.lock().map_err(at(&lock))?;
-    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let text = match crate::util::read_to_string(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        read => read.map_err(at(file))?,
+    };
     let crlf = text.contains("\r\n");
     let mut text = with_scalar(&text.replace("\r\n", "\n"), path, key, value)
         .ok_or_else(|| format!("{}: cannot set `{key}` there", file.display()))?;
@@ -3645,7 +3649,10 @@ fn plain(value: &mut serde_yaml_ng::Value) {
 /// [`Config::merge`] and [`merge_file`].
 fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
     // A pipe is the user's own word (`--config <(…)`).
-    let read = if path.is_file() { crate::util::read_to_string(path) } else { std::fs::read_to_string(path) };
+    let read = match path.is_file() {
+        true => crate::util::read_to_string(path),
+        false => crate::util::open_given(path).and_then(std::io::read_to_string),
+    };
     let text = read.map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -4251,7 +4258,7 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         Err(e) => {
             let e = e.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&e).to_string();
             let tabbed = |t: String| t.lines().any(|l| l.trim_start_matches(' ').starts_with('\t'));
-            let hint = match std::fs::read_to_string(path).is_ok_and(tabbed) {
+            let hint = match path.is_file() && crate::util::read_to_string(path).is_ok_and(tabbed) {
                 true => " (YAML takes no tab for indentation: use spaces)",
                 false => "",
             };

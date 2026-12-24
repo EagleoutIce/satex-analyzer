@@ -92,6 +92,9 @@ pub(crate) const EXPENSIVE_BYTES: u64 = 1_000_000;
 /// prepares when nothing is configured and nothing measured yet.
 const COMMON: usize = 24;
 
+/// Why no package of an engine is prepared.
+const NO_KERNEL: &str = "this engine has no kernel to load it in";
+
 /// What `cache build` prepares when nothing is configured or named: the packages whose cache files in `dir`
 /// total at least `threshold` bytes, most expensive first. Ordinary runs (`cache.index.auto`) measure these,
 /// not a list of names.
@@ -150,11 +153,6 @@ fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Pr
     }
 }
 
-/// Interprets the kernel, replacing its cache, and the given packages (or `cache.index`'s configured ones
-/// when `packages` is empty), for every given or configured engine.
-/// A package cache is rebuilt only when missing or stale, unless `refresh` rebuilds all.
-/// `preamble` builds a format cache from that file on top of the kernel, as `mylatexformat` dumps one.
-/// `progress` hears the plan and each item as it is done.
 /// What building one engine's kernel came to.
 fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> Prepared {
     let (outcome, reason) = match &kernel.format {
@@ -176,6 +174,11 @@ fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> 
     }
 }
 
+/// Interprets the kernel, replacing its cache, and the given packages (or `cache.index`'s configured ones
+/// when `packages` is empty), for every given or configured engine.
+/// A package cache is rebuilt only when missing or stale, unless `refresh` rebuilds all.
+/// `preamble` builds a format cache from that file on top of the kernel, as `mylatexformat` dumps one.
+/// `progress` hears the plan and each item as it is done.
 pub fn prepare(
     cfg: &Config,
     refresh: bool,
@@ -309,9 +312,11 @@ pub fn prepare(
     // interprets `latex.ltx` leaves a state that differs from an installed one, so packages read in it
     // would be keyed for no later run. Then the class every package is prepared after, so workers find it cached.
     let class = format!("\\documentclass{{{}}}\n\\begin{{document}}\n\\end{{document}}\n", cfg.cache.index.class);
-    let (send, receive) = std::sync::mpsc::channel::<Prepared>();
+    // The engines without a kernel: no run of a package in one could store a cache, and each would build the kernel anew.
+    let mut without: Vec<usize> = Vec::new();
+    let (send, receive) = std::sync::mpsc::channel::<(usize, Prepared)>();
     std::thread::scope(|scope| {
-        for run in &runs {
+        for (at, run) in runs.iter().enumerate() {
             let (base, class, send) = (&base, &class, send.clone());
             std::thread::Builder::new()
                 .stack_size(cfg.limits.stack.as_u64() as usize)
@@ -321,17 +326,21 @@ pub fn prepare(
                     rebuild.cache.rebuild = !background;
                     let started = Instant::now();
                     let kernel = Machine::analyze("", Some(&base.join("kernel.tex")), &rebuild);
-                    if !packages.is_empty() {
+                    let outcome = kernel_outcome(&kernel, started.elapsed().as_secs_f64());
+                    if !packages.is_empty() && outcome.outcome != "failed" {
                         let _ = Machine::analyze(class, Some(&base.join("class.tex")), run);
                     }
-                    let _ = send.send(kernel_outcome(&kernel, started.elapsed().as_secs_f64()));
+                    let _ = send.send((at, outcome));
                 })
                 .expect("a kernel thread");
         }
         drop(send);
         // Each kernel is reported as it finishes.
-        for entry in receive {
+        for (at, entry) in receive {
             done += 1;
+            if entry.outcome == "failed" {
+                without.push(at);
+            }
             progress(&format!(
                 "[{done}/{total}] kernel ({}) … {}{} in {:.1} s",
                 entry.engine,
@@ -345,8 +354,20 @@ pub fn prepare(
     if packages.is_empty() {
         return Ok(prepared);
     }
-    // Every package of every engine from one pool of workers.
-    let items: Vec<(&Config, &String)> = runs.iter().flat_map(|run| packages.iter().map(move |p| (run, p))).collect();
+    for &at in &without {
+        done += packages.len();
+        progress(&format!(
+            "[{done}/{total}] {} ({}) … failed: {NO_KERNEL}",
+            crate::util::plural(packages.len(), "package"),
+            name_of(engines[at])
+        ));
+        let failed =
+            |package| Prepared { outcome: "failed", reason: Some(NO_KERNEL.into()), ..skipped(&runs[at], package) };
+        prepared.extend(packages.iter().map(|package| failed(package)));
+    }
+    // Every package of every other engine from one pool of workers.
+    let runs = runs.iter().enumerate().filter(|(at, _)| !without.contains(at)).map(|(_, run)| run);
+    let items: Vec<(&Config, &String)> = runs.flat_map(|run| packages.iter().map(move |p| (run, p))).collect();
     // One background worker: it should cost the machine little.
     let workers = if background { 1 } else { workers(cfg).min(items.len()).max(1) };
     let next = std::sync::atomic::AtomicUsize::new(0);

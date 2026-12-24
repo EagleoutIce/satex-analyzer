@@ -48,42 +48,101 @@ pub fn set_longest(bytes: u64) {
     LONGEST.store(bytes, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The bytes of a file someone else wrote: a regular one no longer than `limits.file`. Any other is refused before
-/// it is read and named once, so a pipe holds nothing up and a disk's worth of zeros takes no memory.
+/// The error of a file not read for `why`, named once.
+fn refused(path: &std::path::Path, why: String) -> std::io::Error {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    if lock(&SAID).insert(path.to_path_buf()) {
+        progress::message(format_args!("satex: {} is not read: {why}", path.display()));
+    }
+    std::io::Error::other(why)
+}
+
+/// A regular file, opened to read. Any other is refused before it is opened: opening a pipe waits for its writer.
+/// Every file a project may bring is opened here (`tests/it/layering.rs`).
+pub fn open(path: impl AsRef<std::path::Path>) -> std::io::Result<std::fs::File> {
+    let path = path.as_ref();
+    beat();
+    match std::fs::metadata(path)? {
+        meta if meta.is_dir() => Err(std::io::ErrorKind::IsADirectory.into()),
+        meta if !meta.is_file() => Err(refused(path, "no regular file".into())),
+        _ => std::fs::File::open(path),
+    }
+}
+
+/// How long a named pipe may stand without a writer.
+#[cfg(unix)]
+const WRITER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What the user names as the input, also a pipe. One in a folder that nothing writes to is an error after
+/// [`WRITER`], never a wait for ever: the folder may have brought it.
+pub fn open_given(path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Read>> {
+    #[cfg(unix)]
+    {
+        use std::os::{fd::AsRawFd, unix::fs::FileTypeExt, unix::fs::OpenOptionsExt};
+        // `<(…)` and stdin have had their writer
+        let system = path.starts_with("/dev") || path.starts_with("/proc");
+        if !system && std::fs::metadata(path)?.file_type().is_fifo() {
+            let mut file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+            let (began, mut first) = (std::time::Instant::now(), [0]);
+            let read = loop {
+                match std::io::Read::read(&mut file, &mut first) {
+                    Ok(0) if began.elapsed() > WRITER => {
+                        return Err(std::io::Error::other("a pipe that nothing writes to"));
+                    }
+                    Ok(0) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                    // a writer that has yet to write
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break 0,
+                    read => break read?,
+                }
+            };
+            // SAFETY: sets the flags of a descriptor `file` owns.
+            if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, 0) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            return Ok(Box::new(std::io::Read::chain(std::io::Cursor::new(first[..read].to_vec()), file)));
+        }
+    }
+    Ok(Box::new(std::fs::File::open(path)?))
+}
+
+/// The first `most` bytes of the file at `path`.
+pub fn head(path: impl AsRef<std::path::Path>, most: u64) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(open(path)?, most), &mut out)?;
+    Ok(out)
+}
+
+/// All of the file at `path`, however long: what TeX reads or satex wrote, to compare or copy it.
+pub fn read_whole(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    head(path, u64::MAX)
+}
+
+/// [`std::fs::copy`] of what [`open`] opens.
+pub fn copy(from: impl AsRef<std::path::Path>, to: impl AsRef<std::path::Path>) -> std::io::Result<u64> {
+    open(&from)?;
+    std::fs::copy(from, to)
+}
+
+/// The bytes of a file someone else wrote: a regular one ([`open`]) no longer than `limits.file`, so a disk's worth
+/// of zeros takes no memory.
 pub fn read(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
     let path = path.as_ref();
-    let refused = |what: String| {
-        static SAID: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
-            std::sync::Mutex::new(std::collections::BTreeSet::new());
-        if lock(&SAID).insert(path.to_path_buf()) {
-            progress::message(format_args!("satex: {} is not read: {what}", path.display()));
-        }
-        Err(std::io::Error::other(what))
-    };
     if path == std::path::Path::new("/dev/null") {
         return Ok(Vec::new());
     }
-    beat();
-    // Asked first: opening a pipe waits for its writer.
-    let meta = std::fs::metadata(path)?;
-    if !meta.is_file() {
-        return if meta.is_dir() {
-            Err(std::io::ErrorKind::IsADirectory.into())
-        } else {
-            refused("no regular file".into())
-        };
-    }
+    let file = open(path)?;
+    let meta = file.metadata()?;
     let longest = LONGEST.load(std::sync::atomic::Ordering::Relaxed);
     let most = if longest == 0 { u64::MAX } else { longest };
     let too_long = || format!("longer than limits.file ({})", bytesize::ByteSize::b(longest).display().iec());
     if meta.len() > most {
-        return refused(too_long());
+        return Err(refused(path, too_long()));
     }
     let mut out = Vec::with_capacity(meta.len() as usize);
     // It may have grown since.
-    let mut file = std::io::Read::take(std::fs::File::open(path)?, most.saturating_add(1));
-    std::io::Read::read_to_end(&mut file, &mut out)?;
-    if out.len() as u64 > most { refused(too_long()) } else { Ok(out) }
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, most.saturating_add(1)), &mut out)?;
+    if out.len() as u64 > most { Err(refused(path, too_long())) } else { Ok(out) }
 }
 
 /// [`read`], as text.
@@ -151,6 +210,13 @@ pub fn acts(c: char) -> bool {
 /// `text` as one line for a terminal, what [`acts`] in it as `�`: a file may have any name.
 pub fn one_line(text: &str) -> String {
     text.chars().map(|c| if acts(c) { '\u{FFFD}' } else { c }).collect()
+}
+
+/// Lines a tool printed, for a terminal: every character that [`acts`] shows as `�`, as TeX prints the name of a file
+/// as it is.
+pub fn tool_text(text: &str) -> String {
+    let shown = |c| if acts(c) && !matches!(c, '\n' | '\t') { '\u{FFFD}' } else { c };
+    text.chars().filter(|c| *c != '\r').map(shown).collect()
 }
 
 /// Text for a terminal: the styles and file links satex writes (`ESC [ … m`,
