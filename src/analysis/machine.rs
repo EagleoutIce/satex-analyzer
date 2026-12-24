@@ -537,7 +537,7 @@ pub struct Analysis {
     pub metadata: Vec<Metadata>,
     /// Where the kernel defined each name, so a name with no definition site in this run still
     /// points at `latex.ltx`.
-    pub kernel_sites: HashMap<Sym, Span>,
+    pub kernel_sites: Rc<HashMap<Sym, Span>>,
     /// The fonts the run loaded, by number (what [`crate::analysis::facts::FontState::font`] names).
     pub fonts: std::collections::BTreeMap<u32, FontUse>,
     /// The distinct font states passed through, row 0 the unknown one, as

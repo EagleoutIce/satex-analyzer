@@ -476,6 +476,13 @@ fn run() -> Result<(), String> {
             return Ok(());
         }
     };
+    // a query's words are names: a file among them would be passed over (`clones` compares folders)
+    if let Some(Command::Query { name, args, .. }) = &cli.command
+        && name.as_deref() != Some("clones")
+        && let Some(file) = args.iter().find(|a| names_an_input(Path::new(a)))
+    {
+        return Err(format!("`{file}` is a file or folder: name it with -f {file}"));
+    }
     // before a query that is a command of its own is folded into it, which drops what it does not take
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, args, .. }) =
         &cli.command
@@ -509,13 +516,6 @@ fn run() -> Result<(), String> {
                 eprintln!("satex: {flag} has no effect here: the command runs no analysis");
             }
         }
-    }
-    // a query's words are names: a file among them would be passed over (`clones` compares folders)
-    if let Some(Command::Query { name, args, .. }) = &cli.command
-        && name.as_deref() != Some("clones")
-        && let Some(file) = args.iter().find(|a| names_an_input(Path::new(a)))
-    {
-        return Err(format!("`{file}` is a file or folder: name it with -f {file}"));
     }
     if let Some(Command::Completions { shell, target }) = &cli.command {
         return completions(shell, target.as_deref());

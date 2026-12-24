@@ -318,6 +318,26 @@ fn keyed<K: std::hash::Hash + Eq + Clone, V: PartialEq + Clone, S: std::hash::Bu
     true
 }
 
+/// [`keyed`] for the shared tables.
+fn hot<K: std::hash::Hash + Eq + Clone, V: PartialEq + Clone>(
+    new: &crate::fixed::HotMap<K, V>,
+    at: &crate::fixed::HotMap<K, V>,
+    end: &mut crate::fixed::HotMap<K, V>,
+    window: impl Fn(&K) -> bool,
+) -> bool {
+    let differing = new.differing(at);
+    if !differing.iter().all(|k| end.get(k) == at.get(k) && window(k)) {
+        return false;
+    }
+    for k in differing {
+        match new.get(&k) {
+            Some(v) => end.insert_mut(k, v.clone()),
+            None => end.remove(&k),
+        }
+    }
+    true
+}
+
 /// A value holding offsets into the characters set (how many came before).
 trait Offsets: Sized + Clone + PartialEq {
     /// The first offset.
@@ -425,7 +445,7 @@ fn splice_text(
     let k = at.at.len();
     // Characters both runs set alike keep their offsets before the edit, and move together after it.
     let from = (resume as usize).min(k).min(new.at.len());
-    let resume = from + new.at[from..].iter().zip(&at.at[from..k]).take_while(|(a, b)| a == b).count();
+    let resume = from + new.at.iter_from(from).zip(at.at.iter_from(from)).take_while(|(a, b)| a == b).count();
     let (mine, theirs): (Vec<char>, Vec<char>) =
         (new.chars.chars().skip(resume).collect(), at.chars.chars().skip(resume).take(k - resume).collect());
     let same = |i: usize, j: usize| new.at[i] == at.at[j] && new.site.get(i) == at.site.get(j);
@@ -475,13 +495,13 @@ fn splice_text(
         lines,
         lost,
     } = end;
-    let per_char = spots.len() >= k && site.len() >= k && spots[..k] == at.at[..] && site[..k] == at.site[..];
+    let per_char = spots.starts_with(&at.at) && site.starts_with(&at.site);
     if !per_char || new.open != at.open || new.open_pages != at.open_pages {
         return Err("text");
     }
-    *chars = new.chars.chars().chain(chars.chars().skip(k)).collect();
-    *spots = new.at.iter().chain(&spots[k..]).copied().collect();
-    *site = new.site.iter().chain(&site[k..]).copied().collect();
+    chars.0 = new.chars.0.followed_by(&chars.0, k);
+    *spots = new.at.followed_by(spots, k);
+    *site = new.site.followed_by(site, k);
     *page_drawn |= new.page_drawn;
     *open = open.iter().map(|&x| shift(x, by)).collect::<Option<_>>().ok_or("open")?;
     *hyphenated = match *hyphenated == at.hyphenated {
@@ -713,12 +733,12 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (members(&new.cached_files, &at.cached_files, cached_files, unplaced(window)), "files served"),
         (members(&n.absent, &a.absent, absent, unplaced(window)), "absent"), (members(&n.found, &a.found, found, unplaced(window)), "found"),
         (members(&n.raw_read, &a.raw_read, raw_read, unplaced(window)), "files read raw"),
-        (members(&n.kept_spaces, &a.kept_spaces, kept_spaces, span), "kept spaces"),
+        (hot(&n.kept_spaces, &a.kept_spaces, kept_spaces, span), "kept spaces"),
         (members(&n.paragraph_enders, &a.paragraph_enders, paragraph_enders, unplaced(window)), "paragraph enders"),
         (keyed(&n.shapes, &a.shapes, shapes, unplaced(window)), "shapes"), (keyed(&n.types, &a.types, types, span), "types"),
         (keyed(&n.length_fonts, &a.length_fonts, length_fonts, span), "length fonts"),
         (keyed(&n.csnames, &a.csnames, csnames, span), "csnames"), (keyed(&n.slots, &a.slots, slots, span), "slots"),
-        (keyed(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |_| true), "overfull"),
+        (hot(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |_| true), "overfull"),
         (keyed(&n.lines, &a.lines, line_reads, line), "lines read"),
     ];
     checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, what)| Err(what))

@@ -167,6 +167,23 @@ pub mod fixed {
             }
         }
 
+        pub fn contains_key(&self, key: &K) -> bool {
+            self.get(key).is_some()
+        }
+
+        /// The keys whose entries differ from `other`'s. Bottom layers both share are not read.
+        pub fn differing(&self, other: &Self) -> Vec<K>
+        where
+            V: PartialEq,
+        {
+            let shared = self.layers.iter().zip(&other.layers).take_while(|(a, b)| std::rc::Rc::ptr_eq(a, b)).count();
+            let keys = |m: &'_ Self| -> LookupSet<K> {
+                let own = m.layers[shared..].iter().flat_map(|l| l.keys()).chain(m.hot.keys());
+                own.filter(|k| self.get(k) != other.get(k)).cloned().collect()
+            };
+            keys(self).union(&keys(other)).cloned().collect()
+        }
+
         /// Freezes the front table into a layer and merges layers of like size.
         pub fn settle(&mut self) {
             if self.hot.is_empty() {
@@ -1112,6 +1129,13 @@ pub mod fixed {
                 && self.iter_from(whole * CHUNK).zip(prefix.iter_from(whole * CHUNK)).all(|(a, b)| a == b)
         }
 
+        /// These, then what follows `other`'s first `k`.
+        pub(crate) fn followed_by(&self, other: &Self, k: usize) -> Self {
+            let mut out = self.clone();
+            out.extend(other.iter_from(k).cloned());
+            out
+        }
+
         /// The elements from `from` on, in order.
         pub fn iter_from(&self, from: usize) -> Iter<'_, T> {
             Iter(self, from.min(self.1)..self.1)
@@ -1165,6 +1189,38 @@ pub mod fixed {
     impl<T: Clone> From<Vec<T>> for Chunked<T> {
         fn from(v: Vec<T>) -> Self {
             v.into_iter().collect()
+        }
+    }
+
+    /// A growing string whose copies share its chunks.
+    #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+    pub struct Letters(pub Chunked<char>);
+
+    impl Letters {
+        pub fn push(&mut self, c: char) {
+            self.0.push(c);
+        }
+
+        pub fn chars(&self) -> std::iter::Copied<Iter<'_, char>> {
+            self.0.iter().copied()
+        }
+
+        pub fn get(&self, i: usize) -> Option<char> {
+            self.0.get(i).copied()
+        }
+
+        pub fn ends_with(&self, c: char) -> bool {
+            self.0.last() == Some(&c)
+        }
+
+        pub fn contains(&self, c: char) -> bool {
+            self.chars().any(|x| x == c)
+        }
+    }
+
+    impl std::fmt::Debug for Letters {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            std::fmt::Debug::fmt(&self.chars().collect::<String>(), f)
         }
     }
 

@@ -419,75 +419,104 @@ fn unnumbered_label(report: &mut Report) {
     }
 }
 
-/// The counter each label was set after, read off what `\label` wrote (scope-correct, unlike a counter register read
-/// later): cleveref's `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor `section.1` at the end of
-/// `\newlabel{k}`. For a label set twice the last line holds, as LaTeX redefines it each time.
-pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
-    let lines: Vec<&str> = analysis
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::Write && o.key.starts_with("\\newlabel"))
-        .map(|o| o.key.as_str())
-        .collect();
-    let counter =
-        |name: &str| analysis.interner.lookup(&format!("c@{name}")).is_some_and(|sym| analysis.env.is_defined(sym));
-    let labels: Vec<&str> =
-        analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label).map(|o| o.key.as_str()).collect();
-    let mut out = HashMap::default();
-    for &label in &labels {
-        // An empty number is no number, whatever counter stepped last: no kind is claimed for it.
-        if label_text(analysis, label).is_some_and(|n| n.is_empty()) {
-            continue;
-        }
-        let cref = format!("\\newlabel{label}@cref[");
-        let plain = format!("\\newlabel{label}");
-        let found = lines.iter().rev().find_map(|l| {
-            let rest = l.strip_prefix(&cref)?;
-            Some(rest[..rest.find(']')?].to_string())
-        });
-        let found = found.or_else(|| {
-            // The anchor is glued to the text before it: the counter is the longest tail of that text some `\c@` register
-            // names. A label that is a prefix of another is not told apart.
-            if labels.iter().any(|o| o.len() > label.len() && o.starts_with(label)) {
-                return None;
-            }
-            let rest = lines.iter().rev().find_map(|l| l.strip_prefix(&plain).filter(|r| !r.starts_with('@')))?;
-            let tail = rest.len() - rest.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').count();
-            let name = &rest[tail..rest[tail..].find('.')? + tail];
-            (0..name.len())
-                .filter(|&k| name.is_char_boundary(k))
-                .map(|k| &name[k..])
-                .find(|n| counter(n))
-                .map(str::to_string)
-        });
-        // No anchor names it (an older kernel's `\label`): the counter the run had stepped.
-        let found = found.filter(|c| !c.is_empty()).or_else(|| {
-            let at_label = analysis.facts.label_counters.iter().rev().find(|(k, c, _)| k == label && !c.is_empty());
-            at_label.map(|(_, c, _)| c.clone()).filter(|c| counter(c))
-        });
-        if let Some(c) = found.filter(|c| !c.is_empty()) {
-            out.entry(label).or_insert(c);
-        }
+/// The counter each label was set after, and the sections and chapters among them numbered after the body restyled
+/// their numbers (`\\appendix`, the `appendices` environment).
+pub(crate) struct LabelCounters<'a> {
+    of: HashMap<&'a str, String>,
+    restyled: HashSet<&'a str>,
+}
+
+impl<'a> std::ops::Deref for LabelCounters<'a> {
+    type Target = HashMap<&'a str, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.of
     }
-    out
 }
 
-/// Whether `word` names what `label` (of counter `kind`) is: the counter's name, or `\\appendixname` for a section or
-/// chapter whose numbers the body restyled before the label (`\\appendix`, the `appendices` environment), as the run
-/// recorded at its `\\newlabel`.
-pub(crate) fn names_label(analysis: &Analysis, cleveref: bool, kind: &str, label: &str, word: &str) -> bool {
-    let appendix = || {
-        let name = crate::linter::shared::macro_text(analysis, "appendixname");
-        appendix_unit(analysis, kind, label) && name.is_some_and(|a| crate::linter::xref::names(&a, word))
-    };
-    names_counter(analysis, cleveref, kind, word) || appendix()
-}
+impl<'a> LabelCounters<'a> {
+    /// The counter is read off what `\label` wrote (scope-correct, unlike a counter register read later): cleveref's
+    /// `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor `section.1` at the end of `\newlabel{k}`.
+    /// For a label set twice the last line holds, as LaTeX redefines it each time.
+    pub fn of(analysis: &'a Analysis) -> Self {
+        // the last line of each label (`k@cref[section]…`), and every line by its text
+        let mut cref: HashMap<&str, &str> = HashMap::default();
+        let mut lines: Vec<(&str, usize)> = Vec::new();
+        for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Write) {
+            let Some(line) = o.key.strip_prefix("\\newlabel") else { continue };
+            for (at, mark) in line.match_indices("@cref[") {
+                let rest = &line[at + mark.len()..];
+                if let Some(end) = rest.find(']') {
+                    cref.insert(&line[..at], &rest[..end]);
+                }
+            }
+            lines.push((line, lines.len()));
+        }
+        lines.sort_unstable();
+        let mut labels: Vec<&str> =
+            analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label).map(|o| o.key.as_str()).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        let counter =
+            |name: &str| analysis.interner.lookup(&format!("c@{name}")).is_some_and(|sym| analysis.env.is_defined(sym));
+        let mut stepped: HashMap<&str, &str> = HashMap::default();
+        let mut last: HashMap<&str, bool> = HashMap::default();
+        for (key, c, restyled) in &analysis.facts.label_counters {
+            last.insert(key, *restyled);
+            if !c.is_empty() {
+                stepped.insert(key, c);
+            }
+        }
+        let mut of = HashMap::default();
+        for (i, &label) in labels.iter().enumerate() {
+            // An empty number is no number, whatever counter stepped last: no kind is claimed for it.
+            if label_text(analysis, label).is_some_and(|n| n.is_empty()) {
+                continue;
+            }
+            let found = cref.get(label).map(|c| c.to_string());
+            let found = found.or_else(|| {
+                // The anchor is glued to the text before it: the counter is the longest tail of that text some `\c@`
+                // register names. A label that is a prefix of another is not told apart.
+                if labels.get(i + 1).is_some_and(|next| next.starts_with(label)) {
+                    return None;
+                }
+                let own =
+                    lines[lines.partition_point(|l| l.0 < label)..].iter().map(|(l, at)| (l.strip_prefix(label), at));
+                let own = own.map_while(|(rest, at)| Some((rest?, at)));
+                let (rest, _) = own.filter(|(rest, _)| !rest.starts_with('@')).max_by_key(|(_, at)| **at)?;
+                let tail =
+                    rest.len() - rest.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').count();
+                let name = &rest[tail..rest[tail..].find('.')? + tail];
+                (0..name.len())
+                    .filter(|&k| name.is_char_boundary(k))
+                    .map(|k| &name[k..])
+                    .find(|n| counter(n))
+                    .map(str::to_string)
+            });
+            // No anchor names it (an older kernel's `\label`): the counter the run had stepped.
+            let found = found
+                .filter(|c| !c.is_empty())
+                .or_else(|| stepped.get(label).filter(|c| counter(c)).map(|c| c.to_string()));
+            if let Some(c) = found {
+                of.insert(label, c);
+            }
+        }
+        Self { of, restyled: last.into_iter().filter(|(_, restyled)| *restyled).map(|(key, _)| key).collect() }
+    }
 
-/// Whether `label` is a section or chapter numbered after the body restyled its numbers.
-fn appendix_unit(analysis: &Analysis, kind: &str, label: &str) -> bool {
-    matches!(kind, "section" | "chapter")
-        && analysis.facts.label_counters.iter().rev().find(|(k, ..)| k == label).is_some_and(|l| l.2)
+    /// Whether `label` (of counter `kind`) is a section or chapter numbered after the body restyled its numbers.
+    fn appendix_unit(&self, kind: &str, label: &str) -> bool {
+        matches!(kind, "section" | "chapter") && self.restyled.contains(label)
+    }
+
+    /// Whether `word` names what `label` (of counter `kind`) is: the counter's name, or `\\appendixname` for an
+    /// appendix's unit.
+    pub fn names(&self, analysis: &Analysis, cleveref: bool, kind: &str, label: &str, word: &str) -> bool {
+        let appendix = || {
+            let name = crate::linter::shared::macro_text(analysis, "appendixname");
+            self.appendix_unit(kind, label) && name.is_some_and(|a| crate::linter::xref::names(&a, word))
+        };
+        names_counter(analysis, cleveref, kind, word) || appendix()
+    }
 }
 
 /// Whether `word` names the kind of thing `counter` counts: the counter's name, its `\<counter>name` macro, or a
@@ -518,7 +547,7 @@ fn prefer_cleveref(report: &mut Report) {
     let analysis = report.analysis();
     let edits = report.edits();
     let cleveref = crate::linter::shared::loaded(analysis, "cleveref");
-    let counters = label_counters(analysis);
+    let counters = report.index().label_counters();
     let all_counters: std::collections::BTreeSet<&str> =
         analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("c@")).collect();
     let mut found: Vec<Named> = Vec::new();
@@ -546,7 +575,7 @@ fn prefer_cleveref(report: &mut Report) {
         // Only a word naming what the label counts is a reference name. A label of unknown kind may be named for any counter.
         let named = match counters.get(label.as_str()) {
             // cleveref names an appendix unit `\appendixname`, so `\Cref` would change the word.
-            Some(c) if appendix_unit(analysis, c, &label) => false,
+            Some(c) if counters.appendix_unit(c, &label) => false,
             Some(c) => names_counter(analysis, cleveref, c, &word),
             None => all_counters.iter().any(|c| names_counter(analysis, cleveref, c, &word)),
         };
@@ -682,8 +711,8 @@ fn bare_reference(report: &mut Report) {
     use crate::linter::shared::loaded;
     let analysis = report.analysis();
     let edits = report.edits();
-    let counters = label_counters(analysis);
-    let label_envs = label_environments(analysis);
+    let counters = report.index().label_counters();
+    let label_envs = std::cell::LazyCell::new(|| label_environments(analysis));
     if counters.is_empty() {
         return;
     }
@@ -695,7 +724,7 @@ fn bare_reference(report: &mut Report) {
     let mut last: Option<(Span, usize)> = None;
     let mut found = Vec::new();
     let sites = ref_sites(report);
-    let learned = Learned::read(&sites, &counters, analysis.settings.conventions.ties.learned);
+    let learned = Learned::read(&sites, counters, analysis.settings.conventions.ties.learned);
     for site in sites {
         let previous = last.replace((site.span, site.end));
         let Some(kind) = counters.get(site.label.as_str()) else { continue };
@@ -714,7 +743,7 @@ fn bare_reference(report: &mut Report) {
         // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
         // (`Lemma~\ref` of a lemma that counts as a theorem).
         if site.name(&edits).is_some_and(|(_, _, w)| {
-            kinds.iter().any(|c| names_label(analysis, cleveref, c, &site.label, &w))
+            kinds.iter().any(|c| counters.names(analysis, cleveref, c, &site.label, &w))
                 || learned.names(&w)
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
         }) {
@@ -777,20 +806,20 @@ fn kind_name(analysis: &Analysis, cleveref: bool, kind: &str, word: &str) -> Str
 fn reference_name_mismatch(report: &mut Report) {
     use crate::linter::shared::{loaded, macro_text};
     let (analysis, edits) = (report.analysis(), report.edits());
-    let counters = label_counters(analysis);
+    let counters = report.index().label_counters();
     let cleveref = loaded(analysis, "cleveref");
     let comparable: Vec<&str> = SECTIONING.iter().copied().chain(["figure", "table"]).collect();
     let rank = |c: &str| SECTIONING.iter().position(|s| *s == c);
     let appendix = macro_text(analysis, "appendixname");
     let mut found = Vec::new();
     let sites = ref_sites(report);
-    let learned = Learned::read(&sites, &counters, analysis.settings.conventions.ties.learned);
+    let learned = Learned::read(&sites, counters, analysis.settings.conventions.ties.learned);
     for site in sites {
         let Some(kind) = counters.get(site.label.as_str()).filter(|k| comparable.contains(&k.as_str())) else {
             continue;
         };
         let Some((line, start, word)) = site.name(&edits) else { continue };
-        if names_label(analysis, cleveref, kind, &site.label, &word) {
+        if counters.names(analysis, cleveref, kind, &site.label, &word) {
             continue;
         }
         let appendix_word = appendix.as_deref().is_some_and(|a| crate::linter::xref::names(a, &word));

@@ -606,7 +606,7 @@ impl Machine<'_> {
     /// Material follows the open spaces' glue: they show.
     pub(super) fn spaces_followed(&mut self) {
         let spans = std::mem::take(&mut self.open_spaces);
-        self.out.facts.kept_spaces.extend(spans);
+        spans.into_iter().for_each(|s| self.out.facts.kept_spaces.insert_mut(s, ()));
         self.taken_space = None;
     }
 }

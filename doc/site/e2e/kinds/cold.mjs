@@ -27,3 +27,38 @@ export async function cold(p, sc) {
   if (ms > sc.ms) res.perf.push(`first findings after ${(ms / 1000).toFixed(1)} s > ${sc.ms / 1000} s`);
   return res;
 }
+
+/** `start`: what a visit shows at once is the start document's own (build.py `first_findings`, `first_answer`), and an
+ * edit of its picture is a build of one pass over the kept format. The compile server is blocked, as on the static site.
+ * Fields: `file` and `edit` (`[from, to]`), the change; `ms` (perf), last key to new page. */
+export async function start(p, sc) {
+  const res = { name: sc.name, kind: 'start', fails: [], perf: [], info: {} };
+  const rest = `(() => { const h = satexHealth(); return h.shown != null && !h.busy && !h.running && !h.due && !h.pdfBusy; })()`;
+  const marks = () => p.eval(`[...document.querySelectorAll('#play-list li')].map((l) => l.querySelector('.rn').textContent + l.querySelector('.loc').textContent).sort().join()`);
+  await p.block(['*/__satex/compile*']);
+  await p.reload();
+  if (!await p.until(`document.querySelectorAll('#play-list li').length > 0`, 60000)) { res.fails.push('no findings'); return res; }
+  const stored = await p.eval('satexHealth().shown == null'), first = await marks();
+  if (!await p.until(rest, 180000)) { res.fails.push('the first run did not end'); return res; }
+  Object.assign(res.info, { stored });
+  if (stored && first !== await marks()) res.fails.push(`the stored findings (${first}) are not the run's (${await marks()})`);
+  await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
+  // the background's first build leaves the format and the references the edit's build reads
+  await p.eval(`document.querySelector('#pdf-compile').click()`);
+  if (!await p.until(`${rest} && satexPdfWords().length > 0`, 180000)) { res.fails.push('no PDF'); return res; }
+  await p.eval(`document.querySelector('.file[data-name="${sc.file}"]').click()`);
+  await p.until(`satexHealth().file === '${sc.file}' && ${rest}`, 60000);
+  const [from, to] = sc.edit;
+  await p.eval(`(() => { const at = satexHealth().text.indexOf(${JSON.stringify(from)}) + ${from.length}; satexEditorSelect(at - 1, at);
+    self.__was = new Set([...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.src)); self.__new = null;
+    const look = () => [...document.querySelectorAll('#play-pdf .pdf-page img')].some((i) => !/^data:/.test(i.src) && !__was.has(i.src) && i.naturalWidth) ? self.__new = performance.now() : requestAnimationFrame(look);
+    addEventListener('keydown', () => { self.__key = performance.now(); }, true); look(); })()`);
+  await p.key(to);
+  if (!await p.until('__new', 60000)) { res.fails.push('the edit shows on no page'); return res; }
+  const ms = Math.round(await p.eval('__new - __key'));
+  const ran = await p.eval(`document.querySelector('#play-pdf [data-view=commands]')?.textContent ?? ''`);
+  Object.assign(res.info, { ms });
+  if (/ -ini\b/.test(ran)) res.fails.push('a body edit dumped the format again');
+  if (ms > sc.ms) res.perf.push(`the edit shows after ${ms} ms > ${sc.ms} ms`);
+  return res;
+}

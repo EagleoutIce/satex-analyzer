@@ -423,7 +423,8 @@ impl<'a> Machine<'a> {
                         .sites()
                         .iter()
                         .map(|&(sym, file, line, col)| (Sym(sym), Span::new(file, line, col)))
-                        .collect();
+                        .collect::<HashMap<_, _>>()
+                        .into();
                     self.wild = cached.wild().clone();
                     // What the kernel looked for and found: the run depends on it like on what it read, and the
                     // kernel's shipped files must ship these too (the playground's bundle).
@@ -538,7 +539,7 @@ impl<'a> Machine<'a> {
             for def in &self.out.facts.defs {
                 seen.insert(def.name, def.span);
             }
-            self.out.kernel_sites = seen.clone();
+            self.out.kernel_sites = seen.clone().into();
             seen.into_iter().map(|(sym, span)| (sym.0, span.file, span.line, span.col)).collect()
         };
         let definers = {
@@ -954,8 +955,8 @@ will look undefined",
         (self.written_lines, self.name_reads, self.key_names) = Default::default();
         // Its marks count the kernel's steps: the document's start from 0 again.
         self.loop_watch = Default::default();
-        self.out.facts.spaces.clear();
-        self.out.facts.kept_spaces.clear();
+        self.out.facts.spaces = Default::default();
+        self.out.facts.kept_spaces = Default::default();
         self.out.facts.overfull.clear();
         self.out.facts.text = crate::analysis::facts::Text::default();
         self.out.font_states.truncate(1);

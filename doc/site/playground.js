@@ -293,7 +293,8 @@
   /** The worker's mailbox for a question that only reads, asked while a run holds it (worker.ts `mailTake`): sent and
    * taken counts, a length, then the bytes; one question at a time, the others wait in `mails`. The run's pauses answer
    * it from the last finished run (src/lsp/mod.rs `serving`); what they cannot is asked again in the worker's order. */
-  const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(16 + (1 << 22)) : null;
+  const MAIL_HEAD = 16; // bytes of the four Int32 slots before the message (worker.ts `mailTake`)
+  const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(MAIL_HEAD + (1 << 22)) : null;
   function mailSend(message) {
     const h = new Int32Array(mailbox, 0, 4), bytes = new TextEncoder().encode(JSON.stringify(message));
     if (Atomics.load(h, 0) !== Atomics.load(h, 1) || bytes.length > mailbox.byteLength - MAIL_HEAD) return false;
@@ -1204,7 +1205,7 @@
   }
   /** The kept items of a kind of place (`\\`: the names in force too), or null where none were asked yet. `\\end{`
    * names what `\\begin{` does: its kept items where it has none of its own. */
-  const keptFor = (place, file = uri()) => place ? keptList(commandItems.get(place) ?? (place === 'end' ? commandItems.get('begin') : undefined), place === '\\' ? namesOf(file) : undefined) : null;
+  const keptFor = (place, file = uri()) => place ? keptList(commandItems.get(place) ?? (place === 'end' ? commandItems.get('begin') : undefined), place === '\\' ? namesOf() : undefined) : null;
   /** What `\\end{` at offset `at` of `text` offers, from the text alone (a run may hold the worker): the environments
    * still open there, innermost first, then the others the text begins (`\\end{tabu` may name one not open), then
    * the kept ones. */
@@ -1394,7 +1395,7 @@
       if (sym) {
         // the server's list there is cut short for the empty name it sees: the names in force (keptFor) hold the symbol's
         const line = here, served = await completions(position(ctx.state.doc, ctx.pos), ctx.pos - 1 - line.from, '\\');
-        const items = rank(keptList(served, namesOf(uri()), commandMemo) ?? [], sym).filter((i) => i.label.startsWith(sym));
+        const items = rank(keptList(served, namesOf(), commandMemo) ?? [], sym).filter((i) => i.label.startsWith(sym));
         return items.length ? { from: ctx.pos - 1, filter: false, options: items.map((i) => ({ label: i.label, detail: i.detail, doc: docOf(i), type: KIND[i.kind] ?? 'text', apply: itemApply(i) })) } : null;
       }
       // a command's name, or a key or value in a list (`/demo/mode=fa`)
@@ -3338,7 +3339,7 @@
       const label = `${cat}: ${rows.length} finding${rows.length > 1 ? 's' : ''}`;
       return fold(cat, `cat-group cat-${escape(cat)}`, label, grouped(cat, rows), `<span class="cat-icon" aria-hidden="true">${catIcon(cat)}</span>` +
         `<span class="cat-name">${escape(cat)}</span><span class="cat-count">${rows.length}</span>` +
-        `<span class="cat-sevs" aria-hidden="true">${sevs.map(([s, n]) => `<span class="cat-sev sev-${s}" title="${n} ${s}${n > 1 ? 's' : ''}">${n}</span>`).join('')}</span>${editableFile() ? fixAllButton('category', cat) : ''}`);
+        `<span class="cat-sevs" aria-hidden="true">${sevs.map(([s, n]) => `<span class="cat-sev sev-${s}" title="${n} ${s}${+n > 1 ? 's' : ''}">${n}</span>`).join('')}</span>${editableFile() ? fixAllButton('category', cat) : ''}`);
     }).join('');
   }
   /** The lint categories in the command line's order, each with its icon (24-unit strokes). */
@@ -13715,7 +13716,7 @@
       // (a paragraph of one row that stays one, a heading's, a cell's, a caption's, keeps the page's own spaces)
       // (a centred row's words leave room at both its sides)
       const mid = !!hb && pdfCentered(hb, line), stop = pieces.reduce((n, q) => n + q.gap + q.n, w[3]), over = mid ? stop - line[0][1] > right - left + 0.5 : stop > right;
-      const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, right, f.size), seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
+      const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, right, f.size), wide = 2.5 * sp, seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
       seq.forEach((q, j) => {
         // (a formula's own space keeps its math glue)
         if (!j || !(q.gap > 0) || q.mg) return;
@@ -13749,8 +13750,10 @@
       // how the run sets this paragraph's lines (bp). One line may be set otherwise than several (a caption that fits is a
       // centred box, a longer one a paragraph): each way as last seen while the caret is in it
       const ran = whole ? pdfRowAt(g.text, g.at) : null, ways = c.shapes ??= {};
-      if (ran?.shape && ran.linebreaks?.length > 1) ways.many = ran.shape;
+      if (ran?.linebreaks?.length > 1) ways.many = ran.shape;
       if (!later.length && line.length) ways.one = mid ? PDF_MID : ran?.shape;
+      // (the run of this very text set it as a box, not a paragraph, with glue that fills its line: centred by it)
+      else if (ran && tsText[1] === g.text && !ran.shape.broken && ran.align?.some((q) => q.mark.startsWith('fill') && q.at >= (ran.detail ?? '').length)) ways.one = PDF_MID;
       const one = whole && stop - line[0][1] + later.reduce((n, r) => n + r.pieces.reduce((m, q) => m + q.gap + q.n, 0), 0) <= right - left;
       const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape, bp = (q) => q.map((x, i) => (i % 2 || !i ? x * 72 / 72.27 : x));
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
@@ -16733,7 +16736,7 @@
   /** The run's letter changes of the open file (query `letters`): what the catcode tests read. Read-only. */
   self.satexLetters = () => letterTables.has(state.file) ? letterTables.get(state.file).map((c) => ({ ...c })) : null;
   /** The editor's caret put at offset `at`, the editor focused: where the completion tests type. */
-  self.satexEditorSelect = (at) => { editor.select([at, at]); editor.refocus?.(); };
+  self.satexEditorSelect = (at, to = at) => { editor.select([at, to]); editor.refocus?.(); };
   self.satexPdfCaret = () => pdfCaret && { at: pdfSeen().at, page: pdfCaret.page, builds: pdfGen, ghost: pdfGhost?.n ?? 0, own: pdfCaret.at };
   /** The run's explain records of `names` (`\\contentsname`): what the rename tests read. Read-only. */
   self.satexExplain = (names) => explainMany(names);

@@ -26,6 +26,8 @@ pub const PUNCTUATION: &str = ".,;:!?";
 pub struct View<'a> {
     text: &'a crate::analysis::facts::Text,
     states: &'a [FontState],
+    /// Its characters as one string, and where each begins.
+    set: String,
     offsets: Vec<u32>,
     /// One per character: whether it is program text. Empty when none is.
     code: Vec<bool>,
@@ -53,8 +55,10 @@ impl<'a> View<'a> {
     /// The characters a *document* set. Packages, classes and literate sources
     /// are code, so their view is empty and prose rules stay silent.
     pub fn of(analysis: &'a Analysis, sources: &Sources) -> View<'a> {
-        static NOTHING: std::sync::LazyLock<crate::analysis::facts::Text> =
-            std::sync::LazyLock::new(crate::analysis::facts::Text::default);
+        thread_local! {
+            /// One per thread, never freed.
+            static NOTHING: &'static crate::analysis::facts::Text = Box::leak(Box::default());
+        }
         let prose = !matches!(
             analysis.settings.profile,
             Some(
@@ -65,14 +69,16 @@ impl<'a> View<'a> {
         );
         let text = match prose {
             true => &analysis.facts.text,
-            false => &NOTHING,
+            false => NOTHING.with(|t| *t),
         };
-        let offsets = text.chars.char_indices().map(|(at, _)| at as u32).collect();
+        let set: String = text.chars.chars().collect();
+        let offsets = set.char_indices().map(|(at, _)| at as u32).collect();
         let document: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
         let (verbatim_at, code_at) = crate::linter::verbatim::code(analysis, sources);
         View {
             text,
             states: &analysis.font_states,
+            set,
             offsets,
             code: code_of(text, &document, &code_at),
             code_at,
@@ -90,8 +96,8 @@ impl<'a> View<'a> {
     }
 
     /// Everything the document set, in order.
-    pub fn chars(&self) -> &'a str {
-        &self.text.chars
+    pub fn chars(&self) -> &str {
+        &self.set
     }
 
     pub fn len(&self) -> usize {
@@ -123,7 +129,7 @@ impl<'a> View<'a> {
 
     /// The byte offset a character index starts at.
     pub fn byte(&self, index: usize) -> usize {
-        self.offsets.get(index).map_or(self.text.chars.len(), |at| *at as usize)
+        self.offsets.get(index).map_or(self.set.len(), |at| *at as usize)
     }
 
     pub fn spot(&self, index: usize) -> Option<&'a Spot> {
@@ -293,7 +299,7 @@ impl<'a> View<'a> {
     }
 
     /// [`crate::analysis::facts::Text::runs`]: a rule about fonts judges a run, not a character.
-    pub fn runs(&self) -> impl Iterator<Item = crate::analysis::facts::Run<'a>> {
+    pub fn runs(&self) -> impl Iterator<Item = crate::analysis::facts::Run> {
         self.text.runs()
     }
 
@@ -323,12 +329,12 @@ impl<'a> View<'a> {
     }
 
     pub fn char_at(&self, index: usize) -> Option<char> {
-        self.text.chars[self.byte(index)..].chars().next()
+        self.text.chars.get(index)
     }
 
     /// The characters `range` covers.
-    pub fn slice(&self, range: std::ops::Range<usize>) -> &'a str {
-        &self.text.chars[self.byte(range.start)..self.byte(range.end)]
+    pub fn slice(&self, range: std::ops::Range<usize>) -> &str {
+        &self.set[self.byte(range.start)..self.byte(range.end)]
     }
 
     /// How far a run of `c` reaches from `index`, over characters TeX joined to the one before.
@@ -369,12 +375,12 @@ impl<'a> View<'a> {
     }
 
     /// The word ending right before `index`.
-    pub fn word_before(&self, index: usize) -> &'a str {
+    pub fn word_before(&self, index: usize) -> &str {
         self.slice(self.word_range_before(index))
     }
 
     /// The word starting at `index`.
-    pub fn word_after(&self, index: usize) -> &'a str {
+    pub fn word_after(&self, index: usize) -> &str {
         self.slice(self.word_range_after(index))
     }
 

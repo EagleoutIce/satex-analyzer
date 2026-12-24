@@ -2040,7 +2040,10 @@ impl<'a> Checkpoints<'a> {
         }
         m.stream_end();
         let unwanted = m.out.exhausted && crate::analysis::probe::unwanted();
-        if unwanted && let Some((before, mut taking)) = before.zip(m.checkpoints.on.take()) {
+        if unwanted
+            && let Some(before) = before
+            && let Some(mut taking) = m.checkpoints.on.take()
+        {
             (self.list, self.log, self.end, self.source, self.every) =
                 (before.0, before.1, Some(before.2), before.3, before.4);
             self.used = taking.prior.used;

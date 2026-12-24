@@ -35,6 +35,7 @@ import menus from './menus.mjs';
 import pf1 from './pf1.mjs';
 import pf4 from './pf4.mjs';
 import tsClicks from './typeset-clicks.mjs';
+import shown from './shown.mjs';
 import braces from './braces.mjs';
 import reported from './reported.mjs';
 
@@ -50,7 +51,7 @@ export const TIERS = {
     'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x', 'tab-memory', 'chrome-mouse', 'phone-chrome',
     'fz-ts-display-typed-once', 'fz-pdf-display-typed', 'fz-land-after-call', 'fz-ts-macro-text-caret', 'fz-pdf-tint-listing',
     ...edits.map((sc) => sc.name), ...braces.map((sc) => sc.name), 'u-usepackage-braces', 'u-blinddocument-bare', 'u-unknown-marked-soon'],
-  perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'book-300-pages', 'offers-in-every-state'],
+  perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'book-300-pages', 'offers-in-every-state', 'start-document'],
 };
 
 const seen = new Set();

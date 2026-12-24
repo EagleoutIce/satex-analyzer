@@ -1538,6 +1538,7 @@ fn undefined_reference(report: &mut Report) {
     let keys: Vec<String> = known.keys().map(|k| k.to_string()).collect();
     // One finding per site, naming each key it misses (`\\cref{a,b}`).
     let mut sites: Vec<(Span, Option<String>, Vec<String>)> = Vec::new();
+    let mut at: crate::fixed::HashMap<Span, usize> = Default::default();
     for (span, via, key) in missing {
         // `\\vref[see]{x}`: a command with no optional argument reads the `[` as its label
         if key == "[" {
@@ -1549,10 +1550,13 @@ fn undefined_reference(report: &mut Report) {
             report.add(span, &key, "the reference names no label".to_string(), None);
             continue;
         }
-        match sites.iter_mut().find(|s| s.0 == span) {
-            Some(site) if !site.2.contains(&key) => site.2.push(key),
+        match at.get(&span).map(|&i| &mut sites[i].2) {
+            Some(keys) if !keys.contains(&key) => keys.push(key),
             Some(_) => {}
-            None => sites.push((span, via, vec![key])),
+            None => {
+                at.insert(span, sites.len());
+                sites.push((span, via, vec![key]));
+            }
         }
     }
     for (span, via, keys_here) in sites {

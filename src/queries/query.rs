@@ -3964,7 +3964,7 @@ fn enclosing_paragraphs(
         .chars
         .chars()
         .zip(&text.at)
-        .map(|(c, s)| !c.is_whitespace() || analysis.facts.kept_spaces.contains(&s.span))
+        .map(|(c, s)| !c.is_whitespace() || analysis.facts.kept_spaces.contains_key(&s.span))
         .collect();
     let mut out = Vec::new();
     let mut start = 0usize;

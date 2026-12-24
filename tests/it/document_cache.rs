@@ -134,7 +134,7 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
         let maps = (
             sorted(std::mem::take(&mut facts.shapes)),
             sorted(std::mem::take(&mut facts.csnames)),
-            sorted(std::mem::take(&mut facts.spaces)),
+            sorted(std::mem::take(&mut facts.spaces).iter()),
             sorted(std::mem::take(&mut facts.overfull)),
         );
         (maps, x)

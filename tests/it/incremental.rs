@@ -55,7 +55,7 @@ fn keyed(analysis: &Analysis) -> Vec<String> {
     out.extend(facts.csnames.iter().filter(|(at, _)| own(at)).map(|(at, r)| format!("csname|{}|{r:?}", place(at))));
     out.extend(facts.slots.iter().filter(|(at, _)| own(at)).map(|(at, slot)| format!("slot|{}|{slot}", place(at))));
     out.extend(facts.spaces.iter().filter(|(at, _)| own(at)).map(|(at, m)| format!("space|{}|{m:?}", place(at))));
-    out.extend(facts.kept_spaces.iter().filter(|at| own(at)).map(|at| format!("kept space|{}", place(at))));
+    out.extend(facts.kept_spaces.iter().filter(|(at, _)| own(at)).map(|(at, _)| format!("kept space|{}", place(at))));
     let read = facts.lines.keys().filter(|(file, _)| analysis.project_file(*file));
     out.extend(read.map(|(file, line)| format!("line|{}:{line}", analysis.file_name(*file))));
     out.sort();

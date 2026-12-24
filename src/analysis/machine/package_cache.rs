@@ -762,6 +762,25 @@ impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone, S: std::hash::Build
     }
 }
 
+/// As a plain map's: entries set to a new value, or removed (`None`).
+impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone> Delta for crate::fixed::HotMap<K, V> {
+    type Change = Vec<(K, Option<V>)>;
+    fn delta(&self, before: &Self) -> Self::Change {
+        let mut change: Vec<_> =
+            self.differing(before).into_iter().map(|k| (k.clone(), self.get(&k).cloned())).collect();
+        change.sort_by(|a, b| a.0.cmp(&b.0));
+        change
+    }
+    fn apply(&mut self, change: &Self::Change) {
+        for (k, v) in change {
+            match v {
+                Some(v) => self.insert_mut(k.clone(), v.clone()),
+                None => self.remove(k),
+            }
+        }
+    }
+}
+
 /// A scalar: its new value, when it changed.
 macro_rules! scalar_delta {
     ($($ty:ty),*) => {$(
@@ -1105,8 +1124,8 @@ struct FactMaps {
     slots: HashMap<Span, String>,
     length_fonts: crate::fixed::LookupMap<Span, Vec<u16>>,
     lines: HashMap<(FileId, u32), crate::engine::tex::LineRead>,
-    spaces: HashMap<Span, crate::engine::mode::Modes>,
-    kept_spaces: HashSet<Span>,
+    spaces: crate::fixed::HotMap<Span, crate::engine::mode::Modes>,
+    kept_spaces: crate::fixed::HotMap<Span, ()>,
     paragraph_enders: HashSet<Sym>,
     overfull: HashMap<(Span, crate::analysis::facts::Wide), crate::analysis::facts::Overfull>,
 }
@@ -1138,7 +1157,7 @@ struct FactsAdded {
     /// What the text of a document's own file leaves: the spaces it set and kept, the commands
     /// that ended its paragraphs and its overfull boxes.
     spaces: Vec<(Span, Option<crate::engine::mode::Modes>)>,
-    kept_spaces: Vec<(Span, bool)>,
+    kept_spaces: Vec<(Span, Option<()>)>,
     paragraph_enders: Vec<(Sym, bool)>,
     overfull: Vec<((Span, crate::analysis::facts::Wide), Option<crate::analysis::facts::Overfull>)>,
     /// The conditionals it met, with what it met of them: merged into what the run knows.

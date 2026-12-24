@@ -147,7 +147,7 @@ fn every_fact(a: &Analysis) -> Vec<(&'static str, Vec<String>)> {
         ("groups", f.groups.iter().map(|g| format!("{g:?}")).collect()),
         ("raised", f.raised.iter().map(|r| format!("{} {} {:?} {}", n(r.name), r.text, r.span, r.certain)).collect()),
         ("spaces", sorted(f.spaces.iter().map(|(k, v)| format!("{k:?} {v:?}")).collect())),
-        ("kept_spaces", sorted(f.kept_spaces.iter().map(|k| format!("{k:?}")).collect())),
+        ("kept_spaces", sorted(f.kept_spaces.iter().map(|(k, _)| format!("{k:?}")).collect())),
         (
             "conditionals",
             f.conditionals

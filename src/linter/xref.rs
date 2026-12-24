@@ -12,7 +12,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, insert};
-use crate::linter::numbering::{label_counters, names_counter, names_label};
+use crate::linter::numbering::names_counter;
 use crate::linter::shared::{loaded, macro_text};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
@@ -316,7 +316,7 @@ fn hand_written_reference(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
     let edits = report.edits();
-    let counters = label_counters(analysis);
+    let counters = report.index().label_counters();
     let cleveref = loaded(analysis, "cleveref");
     // Only a kind the document labels is one it could refer to.
     let kinds: HashSet<&str> = counters.values().map(String::as_str).collect();
@@ -327,7 +327,7 @@ fn hand_written_reference(report: &mut Report) {
     }
     // Each mention looks up the labels and items that print its number.
     let mut by_text: HashMap<&str, Vec<(&str, &str)>> = HashMap::default();
-    for (key, c) in &counters {
+    for (key, c) in counters.iter() {
         if let Some(text) = texts.get(key) {
             by_text.entry(text.as_str()).or_default().push((*key, c.as_str()));
         }
@@ -422,7 +422,7 @@ fn hand_written_reference(report: &mut Report) {
         let same_text = by_text.get(number.as_str()).map_or(&[][..], Vec::as_slice);
         let mut labels: Vec<&str> = same_text
             .iter()
-            .filter(|(key, c)| named.contains(c) && names_label(analysis, cleveref, c, key, &word))
+            .filter(|(key, c)| named.contains(c) && counters.names(analysis, cleveref, c, key, &word))
             .map(|(key, _)| *key)
             .collect();
         labels.sort_unstable();

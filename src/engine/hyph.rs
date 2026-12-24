@@ -111,7 +111,7 @@ impl Machine<'_> {
         let text = &self.out.facts.text;
         let mut tail: Vec<char> = text.chars.chars().rev().take(text.at.len().saturating_sub(from)).collect();
         tail.reverse();
-        let chars: Vec<(char, bool)> = (tail.into_iter().zip(&text.at[from.min(text.at.len())..]))
+        let chars: Vec<(char, bool)> = (tail.into_iter().zip(text.at.iter_from(from)))
             .map(|(c, s)| (c, s.modes.within(crate::engine::mode::Modes::RESTRICTED_HORIZONTAL)))
             .collect();
         if chars.is_empty() {

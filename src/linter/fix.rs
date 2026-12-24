@@ -63,6 +63,8 @@ pub struct Sources {
     /// The workspace folders searched for roots, each once.
     scans: RefCell<HashMap<std::path::PathBuf, Rc<crate::plugins::discovery::Discovery>>>,
     cats: RefCell<HashMap<FileId, CatcodeTable>>,
+    /// [`Edits::calls`], once per file and kind of load.
+    calls: RefCell<HashMap<(FileId, bool), Rc<Vec<Call>>>>,
 }
 
 /// A file a rule read, and its text then (`None`: not there).
@@ -188,6 +190,7 @@ pub struct Lexeme {
 pub type Call = (String, Rc<Text>, String, Group);
 
 /// `{…}` or `[…]`: where the delimiters are, and the tokens between them.
+#[derive(Clone)]
 pub struct Group {
     pub start: Pos,
     pub end: Pos,
@@ -638,33 +641,22 @@ impl<'a> Edits<'a> {
                 files.push(f);
             }
         }
-        let mut calls = Vec::new();
-        let mut listed: Vec<String> = Vec::new();
-        for file in files {
-            let Some((path, text)) = self.text(file) else { continue };
-            let Some(mut scan) = Scan::at(&text, Pos::new(1, 1), self.cats(file)) else { continue };
-            let mut depth = 0u32;
-            while let Some(lexeme) = scan.advance() {
-                match (&lexeme.tok, scan.name(&lexeme).map(str::to_string)) {
-                    (Tok::Chr(_, Catcode::Begin), _) => depth += 1,
-                    (Tok::Chr(_, Catcode::End), _) => depth = depth.saturating_sub(1),
-                    (_, Some(name)) if name == "begin" => {
-                        let env = scan.group().and_then(|g| text.slice(g.inner_start, g.inner_end).map(str::to_string));
-                        if env.as_deref() == Some("document") {
-                            break;
-                        }
-                    }
-                    (_, Some(name)) if depth == 0 && kinds.contains(&name.as_str()) => {
-                        scan.optional();
-                        let Some(list) = scan.group() else { continue };
-                        listed.extend(list_items(&list).into_iter().flatten().map(|(_, _, i)| i));
-                        calls.push((path.clone(), text.clone(), name, list));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let run = crate::queries::preview::libraries(self.analysis);
+        // each text is asked for here, so that what a rule read counts it
+        let calls: Vec<Rc<Vec<Call>>> = (files.into_iter())
+            .filter_map(|file| {
+                let (path, text) = self.text(file)?;
+                let known = self.sources.calls.borrow().get(&(file, cmd == "usepackage")).cloned();
+                Some(known.unwrap_or_else(|| {
+                    let found = Rc::new(self.calls(file, &path, &text, kinds));
+                    self.sources.calls.borrow_mut().insert((file, cmd == "usepackage"), found.clone());
+                    found
+                }))
+            })
+            .collect();
+        let calls = || calls.iter().flat_map(|c| c.iter());
+        let listed: Vec<String> =
+            calls().flat_map(|(.., list)| list_items(list)).flatten().map(|(_, _, i)| i).collect();
+        let run = std::cell::LazyCell::new(|| crate::queries::preview::libraries(self.analysis));
         let have = |i: &str| match cmd {
             "usepackage" => crate::linter::shared::loaded(self.analysis, i),
             _ => kinds.iter().any(|c| run.contains(&format!("\\{c}{{{i}}}"))),
@@ -675,7 +667,33 @@ impl<'a> Edits<'a> {
                 missing.push(item.to_string());
             }
         }
-        (missing, calls)
+        (missing, calls().cloned().collect())
+    }
+
+    /// The calls of `kinds` in `text` that [`Self::unloaded`] looks through.
+    fn calls(&self, file: FileId, path: &str, text: &Rc<Text>, kinds: &[&str]) -> Vec<Call> {
+        let mut calls = Vec::new();
+        let Some(mut scan) = Scan::at(text, Pos::new(1, 1), self.cats(file)) else { return calls };
+        let mut depth = 0u32;
+        while let Some(lexeme) = scan.advance() {
+            match (&lexeme.tok, scan.name(&lexeme).map(str::to_string)) {
+                (Tok::Chr(_, Catcode::Begin), _) => depth += 1,
+                (Tok::Chr(_, Catcode::End), _) => depth = depth.saturating_sub(1),
+                (_, Some(name)) if name == "begin" => {
+                    let env = scan.group().and_then(|g| text.slice(g.inner_start, g.inner_end).map(str::to_string));
+                    if env.as_deref() == Some("document") {
+                        break;
+                    }
+                }
+                (_, Some(name)) if depth == 0 && kinds.contains(&name.as_str()) => {
+                    scan.optional();
+                    let Some(list) = scan.group() else { continue };
+                    calls.push((path.to_string(), text.clone(), name, list));
+                }
+                _ => {}
+            }
+        }
+        calls
     }
 
     /// A line of its own after the `\usepackage` or `\documentclass` that made `load`: at the start of the next

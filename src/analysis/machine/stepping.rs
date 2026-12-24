@@ -267,7 +267,7 @@ impl<'a> Machine<'a> {
                 if self.packages.is_empty() {
                     // A space of zero glue sets nothing, whatever the mode.
                     let void = glue.is_some_and(|(_, spec)| spec == Some(crate::engine::value::Glue::default()));
-                    let modes = self.out.facts.spaces.entry(token.span).or_default();
+                    let modes = self.out.facts.spaces.get_or_insert_with(&token.span, Default::default);
                     if !void {
                         *modes = modes.union(self.mode);
                     }

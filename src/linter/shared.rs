@@ -256,6 +256,7 @@ pub struct Index<'a> {
     first_loads: OnceCell<HashMap<&'a str, (Vec<String>, Span)>>,
     definition_order: OnceCell<HashMap<Sym, Span>>,
     labels: OnceCell<BTreeMap<&'a str, &'a Occurrence>>,
+    label_counters: OnceCell<crate::linter::numbering::LabelCounters<'a>>,
     bodies: OnceCell<HashSet<Span>>,
     document_start: OnceCell<Option<Span>>,
     recursion: OnceCell<Vec<Recursion>>,
@@ -287,6 +288,7 @@ impl<'a> Index<'a> {
             first_loads: OnceCell::new(),
             definition_order: OnceCell::new(),
             labels: OnceCell::new(),
+            label_counters: OnceCell::new(),
             bodies: OnceCell::new(),
             document_start: OnceCell::new(),
             recursion: OnceCell::new(),
@@ -326,7 +328,7 @@ impl<'a> Index<'a> {
     pub fn reloads(&'a self) -> impl Iterator<Item = (&'a Load, &'a [String], Span, Option<&'a Load>)> {
         let loads = &self.analysis.facts.loads;
         let acted = |l: &&Load| l.status == crate::analysis::facts::LoadStatus::Reconfigured && !l.options.is_empty();
-        loads.iter().filter(|load| load.kind.is_package() && !acted(load)).filter_map(|load| {
+        loads.iter().filter(move |load| load.kind.is_package() && !acted(load)).filter_map(move |load| {
             let (options, at) = self.first_loads().get(load.name.as_str()).filter(|(_, at)| *at != load.span)?;
             let first = loads.iter().find(|l| l.span == *at && l.name == load.name);
             Some((load, options.as_slice(), *at, first))
@@ -339,6 +341,11 @@ impl<'a> Index<'a> {
 
     pub fn labels(&self) -> &BTreeMap<&'a str, &'a Occurrence> {
         self.labels.get_or_init(|| labels(self.analysis))
+    }
+
+    /// The counter each label was set after.
+    pub(crate) fn label_counters(&self) -> &crate::linter::numbering::LabelCounters<'a> {
+        self.label_counters.get_or_init(|| crate::linter::numbering::LabelCounters::of(self.analysis))
     }
 
     /// The document call an occurrence came out of, when its own text is

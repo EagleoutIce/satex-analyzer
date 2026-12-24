@@ -8084,7 +8084,7 @@
       "properties": {
         "check_delay": {
           "default": 400,
-          "description": "how long the analysis waits after the last key, in ms. A command still being typed waits at least 1.5 s",
+          "description": "how long the analysis waits after the last key, in ms. A finding at the command being typed shows once the keys rested as long",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -8915,7 +8915,7 @@
       "properties": {
         "after_ms": {
           "default": 1000,
-          "description": "how long a run goes on before its first findings show",
+          "description": "how long a run goes on before its first findings show. An error on a line just edited shows as soon as the line is read",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -9796,7 +9796,7 @@
               "x-example": "`enabled: false`: each pause of the debounce runs the document again"
             },
             "pause_ms": {
-              "default": 1500,
+              "default": 400,
               "description": "how long typing pauses before the run follows",
               "minimum": 0,
               "type": "integer",

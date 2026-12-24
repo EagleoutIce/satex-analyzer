@@ -179,7 +179,7 @@ struct CallRows(Vec<Option<CallRow>>, u64);
 /// A table keyed by a name or vertex number: one slot each, no hashing. A slot holds the
 /// value plus one, 0 for none. Stored as entries, since another run numbers them differently.
 #[derive(Clone, PartialEq)]
-struct Dense<K, V>(Vec<u32>, std::marker::PhantomData<(K, V)>);
+struct Dense<K, V>(crate::fixed::Chunked<u32>, std::marker::PhantomData<(K, V)>);
 
 /// What a [`Dense`] table holds by number.
 trait Number: Copy {
@@ -240,7 +240,7 @@ impl<K: Number> Dense<K, u32> {
 
 impl<K, V> Default for Dense<K, V> {
     fn default() -> Self {
-        Dense(Vec::new(), std::marker::PhantomData)
+        Dense(Default::default(), std::marker::PhantomData)
     }
 }
 

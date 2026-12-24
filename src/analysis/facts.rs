@@ -445,9 +445,9 @@ pub struct Overfull {
 /// The typographic lints read it.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Text {
-    pub chars: String,
+    pub chars: crate::fixed::Letters,
     /// One per character of `chars`, in the same order.
-    pub at: Vec<Spot>,
+    pub at: crate::fixed::Chunked<Spot>,
     /// Character ranges drawn over with a rule's color (`\colorbox`'s `\color@block`), with its font
     /// state, or `None` when a literal or special drew it. Innermost first.
     pub backgrounds: Vec<(u32, u32, Option<u16>)>,
@@ -486,7 +486,7 @@ pub struct Text {
     /// How many characters [`crate::engine::hyph`] has looked at.
     pub hyphenated: u32,
     /// One per character: the innermost place in the user's files that read it (the call site, not the macro body).
-    pub site: Vec<Span>,
+    pub site: crate::fixed::Chunked<Span>,
     /// Character ranges (start, end) of boxes placed on a list or shipped,
     /// so their text reaches the page.
     pub placed: Vec<(u32, u32)>,
@@ -675,10 +675,10 @@ impl Rule {
 }
 
 /// Characters set one after the other in one font state, so in one font and color.
-pub struct Run<'a> {
+pub struct Run {
     /// Their indexes in [`Text::at`].
     pub at: std::ops::Range<usize>,
-    pub chars: &'a str,
+    pub chars: String,
     /// [`Spot::font_state`] of each.
     pub font_state: u16,
 }
@@ -691,16 +691,14 @@ impl Text {
     }
 
     /// The text in runs of one font state, in order, so font-only queries run once per run.
-    pub fn runs(&self) -> impl Iterator<Item = Run<'_>> {
-        let (mut start, mut rest) = (0, self.chars.as_str());
-        self.at.chunk_by(|a, b| a.font_state == b.font_state).map(move |run| {
-            let mut after = rest.chars();
-            after.nth(run.len() - 1);
-            let (chars, left) = rest.split_at(rest.len() - after.as_str().len());
-            rest = left;
-            let at = start..start + run.len();
+    pub fn runs(&self) -> impl Iterator<Item = Run> {
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            let font_state = self.at.get(start)?.font_state;
+            let n = self.at.iter_from(start).take_while(|s| s.font_state == font_state).count();
+            let at = start..start + n;
             start = at.end;
-            Run { at, chars, font_state: run[0].font_state }
+            Some(Run { chars: self.chars.chars().skip(at.start).take(n).collect(), at, font_state })
         })
     }
 
@@ -710,9 +708,9 @@ impl Text {
             0 => 0,
             k => self.pars[k - 1],
         };
-        let set = |end: u32| self.at.get(from(end) as usize..end as usize).unwrap_or_default();
+        let set = |end: u32| self.at.iter_from(from(end) as usize).take((end - from(end)) as usize);
         let horizontal = |s: &&Spot| s.modes == crate::engine::mode::Modes::HORIZONTAL;
-        self.rigid.iter().map(|&end| set(end).iter().filter(horizontal).count()).sum()
+        self.rigid.iter().map(|&end| set(end).filter(horizontal).count()).sum()
     }
 
     /// How many rows it holds besides its characters.
@@ -979,9 +977,9 @@ pub struct Facts {
     pub raised: Vec<RaisedError>,
     /// The modes each space token was read in outside package code
     /// (tex.web § 1043: glue in horizontal mode, nothing otherwise).
-    pub spaces: crate::fixed::HashMap<Span, crate::engine::mode::Modes>,
+    pub spaces: crate::fixed::HotMap<Span, crate::engine::mode::Modes>,
     /// Spaces whose glue a character, box or rule followed, so it shows (not taken by § 816 or § 1105).
-    pub kept_spaces: crate::fixed::HashSet<Span>,
+    pub kept_spaces: crate::fixed::HotMap<Span, ()>,
     /// The document's commands whose code ran `\par` (tex.web § 1094), e.g. `\section` via `\@startsection`.
     #[serde(default)]
     pub paragraph_enders: crate::fixed::HashSet<Sym>,

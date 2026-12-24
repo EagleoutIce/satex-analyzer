@@ -268,7 +268,7 @@ fn stray_space(report: &mut Report) {
                 .entry(tok.span.file)
                 .or_insert_with(|| report.edits().text(tok.span.file).map(|(_, text)| text))
                 .clone();
-            if line_end_space(text.as_deref(), tok.span) && analysis.facts.kept_spaces.contains(&tok.span) {
+            if line_end_space(text.as_deref(), tok.span) && analysis.facts.kept_spaces.contains_key(&tok.span) {
                 let modes = analysis.facts.spaces.get(&tok.span).copied().unwrap_or_default();
                 let verb = match (modes.meets(Modes::ANY_HORIZONTAL), modes.within(Modes::ANY_HORIZONTAL)) {
                     (false, _) => continue,
