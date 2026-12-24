@@ -826,14 +826,30 @@ fn printed_or_later(
 /// The packages `later`'s names need beyond the chosen ones, from probe runs. `fetch`: packages a probe found no file
 /// of (a bundle the playground has not fetched): their names stay unresolved until they are fetched and asked again.
 fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &mut Vec<String>) -> Vec<Package> {
+    use crate::linter::shared::{ahead, defined_by, provider, provider_for};
     // each name's usual provider loads beside the probed one (a table's call needs all)
-    let usual: Vec<String> =
-        later.asked.iter().filter_map(|(name, ..)| crate::linter::shared::provider(analysis, name)).collect();
+    let mut usual: Vec<String> = Vec::new();
+    // what each name is asked of: the packages chosen before it, where the usual ones take the calls
+    let mut asks = Vec::new();
+    for (name, _, call) in &later.asked {
+        asks.push((name, call, [&later.chosen[..], &usual].concat()));
+        usual.extend(provider(analysis, name).filter(|p| !usual.contains(p)));
+    }
+    ahead(
+        analysis,
+        &asks,
+        |(name, call, before)| {
+            if defined_by(analysis, before, name, call) == Ok(false) {
+                provider_for(analysis, name, call, &usual);
+            }
+        },
+        |_| None,
+    );
     let (mut chosen, mut wanted) = (later.chosen.clone(), Vec::new());
     for (name, own, call) in &later.asked {
         // a name defined while a loaded package's call runs (`\\node` in `tikzpicture`): no package of its own. Where
         // that package is untried, no guess: fetched, it is tried; a clock's cut leaves the name unchecked, said so
-        match crate::linter::shared::defined_by(analysis, &chosen, name, call) {
+        match defined_by(analysis, &chosen, name, call) {
             Ok(true) => continue,
             Ok(false) => {}
             Err(missing) if missing.is_empty() => {
@@ -850,7 +866,7 @@ fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &
             }
         }
         // the package whose definition takes the call as written (graphicx for `[width=…]`)
-        match crate::linter::shared::provider_for(analysis, name, call, &usual) {
+        match provider_for(analysis, name, call, &usual) {
             Some(p) => {
                 chosen.push(p.clone());
                 wanted.push(Package { name: p, options: String::new() });
@@ -983,10 +999,15 @@ thread_local! {
 
 /// `f` with `open` (run path, text) as the buffers [`RootLoad`]s read.
 pub fn with_open<T>(open: Vec<(String, String)>, f: impl FnOnce() -> T) -> T {
-    let old = OPEN.replace(open);
-    let out = f();
-    OPEN.set(old);
-    out
+    // put back too when `f` unwinds for a newer text
+    struct Restore(Vec<(String, String)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OPEN.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(OPEN.replace(open));
+    f()
 }
 
 /// The libraries a new `\\usetikzlibrary` or `\\usepgflibrary` node loads, joined to the preamble's list.

@@ -7684,25 +7684,33 @@ fn excerpt(text: &str) -> String {
 }
 
 /// What the documentation of each package the run read a file of says
-/// about its commands ([`crate::plugins::docs`]): a record per entry, `dir`
+/// about its commands ([`crate::plugins::docs::kept`]): a record per entry, `dir`
 /// the documentation directory mined for `package_file`. The playground's build keeps them as
 /// `.satex-docs` files there, for a bundle without the sources.
 pub fn docs(analysis: &Analysis) -> Vec<Record> {
-    use crate::plugins::docs::{Dirs, PLUGINS, mine, mined};
+    use crate::plugins::docs::{Dirs, kept::mine_all, mined};
+    let (config, roots) = (&analysis.settings.docs, &analysis.distribution.roots);
     let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
+    let (mut packages, mut places) = (Vec::new(), Vec::new());
     for file in &analysis.files {
         let path = Path::new(&file.path);
         // a package's every file, pgf's `.code.tex` too, but no project file
-        if !analysis.distribution.roots.iter().any(|r| path.starts_with(r)) {
+        if !roots.iter().any(|r| path.starts_with(r)) {
             continue;
         }
-        let Some(dirs) = Dirs::of(&analysis.settings.docs, path).filter(|d| seen.insert(d.clone())) else { continue };
+        let Some(dirs) = Dirs::of(config, path).filter(|d| seen.insert(d.clone())) else { continue };
         let Some(dir) = dirs.doc.clone().or_else(|| dirs.source.clone()) else { continue };
-        for entry in mine(PLUGINS, &analysis.settings.docs, &dirs).values() {
+        packages.push(dirs);
+        places.push((dir, &file.path));
+    }
+    let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
+    let (mined, _) = mine_all(cache.as_deref(), roots, config, analysis.settings.limits.workers(8), &packages);
+    let mut out = Vec::new();
+    for ((dir, file), entries) in places.iter().zip(mined) {
+        for entry in entries.values() {
             let Json::Object(mut record) = mined::row(entry) else { continue };
             record.insert("dir".into(), json!(dir.display().to_string()));
-            record.insert("package_file".into(), json!(file.path));
+            record.insert("package_file".into(), json!(file));
             out.push(record);
         }
     }

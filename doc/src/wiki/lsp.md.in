@@ -18,6 +18,7 @@ A client on TCP can read and write files as you. An address other machines reach
 - The run resumes from the last checkpoint whose input is unchanged. An edit late in the document runs again only what follows it, with the same result as a full run.
 - Each analysis is the whole build (latexmk-style). Its `.aux` and `.bbl` stay for the next one. Queries and the playground read that one analysis.
 - While a run or its lint rules go on, hover, completion, signature help, widgets, colors, lenses and inlay hints answer from the last analysis, at most `lsp.pause_ms` later.
+- A missing name is marked at once. Which package gives it takes trial documents: once the server is idle it runs them, those of all names together, and publishes the findings again with the loads to add. A newer edit stops the trials, and those made stand. A code action on the file asks for them right away.
 - Each request is answered on its own. A request that waits for the run, such as a code action or a rename, holds no other.
 - A hover over a finding adds its rule's card: number, severity, category, summary, explanation and sources.
 - `\input` sees the unsaved text of other open documents. A file without `\documentclass` is analyzed as part of the document that reads it.
@@ -65,7 +66,7 @@ Besides standard LSP, the server speaks a few `satex/` messages. Standard client
 | `satex/caches` | `{textDocument}` | lines for the timing pop-up: the run's size, the slowest files, limits hit, lint rule times, cache use |
 | `satex/holds` | `{file, built, now, others?}` | the incremental plugin that proves a build of the text `built` gives what the text `now` gives, else `null`. `others` maps each other file's path to its text |
 | `satex/dialog` | `{textDocument, position}` | the state of the table or image dialog at the position, or `null` |
-| `satex/dialogApply` | `{textDocument, kind, range, state, op}` | the edit a dialog writes. `kind: "snapshot"` with `nodes` prints widget nodes instead |
+| `satex/dialogApply` | `{textDocument, kind, range, state, op}` | the edit a dialog writes. `kind: "snapshot"` with `nodes` prints widget nodes instead. With `later: true` the answer holds the text alone and, as `later`, what a second request (`loads`) needs to choose the packages; `again: true` says that something newer came first: ask once more |
 | `satex/style` | `{code, answer}` | records the answer to a style prompt in `satex.yaml` (`off` or `keep`). Also a `workspace/executeCommand` |
 
 The three `workspace/executeCommand` commands are `satex/query`, `satex/style` and `satex/newDocument`.

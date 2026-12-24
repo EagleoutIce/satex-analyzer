@@ -1036,6 +1036,11 @@ impl Ask {
         let (Ask::Actions(uri, _) | Ask::Open(uri, _) | Ask::Apply(uri, _)) = self;
         uri
     }
+
+    /// Whether the answer waits for trial documents: the second request of a write ([`snapshot::Later`]).
+    fn trials(&self) -> bool {
+        matches!(self, Ask::Apply(_, p) if p["kind"] == "snapshot" && p["loads"].is_object())
+    }
 }
 
 #[derive(Clone)]
@@ -1270,6 +1275,9 @@ struct Engine {
     placed: Option<(Uri, u32, std::rc::Weak<Analysis>)>,
     /// The run whose findings went out last. What requests read of it is built while idle ([`Engine::settle`]).
     settle: Option<Rc<Analysis>>,
+    /// The runs whose findings went out before the packages for their missing names were tried, each with the file it
+    /// was asked for ([`Engine::search`]).
+    searches: Vec<(PathBuf, Rc<Analysis>)>,
     /// Per root, the run linted last and what its lint leaves for the next ([`crate::linter::Kept`]).
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
     /// Per root (empty: no document), a hash of the names last sent ([`NAMES`]).
@@ -1357,6 +1365,7 @@ impl Engine {
             caret: None,
             placed: None,
             settle: None,
+            searches: Vec::new(),
             lints: HashMap::default(),
             named: HashMap::default(),
         };
@@ -1591,9 +1600,60 @@ impl Engine {
         }
     }
 
+    /// [`Self::publish_lint`]. Trial documents (which package gives a missing name) take seconds: the names are marked
+    /// without them, and [`Self::search`] adds what they say. The page sends one answer per message: it has both at once.
+    fn publish_run(
+        &mut self,
+        analysis: &Rc<Analysis>,
+        path: &Path,
+        versions: &[(PathBuf, i32)],
+        shift: Option<plugins::incremental::Shift>,
+    ) {
+        if cfg!(target_os = "emscripten") {
+            return self.publish_lint(analysis, path, versions, shift);
+        }
+        let left = crate::linter::shared::left();
+        crate::analysis::probe::leaving_trials(|| self.publish_lint(analysis, path, versions, shift));
+        self.searches.retain(|(p, _)| p != path);
+        if crate::linter::shared::left() != left {
+            self.searches.push((path.to_path_buf(), analysis.clone()));
+        }
+    }
+
+    /// Makes the trials a run's findings wait for ([`Self::searches`]) and publishes the findings again, now with the
+    /// packages to load. Stops for a message the engine must take itself, a newer text first of all; the trials made
+    /// stand, and it goes on once idle. Whether another may follow.
+    fn search(&mut self) -> bool {
+        if !self.dirty.is_empty() {
+            return false;
+        }
+        let Some((path, analysis)) = self.searches.pop() else { return false };
+        let current = |d: &&Doc| d.path == path && d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis));
+        let Some(doc) = self.docs.values().find(current) else { return true };
+        // the text the run's places are of, as in [`Self::reuse`]
+        let (new, shift) = (doc.text.clone(), doc.shift);
+        let read = doc.analyzed.clone().filter(|old| shift.is_some() && *old != new);
+        let versions = self.versions();
+        let (queue, had, newer) = (self.deferred.clone(), self.deferred.borrow().len(), self.newer_text());
+        let waits = move || queue.borrow().len() > had || newer();
+        if let Some(old) = &read {
+            crate::project::overlay::set(&path, old.clone());
+        }
+        let done = crate::analysis::probe::abandonable(Box::new(waits), || {
+            self.publish_lint(&analysis, &path, &versions, shift);
+        });
+        if read.is_some() {
+            crate::project::overlay::set(&path, new);
+        }
+        if done.is_none() {
+            self.searches.push((path, analysis));
+        }
+        done.is_some()
+    }
+
     /// Lints `analysis`, publishing its diagnostics under `versions`, moved by `shift` in `path` when a kept run
     /// crossed an edit there.
-    fn publish_run(
+    fn publish_lint(
         &mut self,
         analysis: &Rc<Analysis>,
         path: &Path,
@@ -1662,7 +1722,7 @@ impl Engine {
         }
         // one closed while the rules ran shows nothing any more
         published.retain(|p| self.docs.values().any(|d| handlers::path_uri(&d.path.display().to_string()) == p.uri));
-        for p in &mut published {
+        published.retain_mut(|p| {
             if let Some(shift) = shift.filter(|_| p.uri == own) {
                 let mut moved = serde_json::to_value(&p.diagnostics).unwrap_or_default();
                 shift.apply(&mut moved);
@@ -1673,8 +1733,10 @@ impl Engine {
                 keep_unfinished(p, self.published.get(&p.uri).map(|(_, last)| last));
             }
             p.version = version_of(versions, &p.uri);
-            self.published.insert(p.uri.clone(), (Rc::downgrade(analysis), p.clone()));
-        }
+            // a second lint of the run ([`Self::search`]) sends what it changed
+            let last = self.published.insert(p.uri.clone(), (Rc::downgrade(analysis), p.clone()));
+            !last.is_some_and(|(run, last)| last == *p && run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, analysis)))
+        });
         self.send_diagnostics(published);
         // the project's style is asked of its root's run, not of another document in the folder
         let named = self.main.clone().or_else(|| self.cfg.project.root.as_ref().map(|r| self.root.join(r)));
@@ -2151,6 +2213,7 @@ impl Engine {
                         );
                         waiting.borrow_mut().push_back(msg);
                     }
+                    EngineMsg::Dialog(ref ask, _) if ask.trials() => waiting.borrow_mut().push_back(msg),
                     msg if awaits_run(&docs, blank.is_some(), &msg) => waiting.borrow_mut().push_back(msg),
                     msg => {
                         let answered = crate::analysis::probe::apart(|| answer(&docs, &hovers, blank.as_deref(), msg));
@@ -2524,6 +2587,25 @@ impl Engine {
                     }
                 }
             }
+            // Seconds of trials: requests are answered meanwhile, and a newer text ends it, which its edits
+            // would miss. `again`: the asker asks once more.
+            EngineMsg::Dialog(ask, reply) if ask.trials() => {
+                self.ensure(ask.uri());
+                let stale = self.newer_text();
+                let done = crate::analysis::probe::abandonable(stale, || {
+                    self.serving(|engine| {
+                        answer(
+                            &engine.docs,
+                            &engine.hovers,
+                            engine.blank.as_deref(),
+                            EngineMsg::Dialog(ask, reply.clone()),
+                        );
+                    });
+                });
+                if done.is_none() {
+                    let _ = reply.send(Ok(serde_json::json!({ "again": true })));
+                }
+            }
             msg @ (EngineMsg::Hover(..)
             | EngineMsg::Definition(..)
             | EngineMsg::References(..)
@@ -2592,6 +2674,8 @@ impl Engine {
             }
             EngineMsg::CodeAction(uri, pos, reply) => {
                 self.fresh(&uri);
+                // the load a missing name needs is among them
+                while self.search() {}
                 let fixes = self.actions.get(&uri).map(Fixes::actions).unwrap_or_default();
                 let path = path_of(&self.docs, &uri);
                 let docs = &self.docs;
@@ -2997,16 +3081,17 @@ fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) 
         } else if !engine.dirty.is_empty() {
             // Only the rest of the window since the last run: typing after a pause runs at once.
             rx.recv_timeout(debounce.saturating_sub(engine.flushed.map_or(debounce, |t| t.elapsed())))
-        } else if engine.caret.is_some() || engine.settle.is_some() {
-            // Idle: the last run's data for requests, then the caret's checkpoints, unless a message waits. Both stop
-            // for the next message; the first key may come soon.
+        } else if engine.caret.is_some() || engine.settle.is_some() || !engine.searches.is_empty() {
+            // Idle: the last run's data for requests, then the caret's checkpoints, then the packages of missing names,
+            // unless a message waits. Each stops for the next message; the first key may come soon.
             crate::analysis::probe::WANTED.store(false, std::sync::atomic::Ordering::Relaxed);
             match rx.try_recv() {
                 Ok(msg) => Ok(msg),
                 Err(TryRecvError::Empty) => {
-                    match engine.settle.is_some() {
-                        true => engine.settle(),
-                        false => engine.place_ahead(),
+                    match (engine.settle.is_some(), engine.caret.is_some()) {
+                        (true, _) => engine.settle(),
+                        (_, true) => engine.place_ahead(),
+                        _ => _ = engine.search(),
                     }
                     if engine.prefill.is_empty() {
                         crate::util::progress::idle();

@@ -32,6 +32,8 @@ struct Context {
     cancel: Option<Rc<dyn Fn() -> bool>>,
     /// A stale [`cancel`](Context::cancel) unwinds the work whole: [`abandonable`].
     abandon: bool,
+    /// The trial documents it wants are left to a later pass: [`leaving_trials`].
+    leave: bool,
 }
 
 thread_local! {
@@ -83,6 +85,15 @@ pub fn cancellable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -
             (out, stale())
         },
     )
+}
+
+/// `f`, whose trial documents not made yet are left: a later pass makes them.
+pub fn leaving_trials<T>(f: impl FnOnce() -> T) -> T {
+    within(|c| c.leave = true, f)
+}
+
+pub(crate) fn leaves_trials() -> bool {
+    CONTEXT.with_borrow(|c| c.leave)
 }
 
 /// What unwinds a request [`abandonable`] once a newer text made it stale.

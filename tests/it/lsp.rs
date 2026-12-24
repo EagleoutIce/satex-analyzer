@@ -9823,6 +9823,125 @@ fn snapshot_later_writes_the_text_before_its_probed_loads() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// A server that says on stderr what it runs, on a cache that knows no package yet, with `text` open.
+fn open_untried(tag: &str, text: &str, sets: &[&str]) -> (Server, String, std::path::PathBuf) {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let args = [&["-v", "--set", "limits.seconds=0"][..], sets].concat();
+    let mut server = Server::start_with(&cache, &dir, &args);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
+    (server, uri, dir)
+}
+
+/// The document's text, changed to `text`.
+fn change(server: &mut Server, uri: &str, version: i64, text: &str) {
+    let changes = json!([{ "text": text }]);
+    let params = json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": changes });
+    server.notify("textDocument/didChange", params);
+}
+
+/// The loads of packages all trial documents noted in `said` took.
+fn trial_loads(said: &str) -> Vec<usize> {
+    let notes = said.lines().filter(|l| l.contains("trials of packages made ahead"));
+    notes.filter_map(|l| l.split_whitespace().rev().nth(1)?.parse().ok()).collect()
+}
+
+/// Intuition: a pasted name is marked as missing at once; which package gives it takes trial documents, seconds of
+/// them, so that follows once the server is idle and gives way to every newer edit. The trials of all names are made
+/// together, as `satex lint` makes them, and those made before an edit are not made again. Bug pinned: no mark showed,
+/// and none of a newer edit, until every trial of every pasted name had run.
+#[test]
+fn pasted_names_are_marked_before_their_packages_are_tried() {
+    if !crate::support::installed() {
+        return;
+    }
+    let document = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+    let (mut server, uri, dir) = open_untried("lsp-pasted", &document("Text.\n"), &[]);
+    // the names marked in the next findings of `version`, each with the fix it shows
+    let marks = |server: &mut Server, version: i64| -> Vec<Option<String>> {
+        loop {
+            let msg = server.published();
+            if msg["params"]["version"] == version {
+                let all = msg["params"]["diagnostics"].as_array().unwrap().clone();
+                let missing = all.iter().filter(|d| d["data"]["rule"] == "undefined-control-sequence");
+                return missing.map(|d| d["data"]["fix"].as_str().map(str::to_string)).collect();
+            }
+        }
+    };
+    let loads = |fix: &Option<String>| fix.as_ref().is_some_and(|f| f.starts_with("load `"));
+    let pasted = "\\textcolor{red}{x}\n\\includegraphics{a}\n\\toprule\n";
+    change(&mut server, &uri, 2, &document(pasted));
+    let first = marks(&mut server, 2);
+    assert!(first.len() == 3 && !first.iter().any(loads), "marked at once, no package yet: {first:?}");
+    let position = json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 3 } });
+    let id = server.request("textDocument/completion", position);
+    assert!(server.response(id)["result"].is_object(), "completed while they are tried");
+    // a newer edit then: marked at once too
+    let newer = document(&format!("{pasted}\\lipsum\n"));
+    change(&mut server, &uri, 3, &newer);
+    let mut now = marks(&mut server, 3);
+    assert!(now.len() == 4 && !loads(&now[3]), "the newer edit waits for no trial: {now:?}");
+    while !now.iter().all(loads) {
+        now = marks(&mut server, 3);
+        assert_eq!(now.len(), 4, "{now:?}");
+    }
+    let made: usize = trial_loads(&server.shutdown()).iter().sum();
+    // the same names in one lint
+    std::fs::write(dir.join("main.tex"), &newer).unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex", "-v", "--set", "cache.document=false"])
+        .env("SATEX_CACHE", crate::support::own_cache(dir.join("alone")))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let alone: usize = trial_loads(&String::from_utf8_lossy(&out.stderr)).iter().sum();
+    assert!(alone > 0 && made <= alone, "{made} loads in the editor, {alone} in a lint");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: the packages a write needs are asked for together: one document with the usual package of every name says
+/// whether the write runs, and each package is loaded once more to see what it defines for the others. A newer edit
+/// ends the choice, which is then asked for again (`again`). Bug pinned: N names in one write cost a document per name
+/// and one per package chosen before it, one after the other, while the server took no edit.
+#[test]
+fn a_write_of_several_names_tries_each_package_once() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\nHello.\n\n\\end{document}\n";
+    let (mut server, uri, dir) = open_untried("lsp-write", text, &["--set", "lint_off=[undefined-control-sequence]"]);
+    let body = "\\textcolor{red}{x}\\xspace{} \\lipsum[1]\n";
+    let range = json!({ "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } });
+    let node = json!({ "kind": "text", "name": "", "star": false, "args": [], "range": range, "text": "", "body_at": [0, 0], "body": body });
+    let params = json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "later": true, "nodes": [node] });
+    let id = server.request("satex/dialogApply", params);
+    let out = server.response(id)["result"].clone();
+    let asked = out["later"]["asked"].as_array().map_or(0, Vec::len);
+    assert_eq!(asked, 3, "{out}");
+    let mut written = applied(text, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[]);
+    change(&mut server, &uri, 2, &written);
+    let params = json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "loads": out["later"] });
+    // an edit right behind the question
+    let id = server.request("satex/dialogApply", params.clone());
+    written.push_str("% typed\n");
+    change(&mut server, &uri, 3, &written);
+    let mut out = server.response(id)["result"].clone();
+    while out["again"] == true {
+        let id = server.request("satex/dialogApply", params.clone());
+        out = server.response(id)["result"].clone();
+    }
+    let after = applied(&written, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[]);
+    let loads: Vec<&str> = after.lines().filter(|l| l.starts_with("\\usepackage")).collect();
+    assert!(loads.len() == asked && loads.contains(&"\\usepackage{lipsum}"), "{after}");
+    let made: usize = trial_loads(&server.shutdown()).iter().sum();
+    assert!(made <= asked, "{made} loads for {asked} names");
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// The document information manager edits the title page and the PDF's properties in one place. A field edits
 /// the last call of its command, and a missing command gets a new call before `\begin{document}`: here the date and a
 /// `\hypersetup` that loads hyperref. Empty PDF properties show what the run's metadata gives.

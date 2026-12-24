@@ -744,11 +744,17 @@ fn undefined_control_sequences(report: &mut Report) {
         }
     }
     let fixes = load_fixes_of(report, lacking.iter().map(|&(_, raw, at)| (raw, at)).collect());
-    let fixes: crate::fixed::HashMap<Sym, Vec<Fix>> = lacking.iter().map(|l| l.0).zip(fixes).collect();
+    let fixes: crate::fixed::HashMap<Sym, Option<Vec<Fix>>> = lacking.iter().map(|l| l.0).zip(fixes).collect();
     for (expansion, name, raw, elsewhere, severity, message) in found {
+        let unknown = || format!("define `{name}` or load the package that provides it");
         let loads = match severity == Severity::Error && elsewhere.is_none() {
             true => fixes.get(&expansion.name).cloned().unwrap_or_default(),
-            false => Vec::new(),
+            false => Some(Vec::new()),
+        };
+        // still searched for: the mark stands already
+        let Some(loads) = loads else {
+            report.add_as(severity, expansion.span, &name, message, Some(unknown()));
+            continue;
         };
         match loads.is_empty() {
             false => report.add_fixes_as(severity, expansion.span, &name, message, loads),
@@ -769,7 +775,7 @@ fn undefined_control_sequences(report: &mut Report) {
                         report.add_fix_as(severity, expansion.span, &name, message, fix);
                         continue;
                     }
-                    None => format!("define `{name}` or load the package that provides it"),
+                    None => unknown(),
                 };
                 report.add_as(severity, expansion.span, &name, message, Some(help))
             }
@@ -780,11 +786,17 @@ fn undefined_control_sequences(report: &mut Report) {
 /// How sure [`load_fixes`] is: the rules that offer it declare it.
 const LOAD_FIX: Applicability = Applicability::Unsafe;
 
-/// [`load_fixes`] of each name at its place, the trials they need made together ([`super::shared::ahead`]).
-fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Vec<Fix>> {
+/// [`load_fixes`] of each name at its place, the trials they need made together ([`super::shared::ahead`]). `None`:
+/// a trial it needs is left to a later pass ([`super::shared::left`]).
+fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Option<Vec<Fix>>> {
     let ask = |&(name, at): &(&str, Span)| _ = load_fixes(report, name, at);
     super::shared::ahead(report.analysis, &names, ask, |&(name, at)| call_at(report, name, at));
-    names.into_iter().map(|(name, at)| load_fixes(report, name, at)).collect()
+    let fixes = |(name, at)| {
+        let left = super::shared::left();
+        let fixes = load_fixes(report, name, at);
+        (super::shared::left() == left).then_some(fixes)
+    };
+    names.into_iter().map(fixes).collect()
 }
 
 /// The call of `name` at `at` that only some packages take ([`call_with_option`]).
@@ -1004,10 +1016,9 @@ fn missing_end(report: &mut Report) {
         // The file has its ending: the approximated run lost it, or an open environment took it
         // (its own finding). There is nothing to append.
         let written = || {
-            report
-                .edits()
-                .text(span.file)
-                .is_some_and(|(_, t)| crate::linter::shared::uncommented(t.body()).contains(ending))
+            // read, not edited: a piped text has no file to edit
+            let text = report.edits().sources.get(analysis.file_name(span.file));
+            text.is_some_and(|t| crate::linter::shared::uncommented(t.body()).contains(ending))
         };
         // A runaway argument swallowed it: its own finding says which brace to close.
         let swallowed = analysis.facts.diagnostics.iter().any(|d| d.code == "runaway-argument")
@@ -1199,7 +1210,10 @@ fn undefined_environments(report: &mut Report) {
             let edits = report.edits().replace_argument(span, &name, &other);
             Some(Fix::new(format!("did you mean `{other}`?"), Applicability::Unsafe, edits))
         };
-        let loads = fixes.next().unwrap_or_default();
+        let Some(loads) = fixes.next().unwrap_or_default() else {
+            report.add(span, &name, message, None);
+            continue;
+        };
         if !loads.is_empty() {
             report.add_fixes(span, &name, message, loads);
             continue;

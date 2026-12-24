@@ -10310,7 +10310,8 @@
     const ask = async (n, fetched = true) => {
       const v = version, r = await lsp('satex/dialogApply', { textDocument: { uri: target }, kind: 'snapshot', loads: later, fetched }).catch((e) => ({ notes: [String(e?.message ?? e)] }));
       if (uri() !== target) return;
-      if (version !== v) return n ? ask(n - 1, fetched) : toast('The text changed meanwhile: the packages it needs were not loaded');
+      // `again`: the server stopped choosing for something newer
+      if (version !== v || r?.again) return n ? ask(n - 1, fetched) : toast('The text changed meanwhile: the packages it needs were not loaded');
       // packages whose probes found no file (not fetched yet, src/lsp/snapshot.rs loads_later): fetched, then asked again
       if (r?.fetch?.length) {
         const ids = wanted_(r.fetch);

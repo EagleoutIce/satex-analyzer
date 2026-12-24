@@ -17,6 +17,7 @@ use regex::Regex;
 use serde_json::Value as Json;
 
 use crate::analysis::machine::Analysis;
+use crate::analysis::probe::leaving_trials;
 use crate::engine::tex::ArgType;
 use crate::linter::fix::Sources;
 use crate::queries::preview::Stroke;
@@ -3736,9 +3737,10 @@ pub fn findings(analysis: &Analysis) -> Vec<Record> {
     shown(analysis, with_products(analysis, crate::linter::lint_document(analysis)))
 }
 
-/// [`findings`] of this run alone, between the runs of a build: the files made of a `.dtx` wait for its end.
+/// [`findings`] of this run alone, between the runs of a build: the files made of a `.dtx` wait for its end, and so do
+/// trial documents.
 pub fn run_findings(analysis: &Analysis) -> Vec<Record> {
-    shown(analysis, crate::linter::lint_document(analysis))
+    shown(analysis, leaving_trials(|| crate::linter::lint_document(analysis)))
 }
 
 /// [`findings`], keeping what the lint of the run before found where it stands
@@ -3764,13 +3766,14 @@ fn with_products(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
 /// [`findings`] of a run's prefix, on the lines it read ([`crate::linter::lint_prefix`]), and
 /// its records the rest of the document may still change ([`crate::linter::decided`]).
 pub fn prefix_findings(prefix: &Analysis) -> (Vec<Record>, Vec<Record>) {
-    let (found, open) = crate::linter::lint_prefix(prefix).into_iter().partition(crate::linter::decided);
+    let (found, open) =
+        leaving_trials(|| crate::linter::lint_prefix(prefix)).into_iter().partition(crate::linter::decided);
     (of_document(found), open)
 }
 
 /// [`findings`] that no later pass and no more precision changes.
 pub fn settled_findings(analysis: &Analysis) -> Vec<Record> {
-    of_document(crate::linter::lint_settled(analysis))
+    of_document(leaving_trials(|| crate::linter::lint_settled(analysis)))
 }
 
 /// [`settled_findings`] before the run: the early ones, on a sketch of `text` at `path`

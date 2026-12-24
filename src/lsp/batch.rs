@@ -88,6 +88,7 @@ impl Batch {
                 if let Some(f) = first.as_ref() {
                     engine.publish_installed(f);
                 }
+                while engine.search() {}
                 if let Some((mut again, version)) = last(engine).filter(|(now, _)| Some(now) == before.as_ref()) {
                     again.version = Some(version);
                     engine.send_diagnostics(vec![again]);
