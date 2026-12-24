@@ -63,15 +63,17 @@ impl Machine<'_> {
     }
 
     /// The current font's metrics are known and lack `c`: TeX sets no node for it (tex.web § 1036
-    /// `char_warning`). Whether it does. Native fonts, math (which has its own check) and the
-    /// characters of unknown text are not decided here.
+    /// `char_warning`), or the `.notdef` glyph (XeTeX). Whether it does. Math (which has its own check) and
+    /// the characters of unknown text are not decided here.
     pub(crate) fn char_lacking(&mut self, c: u32) -> bool {
         if self.mode.within(Modes::ANY_MATH) {
             return false;
         }
-        let Some(font) = self.current_font().filter(|&f| self.native_shaping(f).is_none()) else { return false };
-        let (metrics, ..) = self.char_font(font);
-        let absent = metrics.is_some_and(|m| !m.has_char(c));
+        let Some(font) = self.current_font() else { return false };
+        let absent = match self.native_shaping(font) {
+            Some(shaping) => shaping.lacks(c),
+            None => self.char_font(font).0.is_some_and(|m| !m.has_char(c)),
+        };
         // an unknown character may be one the font has: it stays a hole in the text
         absent && !char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char)
     }

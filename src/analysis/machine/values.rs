@@ -137,22 +137,12 @@ impl<'a> Machine<'a> {
         self.name_token = Some(t);
         match t.tok {
             Tok::Cs(sym) => {
-                // A name an expl3 module function defines is that module's variable. Only the project's text counts here
-                // (`arg_type` keeps its types): `\prop_get:NnN` stores into a `tl`. Library names are not looked at.
-                let own = self.own_file(t.span.file);
-                let kind = |f: Sym| Some((crate::analysis::roles::VarKind::of_function(self.name(f))?, f));
-                let var = self.project_call.filter(|(_, at)| own && *at == t.span).and_then(|(f, _)| kind(f));
+                let kind = self.note_variable(sym, t.span);
                 crate::analysis::observe::arg_type(
                     self,
                     t.span,
-                    var.map_or(crate::analysis::roles::Ty::Cs, |(k, _)| crate::analysis::roles::Ty::Var(k)),
+                    kind.map_or(crate::analysis::roles::Ty::Cs, |k| k.ty()),
                 );
-                if let Some((kind, by)) = var
-                    && own
-                    && self.out.facts.vars.len() < self.cfg.limits.facts
-                {
-                    self.out.facts.vars.push(crate::analysis::facts::VarUse { name: sym, kind, by, span: t.span });
-                }
                 Some(sym)
             }
             Tok::Chr(c, Catcode::Active) => Some(self.active_sym(c)),
@@ -163,6 +153,36 @@ impl<'a> Machine<'a> {
                 self.diagnose(Severity::Warning, "missing-cs", t.span, "Missing control sequence inserted".into());
                 Some(self.intern(&format!("{}inaccessible", crate::engine::tex::FROZEN)))
             }
+        }
+    }
+
+    /// TeX defines or sets the name `sym` read at `at`: the variable of an expl3 module function where it is the first
+    /// argument of the project's last call. `\prop_get:NnN` stores into a `tl` behind it, and library names are not looked at.
+    pub(crate) fn note_variable(&mut self, sym: Sym, at: Span) -> Option<crate::analysis::roles::VarKind> {
+        let (by, _) = self.project_call.filter(|(_, first)| *first == at)?;
+        let kind = crate::analysis::roles::VarKind::of_function(self.name(by))?;
+        if !self.own_file(at.file) {
+            return None;
+        }
+        if self.out.facts.vars.len() < self.cfg.limits.facts {
+            self.out.facts.vars.push(crate::analysis::facts::VarUse { name: sym, kind, by, span: at });
+        }
+        Some(kind)
+    }
+
+    /// Keeps the project's call of `sym` at `at` and where its first argument stands. `\seq_set_split:Nnn` reads none
+    /// itself but hands them on: the first is then the token one blank behind the name.
+    pub(crate) fn note_project_call(&mut self, sym: Sym, at: Span, first: Option<Span>) {
+        if !self.own_file(at.file) {
+            return;
+        }
+        let behind = || {
+            let name = self.name(sym);
+            crate::analysis::roles::VarKind::of_function(name)?;
+            Some(Span { col: at.col + name.chars().count() as u32 + 2, ..at })
+        };
+        if let Some(first) = first.or_else(behind) {
+            self.project_call = Some((sym, first));
         }
     }
 

@@ -3,7 +3,7 @@
 //! Add as `mod audit_sv_glyphs;` in tests/it/main.rs (or move the tests into chktex.rs).
 
 use satex::analysis::machine::Machine;
-use satex::project::config::{Config, Load};
+use satex::project::config::{Config, Engine, Load};
 
 /// The paragraphs satex says the document typesets, spaces collapsed.
 fn typeset_of(name: &str, source: &str) -> Vec<String> {
@@ -12,10 +12,16 @@ fn typeset_of(name: &str, source: &str) -> Vec<String> {
 
 /// [`typeset_of`] and the `(line, col)` of each `missing-character` finding.
 fn typeset_and_lint(name: &str, source: &str) -> (Vec<String>, Vec<(i64, i64)>) {
+    let (paragraphs, lost) = typeset_under(name, source, None);
+    (paragraphs, lost.into_iter().map(|(line, col, _)| (line, col)).collect())
+}
+
+/// [`typeset_and_lint`] under `engine`, each finding with its message.
+fn typeset_under(name: &str, source: &str, engine: Option<Engine>) -> (Vec<String>, Vec<(i64, i64, String)>) {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-audit-sv-{name}")));
     let path = dir.join("doc.tex");
     std::fs::write(&path, source).expect("the source");
-    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let cfg = Config { engine, load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(source, Some(&path), &cfg);
     let mut rows = Vec::new();
     satex::queries::query::typeset_each(&analysis, &mut |r| rows.push(r));
@@ -26,7 +32,10 @@ fn typeset_and_lint(name: &str, source: &str) -> (Vec<String>, Vec<(i64, i64)>) 
     let lost = satex::linter::lint(&analysis)
         .iter()
         .filter(|r| r["code"] == "missing-character")
-        .map(|r| (r["line"].as_i64().unwrap_or(0), r["col"].as_i64().unwrap_or(0)))
+        .map(|r| {
+            let message = r["message"].as_str().unwrap_or("").to_string();
+            (r["line"].as_i64().unwrap_or(0), r["col"].as_i64().unwrap_or(0), message)
+        })
         .collect();
     (paragraphs, lost)
 }
@@ -131,4 +140,21 @@ fn a_font_that_has_the_character_sets_it() {
     let (text, lost) = typeset_and_lint("lost-ot1", &document("", "\\char\"C3 x \\textbf{a\\char\"C3 b}"));
     assert_eq!(text, ["x ab"]);
     assert_eq!(lost.len(), 2);
+}
+
+/// Intuition: XeTeX and LuaTeX look a character up in the OpenType font's own map, and Latin Modern, their default,
+/// has no Greek or Hebrew. xelatex and lualatex log `Missing character: There is no \u{3bc} (U+03BC) in font
+/// [lmroman10-regular]` for each letter, and the word is not in the PDF. Fault pinned: only TFM fonts were asked.
+/// One word is one finding. Accented Latin letters, dashes, a soft hyphen and typed quotes are all set.
+#[test]
+fn a_word_the_opentype_font_lacks_is_one_finding() {
+    if !crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        return;
+    }
+    let body = "The \\emph{\u{3bc}\u{3b5}\u{3c4}\u{3b1}} way.\n\nNa\u{ef}ve \u{142}\u{f3}d\u{17a}, co\u{ad}op -- `ok' \u{2013} \u{201c}so\u{201d}.";
+    for engine in [Engine::XeTeX, Engine::LuaTeX] {
+        let (_, lost) = typeset_under(&format!("lost-native-{engine:?}"), &document("", body), Some(engine));
+        let [(3, 11, message)] = &lost[..] else { panic!("{engine:?}: {lost:?}") };
+        assert!(message.contains("`\u{3bc}\u{3b5}\u{3c4}\u{3b1}`"), "{engine:?}: {message}");
+    }
 }

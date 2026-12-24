@@ -6243,8 +6243,43 @@ fn expl3_conventions_are_checked_against_the_run() {
         found.iter().filter(|r| r["code"] == code).map(|r| r["name"].as_str().unwrap_or_default().to_string()).collect()
     };
     assert_eq!(named("expl3-scope"), vec!["\\l_bad_scope_tl"]);
-    assert_eq!(named("expl3-type"), vec!["\\l_bad_type_tl"]);
+    // made and set with the wrong module
+    assert_eq!(named("expl3-type"), vec!["\\l_bad_type_tl"; 2]);
     assert_eq!(named("expl3-constant-set"), vec!["\\c_bad_const_tl"]);
+}
+
+/// Intuition: a convention holds for every variable an expl3 function sets, however it stores the value: `\int_set:Nn`
+/// assigns a register, `\int_incr:N` advances one, `\seq_set_split:Nnn` hands its arguments to a helper (expl3-code.tex).
+/// Pins: only a name a definition stored through the called function itself was seen, so registers and split
+/// sequences were never checked. A read and a second argument are not the function's variable.
+#[test]
+fn expl3_conventions_hold_for_registers_and_handed_on_arguments() {
+    if !installed() {
+        return;
+    }
+    let body = [
+        ("\\int_incr:N \\g_a_int", "scope"),
+        ("\\int_gincr:N \\l_b_int", "scope"),
+        ("\\int_set:Nn \\g_a_int { 3 }", "scope"),
+        ("\\dim_add:Nn \\g_h_dim { 1pt }", "scope"),
+        ("\\int_set:Nn \\l_h_dim { 1 }", "type"),
+        ("\\seq_set_split:Nnn \\l_e_tl { ; } { a;b }", "type"),
+        ("\\int_gset:Nn \\g_a_int { \\l_b_int }", ""),
+        ("\\seq_set_split:Nnn \\l_f_seq { ; } { a;b }", ""),
+        ("\\seq_pop_left:NN \\l_f_seq \\l_d_tl", ""),
+        ("\\int_use:N \\g_a_int", ""),
+    ];
+    let calls: String = body.iter().map(|(call, _)| format!("{call}\n")).collect();
+    let a = analyze(&format!(
+        "\\documentclass{{article}}\\ExplSyntaxOn\\int_new:N \\g_a_int\\int_new:N \\l_b_int\\dim_new:N \\g_h_dim\\dim_new:N \\l_h_dim\\tl_new:N \\l_d_tl\\tl_new:N \\l_e_tl\\seq_new:N \\l_f_seq\n\\cs_new_protected:Npn \\my_run: {{\n{calls}}}\n\\cs_new_eq:NN \\run \\my_run:\n\\ExplSyntaxOff\n\\begin{{document}}\n\\run\n\\end{{document}}\n"
+    ));
+    let found = satex::linter::lint(&a);
+    for (i, (call, rule)) in body.iter().enumerate() {
+        let here = found.iter().filter(|r| r["line"].as_u64() == Some(i as u64 + 3));
+        let codes: Vec<_> = here.filter_map(|r| r["code"].as_str()?.strip_prefix("expl3-")).collect();
+        let want: Vec<_> = Some(*rule).filter(|r| !r.is_empty()).into_iter().collect();
+        assert_eq!(codes, want, "{call}");
+    }
 }
 
 /// hyperref's page anchor runs `\pdfstringdef` on an unknown `\thepage` inside

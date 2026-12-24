@@ -1237,11 +1237,8 @@ impl Machine<'_> {
                 Event::Call(_, first) => {
                     let (call, definition) = self.note_call(sym, t.span);
                     self.call_in_library = !self.own_file(t.span.file);
-                    if let Some(first) = first
-                        && let Some(file) = self.out.graph.vertex(call).map(|v| v.span.file)
-                        && self.own_file(file)
-                    {
-                        self.project_call = Some((sym, first));
+                    if let Some(at) = self.out.graph.vertex(call).map(|v| v.span) {
+                        self.note_project_call(sym, at, first);
                     }
                     let meaning = crate::analysis::facts::MeaningKind::Macro(definition.unwrap_or(call));
                     self.count_expansion(sym, t.span, meaning, Some(call), Vec::new());

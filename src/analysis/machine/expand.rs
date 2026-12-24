@@ -1326,11 +1326,8 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn record_argument_values(&mut self, sym: Sym, node: NodeId, arguments: &[Vec<Token>]) {
-        let called = self.out.graph.vertex(node).map(|v| v.span.file);
-        if let Some(first) = arguments.first().and_then(|a| a.first())
-            && called.is_some_and(|f| self.own_file(f))
-        {
-            self.project_call = Some((sym, first.span));
+        if let Some(at) = self.out.graph.vertex(node).map(|v| v.span) {
+            self.note_project_call(sym, at, arguments.first().and_then(|a| a.first()).map(|t| t.span));
         }
         if self.cfg.record_arguments {
             // Only arguments the document wrote: library calls would fill `limits.vertices` before the

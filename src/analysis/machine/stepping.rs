@@ -724,7 +724,9 @@ impl<'a> Machine<'a> {
         let full = self.name(name);
         let rest = full.strip_prefix(['l', 'g', 'c']).and_then(|r| r.strip_prefix('_'))?;
         let kind = rest.rsplit_once('_')?.1;
-        let kind = crate::analysis::roles::VarKind::parse(kind)?.as_str();
+        // a register is no macro and has no text
+        let kind = crate::analysis::roles::VarKind::parse(kind).filter(|k| k.ty() != crate::analysis::roles::Ty::Cs)?;
+        let kind = kind.as_str();
         let suffix = format!("_{kind}");
         let interner = &self.out.interner;
         let (seen, names) = &mut self.kind_constants;

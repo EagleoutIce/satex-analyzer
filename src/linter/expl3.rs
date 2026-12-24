@@ -74,7 +74,8 @@ fn act(function: &str) -> Act {
     let verb = action.split_once('_').map_or("", |(_, v)| v);
     match verb {
         v if v == "new" || v.starts_with("const") || v.starts_with("new_") => Act::Declare,
-        v if v.starts_with('g') && !v.starts_with("get") => Act::Global,
+        // `gset`, `build_gput_right`
+        v if v.split('_').any(|w| w.starts_with('g') && !w.starts_with("get")) => Act::Global,
         _ => Act::Local,
     }
 }
@@ -105,14 +106,14 @@ fn types(report: &mut Report) {
     for (span, name, kind, by) in uses(report) {
         let Some(suffix) = name.rsplit('_').next() else { continue };
         let named = VarKind::parse(suffix);
-        let register = matches!(suffix, "int" | "dim" | "skip" | "muskip" | "box" | "ior" | "iow");
+        let numbered = matches!(suffix, "box" | "ior" | "iow");
         let compatible = |a: VarKind, b: VarKind| {
             let up = |k: VarKind| if matches!(k, VarKind::Str | VarKind::Clist) { VarKind::Tl } else { k };
             a == b || up(a) == b || up(b) == a
         };
         let disagrees = match named {
             Some(named) => !compatible(named, kind),
-            None => register,
+            None => numbered,
         };
         if disagrees {
             let message =

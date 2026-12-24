@@ -95,11 +95,8 @@ impl Machine<'_> {
             (self.read_at, self.last_file, self.noexpanded) = (last.span, None, None);
         }
         (self.scan_abandoned, self.arm_assumed, self.call_in_library) = (false, false, !self.own_file(span.file));
-        let called = self.out.graph.vertex(node).map(|v| v.span.file);
-        if let Some(first) = arguments.first().and_then(|a| a.first())
-            && called.is_some_and(|f| self.own_file(f))
-        {
-            self.project_call = Some((sym, first.span));
+        if let Some(at) = self.out.graph.vertex(node).map(|v| v.span) {
+            self.note_project_call(sym, at, arguments.first().and_then(|a| a.first()).map(|t| t.span));
         }
         self.end_used_up_lists();
         self.open_call(sym, node);

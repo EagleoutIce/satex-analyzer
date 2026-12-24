@@ -234,13 +234,17 @@ the log, where `\\tracinglostchars` asks for it (tex.web § 1036).  The text the
 lacks the letter, as `Gre` for `Grüße` written in UTF-8 in plain TeX, whose
 8-bit fonts read each byte of a UTF-8 character as a character of its own.
 
-The rule reads the font's TFM metrics: it reports a character only where the
-font is known and really lacks it, once for each place the document wrote it.
-Fonts satex has no metrics for, and the native fonts of XeTeX and LuaTeX, are
-not checked.
+The same holds for the OpenType fonts of XeTeX and LuaTeX: Latin Modern, their
+default, has no Greek, Hebrew or Chinese letters, and `μέθοδος` leaves a gap.
+
+The rule reads the font's TFM metrics or the character map in the font file.  It
+reports a character only where the font is known and really lacks it, once for
+each place the document wrote it, and a whole word in one finding.  Math fonts,
+variable fonts and fonts satex cannot find are not checked.
 
 Fix by choosing a font encoding or an input encoding that has the character
-(`\\usepackage[T1]{fontenc}`, `\\usepackage[utf8]{inputenc}`), or a font that has it.",
+(`\\usepackage[T1]{fontenc}`, `\\usepackage[utf8]{inputenc}`), or a font that has it
+(`\\newfontfamily\\greekfont{…}` of fontspec, `\\babelfont`).",
         references: &[Ref { source: Source::TeXWeb, at: "1036" }],
         fixes: &[],
         engines: &[],
@@ -995,12 +999,29 @@ fn open_at_end(report: &mut Report) {
 
 fn missing_character(report: &mut Report) {
     let analysis = report.analysis();
-    for &(_, span, code, state) in &analysis.facts.text.lost {
-        if !analysis.project_file(span.file) {
-            continue;
+    // The letters of one word a font lacks are one finding.
+    let mut words: Vec<(Span, u16, Vec<u32>)> = Vec::new();
+    for &(_, span, code, state) in analysis.facts.text.lost.iter().filter(|l| analysis.project_file(l.1.file)) {
+        let goes_on = |(at, s, word): &&mut (Span, u16, Vec<u32>)| {
+            let next = (at.file, at.line, u64::from(at.col) + word.len() as u64);
+            code > 0xff && *s == state && word[0] > 0xff && next == (span.file, span.line, u64::from(span.col))
+        };
+        match words.last_mut().filter(goes_on) {
+            Some((.., word)) => word.push(code),
+            None => words.push((span, state, vec![code])),
         }
+    }
+    for (span, state, word) in words {
         let state = analysis.font_states.get(usize::from(state)).filter(|_| state != 0);
         let font = state.and_then(|s| analysis.fonts.get(&u32::from(s.font))).map_or("in force", |f| &f.name);
+        // `[lmroman10-regular]:mapping=tex-text;`
+        let font = font.strip_prefix('[').and_then(|f| f.split(']').next()).unwrap_or(font);
+        if word.len() > 1 {
+            let word: String = word.iter().filter_map(|&c| char::from_u32(c)).collect();
+            report.add(span, "", format!("the font {font} has no characters `{word}`: the page lacks them"), None);
+            continue;
+        }
+        let code = word[0];
         let shown = char::from_u32(code).filter(|c| !c.is_control());
         let name = match code {
             0..=255 => format!("^^{code:02x}"),
@@ -1059,6 +1080,14 @@ fn missing_end(report: &mut Report) {
             .filter(|(_, t)| !ends(t))
             .map(|(path, text)| vec![crate::linter::fix::append(path, &text, &format!("{ending}\n"))]);
         let fix = |applicability| Fix::new(format!("append `{ending}`"), applicability, edits);
+        // comments behind the last code are no part of what TeX set: the end is missing before them
+        let code = report.edits().text(span.file).and_then(|(_, text)| {
+            let body = text.body();
+            let lines = body.lines().map(crate::engine::tex::uncommented).enumerate();
+            let (i, line) = lines.filter(|(_, l)| !l.trim().is_empty()).last()?;
+            Some(Span { line: i as u32 + 1, col: crate::engine::source::columns(line.trim_end()) as u32 + 1, ..span })
+        });
+        let span = code.filter(|c| c.line < span.line).unwrap_or(span);
         match exact {
             true => report.add_fix(span, ending, message, fix(END_FIX)),
             false => report.add_fix_as(

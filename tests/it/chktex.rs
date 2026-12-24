@@ -2689,6 +2689,19 @@ fn an_empty_main_file_has_no_legal_end() {
     assert!(!findings(&analysis, "missing-end").is_empty());
 }
 
+/// Intuition: the end is missing behind the last code, not behind the comments a file closes with (editor settings, a
+/// licence). Pins: `missing-end` stood on the last comment line.
+#[test]
+fn a_missing_end_stands_behind_the_last_code() {
+    for (name, end) in [("notes.tex", "\n% note\n\n% more\n"), ("plain-end.tex", "\n")] {
+        let doc = format!("\\documentclass{{article}}\n\\begin{{document}}\nText.{end}");
+        let Some(analysis) = latex_file(name, &doc) else { return };
+        let found = satex::linter::lint(&analysis);
+        let lines: Vec<_> = found.iter().filter(|r| r["code"] == "missing-end").map(|r| r["line"].as_u64()).collect();
+        assert_eq!(lines, [Some(3)], "{name}: {found:?}");
+    }
+}
+
 /// Intuition: satex runs the kernel's own expl3, so an expl3-shaped name it never defined is undefined for TeX too.
 /// Soundness: pdflatex says "Undefined control sequence". Pins: `\prop_bogus:Nn` was stepped over by its signature and
 /// never reported (2026-12-17).

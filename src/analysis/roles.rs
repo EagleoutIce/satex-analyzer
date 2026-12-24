@@ -69,7 +69,7 @@ pub enum KeyKind {
 
 named_enum! {
     /// What an expl3 variable holds, by the module of the function that made or
-    /// set it (`\tl_set:Nn`, `\seq_new:N`). Register-backed kinds are registers instead.
+    /// set it (`\tl_set:Nn`, `\seq_new:N`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
     pub enum VarKind {
         Tl => "tl",
@@ -84,6 +84,10 @@ named_enum! {
         Flag => "flag",
         Intarray => "intarray",
         Cctab => "cctab",
+        Int => "int",
+        Dim => "dim",
+        Skip => "skip",
+        Muskip => "muskip",
     }
 }
 
@@ -98,6 +102,14 @@ impl VarKind {
             return None;
         }
         VarKind::parse(module)
+    }
+
+    /// The type of a token that names a variable of this kind: TeX types the registers itself ([`Ty::Reg`]).
+    pub fn ty(self) -> Ty {
+        match self {
+            VarKind::Int | VarKind::Dim | VarKind::Skip | VarKind::Muskip => Ty::Cs,
+            kind => Ty::Var(kind),
+        }
     }
 }
 

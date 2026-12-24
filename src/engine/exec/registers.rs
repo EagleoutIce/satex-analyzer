@@ -407,6 +407,7 @@ impl Machine<'_> {
         // tex.web § 1224: a register in the stomach is always assigned. The
         // `=` is optional (§ 405).
         crate::analysis::observe::arg_type(self, span, crate::analysis::roles::Ty::Reg(kind));
+        self.note_variable(name, span);
         self.read_equals();
         let value = self.scan_register_value(kind);
         let kept = self.scanned_kept(kind, &value);
@@ -923,6 +924,7 @@ impl Machine<'_> {
             return Some((target, target, kind, spread));
         }
         let sym = self.read_cs()?;
+        self.note_variable(sym, token.span);
         // `\advance\tex_escapechar:D` changes `\escapechar` itself.
         let sym = self.env.identity(sym);
         let kind = match self.env.meaning(sym) {

@@ -526,6 +526,14 @@ impl Shaping {
         candidates.into_iter().map(|(u, d)| rounded(u, size, d * em, Rule::Nearest)).reduce(Dim::join)
     }
 
+    /// Whether the font has no glyph for `c`, as XeTeX and LuaTeX ask it before they log `Missing character`. Not for
+    /// what a mapping replaces, nor for what shows nothing of its own: a mark, a joiner, a space that HarfBuzz replaces.
+    pub fn lacks(&self, c: u32) -> bool {
+        let silent = matches!(c, 0..=0x20 | 0x7f..=0xa0 | 0xad | 0x300..=0x36f | 0x2000..=0x200f | 0x2028..=0x202f
+            | 0x205f..=0x206f | 0x3000 | 0xfe00..=0xfe0f | 0xfeff | 0xe0000..);
+        !silent && !self.map.glyphs.contains_key(&c) && self.mapped.binary_search(&c).is_err()
+    }
+
     /// Whether the engine rounds each glyph and kern (LuaTeX) rather than a word's width once (XeTeX).
     pub fn per_glyph(&self) -> bool {
         self.lua
