@@ -233,12 +233,14 @@ pub(super) fn items(analysis: &Analysis, path: &str, pos: Pos) -> Vec<Completion
         .into_iter()
         .map(|c| {
             let hex = value(c).map(hex);
+            // xcolor's `.` is the color in effect: said, and after the names
+            let sign = !c.name.contains(char::is_alphanumeric);
             CompletionItem {
                 label: c.name.clone(),
                 kind: Some(CompletionItemKind::COLOR),
-                detail: hex.clone(),
+                detail: if sign { Some("the color in effect".into()) } else { hex.clone() },
                 documentation: hex.map(lsp_types::Documentation::String),
-                sort_text: Some(format!("00000{}", c.name)),
+                sort_text: Some(format!("{:05}{}", u8::from(sign), c.name)),
                 ..Default::default()
             }
         })

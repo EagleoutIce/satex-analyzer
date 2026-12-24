@@ -809,7 +809,21 @@
                 "eqref",
                 "cref",
                 "left",
-                "right"
+                "right",
+                "figure",
+                "table",
+                "tabular",
+                "itemize",
+                "enumerate",
+                "equation",
+                "align",
+                "tikzpicture",
+                "minipage",
+                "center",
+                "description",
+                "setlength",
+                "setcounter",
+                "geometry"
               ],
               "description": "commands authors type most, most first: among equally close names these lead (\\textb takes \\textbf before \\textbackslash)",
               "items": {

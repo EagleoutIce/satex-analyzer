@@ -954,8 +954,6 @@
   /** After an analysis, the command list the server would offer after a `\\`, asked once at a command
    * of the file: the first `\\` typed then completes at once. */
   function prefetchCommands() {
-    // the names in force once, then again after each run only where asking them is cheap: the worker answers in order, so a slow list holds up the next edit's run
-    if (scopeMs < 1000 || !namesOf(uri())) primeScope(uri());
     primeLetters();
     // each kind of place once, from whichever open file of the project has one (`\\ref{` may stand in a chapter only)
     const asks = [];
@@ -1116,7 +1114,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
+  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget, settled } = self.satexViews.complete;
   const MATH_LOOKBACK = 20000; // chars read before a place to find its paragraph's math
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
@@ -1139,20 +1137,11 @@
   let lastItems = null, lastWord = '';
   /** What the server last offered in each kind of place of the project (after a `\\`, in `\begin{`, `\cite{`, …):
    * what the same kind of place completes from at once. */
-  const commandItems = new Map(), scopeItems = new Map();
+  const commandItems = new Map();
   /** What the server said of each command last (its shape, description, snippet): a list from the kept items keeps them. */
   const commandMemo = new Map();
-  /** Every name in force: what a `\\` completes from at once, beyond the server's best few hundred. Asked at the first `\\` of a file,
-   * after each run too while the answer is quick (`scopeMs`, the last answer's time). */
-  let scopeMs = Infinity, prefetching = false;
+  let prefetching = false;
   const nameItems = (records) => records.map((r) => ({ label: r.name.replace(/^\\/, ''), detail: r.effective ?? r.name, kind: 3, args: r.args, math: r.math, doc: r.doc }));
-  function primeScope(file) {
-    // a server that sends its names (`satex/names`) is not asked for them
-    if (installed || rootNames.size) return;
-    if (!scopeItems.has(file)) scopeItems.set(file, []);
-    const t = performance.now();
-    namesInForce(false, true).then((records) => { scopeMs = performance.now() - t; scopeItems.set(file, nameItems(records)); });
-  }
   /** The names in force the server sends unasked (`satex/names`), by the root of their run, and the installation's
    * (`installed`, of no document): what a `\\` offers until a root's first run ends. */
   const rootNames = new Map();
@@ -1161,9 +1150,10 @@
     if (file == null) installed = nameItems(records); else rootNames.set(file, nameItems(records));
   }
   /** The names a `\\` in `file` completes from at once: its root's last run's, else the installation's. */
-  const namesOf = (file) => rootNames.get(path(state.root ?? state.file)) ?? scopeItems.get(file) ?? installed ?? undefined;
+  const ranNames = () => rootNames.get(path(state.root ?? state.file));
+  const namesOf = () => ranNames() ?? installed ?? undefined;
   /** Whether a command is defined, for every writer (refactor.ts `scope`): the run's names in force, else the text's format. */
-  const scopeHas = () => { if (!namesOf(uri())) primeScope(uri()); return self.satexRefactor.scope(namesOf(uri())?.map((i) => i.label), docTexts()); };
+  const scopeHas = () => self.satexRefactor.scope(ranNames()?.map((i) => i.label), docTexts());
   /** The names in force at the end of the root's last run (`scope`), asked once per analysis;
    * `lean`: name, tag, shape and package only, what a completion list shows. */
   const scopeAsked = new Map();
@@ -1222,7 +1212,7 @@
     const before = text.slice(0, at).replace(/(^|[^\\])%.*$/gm, '$1'), open = [];
     for (const m of before.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/g)) { if (m[1] === 'begin') open.push(m[2]); else { const k = open.lastIndexOf(m[2]); if (k >= 0) open.length = k; } }
     const firsts = [...new Set(open.reverse())], used = [...new Set([...text.matchAll(/\\begin\s*\{([^{}]+)\}/g)].map((m) => m[1]))].filter((n) => !firsts.includes(n));
-    const names = [...firsts, ...used], items = names.map((label, i) => ({ label, kind: 22, sortText: String(i).padStart(3, '0'), detail: i >= firsts.length ? 'environment' : i ? 'open environment' : 'closes the innermost environment' }));
+    const names = [...firsts, ...used], items = names.map((label, i) => ({ label, kind: 22, sortText: `!${String(i).padStart(3, '0')}`, detail: i >= firsts.length ? 'environment' : i ? 'open environment' : 'closes the innermost environment' }));
     return [...items, ...(keptFor('end', file) ?? []).filter((i) => !names.includes(i.label))];
   }
   /** Whether a list shown during a run came from the kept items: once the worker is free, the open list takes the server's. */
@@ -1267,7 +1257,6 @@
     const k = `${file}|${version}|${position.line}:${position.character}`, word = `${file}|${position.line}:${start}`;
     if (served?.k === k) return served.items;
     if (running && lastItems?.length && lastWord === word && !patient) { keptShown = answerKept = true; return lastItems; }
-    if (place === '\\' && !namesOf(file) && !prefetching) primeScope(file);
     // `\end{`: from the text alone (endItems)
     if (place === 'end' && file === uri()) return endItems(editor.text(), offsetIn(editor.text(), { line: position.line, character: start }), file);
     const kept = keptFor(place, file);
@@ -1380,7 +1369,10 @@
       const names = [...ctx.state.doc.toString().matchAll(/@string\s*[{(]\s*([A-Za-z_][\w:.+/-]*)\s*=\s*("[^"]*"|\{[^}]*\}|[^,})]*)/gi)];
       return names.length ? { from, options: names.map((m) => ({ label: m[1], detail: m[2].slice(0, 40), type: 'constant' })) } : null;
     }
+    /** What the open list shows and for which word: a second answer there moves none of it (`settled`). */
+    let shownNow = { key: '', labels: [] };
     async function complete(ctx) {
+      const open0 = ac.completionStatus(ctx.state) !== null;
       const bib = /\.bib$/.test(state.file);
       if (bib) {
         const strings = bibStrings(ctx);
@@ -1463,7 +1455,9 @@
         info: before === '\\' ? () => itemInfo(i) : i.documentation ? () => Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: card(i.documentation.value ?? i.documentation) }) : i.data?.key ? () => itemInfo(i, true) : undefined,
         apply: before === '\\' ? commandApply(i) : itemApply(i),
       });
-      const shown = options(typed);
+      // asked again while the list is open: what it showed keeps its order
+      const shown = settled(options(typed), open0 && shownNow.key === `${uri()}|${from}|${typed}` ? shownNow.labels : undefined);
+      shownNow = { key: `${uri()}|${from}|${typed}`, labels: shown.map((i) => i.label) };
       // kept items of which none fits what is typed open no list: the server's items open it when they come, also where
       // this question was itself such a second one
       if (!shown.length && answerKept) retryCompletion = true;

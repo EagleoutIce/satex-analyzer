@@ -3831,7 +3831,7 @@ const satexViews = (() => {
       for (const part of ['head', 'foot']) for (const [side, on] of sides) {
         const rows = spots.map((spot) => {
           const row = el('label', 'tv-field');
-          // what the page style in force prints in this field stands in it, grey, until a text is typed (footer centre `\\thepage`)
+          // what the page style in force prints in this field stands in it, grey, until a text is typed (footer center `\\thepage`)
           const now = inForce(part, side, spot);
           const input = Object.assign(el('input', 'tv-input'), { value: m[part][side + spot] ?? '', placeholder: now, spellcheck: false, ariaLabel: `${part} ${names[spot]} ${on}`.trim() });
           input.setAttribute('list', fieldsList.id);
@@ -4684,6 +4684,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   /** The server's rank of a command whatever is typed (tier, the document's uses, the seed of common commands): kept
    * with the item, so a list answered from kept items ranks as the server does; `~` (after digits) where none. */
   const prior = (i: Completion): string => i.data?.prior ?? '~';
+  const placed = (i: Completion): string => i.data?.prior ? '' : i.sortText ?? '';
   const cased = (i: Completion, typed: string) => i.label.startsWith(typed) ? 2 : i.label.includes(typed) ? 1 : 0;
   /** Whether `i` holds what is typed only as characters scattered over its label (`\\toprul` in `topfigrule`). */
   const scattered = (i: Completion, typed: string) => closeness(i, typed.toLowerCase()) === 3;
@@ -4693,15 +4694,24 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     .map((i) => [i, tier(i) + (math ? (mathItem(i) ? -3 : 3) : 0), closeness(i, typed.toLowerCase())] as const).filter((x) => x[2] !== null)
     // the case typed decides between equally close names: `\\Blind` takes `Blinddocument` before `blinddocument`
     // (scattered letters after every closer name: `\\toprul` takes booktabs' `\\toprule` before the kernel's `\\topfigrule`)
-    .sort((a, b) => +(a[2] === 3) - +(b[2] === 3) || unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(a[0].sortText ?? '', b[0].sortText ?? '') || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
+    // (a command's `sortText` was made for the letters typed then: only its prior counts, in a kept list as in the server's)
+    .sort((a, b) => +(a[2] === 3) - +(b[2] === 3) || unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(placed(a[0]), placed(b[0])) || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
   /** The kept list of a kind of place: the server's last items there, then the names in force it lacks (no snippet, they
-   * add only names). An item asked elsewhere replaces no range here: its text goes in at the cursor's word, and the
-   * server's order there (`sortText`, for another word) ranks nothing here: `\\emp` takes `emph` before `empty`. */
+   * add only names). An item asked elsewhere replaces no range here: its text goes in at the cursor's word. The server's
+   * order stays (the open environment first in `\\end{`, keys before colours), so its next answer moves nothing; a
+   * command's, made for another word, ranks nothing here: `\\emp` takes `emph` before `empty`. */
   const kept = (served: Completion[] | undefined, names: Completion[] | undefined, memo?: Map<string, Completion>) => {
     const have = new Set((served ?? []).map((i) => i.label)), args = new Map((names ?? []).map((n) => [n.label, n.args])), both = [...(served ?? []), ...(names ?? []).filter((n) => !have.has(n.label))];
     // what the server said of a name last, else (or where it knew no arguments then) a name in force's snippet from its `args`
     const filled = (i: Completion) => { i = recall(memo, i); const s = (!i.insertText || i.insertText === i.label) && snippet(i.label, args.get(i.label) ?? i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : i; };
-    return served || names ? both.map(({ textEdit, sortText: _, ...i }) => ({ ...filled(textEdit ? { ...i, insertText: bare({ ...i, textEdit }) } : i), kept: true })) : null;
+    return served || names ? both.map(({ textEdit, sortText, ...i }) => ({ ...(names ? {} : { sortText }), ...filled(textEdit ? { ...i, insertText: bare({ ...i, textEdit }) } : i), kept: true })) : null;
+  };
+  /** `items`, those among `was` (the labels an open list shows) in its order, each in a place one of them has: a list
+   * refreshed under the person's eyes takes new items in and moves none it showed. */
+  const settled = <T extends { label: string }>(items: T[], was?: string[]): T[] => {
+    const at = new Map((was ?? []).map((l, k) => [l, k])), old = items.filter((i) => at.has(i.label)).sort((a, b) => at.get(a.label)! - at.get(b.label)!);
+    let k = 0;
+    return items.map((i) => at.has(i.label) ? old[k++]! : i);
   };
   /** The selection of a list refreshed under the person's eyes: the item of the same label, else the first. */
   const reselect = (items: Completion[], label: string | undefined) => Math.max(0, label == null ? 0 : items.findIndex((i) => i.label === label));
@@ -4732,6 +4742,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

@@ -1010,10 +1010,10 @@ def exports_run(satex, work):
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("\\documentclass{article}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
-    by = {}
+    by, loads = {}, {r["file"]: r["loads"] for r in rows}
     for r in rows:
         by.setdefault(r["file"], []).append(r["name"] + (f"#{r['args']}" if r.get("args") else ""))
-    return "".join("\t".join([f, *names]) + "\n" for f, names in sorted(by.items())).encode()
+    return "".join("\t".join([f"{f}#{loads[f]}", *names]) + "\n" for f, names in sorted(by.items())).encode()
 
 
 def library(satex, work):

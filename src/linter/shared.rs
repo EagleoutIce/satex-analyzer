@@ -859,7 +859,7 @@ pub fn takes(analysis: &Analysis, package: &str, call: &str) -> bool {
 }
 
 /// Names the installed packages define that `keep` takes (`env`: environments only), the `n` best by `rank`
-/// (lowest first), each with the package to load for it ([`crate::caches::exports::Exports::package_for`]).
+/// (lowest first), among equals the most widely used ([`crate::caches::exports::Exports::fame`]) and shortest, each with the package to load for it ([`crate::caches::exports::Exports::package_for`]).
 pub fn offered<K: Ord>(
     analysis: &Analysis,
     keep: impl Fn(&str) -> bool,
@@ -869,7 +869,7 @@ pub fn offered<K: Ord>(
 ) -> Vec<(String, String)> {
     let Some(index) = exports(analysis) else { return Vec::new() };
     let mut names = index.named(keep, env);
-    names.sort_by_cached_key(|n| (rank(n), n.clone()));
+    names.sort_by_cached_key(|n| (rank(n), std::cmp::Reverse(index.fame(n)), n.len(), n.clone()));
     names.into_iter().take(n).filter_map(|n| Some((index.package_for(&n)?, n)).map(|(p, n)| (n, p))).collect()
 }
 
@@ -884,15 +884,17 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
 }
 
 /// The names a document can write, each with the file to load for it
-/// ([`crate::caches::exports::Exports::names`]) and the arguments that file's text gives it
-/// ([`crate::caches::exports::Exports::arguments`]): `satex query exports`, which the site build ships.
-pub fn export_names(analysis: &Analysis) -> Vec<(String, String, String)> {
+/// ([`crate::caches::exports::Exports::names`]), the arguments that file's text gives it
+/// ([`crate::caches::exports::Exports::arguments`]) and how many files load it: `satex query exports`, which the site
+/// build ships.
+pub fn export_names(analysis: &Analysis) -> Vec<(String, String, String, usize)> {
     let Some(e) = exports(analysis) else { return Vec::new() };
     let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();
     named
         .map(|(name, file)| {
             let args = e.arguments(&name, file.trim_end_matches(".sty")).to_string();
-            (name, file, args)
+            let loads = e.load_count(&file);
+            (name, file, args, loads)
         })
         .collect()
 }

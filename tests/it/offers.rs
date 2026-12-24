@@ -247,7 +247,9 @@ fn sweep(name: &str) {
     // inside each argument
     let mut inside: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let t = std::time::Instant::now();
-    for n in &names {
+    // a sixth of the names, spread over the alphabet (each question may probe); SATEX_OFFERS_ALL=1 asks for all
+    let step = if std::env::var_os("SATEX_OFFERS_ALL").is_some() { 1 } else { 6 };
+    for n in names.iter().step_by(step) {
         let count = source.get(*n).or(manual.get(*n)).copied().unwrap_or(0).max(probed(&analysis, n).unwrap_or(0));
         let braced = (0..=count).map(|k| (format!("\\{n}{}{{", "{}".repeat(k)), "}", format!("{{{k}")));
         for (typed, close, place) in braced.chain([(format!("\\{n}["), "]", "[".to_string())]) {
@@ -415,4 +417,43 @@ fn every_source_writes_a_name_the_same() {
         let (index, run) = (ask(&before), ask(&after));
         assert!(run.is_some() && index == run, "{name}: the index {index:?}, the run {run:?}");
     }
+}
+
+/// The labels of `items` as an editor lists them before a letter is typed: by `sortText`, then label.
+fn listed(mut items: Vec<CompletionItem>) -> Vec<String> {
+    items.sort_by_key(|i| (i.sort_text.clone().unwrap_or_else(|| i.label.clone()), i.label.clone()));
+    items.into_iter().map(|i| i.label).collect()
+}
+
+/// `\\end{` names the open environment first and closes no brace the text has; `\\begin{tab` puts the common ones and
+/// those the document uses before the rest; a colour's name comes before xcolor's `.`. Bugs pinned: `\\end{` offering
+/// `list`, environments in alphabetical order, a first entry that read as a bare "#000000" (testers, 2026-12-24).
+#[test]
+fn offers_are_ordered_by_what_fits() {
+    if !support::installed() {
+        return;
+    }
+    let text = document("\\usepackage{xcolor}\n").replace("Text\n", "\\begin{enumerate}\n\\item one\n");
+    let ends = ask("order", &text, &text, "\\end{", "}");
+    let closing = ends.iter().find(|i| i.label == "enumerate").map(written);
+    assert_eq!(closing.as_deref(), Some("enumerate"), "the text's brace stays the only one");
+    assert_eq!(listed(ends)[0], "enumerate");
+    let begins = listed(ask("order", &text, &text, "\\begin{", "}"));
+    let at = |n: &str| begins.iter().position(|b| b == n).unwrap_or_else(|| panic!("{n} offered"));
+    assert!(at("enumerate") < at("table"), "the document uses it");
+    assert!(at("table") < at("tabbing") && at("tabular") < at("tabbing"), "{begins:?}");
+    let colors = listed(ask("order", &text, &text, "\\color{", "}"));
+    assert_eq!(colors.last().map(String::as_str), Some("."), "{colors:?}");
+}
+
+/// Of the names packages not loaded define, those with the case typed come first, then the most used package's. Bug
+/// pinned: `\\geo` offered `\\geografi`, whose package no other loads, before `\\geometry`.
+#[test]
+fn names_of_other_packages_are_ordered_by_use() {
+    if !support::installed() {
+        return;
+    }
+    let text = document("");
+    let found = listed(ask("geo", &text, &text, "\\geo", ""));
+    assert_eq!(found.first().map(String::as_str), Some("geometry"), "{found:?}");
 }

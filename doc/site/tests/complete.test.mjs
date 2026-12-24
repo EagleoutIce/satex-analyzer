@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
 
-const { rank, scattered, kept, reselect } = self.satexViews.complete;
+const { rank, scattered, kept, reselect, settled } = self.satexViews.complete;
 const labels = (items) => items.map((i) => i.label);
 
 // Intuition: the exact name comes first, then prefixes (the project's own before the kernel's, internals last), then
@@ -54,10 +54,30 @@ test('kept: served items first, names in force added once, ranges dropped', () =
   assert.equal(k[1].textEdit, undefined);
   assert.equal(k[1].insertText, 'ref{$1}');
   // the server's order for another word ranks nothing here: shorter names first
-  assert.deepEqual(labels(rank(kept([{ label: 'empty', sortText: '0' }, { label: 'emph', sortText: '1' }]), 'emp')), ['emph', 'empty']);
+  assert.deepEqual(labels(rank(kept([{ label: 'empty', sortText: '0' }, { label: 'emph', sortText: '1' }], []), 'emp')), ['emph', 'empty']);
   assert.equal(kept(undefined, undefined), null, 'a place never asked keeps nothing');
   assert.deepEqual(labels(kept([{ label: 'fig:a' }], undefined)), ['fig:a'], 'labels after \\ref{ need no names in force');
   assert.deepEqual(labels(kept(undefined, names)), ['emph', 'mycmd'], 'the names in force alone before the first list');
+});
+
+// Intuition: an argument's items keep the server's order while a run goes on: its next answer moves nothing. Pins
+// `\end{` offering `list` before the open `enumerate`, and `\lstset{` listing its keys by length first, then by name.
+test('kept: the order of a list is the server\'s, before and after its next answer', () => {
+  const served = [{ label: 'enumerate', sortText: '!0000' }, { label: 'align', sortText: '1b' }, { label: 'list', sortText: '1c' }];
+  assert.deepEqual(labels(rank(kept(served, undefined), '')), ['enumerate', 'align', 'list']);
+  assert.deepEqual(labels(rank(kept(served, undefined), 'li')), labels(rank(served, 'li')));
+  const commands = [{ label: 'setminus', sortText: '1a', data: { prior: '1' } }, { label: 'setlength', sortText: '1z', data: { prior: '0' } }, { label: 'setbox', sortText: '0', data: { prior: '2' } }];
+  assert.deepEqual(labels(rank(commands, 'set')), ['setlength', 'setminus', 'setbox']);
+  assert.deepEqual(labels(rank(kept(commands, []), 'set')), labels(rank(commands, 'set')));
+});
+
+// Intuition: a second answer under an open list takes new items in and leaves the order of those it showed. Pins the
+// highlighted `table` moved below `tabbing` while the person reads (testers, 2026-12-24).
+test('settled: what an open list showed keeps its order', () => {
+  const of = (...l) => l.map((label) => ({ label }));
+  assert.deepEqual(labels(settled(of('tabbing', 'table', 'tabu', 'tabular'), ['table', 'tabular', 'tabbing'])), ['table', 'tabular', 'tabu', 'tabbing']);
+  assert.deepEqual(labels(settled(of('b', 'a'), undefined)), ['b', 'a'], 'a list newly opened: its own order');
+  assert.deepEqual(labels(settled(of('b', 'a'), ['gone', 'a'])), ['b', 'a']);
 });
 
 // Intuition: when the worker is free again the open list takes the server's items, and the selection stays on the

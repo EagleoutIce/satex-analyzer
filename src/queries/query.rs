@@ -2597,9 +2597,10 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
             .unwrap_or_default(),
         Query::Exports => crate::linter::shared::export_names(analysis)
             .into_iter()
-            .map(|(name, file, args)| {
+            .map(|(name, file, args, loads)| {
                 let args = (!args.is_empty()).then(|| ("args".to_string(), json!(args)));
-                [("name".to_string(), json!(name)), ("file".to_string(), json!(file))].into_iter().chain(args).collect()
+                let row = [("name", json!(name)), ("file", json!(file)), ("loads", json!(loads))];
+                row.map(|(k, v)| (k.to_string(), v)).into_iter().chain(args).collect()
             })
             .collect(),
         Query::Previews => crate::queries::preview::sheet(analysis)

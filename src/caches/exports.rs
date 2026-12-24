@@ -32,6 +32,9 @@ pub struct Exports {
     /// Per file, the files that load it: `loads` reversed, made once.
     #[serde(skip)]
     loaded_by: std::sync::OnceLock<Vec<Vec<u32>>>,
+    /// [`Exports::load_counts`], made once.
+    #[serde(skip)]
+    load_counts: std::sync::OnceLock<Vec<usize>>,
     /// Each file's place in `files`, made once.
     #[serde(skip)]
     position: std::sync::OnceLock<HashMap<String, u32>>,
@@ -312,15 +315,28 @@ impl Exports {
         order.into_iter().take(n).map(|i| self.files[i].trim_end_matches(".sty").to_string()).collect()
     }
 
-    /// How many files load each file.
-    fn load_counts(&self) -> Vec<usize> {
-        let mut count = vec![0usize; self.files.len()];
-        for to in &self.loads {
-            for &t in to {
-                count[t as usize] += 1;
+    /// How many files load each file, counted once; the shipped index brings the counts (`file#n`).
+    fn load_counts(&self) -> &[usize] {
+        self.load_counts.get_or_init(|| {
+            let mut count = vec![0usize; self.files.len()];
+            for to in &self.loads {
+                for &t in to {
+                    count[t as usize] += 1;
+                }
             }
-        }
-        count
+            count
+        })
+    }
+
+    /// How many files load `file` themselves.
+    pub fn load_count(&self, file: &str) -> usize {
+        self.position().get(file).map_or(0, |&i| self.load_counts()[i as usize])
+    }
+
+    /// How widely `name` is used, as far as the installation says: the loads of the most loaded file defining it.
+    pub fn fame(&self, name: &str) -> usize {
+        let count = self.load_counts();
+        self.defines.get(name).into_iter().flatten().map(|&f| count[f as usize]).max().unwrap_or(0)
     }
 
     /// The package defining `name` itself, the one most files load (directly or through others)
@@ -470,14 +486,17 @@ impl Exports {
         out
     }
 
-    /// The index of [`Exports::names`], one file a line: `file<TAB>name<TAB>name…`.
+    /// The index of [`Exports::names`], one file a line: `file<TAB>name<TAB>name…`, `#n` after the file how many load it.
     /// Each name has one defining file, and `#om` after it the arguments it reads; `+name` names another package that may provide it.
     pub fn of_names(text: &str) -> Exports {
         let mut exports = Exports { version: VERSION, ..Exports::default() };
+        let mut counts = Vec::new();
         for line in text.lines() {
             let mut fields = line.split('\t');
             let Some(file) = fields.next() else { continue };
             let i = exports.files.len() as u32;
+            let (file, count) = file.split_once('#').unwrap_or((file, "0"));
+            counts.push(count.parse().unwrap_or(0));
             exports.files.push(file.to_string());
             exports.loads.push(Vec::new());
             for name in fields {
@@ -494,6 +513,7 @@ impl Exports {
                 }
             }
         }
+        exports.load_counts = counts.into();
         exports
     }
 
@@ -553,8 +573,7 @@ impl Exports {
         if let Some(own) = self.provider(name) {
             return Some(own.trim_end_matches(".sty").to_string());
         }
-        let count = self.load_counts();
-        let at = |f: &str| self.position().get(f).map_or(0, |&i| count[i as usize]);
+        let at = |f: &str| self.load_count(f);
         let stys = self.providers(&[name.to_string()]).into_iter().filter(|(f, _)| f.ends_with(".sty"));
         // `providers` puts files that load fewer first: the first of the most loaded wins a tie
         let best = stys.enumerate().max_by_key(|(i, (f, _))| (at(f), std::cmp::Reverse(*i)))?;
@@ -593,6 +612,7 @@ pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
     static READ: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
     let mut by: Vec<String> = definers.iter().map(|d| d.to_string()).collect();
     by.sort_unstable();
+    crate::project::overlay::noted(file);
     let Ok(mut read) = READ.lock() else { return false };
     let names = read
         .get_or_insert_with(HashMap::default)
@@ -850,6 +870,8 @@ mod tests {
         assert_eq!(got, ["om", "m", "", "mm", "", "som", "", "m", ""]);
         let e = super::Exports::of_names("x.sty\tone#om\ttwo\ny.sty\tthree#m\n");
         assert_eq!([e.arguments("one", "x"), e.arguments("two", "x"), e.arguments("three", "y")], ["om", "", "m"]);
+        let e2 = super::Exports::of_names("rare.sty\tgeografi\ngeometry.sty#90\tgeometry\n");
+        assert_eq!([e2.fame("geometry"), e2.fame("geografi")], [90, 0], "the shipped counts");
         let x = vec![("one".to_string(), "x".to_string())];
         assert_eq!(e.brought(&["x".into()], |n| n.contains('o') && n.ends_with('e'), false), x);
     }

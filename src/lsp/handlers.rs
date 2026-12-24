@@ -2135,7 +2135,10 @@ fn environment_items(
     // A name already written after the cursor stays. Text after a comment or a space is no part of it.
     let fresh = close || !after.starts_with(|c: char| c.is_alphanumeric() || ":-_./*@".contains(c));
     let here = open.iter().rev().enumerate().filter(|_| !snippet);
-    out.extend(here.map(|(i, e)| item(e.clone(), CompletionItemKind::MODULE, Some("open here".into()), i)));
+    out.extend(here.map(|(i, e)| CompletionItem {
+        sort_text: Some(format!("!{i:04}")),
+        ..item(e.clone(), CompletionItemKind::MODULE, Some("open here".into()), i)
+    }));
     // from the name typed so far through a `}` the editor already closed
     let snippet_edit = |it: &mut CompletionItem, typed: u32, new_text: String| {
         let range = Range {
@@ -2145,11 +2148,25 @@ fn environment_items(
         it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
         it.insert_text_format = Some(InsertTextFormat::SNIPPET);
     };
+    let tiers = &analysis.settings.conventions.completion.tiers;
+    // how often the document begins it (the one being typed aside), and whether the document defines it
+    let uses = |env: &str| {
+        let begun = analysis.facts.occurrences.iter().filter(|o| {
+            o.kind == crate::engine::builtins::OccKind::BeginEnvironment && o.key == env && o.span.line != pos.line
+        });
+        let sym = analysis.interner.lookup(env);
+        let own = analysis.facts.defs.iter().any(|d| Some(d.name) == sym && analysis.project_file(d.span.file));
+        (begun.count() as u32, own)
+    };
     for (env, items) in environments(analysis, pos) {
         if !snippet && open.contains(&env) {
             continue;
         }
         let mut it = item(env.clone(), CompletionItemKind::MODULE, None, 100);
+        let (count, own) = uses(&env);
+        let prior = prior(analysis, if own { tiers.document } else { tiers.package }, count, &env);
+        it.sort_text = Some(format!("{prior}{env}"));
+        it.data = Some(serde_json::json!({ "prior": prior }));
         if snippet && fresh {
             let body = if items { "\t\\item $0" } else { "\t$0" };
             // Arguments already written stay; the `\end` goes after them, on the next line.
@@ -3119,6 +3136,14 @@ fn written_by(analysis: &Analysis, record: &crate::queries::query::Record) -> Op
     Some(format!("from {name}, from the second run on"))
 }
 
+/// What ranks a command or an environment whatever is typed: its tier, the document's uses, then the seed of common
+/// ones.
+fn prior(analysis: &Analysis, tier: u8, count: u32, name: &str) -> String {
+    let common = &analysis.settings.conventions.completion.common;
+    let seed = common.iter().position(|c| c == name).unwrap_or(common.len());
+    format!("{tier}{:06}{seed:04}", 999_999u32.saturating_sub(count))
+}
+
 /// Each carries a snippet for its mandatory arguments.
 /// The commands in scope at `pos` whose name holds `typed` (case aside),
 /// the best `conventions.completion.shown` of them, and whether there were more.
@@ -3183,10 +3208,7 @@ fn command_items(
                 _ => tiers.package,
             };
             let count = analysis.interner.lookup(&label).and_then(|s| used.get(&s)).copied().unwrap_or(0);
-            // what ranks it whatever is typed: its tier, the document's uses, then the seed of common commands
-            let common = &analysis.settings.conventions.completion.common;
-            let seed = common.iter().position(|c| *c == label).unwrap_or(common.len());
-            let prior = format!("{tier}{:06}{seed:04}", 999_999u32.saturating_sub(count));
+            let prior = prior(analysis, tier, count, &label);
             // The argument is a name to pick: the editor asks again inside
             // the braces, and an environment brings its `\end`.
             let pick = analysis.settings.conventions.completion.pick.contains(&label);
@@ -3305,7 +3327,7 @@ fn command_items(
 /// status calls incompatible is left out.
 fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env: bool) -> Vec<CompletionItem> {
     let cfg = &analysis.settings.conventions.completion;
-    let typed = typed.to_lowercase();
+    let (cased, typed) = (typed, typed.to_lowercase());
     // an environment's name may end in a star (`align*`)
     let word = |n: &str| if env { n.trim_end_matches('*').to_string() } else { n.to_string() };
     let spelled = |n: &str| {
@@ -3345,8 +3367,8 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         return out;
     }
     let new = |n: &str| undefined(n) && !brought.iter().any(|(b, _)| b == n);
-    // a name that starts with what is typed first, shorter ones first
-    let rank = |n: &str| (!n.to_lowercase().starts_with(&typed), n.len());
+    // a name that starts with what is typed first, then with its case
+    let rank = |n: &str| (!n.to_lowercase().starts_with(&typed), !n.starts_with(cased));
     let mut found: Vec<(String, String)> =
         crate::linter::shared::offered(analysis, |n| spelled(n) && new(n), env, rank, cfg.unloaded)
             .into_iter()
