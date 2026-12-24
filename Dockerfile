@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # SaTeX in a container: `docker run --rm -v "$PWD:/work" ghcr.io/eagleoutice/satex lint -f main.tex`.
-# Build: `docker build -t satex .`. TEX_PACKAGES picks the TeX Live part of the image (see README.md).
+# Build: `docker build -t satex .`. TEX_PACKAGES picks the TeX Live part of the image (see doc/wiki/ci.md).
 
 # At least 1.95 (if-let guards), whatever Cargo.toml's rust-version says.
 ARG RUST_VERSION=1.95

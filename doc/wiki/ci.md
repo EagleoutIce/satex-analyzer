@@ -73,3 +73,12 @@ The action keeps the exit code of `satex lint`. By default it is non-zero when t
 ## Other CI systems
 
 The action is a thin wrapper. Install the binary from a [release](https://github.com/EagleoutIce/satex-analyzer/releases), or use the container image `ghcr.io/eagleoutice/satex`, then run `satex lint --format github` (annotations) or `--format sarif`. Keep `SATEX_CACHE` between runs.
+
+The image holds LaTeX with the recommended packages and fonts, latexmk and the interpreted kernel, about 420 MB in all. Mount the project as the working directory. The second line serves the language server over TCP:
+
+```sh
+docker run --rm -v "$PWD:/work" ghcr.io/eagleoutice/satex lint -f main.tex
+docker run --rm -p 2087:2087 -v "$PWD:/work" ghcr.io/eagleoutice/satex lsp --host 0.0.0.0 --port 2087
+```
+
+`docker build -t satex .` builds the image from the repository. `--build-arg TEX_PACKAGES=texlive-full` installs every TeX Live package, at about 5 GB more.
