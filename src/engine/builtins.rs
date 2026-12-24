@@ -403,6 +403,10 @@ pub enum Syntax {
     SetFontId,
     /// `\Umathaccent`: LuaTeX's keywords, then class, family and slot.
     MathAccent,
+    /// `\XeTeXinputencoding⟨name⟩`, or `\XeTeXdefaultencoding⟨name⟩`.
+    InputEncoding {
+        default: bool,
+    },
     /// `\XeTeXpicfile⟨file name⟩` and `\XeTeXpdffile`, with the page, box
     /// and scaling keywords of the XeTeX reference.
     PicFile,
@@ -1706,9 +1710,9 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
             put(it, n, P::IntegerParameter);
         }
         put(it, "XeTeXlinebreakskip", P::GlueParameter { mu: false });
-        for n in ["XeTeXlinebreaklocale", "XeTeXinputencoding", "XeTeXdefaultencoding"] {
-            put(it, n, P::Command(Syntax::FileName));
-        }
+        put(it, "XeTeXlinebreaklocale", P::Command(Syntax::FileName));
+        put(it, "XeTeXinputencoding", P::Command(Syntax::InputEncoding { default: false }));
+        put(it, "XeTeXdefaultencoding", P::Command(Syntax::InputEncoding { default: true }));
         put(it, "XeTeXpicfile", P::Command(Syntax::PicFile));
         put(it, "XeTeXpdffile", P::Command(Syntax::PicFile));
         put(it, "XeTeXpdfpagecount", P::LastItem(LastItem::PdfPageCount));

@@ -1531,7 +1531,7 @@ impl<'a> Machine<'a> {
         // The engine is settled: every source read from here on, the kernel
         // and the document included, is decoded the way it reads a file.
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
-        let code = crate::engine::source::recode_read(code, path);
+        let (code, invalid) = crate::engine::source::recode_read(code, path);
         let code = code.as_ref();
         if m.cfg.plugins.preload {
             let project = m.out.project.clone();
@@ -1572,6 +1572,10 @@ impl<'a> Machine<'a> {
         }
         m.out.timings.start(Phase::Document);
         m.out.timings.enter_file(id);
+        if let Some(invalid) = invalid {
+            let name = path.map_or("the document".into(), |p| p.file_name().unwrap_or_default().to_string_lossy());
+            m.note_invalid(&name, invalid, Some(id), Span { file: id, line: 1, col: 1 });
+        }
         match &product {
             Some((name, made)) if made.assumed => m.diagnose(
                 Severity::Assumption,

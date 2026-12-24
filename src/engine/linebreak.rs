@@ -220,7 +220,8 @@ impl Machine<'_> {
                 total[1][usize::from(sho.min(3))] += sh;
             }
         }
-        total
+        // TeX adds in 32-bit words, and a sum past them wraps.
+        total.map(|t| t.map(|s| Scaled::from(s as i32)))
     }
 
     /// `\unskip` and relatives remove the recorded tail, if it is the item `last` names.
@@ -303,7 +304,7 @@ impl Machine<'_> {
         let shrink = self.fixed_engine_int("fontexpand")?.clamp(0, 1000);
         let (items, start) = self.segment(n)?;
         let uchyph = self.int_parameter("uchyph")?;
-        let (items, _) = hyphenate(self, &items, start, uchyph)?;
+        let (items, _) = hyphenate(&mut Set(self, p.language), &items, start, uchyph)?;
         // A glue at its least: with it nothing on a line is below zero wide.
         let least = |w: Scaled, sh: Scaled, order: u8| (order == 0 || sh == 0).then_some(w - sh).filter(|l| *l >= 0);
         let mut around = 0;
@@ -355,8 +356,11 @@ impl Machine<'_> {
         let mut fonts = std::collections::BTreeSet::new();
         for (font, c) in chars {
             // A break in a word of the font sets its hyphen at the margin (§ 903).
-            let hyphen =
-                fonts.insert(font).then(|| self.hyphen_char(font)).flatten().and_then(|h| u32::try_from(h).ok());
+            let hyphen = fonts
+                .insert(font)
+                .then(|| self.font_field(font, "hyphenchar").as_int())
+                .flatten()
+                .and_then(|h| u32::try_from(h).ok());
             let quad = self.font_dimen(font, 6)?.as_dimen().filter(|q| *q >= 0)?;
             for c in [Some(c), hyphen].into_iter().flatten() {
                 let codes = if reset { [1000; 2] } else { self.margin_codes(font, c)? };
@@ -405,7 +409,7 @@ impl Machine<'_> {
         }
         let fit0 = if p.fit == UNFIT { DECENT } else { p.fit };
         let chars = self.kp_chars(p.items?);
-        let b = line_break(items.clone(), start, fit0, last, &params, self)?;
+        let b = line_break(items.clone(), start, fit0, last, &params, &mut Set(self, p.language))?;
         let text = &self.out.facts.text;
         // The paragraph's own start: the count before its first item, wherever the paragraph stands (a node's).
         let lead = |k: &Kp| match *k {
@@ -444,29 +448,34 @@ pub(crate) trait Tables {
     fn hyphen_char(&mut self, font: u32) -> Option<i64>;
     /// A font's metrics and size.
     fn metrics(&mut self, font: u32) -> Option<(Rc<crate::engine::tfm::Metrics>, Scaled)>;
-    /// The current language's patterns and exceptions.
+    /// The language's patterns and exceptions.
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables>;
     /// `\lefthyphenmin` and `\righthyphenmin` (§ 1091).
     /// `None` where either is not known.
     fn mins(&mut self) -> Option<(usize, usize)>;
 }
 
-impl Tables for Machine<'_> {
+/// The machine's state, and what the paragraph is hyphenated by ([`crate::engine::mode::Para::language`]).
+struct Set<'a, 'm>(&'a mut Machine<'m>, Option<crate::engine::hyph::Language>);
+
+impl Tables for Set<'_, '_> {
     fn lower(&mut self, c: u32) -> Option<i64> {
-        self.char_code_known(CodeTable::Lower, char::from_u32(c)?)
+        self.0.char_code_known(CodeTable::Lower, char::from_u32(c)?)
     }
     fn hyphen_char(&mut self, font: u32) -> Option<i64> {
-        self.font_field(font, "hyphenchar").as_int()
+        self.0.font_field(font, "hyphenchar").as_int()
     }
     fn metrics(&mut self, font: u32) -> Option<(Rc<crate::engine::tfm::Metrics>, Scaled)> {
-        Some((self.font_metrics(font)?, self.font_size(font)?))
+        Some((self.0.font_metrics(font)?, self.0.font_size(font)?))
     }
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables> {
-        self.hyph_tables()
+        self.0.hyph_tables(self.1?)
     }
     fn mins(&mut self) -> Option<(usize, usize)> {
-        let [left, right] = self.hyphen_mins();
-        (left.lo == left.hi && right.lo == right.hi).then_some((left.lo as usize, right.lo as usize))
+        let ([_, left, right], capitals) = self.1?;
+        // LuaTeX read `\uchyph` with the words, `hyphenate` takes the paragraph's end's.
+        let luatex = self.0.out.plugins.engine.has_luatex();
+        (!luatex || capitals == (self.0.int_parameter("uchyph")? > 0)).then_some((left.into(), right.into()))
     }
 }
 

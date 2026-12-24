@@ -37,14 +37,25 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web §§ 655, 796, 889: `what` leaves the line or the cell it is in and follows it on the outer list.
+    pub(super) fn moves_out(&mut self, what: u8) {
+        if self.env.in_alignment() && self.tpl_int("incell") == 1 {
+            let what = i64::from(what).max(self.tpl_int("moved"));
+            self.tpl_set("moved", Value::Int(what));
+        }
+        if let Some(n) = &mut *self.natural
+            && !self.mode.within(Modes::ANY_VERTICAL)
+        {
+            n.para.moved = n.para.moved.max(what);
+        }
+    }
+
     /// Adds an item to the current list (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
     pub(crate) fn append_item(&mut self, item: Item) {
-        // § 796: a cell's marks and insertions move out after its row.
-        if matches!(item, Item::Mark(_) | Item::Node(INS | ADJUST) | Item::Unknown)
-            && self.env.in_alignment()
-            && self.tpl_int("incell") == 1
-        {
-            self.tpl_set("moved", Value::Int(1));
+        match item {
+            Item::Mark(_) | Item::Node(INS) => self.moves_out(NODES),
+            Item::Unknown => self.moves_out(ANYTHING),
+            _ => {}
         }
         match item {
             Item::Rule { .. } | Item::Box(_) | Item::Unknown => self.spaces_followed(),
@@ -123,8 +134,9 @@ impl Machine<'_> {
         }
         self.end_word();
         let Some(mut n) = *self.natural else { return };
-        n.para.moved |= matches!(item, Item::Zero | Item::Mark(_) | Item::Node(INS | ADJUST) | Item::Unknown)
-            && !self.mode.within(Modes::ANY_VERTICAL);
+        if matches!(item, Item::Zero) && !self.mode.within(Modes::ANY_VERTICAL) {
+            n.para.moved = n.para.moved.max(NODES);
+        }
         // A whatsit in inline math has no size (tex.web § 730).
         if matches!(item, Item::Zero | Item::Mark(_) | Item::Node(_)) && self.mode.within(Modes::ANY_MATH) {
             // Still the math list's tail (tex.web § 1105 sees it).
@@ -360,7 +372,7 @@ impl Machine<'_> {
     /// follows (§ 866), and its width goes at a break (§ 881) and is discarded after one (§ 879).
     /// A formula that breaks at its own penalties (§ 761) or stretches is not followed: its
     /// `breaks` are counted, and a penalty that may make a break pay makes the list awkward.
-    pub(super) fn math_off(&mut self, w: Dim, breaks: u32, pieces: bool) {
+    pub(super) fn math_off(&mut self, w: Dim, breaks: u32, odd: bool, pieces: bool) {
         let Some(mut n) = *self.natural else { return };
         n.advance(true, w);
         let kern = w.known().filter(|_| breaks == 0 || pieces);
@@ -371,8 +383,7 @@ impl Machine<'_> {
         if breaks == 0 && kern.is_none() {
             self.unfollowed_breaks();
         } else if breaks > 0 {
-            let pens = ["binoppenalty", "relpenalty"].map(|name| self.int_parameter(name));
-            let odd = breaks == u32::MAX || pens.iter().any(|p| p.is_none_or(|p| p < 0));
+            let odd = odd || breaks == u32::MAX;
             if let Some(n) = &mut *self.natural {
                 n.para.breakpoints = n.para.breakpoints.saturating_add(breaks).saturating_add(2);
                 n.para.awkward |= odd;
@@ -459,8 +470,10 @@ impl Machine<'_> {
             // widths and add the sum recorded at packing.
             (BoxState::HBox, Some(true)) => {
                 self.end_word();
-                if let Some(n) = &mut *self.natural {
-                    n.para.moved = true;
+                // Recorded items without a whatsit hold nothing that moves out (§ 655).
+                use crate::engine::linebreak::Kp;
+                if (list.as_ref()).is_none_or(|(l, _)| l.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..)))) {
+                    self.moves_out(ANYTHING);
                 }
                 let mut items = self.natural.and_then(|n| n.para.items);
                 self.append_item(Item::Box([first.unwrap_or(Dim::ANY), h, d]));
@@ -694,6 +707,10 @@ impl Machine<'_> {
         if self.list_kind() != Some(true) {
             *self.natural = None;
             return;
+        }
+        // Only a paragraph's own list, and a command that changes the language ends the word before.
+        if self.mode.meets(Modes::HORIZONTAL) && self.natural.peek().as_ref().is_some_and(|n| n.pending.is_none()) {
+            self.word_language();
         }
         let font = self.current_font();
         let unknown = char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char);

@@ -172,7 +172,7 @@ const IMPROPER_ALPHABETIC: i64 = '0' as i64;
 pub(crate) fn char_top() -> i64 {
     match crate::engine::source::encoding() {
         crate::project::config::Encoding::Bytes => 255,
-        crate::project::config::Encoding::Utf8 => 0x10_FFFF,
+        _ => 0x10_FFFF,
     }
 }
 

@@ -93,10 +93,23 @@ settled engine, and every source its mouth reads is decoded that way. A
 column therefore counts bytes under an 8-bit engine and characters under a
 Unicode one.
 
-A byte sequence that is no UTF-8 is read by `xetex` as one replacement
-character, U+FFFD, per sequence. `luatex` stops with "String contains an
-invalid utf-8 sequence". **[abstraction]** `satex` reads XeTeX's replacement
-character under both and records an `invalid-utf8` gap for `luatex`.
+A byte sequence that is no UTF-8 is read by `xetex` by its first byte: one
+that is cut short or past U+10FFFF is one replacement character, U+FFFD, an
+overlong form its number, a byte of 80 to BF alone that character. `luatex`
+stops with "String contains an invalid utf-8 sequence". **[abstraction]**
+`satex` reads XeTeX's characters under both and records an `invalid-utf8` gap
+for `luatex`, in the document's own file too. No text here holds a surrogate:
+it is any text.
+
+**[abstraction]** `\XeTeXinputencoding`, `\XeTeXdefaultencoding` and
+`\XeTeXinputnormalization` are not followed. A character they may change, in the
+lines not yet read or in a file opened later, is unknown text, with a
+`foreign-input` gap.
+
+`^^` before two hex digits or one character is reduced as in
+[tex.web § 352][tw-352]. `xetex` takes two to six carets and as many digits
+(xetex.web § 352), `luatex` two, four or six. A `^^^^` of `luatex` without its
+digits is an error and reads as `^^` and the rest.
 
 TeX strips trailing spaces from each input line ([tex.web § 31][tw-31]) and
 appends the character `\endlinechar` (13 by default, category 5)

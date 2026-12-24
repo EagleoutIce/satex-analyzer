@@ -65,6 +65,21 @@ impl Machine<'_> {
         })
     }
 
+    /// `\textfont` or a relative changes a family, for good if `global`. TeX sets the formula with the fonts at its
+    /// end (tex.web § 720): one whose atoms may have read another, or where a group undoes this one, has no size known.
+    pub(crate) fn family_changes(&mut self, global: bool) {
+        let depth = self.formula_depth();
+        // Before the formula's first atom, all its atoms read the new one: LaTeX's `\everymath`.
+        let own = match global {
+            true => self.env.list_code() == Some(group::MATH_SHIFT),
+            false => matches!(self.env.group_kind(), Some(GroupKind::Math { .. })),
+        };
+        let fresh = own && self.natural.is_some_and(|n| n.tail[0] == Last::Empty && n.numerator.is_none());
+        for depth in if global { 1 } else { depth.max(1) }..=depth - usize::from(fresh && depth > 0) {
+            self.set_engine(&format!("math.reads.{depth}"), Value::Unknown, true);
+        }
+    }
+
     /// The innermost formula ends, its group still open: its size stands where what it read still holds (§ 719).
     pub(super) fn formula_ends(&mut self, math: Option<Natural>) -> Option<Natural> {
         math.filter(|_| self.formula_reads_hold(self.formula_depth(), -1))
@@ -232,7 +247,7 @@ impl Machine<'_> {
                 if let Some(back) = m.math_bin.take() {
                     self.take_back(&mut m, back);
                 }
-                let surround = self.dimen_parameter("mathsurround");
+                let (surround, odd) = self.scratch.formula_end.take().unwrap_or((Dim::ANY, true));
                 let last = self.prev_italic(m.math_prev);
                 m.along = m.along.extended_by(last);
                 let pieces = self.math_pieces(&m, surround);
@@ -251,7 +266,7 @@ impl Machine<'_> {
                         n.para.items = items;
                     }
                 }
-                self.math_off(surround, m.math_breaks, pieces.is_some());
+                self.math_off(surround, m.math_breaks, odd, pieces.is_some());
                 if let Some(n) = self.natural.as_mut() {
                     n.space_factor = Some(1000);
                 }

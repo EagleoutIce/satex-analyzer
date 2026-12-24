@@ -143,6 +143,7 @@ impl Machine<'_> {
         // A new horizontal list follows only its tail and space factor; the
         // vertical list it goes onto parks its fields for `end_graf`.
         let outer = self.natural.unwrap_or_else(Natural::any);
+        let language = self.hyph_state();
         // tex.web § 1091: `\parskip` goes onto a list that is not empty.
         let parskip = self.glue_parameter("parskip");
         let skip = parskip.map_or(Dim::ANY, |g| Dim::exact(g.width));
@@ -216,6 +217,7 @@ impl Machine<'_> {
                 fit: 2,
                 top,
                 vlist: vlist.filter(|_| top.is_none()),
+                language,
                 ..Para::default()
             },
             prev_depth,
@@ -249,9 +251,9 @@ impl Machine<'_> {
         if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != h {
             return;
         }
-        // Sizes that add up mean the line is all there is, else nothing moved out of it (§ 889).
+        // What moved out of it (§ 889) is on the list too. Sizes that add up mean no forced break is.
         let sized = h.known().is_some() && d.known().is_some();
-        if !sized && (before.para.moved || !n.forced.is_empty()) {
+        if before.para.moved != 0 || !sized && !n.forced.is_empty() {
             return;
         }
         // pdfTeX's `char_pw` takes a ligature's `lig_char`, which a ligature box holds here.
@@ -272,6 +274,11 @@ impl Machine<'_> {
         };
         let skips = ["leftskip", "rightskip", "parfillskip"].map(|g| self.glue_natural(g));
         let sum = skips.into_iter().fold(before.along.reduced_by(end), Dim::extended_by).known();
+        // Too wide but for its shrink, which the breaker added up.
+        let sum = match self.overfull_rule(sum.map(|s| s - w)).known() {
+            Some(0) => sum,
+            _ => self.scratch.lines.first().and_then(|l| l.2),
+        };
         after.line = Some((w, h, d, kern, sum));
     }
 
@@ -495,7 +502,11 @@ impl Machine<'_> {
         // a paragraph broken whole at its end keeps its lines for its recorded list
         self.scratch.lines.clear();
         if let Some((lines, _)) = broken.as_ref().filter(|_| last && n.para.lines == (0, 0)) {
-            self.scratch.lines = lines.iter().map(|b| (b.height, b.depth, b.natural, b.disc)).collect();
+            let line = |b: &crate::engine::linebreak::Broken| {
+                let sum = self.overfull_rule(Some(b.excess)).known().map(|rule| b.natural + rule);
+                (b.height, b.depth, sum, b.disc)
+            };
+            self.scratch.lines = lines.iter().map(line).collect();
         }
         self.note_lines(broken.as_ref().map(|b| &b.0[..]), n.para.wide);
         // No visit undoes it: a visit that proves nothing says nothing of another.
@@ -606,6 +617,19 @@ impl Machine<'_> {
     pub(super) fn reported(&mut self, excess: Scaled) -> Option<bool> {
         let fuzz = self.dimen_parameter("hfuzz").known()?;
         Some(excess > 0 && (excess > fuzz || self.int_parameter("hbadness")? < 100))
+    }
+
+    /// tex.web § 666: how wide the `\overfullrule` is that `hpack` puts at the end of a list `excess` too wide.
+    pub(super) fn overfull_rule(&mut self, excess: Option<Scaled>) -> Dim {
+        let rule = self.dimen_parameter("overfullrule").at_least_zero();
+        if rule == Dim::exact(0) || excess.is_some_and(|e| e <= 0) {
+            return Dim::exact(0);
+        }
+        match excess.zip(self.dimen_parameter("hfuzz").known()) {
+            Some((e, fuzz)) if e > fuzz => rule,
+            Some(_) => Dim::exact(0),
+            None => rule.join(Dim::exact(0)),
+        }
     }
 
     /// One visit to the user's call that ended a line or box: `over` the
@@ -818,7 +842,8 @@ impl Machine<'_> {
             if self.mode == Modes::VERTICAL {
                 self.take_contributions();
             }
-            self.mark_hyphens(false);
+            let language = self.hyph_state();
+            self.mark_hyphens(false, language);
             return;
         }
         if self.in_cell() {
@@ -827,7 +852,7 @@ impl Machine<'_> {
         }
         let Some(mut n) = *self.natural else {
             self.block_ended();
-            self.mark_hyphens(false);
+            self.mark_hyphens(false, None);
             self.set_prevgraf(Value::Unknown);
             return;
         };
@@ -844,12 +869,12 @@ impl Machine<'_> {
         let prior = n.prior || !only;
         // The last line's box, or a null paragraph's list as it was.
         let mut tail = [Last::UNKNOWN; TAIL];
+        // Its last line, an hbox (tex.web § 889).
+        let end = Last::HBox(None).followed_by(n.para.moved);
         tail[0] = match (n.tail[0], prior) {
             (Last::Empty, _) => n.para.below,
-            (_, true) => Last::Other.merge(n.para.below),
-            // Its last line, an hbox (tex.web § 889).
-            _ if !n.para.moved => Last::HBox(None),
-            _ => Last::Other,
+            (_, true) => end.merge(n.para.below),
+            _ => end,
         };
         // the main vertical list ends as the paragraph's list does: `\lastskip` reads its last line
         if only && to == Modes::VERTICAL {
@@ -891,7 +916,7 @@ impl Machine<'_> {
             *self.material |= BREAKS;
         }
         // A hyphen is set only at a line's end (§ 902): one line, none.
-        self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost);
+        self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost, n.para.language);
         if n.para.lost {
             (n.para.along, n.para.depth, n.prev_depth) = (Dim::ANY, Dim::ANY, Some(Dim::ANY));
             n.first = n.first.or(Some(Dim::ANY));
@@ -979,9 +1004,7 @@ impl Machine<'_> {
         }
         // the lines the breaker set, else the one line the paragraph's size is
         let lines = match std::mem::take(&mut self.scratch.lines) {
-            lines if !lines.is_empty() && n.para.lines == (lines.len() as u32, lines.len() as u32) => {
-                lines.into_iter().map(|(h, d, sum, disc)| (h, d, Some(sum), disc)).collect()
-            }
+            lines if !lines.is_empty() && n.para.lines == (lines.len() as u32, lines.len() as u32) => lines,
             _ if n.para.lines == (1, 1) => {
                 let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
                 vec![(h, d, None, false)]

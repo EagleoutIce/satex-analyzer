@@ -12,6 +12,7 @@ use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Pri
 use crate::engine::env::GroupKind;
 use crate::engine::exec::{Names, primitive_named};
 use crate::engine::mode::group;
+use crate::engine::source::{DEFAULT_ENCODING, Foreign};
 use crate::engine::tex::{Body, Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
 
@@ -2722,8 +2723,12 @@ impl Machine<'_> {
             Syntax::Number => {
                 self.scan_int();
             }
+            // tex.web § 1377: the words after it are in that language.
             Syntax::SetLanguage => {
                 self.scan_int();
+                if let Some(n) = self.natural.as_mut() {
+                    n.para.language = None;
+                }
             }
             Syntax::Dimen => {
                 self.scan_dimen();
@@ -2877,11 +2882,17 @@ impl Machine<'_> {
                 let name = self.name(by).to_string();
                 match family {
                     Some(family) => {
+                        if self.family_font(by, family) != font || font.is_none() {
+                            self.family_changes(global);
+                        }
                         let value = font.map_or(Value::Unknown, |f| Value::Int(f.into()));
                         self.set_engine(&format!("{name}.{family}"), value, global);
                     }
                     // Any family may be the one assigned.
-                    None => self.weaken_engine(&format!("{name}."), global),
+                    None => {
+                        self.family_changes(global);
+                        self.weaken_engine(&format!("{name}."), global)
+                    }
                 }
                 if self.out.plugins.engine.has_luatex() {
                     let size = (0..3).find(|&s| self.size_font(s) == self.env.identity(by));
@@ -2980,6 +2991,18 @@ impl Machine<'_> {
             }
             Syntax::FileName => {
                 self.read_file_name();
+            }
+            // XeTeX reference, "Encodings": of the lines to come of this file, or of the files opened from now on.
+            Syntax::InputEncoding { default } => {
+                let name = self.read_file_name();
+                match (Foreign::encoding(&name), default) {
+                    (how, true) => {
+                        let how = how.map_or(0, |h| if h == Foreign::Bytes { 1 } else { 2 });
+                        self.set_engine(DEFAULT_ENCODING, Value::Int(how), true);
+                    }
+                    (Some(how), false) => self.read_foreign(how, false, by, span),
+                    (None, false) => {}
+                }
             }
             // XeTeX reference, "Graphics".
             Syntax::PicFile => {

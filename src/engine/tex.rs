@@ -2356,7 +2356,7 @@ pub struct Mouth {
     pub choices: bool,
     /// A `^^` after a control word, reduced when the name ended (tex.web
     /// § 356 rewrites the buffer), as [`Mouth::sup_escape_at`] gives it, its position first.
-    reduced: Option<(usize, usize, char, bool)>,
+    reduced: Option<(usize, Reduced)>,
     pub file: FileId,
     /// The `%\satex@…` directives read since the reader last took them ([`Directive`]).
     pub directives: Vec<Directive>,
@@ -2370,6 +2370,16 @@ pub struct Mouth {
     /// Where each line of `src` came from, for a text another run wrote from its sources ([`Mouth::from_origins`]).
     #[serde(skip)]
     origins: Option<std::rc::Rc<[Span]>>,
+}
+
+/// What a `^^` stands for: its character, its width, whether it took the appended `\endlinechar`, and the digits a
+/// `^^^^` of LuaTeX lacked, which is an error.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+struct Reduced {
+    c: char,
+    width: usize,
+    appended: bool,
+    lacks: usize,
 }
 
 /// A control sequence seen ahead in a file ([`Mouth::looked`]): its place, what is behind it, its name.
@@ -2441,8 +2451,8 @@ pub struct LineRead {
     pub skipped: u128,
 }
 
-/// The text of the [`Directive`] a character of category 15 leaves: no comment can spell it.
-pub const INVALID_CHAR: &str = "\u{1}invalid";
+/// What the text of a [`Directive`] starts with that is an error of the mouth's: no comment can spell it.
+pub const INPUT_ERROR: char = '\u{1}';
 
 /// A comment `%\satex@<kind><text>`: TeX skips it, satex runs it in place. `text` follows `\satex@`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2842,6 +2852,15 @@ impl Mouth {
         }
     }
 
+    /// The lines not yet read are not read as `how` would: whether that changes any.
+    pub(crate) fn blur_rest(&mut self, how: crate::engine::source::Foreign) -> bool {
+        let line = self.src[self.pos..].iter().take_while(|c| self.col > 1 && !matches!(c, '\n' | '\r')).count();
+        let at = self.pos + line;
+        let Some(rest) = how.blur(&self.src[at..]) else { return false };
+        self.src = self.src[..at].iter().copied().chain(rest).collect();
+        true
+    }
+
     /// A mouth over the file `src` standing at `mark`.
     pub fn resumed(src: &str, file: FileId, mark: LineMark) -> Self {
         let mut mouth = Mouth::file(src, file);
@@ -3073,13 +3092,13 @@ impl Mouth {
         self.src.get(self.pos + k).copied()
     }
 
-    /// `^^A` / `^^41` notation (tex.web § 352) and the Unicode engines' `^^^^0041`: the character, its width,
-    /// and whether it took the appended `\endlinechar`. Its output may begin such a notation itself.
-    fn sup_escape_at(&self, at: usize, cats: &CatcodeTable) -> Option<(char, usize, bool)> {
-        if let Some((p, width, c, appended)) = self.reduced
+    /// `^^A` / `^^41` notation (tex.web § 352) and the Unicode engines' `^^^^0041`. Its output may begin such a
+    /// notation itself. `name`: behind an escape, where LuaTeX reads a `^^^^` that lacks digits again as `^^`.
+    fn sup_escape_at(&self, at: usize, cats: &CatcodeTable, name: bool) -> Option<Reduced> {
+        if let Some((p, reduced)) = self.reduced
             && p == at
         {
-            return Some((c, width, appended));
+            return Some(reduced);
         }
         let mut cur = self.src.get(at).copied()?;
         if self.src.get(at + 1).copied()? != cur || cats.cat(cur) != Some(Catcode::Sup) {
@@ -3100,34 +3119,66 @@ impl Mouth {
                 Some(v * 16 + d.to_digit(16)?)
             })
         };
-        let mut loc = at + 1;
+        use crate::project::config::Encoding;
+        let encoding = crate::engine::source::encoding();
+        let (mut loc, mut lacks) = (at + 1, 0);
         while cats.cat(cur) == Some(Catcode::Sup)
             && loc < limit
             && line[loc] == cur
             && let Some(a) = get(loc + 1)
         {
-            let carets = 1 + (loc..limit).take(5).take_while(|&i| line[i] == cur).count();
-            let wide = matches!(carets, 4 | 6) && crate::engine::source::reads_unicode();
-            let digits = if wide { carets } else { 2 };
-            let wide = hex(loc + digits - 1, digits).and_then(|n| char_of(n.into())).map(|c| (c, 2 * digits - 1));
-            let Some((c, step)) = wide.or_else(|| match a as u32 {
-                _ if a == UNKNOWN_ANY => Some((a, 2)),
-                n @ 0..0x80 => char::from_u32(n ^ 0x40).map(|c| (c, 2)),
-                _ => None,
-            }) else {
-                break;
+            // As many digits as carets. XeTeX (xetex.web § 352) takes 2 to 6 that leave the line room for them,
+            // LuaTeX (textoken.w) 2, 4 or 6.
+            let carets = (2..6).take_while(|n| line.get(loc + n - 1) == Some(&cur)).count() + 2;
+            let digits = match encoding {
+                Encoding::Bytes => 2,
+                Encoding::Utf8 => (2..=carets).rev().find(|n| *n == 2 || loc + 2 * n - 4 <= limit).unwrap_or(2),
+                Encoding::Lua => carets & !1,
             };
-            (cur, loc) = (c, loc + step);
+            let c = match hex(loc + digits - 1, digits) {
+                // No text here holds a surrogate, or LuaTeX's characters past U+10FFFF.
+                Some(n) if n <= 0x10_FFFF || encoding == Encoding::Lua => char_of(n.into()).unwrap_or(UNKNOWN_ANY),
+                Some(_) => break,
+                None => {
+                    if encoding == Encoding::Lua && digits > 2 {
+                        lacks = digits;
+                        if name {
+                            loc += 2;
+                            continue;
+                        }
+                    }
+                    let c = match a as u32 {
+                        _ if a == UNKNOWN_ANY => a,
+                        n @ 0..0x80 => char::from_u32(n ^ 0x40).unwrap_or(a),
+                        _ => break,
+                    };
+                    (cur, loc) = (c, loc + 2);
+                    continue;
+                }
+            };
+            (cur, loc) = (c, loc + 2 * digits - 1);
         }
-        (loc > at + 1).then(|| (cur, loc.min(limit) - at, loc > limit))
+        let width = loc.min(limit) - at;
+        (loc > at + 1).then_some(Reduced { c: cur, width, appended: loc > limit, lacks })
     }
 
     /// Reads what [`Mouth::sup_escape_at`] found here.
-    fn take_reduced(&mut self, width: usize, appended: bool) {
+    fn take_reduced(&mut self, Reduced { c, width, appended, lacks }: Reduced) -> char {
+        match lacks {
+            0 => {}
+            6 => self.input_error(self.here(), "^^^^^^ needs six hex digits"),
+            _ => self.input_error(self.here(), "^^^^ needs four hex digits"),
+        }
         self.take(width);
         if appended {
             self.line_end = EndLineChar(-1);
         }
+        c
+    }
+
+    /// The machine raises `error` where it runs directives.
+    fn input_error(&mut self, at: Span, error: &str) {
+        self.directives.push(Directive::new(at, format!("{INPUT_ERROR}{error}").into()));
     }
 
     /// Whether only spaces, which `input_ln` drops (tex.web § 31), stand between `at` and the newline.
@@ -3183,11 +3234,8 @@ impl Mouth {
     }
 
     fn read_cs_name_inner(&mut self, cats: &CatcodeTable, it: &mut Interner) -> Option<Sym> {
-        let first = match self.sup_escape_at(self.pos, cats) {
-            Some((decoded, width, appended)) => {
-                self.take_reduced(width, appended);
-                decoded
-            }
+        let first = match self.sup_escape_at(self.pos, cats, true) {
+            Some(reduced) => self.take_reduced(reduced),
             // An escape at a line's end names the appended `\endlinechar`, or nothing: `\csname\endcsname` (tex.web § 354).
             None if self.line_ends_at(self.pos) => {
                 self.skip_trailing_spaces();
@@ -3243,17 +3291,14 @@ impl Mouth {
                 Some(_) => {}
                 None => return Some(self.undecided_name(c, it)),
             }
-            let Some((decoded, width, appended)) = self.sup_escape_at(self.pos, cats) else { break };
-            match cats.cat(decoded) {
-                Some(Catcode::Letter) => {
-                    self.take_reduced(width, appended);
-                    name.push(named_char(decoded));
-                }
+            let Some(reduced) = self.sup_escape_at(self.pos, cats, true) else { break };
+            match cats.cat(reduced.c) {
+                Some(Catcode::Letter) => name.push(named_char(self.take_reduced(reduced))),
                 Some(_) => {
-                    self.reduced = Some((self.pos, width, decoded, appended));
+                    self.reduced = Some((self.pos, reduced));
                     break;
                 }
-                None => return Some(self.undecided_name(decoded, it)),
+                None => return Some(self.undecided_name(reduced.c, it)),
             }
         }
         self.state = LineState::Skipping;
@@ -3303,11 +3348,8 @@ impl Mouth {
             }
             self.skip_trailing_spaces();
             let span = self.here();
-            let (c, written) = match self.sup_escape_at(self.pos, cats) {
-                Some((decoded, width, appended)) => {
-                    self.take_reduced(width, appended);
-                    (decoded, false)
-                }
+            let (c, written) = match self.sup_escape_at(self.pos, cats, false) {
+                Some(reduced) => (self.take_reduced(reduced), false),
                 None => (self.bump()?, true),
             };
             // A line ends where the file says, whatever the catcode of 10 or 13: TeX sees the appended
@@ -3350,7 +3392,7 @@ impl Mouth {
                 Catcode::Ignored => continue,
                 // tex.web § 346: skipped after an error the machine raises where it runs directives
                 Catcode::Invalid => {
-                    self.directives.push(Directive::new(span, INVALID_CHAR.into()));
+                    self.input_error(span, "Text line contains an invalid character");
                     continue;
                 }
                 Catcode::Comment => {

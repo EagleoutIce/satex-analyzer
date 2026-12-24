@@ -342,7 +342,7 @@ impl Machine<'_> {
             _ => BoxState::Unknown,
         };
         // tex.web §§ 649, 668: the box's size is its list's natural size, or its `to` size in its own direction.
-        let n = natural.unwrap_or_else(Natural::any);
+        let mut n = natural.unwrap_or_else(Natural::any);
         let dims = match kind {
             BoxState::Unknown => [Dim::ANY; 3],
             // tex.web § 649: `hpack` starts height and depth at zero.
@@ -397,6 +397,20 @@ impl Machine<'_> {
         if kind == BoxState::HBox && !natural_size {
             let to = nest.to.size(n.along).known();
             let over = to.zip(self.hpack_excess(&n, nest.to.size(n.along)));
+            let rule = self.overfull_rule(over.map(|o| o.1));
+            if rule != Dim::exact(0) {
+                n.along = n.along.extended_by(rule);
+                match rule.known() {
+                    Some(w) => {
+                        n.pushed(Last::Node(RULE));
+                        self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::boxed(w, 0, 0));
+                    }
+                    None => {
+                        n.perhaps(Last::Node(RULE));
+                        n.para.items = None;
+                    }
+                }
+            }
             let over = over.and_then(|(to, e)| Some((self.reported(e)?, e, to)));
             self.note_overfull(Wide::Box, over.filter(|o| o.0).map(|(_, e, to)| (1, e, to)), over.is_some());
         }
@@ -492,6 +506,12 @@ impl Machine<'_> {
             self.note_content(&Item::Box(dims));
             self.append_item(Item::Box(dims));
             self.box_tail(kind);
+            if nest.code == Some(group::ADJUSTED_HBOX)
+                && n.para.moved != 0
+                && let Some(outer) = &mut *self.natural
+            {
+                outer.tail[0] = outer.tail[0].followed_by(n.para.moved);
+            }
             // § 1076: `\vadjust` material in it follows it on the list.
             if nest.code == Some(group::ADJUSTED_HBOX) && n.para.lost && self.list_kind() != Some(true) {
                 self.append_item(Item::Unknown);
@@ -526,8 +546,9 @@ impl Machine<'_> {
             // An ins or adjust node: no size, the list's tail. To the line breaker a whatsit is an item
             // before glue (§§ 147, 866).
             self.append_item(Item::Node(if nest.part == 1 { ADJUST } else { INS }));
-            if nest.part != 1 {
-                self.insert_ends(natural);
+            match nest.part {
+                1 => self.moves_out(natural.map_or(ANYTHING, |m| m.tail[0].adjusted())),
+                _ => self.insert_ends(natural),
             }
             // tex.web § 889: `\vadjust` material follows the line, as wide
             // as it is (§ 668).
@@ -751,7 +772,10 @@ impl Machine<'_> {
             if !display {
                 // § 1196: the formula is set before `unsave`, with its own group's values.
                 *self.natural = self.formula_ends(*self.natural);
+                let odd = ["binoppenalty", "relpenalty"].iter().any(|p| self.int_parameter(p).is_none_or(|p| p < 0));
+                self.scratch.formula_end = Some((self.dimen_parameter("mathsurround"), odd));
                 self.close_group(GroupKind::Math { display: false }, token);
+                self.scratch.formula_end = None;
             }
             if (display || eqno)
                 && let Some(GroupKind::Math { display: true }) = self.env.group_kind()
@@ -763,6 +787,10 @@ impl Machine<'_> {
             // § 1200 `resume_after_display` scans an optional space.
             if display || eqno {
                 self.set_badness(None);
+                let language = self.hyph_state();
+                if let Some(n) = self.natural.as_mut() {
+                    n.para.language = language;
+                }
                 self.scan_optional_x_space();
             }
             return;

@@ -407,7 +407,10 @@ impl Machine<'_> {
         }
         // The run's own text is read as it was written, unknown parts and all.
         let own = self.written_text(&name).flatten();
-        let text = own.or_else(|| Some(crate::engine::source::decode(&bytes?))).map(|t| self.pick_text(by, span, t));
+        let text = own.or_else(|| Some(crate::engine::source::decode(&bytes?))).map(|t| {
+            let text = self.pick_text(by, span, t);
+            self.opened_text(text, span)
+        });
         let lines = text.map(|t| t.lines().map(str::to_string).collect::<Vec<_>>());
         self.set_stream(stream, lines);
     }

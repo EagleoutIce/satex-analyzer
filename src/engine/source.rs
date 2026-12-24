@@ -25,7 +25,7 @@ pub fn encoding() -> Encoding {
 
 /// Whether an input character is a Unicode one, not a byte.
 pub fn reads_unicode() -> bool {
-    encoding() == Encoding::Utf8
+    encoding() != Encoding::Bytes
 }
 
 /// Settle the encoding for the run.  [`crate::analysis::machine::Machine::analyze`]
@@ -39,7 +39,7 @@ pub fn with<R>(encoding: Encoding, f: impl FnOnce() -> R) -> R {
     crate::util::slot::within(&ENCODING, encoding, f).0
 }
 
-/// What XeTeX reads a byte no UTF-8 character starts with as.
+/// What XeTeX reads bytes that make no character as.
 const REPLACEMENT: char = '\u{FFFD}';
 
 /// `bytes` past a UTF-8 byte order mark, where the engine's first column is.
@@ -47,27 +47,35 @@ pub fn without_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
-/// A file's bytes as the characters the engine reads, and the count of bytes that were no UTF-8.
+/// The bytes of a file that are no UTF-8: how many, and the line and column of the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invalid {
+    pub bytes: usize,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// A file's bytes as the characters the engine reads, and those that were no UTF-8.
 /// A UTF-8 byte order mark at the start is no text: web2c's `input_line` skips it (texmfmp.c),
 /// so `\documentclass` after it is the first command.
 /// Characters satex keeps for itself are any character in it ([`foreign`]).
-pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
+pub fn decode_counted(bytes: &[u8]) -> (String, Option<Invalid>) {
     if encoding() == Encoding::Bytes {
-        return (without_bom(bytes).iter().map(|&b| char::from(b)).collect(), 0);
+        return (without_bom(bytes).iter().map(|&b| char::from(b)).collect(), None);
     }
     let (text, invalid) = decode_written(bytes);
     (foreign(&text).unwrap_or(text), invalid)
 }
 
 /// [`decode_counted`] of a file a run wrote, whose unknown text reads back as such.
-pub fn decode_written(bytes: &[u8]) -> (String, usize) {
+pub fn decode_written(bytes: &[u8]) -> (String, Option<Invalid>) {
     let bytes = without_bom(bytes);
     if encoding() == Encoding::Bytes {
-        return (as_bytes(bytes), 0);
+        return (as_bytes(bytes), None);
     }
     let mut rest = bytes;
     let mut out = String::with_capacity(bytes.len());
-    let mut invalid = 0;
+    let mut invalid = None;
     loop {
         match std::str::from_utf8(rest) {
             Ok(text) => {
@@ -77,14 +85,99 @@ pub fn decode_written(bytes: &[u8]) -> (String, usize) {
             Err(error) => {
                 let (good, tail) = rest.split_at(error.valid_up_to());
                 out.push_str(std::str::from_utf8(good).unwrap_or_default());
-                // XeTeX reads one replacement character per unusable byte sequence, however long
-                // (`E2 80 78` gives one, then `x`). LuaTeX stops with "invalid utf-8 sequence" instead, so the caller records a gap.
-                let skip = error.error_len().unwrap_or(tail.len()).clamp(1, tail.len());
-                out.push(REPLACEMENT);
-                invalid += skip;
-                rest = &tail[skip..];
+                let first = invalid.get_or_insert_with(|| {
+                    let line = out.rsplit('\n').next().unwrap_or_default();
+                    Invalid {
+                        bytes: 0,
+                        line: out.matches('\n').count() as u32 + 1,
+                        col: line.chars().count() as u32 + 1,
+                    }
+                });
+                let (c, len) = sequence(tail);
+                first.bytes += len;
+                out.push(c);
+                rest = &tail[len..];
             }
         }
+    }
+}
+
+/// The character XeTeX's `get_uni_c` (XeTeX_ext.c) reads at the start of `bytes`, which hold no UTF-8 there, and its
+/// length: a byte of 80 to BF is that character, an overlong form its number, and what is cut short or past U+10FFFF
+/// one replacement character. A surrogate is a character no text here holds, so any. LuaTeX stops with "String
+/// contains an invalid utf-8 sequence" instead, so the caller records a gap.
+fn sequence(bytes: &[u8]) -> (char, usize) {
+    let lead = u32::from(bytes[0]);
+    let (more, lead) = match lead {
+        ..0xC0 => (0, lead),
+        0xC0..0xE0 => (1, lead & 0x1F),
+        0xE0..0xF0 => (2, lead & 0x0F),
+        0xF0..0xF8 => (3, lead & 0x07),
+        _ => return (REPLACEMENT, 1),
+    };
+    let mut c = lead;
+    for k in 1..=more {
+        match bytes.get(k) {
+            Some(b) if b & 0xC0 == 0x80 => c = c << 6 | u32::from(b & 0x3F),
+            _ => return (REPLACEMENT, k),
+        }
+    }
+    let any = if (0xD800..0xE000).contains(&c) { crate::engine::tex::UNKNOWN_ANY } else { REPLACEMENT };
+    (char::from_u32(c).unwrap_or(any), more + 1)
+}
+
+/// The engine slot of `\XeTeXdefaultencoding`: 0 UTF-8, 1 [`Foreign::Bytes`], else [`Foreign::Any`].
+pub(crate) const DEFAULT_ENCODING: &str = "input.encoding";
+
+/// How XeTeX turns a file into characters where satex does not: another encoding than UTF-8, one whose bytes below 80
+/// are ASCII or any, or `\XeTeXinputnormalization` 1 (composed) and others.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Foreign {
+    Bytes,
+    Any,
+    Composed,
+    Normalized,
+}
+
+impl Foreign {
+    /// By the name ICU takes, `None` for UTF-8. ICU skips case and punctuation in it.
+    pub fn encoding(name: &str) -> Option<Foreign> {
+        let name: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+        let over_ascii = ["bytes", "iso8859", "latin", "windows125", "cp125", "macintosh", "macroman", "koi8"];
+        match over_ascii.iter().any(|e| name.starts_with(e)) {
+            true => Some(Foreign::Bytes),
+            false => (name != "utf8").then_some(Foreign::Any),
+        }
+    }
+
+    /// Whether `c` stays itself whatever stands around it.
+    fn keeps(self, c: char) -> bool {
+        match self {
+            _ if matches!(c, '\n' | '\r') => true,
+            Foreign::Any => false,
+            Foreign::Bytes => c.is_ascii(),
+            Foreign::Normalized => c < '\u{C0}',
+            // Unicode's NFC_Quick_Check is Yes.
+            Foreign::Composed => matches!(c, '\0'..'\u{300}' | '\u{388}'..'\u{483}' | '\u{48A}'..'\u{530}'
+                | '\u{1E00}'..'\u{1F00}' | '\u{2010}'..'\u{205F}' | '\u{20A0}'..'\u{20C1}' | '\u{3001}'..'\u{302A}'
+                | '\u{3041}'..'\u{3097}' | '\u{30A1}'..'\u{30FF}' | '\u{4E00}'..'\u{A000}' | '\u{AC00}'..'\u{D7A4}'),
+        }
+    }
+
+    /// `text` with what this reads otherwise as unknown text, in its place; `None` if it changes nothing. A character
+    /// may compose with the one before it.
+    pub fn blur(self, text: &[char]) -> Option<Vec<char>> {
+        let first = text.iter().position(|&c| !self.keeps(c))?;
+        let mut out = text.to_vec();
+        for i in first..text.len() {
+            if !self.keeps(text[i]) {
+                out[i] = crate::engine::tex::UNKNOWN_ANY;
+                if self == Foreign::Composed && i > 0 && !matches!(text[i - 1], '\n' | '\r') {
+                    out[i - 1] = crate::engine::tex::UNKNOWN_ANY;
+                }
+            }
+        }
+        Some(out)
     }
 }
 
@@ -106,7 +199,7 @@ pub fn decode(bytes: &[u8]) -> String {
 pub fn recode(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match encoding() {
-        Encoding::Utf8 => foreign(text).map_or(Cow::Borrowed(text), Cow::Owned),
+        Encoding::Utf8 | Encoding::Lua => foreign(text).map_or(Cow::Borrowed(text), Cow::Owned),
         Encoding::Bytes => Cow::Owned(text.bytes().map(char::from).collect()),
     }
 }
@@ -137,14 +230,17 @@ pub fn read_piped(bytes: Vec<u8>) -> String {
 
 /// [`recode`] of the document text [`read_text`] read from `path`, or from stdin when there is no path.
 /// Text read one character per byte is decoded from those bytes, as an `\input` file is (recoding would split each one).
-/// Only the text read counts: an editor's buffer is Unicode.
-pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> Cow<'t, str> {
+/// Only the text read counts: an editor's buffer is Unicode. With what of it is no UTF-8.
+pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> (Cow<'t, str>, Option<Invalid>) {
     // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
     let raw = path.map_or_else(|| PIPED.get().cloned(), |p| crate::util::read(p).ok());
     let raw = raw.filter(|b| std::str::from_utf8(b).is_err() && b.len() == text.chars().count());
     match raw {
-        Some(b) if text.chars().zip(&b).all(|(c, &x)| c == char::from(x)) => Cow::Owned(decode(&b)),
-        _ => recode(text),
+        Some(b) if text.chars().zip(&b).all(|(c, &x)| c == char::from(x)) => {
+            let (text, invalid) = decode_counted(&b);
+            (Cow::Owned(text), invalid)
+        }
+        _ => (recode(text), None),
     }
 }
 
@@ -229,7 +325,7 @@ fn as_bytes(bytes: &[u8]) -> String {
 pub fn byte_of_col(line: &str, col: u32) -> usize {
     let skip = col.saturating_sub(1) as usize;
     match encoding() {
-        Encoding::Utf8 => line.char_indices().nth(skip).map_or(line.len(), |(at, _)| at),
+        Encoding::Utf8 | Encoding::Lua => line.char_indices().nth(skip).map_or(line.len(), |(at, _)| at),
         // A column inside a character names the character it is part of: a byte offset must start one.
         Encoding::Bytes => floor(line, skip.min(line.len())),
     }
@@ -247,7 +343,7 @@ fn floor(line: &str, mut at: usize) -> usize {
 pub fn col_of_byte(line: &str, at: usize) -> u32 {
     let at = at.min(line.len());
     match encoding() {
-        Encoding::Utf8 => line[..floor(line, at)].chars().count() as u32 + 1,
+        Encoding::Utf8 | Encoding::Lua => line[..floor(line, at)].chars().count() as u32 + 1,
         // Every byte is a column of its own, the ones inside a character too.
         Encoding::Bytes => at as u32 + 1,
     }
@@ -257,7 +353,7 @@ pub fn col_of_byte(line: &str, at: usize) -> u32 {
 /// them: bytes for an 8-bit engine, characters otherwise.
 pub fn columns(text: &str) -> usize {
     match encoding() {
-        Encoding::Utf8 => text.chars().count(),
+        Encoding::Utf8 | Encoding::Lua => text.chars().count(),
         Encoding::Bytes => text.len(),
     }
 }

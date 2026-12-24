@@ -63,7 +63,7 @@ fn the_engines_split_into_eight_bit_and_unicode() {
     assert_eq!(Engine::Tex.encoding(), Encoding::Bytes);
     assert_eq!(Engine::PdfTeX.encoding(), Encoding::Bytes);
     assert_eq!(Engine::XeTeX.encoding(), Encoding::Utf8);
-    assert_eq!(Engine::LuaTeX.encoding(), Encoding::Utf8);
+    assert_eq!(Engine::LuaTeX.encoding(), Encoding::Lua);
 }
 
 // The engine probe every `loadhyph-*.tex` of hyph-utf8 uses.
@@ -239,21 +239,27 @@ fn an_invalid_utf8_byte_reads_as_a_replacement_character_and_is_counted() {
     // xetex: `a^^ff^^feb` reads as 97, 65533, 65533, 98: one replacement character per unusable sequence.
     // luatex stops with "String contains an invalid utf-8 sequence", so satex follows XeTeX and records a gap.
     source::with(Encoding::Utf8, || {
-        let (text, invalid) = source::decode_counted(b"a\xff\xfeb");
-        assert_eq!(text, "a\u{fffd}\u{fffd}b");
-        assert_eq!(invalid, 2);
-        // xetex: `^^e2^^80x` reads as 65533, 120 — the truncated sequence is
-        // one replacement character, not two.
-        let (text, invalid) = source::decode_counted(b"\xe2\x80x");
-        assert_eq!(text, "\u{fffd}x");
-        assert_eq!(invalid, 2);
-        // xetex: `^^c3(y` reads as 65533, 40, 121.
-        assert_eq!(source::decode_counted(b"\xc3(y"), ("\u{fffd}(y".to_string(), 1));
+        let read = |bytes: &[u8]| {
+            let (text, invalid) = source::decode_counted(bytes);
+            (text, invalid.map(|i| i.bytes))
+        };
+        assert_eq!(read(b"a\xff\xfeb"), ("a\u{fffd}\u{fffd}b".into(), Some(2)));
+        // xetex: `^^e2^^80x` reads as 65533, 120: the truncated sequence is one replacement character, not two.
+        assert_eq!(read(b"\xe2\x80x"), ("\u{fffd}x".into(), Some(2)));
+        assert_eq!(read(b"\xc3(y"), ("\u{fffd}(y".into(), Some(1)));
+        // xetex takes a sequence by its first byte: a number past U+10FFFF is one replacement character, an overlong
+        // form its number, a byte of 80 to BF alone itself. Satex read one replacement character for each byte.
+        assert_eq!(read(b"\xf4\x90\x80\x80<"), ("\u{fffd}<".into(), Some(4)));
+        assert_eq!(read(b"\xc0\x80<\xc1\xbf<"), ("\0<\u{7f}<".into(), Some(4)));
+        assert_eq!(read(b"\xbf<"), ("\u{bf}<".into(), Some(1)));
+        assert_eq!(read(b"\xf8\x88<"), ("\u{fffd}\u{88}<".into(), Some(2)));
+        // A surrogate is a character no text here holds: any.
+        assert_eq!(read(b"\xed\xa0\x80<"), (format!("{}<", satex::engine::tex::UNKNOWN_ANY), Some(3)));
+        let (_, invalid) = source::decode_counted(b"\xc3\xa4\n\xc3\xa4 \xff");
+        assert_eq!(invalid, Some(source::Invalid { bytes: 1, line: 2, col: 3 }));
     });
     source::with(Encoding::Bytes, || {
-        let (text, invalid) = source::decode_counted(b"a\xff\xfeb");
-        assert_eq!(text, "a\u{ff}\u{fe}b");
-        assert_eq!(invalid, 0);
+        assert_eq!(source::decode_counted(b"a\xff\xfeb"), ("a\u{ff}\u{fe}b".to_string(), None));
     });
 }
 
@@ -528,7 +534,8 @@ fn an_accented_letter_is_one_character() {
 }
 
 /// Intuition: a bad byte is reported where it stands, in its file, by every engine: pdflatex stops there, xelatex puts
-/// U+FFFD. Pins the error at the `\input` that read the file, and no word at all under XeTeX.
+/// U+FFFD, lualatex stops. Pins the error at the `\input` that read the file, and no word at all under XeTeX or, for
+/// the document's own file, under any Unicode engine.
 #[test]
 fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
     if !installed() {
@@ -545,6 +552,13 @@ fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
         let line = said.lines().find(|l| l.contains(says)).unwrap_or_else(|| panic!("{engine}: {said}"));
         assert!(line.starts_with("part.tex:3:2:"), "{engine}: {line}");
         assert!(said.contains("main.tex:5:"), "the error after it keeps its place: {said}");
+    }
+    std::fs::write(dir.join("own.tex"), b"\\relax\n M\xfcller\n\\end\n").unwrap();
+    for engine in ["engine=luatex", "engine=xetex"] {
+        let args = ["lint", "--set", engine, "-f", "own.tex"];
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        let said = [out.stdout, out.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).concat();
+        assert!(said.contains("not UTF-8") || said.contains("invalid-utf8"), "{engine}: {said}");
     }
 }
 

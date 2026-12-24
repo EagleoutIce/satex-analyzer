@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// Words by their letters, each with one value per gap: `\hyphenation`'s exceptions.
 pub(crate) type Exceptions = HashMap<Vec<u32>, Vec<u8>>;
 
-/// The current language's patterns and exceptions.
+/// A language's patterns and exceptions.
 pub(crate) type HyphTables = (Rc<Patterns>, Exceptions);
 
 /// Patterns by letters, one value per gap (§ 923), plus their prefixes with none.
@@ -23,6 +23,10 @@ pub(crate) struct Patterns {
     memo: std::cell::RefCell<HashMap<Vec<u32>, Rc<[u8]>>>,
     words: usize,
 }
+
+/// What a paragraph's words are hyphenated by: `\language` and both `\hyphenmin` (tex.web § 1091), and in LuaTeX
+/// whether `\uchyph` lets a word with a capital hyphenate.
+pub(crate) type Language = ([u16; 3], bool);
 
 /// tex.web §§ 898, 1091: the letters of a word that are hyphenated, and so the most either `\hyphenmin` asks.
 pub(crate) const MAX_HYPH_WORD: usize = 63;
@@ -101,19 +105,41 @@ impl Machine<'_> {
         }
     }
 
-    /// `\language` as § 934 reads it: 0 outside 1..255, `None` if unknown.
+    /// `\language` as § 934 reads it: 0 outside 1..255 (LuaTeX: 1..16383), `None` if unknown.
     fn hyph_language(&mut self) -> Option<i64> {
         let sym = self.intern("language");
+        let most = if self.out.plugins.engine.has_luatex() { 16383 } else { 255 };
         match self.env.value(sym) {
             Value::Unknown if self.env.get(sym).is_some() => None,
-            v => Some(v.as_int().filter(|l| (1..=255).contains(l)).unwrap_or(0)),
+            v => Some(v.as_int().filter(|l| (1..=most).contains(l)).unwrap_or(0)),
+        }
+    }
+
+    /// What a paragraph that began here is hyphenated by.
+    pub(crate) fn hyph_state(&mut self) -> Option<Language> {
+        let lang = self.hyph_language()? as u16;
+        let [left, right] = self.hyphen_mins().map(|m| (m.lo == m.hi).then_some(m.lo as u16));
+        let capitals = self.out.plugins.engine.has_luatex() && self.int_parameter("uchyph")? > 0;
+        Some(([lang, left?, right?], capitals))
+    }
+
+    /// A word of a paragraph begins. tex.web § 1034 `fix_language` puts a node before it where `\language` is another
+    /// than the last word's, and the breaker reads the nodes, not the parameters (§ 1376). LuaTeX's characters
+    /// carry all of it (manual, "Languages").
+    pub(crate) fn word_language(&mut self) {
+        // Read in any case: a kept effect sets its words again in another paragraph.
+        let (lang, all) = (self.hyph_language(), self.out.plugins.engine.has_luatex().then(|| self.hyph_state()));
+        let Some(was) = self.natural.peek().as_ref().and_then(|n| n.para.language) else { return };
+        let same = all.map_or(lang == Some(i64::from(was.0[0])), |all| all == Some(was));
+        if let (false, Some(n)) = (same, self.natural.as_mut()) {
+            n.para.language = None;
         }
     }
 
     /// A paragraph ends (§ 891): marks the hyphenation points of its words in
     /// [`crate::analysis::facts::Text::hyphens`], unless it is one line. Unknown text marks every gap.
     /// Where the lines are known, the points the breaker did not take go to [`crate::analysis::facts::Text::passed`].
-    pub(crate) fn mark_hyphens(&mut self, one_line: bool) {
+    pub(crate) fn mark_hyphens(&mut self, one_line: bool, language: Option<Language>) {
         let from = std::mem::replace(&mut self.out.facts.text.hyphenated, self.out.facts.text.at.len() as u32) as usize;
         if one_line {
             return;
@@ -128,8 +154,8 @@ impl Machine<'_> {
         if chars.is_empty() {
             return;
         }
-        let [left, right] = self.hyphen_mins().map(|m| m.lo as usize);
-        let tables = self.hyph_tables();
+        let [left, right] = language.map_or([1; 2], |l| [l.0[1], l.0[2]].map(usize::from));
+        let tables = language.and_then(|l| self.hyph_tables(l));
         let arms = std::mem::take(&mut self.out.facts.text.arms);
         let mut marks = Vec::new();
         // No command runs in between, so each character's code is read once.
@@ -185,7 +211,7 @@ impl Machine<'_> {
     }
 
     /// § 1091 `norm_min`: `\lefthyphenmin` and `\righthyphenmin`, each the interval it lies in.
-    pub(crate) fn hyphen_mins(&mut self) -> [Num; 2] {
+    fn hyphen_mins(&mut self) -> [Num; 2] {
         ["lefthyphenmin", "righthyphenmin"].map(|name| {
             let sym = self.intern(name);
             let known = self.int_parameter(name).map(Num::exact);
@@ -194,9 +220,9 @@ impl Machine<'_> {
         })
     }
 
-    /// The current language's patterns and exceptions, `None` if unknown.
-    pub(crate) fn hyph_tables(&mut self) -> Option<HyphTables> {
-        let lang = self.hyph_language().filter(|_| !self.engine_value_set("hyph.lost"))?;
+    /// The language's patterns and exceptions, `None` if unknown.
+    pub(crate) fn hyph_tables(&mut self, language: Language) -> Option<HyphTables> {
+        let lang = Some(i64::from(language.0[0])).filter(|_| !self.engine_value_set("hyph.lost"))?;
         Some((self.parsed_patterns(lang)?, self.exceptions(lang)?))
     }
 

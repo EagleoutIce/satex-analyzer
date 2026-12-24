@@ -1076,7 +1076,7 @@ impl Machine<'_> {
                 let shape = shape.filter(|_| self.tpl_int("spanned") == 0);
                 let row = match (self.tpl_int("moved"), u16::try_from(self.tpl_int("col") + 1)) {
                     (0, Ok(cols)) => Last::HBox(Some(Row { cols, shape })),
-                    _ => Last::Other,
+                    (moved, _) => Last::Other.followed_by(u8::try_from(moved).unwrap_or(ANYTHING)),
                 };
                 if let Some(n) = &mut nest.natural {
                     n.boxed(false, [None, Some(h), Some(d)], skips);
@@ -1101,7 +1101,7 @@ impl Machine<'_> {
                 let skips = self.interline();
                 if let Some(n) = &mut nest.natural {
                     n.boxed(false, [None, Some(h), Some(d)], skips);
-                    n.pushed(Last::Other);
+                    n.pushed(if lost { Last::UNKNOWN } else { Last::Other });
                     n.para.items = None;
                     // § 799: a cell's `\vadjust` material follows the row.
                     if lost {

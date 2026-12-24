@@ -92,6 +92,13 @@ impl Machine<'_> {
                 n.space_factor = sf;
             }
         }
+        if p == Primitive::IntegerParameter
+            && self.out.plugins.engine.has_xetex()
+            && self.env.identity(by) == self.intern("XeTeXinputnormalization")
+            && let Some(how) = self.normalization()
+        {
+            self.read_foreign(how, true, by, span);
+        }
         // tex.web § 679: `\prevdepth` decides interline glue, so an empty list may take some.
         // tex.web § 1086: `\boxmaxdepth` is read before the group ends.
         if p == Primitive::DimenParameter {
@@ -274,7 +281,9 @@ impl Machine<'_> {
                     crate::engine::tex::Selector::NewString,
                 );
                 self.sync_end_line();
-                let newline = self.newline_char();
+                // XeTeX looks for it among UTF-16 units, so one past U+FFFF parts nothing.
+                let units = self.out.plugins.engine.has_xetex();
+                let newline = self.newline_char().filter(|c| !units || c.len_utf16() == 1);
                 // `\scantextokens` has no pseudo file: its end is no end of file, so a
                 // definition or argument may go past it.
                 if pseudo_text {

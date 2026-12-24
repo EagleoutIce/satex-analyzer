@@ -1517,7 +1517,14 @@ fn an_output_routine_reads_the_page_that_fired_it() {
 
 /// One rule of one engine per row: the engine, a source and the `\R` that engine gives (`xetex -ini`, white
 /// space ignored).
+/// `MATH` and `HYPH` stand for [`MATH`] and [`HYPH`].
 struct Rule(&'static str, Engine, &'static str, &'static str);
+
+/// Plain TeX's math fonts, as far as a formula needs them.
+const MATH: &str = r"\catcode`\$=3 \font\r=cmr10 \font\i=cmmi10 \font\s=cmsy10 \font\x=cmex10 \textfont0\r\textfont1\i\textfont2\s\scriptfont2\s\scriptscriptfont2\s\textfont3\x\scriptfont3\x\scriptscriptfont3\x";
+
+/// A narrow paragraph in a box, where `abab` breaks once in language 0.
+const HYPH: &str = r"\font\r=cmr10 \hyphenchar\r45 \patterns{b1a}\r\setbox0\vbox{\hsize9pt\noindent\hskip0pt";
 
 const RULES: &[Rule] = &[
     // etex.ch § 362: `\everyeof` is for a text that ran out, `\endinput` ends it at once. satex added a second `!`.
@@ -1555,24 +1562,191 @@ const RULES: &[Rule] = &[
         "1.0pt,1000",
     ),
     Rule("mag, void", XeTeX, r"\shipout\box9 \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
+    // tex.web § 1196: `\mathsurround` is read before the formula's group is undone.
+    Rule(
+        "mathsurround in the formula",
+        PdfTeX,
+        r"MATH \setbox0\hbox{$a\mathsurround=5pt$}\edef\R{\the\wd0}",
+        "15.28589pt",
+    ),
+    Rule(
+        "mathsurround taken back",
+        PdfTeX,
+        r"MATH \setbox0\hbox{\mathsurround=5pt$a\mathsurround=0pt$}\edef\R{\the\wd0}",
+        "5.28589pt",
+    ),
+    Rule("family changed first", PdfTeX, r"MATH \setbox0\hbox{$\textfont1\r ab$}\edef\R{\the\wd0}", "10.55559pt"),
+    // tex.web §§ 1091, 1034, 1376: the breaker takes the language and `\hyphenmin`s from the list. satex read what they
+    // are at `\par`.
+    Rule("language after the word", PdfTeX, r"HYPH abab\language1\par\xdef\R{\the\prevgraf}}", "2"),
+    Rule(
+        "language before the paragraph",
+        PdfTeX,
+        r"HYPH}\language1\setbox0\vbox{\hsize9pt\noindent\hskip0pt abab\language0\par\xdef\R{\the\prevgraf}}",
+        "1",
+    ),
+    Rule("hyphenmin after the word", PdfTeX, r"HYPH abab\lefthyphenmin9\par\xdef\R{\the\prevgraf}}", "2"),
+    Rule(
+        "hyphenmin before the paragraph",
+        PdfTeX,
+        r"\lefthyphenmin9 HYPH abab\lefthyphenmin0\par\xdef\R{\the\prevgraf}}",
+        "1",
+    ),
+    // tex.web § 666: `hpack` puts a rule at the end of an overfull box, which `\unhbox` finds. satex left it out.
+    Rule(
+        "overfull rule",
+        PdfTeX,
+        r"\overfullrule5pt\setbox1\hbox to1pt{\kern9pt}\setbox2\hbox{\unhbox1\xdef\R{\the\lastnodetype}}\edef\R{\R,\the\wd2}",
+        "3,14.0pt",
+    ),
+    Rule(
+        "overfull rule of a line",
+        PdfTeX,
+        r"\overfullrule5pt\hsize1pt\setbox0\vbox{\noindent\vrule width9pt\par\setbox1\lastbox\global\setbox2\hbox{\unhbox1}}\edef\R{\the\wd2}",
+        "14.0pt",
+    ),
+    Rule(
+        "no rule within hfuzz",
+        PdfTeX,
+        r"\hfuzz8pt\overfullrule5pt\setbox1\hbox to1pt{\kern9pt}\setbox2\hbox{\unhbox1}\edef\R{\the\wd2}",
+        "9.0pt",
+    ),
+    // tex.web § 656: the glue totals are 32-bit words. satex summed past them and gave badness 4.
+    Rule(
+        "stretch past a word",
+        PdfTeX,
+        r"\setbox0\hbox to16383pt{\hskip0pt plus16383pt\hskip0pt plus16383pt\hskip0pt plus16383pt}\edef\R{\the\badness}",
+        "10000",
+    ),
+    // xetex.web § 352: two to six carets, as many digits as carets. satex knew four and six.
+    Rule(
+        "odd carets",
+        XeTeX,
+        r"\edef\R{\number`^^^041 ,\number`^^^^^00041 ,\number`^^5e^^^0041 ,\number`^^5e^^^041 }",
+        "65,65,65,30^041",
+    ),
+    // LuaTeX, textoken.w: a `^^^^` without its digits is an error, and in a name read again as `^^`.
+    Rule("lacking digits", LuaTeX, r"\def\aA{name}\edef\R{\a^^^^41\number`^^^^41 }", "name30^41"),
+    // XeTeX looks for `\newlinechar` among UTF-16 units.
+    Rule(
+        "newlinechar past U+FFFF",
+        XeTeX,
+        "\\newlinechar\"1F600 \\endlinechar46 \\edef\\R{\\scantokens{a\u{1F600}b\\noexpand}}",
+        "a\u{1F600}b.",
+    ),
+];
+
+/// Rows whose value satex may leave open: `\R` of the engine must be among what it holds possible.
+const OPEN_RULES: &[Rule] = &[
+    // tex.web §§ 655, 796, 889: a mark, an insertion and `\vadjust` material follow the line, the row or the box they
+    // came with, so that is not the list's last item. satex read the box, as sure.
+    Rule(
+        "adjusted penalty",
+        PdfTeX,
+        r"\setbox0\vbox{\noindent\hbox{}\vadjust{\penalty-9999}\par\xdef\R{\the\lastpenalty}}",
+        "-9999",
+    ),
+    Rule(
+        "adjusted kern",
+        PdfTeX,
+        r"\setbox0\vbox{\noindent\hbox{}\vadjust{\kern7pt}\par\xdef\R{\the\lastkern}}",
+        "7.0pt",
+    ),
+    Rule(
+        "adjusted glue",
+        PdfTeX,
+        r"\setbox0\vbox{\noindent\hbox{}\vadjust{\vskip7pt}\par\xdef\R{\the\lastskip}}",
+        "7.0pt",
+    ),
+    Rule("mark", PdfTeX, r"\setbox0\vbox{\noindent\hbox{}\mark{x}\par\xdef\R{\the\lastnodetype}}", "5"),
+    Rule(
+        "mark, lastbox",
+        PdfTeX,
+        r"\setbox0\vbox{\noindent\hbox{}\mark{x}\par\global\setbox1\lastbox}\edef\R{\ifvoid1 void\else box\fi}",
+        "void",
+    ),
+    Rule("insertion", PdfTeX, r"\setbox0\vbox{\noindent\hbox{}\insert9{\hbox{}}\par\xdef\R{\the\lastnodetype}}", "4"),
+    Rule(
+        "unhbox",
+        PdfTeX,
+        r"\setbox0\vbox{\setbox2\hbox{\vadjust{\kern7pt}}\noindent\unhbox2\par\xdef\R{\the\lastkern}}",
+        "7.0pt",
+    ),
+    Rule("row", PdfTeX, r"\setbox0\vbox{\halign{#\cr\vadjust{\kern7pt}\cr}\xdef\R{\the\lastkern}}", "7.0pt"),
+    Rule("row, mark", PdfTeX, r"\setbox0\vbox{\halign{#\cr\mark{x}\cr}\xdef\R{\the\lastnodetype}}", "5"),
+    Rule("hbox, mark", PdfTeX, r"\setbox0\vbox{\hbox{\mark{x}}\xdef\R{\the\lastnodetype}}", "5"),
+    Rule(
+        "hbox, mark, lastbox",
+        PdfTeX,
+        r"\setbox0\vbox{\hbox{\mark{x}}\global\setbox1\lastbox}\edef\R{\ifvoid1 void\else box\fi}",
+        "void",
+    ),
+    // tex.web §§ 1194-1196: the formula is set at its end, with the family fonts of then. satex set each character with
+    // the font it met, and read `\mathsurround` once the group was undone.
+    Rule("family changed at the end", PdfTeX, r"MATH \setbox0\hbox{$ab\textfont1\r$}\edef\R{\the\wd0}", "10.55559pt"),
+    Rule(
+        "family changed in a group",
+        PdfTeX,
+        r"MATH \setbox0\hbox{${\textfont1\r ab}ab$}\edef\R{\the\wd0}",
+        "19.15509pt",
+    ),
+    // tex.web § 1034: a word in another language, after which `\par` finds the first one back.
+    Rule("language of one word", PdfTeX, r"HYPH abab {\language1 abab} abab\par\xdef\R{\the\prevgraf}}", "5"),
+    Rule("language back at the end", PdfTeX, r"HYPH {\language1 abab} abab\par\xdef\R{\the\prevgraf}}", "3"),
+    // tex.web § 1010: an insert that does not fit is split, for a price.
+    Rule(
+        "insertpenalties",
+        PdfTeX,
+        r"\vsize99pt\maxdepth9pt\vrule height9pt\par\insert9{\hrule height9pt\kern9pt}\penalty0\xdef\R{\the\insertpenalties}",
+        "-10000",
+    ),
+    // XeTeX reference, "Encodings": from the next line on. satex went on in UTF-8, as sure.
+    Rule("inputencoding", XeTeX, "\\XeTeXinputencoding \"bytes\"\n\\edef\\R{\\number`\u{E9} }", "195\u{A9} "),
+    Rule("inputnormalization", XeTeX, "\\XeTeXinputnormalization1\n\\edef\\R{\\number`e\u{301} }", "233"),
 ];
 
 /// Intuition: engines differ by single rules, and a rule ported from memory is wrong in a corner no document shows at
 /// once. Each row is a corner satex had wrong, stated as sure, beside the plain case it must keep.
 #[test]
 fn single_engine_rules() {
+    let bodies = |s: &str| s.split_whitespace().collect::<String>();
     crate::support::table(
         RULES,
         |r| r.0,
-        |&Rule(_, engine, source, expected)| {
-            let cfg = Config { engine: Some(engine), kernel: Some(Kernel::None), ..crate::support::bare() };
-            let analysis = Machine::analyze(&format!("{}{source}", crate::support::PRELUDE), None, &cfg);
-            let body = |name| crate::support::last_body(&analysis, name).split_whitespace().collect::<String>();
-            let (got, expected) = (body("R"), expected.split_whitespace().collect::<String>());
+        |rule| {
+            let analysis = run_rule(rule, "")?;
+            let (got, expected) = (bodies(&crate::support::last_body(&analysis, "R")), bodies(rule.3));
             let certain = crate::support::last_definition(&analysis, "R").is_some_and(|d| d.certain);
-            (got != expected || !certain).then(|| format!("{engine:?}: {got:?}, expected {expected:?}"))
+            (got != expected || !certain).then(|| format!("{:?}: {got:?}, expected {expected:?}", rule.1))
         },
     );
+    crate::support::table(
+        OPEN_RULES,
+        |r| r.0,
+        |rule| {
+            let expected = rule.3;
+            let asks = format!(
+                r"\edef\W{{\detokenize{{{expected}}}}}\edef\R{{\detokenize\expandafter{{\R}}}}\ifx\R\W\def\Hit{{}}\fi"
+            );
+            let analysis = run_rule(rule, &asks)?;
+            (!crate::support::maybe_defined(&analysis, "Hit")).then(|| {
+                format!("{:?}: {expected:?} is ruled out, \\R is {:?}", rule.1, crate::support::body(&analysis, "R"))
+            })
+        },
+    );
+}
+
+/// The run of a row, `then` after it. `None` where its fonts are not installed.
+fn run_rule(&Rule(_, engine, source, _): &Rule, then: &str) -> Option<satex::analysis::machine::Analysis> {
+    let source = source.replace("MATH ", MATH).replace("HYPH", HYPH);
+    let fonts = source.contains(r"\font");
+    if fonts && !crate::support::installed() {
+        return None;
+    }
+    let bare = crate::support::bare();
+    let texmf = if fonts { Default::default() } else { bare.texmf.clone() };
+    let cfg = Config { engine: Some(engine), kernel: Some(Kernel::None), texmf, ..bare };
+    Some(Machine::analyze(&format!("{}{source}{then}", crate::support::PRELUDE), None, &cfg))
 }
 
 /// Intuition: `\the\everypar` of a loop that ran any number of times may hold any code, so a run past it assumed

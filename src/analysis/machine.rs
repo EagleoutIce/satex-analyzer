@@ -2533,7 +2533,11 @@ pub(crate) struct Scratch {
     /// discretionary), for its recorded vertical list ([`Machine::line_record`]).
     #[serde(skip)]
     pub(crate) lines:
-        Vec<(crate::engine::value::Scaled, crate::engine::value::Scaled, crate::engine::value::Scaled, bool)>,
+        Vec<(crate::engine::value::Scaled, crate::engine::value::Scaled, Option<crate::engine::value::Scaled>, bool)>,
+    /// `\mathsurround` as the inline formula now closed ends, and whether a penalty in it may make a break pay: read
+    /// before its group is undone (tex.web § 1196).
+    #[serde(skip)]
+    pub(crate) formula_end: Option<(crate::engine::mode::Dim, bool)>,
     /// Each TFM font found this run, by name, with its path: a font is looked up per character
     /// set, and each lookup asks the file system.
     pub(crate) tfm: HashMap<String, Option<FoundFont>>,
@@ -2789,7 +2793,7 @@ pub struct Machine<'a> {
     streams_written: Rc<HashMap<i64, u64>>,
     /// What this run has written to its `\openout` files.
     pub(crate) outputs: Outputs,
-    pending: Pending,
+    pub(crate) pending: Pending,
     /// The main file's text where a document made for it loads it (`load.alone`), and the
     /// calls that load is made within: none of them is the file's own while it is read.
     alone: Option<(Rc<str>, Calls)>,
@@ -3268,7 +3272,7 @@ pub struct Machine<'a> {
     project_call: Option<(Sym, Span)>,
     /// The last character the main loop took straight from a project file: text the
     /// document itself sets, where an error it raises (`Missing \begin{document}`) stands.
-    typed_at: Option<Span>,
+    pub(crate) typed_at: Option<Span>,
     /// The innermost command of the file call's own text: the last control
     /// sequence run that stands after the call in its file.
     text_site: Option<(Sym, Span)>,

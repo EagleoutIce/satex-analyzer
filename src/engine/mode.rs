@@ -426,9 +426,14 @@ pub struct Para {
     /// A box or rule wider than the lines: that finding covers its overfull line.
     #[serde(default)]
     pub(crate) wide: bool,
-    /// A mark, insertion or `\vadjust` may follow the last line, which is then no tail (tex.web § 655).
+    /// What may follow the last line, which is then no tail (tex.web § 655): 0 nothing, else the largest of [`NODES`],
+    /// [`PENALTIES`] and [`ANYTHING`].
     #[serde(default)]
-    moved: bool,
+    moved: u8,
+    /// What its words are hyphenated by ([`Machine::hyph_state`]), read where it began (tex.web §§ 1091, 1200). `None`
+    /// where that is not known or a word was set in another language: then each may break anywhere.
+    #[serde(default)]
+    pub(crate) language: Option<crate::engine::hyph::Language>,
 }
 
 impl Para {
@@ -461,7 +466,8 @@ impl Para {
             items: if self.items == other.items { self.items } else { None },
             vlist: if self.vlist == other.vlist { self.vlist } else { None },
             wide: self.wide || other.wide,
-            moved: self.moved || other.moved,
+            moved: self.moved.max(other.moved),
+            language: self.language.filter(|_| self.language == other.language),
             fit: if self.fit == other.fit { self.fit } else { crate::engine::linebreak::UNFIT },
             // One side not topped: the first box's own height or more.
             top: match (self.top, other.top) {
@@ -1412,6 +1418,13 @@ pub enum Last {
     Unknown(Reads),
 }
 
+/// Marks, insertions or boxes may follow the line, row or box: `\lastskip` and its like read zero.
+const NODES: u8 = 1;
+/// The material of a `\vadjust` may, and end in a penalty (a float's).
+const PENALTIES: u8 = 2;
+/// It may end in anything.
+const ANYTHING: u8 = 3;
+
 /// An alignment row, or what is left of it from its start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Row {
@@ -1511,6 +1524,25 @@ impl Last {
                     penalty: a.penalty.zip(b.penalty).map(|(p, q)| p.join(&q)),
                 })
             }
+        }
+    }
+
+    /// The tail this box leaves where `moved` ([`Para::moved`]) may follow it.
+    fn followed_by(self, moved: u8) -> Last {
+        match moved {
+            0 => self,
+            NODES => Last::Other,
+            PENALTIES => Last::Unknown(Reads { penalty: None, ..Last::Other.reads() }),
+            _ => Last::UNKNOWN,
+        }
+    }
+
+    /// What of `\vadjust` material with this tail follows the line.
+    fn adjusted(self) -> u8 {
+        match self {
+            Last::Glue(..) | Last::Kern(_) | Last::Unknown(_) => ANYTHING,
+            Last::Penalty(_) => PENALTIES,
+            _ => NODES,
         }
     }
 

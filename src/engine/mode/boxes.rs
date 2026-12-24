@@ -237,6 +237,7 @@ impl Machine<'_> {
         if on_page || self.fixed_engine_int("page.inserts") == Some(0) {
             self.set_engine("page.inserts", Value::Int(if on_page { 1 } else { 2 }), true);
         }
+        self.set_insert_penalties(None);
         let Some(n) = class.filter(|n| (0..OUTPUT_BOX).contains(n)) else {
             self.set_engine("page.insert.any", Value::Int(1), true);
             return self.lower_goal(Dim::ANY);
@@ -284,12 +285,22 @@ impl Machine<'_> {
         }
     }
 
+    /// `\insertpenalties`: what splitting this page's inserts costs (tex.web § 1010), and once it ended how many wait
+    /// for the next (§§ 1012, 1023). Neither is followed where there is an insert.
+    fn set_insert_penalties(&mut self, to: Option<i64>) {
+        if to.is_none() || self.int_parameter("insertpenalties") != to {
+            let sym = self.intern("insertpenalties");
+            self.env.set_value(sym, to.map_or(Value::Unknown, Value::Int), true);
+        }
+    }
+
     /// §§ 1014, 1018: a page that ends puts its inserts into the boxes of their classes, unless `\holdinginserts`
     /// is positive. Past a break that was not `forced`, some may wait for the next page.
     fn insert_boxes(&mut self, forced: bool) {
         if self.fixed_engine_int("page.inserts") == Some(0) {
-            return;
+            return self.set_insert_penalties(Some(0));
         }
+        self.set_insert_penalties(None);
         let held = self.int_parameter("holdinginserts").map(|h| h > 0);
         // The rest of a split one is on the next page, which may split it again.
         let forced = forced && self.fixed_engine_int("page.insert.splits") == Some(0);

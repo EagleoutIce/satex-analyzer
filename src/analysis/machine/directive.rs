@@ -171,8 +171,8 @@ impl Machine<'_> {
     }
 
     fn directive(&mut self, d: &Directive) {
-        if &*d.text == crate::engine::tex::INVALID_CHAR {
-            return self.tex_error_at("Text line contains an invalid character", d.span, d.span);
+        if let Some(error) = d.text.strip_prefix(crate::engine::tex::INPUT_ERROR) {
+            return self.tex_error_at(error, d.span, d.span);
         }
         let invalid = |m: &mut Self, message: String| m.diagnose(Severity::Info, INVALID, d.span, message);
         let Some((kind, arg)) = split_directive(&d.text) else {

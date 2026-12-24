@@ -576,9 +576,9 @@ pub fn set(path: &Path, text: String) {
     set_written(path, text);
 }
 
-/// The characters the engine reads in the `bytes` of `path`, and how many bytes were no UTF-8. Only a file that a run
+/// The characters the engine reads in the `bytes` of `path`, and what of them was no UTF-8. Only a file that a run
 /// wrote gives satex's own characters.
-pub fn decode(path: &Path, bytes: &[u8]) -> (String, usize) {
+pub fn decode(path: &Path, bytes: &[u8]) -> (String, Option<crate::engine::source::Invalid>) {
     let written = bytes.contains(&0xF4)
         && holds(path)
         && !FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).contains(&print_of(bytes));
@@ -680,15 +680,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a resumed run asks about every file it read, and a name no entry has is told apart
-    /// without resolving its directory (`held_key`). Pins that a same-named file elsewhere is not held,
-    /// while every spelling of the held file is.
     /// Intuition: every question a run asks of the disk is noted while it is recorded, so each is asked here with
     /// both logs open. Bug pinned: the print of `other_case` asked in turn while the log was held, and every
     /// document with a missing `\input` ended in "satex hit a bug".
     #[test]
     fn every_question_may_be_asked_while_a_run_is_recorded() {
         let dir = scratch("asked-recorded");
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Mark.tex"), "x").unwrap();
         let recorder = Recorder::start();
         log(true);
@@ -711,6 +709,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Intuition: a resumed run asks about every file it read, and a name no entry has is told apart
+    /// without resolving its directory (`held_key`). Pins that a same-named file elsewhere is not held,
+    /// while every spelling of the held file is.
     #[test]
     fn a_file_named_like_no_entry_is_told_apart_and_the_entry_still_found() {
         let dir = scratch("named");

@@ -1,6 +1,8 @@
 //! Loading files, end of input and end of job.
 
 use super::*;
+use crate::engine::source::{DEFAULT_ENCODING, Foreign};
+use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
     /// A file the run reads without loading it as TeX source (`\openin`, an image). It is still an analysis file.
@@ -108,6 +110,71 @@ impl<'a> Machine<'a> {
         let (names, own) = self.hash_files.get_mut();
         names.truncate(len);
         own.truncate(len);
+    }
+
+    /// File `name` holds bytes that are no UTF-8. XeTeX reads other characters for them, as satex does, and logs it.
+    /// LuaTeX stops with "String contains an invalid utf-8 sequence", which satex cannot follow.
+    pub(super) fn note_invalid(
+        &mut self,
+        name: &str,
+        crate::engine::source::Invalid { bytes, line, col }: crate::engine::source::Invalid,
+        file: Option<FileId>,
+        call: Span,
+    ) {
+        let (severity, then) = match self.out.plugins.engine.has_luatex() {
+            true => (Severity::Unsupported, "which luatex stops on. Read as XeTeX reads them"),
+            false => (Severity::Warning, "which xetex replaces by U+FFFD"),
+        };
+        let at = file.filter(|&f| self.own_file(f)).map_or(call, |file| Span { file, line, col });
+        let message = format!("{name} holds bytes that are not UTF-8 ({bytes}), {then}");
+        self.diagnose(severity, "invalid-utf8", at, message);
+    }
+
+    /// XeTeX reads the lines to come `how`, in every open file or in the innermost: what that changes is unknown there.
+    pub(crate) fn read_foreign(&mut self, how: Foreign, every: bool, by: Sym, span: Span) {
+        let mut changed = false;
+        for frame in self.input.iter_mut().rev() {
+            if let Frame::File { mouth, .. } = frame {
+                changed |= Rc::make_mut(mouth).blur_rest(how);
+                if !every {
+                    break;
+                }
+            }
+        }
+        if changed {
+            self.note_gap("foreign-input", by, span);
+        }
+    }
+
+    /// The text of a file as it is opened, by `\XeTeXdefaultencoding` and `\XeTeXinputnormalization`.
+    pub(crate) fn opened_text(&mut self, text: String, span: Span) -> String {
+        if !self.out.plugins.engine.has_xetex() || text.is_ascii() {
+            return text;
+        }
+        let encoding = match self.engine_value(DEFAULT_ENCODING) {
+            Value::Int(0) => None,
+            Value::Unknown if !self.engine_value_set(DEFAULT_ENCODING) => None,
+            Value::Int(1) => Some(Foreign::Bytes),
+            _ => Some(Foreign::Any),
+        };
+        let mut text = text;
+        for (how, by) in [(encoding, "XeTeXdefaultencoding"), (self.normalization(), "XeTeXinputnormalization")] {
+            let blurred = how.and_then(|h| h.blur(&text.chars().collect::<Vec<_>>()));
+            if let Some(blurred) = blurred {
+                text = blurred.into_iter().collect();
+                let by = self.intern(by);
+                self.note_gap("foreign-input", by, span);
+            }
+        }
+        text
+    }
+
+    pub(crate) fn normalization(&mut self) -> Option<Foreign> {
+        match self.int_parameter("XeTeXinputnormalization") {
+            Some(0) => None,
+            Some(1) => Some(Foreign::Composed),
+            _ => Some(Foreign::Normalized),
+        }
     }
 
     /// How diagnostics name a file: its path below the main file's folder (`sub/c.tex`, as an editor
@@ -221,7 +288,6 @@ impl<'a> Machine<'a> {
         let product = (resolved.as_ref().filter(|_| written.is_none()))
             .and_then(|path| self.resolver.product(&search, kind, path).cloned());
         let written = written.or_else(|| product.as_ref().map(|p| p.text.clone()));
-        // how many bytes are no UTF-8, and where the first stands
         let mut invalid = None;
         let source =
             resolved.as_ref().filter(|_| written.is_none()).and_then(|path| match crate::project::overlay::read_bytes(
@@ -229,12 +295,7 @@ impl<'a> Machine<'a> {
             ) {
                 Ok(bytes) => {
                     let (text, bad) = crate::project::overlay::decode(path, &bytes);
-                    if bad > 0 {
-                        let good = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
-                        let before = String::from_utf8_lossy(&bytes[..good]);
-                        let line = before.rsplit('\n').next().unwrap_or_default();
-                        invalid = Some((bad, before.matches('\n').count() as u32 + 1, line.chars().count() as u32 + 1));
-                    }
+                    invalid = bad;
                     Some(text)
                 }
                 Err(_) => {
@@ -249,7 +310,8 @@ impl<'a> Machine<'a> {
             if texts_of(&text).len() > 1 {
                 ends_at = Some(self.source_progress + text.chars().count() as u64 + 1);
             }
-            self.pick_text(site, span, text)
+            let text = self.pick_text(site, span, text);
+            self.opened_text(text, span)
         });
         if source.is_some() {
             status = LoadStatus::Read;
@@ -273,22 +335,8 @@ impl<'a> Machine<'a> {
             let tool = self.outputs.contains_key(ANY_OUTPUT) && !self.project_file(span.file);
             self.out.files[f].built = self.written_named(&search).is_some() || tool;
         }
-        // XeTeX reads a replacement character and logs it, as satex does. LuaTeX stops with
-        // "String contains an invalid utf-8 sequence", which satex cannot follow.
-        if let Some((bytes, line, col)) = invalid {
-            let (severity, then) = match self.out.plugins.engine {
-                crate::project::config::Engine::LuaTeX => {
-                    (Severity::Unsupported, "which luatex stops on. Read as XeTeX reads them")
-                }
-                _ => (Severity::Warning, "which xetex replaces by U+FFFD"),
-            };
-            let at = file.filter(|&f| self.own_file(f)).map_or(span, |file| Span { file, line, col });
-            self.diagnose(
-                severity,
-                "invalid-utf8",
-                at,
-                format!("{name} holds bytes that are not UTF-8 ({bytes}), {then}"),
-            );
+        if let Some(invalid) = invalid {
+            self.note_invalid(name, invalid, file, span);
         }
         // The file the run is about, loaded by the document made for it, with no package of its own.
         let about = self.alone.as_ref().map(|(text, _)| text.clone()).filter(|_| file == Some(self.out.main_file));

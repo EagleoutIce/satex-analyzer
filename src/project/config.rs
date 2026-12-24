@@ -2702,7 +2702,8 @@ impl Engine {
     pub fn encoding(self) -> Encoding {
         match self {
             Engine::Tex | Engine::PdfTeX => Encoding::Bytes,
-            Engine::LuaTeX | Engine::XeTeX => Encoding::Utf8,
+            Engine::XeTeX => Encoding::Utf8,
+            Engine::LuaTeX => Encoding::Lua,
         }
     }
 }

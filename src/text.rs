@@ -72,6 +72,8 @@ pub enum Encoding {
     Bytes,
     #[default]
     Utf8,
+    /// UTF-8 characters by LuaTeX's rules.
+    Lua,
 }
 
 type Recoded = (Encoding, std::rc::Rc<[char]>, Vec<usize>);
