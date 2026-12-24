@@ -1181,6 +1181,23 @@ fn a_missing_included_file_is_reported() {
     assert_eq!((&records[0]["line"], &records[0]["name"]), (&4.into(), &"nofile.tex".into()), "{records:?}");
 }
 
+/// Intuition: `\\verbatiminput` types `No file run1.log.` and goes on, so the listing is gone from the PDF (pdflatex log).
+/// The document named that file, whatever its extension. A `.bbl` or an optional file a package asks for is
+/// no gap. Pins: only `.tex` names were reported.
+#[test]
+fn a_file_the_document_names_is_reported_whatever_its_extension() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{verbatim}\n\\newcommand\\logfile[1]{\\verbatiminput{logs/#1.log}}\n\
+                  \\typeout{No file extra.cfg.}\n\\begin{document}\n\\verbatiminput{logs/run1.log}\n\
+                  \\logfile{two}\n\\verbatiminput{doc.bbl}\n\\end{document}\n";
+    let (records, dir) = lint_codes("missing-listing", source, "unresolved-file");
+    let _ = std::fs::remove_dir_all(dir);
+    let found: Vec<_> = records.iter().map(|r| (r["line"].as_u64(), r["name"].as_str())).collect();
+    assert_eq!(found, [(Some(6), Some("logs/run1.log")), (Some(7), Some("logs/two.log"))], "{records:?}");
+}
+
 /// `\cite{}` and `\cite{k,}` look up a key of no name: LaTeX warns, and the rule was silent as no
 /// citation had a key to judge. A whole list of keys is fine.
 #[test]

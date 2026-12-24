@@ -470,6 +470,77 @@ fn a_label_before_the_caption_has_no_number() {
     }
 }
 
+/// Intuition: `\label` takes the number of the last `\refstepcounter` of its group, so beside a thing numbered
+/// elsewhere it records the section's, and TeX says nothing (latex.ltx, `\@currentlabel`: local, where hyperref's
+/// anchor is global). Each row stands after `\section{A}\section{B}`, `!` marks one that is right. Read off the
+/// `.aux` of pdflatex: the wrong ones have the number 2. Bug pinned: only an empty number was reported, and after
+/// `\end{figure}` the label counted as the figure's.
+#[test]
+fn a_label_that_records_the_number_of_another_thing() {
+    if !crate::support::kernel_has("\\@currentcounter") {
+        return;
+    }
+    let caption = "\\begin{figure}\\label{x}\\caption{C}\\end{figure}";
+    let rows = [
+        ("before the caption", caption, "Figure~\\ref{x}", "of the figure"),
+        ("!after the caption", "\\begin{figure}\\caption{C}\\label{x}\\end{figure}", "Figure~\\ref{x}", ""),
+        ("!in the caption", "\\begin{figure}\\caption{C\\label{x}}\\end{figure}", "Figure~\\ref{x}", ""),
+        ("after the float", "\\begin{figure}\\caption{C}\\end{figure}\n\\label{x}", "Figure~\\ref{x}", "of the figure"),
+        // the author says which number is meant, and typed text between them breaks the tie
+        ("!meant", "\\begin{figure}\\caption{C}\\end{figure}\n\\label{x}", "Section~\\ref{x}", ""),
+        ("!text between", "\\begin{figure}\\caption{C}\\end{figure}\nText.\\label{x}", "\\ref{x}", ""),
+        ("after a theorem", "\\begin{lem}T\\end{lem}\\label{x}", "Lemma~\\ref{x}", "of the lem"),
+        ("!in a theorem", "\\begin{lem}\\label{x}T\\begin{center}y\\end{center}\\end{lem}", "Lemma~\\ref{x}", ""),
+        ("after a footnote", "Text\\footnote{F}\\label{x}.", "note~\\ref{x}", "of the footnote"),
+        ("a stepped counter", "\\trial\\label{x}", "trial~\\ref{x}", "of the trial"),
+        ("a group", "{\\refstepcounter{trial}Trial \\thetrial.}\\label{x}", "trial~\\ref{x}", "of the trial"),
+        ("!the same group", "\\refstepcounter{trial}Trial \\thetrial.\\label{x}", "trial~\\ref{x}", ""),
+        ("an item", "\\begin{itemize}\\item T\\label{x}\\end{itemize}", "tip~\\ref{x}", "of its `\\item`"),
+        ("!a numbered item", "\\begin{enumerate}\\item T\\label{x}\\end{enumerate}", "step~\\ref{x}", ""),
+        ("a formula", "\\begin{equation*}y\\label{x}\\end{equation*}", "\\eqref{x}", "of its formula"),
+        ("!a tagged formula", "\\begin{equation*}y\\tag{2}\\label{x}\\end{equation*}", "\\eqref{x}", ""),
+        ("!inside a row", "\\begin{align}\\begin{split}y&=z\\label{x}\\end{split}\\end{align}", "\\eqref{x}", ""),
+        ("a starred heading", "\\section*{P}\\label{x}", "Section~\\ref{x}", "of the starred heading"),
+        // `see 2` for a part of section 2 is what the author can have wanted
+        ("!a starred part", "\\subsection*{P}\\label{x}", "Section~\\ref{x}", ""),
+        ("!a text of its own", "\\makeatletter\\def\\@currentlabel{H}\\makeatother\\label{x}", "\\ref{x}", ""),
+        ("!only the page", caption, "page~\\pageref{x}", ""),
+    ];
+    for (n, package) in ["", "\\usepackage{hyperref}\n"].iter().enumerate() {
+        for (k, (case, text, reference, thing)) in rows.iter().enumerate() {
+            let body = format!(
+                "\\usepackage{{amsmath}}\n{package}\\newtheorem{{lem}}{{Lemma}}\\newcounter{{trial}}\n\
+                 \\newcommand\\trial{{\\stepcounter{{trial}}Trial \\thetrial.}}\n\\begin{{document}}\n\
+                 \\section{{A}}\\section{{B}}\nText.\n\n{text}\n\nSee {reference}.\n\\end{{document}}\n"
+            );
+            let name = format!("placed{n}-{k}");
+            let found = records(&name, &body, "", "unnumbered-label");
+            let said: Vec<&str> = found.iter().filter_map(|r| r["message"].as_str()).collect();
+            match case.strip_prefix('!') {
+                Some(case) => assert!(said.is_empty(), "{case} {package:?}: {said:#?}"),
+                None => {
+                    let right = said.len() == 1 && said[0].contains("of a section") && said[0].contains(thing);
+                    assert!(right && said[0].contains("`2`"), "{case} {package:?}: {said:#?}");
+                    // one finding for the cause, none for the word the reference has right
+                    let mismatch = records(&name, &body, "", "reference-name-mismatch");
+                    assert!(mismatch.is_empty(), "{case} {package:?}: {mismatch:#?}");
+                }
+            }
+        }
+    }
+}
+
+/// Intuition: the caption package puts a command in the place of the number until `\caption` runs, so `\ref` prints
+/// `??` (caption.sty, `\caption@undefinedlabel`). Bug pinned: the record was no empty text, so nothing was said.
+#[test]
+fn a_label_before_the_caption_under_the_caption_package() {
+    let body = "\\usepackage{caption}\n\\begin{document}\n\\section{A}\n\\begin{figure}\\label{x}\\caption{C}\\end{figure}\n\
+                \\begin{figure}\\caption{D}\\label{y}\\end{figure}\nFigure~\\ref{x} and Figure~\\ref{y}.\n\\end{document}\n";
+    if crate::support::installed() {
+        assert_eq!(keys("caption-package", body, "unnumbered-label"), ["x"]);
+    }
+}
+
 /// Intuition: a reference's finding says what the run did with the typed `\label`. amsmath drops
 /// one in `align*`, so the reference is undefined, and the reason is what the run defines, not
 /// what the text holds. `gather*` keeps it with an empty number, so `\eqref` prints `()`. Bug

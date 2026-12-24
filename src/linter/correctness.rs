@@ -205,6 +205,8 @@ pdfTeX reads bytes.  Under `inputenc`'s `utf8` the first byte of a UTF-8
 character takes the bytes after it as its arguments and sets one character.
 Under an 8-bit encoding (`latin1`, `cp1252`, ...) each byte is a character of
 its own, so `ü` written in UTF-8 comes out as `Ã¼`.  pdflatex says nothing.
+Under `utf8` a command that takes text byte by byte, as listings does, splits
+the character too, and the message names that reader instead.
 
 The rule reads what the run did: a valid UTF-8 sequence in the document's
 source whose every byte the run expanded as a character of its own, where
@@ -212,7 +214,8 @@ source whose every byte the run expanded as a character of its own, where
 per file.
 
 Fix by saving the file in the encoding the document declares, or by declaring
-`\\usepackage[utf8]{inputenc}` (the default since LaTeX 2018).",
+`\\usepackage[utf8]{inputenc}` (the default since LaTeX 2018).  In a listing,
+give each such character with the key `literate`.",
         references: &[Ref { source: Source::Source2e, at: "utf8ienc.dtx" }],
         fixes: &[],
         engines: &[],
@@ -955,12 +958,27 @@ fn utf8_read_as_bytes(report: &mut Report) {
             found.push((span, written.to_string()));
         }
     }
+    // `utf8` complains of a byte that comes alone (utf8.def), an 8-bit encoding never does: then the code reading
+    // this text (listings) hands the bytes on one by one
+    let alone: crate::fixed::HashSet<(crate::engine::tex::FileId, u32)> = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::Message && o.key.contains("Invalid UTF-8 byte"))
+        .map(|o| (o.span.file, o.span.line))
+        .collect();
     for (span, written) in found {
         let n = written.len();
-        let message = format!(
-            "`{written}` is written in UTF-8, but the input encoding in force reads its {n} bytes as {n} characters"
+        let (reader, hint) = match alone.contains(&(span.file, span.line)) {
+            true => (
+                "what reads this text takes",
+                Some(format!("declare the character to that reader, with listings by `literate={{{written}}}{{…}}1`")),
+            ),
+            false => ("the input encoding in force reads", None),
+        };
+        report.add(
+            span,
+            "",
+            format!("`{written}` is written in UTF-8, but {reader} its {n} bytes as {n} characters"),
+            hint,
         );
-        report.add(span, "", message, None);
     }
 }
 
@@ -1312,14 +1330,37 @@ fn unresolved_files(report: &mut Report) {
         let (message, hint) = not_found(&name, package, &distribution);
         missing_file(report, absent, span, &name, message, Some(hint));
     }
-    // `\include` goes on without its file and only says so (latex.ltx `\@input@`); what the build
-    // writes itself (`.aux`, `.toc`) is missing in a first run as it should be.
-    let skipped = kernel_errors(report, |text| {
-        let name = text.strip_prefix("No file ")?.strip_suffix('.')?;
-        let built = analysis.written.iter().any(|(file, _)| file == name);
-        (name.ends_with(".tex") && !built).then(|| name.to_string())
-    });
+    // `\include` and `\verbatiminput` go on without their file and only say so (latex.ltx `\@input@`); what the
+    // build writes itself (`.aux`, `.toc`) is missing in a first run as it should be.
+    let named = |text: &str| Some(text.strip_prefix("No file ")?.strip_suffix('.')?.trim().to_string());
+    // a tool makes `x.bbl` or `x.ind` of the `x.aux` or `x.idx` the run writes
+    let stem = |file: &str| file.rsplit_once('.').map(|(stem, _)| stem.to_string());
+    let built = |name: &String| {
+        let made = |file: &str| file == name || !name.ends_with(".tex") && stem(file) == stem(name);
+        analysis.written.iter().any(|(file, _)| made(file))
+    };
+    let skipped = kernel_errors(report, |text| named(text).filter(|name| !built(name)));
+    // the name is the document's where its call spells it, also around a macro's `#1`; a package asks for others
+    let spelled: crate::fixed::HashSet<(Span, String)> = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::Message)
+        .filter_map(|o| Some((o, named(&o.key)?)))
+        .filter(|(o, name)| {
+            let mut arguments =
+                [Some(o.span), o.expanded].into_iter().flatten().filter_map(|at| report.edits().argument(at));
+            arguments.any(|written| match (written.find('#'), written.rfind('#')) {
+                (Some(from), Some(to)) => {
+                    let after = written[to + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
+                    from + after.len() > 0 && name.starts_with(&written[..from]) && name.ends_with(after)
+                }
+                _ => *name == written,
+            })
+        })
+        .map(|(o, name)| (o.span, name))
+        .collect();
     for (span, name, unsure) in skipped {
+        if !name.ends_with(".tex") && !spelled.contains(&(span, name.clone())) {
+            continue;
+        }
         let (message, hint) = not_found(&name, false, &distribution);
         let message = format!("{message}: LaTeX goes on without it");
         match unsure {

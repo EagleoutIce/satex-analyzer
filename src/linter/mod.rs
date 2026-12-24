@@ -16,6 +16,7 @@ pub mod expl3;
 pub mod files;
 pub mod fix;
 pub mod italics;
+pub mod labels;
 pub mod languages;
 pub mod layout;
 pub mod links;
@@ -66,6 +67,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
         .chain(spacing::RULES)
         .chain(mathtext::RULES)
         .chain(numbering::RULES)
+        .chain(labels::RULES)
         .chain(italics::RULES)
         .chain(sourcetext::RULES)
         .chain(typography::RULES)

@@ -224,6 +224,34 @@ fn utf8_under_an_eight_bit_input_encoding_is_reported() {
     assert_eq!(read_as_bytes(&doc("latin1", b"M\xFCnchen")), []);
 }
 
+/// Intuition: listings takes a line byte by byte, so an umlaut in a listing breaks although the document is `utf8`
+/// (pdflatex: "Invalid UTF-8 byte sequence"). The message names what reads the text, not the input encoding.
+/// Bug pinned: the encoding was blamed, and changing it would break the running text.
+#[test]
+fn a_character_a_listing_splits_is_not_blamed_on_the_encoding() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("malformed-listing"));
+    let doc = |head: &str, body: &str| {
+        format!("\\documentclass{{article}}\n{head}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let said = |text: String| {
+        let found = satex::linter::lint(&run(&dir, &latex(&dir), text.as_bytes()));
+        let of = |r: &satex::queries::query::Record| {
+            (r["code"] == "utf8-read-as-bytes").then(|| r["message"].as_str().unwrap_or_default().to_string())
+        };
+        found.iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let listing = said(doc(
+        "\\usepackage{listings}",
+        "Gr\u{f6}\u{df}e\n\\begin{lstlisting}\n# Gr\u{f6}\u{df}e\n\\end{lstlisting}",
+    ));
+    assert!(listing.len() == 1 && listing[0].contains("what reads this text takes its 2 bytes"), "{listing:?}");
+    let encoding = said(doc("\\usepackage[latin1]{inputenc}", "Gr\u{f6}\u{df}e"));
+    assert!(encoding.len() == 1 && encoding[0].contains("the input encoding in force reads"), "{encoding:?}");
+}
+
 /// Error bodies, each put at line 4 of a document whose preamble defines `\bad` on line 2.
 const ERRORS: [&str; 22] = [
     "\\count1=2147483648 x",                      // Number too big

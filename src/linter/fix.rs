@@ -984,6 +984,15 @@ impl<'a> Edits<'a> {
         last.map(|at| Span::new(span.file, at.line, at.col))
     }
 
+    /// The text of the first braced argument of the command at `span`.
+    pub fn argument(&self, span: Span) -> Option<String> {
+        let (_, text, mut scan, _) = self.command(span)?;
+        scan.star();
+        while scan.optional().is_some() {}
+        let group = scan.group()?;
+        Some(text.slice(group.inner_start, group.inner_end)?.trim().to_string())
+    }
+
     /// Replace the argument of `\end{old}`-like commands by `new`.
     pub fn replace_argument(&self, span: Span, old: &str, new: &str) -> Option<Vec<Edit>> {
         let (path, text, mut scan, _) = self.command(span)?;

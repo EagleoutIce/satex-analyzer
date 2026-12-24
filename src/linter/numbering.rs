@@ -8,6 +8,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span};
 use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, Text, insert, replace};
+use crate::linter::labels::with_article;
 use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -84,28 +85,6 @@ Fix by writing the label's own name, or `\\Cref`.",
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: reference_name_mismatch,
-    },
-    Rule {
-        code: "unnumbered-label",
-        since: "0.2.11",
-        category: Category::Correctness,
-        severity: Severity::Warning,
-        summary: "label records no number",
-        explanation: "\
-`\\label` records the number the last numbered thing set (`\\@currentlabel`).
-A `\\label` before the kernel `\\caption` of its float, or before anything
-numbered at all, records an empty number, so `\\ref` to it prints nothing.
-
-A finding needs the label's number, as `\\ref` reads it back on every path,
-to be empty, and a reference that prints it (`\\ref`, `\\eqref`, `\\cref`).
-`\\pageref` and `\\nameref` alone are fine.
-
-Fix by moving the `\\label` after the command that numbers (`\\caption`,
-`\\section`, `\\item`).",
-        references: &[Ref { source: Source::Source2e, at: "ltxref.dtx" }],
-        fixes: &[],
-        engines: &[],
-        run: unnumbered_label,
     },
     Rule {
         code: "unreferenced-numbered-display",
@@ -316,6 +295,19 @@ impl Site {
     }
 }
 
+/// The word typed before each reference by number ([`Site::name`]), by where the reference stands.
+pub(crate) fn ref_words(report: &Report) -> HashMap<Span, String> {
+    let edits = report.edits();
+    ref_sites(report).iter().filter_map(|s| Some((s.span, s.name(&edits)?.2))).collect()
+}
+
+/// The [`ref_sites`] whose label has the number of what it stands at: a rule on a reference says nothing about the
+/// others, whose finding is at the label.
+fn sound_ref_sites(report: &Report) -> Vec<Site> {
+    let misplaced = crate::linter::labels::misplaced(report);
+    ref_sites(report).into_iter().filter(|s| !misplaced.contains_key(&s.label)).collect()
+}
+
 /// Shared by the rules on them ([`crate::linter::shared::Index::derived`]).
 fn ref_sites(report: &Report) -> Vec<Site> {
     report.index().derived("", || read_ref_sites(report)).to_vec()
@@ -400,37 +392,12 @@ impl Learned {
     }
 }
 
-fn unnumbered_label(report: &mut Report) {
-    // References that print the number: those that set none of the record's other groups (the page, the title).
-    let analysis = report.analysis();
-    let set = report.index().records_set();
-    let mut refs: HashMap<&str, usize> = HashMap::default();
-    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Ref) {
-        if set.get(&o.span).is_none_or(|s| s.0 == 0) {
-            *refs.entry(o.key.as_str()).or_default() += 1;
-        }
-    }
-    let labels = report.analysis().facts.occurrences.iter().filter(|o| o.kind == OccKind::Label);
-    let found: Vec<(Span, String, usize)> = labels
-        .filter(|o| label_text(report.analysis(), &o.key).is_some_and(|n| n.is_empty()))
-        .filter_map(|o| Some((report.site(o).0, o.key.clone(), *refs.get(o.key.as_str())?)))
-        .collect();
-    for (span, key, n) in found {
-        let refs = if n == 1 { "its reference prints".to_string() } else { format!("its {n} references print") };
-        let message = format!("`\\label{{{key}}}` records an empty number, so {refs} nothing");
-        report.add(
-            span,
-            &key,
-            message,
-            Some("move the `\\label` after what numbers it (`\\caption`), or into a numbered display".into()),
-        );
-    }
-}
-
 /// The counter each label was set after, and the sections and chapters among them numbered after the body restyled
 /// their numbers (`\\appendix`, the `appendices` environment).
 pub(crate) struct LabelCounters<'a> {
     of: HashMap<&'a str, String>,
+    /// The counter the run saw each label's number made of ([`crate::analysis::facts::Facts::label_counters`]).
+    pub recorded: HashMap<&'a str, String>,
     restyled: HashSet<&'a str>,
 }
 
@@ -442,8 +409,9 @@ impl<'a> std::ops::Deref for LabelCounters<'a> {
 }
 
 impl<'a> LabelCounters<'a> {
-    /// The counter is read off what `\label` wrote (scope-correct, unlike a counter register read later): cleveref's
-    /// `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor `section.1` at the end of `\newlabel{k}`.
+    /// The counter of the number: cleveref's `\newlabel{k@cref}{{[section][1][]1}...}`, else the one the run saw it
+    /// made of, else the anchor `section.1` at the end of `\newlabel{k}`. The anchor is global, the number is not:
+    /// after `\end{figure}` the anchor is the figure's, the number the section's.
     /// For a label set twice the last line holds, as LaTeX redefines it each time.
     pub fn of(analysis: &'a Analysis) -> Self {
         // the last line of each label (`k@cref[section]…`), and every line by its text
@@ -480,7 +448,8 @@ impl<'a> LabelCounters<'a> {
             if label_text(analysis, label).is_some_and(|n| n.is_empty()) {
                 continue;
             }
-            let found = cref.get(label).map(|c| c.to_string());
+            let found = cref.get(label).filter(|c| !c.is_empty());
+            let found = found.or_else(|| stepped.get(label).filter(|c| counter(c))).map(|c| c.to_string());
             let found = found.or_else(|| {
                 // The anchor is glued to the text before it: the counter is the longest tail of that text some `\c@`
                 // register names. A label that is a prefix of another is not told apart.
@@ -500,15 +469,16 @@ impl<'a> LabelCounters<'a> {
                     .find(|n| counter(n))
                     .map(str::to_string)
             });
-            // No anchor names it (an older kernel's `\label`): the counter the run had stepped.
-            let found = found
-                .filter(|c| !c.is_empty())
-                .or_else(|| stepped.get(label).filter(|c| counter(c)).map(|c| c.to_string()));
             if let Some(c) = found {
                 of.insert(label, c);
             }
         }
-        Self { of, restyled: last.into_iter().filter(|(_, restyled)| *restyled).map(|(key, _)| key).collect() }
+        let recorded = stepped.into_iter().map(|(key, c)| (key, c.to_string())).collect();
+        Self {
+            of,
+            recorded,
+            restyled: last.into_iter().filter(|(_, restyled)| *restyled).map(|(key, _)| key).collect(),
+        }
     }
 
     /// Whether `label` (of counter `kind`) is a section or chapter numbered after the body restyled its numbers.
@@ -559,7 +529,7 @@ fn prefer_cleveref(report: &mut Report) {
     let all_counters: std::collections::BTreeSet<&str> =
         analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("c@")).collect();
     let mut found: Vec<Named> = Vec::new();
-    for Site { span, path, line, at, end, label } in ref_sites(report) {
+    for Site { span, path, line, at, end, label } in sound_ref_sites(report) {
         // After a plural name, `, ` `and~` or `or~` carry the list on.
         let joined = found.last_mut().filter(|n| {
             let gap: String = line.get(n.end..at).unwrap_or_default().iter().collect();
@@ -731,7 +701,7 @@ fn bare_reference(report: &mut Report) {
     let own = own_ref_commands(analysis, cleveref, &kinds);
     let mut last: Option<(Span, usize)> = None;
     let mut found = Vec::new();
-    let sites = ref_sites(report);
+    let sites = sound_ref_sites(report);
     let learned = Learned::read(&sites, counters, analysis.settings.conventions.ties.learned);
     for site in sites {
         let previous = last.replace((site.span, site.end));
@@ -821,7 +791,7 @@ fn reference_name_mismatch(report: &mut Report) {
     let rank = |c: &str| SECTIONING.iter().position(|s| *s == c);
     let appendix = macro_text(analysis, "appendixname");
     let mut found = Vec::new();
-    let sites = ref_sites(report);
+    let sites = sound_ref_sites(report);
     let learned = Learned::read(&sites, counters, analysis.settings.conventions.ties.learned);
     for site in sites {
         let Some(kind) = counters.get(site.label.as_str()).filter(|k| comparable.contains(&k.as_str())) else {
@@ -852,8 +822,8 @@ fn reference_name_mismatch(report: &mut Report) {
     }
     for (site, (line, start), word, said, kind, names_it) in found {
         let right = kind_name(analysis, cleveref, &kind, &word);
-        let a = if said.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-        let message = format!("`{word}` names {a} {said}, but `{}` labels a {kind}", site.label);
+        let (said, is) = (with_article(said), with_article(&kind));
+        let message = format!("`{word}` names {said}, but `{}` labels {is}", site.label);
         let text = edits.text(site.span.file).map(|(_, t)| t.line(line).to_string()).unwrap_or_default();
         let col = |k: usize| crate::engine::source::columns(&text.chars().take(k).collect::<String>()) as u32 + 1;
         let (from, to) = (Pos::new(line, col(start)), Pos::new(line, col(start + word.chars().count())));

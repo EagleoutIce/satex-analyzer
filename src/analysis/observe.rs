@@ -1099,18 +1099,6 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         let steps = sandbox.out.steps;
         m.out.timings.written_line((span.file, span.line), steps, &text);
     }
-    // The counter `\refstepcounter` last stepped names the label's kind, where the line
-    // names no anchor (`{⟨label⟩}{⟨page⟩}`, no `{⟨name⟩}{⟨anchor⟩}…`).
-    let groups = |t: &str| {
-        t.chars()
-            .scan(0i32, |d, c| {
-                let top = c == '{' && *d == 0;
-                *d += i32::from(c == '{') - i32::from(c == '}');
-                Some(top)
-            })
-            .filter(|&top| top)
-            .count()
-    };
     if head == "newlabel"
         && let Some(key) = args.first()
         && m.out.facts.label_counters.len() < m.cfg.limits.facts
@@ -1118,7 +1106,15 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         let current = m.out.interner.lookup("@currentcounter").and_then(|s| m.env.slot(s)?.meaning.as_macro().cloned());
         let counter = current.map(|mac| m.text_of(&mac.replacement_text)).unwrap_or_default();
         let restyled = !counter.is_empty() && printer_restyled(m, &format!("the{counter}"), 4);
-        let counter = if args.get(1).is_some_and(|data| groups(data) < 4) { counter } else { String::new() };
+        // The code that set the text named its counter beside it (`\refstepcounter`, `\equation`). A text set
+        // elsewhere (`\def\@currentlabel{H1}`) is no number of `\@currentcounter`.
+        let set_in = |name: &str| {
+            let slot = m.out.interner.lookup(name).and_then(|s| m.env.slot(s))?;
+            let files = slot.defs.iter().map(|d| m.out.graph.vertex(*d).map(|v| v.span.file));
+            files.reduce(|a, b| if a == b { a } else { None }).flatten()
+        };
+        let made = set_in("@currentlabel").is_some_and(|file| set_in("@currentcounter") == Some(file));
+        let counter = if made { counter } else { String::new() };
         if !counter.is_empty() || restyled {
             m.out.facts.label_counters.push((key.clone(), counter, restyled));
         }

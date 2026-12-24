@@ -1015,8 +1015,9 @@ pub struct Facts {
     pub colors: crate::fixed::Chunked<ColorDef>,
     /// Every `\item` of the document's files that stepped a list counter, in order.
     pub items: Vec<ListItem>,
-    /// Per label where its `\newlabel` was written: its `\@currentcounter` on TeX Live 2022 (else empty),
-    /// and whether its counter's printer was redefined since `\begin{document}` (as `\appendix` does).
+    /// Per label where its `\newlabel` was written: the counter its number was made of (`\@currentcounter`, empty
+    /// where other code set the number or the kernel names none), and whether that counter's printer was
+    /// redefined since `\begin{document}` (as `\appendix` does).
     #[serde(default)]
     pub label_counters: Vec<(String, String, bool)>,
     /// Every `\color@⟨name⟩` the run formed a control sequence for.
