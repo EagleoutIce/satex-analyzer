@@ -491,6 +491,9 @@ impl Machine<'_> {
     pub(crate) fn scanning_value<T>(&mut self, scan: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let outer = std::mem::take(&mut self.scan_undecided);
         let outer_left = std::mem::take(&mut self.scratch.scan_left);
+        if self.scanning == 0 {
+            self.scratch.scan_skipped = 0;
+        }
         self.scanning += 1;
         let value = scan(self);
         self.scanning -= 1;

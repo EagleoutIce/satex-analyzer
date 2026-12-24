@@ -89,3 +89,24 @@ fn a_document_trace_holds_only_the_documents_steps() {
     assert!(small.limits.iter().all(|l| l.key != "trace"));
     assert!(small.trace.iter().any(|e| e.span.line > 80), "to the last paragraph");
 }
+
+/// Intuition: a pass of `\foreach` costs what the last one did. An undecided `\if` around `\draw` joins its arms within
+/// the pass, so 24 passes part about four times as many paths as 6. Bug pinned: from the 7th pass on the loop was
+/// summarized, and the summary parted 30 times as many paths on unknown coordinates as the 6 passes before it.
+#[test]
+fn a_foreach_around_an_undecided_draw_costs_the_same_per_pass() {
+    if !crate::support::installed() {
+        return;
+    }
+    let run = |passes: u32| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{tikz}}\n\\begin{{document}}\n\\begin{{tikzpicture}}\n\
+             \\foreach \\i in {{1,...,{passes}}}{{\\ifodd\\pdfuniformdeviate100 \\draw (\\i,0)--(\\i,1);\\else\
+             \\draw (\\i,0) circle (1pt);\\fi}}\n\\end{{tikzpicture}}\n\\end{{document}}\n"
+        );
+        Machine::analyze(&source, None, &crate::support::config())
+    };
+    let (few, many) = (run(6), run(24));
+    assert!(many.forks <= 5 * few.forks, "{} forks for 6 passes, {} for 24", few.forks, many.forks);
+    assert!(many.joined_slots <= 6 * few.joined_slots, "{} slots, then {}", few.joined_slots, many.joined_slots);
+}

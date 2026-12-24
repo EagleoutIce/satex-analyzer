@@ -584,7 +584,14 @@ impl<'a> Machine<'a> {
         if n <= limit || scripted {
             return false;
         }
-        let span = self.position_span();
+        self.end_number_scan(text);
+        true
+    }
+
+    /// Gives up a number scan past `limits.scan_forks` undecided choices, `text` the text scan around it
+    /// ([`Machine::scan_spent`]).
+    pub(crate) fn end_number_scan(&mut self, text: Option<usize>) {
+        let (span, limit) = (self.position_span(), self.limits.scan_forks);
         self.diagnose(
             Severity::Assumption,
             "undecided-number",
@@ -595,7 +602,6 @@ impl<'a> Machine<'a> {
             Some(t) => self.scan_stop = Some(t),
             None => self.cut(),
         }
-        true
     }
 
     /// Whether an expanding scan that made `len` tokens is past `limits.expansion_tokens`, which is then recorded. Its text

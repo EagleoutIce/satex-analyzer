@@ -809,10 +809,17 @@ impl<'a> Machine<'a> {
                     // for and did not find gets read whole next time: the commands
                     // in it (`\contentsline`) were never expanded, so no line of it
                     // can be judged by what the run read.
+                    // A file only `\read` took lines of (logreq checks the head of its `.run.xml`)
+                    // is read alike while the lines taken stand: the read saw no other.
+                    let taken = crate::project::overlay::lines_taken(checkpoints.reads(), &at).map(|k| k as usize);
+                    let alike =
+                        |old: &str, new: &str| taken.is_some_and(|k| old.lines().take(k).eq(new.lines().take(k)));
                     let again = text.as_ref().is_none_or(|new| {
                         let old = now.as_deref().unwrap_or_default();
                         looked.iter().any(|p| p.components().eq(at.components()))
-                            && (missing(&at) && !new.trim().is_empty() || others(old, new) || matters(old, new))
+                            && (missing(&at) && !new.trim().is_empty()
+                                || others(old, new)
+                                || !alike(old, new) && matters(old, new))
                     });
                     // A line changed again by a rerun (a label's page that moves on) is
                     // read as the join of both texts: a widening, so the build settles.

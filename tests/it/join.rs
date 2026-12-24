@@ -244,6 +244,34 @@ fn digit_tests_inside_a_number_join_at_its_end() {
     assert!(defined.contains(&"fits".to_string()) && defined.contains(&"h".to_string()), "{defined:?}");
 }
 
+/// Intuition: TeX expands what follows `by 1` to find where the number ends, so after `\fi` the scan reads the next
+/// line's `\if`, and the next. How far it reads is bounded, or every line reads the rest of the document. The count
+/// stays sound: no line and every line may have counted. Bug pinned: steps grew with the square of the lines.
+#[test]
+fn a_number_scan_through_undecided_tests_reads_a_bounded_way() {
+    let steps = |assign: &str, lines: usize| {
+        let analysis = analyze(&format!(
+            "\\def\\m{{\\ifnum\\pdfuniformdeviate2=0 {assign}\\fi}}\n{}\\relax\n\\ifnum\\count1=0 \\def\\none{{}}\\fi\n\
+             \\ifnum\\count1={lines} \\def\\all{{}}\\fi\n\\def\\after{{}}\n",
+            "\\m\n".repeat(lines)
+        ));
+        assert!(crate::support::defined(&analysis, "after"), "{assign}: the run reads on after {lines} lines");
+        if assign.starts_with("\\advance\\count1") {
+            for name in ["none", "all"] {
+                assert!(crate::support::maybe_defined(&analysis, name), "\\{name} after {lines} lines");
+            }
+        }
+        analysis.steps
+    };
+    // few enough to be followed whole
+    steps("\\advance\\count1 by 1", 3);
+    for assign in ["\\advance\\count1 by 1", "\\count1=1", "\\advance\\dimen1 by 1pt", "\\skip1=1pt"] {
+        let (short, long) = (steps(assign, 300), steps(assign, 600));
+        // twice the lines: twice the steps, and a little for the last lines, which read less far
+        assert!(long * 2 <= short * 5, "{assign}: {short} steps for 300 lines, {long} for 600");
+    }
+}
+
 /// Undelimited parameters read an unknown number one digit each: `\count1` at 1000000 or more
 /// prints 7 characters or more, so `#1#2#3` take one each.
 /// Bug: a number nothing bounds was one argument whole (`digits-read-as-one-token`), so `#3` took `\e`
@@ -2056,4 +2084,65 @@ fn a_call_is_answered_only_where_it_reads_the_same() {
     let rows: Vec<_> =
         (rows.iter().zip(&sources)).map(|(r, source)| OneArm { what: r.0, engine: Engine::PdfTeX, source }).collect();
     read_as_either(&rows, None);
+}
+
+/// Intuition: an `\if` in a loop's body whose arms join before the body ends does not decide how often the loop runs.
+/// The count does, and it is known: each pass is followed and only what the arms write differs. Every outcome of a TeX
+/// run lies in the result, from always the first arm to always the second. Bug pinned: the choice was taken for the
+/// loop's own, so after a few passes the count was widened and the rest ran on unknown values.
+#[test]
+fn a_loop_its_undecided_test_does_not_end_is_followed_to_its_end() {
+    const PASSES: u32 = 20;
+    /// Each arm of a two-way choice counts, and a pass makes one.
+    const FORKS: u64 = 2 * PASSES as u64;
+    let flip = r"\ifnum\pdfuniformdeviate2=0 \advance\count2 1 \else\advance\count2 2 \fi";
+    let loops = [
+        // the test after the body, as `\loop`; before it, as `\whiledo`; and a loop in the body
+        format!(r"\def\a{{{flip}\advance\count1 1 \ifnum\count1<{PASSES} \expandafter\a\fi}}\a"),
+        format!(r"\def\a{{\ifnum\count1<{PASSES} {flip}\advance\count1 1 \expandafter\a\fi}}\a"),
+        format!(
+            r"\def\b{{{flip}\advance\count1 1 \advance\count3 1 \ifnum\count3<4 \expandafter\b\fi}}
+              \def\a{{\count3=0 \b\ifnum\count1<{PASSES} \expandafter\a\fi}}\a"
+        ),
+        // the count in the text, as `\foreach` hands it on, and a choice in an arm
+        format!(
+            r"\def\a#1{{{flip}\count1=#1 \ifnum#1<{PASSES} \expandafter\b\expandafter{{\the\count1}}\fi}}
+              \def\b#1{{\count4=#1 \advance\count4 1 \edef\n{{{{\the\count4}}}}\expandafter\a\n}}\a{{1}}"
+        ),
+    ];
+    for source in loops {
+        let analysis = analyze(&format!(
+            r"\count1=0 \count2=0 {source}\edef\n{{\the\count1}}
+              \ifnum\count2={PASSES} \def\least{{}}\fi \ifnum\count2={} \def\most{{}}\fi
+              \ifnum\count2<{PASSES} \def\less{{}}\fi \ifnum\count2>{} \def\more{{}}\fi",
+            2 * PASSES,
+            2 * PASSES
+        ));
+        assert_eq!(last_body(&analysis, "n"), PASSES.to_string(), "{source}");
+        for name in ["least", "most"] {
+            assert!(crate::support::maybe_defined(&analysis, name), "\\{name}: {source}");
+        }
+        for name in ["less", "more"] {
+            assert!(!crate::support::maybe_defined(&analysis, name), "\\{name}: {source}");
+        }
+        for code in ["undecided-loop", "recursion-widened"] {
+            assert!(with_code(&analysis, code).is_empty(), "{:?}: {source}", with_code(&analysis, code));
+        }
+        // the questions after the loop part four times at most
+        assert!(analysis.forks <= FORKS + 8, "{} forks: {source}", analysis.forks);
+    }
+}
+
+/// Intuition: followed passes are bounded. A loop nothing ends, its arms joined each time, is followed for
+/// `limits.loop_steps` steps and then summarized: the run comes to what follows it.
+#[test]
+fn an_endless_loop_whose_arms_join_ends_in_its_summary() {
+    let mut cfg = Config { arm_joins: true, ..crate::support::bare() };
+    cfg.limits.loop_steps = 10_000;
+    let source = format!(
+        "{PRELUDE}\\def\\a{{\\ifnum\\pdfuniformdeviate2=0 \\advance\\count2 1 \\else\\def\\b{{x}}\\fi\\a}}\n\\a\n\\def\\after{{}}\n"
+    );
+    let analysis = Machine::analyze(&source, None, &cfg);
+    // the summary runs the body a few times more
+    assert!(analysis.steps < 5 * cfg.limits.loop_steps, "{} steps", analysis.steps);
 }

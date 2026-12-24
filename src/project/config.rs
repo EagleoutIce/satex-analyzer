@@ -210,6 +210,11 @@ pub struct Limits {
         /// enclosing loop's next pass) counts as another call before such copies are loop passes,
         /// so a body replayed per pass (`\foreach`) is summarized.
     pub loop_copies: u16 = 2,
+    // Measured: a pass of a `\foreach` around `\draw` takes 31,000 steps, its summary 3 million.
+        /// How many steps a loop whose undecided choices all join within a pass (`\foreach` around
+        /// an `\if`) is followed pass by pass, with no source read, before it is summarized. Its
+        /// end does not hang on the choice, and a summary costs as much as many such passes.
+    pub loop_steps: u64 = 4_000_000,
         /// How many runs of the build (latexmk's rounds) the analysis takes to reach the files'
         /// fixpoint. Past them what still changes is unknown. 1 runs once, with no file of an
         /// earlier run.

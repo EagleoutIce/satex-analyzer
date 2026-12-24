@@ -1228,45 +1228,58 @@ pub(crate) type LoopId = (Span, Sym, u64);
 pub(crate) type PassOf = (u64, u32);
 
 /// Per loop, what a path's last pass began with ([`Machine::pass_bound`]) and its lineage.
-/// Every loop keeps an entry (thousands in a thesis) and each head and fork copies the table,
-/// so a persistent map makes that O(log n). Written out sorted, so equal tables serialize alike.
+/// Only loops at the source progress of the last head: past it none of the others is met again
+/// ([`LoopId`]), and a join walks the table. Persistent, since each head and fork copies it.
+/// Written out sorted, so equal tables serialize alike.
 #[derive(Clone, PartialEq)]
-pub(crate) struct LoopBounds(
-    rpds::HashTrieMap<LoopId, (Option<u64>, PassOf), archery::RcK, crate::engine::tex::NameHash>,
-);
+pub(crate) struct LoopBounds {
+    progress: u64,
+    loops: rpds::HashTrieMap<LoopId, (Option<u64>, PassOf), archery::RcK, crate::engine::tex::NameHash>,
+}
 
 impl Default for LoopBounds {
     fn default() -> Self {
-        LoopBounds(rpds::HashTrieMap::new_with_hasher_and_ptr_kind(crate::engine::tex::NameHash))
+        LoopBounds::at(0)
     }
 }
 
 impl LoopBounds {
+    fn at(progress: u64) -> Self {
+        let loops = rpds::HashTrieMap::new_with_hasher_and_ptr_kind(crate::engine::tex::NameHash);
+        LoopBounds { progress, loops }
+    }
+
     pub(crate) fn get(&self, id: &LoopId) -> Option<(Option<u64>, PassOf)> {
-        self.0.get(id).copied()
+        self.loops.get(id).copied()
     }
 
     pub(crate) fn contains(&self, id: &LoopId) -> bool {
-        self.0.contains_key(id)
+        self.loops.contains_key(id)
     }
 
     pub(crate) fn insert(&mut self, id: LoopId, bound: Option<u64>, of: PassOf) {
-        self.0.insert_mut(id, (bound, of));
+        if id.2 != self.progress {
+            *self = LoopBounds::at(id.2);
+        }
+        self.loops.insert_mut(id, (bound, of));
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (LoopId, Option<u64>, PassOf)> + '_ {
-        self.0.iter().map(|(&id, &(b, of))| (id, b, of))
+        self.loops.iter().map(|(&id, &(b, of))| (id, b, of))
     }
 
     /// The same table, not only equal entries: a copy shares it whole.
     fn same(&self, other: &Self) -> bool {
-        self.0.ptr_eq(&other.0)
+        self.loops.ptr_eq(&other.loops)
     }
 
     /// For each loop the larger bound and pass count: the join made as many passes as either.
     fn join(&mut self, other: &Self) {
-        if self.same(other) {
+        if self.same(other) || other.progress < self.progress {
             return;
+        }
+        if other.progress > self.progress {
+            return self.clone_from(other);
         }
         for (id, b, of) in other.iter() {
             let new = match self.get(&id) {
@@ -2169,11 +2182,14 @@ pub(crate) struct At {
     pub(crate) lines: Rc<Vec<String>>,
     pub(crate) lo: usize,
     pub(crate) hi: usize,
+    /// The file whose lines these are, where each line taken is logged as read
+    /// ([`crate::project::overlay::took_lines`]). `None`: its text is logged as read whole.
+    pub(crate) file: Option<Rc<str>>,
 }
 
 impl At {
     fn exact(lines: Rc<Vec<String>>, at: usize) -> At {
-        At { lines, lo: at, hi: at }
+        At { lines, lo: at, hi: at, file: None }
     }
 
     fn closed() -> At {
@@ -2183,7 +2199,7 @@ impl At {
     /// The places it may stand at, each exact: lines up to the text's end, then closed.
     fn places(&self) -> impl Iterator<Item = At> + '_ {
         let open = (self.lo..=self.hi.min(self.lines.len())).filter(|_| self.lo != CLOSED);
-        let open = open.map(|i| At::exact(self.lines.clone(), i));
+        let open = open.map(|i| At { file: self.file.clone(), ..At::exact(self.lines.clone(), i) });
         open.chain((self.hi == CLOSED).then(At::closed))
     }
 }
@@ -2456,6 +2472,8 @@ pub(crate) struct Scratch {
     pub(crate) line_prints: Option<(usize, Vec<(u32, u32)>)>,
     /// A widened conditional's code may leave text past the value being scanned.
     pub(crate) scan_left: bool,
+    /// Undecided conditionals the outermost value scan in flight read past, both arms skipped.
+    pub(crate) scan_skipped: u32,
     /// The call whose arguments are being read, and the typed rests each call site put back after
     /// taking a delimiter to end inside unknown text ([`Machine::unread_rest`]): the same site
     /// meeting its own rest again (a recursion that peels it) forks as one loop head per pair.
@@ -2501,6 +2519,9 @@ pub(crate) struct Scratch {
     /// Per loop point: how often a call met in a copy of its caller's text (an enclosing loop's
     /// next pass replays it) counted as another call ([`Machine::loop_head`]).
     pub(crate) loop_copies: HashMap<LoopId, u32>,
+    /// Where the source stood as a drive's paths last became one, and the steps by then
+    /// ([`Machine::paths_met`]).
+    pub(crate) met: (u64, u64),
     /// The loops whose summary this path continues: never dropped as their re-entry.
     pub(crate) summary_of: Rc<Vec<LoopId>>,
     /// Per loop, what this path's last pass began with ([`Machine::pass_bound`]) and its lineage
@@ -7543,11 +7564,11 @@ mod loop_bounds_tests {
     use crate::engine::tex::{Span, Sym};
 
     fn id(n: u32) -> LoopId {
-        (Span::default(), Sym(n), u64::from(n))
+        (Span::default(), Sym(n), 0)
     }
 
-    /// Every head writes its loop's entry and every fork copies the table, and a run meets
-    /// thousands of loops, so a copy must share the table (no O(n) per head) and a join of two
+    /// Every head writes its loop's entry and every fork copies the table, and code read from one
+    /// place holds many loops, so a copy must share the table (no O(n) per head) and a join of two
     /// copies that wrote nothing must see that at once. Pins the join (per loop the larger bound
     /// and pass count, entries of either side kept) and that the written form does not depend on
     /// the order entries came in, since states are compared written out.
@@ -7569,6 +7590,25 @@ mod loop_bounds_tests {
         assert_eq!(x.get(&id(N)), Some((None, (3, 0))));
         assert_eq!(x.iter().count(), N as usize + 1);
         assert_eq!(up.get(&id(1)), Some((Some(1), (1, 1))), "copies leave the original alone");
+    }
+
+    /// A loop is named by the source read when it was met, so once a path read on, none before is
+    /// met again. Pins a table that kept them all: every join of a long document walked every
+    /// conditional before it, n joins n entries each.
+    #[test]
+    fn loop_bounds_hold_only_the_loops_where_the_source_stands() {
+        let at = |read: u64, n: u32| (Span::default(), Sym(n), read);
+        let mut path = LoopBounds::default();
+        for read in 0..1000 {
+            path.insert(at(read, 1), Some(read), (read, 0));
+            path.insert(at(read, 2), None, (read, 1));
+        }
+        assert_eq!(path.iter().count(), 2);
+        let (mut behind, mut ahead) = (LoopBounds::default(), path.clone());
+        behind.insert(at(5, 1), Some(5), (5, 0));
+        ahead.join(&behind);
+        behind.join(&path);
+        assert!(behind == path && ahead == path, "a join stands at the later place");
     }
 }
 

@@ -3322,6 +3322,114 @@ fn thesis(
     (said_but_steps(&a), graph_and_facts(&a), checkpoints.skipped, (a.build_runs, checkpoints.seeded), kept)
 }
 
+/// Documents whose build files feed the next run each in another way, with the runs a build from nothing takes:
+/// nothing read back but the `.aux`, references, a table of contents, citations, the last page's number, column
+/// widths a `longtable` writes, `cleveref`'s label types, and a label whose page moves once a later one is known.
+fn fed_back() -> Vec<(&'static str, u32, String)> {
+    const WORDS: &str = "Words fill this paragraph so that it has a line or two of text.\n\n";
+    let doc = |preamble: &str, body: String| {
+        format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\\end{{document}}\n")
+    };
+    let each = |n: usize, one: &dyn Fn(usize, usize) -> String| -> String {
+        (1..=n).map(|i| one(i, i % n + 1) + WORDS).collect()
+    };
+    let table = |cell: &str| format!("\\begin{{longtable}}{{ll}}\n{cell} & b\\\\\n\\end{{longtable}}\n");
+    let cited: String = (1..=4).map(|i| format!("\\bibitem{{k{i}}} Author {i}, Title.\n")).collect();
+    vec![
+        ("plain", 2, doc("", WORDS.repeat(12))),
+        (
+            "references",
+            2,
+            doc(
+                "",
+                each(6, &|i, to| {
+                    format!("\\section{{S{i}}}\\label{{s{i}}}\nSee \\ref{{s{to}}} on \\pageref{{s{to}}}.\n\n")
+                }),
+            ),
+        ),
+        ("contents", 2, doc("", format!("\\tableofcontents\n{}", each(6, &|i, _| format!("\\section{{S{i}}}\n"))))),
+        (
+            "citations",
+            2,
+            doc(
+                "",
+                format!(
+                    "{}\\begin{{thebibliography}}{{9}}\n{cited}\\end{{thebibliography}}\n",
+                    each(4, &|i, _| format!("A claim \\cite{{k{i}}}.\n\n"))
+                ),
+            ),
+        ),
+        (
+            "last page",
+            2,
+            doc("\\usepackage{lastpage}\n", each(4, &|_, _| "Page of \\pageref{LastPage}.\\clearpage\n".to_string())),
+        ),
+        (
+            "longtable",
+            2,
+            doc(
+                "\\usepackage{longtable}\n",
+                format!("{}{WORDS}{}{WORDS}", table("longer cell"), table("wide wide wide")),
+            ),
+        ),
+        (
+            "cleveref",
+            2,
+            doc(
+                "\\usepackage{cleveref}\n",
+                each(5, &|i, to| format!("\\section{{S{i}}}\\label{{s{i}}}\n\\Cref{{s{to}}} says so.\n\n")),
+            ),
+        ),
+        (
+            "a label that moves",
+            3,
+            doc(
+                "\\makeatletter\n",
+                format!(
+                    "{WORDS}\\@ifundefined{{r@late}}{{}}{{\\clearpage}}\n\\section{{Early}}\\label{{early}}\n{WORDS}\\section{{Late}}\\label{{late}}\nEarly is on \\pageref{{early}}.\n\n{WORDS}"
+                ),
+            ),
+        ),
+    ]
+}
+
+/// Intuition: a rerun of the build may go on from a state of the run before only where every read since gives what
+/// it gave then, so a build whose reruns do that says what a build says whose every run runs its body in full
+/// (`cache.rejoin: false`): the same runs, findings, facts and graph, the same files written. And it never takes
+/// more steps for it. Over documents that feed each kind of build file back ([`fed_back`]).
+/// Pins the runs each takes from nothing, so a change that adds a run (or drops one the document needs) shows.
+#[test]
+fn a_build_that_rejoins_says_what_one_run_in_full_says() {
+    if !installed() {
+        return;
+    }
+    let dir =
+        crate::support::tmp_root().join(format!("incremental-fed-back-{}-{}", std::process::id(), THREAD.with(|t| *t)));
+    let build = |text: &str, rejoin: bool| {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        std::fs::write(&main, text).unwrap();
+        let mut cfg = crate::support::config();
+        (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
+        let mut checkpoints = Checkpoints::new(&cfg);
+        let a = Machine::build(&mut checkpoints, text, &main, &cfg, false);
+        satex::project::overlay::clear();
+        let written: Vec<String> = a.written.iter().map(|w| format!("{w:?}")).collect();
+        (a.build_runs, said_but_steps(&a), graph_and_facts(&a), written, checkpoints.ran.0, checkpoints.skipped)
+    };
+    for (name, runs, text) in fed_back() {
+        let (rejoined, full) = (build(&text, true), build(&text, false));
+        assert_eq!(full.5, 0, "{name}: a run in full skips nothing");
+        assert_eq!((rejoined.0, full.0), (runs, runs), "{name}: build runs");
+        assert_eq!(first_difference(&rejoined.1, &full.1), None, "{name}: what the build says");
+        assert_eq!(rejoined.2, full.2, "{name}: graph and facts");
+        assert_eq!(rejoined.3, full.3, "{name}: files written");
+        assert!(rejoined.4 <= full.4, "{name}: the last run took {} steps itself, in full {}", rejoined.4, full.4);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A thesis's rerun meets the run before by the numbers it seeded from it, and no run is seeded that cannot meet its
 /// last. Pins two bugs: (1) the run after the first, which found the `.aux` files the first looked for in vain, was
 /// seeded with all of the first run's vertices though no state of that run can be met (they stood unmade in the

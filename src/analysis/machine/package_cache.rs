@@ -3977,6 +3977,8 @@ impl Machine<'_> {
                 lines: Rc::new(relocated(lines, |path| roots.decode(path))),
                 lo: *lo,
                 hi: *hi,
+                // The replay logs the load's files as read whole.
+                file: None,
             };
             let streams = patched(&from.streams, &lists.streams);
             self.streams =

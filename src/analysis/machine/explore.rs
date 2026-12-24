@@ -813,6 +813,7 @@ impl Machine<'_> {
             if idle && paths.shelved.is_empty() {
                 self.env.unfork(fork);
                 paths.heads.clear();
+                self.paths_met(&mut paths);
             } else if idle {
                 // Only dropped paths wait. Rebase them and the recursion summaries onto the running path's state, so later forks start
                 // here, not at the error's command. Otherwise a join compares everything the document did since.
@@ -838,6 +839,28 @@ impl Machine<'_> {
         (self.script, self.choices, self.runs, self.replayable) = outer;
         (self.unit, self.lone) = outer_unit;
         self.enclosing_unknown_arm = enclosing;
+    }
+
+    /// All paths of a drive are one again: no arm left a loop it met, so the run itself decides
+    /// whether another pass comes (`\foreach` around an undecided `\if`), and that pass is a call
+    /// of its own. Such passes start from the exact join of the last one, where a summary leaves
+    /// the rest to run on unknown text: pgf parted 30 times as many paths on it as in 6 passes.
+    /// Past `limits.loop_steps` steps with no source read, they count as passes.
+    fn paths_met(&mut self, paths: &mut Paths) {
+        if self.source_progress > self.scratch.met.0 {
+            self.scratch.met = (self.source_progress, self.out.steps);
+        }
+        if self.out.steps.saturating_sub(self.scratch.met.1) >= self.limits.loop_steps {
+            return;
+        }
+        for l in paths.loops.drain(..).chain(paths.stopped.drain(..)) {
+            self.scratch.loop_copies.remove(&l.id);
+            self.scratch.loop_summaries.remove(&l.id);
+            // A later summary would else be taken for one this path already carries.
+            if self.scratch.summary_of.contains(&l.id) {
+                Rc::make_mut(&mut self.scratch.summary_of).retain(|&id| id != l.id);
+            }
+        }
     }
 
     /// The running path as it stands, over `fork`.

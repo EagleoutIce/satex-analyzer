@@ -905,6 +905,11 @@ impl Machine<'_> {
             self.scan_undecided = true;
             // Code in an arm may end the number: what it leaves follows the scan.
             self.scratch.scan_left |= !plain;
+            // The next conditional may stand on the next line, and so on to the end of the document.
+            self.scratch.scan_skipped += 1;
+            if self.limits.scan_forks != 0 && self.scratch.scan_skipped > self.limits.scan_forks {
+                self.end_number_scan(None);
+            }
         } else if plain {
             let texts: Vec<&[Token]> = arms.iter().map(Vec::as_slice).collect();
             let left = self.unknown_text(Unk::Of(&texts), span);

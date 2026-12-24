@@ -435,10 +435,20 @@ impl<'a> Machine<'a> {
         self.out.facts.raw_read.insert(path.display().to_string());
         // The first `\read` takes the text ([`Machine::open_in`]).
         self.register_file(path.display().to_string(), LoadKind::Input);
-        let bytes = crate::project::overlay::read_bytes(&path).unwrap_or_default();
-        let text = self.pick_text(by, span, crate::engine::source::decode(&bytes));
+        let bytes = crate::project::overlay::read_held(&path).unwrap_or_default();
+        let text = crate::engine::source::decode(&bytes);
+        // One text with every line known is read line by line: the run sees the lines it takes
+        // and no more. A join of runs (a choice of texts or lines, an unknown line) is read whole.
+        let file = match text.chars().any(crate::engine::tex::written_join) {
+            true => {
+                crate::project::overlay::noted(&path);
+                None
+            }
+            false => Some(Rc::from(path.display().to_string())),
+        };
+        let text = self.pick_text(by, span, text);
         let lines = text.lines().map(str::to_string).collect();
-        Rc::make_mut(&mut self.streams).insert(n, Rc::new(vec![At::exact(Rc::new(lines), 0)]));
+        Rc::make_mut(&mut self.streams).insert(n, Rc::new(vec![At { file, ..At::exact(Rc::new(lines), 0) }]));
     }
 
     pub fn take_stream_line(&mut self, stream: i64) -> Option<String> {
@@ -446,16 +456,23 @@ impl<'a> Machine<'a> {
         self.use_stream(stream);
         // Lines stay shared, only the position moves, so a snapshot costs nothing however long the file is.
         let texts = Rc::make_mut(&mut self.streams).get_mut(&stream)?;
-        let [At { lines, lo: next, hi }] = &mut Rc::make_mut(texts)[..] else { return None };
+        let [At { lines, lo: next, hi, file }] = &mut Rc::make_mut(texts)[..] else { return None };
         if next != hi {
             return None;
         }
         let Some(line) = lines.get(*next).cloned() else {
+            // A read past the last line saw how many lines the file has: all of it.
+            if let Some(file) = file {
+                crate::project::overlay::noted(std::path::Path::new(&**file));
+            }
             self.close_in(Some(stream));
             return None;
         };
         *next += 1;
         *hi = *next;
+        if let Some(file) = file {
+            crate::project::overlay::took_lines(std::path::Path::new(&**file), &lines[..*next]);
+        }
         // An unknown line stands for any number of lines, none too: the stream may stand on it, after it, or past the end ([`unknown_line`]).
         if is_unknown_line(&line) {
             *next -= 1;
@@ -475,7 +492,7 @@ impl<'a> Machine<'a> {
     /// the stream holds it. Where no more paths may part, it is an unknown line: any lines, none too.
     pub(super) fn choose_stream_line(&mut self, stream: i64) {
         loop {
-            let Some([At { lines, lo, hi }]) = self.streams.get(&stream).map(|t| &t[..]) else { return };
+            let Some([At { lines, lo, hi, .. }]) = self.streams.get(&stream).map(|t| &t[..]) else { return };
             let Some(line) = (lo == hi).then(|| lines.get(*lo)).flatten() else { return };
             if !line.contains(crate::engine::tex::LINE_OR) {
                 return;
@@ -493,7 +510,7 @@ impl<'a> Machine<'a> {
                 None => crate::engine::tex::UNKNOWN_ANY.to_string(),
             };
             let Some(texts) = Rc::make_mut(&mut self.streams).get_mut(&stream) else { return };
-            let [At { lines, lo, hi }] = &mut Rc::make_mut(texts)[..] else { return };
+            let [At { lines, lo, hi, .. }] = &mut Rc::make_mut(texts)[..] else { return };
             if chosen.is_empty() {
                 (*lo, *hi) = (at + 1, at + 1);
                 self.source_progress += 1;

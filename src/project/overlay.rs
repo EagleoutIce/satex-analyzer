@@ -50,6 +50,10 @@ pub enum Asked {
     Variable,
     /// The zone the clock on the wall shows ([`zone`]).
     Zone,
+    /// A file's text as a `\read` stream holds it, any line of it yet to take: its [`fingerprint`] ([`read_held`]).
+    Held,
+    /// The first lines of a file, as many as a `\read` stream took ([`took_lines`]): their [`lines_print`].
+    Lines(u32),
 }
 
 /// What a run read, or only looked for: where, what it asked, and what it found.
@@ -85,7 +89,7 @@ impl Read {
 
     /// Whether it read a file's text.
     pub fn text(&self) -> bool {
-        self.asked == Asked::Text
+        matches!(self.asked, Asked::Text | Asked::Held)
     }
 
     /// Whether it is of a build file, or one the run wrote: the run's own output.
@@ -96,7 +100,9 @@ impl Read {
     /// What a run finds now.
     fn found(&self) -> u64 {
         match self.asked {
-            Asked::Text => fingerprint(&self.path),
+            Asked::Text | Asked::Held => fingerprint(&self.path),
+            Asked::Lines(k) => read_bytes_unlogged(&self.path)
+                .map_or(0, |b| lines_print(crate::engine::source::decode(&b).lines().take(k as usize), k)),
             Asked::There => presence(&self.path),
             Asked::Exists => u64::from(self.path.exists()),
             Asked::Own => own_presence(&self.path),
@@ -465,6 +471,66 @@ pub fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     let bytes = read_bytes_unlogged(path);
     push(path, Asked::Text, || bytes.as_ref().map_or(0, |b| print_of(b)));
     bytes
+}
+
+/// [`read_bytes`] for a `\read` stream: the text counts as read whole while the stream may take any line
+/// of it, and [`took_lines`] says how far it went.
+pub fn read_held(path: &Path) -> std::io::Result<Vec<u8>> {
+    let bytes = read_bytes_unlogged(path);
+    push(path, Asked::Held, || bytes.as_ref().map_or(0, |b| print_of(b)));
+    bytes
+}
+
+/// One more line into a print of a file's first lines.
+fn line_print(before: u64, line: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (before, line).hash(&mut hasher);
+    hasher.finish().max(1)
+}
+
+/// The print of a file's first `k` lines, `lines`. 0 where it has fewer: a stream there met the end.
+fn lines_print<'l>(lines: impl Iterator<Item = &'l str>, k: u32) -> u64 {
+    let (mut print, mut n) = (1, 0);
+    for line in lines {
+        (print, n) = (line_print(print, line), n + 1);
+    }
+    if n == k { print } else { 0 }
+}
+
+/// Notes that a `\read` stream took the last of `lines`, the first lines of `path`: all the run saw of the
+/// file there. The entry of the line before moves on, so a file read to line k leaves one entry per stretch
+/// of the log, not k.
+pub fn took_lines(path: &Path, lines: &[String]) {
+    let (k, Some(last)) = (lines.len() as u32, lines.last()) else { return };
+    LOG.with_borrow_mut(|log| {
+        let Some(log) = log.as_mut() else { return };
+        match log.last_mut() {
+            Some(r) if r.asked == Asked::Lines(k - 1) && r.path == path => {
+                (r.asked, r.print) = (Asked::Lines(k), line_print(r.print, last));
+            }
+            _ => log.push(Read {
+                path: path.to_path_buf(),
+                asked: Asked::Lines(k),
+                print: lines_print(lines.iter().map(String::as_str), k),
+            }),
+        }
+    });
+}
+
+/// How many of its first lines the `\read` streams of a run with log `reads` took of the file at `path`, when
+/// that is all the run read of its text. `None` for a file read otherwise too (`\input`, its size, a stream
+/// that met its end), and for one no stream read.
+pub fn lines_taken(reads: &[Read], path: &Path) -> Option<u32> {
+    let mut taken = None;
+    for r in reads.iter().filter(|r| r.path.components().eq(path.components())) {
+        match r.asked {
+            Asked::Text => return None,
+            Asked::Lines(k) => taken = taken.max(Some(k)),
+            _ => {}
+        }
+    }
+    taken
 }
 
 fn read_bytes_unlogged(path: &Path) -> std::io::Result<Vec<u8>> {

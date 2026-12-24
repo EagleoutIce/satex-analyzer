@@ -5059,6 +5059,44 @@ fn the_build_reruns_only_for_what_it_read() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// A `\read` sees the lines it takes and no more: logreq reads three lines of the `.run.xml` it then writes
+/// anew, to check who wrote it. A change below the lines taken is not a reason for another run, one in a
+/// line taken is, and a read past the last line saw the whole file (how many lines it has).
+/// Bug: any changed line without a backslash counted as read, so biblatex documents took a run that read
+/// what the run before had read and changed nothing.
+#[test]
+fn a_build_file_read_by_lines_reruns_for_those_lines() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-build-lines-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |name: &str, source: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, source).unwrap();
+        Machine::analyze(source, Some(&path), &crate::support::config())
+    };
+    // Each run writes `head` and a second line that tells the first run from the later ones.
+    let wrote = "\\closein2 \\immediate\\openout1=\\jobname.lof \\immediate\\write1{head}\\immediate\\write1{\\ifdefined\\Head later\\else first\\fi}\\immediate\\closeout1 \\edef\\Line{\\ifdefined\\Tail\\Tail\\fi}\n";
+    let took = |reads: &str| format!("\\openin2=\\jobname.lof \\ifeof2 \\else{reads}\\fi{wrote}");
+    // The first run finds no file, the second reads `head` and changes the line below it only.
+    let head = run("head.tex", &took("\\read2 to\\Head "));
+    assert_eq!(head.build_runs, 2);
+    // The second line read too: the third run reads `later` there.
+    let both = run("both.tex", &took("\\read2 to\\Head \\read2 to\\Tail "));
+    assert_eq!(both.build_runs, head.build_runs + 1);
+    assert_eq!(crate::support::body(&both, "Line").trim(), "later");
+    // A read past the last line: the second run meets the end after one line, the third finds a second line
+    // there, which only the whole file's text told it.
+    let end = run(
+        "end.tex",
+        "\\def\\Lines{one}\\openin2=\\jobname.lof \\ifeof2 \\else\\read2 to\\Head \\read2 to\\Tail \\ifeof2 \\else\\def\\Lines{two}\\fi\\fi\\closein2 \\immediate\\openout1=\\jobname.lof \\immediate\\write1{head}\\ifdefined\\Head \\immediate\\write1{\\Lines}\\fi\\immediate\\closeout1\n",
+    );
+    assert_eq!(crate::support::body(&end, "Lines"), "two");
+    assert_eq!(end.build_runs, both.build_runs + 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// The loop checks only end loops TeX never leaves, so watching
 /// them always (`limits.loop_watch_after: 0`) or on demand (the default) gives
 /// the same build: the same runs and the same joined lines. Bug:
