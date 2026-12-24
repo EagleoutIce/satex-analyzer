@@ -73,12 +73,12 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `perf` **Lint phase.** Lint results are cached with the run, and `--stats` is served from the stored run. [`85bd7ef`](https://github.com/EagleoutIce/satex-analyzer/commit/85bd7ef) [`e58f532`](https://github.com/EagleoutIce/satex-analyzer/commit/e58f532)
 - `perf` **xcolor.** `\multicolumn` keeps column widths known, so `xcolor.dtx` runs about 35 times faster. [`3729904`](https://github.com/EagleoutIce/satex-analyzer/commit/3729904)
 - `perf` **Cached names.** Typed names are stored with the caches, which saves their rebuild per probe. [`0fd1549`](https://github.com/EagleoutIce/satex-analyzer/commit/0fd1549)
-- `feat` **Every package key.** `satex query pgfkeys` lists keyval, kvoptions, xkeyval and l3keys keys too, with their choices, defaults, value rules and declaring line. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
+- `feat` **Every package key.** `satex query keys` (was `pgfkeys`, which still works) lists keyval, kvoptions, xkeyval and l3keys keys too, with their choices, defaults, value rules and declaring line. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
 - `fix` **Package options.** `controls` lists the options a package passes on or reads through kvoptions or l3keys, and finds a switch by any spelling. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c) [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
 - `feat` **Fewer commands.** `summary`, `scope`, `explain`, `controls`, `tokens`, `updates` and `clones` are `satex query` names, and the old commands stay hidden for one release. [`3159a2c`](https://github.com/EagleoutIce/satex-analyzer/commit/3159a2c)
 - `fix` **Option defaults.** `controls` marks the options a package's `\ExecuteOptions` runs as `(default)`.
 - `fix` **Setter keys.** `options` lists the keys of `\KOMAoptions`, beamer's `frame`, `\chemsetup` and other setters that dispatch through a scratch macro.
-- `feat` **Key handlers.** `pgfkeys` names the target of `.store in`, `.forward to`, `.link` and `.search also`, and the initial value of l3keys and keyval keys.
+- `feat` **Key handlers.** `keys` names the target of `.store in`, `.forward to`, `.link` and `.search also`, and the initial value of l3keys and keyval keys.
 - `fix` **Key options.** `controls` lists options of l3keys modules named unlike their package and no xkeyval keys outside the file's family, and marks `key=value` options as given.
 - `feat` **Feature models.** `satex query feature-model` lists a package's options and keys and what each implies, overrides or excludes, also as UVL or DOT.
 - `perf` **Sandbox budgets.** Probe and key runs count the work of joining paths as steps, so hyperref's feature model is about 40 times faster (603 s to 13 s).
@@ -218,6 +218,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Site and docs
 
+- `docs` **Short README.** The README holds the install, the main commands and links. Details moved to the wiki.
 - `docs` **How SaTeX works.** The wiki page steps through one example run, with a sidebar map and challenge labels. [`e309716`](https://github.com/EagleoutIce/satex-analyzer/commit/e309716)
 - `docs` **Core ideas.** How SaTeX works opens with seven core ideas, each with an example and its limits.
 - `docs` **Pages checked.** Docs are checked for flags the program lacks and for paragraphs repeated on two pages. [`e66665b`](https://github.com/EagleoutIce/satex-analyzer/commit/e66665b) [`4fdbe42`](https://github.com/EagleoutIce/satex-analyzer/commit/4fdbe42)
