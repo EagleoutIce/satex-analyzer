@@ -5,11 +5,10 @@
 // findings, PDF and text of the project open now.
 //   node doc/site/chaos.mjs http://127.0.0.1:8013/        (ONLY=switch,typing to pick)
 // Env: CHROME, SHOTS=dir for screenshots, SETTLE_MS (default 300000), TRACE=1 for the steps, TMPDIR for the browser profile.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { scratchDir } from './profile.mjs';
+import { chromium, scratchDir } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8013/';
 const play = `${base}play/`;
@@ -21,12 +20,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`); };
 
-function chromium() {
-  if (process.env.CHROME) return process.env.CHROME;
-  const root = join(homedir(), '.cache/ms-playwright');
-  const dirs = existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse() : [];
-  return dirs.map((d) => ['chrome-linux64/chrome', 'chrome-linux/chrome'].map((c) => join(root, d, c)).find(existsSync)).find(Boolean);
-}
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium (set CHROME)'); process.exit(0); }
 const profile = scratchDir();
@@ -133,6 +126,8 @@ async function answered(t, what, act) {
 const exampleClick = (t, ex) => t.js(`document.querySelector('#play-examples [data-example="${ex}"]').click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('#play-replace[open] button[value=replace]')?.click();`);
 const focusEnd = (t) => t.js(`const c = document.querySelector('.cm-content'); c.focus(); const v = c.cmView?.view; return 1;`).then(() => t.key('End', 2, 'End'));
 const type = async (t, text) => { for (const ch of text) await t.send('Input.insertText', { text: ch }); };
+/** The browser drops what the page kept: its database and caches. */
+const dropCaches = () => A.js(`indexedDB.deleteDatabase('satex-playground'); for (const k of await caches.keys()) await caches.delete(k); return 1`).catch(() => {});
 const run = async (name, f) => {
   if (only && name !== 'boot' && !only.includes(name)) return;
   const t0 = Date.now();
@@ -285,7 +280,7 @@ await run('network', async () => {
   events.push(handler);
   await A.send('Fetch.enable', { patterns });
   await A.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-  await A.js(`indexedDB.deleteDatabase('satex-playground'); for (const k of await caches.keys()) await caches.delete(k); return 1`).catch(() => {});
+  await dropCaches();
   for (const ex of ['context.tex', 'option-clash.tex', 'spacing.tex']) await answered(A, `network-fail ${ex}`, () => exampleClick(A, ex));
   let h = await settle(A, 'network-fail');
   consistent('network-fail', h, { example: 'spacing.tex' });
@@ -352,7 +347,7 @@ await run('reload', async () => {
 await run('evict', async () => {
   // the browser drops the kept caches while the page runs: the next start fetches again
   await exampleClick(A, 'thesis.tex');
-  await A.js(`indexedDB.deleteDatabase('satex-playground'); for (const k of await caches.keys()) await caches.delete(k); return 1`).catch(() => {});
+  await dropCaches();
   await A.send('Page.reload', { ignoreCache: true });
   const h = await settle(A, 'evict');
   consistent('evict', h, {});

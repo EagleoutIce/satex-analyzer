@@ -831,7 +831,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       e.addEventListener('change', () => commit());
       return e;
     };
-    const balanced = (t: string) => { let d = 0; for (const m of t.replace(/\\./g, '').matchAll(/[{}]/g)) if ((d += m[0] === '{' ? 1 : -1) < 0) return false; return d === 0; };
     /** The value's widget for key `k`: `change(v)` with the new value (null: none). */
     function widget(k: string, v: string | null, change: (v: string | null) => void): HTMLElement[] {
       const type = byName.get(k)?.type ?? (v == null ? 'flag' : 'text');

@@ -2,22 +2,13 @@
 // diagnostics after opening an example, and of a hover, a completion, the explain panel's query, the typeset
 // pane's query and a code action, each for thesis.tex and hello.tex. Also how many `run` messages the worker got.
 // No build lock; give it at most 300 s: `timeout 300 node doc/site/latency.mjs http://localhost:8000/`.
-import { existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { scratchDir } from './profile.mjs';
+import { chromium, scratchDir } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 const TRIES = Number(process.env.TRIES ?? 5);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function chromium() {
-  if (process.env.CHROME) return process.env.CHROME;
-  const root = join(homedir(), '.cache/ms-playwright');
-  const dirs = existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse() : [];
-  return dirs.map((d) => ['chrome-linux64/chrome', 'chrome-linux/chrome'].map((c) => join(root, d, c)).find(existsSync)).find(Boolean);
-}
 
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium (set CHROME)'); process.exit(0); }

@@ -6,16 +6,19 @@
 //   node doc/site/test.mjs file:///path/to/site-out/
 // QUICK=1 checks a sample of the packages offered on demand, for the edit loop.
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUIET } from './quiet.mjs';
-import { scratchDir, slow } from './profile.mjs';
+import { chromium, scratchDir, slow } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
-const bytes = async (url) => base.startsWith('file:') ? readFileSync(fileURLToPath(base + url)) : new Uint8Array(await (await fetch(base + url)).arrayBuffer());
+const local = base.startsWith('file:'); // a site opened from disk: nothing is fetched, the bytes are handed over
+const bytes = async (url) => local ? readFileSync(fileURLToPath(base + url)) : new Uint8Array(await (await fetch(base + url)).arrayBuffer());
+/** A bundle's bytes for a site on disk, else none: the engine fetches it. */
+const packedBytes = async (entry) => local ? bytes(entry.bundle) : undefined;
+const served = async (src) => local ? existsSync(fileURLToPath(base + src)) : (await fetch(base + src).catch(() => ({}))).ok;
 const text = async (url) => new TextDecoder().decode(await bytes(url));
 const load = async (url, code) => {
   const module = globalThis.module = { exports: {} };
@@ -42,7 +45,7 @@ const store = {
 };
 const engine = SatexEngine(createSatex, () => {}, store);
 let t = performance.now();
-const given = base.startsWith('file:') ? { js: undefined, wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {};
+const given = local ? { js: undefined, wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {};
 const { samples, imported } = await engine.init(base, manifest, given);
 console.log(`init: ${Math.round(performance.now() - t)} ms, ${imported.lines.map((l) => l[1]).join(' ')}`);
 // The bundles a document's files name (a package or class), and those they need, not loaded into `have` yet:
@@ -61,7 +64,7 @@ const fetchedHere = new Set();
 const fetchFor = async (eng, kernel, files) => {
   const entries = needed(kernel, files, fetchedHere);
   entries.forEach((e) => fetchedHere.add(e.id));
-  await eng.bundles(base, entries, base.startsWith('file:') ? await Promise.all(entries.map((e) => bytes(e.bundle))) : undefined);
+  await eng.bundles(base, entries, local ? await Promise.all(entries.map((e) => bytes(e.bundle))) : undefined);
   return entries;
 };
 // a sample's magic comment names its engine, as the page's `engineOf` reads it: plain TeX runs on its own kernel
@@ -69,7 +72,7 @@ const kernelOf = (text) => /^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*tex\b/m.test(te
 const kernelsLoaded = new Set([manifest.kernels[0].id]);
 for (const name of manifest.samples) {
   const kernel = kernelOf(samples[name]);
-  if (!kernelsLoaded.has(kernel.id)) { kernelsLoaded.add(kernel.id); await engine.bundle(base, kernel, base.startsWith('file:') ? await bytes(kernel.bundle) : undefined); }
+  if (!kernelsLoaded.has(kernel.id)) { kernelsLoaded.add(kernel.id); await engine.bundle(base, kernel, await packedBytes(kernel)); }
   await fetchFor(engine, kernel, [name, ...(manifest.projects?.[name] ?? [])]);
   const run = await engine.run([...kernel.args, '-v', 'lint', '-f', name], { [`/work/${name}`]: new TextEncoder().encode(samples[name]) });
   const out = run.lines.filter((l) => l[0] === 'out').map((l) => l[1]);
@@ -98,7 +101,7 @@ for (const name of manifest.samples) {
 // own: a visitor may choose any kernel first, so a bundle never counts on another one's files.
 for (const entry of manifest.kernels.slice(1)) {
   t = performance.now();
-  const packed = base.startsWith('file:') ? await bytes(entry.bundle) : undefined;
+  const packed = await packedBytes(entry);
   await engine.bundle(base, entry, packed); // the packages below are loaded on it
   const alone = SatexEngine(createSatex, () => {});
   await alone.init(base, manifest, given);
@@ -122,7 +125,7 @@ check('microtype is offered on demand', !!micro && micro.size < 2 ** 20, micro ?
 check('the first download stays small', manifest.kernels[0].size < 8 * 2 ** 20, `${manifest.kernels[0].size} bytes`);
 if (micro) check('microtype is missing before its bundle', unresolved(await packageRun('microtype', manifest.kernels[0]), 'microtype'));
 t = performance.now();
-for (const entry of offered) await engine.bundle(base, entry, base.startsWith('file:') ? await bytes(entry.bundle) : undefined);
+for (const entry of offered) await engine.bundle(base, entry, await packedBytes(entry));
 const stillMissing = [];
 // QUICK=1 (the edit loop): every 8th package; the full run, before a push, all of them
 const sampled = offered.filter((p) => !p.label.endsWith('.cls')).filter((_, i) => !process.env.QUICK || i % 8 === 0);
@@ -138,7 +141,7 @@ check(`${sampled.length} of ${offered.length} packages on demand resolve`, offer
 // Its findings are the ones the build found against the whole installation.
 {
   const second = (await load(null, manifest.worker))(await load(manifest.js));
-  const { samples: texts } = await second.init(base, manifest, base.startsWith('file:') ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
+  const { samples: texts } = await second.init(base, manifest, local ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
   const home = await text('index.html');
   const tabs = [...home.matchAll(/<button role="tab"[^>]*id="ex-tab-\d+">([^<]+)<\/button>/g)].map((m) => m[1]).filter((n) => n.endsWith('.tex'));
   // each example panel's own data, not the live showcase's before them
@@ -234,12 +237,12 @@ check('landing shows no static command output', !/<pre class="output"|\$ satex q
 // the showcase: every image sized (no layout shift) and served, in both themes
 const shotImgs = [...landing.matchAll(/<img src="(showcase\/[^"]+)" width="\d+" height="\d+"/g)].map((m) => m[1]);
 const shotMissing = [];
-for (const src of shotImgs.flatMap((s) => [s, s.replace(/png$/, 'webp'), s.replace(/png$/, 'avif')])) if (!(base.startsWith('file:') ? existsSync(fileURLToPath(base + src)) : (await fetch(base + src).catch(() => ({}))).ok)) shotMissing.push(src);
+for (const src of shotImgs.flatMap((s) => [s, s.replace(/png$/, 'webp'), s.replace(/png$/, 'avif')])) if (!await served(src)) shotMissing.push(src);
 check('landing showcase images are sized and served', shotImgs.length >= 4 && shotImgs.length % 2 === 0 && !shotMissing.length, shotMissing.join(' '));
 // its videos are sized, lazy (no source until site.js loads one) and served in both formats; each try-it link names its widget
 const shotVideos = [...landing.matchAll(/<video class="shot-video[^"]*" width="\d+" height="\d+" muted playsinline preload="none"[^>]* data-src="([^"]+)"><\/video>/g)].map((m) => m[1]);
 const videoMissing = [];
-for (const src of shotVideos.flatMap((s) => [`${s}.webm`, `${s}.mp4`])) if (!(base.startsWith('file:') ? existsSync(fileURLToPath(base + src)) : (await fetch(base + src).catch(() => ({}))).ok)) videoMissing.push(src);
+for (const src of shotVideos.flatMap((s) => [`${s}.webm`, `${s}.mp4`])) if (!await served(src)) videoMissing.push(src);
 check('landing showcase videos are sized, lazy and served', shotVideos.length >= 2 && !videoMissing.length, videoMissing.join(' '));
 check('landing try-it links open their widget', [...landing.matchAll(/class="shot-try" href="play\/index\.html#([^"]+)"/g)].filter((m) => /&amp;widget=/.test(m[1])).length >= 6);
 // every command of every example comes with what satex query explain says of it
@@ -259,13 +262,6 @@ check('explain records charge no hook to \\twice', !(exData.flatMap((d) => d.cs[
 await browser();
 process.exit(failed ? 1 : 0);
 
-
-function chromium() {
-  if (process.env.CHROME) return process.env.CHROME;
-  const root = join(homedir(), '.cache/ms-playwright');
-  const dirs = existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse() : [];
-  return dirs.map((d) => ['chrome-linux64/chrome', 'chrome-linux/chrome'].map((c) => join(root, d, c)).find(existsSync)).find(Boolean);
-}
 
 async function browser() {
   const chrome = chromium();

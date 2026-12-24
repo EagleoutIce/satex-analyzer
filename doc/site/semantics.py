@@ -14,8 +14,6 @@ where deriving with fun match if then else let have show from by do return at us
 partial unsafe noncomputable attribute macro syntax notation infix infixl infixr prefix postfix set_option import export termination_by
 decreasing_by calc obtain rcases intro intros exact apply simp rfl cases induction unfold rw constructor omega decide refine
 exists fun· λ ∀ ∃ extends Type Prop Sort suffices nomatch nofun for unless mut deriving_handler local scoped""".split())
-TACTICS_ONLY = {"exact", "apply", "simp", "rfl", "cases", "induction", "unfold", "rw", "constructor", "omega", "decide", "intro", "intros",
-                "refine", "obtain", "rcases", "exists", "using", "simp_all", "contradiction", "assumption", "specialize", "subst", "split"}
 
 
 class Missing(Exception):
@@ -154,7 +152,7 @@ class Source:
                 name = m.group("n")
                 if m.group(1) in ("inductive", "structure", "class"):
                     kind_block = None
-                full = self.full(ns, name)
+                full = self.env.resolve(name, ns, ())
                 if full:
                     self.anchors.setdefault(i, []).append(full)
                     if m.group(1) in ("inductive", "structure", "class"):
@@ -174,14 +172,6 @@ class Source:
                     f = re.match(r"\s+(?:\(?([\w']+)\)?)\s*(?:\([^)]*\)\s*)*:", line)
                     if f and not s.startswith(("deriving", "--", "/-")) and f"{owner}.{f.group(1)}" in env.by:
                         self.anchors.setdefault(i, []).append(f"{owner}.{f.group(1)}")
-
-    def full(self, ns, name):
-        """The declaration's full name: inside `ns`, `Foo.bar` is `ns.Foo.bar`; a `_root_` prefix or an absent one falls back."""
-        for k in range(len(ns), -1, -1):
-            f = ".".join(ns[:k] + [name])
-            if f in self.env.by:
-                return f
-        return None
 
 
 SECTION = re.compile(r"(§§?|\bSEM §§?)\s*(\d+(?:\.\d+)?)((?:\s*[–-]\s*\d+|(?:\s*,\s*|\s+and\s+)(?:§\s*)?\d+(?:[–-]\d+)?)*)")
@@ -212,7 +202,6 @@ class Refs:
         def one(m):
             tag, first, rest = m.group(1), m.group(2), m.group(3)
             sem = tag.startswith("SEM")
-            nums = [first] + re.findall(r"\d+(?:\.\d+)?", rest)
             if not sem and "." in first:
                 return m.group(0)
             out = m.group(0)
@@ -251,7 +240,7 @@ class Refs:
         return f"{self.repo}/blob/{self.commit}/{full}{frag}", full
 
 
-def render_comment(text, ctx, kind, refs, page):
+def render_comment(text, ctx, kind, refs):
     """A comment: escaped, `code` spans linked when they name a declaration, § numbers linked."""
     body = esc(text)
 
@@ -312,14 +301,11 @@ def render(stem, ctx, refs):
     for kind, tok in tokens(src.text):
         if kind in ("comment", "doc"):
             parts = tok.split("\n")
-            html_parts = []
-            for k, part in enumerate(parts):
-                html_parts.append(render_comment(part, ctx, kind, refs, ctx.semantics_page) if part else "")
-            out.append("\n".join(html_parts))
+            out.append("\n".join(render_comment(p, ctx, kind, refs) if p else "" for p in parts))
             line += len(parts) - 1
             continue
         if kind == "line":
-            out.append(render_comment(tok, ctx, "line", refs, ctx.semantics_page))
+            out.append(render_comment(tok, ctx, "line", refs))
             continue
         if kind == "other" and tok == "\n":
             line += 1
@@ -476,6 +462,18 @@ def mapping(md_text, ctx, refs, runmd):
     return rustify(body, refs)
 
 
+RULE_KIND = {"exact": "exact", "over": "over-approximated", "open": "no rule yet"}
+
+
+def rule_decls(ctx, rule, name):
+    """(written, full Lean name) of each rule in a primitives.tsv rule cell."""
+    for r in filter(lambda x: x not in ("", "-"), (x.strip() for x in rule.split(","))):
+        full = next((f for ns in (["Satex", "Concrete"], ["Satex", "Abstract"], ["Satex"]) for f in [ctx.env.resolve(r, ns, [])] if f and f in ctx.home), None)
+        if not full:
+            raise Missing(f"primitives.tsv: rule {r} of {name!r} not found")
+        yield r, full
+
+
 def primitives(tsv_text, ctx, refs, builtins):
     """semantics/primitives.tsv as a filterable table: rules linked to their Lean anchors, sources to tex.web, the Rust line of the name."""
     rows = []
@@ -486,23 +484,16 @@ def primitives(tsv_text, ctx, refs, builtins):
         rows.append((name, rule, source, kind))
     out = [
            '<table class="prim wrap"><thead><tr><th>Primitive</th><th>Semantics</th><th>Rule</th><th>Rust</th><th>Source</th></tr></thead><tbody>']
-    rule_ns = (["Satex", "Concrete"], ["Satex", "Abstract"], ["Satex"])
-    ok = {"exact": "exact", "over": "over-approximated", "open": "no rule yet"}
     for name, rule, source, kind in rows:
-        rules = []
-        for r in filter(lambda x: x not in ("", "-"), (x.strip() for x in rule.split(","))):
-            full = next((f for ns in rule_ns for f in [ctx.env.resolve(r, ns, [])] if f and f in ctx.home), None)
-            if not full:
-                raise Missing(f"primitives.tsv: rule {r} of {name!r} not found")
-            rules.append(ctx.link(full, r))
+        rules = [ctx.link(full, r) for r, full in rule_decls(ctx, rule, name)]
         line = builtins.get(name.removeprefix("\\"))
         rs = ""
         if line:
-            url, full = refs.rust("src/engine/builtins.rs", str(line))
+            url, _ = refs.rust("src/engine/builtins.rs", str(line))
             rs = f'<a class="rs" href="{url}">builtins.rs:{line}</a>'
-        src = refs.link_sections(esc(source).replace("tex.web ", "tex.web "), ctx.semantics_page)
+        src = refs.link_sections(esc(source), ctx.semantics_page)
         out.append(f'<tr id="{prim_id(name)}" data-kind="{kind}"><td><code>{esc(cs_of(name))}</code></td>'
-                   f'<td><span class="sem sem-{kind}">{ok.get(kind, kind)}</span></td><td>{" ".join(rules)}</td><td>{rs}</td><td>{src}</td></tr>')
+                   f'<td><span class="sem sem-{kind}">{RULE_KIND.get(kind, kind)}</span></td><td>{" ".join(rules)}</td><td>{rs}</td><td>{src}</td></tr>')
     out.append("</tbody></table>")
     return "\n".join(out), rows
 
@@ -716,12 +707,9 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
                     card["doc"] = said(rec, card)
         if row:
             _, rule, source, kind = row
-            sem = {"kind": {"exact": "exact", "over": "over-approximated", "open": "no rule yet"}.get(kind, kind), "row": f"wiki/formal-semantics.html#{prim_id(row[0])}"}
+            sem = {"kind": RULE_KIND.get(kind, kind), "row": f"wiki/formal-semantics.html#{prim_id(row[0])}"}
             links = []
-            for r in filter(lambda x: x not in ("", "-"), (x.strip() for x in rule.split(","))):
-                full = next((f for ns in (["Satex", "Concrete"], ["Satex", "Abstract"], ["Satex"]) for f in [ctx.env.resolve(r, ns, [])] if f and f in ctx.home), None)
-                if not full:
-                    raise Missing(f"primitives.tsv: rule {r} of {name!r} not found")
+            for r, full in rule_decls(ctx, rule, name):
                 links.append([r, f"lean/{ctx.home[full].lower()}.html#{quote(full)}"])
                 refs.used.add((f"lean/{ctx.home[full].lower()}.html", full))
             sem["rules"] = links

@@ -7,6 +7,7 @@
 //         and target/scratch/draw-bench.json for comparing runs.
 import fs from 'fs';
 import { execFileSync } from 'child_process';
+import { chromium as findChrome } from './profile.mjs';
 const HOME = process.env.HOME;
 const { chromium } = await import(
   (process.env.PW ?? HOME + '/.local/share/pw/node_modules') + '/playwright-core/index.mjs'
@@ -18,7 +19,7 @@ const css = fs.readFileSync(process.env.CSS ?? 'doc/site/style.css', 'utf8') +
   (fs.existsSync('target/scratch/draw-extra.css')
     ? fs.readFileSync('target/scratch/draw-extra.css', 'utf8')
     : '');
-const chrome = process.env.CHROME ?? HOME + '/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome';
+const chrome = findChrome();
 
 // ---- stroke helpers (coordinates in [-1,1]^2, y down)
 const line = (a, c, n = 14) =>

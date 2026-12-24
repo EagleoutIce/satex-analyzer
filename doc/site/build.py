@@ -368,11 +368,10 @@ def emit(out, name, data):
     elif MINIFY and ext == "css":
         data = minify_css(data)
     path = f"{stem}-{digest(data)}.{ext}"
+    (out / path).parent.mkdir(parents=True, exist_ok=True)
     if smap:
         data += f"\n//# sourceMappingURL={Path(path).name}.map\n".encode()
-        (out / path).parent.mkdir(parents=True, exist_ok=True)
         (out / f"{path}.map").write_bytes(smap)
-    (out / path).parent.mkdir(parents=True, exist_ok=True)
     (out / path).write_bytes(data)
     return path
 

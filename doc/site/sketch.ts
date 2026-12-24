@@ -28,8 +28,9 @@ declare global {
   function sketchSvg(pic: Rec, fixed?: number) {
     // the run's colours, black as the theme's text colour
     const ink = (c?: string) => !c || c === '#000000' ? 'currentColor' : esc(c);
-    const boxOf = (d: string) => { const v = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number), xs = v.filter((_: number, i: number) => i % 2 === 0), ys = v.filter((_: number, i: number) => i % 2 === 1); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
-    const frames = pic.paths.filter((p: Rec) => /Z/.test(p.d)).map((p: Rec) => boxOf(p.d));
+    const nums = (d: string) => (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    const boxOf = (d: string) => { const v = nums(d), xs = v.filter((_: number, i: number) => i % 2 === 0), ys = v.filter((_: number, i: number) => i % 2 === 1); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+    const closed = pic.paths.filter((p: Rec) => /Z/.test(p.d)), frames = closed.map((p: Rec) => boxOf(p.d));
     // a shape both drawn and filled around a text (a node's `fill=…`) is tinted; one around none (an arrow tip, `-Kite`) is solid
     const holds = (b: number[]) => pic.texts.some((t: Rec) => { const [tx, ty] = t.base ? [t.x + 3, t.y - 3] : [t.x, t.y]; return b[0] <= tx && tx <= b[2] && b[1] <= ty && ty <= b[3]; });
     // what a path is clipped to, each once: a clip inside another is clipped by it
@@ -57,7 +58,7 @@ declare global {
     };
     // the closed paths' points, and the width a text put by its box has in the smallest one around its start, seen from the
     // text's own frame: the frame's far side less the space before the text
-    const rings = pic.paths.filter((p: Rec) => /Z/.test(p.d)).map((p: Rec) => { const v = (p.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number); return v.flatMap((x: number, i: number) => i % 2 ? [] : [[x, v[i + 1]]]); });
+    const rings = closed.map((p: Rec) => { const v = nums(p.d); return v.flatMap((x: number, i: number) => i % 2 ? [] : [[x, v[i + 1]]]); });
     const inside = (t: Rec) => {
       const [a, b, c, d] = (t.matrix ?? [1, 0, 0, 1]).map(Number), det = a * d - b * c;
       if (!det) return Infinity;
@@ -68,7 +69,7 @@ declare global {
     const fits = pic.texts.map((t: Rec, k: number) => { const f = framed[k]; if (!f) return 9; const [fw, fh] = roomIn(f, t); return Math.min(fh - 3, (fw - 4) / (Math.max(1, String(t.text).length) * 0.6)); }).sort((a: number, b: number) => a - b);
     const size = Math.max(4, Math.min(9, fits[(fits.length - 1) >> 1] ?? 9));
     // the ends of the open paths (edges): an unframed text stays between those on its row, never drawn through an edge
-    const ends = pic.paths.filter((p: Rec) => !/Z/.test(p.d)).flatMap((p: Rec) => { const v = (p.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number); return v.length >= 4 ? [[v[0], v[1]], [v.at(-2), v.at(-1)]] : []; });
+    const ends = pic.paths.filter((p: Rec) => !/Z/.test(p.d)).flatMap((p: Rec) => { const v = nums(p.d); return v.length >= 4 ? [[v[0], v[1]], [v.at(-2), v.at(-1)]] : []; });
     const gap = (t: Rec) => Math.min(Infinity, ...ends.filter(([ex, ey]: number[]) => Math.abs(ey! - t.y) <= size / 2 && Math.abs(ex! - t.x) >= size).map(([ex]: number[]) => 2 * (Math.abs(ex! - t.x) - 1)));
     const texts = pic.texts.map((t: Rec, k: number) => {
       if (t.base) {

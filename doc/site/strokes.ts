@@ -224,9 +224,11 @@ declare global {
     return h > 0 && w > 0.6 * h && low[0] < x0 + 0.55 * w && s.at(-1)![0] > x1 - 0.15 * w && s[0]![1] > y0 + 0.2 * h && top.length > 1 && Math.max(...top.map((p) => p[0])) - Math.min(...top.map((p) => p[0])) > 0.35 * w;
   };
   const apart = (a: Pt[][], b: Pt[][]) => { const p = a.flatMap((s) => even(s, 24)), q = b.flatMap((s) => even(s, 24)); return Math.min(...p.map((x) => Math.min(...q.map((y) => gap(x, y))))); };
+  /** A stroke set too small to be a symbol of its own where the usual one is `unit`. */
+  const speck = (n: Ink, unit: number) => Math.max(wide(n.box), tall(n.box)) < 0.22 * unit;
   /** The strokes that make one symbol together: touching, or a dot or bar over or under its like-wide rest (`i`, `=`, `≤`). */
   function signs(all: Ink[], unit: number): Ink[] {
-    const list = [...all], dot = (n: Ink) => Math.max(wide(n.box), tall(n.box)) < 0.22 * unit;
+    const list = [...all], dot = (n: Ink) => speck(n, unit);
     const joins = (a: Ink, b: Ink) => {
       if (a.k !== 'sign' || b.k !== 'sign') return false;
       const near = Math.max(a.box[1], b.box[1]) - Math.min(a.box[3], b.box[3]), across = Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]), [w, v] = [wide(a.box), wide(b.box)];
@@ -244,7 +246,7 @@ declare global {
   /** Items in reading order, each raised or lowered one a script of the last on the line. */
   function row(all: Ink[], unit: number): Ink {
     const items = [...all].sort((a, b) => a.box[0] - b.box[0]), scripts = new Map<Ink, [Ink[], Ink[]]>(), of = (n: Ink) => scripts.get(n) ?? scripts.set(n, [[], []]).get(n)!, line: Ink[] = [];
-    const bare = (n: Ink) => n.k === 'sign' && (flat(n) || Math.max(wide(n.box), tall(n.box)) < 0.22 * unit);
+    const bare = (n: Ink) => n.k === 'sign' && (flat(n) || speck(n, unit));
     // limits: over or under a tall sign, about its middle
     const tallest = items.filter((n) => n.k === 'sign' && !bare(n)).sort((a, b) => tall(b.box) - tall(a.box))[0], limits = new Set<Ink>();
     if (tallest) for (const side of [0, 1] as const) {
@@ -258,7 +260,7 @@ declare global {
       if (limits.has(n)) continue;
       const base = line.at(-1);
       if (base && !bare(base)) {
-        const b = base.box, h = Math.max(tall(b), 0.5 * unit), small = Math.max(wide(n.box), tall(n.box)) < 0.22 * unit;
+        const b = base.box, h = Math.max(tall(b), 0.5 * unit), small = speck(n, unit);
         if (n.box[3] < b[1] + 0.6 * h && midY(n.box) < b[1] + (flat(n) ? 0.05 : 0.3) * h) { of(base)[0].push(n); continue; }
         if (!small && n.box[1] > b[1] + 0.4 * h && midY(n.box) > b[3] - 0.2 * h && n.box[3] > b[3] + 0.1 * h) { of(base)[1].push(n); continue; }
       }
@@ -287,7 +289,7 @@ declare global {
       const [x0, , x1] = bar.box, y = midY(bar.box), tol = 0.08 * wide(bar.box), by = items.filter((n) => n !== bar && midX(n.box) > x0 - tol && midX(n.box) < x1 + tol);
       const over = by.filter((n) => n.box[3] < y + 0.1 * unit), under = by.filter((n) => n.box[1] > y - 0.1 * unit);
       // `÷`, `≡` and the like are signs with a bar in them, as is one that another stroke crosses
-      const part = (l: Ink[]) => l.length === 1 && l[0]!.k === 'sign' && (Math.max(wide(l[0]!.box), tall(l[0]!.box)) < 0.22 * unit || flat(l[0]!));
+      const part = (l: Ink[]) => l.length === 1 && l[0]!.k === 'sign' && (speck(l[0]!, unit) || flat(l[0]!));
       if (!over.length || !under.length || over.length + under.length < by.length || (part(over) && part(under))) continue;
       items = [...items.filter((n) => n !== bar && !by.includes(n)), { k: 'frac', over: lay(over, unit), under: lay(under, unit), box: around([bar, ...by]) }];
     }
@@ -302,8 +304,9 @@ declare global {
       if (tick.length > 2 && flat(sign([bar])) && gap(tick.at(-1)!, way[0]!) < 0.25 * Math.hypot(x1 - x0, y1 - y0) && rootLike(joined) && !rootLike(tick)) all = all.filter((s) => s !== bar && s !== tick).concat([joined]);
     }
     // the usual size of a symbol: roots and bars are as wide as what they hold
-    const sizes = all.filter((s) => !rootLike(s) && !flat(sign([s]))).map((s) => { const b = box(s); return Math.max(wide(b), tall(b)); }).sort((a, b) => a - b), big = sizes.filter((v) => v > 0.3 * sizes.at(-1)!);
-    const unit = big[big.length >> 1] ?? Math.max(...all.map((s) => { const b = box(s); return Math.max(wide(b), tall(b)); })) ?? 1;
+    const extent = (s: Pt[]) => { const b = box(s); return Math.max(wide(b), tall(b)); };
+    const sizes = all.filter((s) => !rootLike(s) && !flat(sign([s]))).map(extent).sort((a, b) => a - b), big = sizes.filter((v) => v > 0.3 * sizes.at(-1)!);
+    const unit = big[big.length >> 1] ?? Math.max(...all.map(extent)) ?? 1;
     return lay(all.map((s) => sign([s])), unit || 1);
   }
   /** The symbols of a formula in reading order. */

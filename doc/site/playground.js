@@ -9,14 +9,18 @@
   /** A failed start loads the page once more. Drafts, settings and layout stay: only the caches go, and only
    * when the error names one. A second failure is shown, with buttons to try again, clear caches or reset the layout. */
   const CACHE_FAULT = /indexeddb|idb|cache|bundle|digest|quota/i;
+  // local storage may be refused (private windows, quota): a read is then null, a write does nothing
+  const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const persist = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  const forgetStored = (prefix, stay = new Set()) => { try { for (const k of Object.keys(localStorage)) if (k.startsWith(prefix) && !stay.has(k)) localStorage.removeItem(k); } catch {} };
   const clearCaches = () => {
-    try { for (const k of Object.keys(localStorage)) if (k.startsWith('satex-complete:')) localStorage.removeItem(k); } catch {}
+    forgetStored('satex-complete:');
     try { indexedDB.deleteDatabase('satex-playground'); } catch {}
   };
   /** What the viewer typed and chose: never dropped by a recovery. */
   const KEEP = new Set(['satex-drafts', 'satex-config', 'satex-offline', 'satex-start']);
   /** The viewer's layout and view choices (not text or settings): a start that fails twice drops them. */
-  const dropLayout = () => { try { for (const k of Object.keys(localStorage)) if (k.startsWith('satex-') && !KEEP.has(k)) localStorage.removeItem(k); } catch {} };
+  const dropLayout = () => forgetStored('satex-', KEEP);
   const recover = (error) => {
     let tries = 0;
     try { tries = +(sessionStorage.getItem('satex-recovered') ?? 0) || 0; sessionStorage.setItem('satex-recovered', String(tries + 1)); } catch {}
@@ -57,19 +61,21 @@
   const tipNext = self.satexViews.tipBag(manifest.tips ?? []);
   /** How long one tip stays. */
   const TIP_MS = 20000;
+  /** The next tip into `el`, its entry animation restarted. */
+  const swapTip = (el, label = '') => { el.innerHTML = label + tipHtml(tipNext()); el.classList.remove('sx-tip-in'); void el.offsetWidth; el.classList.add('sx-tip-in'); };
   /** A tip line for a wait: the next one every `TIP_MS` while it is on the page. No live region: nobody asked to hear them. */
   function tipHost() {
     const host = Object.assign(document.createElement('p'), { className: 'sx-tip' }), text = Object.assign(document.createElement('span'), { className: 'sx-tip-text' });
     host.innerHTML = '<b>Tip</b> ';
     host.append(text);
-    const show = () => { text.innerHTML = tipHtml(tipNext()); text.classList.remove('sx-tip-in'); void text.offsetWidth; text.classList.add('sx-tip-in'); };
+    const show = () => swapTip(text);
     show();
     const timer = setInterval(() => { if (!host.isConnected) clearInterval(timer); else if (host.offsetParent !== null) show(); }, TIP_MS);
     return host;
   }
   // The console's bar says what it is, then shows tips while the page is visible.
   const termTip = document.querySelector('.term-sub');
-  if (termTip && manifest.tips?.length) setInterval(() => { if (!document.hidden && play.tips) { termTip.innerHTML = `<b>Tip</b> ${tipHtml(tipNext())}`; termTip.classList.remove('sx-tip-in'); void termTip.offsetWidth; termTip.classList.add('sx-tip-in'); } }, TIP_MS);
+  if (termTip && manifest.tips?.length) setInterval(() => { if (!document.hidden && play.tips) swapTip(termTip, '<b>Tip</b> '); }, TIP_MS);
   const base = new URL(manifest.root, document.baseURI).href;
   const [tabs, args, button, status, output, lspStatus, list, count, cmd, kernelBox, toastBox, ctxMenu, treeBox, examplesBox] =
     ['play-tabs', 'play-args', 'play-run', 'play-status', 'play-output', 'lsp-status', 'lsp-diagnostics', 'lsp-count',
@@ -117,8 +123,6 @@
   // the side pane: one tab per panel, the PDF optionally beside the open one; both kept per browser
   const showPanel = (() => {
     const side = document.querySelector('.side-pane'), tabs = [...side.querySelectorAll('.side-tabs [role=tab]')], split = $('side-split');
-    const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-    const set = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
     const phone = matchMedia('(max-width: 36rem)'), splitEl = document.querySelector('.play-split'), editorTab = $('phone-editor');
     // a phone shows the editor or one panel, the bottom bar switches
     // back on the Editor tab the editor takes the focus again: its panel was hidden, which dropped the focus to the page
@@ -134,13 +138,13 @@
         t.tabIndex = on ? 0 : -1;
         $(t.dataset.panel).hidden = !on && !(beside && t.dataset.panel === 'play-pdf');
       }
-      set('satex-side-tab', id);
+      persist('satex-side-tab', id);
       // an automatic build paused while the PDF was hidden goes now
       if (ready && !$('play-pdf').hidden) dispatchEvent(new Event('satex-pdf-shown'));
     };
-    const first = get('satex-side-tab') ?? 'play-typeset';
+    const first = stored('satex-side-tab') ?? 'play-typeset';
     const current = () => tabs.find((t) => t.getAttribute('aria-selected') === 'true')?.dataset.panel ?? first;
-    const pair = (on) => { side.classList.toggle('beside', on); split.setAttribute('aria-pressed', String(on)); set('satex-side-split', on ? '1' : '0'); show(current()); };
+    const pair = (on) => { side.classList.toggle('beside', on); split.setAttribute('aria-pressed', String(on)); persist('satex-side-split', on ? '1' : '0'); show(current()); };
     for (const t of tabs) t.onclick = () => show(t.dataset.panel);
     side.querySelector('.side-tabs').addEventListener('keydown', (e) => {
       const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key], shown = tabs.filter((t) => t.offsetParent);
@@ -158,13 +162,13 @@
     });
     split.onclick = () => pair(!side.classList.contains('beside'));
     // the panels left of the editor, kept per browser
-    const flip = $('side-flip'), mirror = (on) => { splitEl.toggleAttribute('data-flip', on); flip.setAttribute('aria-pressed', String(on)); set('satex-side-flip', on ? '1' : '0'); };
+    const flip = $('side-flip'), mirror = (on) => { splitEl.toggleAttribute('data-flip', on); flip.setAttribute('aria-pressed', String(on)); persist('satex-side-flip', on ? '1' : '0'); };
     flip.onclick = () => mirror(!splitEl.hasAttribute('data-flip'));
-    mirror(get('satex-side-flip') === '1');
+    mirror(stored('satex-side-flip') === '1');
     editorTab.onclick = () => view('editor');
     phone.addEventListener('change', () => show(current()));
     view('editor');
-    pair(get('satex-side-split') === '1');
+    pair(stored('satex-side-split') === '1');
     ready = true;
     return show;
   })();
@@ -181,7 +185,7 @@
     if (!record(kept.heights)) kept.heights = {};
     if (!record(kept.open)) kept.open = {};
     if (typeof kept.back !== 'string') delete kept.back;
-    const keep = () => { try { localStorage.setItem('satex-panes', JSON.stringify(kept)); } catch {} };
+    const keep = () => persist('satex-panes', JSON.stringify(kept));
     /** Drags `grip`: `to(move, down, from())` sizes while it moves, `done(moved)` ends it. */
     const drag = (grip, from, to, done) => grip.addEventListener('pointerdown', (e) => {
       if (e.button) return;
@@ -412,8 +416,8 @@
   self.satexToast = (text) => toast(text);
   /** A short note at the bottom; `ms` null keeps it until the next note or `toast.off(text)`. */
   /** Type mode's first-use hint: once per browser, and never after the first character typed in Type mode. */
-  const typeHint = () => { try { if (localStorage.getItem('satex-type-hinted')) return; localStorage.setItem('satex-type-hinted', '1'); } catch {} toast('Click on a word to type there'); };
-  const typeUsed = () => { try { localStorage.setItem('satex-type-hinted', '1'); } catch {} };
+  const typeHint = () => { if (stored('satex-type-hinted')) return; persist('satex-type-hinted', '1'); toast('Click on a word to type there'); };
+  const typeUsed = () => persist('satex-type-hinted', '1');
   /** A note's text as shown: a server title's code spans (`\textbf`) without their backticks. */
   const noteText = (text) => String(text).replace(/`([^`\n]+)`/g, '$1');
   function toast(text, ms = 2600) {
@@ -2161,7 +2165,7 @@
     const k = e.target.dataset?.facet;
     if (!k) return;
     pdfHide[e.target.checked ? 'delete' : 'add'](k);
-    try { localStorage.setItem('satex-pdf-facets', JSON.stringify([...pdfHide])); } catch {}
+    persist('satex-pdf-facets', JSON.stringify([...pdfHide]));
     tsOriginsDraw();
   });
   // the Show menu: what the view renders as TeX does, each switch a class on the view (kept per viewer)
@@ -2175,8 +2179,8 @@
    * sectioning units indented by level, each with its labels, then the bibliography and its entries. */
   // the examples fold away; kept across visits
   const exSect = $('play-exsect');
-  try { exSect.open = localStorage.getItem('satex-examples') === '1'; } catch {}
-  exSect.addEventListener('toggle', () => { try { localStorage.setItem('satex-examples', exSect.open ? '1' : '0'); } catch {} });
+  exSect.open = stored('satex-examples') === '1';
+  exSect.addEventListener('toggle', () => persist('satex-examples', exSect.open ? '1' : '0'));
   // A fold's whole head toggles it: a link in a <summary> (an outline row's title) both acts and folds.
   // The browser leaves a click on a link alone, so the fold is toggled here, for every <summary> on the page.
   document.addEventListener('click', (e) => {
@@ -4420,7 +4424,7 @@
     editor?.prefs?.();
     if (pdfAuto) { pdfAuto.on = play.compile_after > 0; pdfAuto.delay = play.compile_after || pdfAuto.delay; pdfAutoKeep(); }
   }
-  const configKeep = (set) => { configSet = set; unitsConv(); playApply(); try { localStorage.setItem('satex-config', JSON.stringify(set)); } catch {} };
+  const configKeep = (set) => { configSet = set; unitsConv(); playApply(); persist('satex-config', JSON.stringify(set)); };
   playApply();
   /** Sets `playground.<k>`: its default drops the key. */
   const playSet = (k, v) => { const { [`playground.${k}`]: _, ...rest } = configSet; configApply(sameValue(v, manifest.playground?.[k]) ? rest : { ...rest, [`playground.${k}`]: v }); };
@@ -4592,7 +4596,7 @@
   /** A key's sub-group: a profile's own name, or the second part of a key of three or more. */
   const subOf = (k) => { const p = k.key.split('.'); return p.length >= 3 || (p[0] === 'profiles' && p.length === 2) ? p[1] : null; };
   /** This browser's own choice under the Playground tab's keys: an offline copy of every package. */
-  const offlineOn = () => { try { return localStorage.getItem('satex-offline') === '1'; } catch { return false; } };
+  const offlineOn = () => stored('satex-offline') === '1';
   function playSettings() {
     const about = `Fetches every package${offlineState.total ? ` (${mib(offlineState.total)} MiB)` : ''} into this browser while it is idle, so the playground works without a connection. Off: only what a document uses is fetched.`;
     $('cfg-play-list').innerHTML = `<li class="cfg-row${offlineOn() ? ' cfg-changed' : ''}"><div class="cfg-what"><span class="cfg-name">Keep a copy for offline use</span><span class="muted cfg-about">${escape(about)}</span></div><label class="ts-toggle cfg-value"><input type="checkbox" role="switch" data-play="offline"${offlineOn() ? ' checked' : ''} aria-label="keep a copy for offline use"></label></li>`;
@@ -4724,13 +4728,13 @@
   }
   /** Compact: the rows show their key and value only, a click on a row opens its description and example. */
   let cfgCompact = false;
-  try { cfgCompact = localStorage.getItem('satex-config-compact') === '1'; } catch {}
+  cfgCompact = stored('satex-config-compact') === '1';
   const cfgOpened = new Set();
   $('cfg-compact').checked = cfgCompact;
   $('cfg-list').classList.toggle('cfg-compact', cfgCompact);
   $('cfg-compact').onchange = (e) => {
     cfgCompact = e.target.checked;
-    try { localStorage.setItem('satex-config-compact', cfgCompact ? '1' : '0'); } catch {}
+    persist('satex-config-compact', cfgCompact ? '1' : '0');
     $('cfg-list').classList.toggle('cfg-compact', cfgCompact);
   };
   $('cfg-list').addEventListener('click', (e) => {
@@ -4761,7 +4765,7 @@
   let cfgFold = {};
   try { cfgFold = JSON.parse(localStorage.getItem(CFG_FOLD)) ?? {}; } catch {}
   if (cfgFold == null || typeof cfgFold !== 'object' || Array.isArray(cfgFold)) cfgFold = {};
-  const cfgFoldSet = (id, open) => { cfgFold[id] = open; try { localStorage.setItem(CFG_FOLD, JSON.stringify(cfgFold)); } catch {} };
+  const cfgFoldSet = (id, open) => { cfgFold[id] = open; persist(CFG_FOLD, JSON.stringify(cfgFold)); };
   // a toggle the page made (the open state it rendered) is no choice
   $('cfg-list').addEventListener('toggle', (e) => {
     const d = e.target, id = d.dataset?.group ? `g:${d.dataset.group}` : d.dataset?.subgroup ? `s:${d.dataset.subgroup}` : null;
@@ -5926,7 +5930,7 @@
   function resetView() {
     const stay = new Set([DRAFTS, 'satex-config', 'satex-theme', 'satex-download-ok', 'satex-offline']);
     self.satexStore.clear();
-    try { for (const k of Object.keys(localStorage)) if (k.startsWith('satex-') && !stay.has(k)) localStorage.removeItem(k); } catch {}
+    forgetStored('satex-', stay);
     removeEventListener('pagehide', keepView);
     location.reload();
   }
@@ -6157,7 +6161,7 @@
     if (running > 0 && !stopRun('restarted')) return false;
     worker.postMessage({ type: 'reset', args: [...flags(), '-f', state.root], cwd: state.dir });
     busy('Starting', 'Starting the language server…');
-    try { localStorage.setItem('satex-start', JSON.stringify(configSet)); } catch {}
+    persist('satex-start', JSON.stringify(configSet));
     // a server that does not answer, or stops, never leaves the page starting: it says so and offers another try
     const started = await Promise.race([lsp('initialize', { processId: null, rootUri: `file://${state.dir}`, capabilities: {} }),
       new Promise((done) => setTimeout(() => done(null), START_MS))]);
@@ -8248,7 +8252,7 @@
   }
   /** Whether the pages follow the editor's cursor, remembered per viewer. */
   var pdfFollowOn = true;
-  try { pdfFollowOn = localStorage.getItem('satex-pdf-follow') !== 'off'; } catch {}
+  pdfFollowOn = stored('satex-pdf-follow') !== 'off';
   const pdfFollowButton = $('pdf-follow');
   const followState = () => { pdfFollowButton.setAttribute('aria-pressed', String(pdfFollowOn)); pdfFollowButton.title = `The page follows the editor's cursor: ${pdfFollowOn ? 'on' : 'off'}`; };
   followState();
@@ -8256,7 +8260,7 @@
     e.preventDefault();
     pdfFollowOn = !pdfFollowOn;
     followState();
-    try { localStorage.setItem('satex-pdf-follow', pdfFollowOn ? 'on' : 'off'); } catch {}
+    persist('satex-pdf-follow', pdfFollowOn ? 'on' : 'off');
     if (pdfFollowOn) pdfFollow(); else pdfMarksOff();
   };
   /** The pages' colours (PDF_MODES), remembered per viewer and site theme: unset, Dark paper in a dark theme, else
@@ -8276,7 +8280,7 @@
     $('play-pdf').dataset.pdfMode = pdfModeSelect.value = pdfMode;
     pdfBody.querySelectorAll('.pdf-page').forEach(pdfPaperMark);
   };
-  pdfModeSelect.onchange = () => { try { localStorage.setItem(pdfModeKey(), pdfModeSelect.value); } catch {} pdfModeState(); };
+  pdfModeSelect.onchange = () => { persist(pdfModeKey(), pdfModeSelect.value); pdfModeState(); };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', pdfModeState);
   new MutationObserver(pdfModeState).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   pdfModeState();
@@ -8284,13 +8288,11 @@
   addEventListener('click', (e) => {
     const a = e.target instanceof Element ? e.target.closest('#play-pdf a[download]') : null;
     if (!a) return;
-    let ok = false;
-    try { ok = localStorage.getItem('satex-download-ok') === 'yes'; } catch {}
-    if (ok) return;
+    if (stored('satex-download-ok') === 'yes') return;
     const bytes = a.id === 'pdf-zip' ? (pdf?.outputs ?? []).reduce((n, o) => n + o.size, 0) : (pdf?.outputs ?? []).find((o) => a.href.endsWith(encodeURI(o.name)))?.size;
     const what = a.id === 'pdf-zip' ? 'the whole build as a zip' : a.download;
     if (!confirm(`Download ${what}${bytes ? ` (${a.id === 'pdf-zip' ? 'about ' : ''}${size(bytes)})` : ''}? You will not be asked again.`)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
-    try { localStorage.setItem('satex-download-ok', 'yes'); } catch {}
+    persist('satex-download-ok', 'yes');
   }, true);
   /** The bar folded to one line, remembered per viewer. */
   $('pdf-fold').onclick = (e) => {
@@ -8299,7 +8301,7 @@
     $('pdf-fold').setAttribute('aria-pressed', String(on));
     $('pdf-fold').querySelector('.fold-label').textContent = on ? 'Unfold' : 'Fold';
     $('pdf-fold').title = on ? 'Show the whole bar again' : 'Fold this bar to one line';
-    try { localStorage.setItem('satex-pdf-fold', on ? 'on' : 'off'); } catch {}
+    persist('satex-pdf-fold', on ? 'on' : 'off');
   };
   try { if (localStorage.getItem('satex-pdf-fold') === 'on') $('pdf-fold').click(); } catch {}
   /** The cursor's line marked on the pages, scrolled into view when it moved. */
@@ -8443,7 +8445,7 @@
     pdfSelEnd = performance.now();
     const span = pdfSelSpan();
     if (span) editor.select(span); else pdfSelOpen();
-    if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
+    typeInHome();
     pdfTypeIn.focus({ preventScroll: true });
   }
   /** The paragraph of page word `word` selected, its words on this page (pdfParaWords); its row where the build
@@ -8513,7 +8515,7 @@
     const [w, h] = pageSize(img), { page, x, y, at } = pdfBuiltAt(+img.parentElement.dataset.page, ...pdfPoint(img, e));
     // on a word typed since the build: the caret there, no page word to look for
     if (at != null && pdfTyping) {
-      if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
+      typeInHome();
       pdfCaret = { view: 'pdf', page, word: pdfWordsOn(page)[PE.nearest(pdfWordsOn(page), x, y)], file: state.file, target: uri(), anchor: null, at, v: version };
       pdfTypeIn.focus({ preventScroll: true });
       return pdfCaretDraw();
@@ -8721,16 +8723,23 @@
     };
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, f);
+      stop();
       if (!on) return;
       pdfSelEnd = performance.now();
       // the hidden input takes the keys: Ctrl+C copies, Ctrl+V finds no caret
-      if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
+      typeInHome();
       pdfTypeIn.focus({ preventScroll: true });
       pdfSelOpen();
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
+    const stop = dragOn(move, end);
   });
+  /** A drag's listeners on the window: `end` on release or cancel, `key` while it lasts. Returns their removal.
+   * @param {(e: any) => void} move @param {(e: any) => void} end @param {(e: any) => void} [key] */
+  function dragOn(move, end, key) {
+    const on = /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ...key ? [['keydown', key]] : []]);
+    for (const [t, f] of on) addEventListener(t, f);
+    return () => { for (const [t, f] of on) removeEventListener(t, f); };
+  }
   /** The point of pointer event `e` on page image `img`, in bp. */
   // (whole pixels, as a click has them: a pointer event may come with fractions, and a drag must start where a click would)
   const pdfPoint = (img, e) => { const [w, h] = pageSize(img), r = img.getBoundingClientRect(); return [(Math.floor(e.clientX) + PX - r.left) / r.width * w, (Math.floor(e.clientY) + PX - r.top) / r.height * h]; };
@@ -8771,7 +8780,7 @@
       draw();
     };
     const stop = () => {
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, f);
+      off();
       removeEventListener('keydown', esc, true);
       document.body.classList.remove('pdf-moving');
       caret()?.remove();
@@ -8790,7 +8799,7 @@
       if (sel === pdfSel) pdfSelOff();
       if (await paWrite(text, r.edits)) editor.select(r.sel);
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
+    const off = dragOn(move, end);
     addEventListener('keydown', esc, true);
   }
   /** Where page word `w` stands in the open text, at or after offset `min`: its `[from, to]`, else null. */
@@ -9218,7 +9227,7 @@
   try { pdfHide = new Set(JSON.parse(localStorage.getItem('satex-pdf-facets') ?? '[]').map((k) => k.replace(/^(defs|refs)\|/, 'keys|'))); } catch {}
   /** Environments begun in class and package code (beamer's own nesting): off unless asked, kept per viewer. */
   var pdfInternal = false; // var: a check may render before this line ran
-  try { pdfInternal = localStorage.getItem('satex-pdf-internal') === 'on'; } catch {}
+  pdfInternal = stored('satex-pdf-internal') === 'on';
   const pdfShown = (layer, group, key) => !pdfHide.has(`${layer}|${group}|${key}`);
   /** A key's occurrence: the run says whether it defines (`role: 'def'`) or uses it, and what kind defines it (`target`). */
   const isKey = (o) => o.role === 'def' || o.role === 'use';
@@ -9387,7 +9396,7 @@
   /** "Near the pointer": layers show only within a radius of the mouse, fading with distance. Off by default, kept per viewer. */
   const NEAR_PX = 110;
   var pdfNear = false;
-  try { pdfNear = localStorage.getItem('satex-pdf-near') === 'on'; } catch {}
+  pdfNear = stored('satex-pdf-near') === 'on';
   $('pdf-layer-list').insertAdjacentHTML('beforeend', `<div class="layer-group pdf-near"><span class="layer-seg"><label class="layer" title="Draw the layers only around the mouse pointer, fading with distance"><input type="checkbox" role="switch" data-near${pdfNear ? ' checked' : ''}><i class="layer-swatch sw-near" aria-hidden="true"></i><span>near the pointer</span></label></span></div>`);
   let nearFrame = 0, nearAt = null;
   function pdfNearDraw() {
@@ -9406,13 +9415,13 @@
   $('pdf-layer-list').addEventListener('change', (e) => {
     if (e.target.dataset?.near !== undefined) {
       pdfNear = e.target.checked;
-      try { localStorage.setItem('satex-pdf-near', pdfNear ? 'on' : 'off'); } catch {}
+      persist('satex-pdf-near', pdfNear ? 'on' : 'off');
       pdfNearDraw();
       return;
     }
     if (e.target.dataset?.internal !== undefined) {
       pdfInternal = e.target.checked;
-      try { localStorage.setItem('satex-pdf-internal', pdfInternal ? 'on' : 'off'); } catch {}
+      persist('satex-pdf-internal', pdfInternal ? 'on' : 'off');
       pdfOverlay();
       return;
     }
@@ -9429,7 +9438,7 @@
     }
     if (e.target.dataset?.facet) {
       pdfHide[e.target.checked ? 'delete' : 'add'](e.target.dataset.facet);
-      try { localStorage.setItem('satex-pdf-facets', JSON.stringify([...pdfHide])); } catch {}
+      persist('satex-pdf-facets', JSON.stringify([...pdfHide]));
       pdfOverlay();
       return;
     }
@@ -10351,11 +10360,11 @@
     };
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, f);
+      stop();
       host?.removeAttribute('data-v');
       if (v != null && u.type === 'pointerup') paWrite(text, (one || pad).edits(v));
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
+    const stop = dragOn(move, end);
   });
   /** The handle keys step: focused again once the overlay redraws it. */
   var pdfGripFocus = null;
@@ -10377,10 +10386,10 @@
     // every end (a release, a cancel by the browser or the system) ends the drag and its listeners
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, f);
+      stop();
       pdfDragEnd();
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
+    const stop = dragOn(move, end);
   });
   // a handle by keyboard: arrows step its width (Shift: finer), each key one undo step
   pdfBody.addEventListener('keydown', (e) => {
@@ -10642,7 +10651,7 @@
     const key = (k) => { if (k.key === 'Escape') { last = null; end({ pointerId: id }); } };
     const end = async (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) removeEventListener(t, f);
+      stop();
       tikzMoving = null;
       tikzClear('.pdf-tikz-ghost'); tikzClear('.pdf-tikz'); tikzClear('.pdf-tikz-guide');
       // a drag is no click: no caret, no jump to the source
@@ -10662,7 +10671,7 @@
         tikzLandingDraw();
       }
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) addEventListener(t, f);
+    const stop = dragOn(move, end, key);
   }, true);
   /** The path segment near a page point: its path, segment index, ends in bp; a corner or a bend as the segment draws it. */
   function tikzEdgeAt(pt) {
@@ -10819,7 +10828,7 @@
     const key = (k) => { if (k.key === 'Escape') { now = null; end({ pointerId: id }); } };
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) removeEventListener(t, f);
+      stop();
       tikzMoving = null;
       tikzClear('.pdf-size');
       if (u.type === 'pointercancel' || !now || now === q.s.value) return;
@@ -10827,7 +10836,7 @@
       if (editor.text() !== text0) { toast('The text changed meanwhile: the width was not written'); return; }
       paWrite(text0, [{ from: q.s.from, to: q.s.to, now }]);
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) addEventListener(t, f);
+    const stop = dragOn(move, end, key);
   }, true);
   /* Crop images on the page: drag edges, Enter writes trim+clip. */
   var pdfCropping = null;
@@ -10920,11 +10929,9 @@
         }
         draw();
       };
-      const up = (u) => { if (u.pointerId !== id) return; tikzMoving = null; pdfSelEnd = performance.now(); for (const t of ['pointermove', 'pointerup', 'pointercancel']) removeEventListener(t, t === 'pointermove' ? move : up); };
+      const up = (u) => { if (u.pointerId !== id) return; tikzMoving = null; pdfSelEnd = performance.now(); stop(); };
       tikzMoving = c;
-      addEventListener('pointermove', move);
-      addEventListener('pointerup', up);
-      addEventListener('pointercancel', up);
+      const stop = dragOn(move, up);
     });
     const write = async () => {
       pdfCropLeave();
@@ -11035,7 +11042,7 @@
     const key = (k) => { if (k.key === 'Escape') { last = null; end({ pointerId: id }); } };
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) removeEventListener(t, f);
+      stop();
       tikzMoving = null;
       tikzClear('.pdf-tikz-path, .pdf-tikz-bend, .pdf-tikz-ghost, .pdf-tikz-tag');
       if (moved) pdfSelEnd = performance.now();
@@ -11043,7 +11050,7 @@
       if (editor.text() !== text0) { toast('The text changed meanwhile: no bend point written'); return; }
       paWrite(text0, [{ from: g.e.from, to: g.e.to, now: last.now }]);
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) addEventListener(t, f);
+    const stop = dragOn(move, end, key);
   }
   /** The segment of a path at page point `pt` with its ends' centres, when no node is there. */
   const tikzSegAt = (pt) => { if (!pt || tikzHit(pt)) return null; const h = tikzEdgeAt(pt), s = h && tikzSegs(h.e).find((x) => x.k === h.k); return s && { e: h.e, k: h.k, a: s.a, b: s.b }; };
@@ -11361,14 +11368,14 @@
     };
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, f);
+      stop();
       tikzMoving = null;
       pdfSelEnd = performance.now();
       tikzClear('.pdf-tikz');
       if (u.type === 'pointercancel') return;
       paWrite(text, [{ from: p.n.from, to: p.n.to, now: TM.set(stmt, p.n.i, 'rotate', deg ? [`rotate=${deg}`] : []) }]);
     };
-    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
+    const stop = dragOn(move, end);
   }
   /** The forest node page point `pt` sets, in the open file: the tree's body `from`..`to` (after `\begin{forest}`),
    * the tree as the forest widget reads it and the node, the n-th in bracket order as the `[`s before it count. */
@@ -11516,7 +11523,7 @@
     };
     const end = (u) => {
       if (u.pointerId !== id) return;
-      for (const [t, fn] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, fn);
+      stop();
       tikzMoving = null;
       tikzClear('.pdf-forest-tag, .pdf-forest-add');
       if (u.type === 'pointercancel' || !drop || editor.text() !== text) return;
@@ -11525,7 +11532,7 @@
       FOREST.settle(f.t);
       paWrite(text, [{ from: f.from, to: f.to, now: FOREST.emit(f.t) }]);
     };
-    for (const [t, fn] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, fn);
+    const stop = dragOn(move, end);
   }
   /* References switched from the pages (pdfedit.ts `satexRefPick`): in Type mode a reference's printed number, a
    * citation's label, is no text to type into. Hovering one outlines it, a click opens the keys the editor completes
@@ -11720,8 +11727,7 @@
     const col = PE.columns(pdf.boxes, state.file, t, pdfCols.tables, pdf.wordList ?? []).find((p) => p.k === c.k && p.page === page);
     if (!col) return false;
     const align = t.cols[c.k].align, h = (row.y1 - row.y0) * 0.8, gx = align === 'r' ? col.x + col.w - 2 : align === 'c' ? col.x + col.w / 2 : col.x + 2;
-    const home = $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome();
     const ghost = { x: gx, base: row.y1 - (row.y1 - row.y0) * 0.2, h };
     pdfCaret = /** @type {PdfCaret} */ ({ view: 'pdf', page, word: [page, gx, ghost.base - h, gx, ghost.base, ''], file: state.file, target: uri(), anchor: null, at, blind: true, ghost, v: version });
     pdfNote(null);
@@ -12059,8 +12065,7 @@
     if (file !== state.file) await openPlace(file, { line: ch.line - 1, character: 0 });
     const call = file === state.file && callEnding(srcLine(ch.path, ch.line), ch.col), a = call && pdfLineStarts(editor.text())[ch.line - 1];
     if (!call || a == null) return toast('Not typed here: this text comes from code outside your files. Edit it in the editor');
-    const home = place.view === 'ts' ? $('play-typeset') : $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome(place.view);
     // the call counts as typed: the gate lets its name change (PE.checked's `fresh`)
     pdfCaret = { view: 'pdf', ...place, file: state.file, target: uri(), anchor: null, at: a + call.to, fresh: [a + call.from, a + call.to], blind: true, made: call.name, v: version };
     pdfTypeIn.focus({ preventScroll: true });
@@ -12201,8 +12206,7 @@
     if (!await showFile(root)) return true;
     const text = editor.text(), r = PE.renamed(text, name, value, lang), idx = PE.spans(value, bare)[0][0], kk = Math.min(Math.max(k, 0), bare.length);
     if (!r) { toast(`Not typed here: ${root} has no \\begin{document} to put \\renewcommand{${name}} before`); return true; }
-    const home = $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome();
     const c = pdfCaret = /** @type {PdfCaret} */ ({ view: 'pdf', page, word, k: kk + Math.max(0, word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u)), file: state.file, target: uri(), anchor: r[3] + idx, at: r[3] + idx + kk, v: version });
     const where = lang ? `<code>\\addto\\captions${escape(lang)}</code> (babel sets the names anew)` : 'the preamble';
     const say = (line) => typeNote(c, `Typing renames ${escape(name)} (“${escape(value)}”) in ${where}, line ${line}: every “${escape(value)}” changes.`, [], text, () => {});
@@ -12256,8 +12260,7 @@
       const a = PE.footArg(t, setup.package, setup.letter), n = a && /\\(?:thepage|pagemark)(?![A-Za-z@])(?:\{\})?/.exec(t.slice(...a));
       return !a ? null : onNum && n ? a[0] + n.index + (after ? n[0].length : 0) : a[1];
     };
-    const home = $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome();
     const foot = { pkg: setup.package, letter: setup.letter, spot, l, r, base: band[0] ? font.base : area?.foot ?? ref[4], num, font, cover: cell, shown: cell.map((w) => w[5]).join(' '), k: after ? 99 : 0 };
     const c = pdfCaret = /** @type {PdfCaret} */ ({ view: 'pdf', page, word: ref, foot, file: state.file, target: uri(), anchor: null, at: 0, v: version });
     const say = (t, before) => { const a = PE.footArg(t, setup.package, setup.letter); typeNote(c, `Footer set with ${escape(setup.package)} (line ${a ? pdfPos(t, a[0]).line + 1 : '?'})`, [], before, () => {}); };
@@ -12324,8 +12327,7 @@
       const ws2 = mine[p.row].words, w = p.kind === 'end' ? ws2.at(-1) : p.kind === 'start' ? ws2[0] : ws2.reduce((m, v) => (Math.abs((v[1] + v[3]) / 2 - x) < Math.abs((m[1] + m[3]) / 2 - x) ? v : m));
       return pdfCaretAt(page, p.kind === 'end' ? w[3] - 0.05 : p.kind === 'start' ? w[1] + 0.2 : Math.min(Math.max(x, w[1] + 0.2), w[3] - 0.05), (w[2] + w[4]) / 2);
     }
-    const home = $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome();
     // the line before the new paragraph carries the caret once it is written (pdfTypeDraw's new paragraph)
     const prev = [...mine].sort((a, b) => a.base - b.base).findLast((r) => r.base < p.ghost.base) ?? mine[0];
     const c = pdfCaret = /** @type {PdfCaret} */ ({ view: 'pdf', page, word: prev.words.at(-1), file: state.file, target: uri(), anchor: null, at: p.at, blind: true, ghost: p.ghost, v: version });
@@ -12348,8 +12350,7 @@
     if (end < 0) return toast(`${root} has no \\end{document} to write before`, 1600);
     const lead = /\n\s*$/.test(text.slice(0, end)) ? '' : '\n', at = end - (text.slice(0, end).length - text.slice(0, end).trimEnd().length);
     const blk = pdfBlock(page), left = pdfAreaOf.area?.left ?? 72;
-    const home = $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome();
     // (its word: an empty one at the ghost, so what reads the caret's word finds a place, never a row to redraw)
     const ghost = { x: Math.max(x, left), base: Math.max(y, blk?.t ?? y), h: 10 };
     const c = pdfCaret = /** @type {PdfCaret} */ ({ view: 'pdf', page, word: [page, ghost.x, ghost.base - ghost.h, ghost.x, ghost.base, ''], file: state.file, target: uri(), anchor: null, at, blind: true, ghost, v: version });
@@ -12569,10 +12570,17 @@
     };
     return (async () => put(c.view === 'ts' ? tsFar(m, shift) : await pdfFar(m, shift)))();
   }
+  /** The hidden input moved into `view`'s panel; whether it moved. */
+  function typeInHome(view) {
+    const home = $(view === 'ts' ? 'play-typeset' : 'play-pdf');
+    if (pdfTypeIn.parentElement === home) return false;
+    home.append(pdfTypeIn);
+    return true;
+  }
   /** The hidden input in the caret's view, with the focus. */
   function caretHome() {
-    const home = pdfCaret?.view === 'ts' ? $('play-typeset') : $('play-pdf'), c = pdfCaret;
-    if (pdfTypeIn.parentElement !== home) { home.append(pdfTypeIn); pdfCaret = c; }
+    const c = pdfCaret;
+    if (typeInHome(c?.view)) pdfCaret = c;
     pdfTypeIn.focus({ preventScroll: true });
   }
   const caretSeen = () => document.querySelector('.pdf-caret')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -12696,8 +12704,7 @@
   /** The caret of view `c` at the place `r` (caretFind's): the input in its view with the focus, the caret drawn. */
   function caretSet(c, r) {
     // the input moves to the view typed in (a hidden panel takes no focus); moving it ends the old caret
-    const home = c.view === 'ts' ? $('play-typeset') : $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    typeInHome(c.view);
     pdfCaret = { ...c, file: state.file, target: uri(), anchor: c.view === 'pdf' ? r.anchor : null, at: r.at, clicked: r.at, v: version };
     // the clicked paragraph's start: a blank line typed after it (Enter) starts another (tsCaretDraw)
     if (c.view === 'ts') Object.assign(pdfCaret, { p0: PE.paragraph(editor.text(), r.at)[0], s0: r.s0 });

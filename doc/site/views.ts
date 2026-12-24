@@ -71,6 +71,7 @@ declare global {
 const satexViews = (() => {
   const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c as '&']);
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, html?: string | null): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, html != null ? { innerHTML: html } : {});
+  const btn = (cls: string, html: string) => Object.assign(el('button', cls, html), { type: 'button' as const });
   // `${name}` the value; `${?name}…${/name}` kept only when the value is not empty (an optional field)
   let optsId = 0;
   const fill = (text: string, vars: Rec): string => text.replace(/\$\{\?(\w+)\}([\s\S]*?)\$\{\/\1\}/g, (m, k, body) => String(vars[k] ?? '').trim() ? body : '').replace(/\$\{(\w+)\}/g, (m, k) => vars[k] ?? m);
@@ -200,13 +201,13 @@ const satexViews = (() => {
     let sel: Rec | null = o.selected ?? null, rows: Rec[] = [], down = false;
     const on = new Set<string>(), by = el('select', 'tv-input', (o.sorts ?? []).map((k: Rec) => `<option value="${esc(k.id)}">${esc(k.label)}</option>`).join(''));
     by.ariaLabel = 'sort by';
-    const dir = Object.assign(el('button', 'tv-md-dir', '↑'), { type: 'button', title: 'sort direction', onclick: () => { down = !down; dir.textContent = down ? '↓' : '↑'; draw(); } });
+    const dir = Object.assign(btn('tv-md-dir', '↑'), { title: 'sort direction', onclick: () => { down = !down; dir.textContent = down ? '↓' : '↑'; draw(); } });
     head.append(search);
     if (o.sorts?.length > 1) head.append(by, dir);
     for (const c of o.chips ?? []) {
       const n = o.rows.filter(c.test).length;
       if (!n) continue;
-      const b = Object.assign(el('button', 'tv-chip', `${c.html} <span class="tv-n">${n}</span>`), { type: 'button', title: c.title ?? '' });
+      const b = Object.assign(btn('tv-chip', `${c.html} <span class="tv-n">${n}</span>`), { title: c.title ?? '' });
       b.setAttribute('aria-pressed', 'false');
       b.onclick = () => { on.has(c.id) ? on.delete(c.id) : on.add(c.id); b.setAttribute('aria-pressed', String(on.has(c.id))); draw(); };
       chipBox.append(b);
@@ -215,7 +216,7 @@ const satexViews = (() => {
     const go = selection(o.leave);
     // `o.add` {title, show(pane)}: a button under the list opens the detail empty, as a record would
     const NEW: Rec = {};
-    const addBtn = o.add ? Object.assign(el('button', 'tv-button tv-md-add', `+ ${esc(o.add.title)}`), { type: 'button', onclick: async () => {
+    const addBtn = o.add ? Object.assign(btn('tv-button tv-md-add', `+ ${esc(o.add.title)}`), { onclick: async () => {
       if (sel === NEW) return;
       if (!(await go())) return;
       sel = NEW;
@@ -322,8 +323,7 @@ const satexViews = (() => {
       const box = el('div', s.items.some((a: Rec) => a.svg) ? 'tv-actions tv-samples' : 'tv-actions');
       for (const a of s.items) {
         const sample = a.svg ? `<img class="tv-sample" alt="" src="data:image/svg+xml,${encodeURIComponent(a.svg)}">` : '';
-        const b = el('button', a.on ? 'tv-button tv-on' : 'tv-button', sample + (sample ? `<span>${esc(a.title)}</span>` : esc(a.title)));
-        b.type = 'button';
+        const b = btn(a.on ? 'tv-button tv-on' : 'tv-button', sample + (sample ? `<span>${esc(a.title)}</span>` : esc(a.title)));
         if (a.detail) b.title = a.detail;
         if (a.on != null) b.setAttribute('aria-pressed', String(!!a.on));
         b.disabled = !!a.on || !a.edits?.length;
@@ -344,8 +344,7 @@ const satexViews = (() => {
       const draw = () => {
         const q = input.value.trim().toLowerCase();
         list.replaceChildren(...s.items.filter((c: Rec) => c.title.toLowerCase().includes(q)).slice(0, 200).map((c: Rec) => {
-          const b = el('button', 'tv-choice', `<b>${esc(c.title)}</b><span>${esc(c.detail ?? '')}</span>`);
-          b.type = 'button';
+          const b = btn('tv-choice', `<b>${esc(c.title)}</b><span>${esc(c.detail ?? '')}</span>`);
           b.onclick = () => ctx.apply(c.edits);
           return b;
         }));
@@ -406,8 +405,7 @@ const satexViews = (() => {
       filter.oninput = () => { const q = filter.value.trim().toLowerCase(); for (const [n, l] of boxes) l.hidden = !!q && !n.toLowerCase().includes(q); };
       grid.onchange = show;
       more.oninput = show;
-      const copy = el('button', 'tv-button', 'Copy'), write = el('button', 'tv-button tv-primary', 'Write');
-      copy.type = write.type = 'button';
+      const copy = btn('tv-button', 'Copy'), write = btn('tv-button tv-primary', 'Write');
       copy.title = 'copy the header line';
       copy.onclick = () => navigator.clipboard?.writeText(line.textContent ?? '').then(() => { said.textContent = 'copied'; }, () => { getSelection()?.selectAllChildren(line); said.textContent = 'selected: press Ctrl+C'; });
       write.onclick = () => snap.write(ctx, [node()], (m) => { said.textContent = m; });
@@ -475,15 +473,14 @@ const satexViews = (() => {
         const picks = (r.actions ?? []).filter((a: Rec) => a.close);
         if (picks.length) {
           const acts = el('div', 'tv-actions');
-          for (const a of picks) acts.append(Object.assign(el('button', 'tv-button tv-primary', esc(a.title)), { type: 'button', onclick: () => { ctx.apply(a.edit, kept()); ctx.close?.(); } }));
+          for (const a of picks) acts.append(Object.assign(btn('tv-button tv-primary', esc(a.title)), { onclick: () => { ctx.apply(a.edit, kept()); ctx.close?.(); } }));
           body.children[0]!.after(acts);
         }
         const rest = (r.actions ?? []).filter((a: Rec) => !a.close);
         if (rest.length) {
           const acts = el('div', 'tv-actions');
           for (const a of rest) {
-            const b = el('button', 'tv-button' + (a.danger ? ' tv-danger' : ''), esc(a.title));
-            b.type = 'button';
+            const b = btn('tv-button' + (a.danger ? ' tv-danger' : ''), esc(a.title));
             b.disabled = !!a.disabled;
             b.title = a.disabled ?? '';
             b.onclick = () => ctx.apply(a.edit, kept());
@@ -562,8 +559,7 @@ const satexViews = (() => {
         for (const u of s.units) {
           // the value written: rounded to `decimals`; exact when TeX reads it back as the same sp
           const v = +(sp() / per[u.name]).toFixed(s.decimals ?? 2), exact = !range && Math.round(v * per[u.name]) === sp();
-          const cell = el('button', 'tv-unit' + (exact ? ' exact' : ''), `<b>${range ? `${show(s.lo, u.name)} … ${show(s.hi, u.name)}` : show(sp(), u.name)}</b><span>${esc(u.name)}${exact ? ' · exact' : ''}</span>`);
-          cell.type = 'button';
+          const cell = btn('tv-unit' + (exact ? ' exact' : ''), `<b>${range ? `${show(s.lo, u.name)} … ${show(s.hi, u.name)}` : show(sp(), u.name)}</b><span>${esc(u.name)}${exact ? ' · exact' : ''}</span>`);
           cell.disabled = !s.range || range || u.name === 'em' || u.name === 'ex' || !Number.isFinite(sp());
           cell.title = u.name === 'em' || u.name === 'ex' ? L.CANNOT : cell.disabled ? u.name : `write as ${v}${u.name}${exact ? ' (exact)' : ' (rounded)'}`;
           cell.onclick = () => ctx.apply([{ range: s.range, newText: `${v}${u.name}` }]);
@@ -613,8 +609,7 @@ const satexViews = (() => {
       swatch.querySelector<HTMLElement>('.tv-was')!.style.background = s.rgb ? hex(s.rgb) : 'repeating-linear-gradient(45deg, #8884 0 4px, transparent 4px 8px)';
       const tabs = el('div', 'tv-tabs');
       for (const m of models) {
-        const t = el('button', 'tv-tab', esc(m));
-        t.type = 'button';
+        const t = btn('tv-tab', esc(m));
         t.onclick = () => { model = m; draw(); };
         tabs.append(t);
       }
@@ -638,8 +633,7 @@ const satexViews = (() => {
       native.onchange = settle;
       pickers.append(native);
       if ('EyeDropper' in self) {
-        const eye = el('button', 'tv-button', 'Pick from screen');
-        eye.type = 'button';
+        const eye = btn('tv-button', 'Pick from screen');
         eye.onclick = async () => { try { const { sRGBHex } = await new self.EyeDropper().open(); const c = PARSE.HTML(sRGBHex); if (c) { hsb = toHsb(c); draw(); settle(); } } catch {} };
         pickers.append(eye);
       }
@@ -672,8 +666,7 @@ const satexViews = (() => {
       if (s.defined.length) {
         const list = el('div', 'tv-defined');
         const chip = (d: Rec) => {
-          const b = el('button', 'tv-chip', `<i style="background:${d.css}"></i>${esc(d.name)}`);
-          b.type = 'button';
+          const b = btn('tv-chip', `<i style="background:${d.css}"></i>${esc(d.name)}`);
           b.title = s.pick ? `write ${d.name} here` : d.name;
           b.onclick = () => s.pick && s.apply ? writeName(d.name) : (hsb = toHsb(d.rgb), draw(), settle());
           return b;
@@ -683,8 +676,7 @@ const satexViews = (() => {
           const few = g.colors.length > BAND ? BAND - 1 : g.colors.length;
           row.append(...g.colors.slice(0, few).map(chip));
           if (few < g.colors.length) {
-            const more = el('button', 'tv-chip tv-more', `+${g.colors.length - few}`);
-            more.type = 'button';
+            const more = btn('tv-chip tv-more', `+${g.colors.length - few}`);
             more.title = `show all ${g.colors.length} colors of ${g.name}`;
             more.ariaExpanded = 'false';
             more.onclick = () => more.replaceWith!(...g.colors.slice(few).map(chip));
@@ -1622,8 +1614,7 @@ const satexViews = (() => {
     const bar = el('div', 'tv-tools');
     const modes = el('div', 'tv-tabs tv-modes');
     for (const [key, label] of [['select', 'Move'], ['rectangle', 'Rectangle'], ['circle', 'Circle'], ['text', 'Text'], ['connect', 'Connect'], ['draw', 'Draw']]) {
-      const b = el('button', 'tv-tab', esc(label));
-      b.type = 'button';
+      const b = btn('tv-tab', esc(label));
       b.dataset.tool = key;
       if (key === 'draw') b.title = 'Draw by hand (D): boxes, circles, lines, arrows';
       b.onclick = () => useTool(key);
@@ -1654,8 +1645,7 @@ const satexViews = (() => {
     presets.id = 'tv-grid-presets';
     grid.append(el('span', 'tv-muted', 'grid'), gfield, presets, gsnap);
     showGrid();
-    const matrix = el('button', 'tv-button', 'Convert to matrix');
-    matrix.type = 'button';
+    const matrix = btn('tv-button', 'Convert to matrix');
     matrix.title = 'Write the nodes, laid out in a grid, as one matrix of nodes';
     matrix.onclick = () => {
       const r = toMatrix(state, own().filter((n) => !n.cell), fresh('m'), k!);
@@ -1664,8 +1654,7 @@ const satexViews = (() => {
       draw(true);
       if (r.matrix) done();
     };
-    const trash = el('button', 'tv-button tv-danger sd-icon', TRASH);
-    trash.type = 'button';
+    const trash = btn('tv-button tv-danger sd-icon', TRASH);
     trash.title = 'Delete';
     trash.ariaLabel = 'Delete';
     trash.onclick = () => sel && remove(sel);
@@ -2149,7 +2138,7 @@ const satexViews = (() => {
         const chips = el('div', 'tv-row tv-readings', '<span class="tv-muted">Drawn as</span>'), names = new Map<string, number>();
         d.shapes.forEach((x, i) => { const name = readingName(x); if (!names.has(name) && (i === d.pick || x.err < d.shapes[0]!.err + 0.1) && names.size < 5) names.set(name, i); });
         for (const [name, i] of names) {
-          const b = Object.assign(el('button', 'tv-chip', esc(name)), { type: 'button', ariaPressed: String(name === readingName(d.shapes[d.pick]!)), onclick: () => read(d, i) });
+          const b = Object.assign(btn('tv-chip', esc(name)), { ariaPressed: String(name === readingName(d.shapes[d.pick]!)), onclick: () => read(d, i) });
           chips.append(b);
         }
         side.append(chips);
@@ -2211,8 +2200,7 @@ const satexViews = (() => {
           // a new node beside this one, placed relative to it (positioning's `right=of`, else TikZ's `right of=`)
           const beside = el('span', 'tv-row tv-beside');
           for (const [dir, arrowGlyph] of [['left', '←'], ['above', '↑'], ['below', '↓'], ['right', '→']]) {
-            const b = el('button', 'tv-button', arrowGlyph);
-            b.type = 'button';
+            const b = btn('tv-button', arrowGlyph);
             b.title = `Add a node ${dir} of (${it.name})`;
             b.ariaLabel = b.title;
             b.onclick = () => addBeside(it, dir);
@@ -2321,18 +2309,15 @@ const satexViews = (() => {
       const rows = list.map((st) => {
         const r = el('div', 'tv-style' + (openStyle === `${st.where}:${st.name}` ? ' on' : ''));
         const head = el('div', 'tv-row');
-        const name = el('button', 'tv-choice', `<b>${esc(st.name)}</b><span>${esc(st.body || 'no keys')}</span>`);
-        name.type = 'button';
+        const name = btn('tv-choice', `<b>${esc(st.name)}</b><span>${esc(st.body || 'no keys')}</span>`);
         name.title = `Edit the keys of ${st.name}`;
         name.onclick = () => { openStyle = openStyle === `${st.where}:${st.name}` ? null : `${st.where}:${st.name}`; styles(); };
         const has = target?.opts.includes(st.name);
-        const use = el('button', 'tv-button', has ? 'Remove' : 'Apply');
-        use.type = 'button';
+        const use = btn('tv-button', has ? 'Remove' : 'Apply');
         use.disabled = !target || STYLE_EVERY.test(st.name);
         use.title = !target ? 'Select a node or an arrow first' : has ? `Take ${st.name} off the selection` : `Add ${st.name} to the selection's options`;
         use.onclick = () => { target!.opts = has ? target!.opts.filter((o) => o !== st.name) : [...target!.opts, st.name]; touch(target!); draw(); fields(); done(); };
-        const del = el('button', 'tv-button tv-danger sd-icon', TRASH);
-        del.type = 'button';
+        const del = btn('tv-button tv-danger sd-icon', TRASH);
         del.title = `Delete the style ${st.name}`;
         del.ariaLabel = del.title;
         del.onclick = () => {
@@ -2359,8 +2344,7 @@ const satexViews = (() => {
       const nm = Object.assign(el('input', 'tv-input'), { placeholder: 'new style name', spellcheck: false, ariaLabel: 'new style name' });
       const where = el('select', 'tv-input', `<option value="picture">in this picture</option>${R.load_at ? '<option value="document">in the preamble (\\tikzset)</option>' : ''}`);
       where.ariaLabel = 'where the style goes';
-      const make = el('button', 'tv-button', target ? 'Create from selection' : 'Create');
-      make.type = 'button';
+      const make = btn('tv-button', target ? 'Create from selection' : 'Create');
       make.title = target ? 'A style of the selection\'s keys (not its shape or place); the selection then uses it' : 'A new style with no keys yet';
       make.disabled = !where.options.length;
       make.onclick = () => {
@@ -2390,7 +2374,7 @@ const satexViews = (() => {
     text.oninput = () => { typed = true; };
     const loss = el('div', 'tv-muted');
     const mrow = el('div', 'tv-actions');
-    const button = (label: string, title: string, f: () => void) => { const b = el('button', 'tv-button', label); b.type = 'button'; b.title = title; b.onclick = f; mrow.append(b); };
+    const button = (label: string, title: string, f: () => void) => { const b = btn('tv-button', label); b.title = title; b.onclick = f; mrow.append(b); };
     const take = (replace: boolean) => () => { if (importMermaid(state, text.value, s.spacing || 2, replace).nodes.length) { typed = false; sel = null; draw(true); fields(); done(); } };
     button('Import, replace', 'Replace the nodes and arrows by the flowchart', take(true));
     button('Import, merge', 'Add the flowchart: nodes with a name already here are kept', take(false));
@@ -2483,15 +2467,13 @@ const satexViews = (() => {
       const nav = el('div', 'tv-hist-nav', trail.map((n: string, i: number) => (i < trail.length - 1 ? `<button type="button" class="tv-hist-cs" data-back="${i}">${esc(n)}</button> ›` : `<b><code>${esc(n)}</code></b>`)).join(' '));
       const tools = el('div', 'tv-actions');
       if (all.some((e: Rec) => e.pretty)) {
-        const b = el('button', 'tv-button', pretty ? 'Show raw' : 'Pretty print');
-        b.type = 'button';
+        const b = btn('tv-button', pretty ? 'Show raw' : 'Pretty print');
         b.title = pretty ? 'each body as one line, as TeX shows it' : 'one statement per line, groups and conditionals indented';
         b.onclick = () => { pretty = !pretty; draw(); };
         tools.append(b);
       }
       if (ctx.trace) {
-        const b = el('button', 'tv-button tv-primary', `Trace a call of ${esc(name)}`);
-        b.type = 'button';
+        const b = btn('tv-button tv-primary', `Trace a call of ${esc(name)}`);
         b.onclick = () => { ctx.close?.(); ctx.trace!(name); };
         tools.append(b);
       }
@@ -2614,15 +2596,13 @@ const satexViews = (() => {
     };
     const root = el('div', 'tv-draw tv-circuit'), bar = el('div', 'tv-tools'), modes = el('div', 'tv-tabs tv-modes');
     for (const [key, label] of [['select', 'Move'], ...PARTS] as string[][]) {
-      const b = el('button', 'tv-tab', esc(label));
-      b.type = 'button';
+      const b = btn('tv-tab', esc(label));
       b.dataset.tool = key!;
       b.title = key === 'select' ? 'Select and move parts, drag an end' : placeOf(key!) === 'two' ? `${label}: drag from one grid point to another` : `${label}: click a grid point`;
       b.onclick = () => { tool = key!; draw(); };
       modes.append(b);
     }
-    const trash = el('button', 'tv-button tv-danger sd-icon', TRASH);
-    trash.type = 'button';
+    const trash = btn('tv-button tv-danger sd-icon', TRASH);
     trash.title = 'Delete the selected part (Del)';
     trash.ariaLabel = 'Delete the selected part';
     const remove = () => {
@@ -3077,7 +3057,7 @@ const satexViews = (() => {
     const status = el('span', 'tv-muted');
     const touch = () => { H.settle(); draw(); };
     const edited = () => { drawTree(); status.textContent = 'changes to apply'; write.disabled = false; };
-    const button = (row: Element, label: string, f: () => void, title?: string) => { const b = el('button', 'tv-button', esc(label)); b.type = 'button'; b.onclick = f; if (title) b.title = title; row.append(b); return b; };
+    const button = (row: Element, label: string, f: () => void, title?: string) => { const b = btn('tv-button', esc(label)); b.onclick = f; if (title) b.title = title; row.append(b); return b; };
     // a form row: its label in the first column, the control across the rest
     const labelled = (label: string, control: HTMLElement) => { const row = el('label', 'tv-row'); row.append(el('span', 'tv-muted', esc(label)), control); return row; };
     const field = (label: string, value: string, f: (v: string) => void, rules = ['balanced'], area = false) => {
@@ -3197,7 +3177,7 @@ const satexViews = (() => {
       const n = sel, parent = parentOf(t, n), fm = presetOf(t);
       // the toolbar: the tree around the selected node, one undo step each
       const act = (f: () => TNode | null) => () => { const to = f(); if (to) { sel = to; touch(); } };
-      const tool = (label: string, title: string, f: () => void, off = false) => { const b = el('button', 'tv-tool', esc(label)); b.type = 'button'; b.title = title; b.ariaLabel = title; b.disabled = off; b.onclick = f; bar.append(b); };
+      const tool = (label: string, title: string, f: () => void, off = false) => { const b = btn('tv-tool', esc(label)); b.title = title; b.ariaLabel = title; b.disabled = off; b.onclick = f; bar.append(b); };
       bar.replaceChildren();
       tool('+↓', 'Add child', act(() => addChild(n)));
       if (parent) {
@@ -3720,7 +3700,7 @@ const satexViews = (() => {
     const side = el('div', 'tv-page-side'), status = el('span', 'tv-muted');
     const tabs = el('div', 'tv-tabs');
     for (const [k, label] of [['margins', 'Margins'], ['options', 'Page'], ['header', 'Header and footer'], ['headings', 'Headings']]) {
-      const b = el('button', 'tv-tab', esc(label)); b.type = 'button'; b.dataset.tab = k;
+      const b = btn('tv-tab', esc(label)); b.dataset.tab = k;
       b.onclick = () => { tab = k; draw(); };
       tabs.append(b);
     }
@@ -3761,7 +3741,7 @@ const satexViews = (() => {
       if (s.koma) {
         const modes = el('div', 'tv-tabs');
         for (const [k, label] of [['koma', 'typearea: DIV and BCOR'], ['geometry', 'geometry: exact margins']]) {
-          const b = el('button', `tv-tab${st.mode === k ? ' on' : ''}`, esc(label)); b.type = 'button';
+          const b = btn(`tv-tab${st.mode === k ? ' on' : ''}`, esc(label));
           b.onclick = () => { if (k === 'geometry' && st.mode === 'koma') Object.assign(st, pageBox(st, two)); st.mode = k; touch(); draw(); };
           modes.append(b);
         }
@@ -3777,7 +3757,7 @@ const satexViews = (() => {
         // larger DIV: a wider text and narrower margins
         const picks = el('div', 'tv-presets');
         picks.role = 'group'; picks.ariaLabel = 'DIV presets';
-        for (const d of [8, 10, 12, 14]) { const b = el('button', 'tv-chip', `DIV ${d}`); b.type = 'button'; b.setAttribute('aria-pressed', String(st.div === d)); b.onclick = () => { st.div = d; touch(); draw(); }; picks.append(b); }
+        for (const d of [8, 10, 12, 14]) { const b = btn('tv-chip', `DIV ${d}`); b.setAttribute('aria-pressed', String(st.div === d)); b.onclick = () => { st.div = d; touch(); draw(); }; picks.append(b); }
         out.push(group('Type area', picks, row, field('BCOR', 'bcor', 'ta@bcor')));
       } else {
         const paper = el('select', 'tv-input', `<option value="">custom</option>${(s.papers ?? []).map((p: Rec) => `<option value="${esc(p.name)}"${p.name === st.paper ? ' selected' : ''}>${esc(p.name)}${(s.papers.filter((q: Rec) => q !== p && q.w === p.w && q.h === p.h).map((q: Rec) => ` = ${q.name}`).join(''))}</option>`).join('')}`);
@@ -3788,7 +3768,7 @@ const satexViews = (() => {
         // \newgeometry keeps the paper
         if (st.scope !== 'part') out.push(group('Paper', prow, field('Width', 'pw', 'paperwidth', custom('pw')), field('Height', 'ph', 'paperheight', custom('ph'))));
         // quick picks: every margin at one width (in cm), or the text centred across the page
-        const preset = (label: string, title: string, f: () => void) => { const b = el('button', 'tv-chip', esc(label)); b.type = 'button'; b.title = title; b.onclick = () => { f(); touch(); draw(); }; return b; };
+        const preset = (label: string, title: string, f: () => void) => { const b = btn('tv-chip', esc(label)); b.title = title; b.onclick = () => { f(); touch(); draw(); }; return b; };
         const presets = el('div', 'tv-presets');
         presets.role = 'group'; presets.ariaLabel = 'margin presets';
         if (per.cm) for (const c of [2, 2.5, 3]) presets.append(preset(`${c} cm`, `Every margin ${c} cm`, () => { const v = Math.round(c * per.cm); Object.assign(st, { left: v + st.bcor, right: v, top: v, bottom: v }); }));
@@ -3804,7 +3784,7 @@ const satexViews = (() => {
       // the whole document, or from a place to another with \newgeometry … \restoregeometry
       const scope = el('div', 'tv-tabs');
       for (const [k, label] of [['all', 'Whole document'], ['part', 'Part of it']]) {
-        const b = el('button', `tv-tab${st.scope === k ? ' on' : ''}`, esc(label)); b.type = 'button';
+        const b = btn(`tv-tab${st.scope === k ? ' on' : ''}`, esc(label));
         b.disabled = k === 'part' && !(s.part?.here || s.part?.marks?.length);
         b.onclick = () => { st.scope = k; touch(); draw(); };
         scope.append(b);
@@ -3881,7 +3861,7 @@ const satexViews = (() => {
       const row = el('div', 'tv-field'), bs = el('div', 'tv-tabs');
       bs.role = 'group'; bs.ariaLabel = label;
       for (const [v, t] of opts) {
-        const b = el('button', 'tv-tab', esc(t!)); b.type = 'button'; b.disabled = off;
+        const b = btn('tv-tab', esc(t!)); b.disabled = off;
         b.setAttribute('aria-pressed', String(v === on)); b.classList.toggle('on', v === on);
         b.onclick = () => { pick(v!); touch(); draw(); };
         bs.append(b);
@@ -3914,7 +3894,7 @@ const satexViews = (() => {
         row.append(sw);
         out.push(group('Page color', row, el('div', 'tv-text', ctx.markdown('`\\pagecolor` in the preamble: every page. The colors defined there.'))));
       } else {
-        const b = el('button', 'tv-button tv-start', 'Load xcolor'); b.type = 'button';
+        const b = btn('tv-button tv-start', 'Load xcolor');
         b.onclick = () => self.satexSnapshot.write(ctx, [self.satexSnapshot.call('usepackage', [self.satexSnapshot.arg('{', 'xcolor')], s.headings?.insert)], (m) => { status.textContent = m; });
         out.push(group('Page color', el('div', 'tv-text', ctx.markdown(`No color package is loaded${p?.defined ? '' : ': `\\pagecolor` is not defined'}. xcolor defines the colors to choose from.`)), b));
       }
@@ -3946,9 +3926,9 @@ const satexViews = (() => {
       if (h.refuse) return [el('div', 'tv-text', ctx.markdown(h.refuse))];
       const all = sets(), names = Object.keys(all).sort();
       const name = Object.assign(el('input', 'tv-input'), { placeholder: 'name', value: chosen, spellcheck: false, ariaLabel: 'style set name' });
-      const save = el('button', 'tv-button', 'Save'); save.type = 'button';
+      const save = btn('tv-button', 'Save');
       save.onclick = () => { const n = name.value.trim(); if (!n) return name.focus(); chosen = n; status.textContent = keep({ ...sets(), [n]: styleSet(s, ch()) }) ? `saved “${n}”` : 'this browser keeps no data here'; draw(); };
-      const forget = el('button', 'tv-button', 'Forget'); forget.type = 'button'; forget.disabled = !Object.hasOwn(all, chosen);
+      const forget = btn('tv-button', 'Forget'); forget.disabled = !Object.hasOwn(all, chosen);
       forget.onclick = () => { const v = sets(); delete v[chosen]; keep(v); chosen = ''; draw(); };
       const row = el('div', 'tv-row tv-sets'); row.append(name, save, forget);
       const use = pick('Switch to', names.map((n) => [n, n]), Object.hasOwn(all, chosen) ? chosen : '', (v) => {

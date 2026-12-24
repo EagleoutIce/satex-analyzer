@@ -236,7 +236,7 @@ declare global {
   /** A body's rows: split at its top-level `\\`. */
   const rows = (body: string) => { const out: string[] = []; let at = 0; for (const [a, b] of tops(body, ROW)) { out.push(body.slice(at, a)); at = b; } out.push(body.slice(at)); return out.filter((r, i, all) => i < all.length - 1 || r.trim()); };
   const REL = /=|<|>|\\(?:le|leq|ge|geq|ne|neq|approx|equiv|sim|simeq|cong|propto|leqslant|geqslant|ll|gg|subset|subseteq|supset|supseteq|in|to|mapsto|Rightarrow|Leftarrow|iff|implies|coloneqq|eqqcolon)(?![A-Za-z])/;
-  const ALIGNED = /^(?:align|flalign)\*?$/, ONE = /^(?:inline|display|equation\*?|displaymath)$/;
+  const ALIGNED = /^(?:align|flalign)\*?$/;
   const kindOf = (m: RfMath) => m.kind === 'env' ? m.env! : m.kind;
   /** The forms math `m` can take: one row also inline and as an equation, several rows the environments of rows; an
    * unnumbered form only without a `\label` (its references would go). */
@@ -680,12 +680,11 @@ declare global {
     const t = blank(text), out: { from: number; to: number; url: [number, number] }[] = [];
     for (const m of t.matchAll(/\\(href|url|nolinkurl)\s*\{/g)) {
       const a = m.index! + m[0].length;
-      let depth = 1, b = a;
-      for (; b < t.length && depth; b++) depth += t[b] === '{' ? 1 : t[b] === '}' ? -1 : t[b] === '\\' ? (b++, 0) : 0;
-      if (depth) continue;
+      const b = group(t, a - 1);
+      if (b < a) continue; // never closed
       let to = b;
       // \href's text, the second argument, belongs to the call
-      if (m[1] === 'href') { const n = /^\s*\{/.exec(t.slice(b)); if (n) { let d = 1, c = b + n[0].length; for (; c < t.length && d; c++) d += t[c] === '{' ? 1 : t[c] === '}' ? -1 : t[c] === '\\' ? (c++, 0) : 0; to = c; } }
+      if (m[1] === 'href') { const n = /^\s*\{/.exec(t.slice(b)); if (n) { const at = b + n[0].length - 1, c = group(t, at); to = c > at ? c : t.length; } }
       out.push({ from: m.index!, to, url: [a, b - 1] });
     }
     return out;
@@ -1154,6 +1153,8 @@ declare global {
    * start, and the size and family dropdowns at their current values; each writes as the Format, Size and Font rows do. */
   /** Each size's points under the class's base size (size10/11/12.clo), until the run gives them. */
   const SIZE_PT: Record<string, number[]> = { 10: [5, 7, 8, 9, 10, 12, 14.4, 17.28, 20.74, 24.88], 11: [6, 8, 9, 10, 10.95, 12, 14.4, 17.28, 20.74, 24.88], 12: [6, 8, 10, 10.95, 12, 14.4, 17.28, 20.74, 24.88, 24.88] };
+  /** The `\\fontsize` ladder of the document class's base size. */
+  const sizesOf = (text: string) => SIZE_PT[/\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(text)?.[1] ?? '10']!;
   /** The faces the loaded packages set (roman, sans, typewriter), else Computer Modern (Latin Modern with lmodern). */
   const FACES: [RegExp, string, string][] = [[/\b(?:mathptmx|newtxtext|times|tgtermes)\b/, 'rm', 'Times'], [/\b(?:mathpazo|palatino|newpxtext|tgpagella)\b/, 'rm', 'Palatino'],
     [/\blibertine\b/, 'rm', 'Linux Libertine'], [/\blibertine\b/, 'sf', 'Linux Biolinum'], [/\b(?:charter|XCharter)\b/, 'rm', 'Charter'], [/\bfourier\b/, 'rm', 'Utopia'],
@@ -1170,7 +1171,7 @@ declare global {
     // emphasis is on where the selection is a call's whole argument of \\emph (its italic is relative: no style to read)
     const ar = formatAround(ctx.text, a + lead, b), emph = !!ar && /^\\emph\b/.test(ctx.text.slice(ar[0]));
     const fam: [string, string][] = [['Roman', 'rm'], ['Sans serif', 'sf'], ['Typewriter', 'tt']];
-    const has = ctx.has ?? scope(null, ctx.all), pre = blank(ctx.all), base = /\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(pre)?.[1] ?? '10', pt = SIZE_PT[base]!;
+    const has = ctx.has ?? scope(null, ctx.all), pre = blank(ctx.all), pt = sizesOf(pre);
     const { pkgs, face, sample } = families(ctx, a, b);
     const known = PA.colors(ctx.all, ctx.facts), colorCss = (n: string) => [...known.doc, ...known.base, ...known.more].find(([k]) => k === n)?.[1] ?? null;
     return { label: 'Format bar', bar: {
@@ -1245,7 +1246,7 @@ declare global {
       if (!m) { ctx.toast('A size is a number with a unit: 12pt, 4mm, 1.2em'); return; }
       const base = `${+(Number(m[1]) * 1.2).toFixed(2)}${m[2]}`;
       // a size the class's fonts lack (Computer Modern comes in fixed sizes) is scaled with anyfontsize, never substituted
-      const fixed = m[2] === 'pt' && SIZE_PT[/\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(all)?.[1] ?? '10']!.includes(Number(m[1]));
+      const fixed = m[2] === 'pt' && sizesOf(all).includes(Number(m[1]));
       wrap(`{\\fontsize{${m[1]}${m[2]}}{${base}}\\selectfont `, '}', fixed ? null : 'anyfontsize')();
     });
     if (!math && def('fontsize')) size.push({ label: 'Custom size…', hint: '\\fontsize', run: customSize });

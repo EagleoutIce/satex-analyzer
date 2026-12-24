@@ -939,9 +939,9 @@ interface Stream {
     const grid = (n: string) => n[1] === '\u0003' ? n.slice(2, -1) : '';
     const cut = notes.findLastIndex((n) => /^vskip /.test(grid(n)));
     if (cut < 0) return marked;
-    const left = notes.slice(0, cut).filter((n) => grid(n)), count = (re: RegExp) => left.filter((n) => re.test(grid(n))).length;
+    const head = notes.slice(0, cut), left = head.filter((n) => grid(n)), count = (re: RegExp) => left.filter((n) => re.test(grid(n))).length;
     if (count(/^box /) !== count(/^boxend$/) || count(/^hide$/) !== count(/^show$/) || count(/^frame$/) !== count(/^frameend$/) || count(/^pose /) !== count(/^poseend$/) || count(/^ground /) !== count(/^groundend$/)) return marked;
-    return notes.slice(0, cut).filter((n) => !grid(n)).join('') + marked.slice(notes.slice(0, cut).join('').length);
+    return head.filter((n) => !grid(n)).join('') + marked.slice(head.join('').length);
   }
   function notation(marked: string, sketches: Rec[] = [], picture: Rec | null = null) {
     marked = leadingLine(marked);
