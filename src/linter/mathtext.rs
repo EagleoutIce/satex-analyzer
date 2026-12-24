@@ -200,7 +200,7 @@ Fix by deleting the extra mark.",
         severity: Severity::Warning,
         summary: "x instead of a times sign",
         explanation: "\
-`640x480` sets the letter x between the numbers.  The sign for a product is
+`640x480` sets the letter x between the numbers, and `2x larger` behind one.  The sign for a product is
 `\\times`, a binary operator with the spacing of one (The TeXbook, chapter 16).
 
 The rule reads the characters the run set, so it finds a dimension a macro
@@ -986,7 +986,7 @@ fn dimension_times(report: &mut Report) {
         if i == 0 || i + 1 >= view.len() || !view.is_prose_or_formula(i) {
             continue;
         }
-        let Some(dimension) = between_numbers(view, i) else { continue };
+        let Some(dimension) = between_numbers(view, i).or_else(|| factor(view, i)) else { continue };
         findings.push((
             i,
             match view.math(i) {
@@ -1009,6 +1009,17 @@ fn following(view: &View, from: usize, after: usize) -> Option<(usize, char)> {
     let at = (from..view.len().min(from + after))
         .find(|i| view.char_at(*i).is_some_and(|c| c != ' ') && view.is_ours(*i))?;
     Some((at, view.char_at(at)?))
+}
+
+/// `2x` as a word of its own: a factor, which `2\times` says. Not `0x`, which starts a hexadecimal number.
+fn factor(view: &View, at: usize) -> Option<String> {
+    let start = view.word_range_before(at).start;
+    let number = view.slice(start..at);
+    let digits = number.starts_with(|c: char| c.is_ascii_digit())
+        && number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','));
+    let ends = view.char_at(at + 1).is_none_or(|c| matches!(c, ' ' | '~' | ')' | ',' | ';'));
+    let whole = digits && number != "0" && ends && !view.math(at) && (start + 1..=at).all(|i| view.joined(i));
+    whole.then(|| view.shown(start..at + 1))
 }
 
 /// The number, the x and the number, when digits stand on both sides of `at` and TeX sets them as one run.

@@ -141,9 +141,9 @@ conventions:  # how TeX is usually written, where the text alone does not say
     hard: ['~', '\nobreakspace']  # what sets a hard space, so two in a row are reported
       #! affects: output
       #! example: `hard+: ['\nbsp']`
-    abbreviations: []  # abbreviations whose period ends no sentence, whatever follows, so they want \ after them
+    abbreviations: [Dr., Prof., Mr., Mrs., Ms.]  # abbreviations whose period ends no sentence, whatever follows, so they want \ after them
       #! affects: output
-      #! example: `abbreviations: [Dr., Fig., e.g., i.e.]`
+      #! example: `abbreviations+: [Fig., Dept.]`
       #! example: `Dr. Smith` then asks for `Dr.\ Smith`
     bare: ['\ref']  # references that set the number alone, asked only where the run kept no text to tell
       #! affects: output
@@ -156,6 +156,9 @@ conventions:  # how TeX is usually written, where the text alone does not say
     english: [english, american, USenglish, canadian, british, UKenglish, australian, newzealand]  # babel's names of the languages that quote with `` and ''
       #! affects: output
       #! example: `english+: [irish]`
+    low: [german, ngerman, austrian, naustrian, czech, slovak, bulgarian, icelandic, slovene]  # babel's names of the languages that open a quotation with „
+      #! affects: output
+      #! example: ``Wort'' in a text under ngerman is reported
     languages: [babel, polyglossia]  # packages that set the language in force
       #! affects: output
       #! example: `languages+: [translations]`
@@ -449,6 +452,10 @@ lints:  # what a single rule reads, under its code
     characters: 500000  # text the body must set before \includeonly is suggested, about 200 pages
       #! affects: output
       #! example: a 50-page article never gets includeonly-available
+  abbreviation-space:  # the thin space inside z. B.
+    languages: [german, ngerman, austrian, naustrian, swissgerman, nswissgerman]  # babel's names of the languages that want it
+      #! affects: output
+      #! example: `z.B.` under ngerman is reported, `z.\,B.` is not
   microtype-available:
     characters: 2500  # justified text the body must set before microtype is suggested, about a page
       #! affects: output

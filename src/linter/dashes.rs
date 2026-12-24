@@ -27,7 +27,8 @@ spaces.  Two capitalized words also take an en-dash, as in the route
 `Berlin--Hamburg`.  `lints.wrong-dash` in `satex.yaml` changes the counts and
 its `except` list names spellings to leave alone.  A source scan misses that `-{}-` sets
 two hyphens, the group having broken the ligature, and that every `-` in
-math is a minus sign.
+math is a minus sign.  In text a `-` never is: `cooled to -40 degrees` sets a
+hyphen, `$-40$` the sign.
 
 Fix by writing the run of hyphens the surrounding text calls for.",
     references: &[Ref { source: Source::Chktex, at: "8" }, Ref { source: Source::TeXbook, at: "chapter 2" }],
@@ -182,6 +183,11 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
         Between::Letters => &settings.letters,
         Between::Digits => &settings.digits,
         Between::Spaces => &settings.words,
+        // `cooled to -40 degrees`: a sign before a whole number.
+        Between::Other if n == 1 && signed(view, start, end) => {
+            let message = "a hyphen before a number stands for a minus sign, which is set in math mode".to_string();
+            return Some(Rewrite::new(start..end, "minus", message, "\\(-\\)"));
+        }
         Between::Other => return None,
     };
     if allowed.contains(&n) {
@@ -205,6 +211,14 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
 /// Whether the words on both sides start with a capital (`Berlin--Hamburg`): a route or a pair of names.
 fn names(view: &View, start: usize, end: usize) -> bool {
     [view.word_range_before(start).start, end].iter().all(|&i| view.char_at(i).is_some_and(char::is_uppercase))
+}
+
+/// Whether the hyphen starts a number of its own: a space or `(` before it, digits alone behind it.
+fn signed(view: &View, start: usize, end: usize) -> bool {
+    let opens = start.checked_sub(1).and_then(|i| view.char_at(i)).is_some_and(|c| matches!(c, ' ' | '~' | '('));
+    let digits = view.word_after(end);
+    let more = view.char_at(end + digits.chars().count()).is_some_and(|c| matches!(c, '-' | '/'));
+    opens && view.joined(end) && !more && !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Whether `keep`, which may hold further hyphens (`Birch--Swinnerton-Dyer`), stands as a whole word with its run of

@@ -54,7 +54,9 @@ Fix by deleting the `\\label`, or by checking the `\\ref` that was meant to use 
         summary: "definition lost when its group closes",
         explanation: "\
 `\\def` and `\\newcommand` are local.  Inside `{…}`, `\\begingroup…\\endgroup` or
-an environment, the definition disappears at the closing brace.
+an environment, the definition disappears at the closing brace.  So does a switch of
+`\\newif`: `\\drafttrue` in a group is undone, and a `\\ifdraft` after the group reads the
+old value.  A switch is only reported where that happens.
 
 Fix by moving the definition out of the group, or by prefixing it with
 `\\global`.",
@@ -85,6 +87,27 @@ Fix by using LaTeX's interface for the same job.",
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: primitive_tex_command,
+    },
+    Rule {
+        code: "old-font-command",
+        since: "0.2.11",
+        category: Category::Style,
+        severity: Severity::Info,
+        summary: "font command of LaTeX 2.09",
+        explanation: "\
+`{\\bf …}` first goes back to the normal font and then takes the one change, so
+`{\\it a {\\bf b}}` loses the italics.  `\\bfseries` and `\\textbf` keep them.  LaTeX only
+has the old commands where a class makes them with `\\DeclareOldFontCommand`, and some
+classes have dropped them.
+
+The rule reports the calls in the document's own files, as l2tabu asks.  A `\\bf` the
+document defines itself is not one.
+
+Fix by writing `\\textbf{…}`, or `\\mathbf{…}` in math.",
+        references: &[Ref { source: Source::L2tabu, at: "2.1.1" }],
+        fixes: &[],
+        engines: &[],
+        run: old_font_command,
     },
     Rule {
         code: "unused-definition",
@@ -351,9 +374,42 @@ fn unused_label(report: &mut Report) {
     }
 }
 
+/// `\newif`'s `\xtrue` and `\xfalse` (plain.tex) typed in a group, whose switch is only tested after the group.
+fn undone_switch(report: &mut Report) {
+    let analysis = report.analysis();
+    let baseline = analysis.document_depth.unwrap_or(0);
+    // What `\x…` sets, where it was set in a group.
+    let mut local: BTreeMap<Sym, Sym> = BTreeMap::new();
+    for def in analysis.facts.defs.iter().filter(|d| d.depth > baseline && !d.global) {
+        let switch = analysis.interner.name(def.name).strip_prefix("if");
+        let set = switch.and_then(|switch| analysis.interner.name(def.by).strip_prefix(switch));
+        if set.is_some_and(|end| matches!(end, "true" | "false")) {
+            local.insert(def.by, def.name);
+        }
+    }
+    let calls = &analysis.facts.expansions;
+    for (i, call) in calls.iter().enumerate().filter(|(_, c)| c.count == 1 && c.within.is_none() && c.depth > baseline)
+    {
+        let Some(&switch) = local.get(&call.name).filter(|_| analysis.project_file(call.span.file)) else { continue };
+        let mut tests = calls.iter().skip(i + 1).filter(|c| c.name == switch);
+        let Some(test) = tests.next().filter(|t| t.depth < call.depth) else { continue };
+        // Set again before the test, or tested in some group that may be this one.
+        let again = calls.iter().skip(i + 1).take_while(|c| !std::ptr::eq(*c, test));
+        if tests.any(|t| t.depth >= call.depth) || again.into_iter().any(|c| local.get(&c.name) == Some(&switch)) {
+            continue;
+        }
+        let (setter, switch) = (report.cs(call.name), report.cs(switch));
+        let message = format!("`{setter}` is undone when its group closes, and `{switch}` is only tested after it");
+        let help = "move it out of the group, or write `\\global` before it".to_string();
+        report.about(vec![report.at(test.span).noted("tested here")]);
+        report.add(call.span, &setter, message, Some(help));
+    }
+}
+
 fn group_local_definition(report: &mut Report) {
     let analysis = report.analysis();
     let baseline = analysis.document_depth.unwrap_or(0);
+    undone_switch(report);
     for def in &analysis.facts.defs {
         if def.depth <= baseline || def.global || def.package.is_some() {
             continue;
@@ -473,6 +529,30 @@ fn primitive_tex_command(report: &mut Report) {
             Some(fix) => report.add_fix(expansion.span, &name, message, fix),
             None => report.add(expansion.span, &name, message, None),
         }
+    }
+}
+
+/// A call in the document of what `\DeclareOldFontCommand` made (source2e, ltfssini.dtx).
+fn old_font_command(report: &mut Report) {
+    let analysis = report.analysis();
+    let Some(maker) = analysis.interner.lookup("DeclareOldFontCommand") else { return };
+    let mut old: BTreeSet<Sym> = BTreeSet::new();
+    // The last definition of a name counts, so a document's own `\bf` is none.
+    for def in &analysis.facts.defs {
+        match def.by == maker {
+            true => old.insert(def.name),
+            false => old.remove(&def.name),
+        };
+    }
+    let mut seen: BTreeSet<Span> = BTreeSet::new();
+    for call in analysis.facts.expansions.iter().filter(|c| old.contains(&c.name)) {
+        if !analysis.project_file(call.span.file) || !seen.insert(call.span) {
+            continue;
+        }
+        let name = report.cs(call.name);
+        let kind = if call.mode.meets(Modes::ANY_MATH) { "a `\\math…` command" } else { "a `\\text…` command" };
+        let message = format!("`{name}` is a font command of LaTeX 2.09 and drops the font around it");
+        report.add(call.span, &name, message, Some(format!("use {kind}")));
     }
 }
 

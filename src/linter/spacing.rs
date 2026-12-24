@@ -193,6 +193,26 @@ Fix by deleting the ordinary space.",
         run: double_space,
     },
     Rule {
+        code: "abbreviation-space",
+        since: "0.2.11",
+        category: Category::Style,
+        severity: Severity::Info,
+        summary: "abbreviation of two words without a space",
+        explanation: "\
+German writes `z. B.`, `d. h.` and `u. a.` with a space between the words (DIN 5008),
+and typesetters take a thin one, which does not break: `z.\\,B.`.  `z.B.` sets none.
+
+The rule reads letters the run set, in the languages of
+`lints.abbreviation-space.languages`.  It asks for a lowercase first letter, so
+initials (`J.S. Bach`) are left alone.
+
+Fix by writing `\\,` after the first period.",
+        references: &[],
+        fixes: &[Applicability::Unsafe],
+        engines: &[],
+        run: abbreviation_space,
+    },
+    Rule {
         code: "parenthesis-spacing",
         since: "0.2.0",
         category: Category::Style,
@@ -628,6 +648,45 @@ fn sentence_spacing(report: &mut Report) {
             let fix = format!(r"write `{spelled}\ ` (a control space), so the space stays a word space");
             findings.push(Rewrite::new(i + 1..i + 2, "interword", message, r"\ ").fix(fix));
         }
+    }
+    for finding in findings {
+        report.rewrite(finding);
+    }
+}
+
+/// `z.B.`: single letters, each with its period, and nothing between them.
+fn abbreviation_space(report: &mut Report) {
+    let view = report.text();
+    let languages = &report.analysis.settings.lints.abbreviation_space.languages;
+    let mut findings = Vec::new();
+    let mut done = 0;
+    for (byte, _) in view.chars().match_indices('.') {
+        let i = view.at(byte);
+        let Some(first) = i.checked_sub(1).filter(|_| i >= done) else { continue };
+        let starts =
+            first.checked_sub(1).and_then(|k| view.char_at(k)).is_none_or(|c| !c.is_alphanumeric() && c != '.');
+        let letter = |k: usize| view.text_char(k).is_some_and(char::is_alphabetic);
+        let pair = |k: usize| letter(k) && view.char_at(k + 1) == Some('.') && view.joined(k) && view.joined(k + 1);
+        if !starts || !view.char_at(first).is_some_and(char::is_lowercase) || !view.joined(i) || !pair(i + 1) {
+            continue;
+        }
+        let language = view.font(i).map(|f| f.language.trim());
+        if !view.is_word_prose(i) || !language.is_some_and(|l| languages.iter().any(|c| c.eq_ignore_ascii_case(l))) {
+            continue;
+        }
+        let mut end = i + 3;
+        while pair(end) {
+            end += 2;
+        }
+        // `z.B.x`: a name, a file or an address.
+        done = end;
+        if view.char_at(end).is_some_and(char::is_alphanumeric) || !view.is_ours(i) {
+            continue;
+        }
+        let spelled = view.shown(first..end);
+        let message = format!("`{spelled}` has no space between its words, where a thin one belongs");
+        let want = spelled.trim_end_matches('.').replace('.', ".\\,") + ".";
+        findings.push(Rewrite::new(i..i + 1, "abbreviation", message, ".\\,").fix(format!("write `{want}`")));
     }
     for finding in findings {
         report.rewrite(finding);

@@ -2,7 +2,7 @@ use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
 use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{Span, Sym};
-use crate::linter::fix::{Applicability, Fix};
+use crate::linter::fix::{Applicability, Fix, Pos};
 use crate::linter::shared::{Unsure, arms, own_runaway};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::Provider;
@@ -221,6 +221,46 @@ give each such character with the key `literate`.",
         fixes: &[],
         engines: &[],
         run: utf8_read_as_bytes,
+    },
+    Rule {
+        code: "printed-no-value",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "the page shows -NoValue-",
+        explanation: "\
+An optional argument of type `o` or `d` that a call leaves out holds the marker
+`-NoValue-` (usrguide, \"Commands and environments with special arguments\").  A
+command that prints the argument without a test prints the marker.  LaTeX says nothing.
+
+Reported is the marker in the typeset text.  Typed out, or shown as code, it is meant.
+
+Fix by testing the argument with `\\IfNoValueTF{#1}{…}{…}` or by giving it a default:
+`O{…}` in place of `o`.",
+        references: &[Ref { source: Source::Source2e, at: "ltcmd.dtx" }],
+        fixes: &[],
+        engines: &[],
+        run: printed_no_value,
+    },
+    Rule {
+        code: "at-outside-makeatletter",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "internal command read as \\@ and letters",
+        explanation: "\
+In a document `@` is no letter, so `\\@title` is the command `\\@` followed by the five
+letters `title`.  In a paragraph TeX reports no error and sets the letters.
+
+Reported is a `\\@` the run calls whose next letters complete the name of a command.
+`NASA\\@.` is fine.
+
+Fix by putting the line between `\\makeatletter` and `\\makeatother`, or by moving it into a
+package.",
+        references: &[Ref { source: Source::TeXWeb, at: "§ 354" }],
+        fixes: &[],
+        engines: &[],
+        run: at_outside_makeatletter,
     },
     Rule {
         code: "missing-character",
@@ -999,6 +1039,60 @@ fn open_at_end(report: &mut Report) {
         let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), d.span);
         let message = via.map_or_else(|| d.message.clone(), |via| format!("reading {via}: {}", d.message));
         report.add(span, "", message, None);
+    }
+}
+
+/// The marker of a left-out argument (ltcmd's `\c_novalue_tl`) among the set characters.
+fn printed_no_value(report: &mut Report) {
+    const MARKER: &str = "-NoValue-";
+    let view = report.text();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut places = Vec::new();
+    for (byte, _) in view.chars().match_indices(MARKER) {
+        let (start, end) = (view.at(byte), view.at(byte) + MARKER.len());
+        let column = |i: usize| view.span(i).map(|s| (s.file, s.line, s.col));
+        let typed = view.is_ours(start) && column(start) != column(start + 1);
+        if typed || view.code(start) || view.typewriter(start) || !view.certain(start) {
+            continue;
+        }
+        // The marker comes from the kernel, so the text beside it gives the place.
+        let near = (0..4).flat_map(|k| [start.checked_sub(k), Some(end + k)]).flatten();
+        let place = near.filter(|&i| view.is_ours(i)).find_map(|i| view.span(i));
+        if let Some(span) = place.filter(|&span| seen.insert(span)) {
+            places.push(span);
+        }
+    }
+    for span in places {
+        let message =
+            format!("the page shows `{MARKER}`: an optional argument was left out and printed without a test");
+        let help = "test it with `\\IfNoValueTF`, or give it a default (`O{…}` in place of `o`)".to_string();
+        report.add(span, MARKER, message, Some(help));
+    }
+}
+
+/// `\@title` where `@` is no letter (tex.web § 354): `\@`, and letters that end the name of a command.
+fn at_outside_makeatletter(report: &mut Report) {
+    let analysis = report.analysis();
+    let Some(at) = analysis.interner.lookup("@") else { return };
+    let mut seen = std::collections::BTreeSet::new();
+    for call in analysis.facts.expansions.iter().filter(|c| c.name == at) {
+        if !analysis.project_file(call.span.file) || !seen.insert(call.span) {
+            continue;
+        }
+        let Some((_, text)) = report.edits().text(call.span.file) else { continue };
+        let Some(rest) = text.offset(Pos::new(call.span.line, call.span.col)).map(|at| &text.body()[at..]) else {
+            continue;
+        };
+        let Some(tail) = rest.strip_prefix("\\@") else { continue };
+        let letters = tail.len() - tail.trim_start_matches(|c: char| c.is_ascii_alphabetic()).len();
+        let name = &rest[1..2 + letters];
+        let known = analysis.interner.lookup(name).is_some_and(|sym| analysis.env.defined_unread(sym));
+        if letters == 0 || !known {
+            continue;
+        }
+        let message = format!("`\\{name}` is read as `\\@` and the letters `{}`, as `@` is no letter here", &name[1..]);
+        let help = "put the line between `\\makeatletter` and `\\makeatother`".to_string();
+        report.add(call.span, &format!("\\{name}"), message, Some(help));
     }
 }
 

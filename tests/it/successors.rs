@@ -315,6 +315,31 @@ fn xcolor_takes_the_place_of_color() {
     assert!(found("xcolor", "\\usepackage{xcolor}\n", &[]).is_empty());
 }
 
+/// Intuition: l2tabu names a4wide, `\bf` and `\over` as obsolete. geometry sets other margins, so
+/// the load gets no edit. article makes `\bf` with `\DeclareOldFontCommand` (article.cls),
+/// and a `\bf` of the document is another command. Fault pinned: old packages without a drop-in successor and old font
+/// commands had no finding.
+#[test]
+fn what_l2tabu_calls_obsolete_is_reported() {
+    if !installed() {
+        return;
+    }
+    let wide = found("a4wide", "\\usepackage{a4wide}\n", &[]);
+    assert!(wide.len() == 1 && wide[0].1.is_empty(), "{wide:?}");
+    let rows = [
+        ("{\\bf Keep} it.", "old-font-command", 1),
+        ("$x_{\\rm a}$", "old-font-command", 1),
+        ("{\\bfseries Keep} \\textbf{it} $\\mathrm{a}$.", "old-font-command", 0),
+        ("\\renewcommand\\bf{\\bfseries}{\\bf Keep} it.", "old-font-command", 0),
+        ("${1 \\over 2}$", "primitive-tex-command", 1),
+        ("$\\frac{1}{2}$", "primitive-tex-command", 0),
+    ];
+    for (i, (body, code, expected)) in rows.into_iter().enumerate() {
+        let found = lint(&format!("old-{i}"), &[code], "", body, &[]);
+        assert_eq!(found.len(), expected, "{body}: {found:?}");
+    }
+}
+
 /// A command the successor lacks keeps the finding but drops the fix, which would leave it
 /// undefined. So does a package list, which has no place for the successor's option.
 #[test]

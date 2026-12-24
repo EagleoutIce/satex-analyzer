@@ -1635,7 +1635,7 @@ area! {
         /// What sets a hard space.
         pub hard: Vec<String> = strs(&["~", r"\nobreakspace"]),
         /// Abbreviations whose period ends no sentence, whatever follows.
-        pub abbreviations: Vec<String> = Vec::new(),
+        pub abbreviations: Vec<String> = strs(&["Dr.", "Prof.", "Mr.", "Mrs.", "Ms."]),
         /// References that set the number alone, where the run kept no text to tell.
         pub bare: Vec<String> = strs(&[r"\ref"]),
         /// References a word must stand before, one of them tied, to name their kind in this document
@@ -1649,6 +1649,8 @@ area! {
     pub struct Quotes {
         /// babel's names of the languages that quote with `` and ''.
         pub english: Vec<String> = strs(&["english", "american", "USenglish", "canadian", "british", "UKenglish", "australian", "newzealand"]),
+        /// babel's names of the languages that open a quotation with `„` and close it with what English opens with.
+        pub low: Vec<String> = strs(&["german", "ngerman", "austrian", "naustrian", "czech", "slovak", "bulgarian", "icelandic", "slovene"]),
         /// Packages that set the language in force.
         pub languages: Vec<String> = strs(&["babel", "polyglossia"]),
         /// Quote characters in a row that make a ligature worth a thin space.
@@ -1935,6 +1937,7 @@ impl Default for Conventions {
                 ("hskip", r"`\hspace`"),
                 ("vskip", r"`\vspace`"),
                 ("openout", r"`\newwrite`"),
+                ("over", r"`\frac`"),
             ]),
             completion: Completion::default(),
         }
@@ -2911,6 +2914,7 @@ pub struct Lints {
     pub build_cost: BuildCost,
     pub microtype_available: MicrotypeAvailable,
     pub ellipsis_dots: EllipsisDots,
+    pub abbreviation_space: AbbreviationSpace,
     pub sentence_capital: SentenceCapital,
     pub table_rules: TableRules,
     pub low_contrast_color: LowContrastColor,
@@ -3235,6 +3239,9 @@ pub struct Successor {
     /// Commands and environments the successor lacks: a document that uses one gets no fix.
     #[serde(default)]
     pub lost: Vec<String>,
+    /// The successor sets another page, so the finding only tells.
+    #[serde(default)]
+    pub by_hand: bool,
 }
 
 impl Default for PackageSuccessor {
@@ -3246,12 +3253,22 @@ impl Default for PackageSuccessor {
             changes: changes.into(),
             options: String::new(),
             lost: Vec::new(),
+            by_hand: false,
         };
         let wrapfig = pair(
             "wrapfig",
             "wrapfig2",
             "`wrapfigure` and `wraptable` keep their arguments. A final `*` makes the line count a correction, and `wraptext` wraps framed text. wrapfig2 needs a LaTeX kernel from 2019 on, loads xparse, xfp, etoolbox, float, xcolor, pict2e and xkeyval, and redefines `\\setfontsize`",
         );
+        // l2tabu (v2.4), § 1.1.
+        let a4wide = Successor {
+            by_hand: true,
+            ..pair(
+                "a4wide",
+                "geometry",
+                "a4wide sets fixed margins of 1994 for A4 paper alone. geometry takes the margins that are wanted, as in `\\usepackage[a4paper,margin=2.5cm]{geometry}`",
+            )
+        };
         // here.sty (Karl Berry, 2009): `[H]` lives in float.sty, which here.sty only reads.
         let here = pair(
             "here",
@@ -3334,6 +3351,7 @@ impl Default for PackageSuccessor {
                 here,
                 fancyheadings,
                 caption2,
+                a4wide,
                 scrpage2,
                 enumerate,
                 theorem,
@@ -3397,6 +3415,14 @@ impl Default for SentenceCapital {
                          german ngerman austrian naustrian swissgerman nswissgerman french spanish italian dutch portuguese";
         let exceptions = "approx. resp. incl. evtl. bspw. inkl. zzgl. iPhone iPad iOS macOS pH eBay arXiv";
         SentenceCapital { languages: words(languages), exceptions: words(exceptions) }
+    }
+}
+
+area! {
+    /// `lints.abbreviation-space:` in `satex.yaml`.
+    pub struct AbbreviationSpace {
+        /// The `\languagename`s that put a thin space inside `z. B.`
+        pub languages: Vec<String> = words("german ngerman austrian naustrian swissgerman nswissgerman"),
     }
 }
 

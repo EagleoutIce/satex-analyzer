@@ -1233,12 +1233,15 @@ fn a_period_before_a_new_line_or_group_is_no_abbreviation() {
 /// `conventions.ties.abbreviations`: a listed abbreviation wants a word space before a capital too.
 #[test]
 fn a_listed_abbreviation_before_a_capital_is_reported() {
-    let source = r"\begin{document}Ask Dr. Smith here.\end{document}";
+    // The titles of chktexrc's `Abbrev` are listed by default.
+    let titled = findings(&analyze(r"\begin{document}Ask Dr. Smith here.\end{document}"), "sentence-spacing");
+    assert!(titled.len() == 1 && titled[0].contains("`Dr.`"), "{titled:?}");
+    let source = r"\begin{document}Ask Dept. Smith here.\end{document}";
     assert!(findings(&analyze(source), "sentence-spacing").is_empty());
     let mut cfg = crate::support::bare();
-    cfg.conventions.ties.abbreviations = vec!["Dr.".into()];
+    cfg.conventions.ties.abbreviations = vec!["Dept.".into()];
     let found = findings(&Machine::analyze(source, None, &cfg), "sentence-spacing");
-    assert!(found.len() == 1 && found[0].contains("`Dr.`"), "{found:?}");
+    assert!(found.len() == 1 && found[0].contains("`Dept.`"), "{found:?}");
 }
 
 /// `conventions.ties.before` once selected nothing: every `\ref` and `\cite` was held to it. Only the listed commands
@@ -2462,6 +2465,29 @@ fn a_bare_reference_in_a_table_cell_is_no_finding() {
     let found = records("bare-cell", source, "bare-reference");
     let lines: Vec<u64> = found.iter().filter_map(|r| r["line"].as_u64()).collect();
     assert_eq!(lines, [9], "{found:?}");
+}
+
+/// Intuition: `\solutionstrue` is a local `\let`. In a `quote` it is undone at `\end`, and the exercise after it reads
+/// the old value: pdflatex sets no solution. Fault pinned: only `\def` and `\newcommand` were looked at. A switch tested
+/// in its group, set by `\global`, or set again before the test is right.
+#[test]
+fn a_switch_set_in_a_group_and_tested_after_it_is_lost() {
+    if !crate::support::installed() {
+        return;
+    }
+    let rows = [
+        ("\\begin{quote}\n\\draftrue\n\\end{quote}\n\\ifdraf A\\fi", 1),
+        ("\\begin{quote}\n\\draftrue \\ifdraf A\\fi\n\\end{quote}\n\\ifdraf A\\fi", 0),
+        ("\\begin{quote}\n\\global\\draftrue\n\\end{quote}\n\\ifdraf A\\fi", 0),
+        ("\\begin{quote}\n\\draftrue\n\\end{quote}\n\\draftrue\\ifdraf A\\fi", 0),
+        ("\\draftrue\n\\ifdraf A\\fi", 0),
+    ];
+    for (i, (body, expected)) in rows.into_iter().enumerate() {
+        let source =
+            format!("\\documentclass{{article}}\n\\newif\\ifdraf\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let found = records(&format!("lost-switch-{i}"), &source, "group-local-definition");
+        assert_eq!(found.len(), expected, "{body}: {found:?}");
+    }
 }
 
 /// A definition in a group that nothing reads is lost when the group closes; one read before it closes did its work:

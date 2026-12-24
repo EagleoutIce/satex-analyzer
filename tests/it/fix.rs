@@ -1437,6 +1437,36 @@ fn a_link_to_a_place_nothing_makes_is_reported() {
     }
 }
 
+/// Intuition: both faults pass TeX in silence and only show on the page. A left-out `o` argument holds `-NoValue-`
+/// (usrguide), which pdflatex prints for `\pair{x}`. `\@title` without `\makeatletter` is `\@` and five letters
+/// (tex.web § 354), so the page says `title`. Fault pinned: no rule read either.
+#[test]
+fn a_marker_or_an_internal_name_on_the_page_is_reported() {
+    if !installed() {
+        return;
+    }
+    let pair = "\\NewDocumentCommand{\\pair}{o m}{[#1] #2}\n";
+    let tested = "\\NewDocumentCommand{\\pair}{o m}{\\IfNoValueTF{#1}{}{[#1] }#2}\n";
+    let rows = [
+        ("printed-no-value", pair, "The pair is \\pair{x} here.", 1),
+        ("printed-no-value", pair, "The pair is \\pair[y]{x} here.", 0),
+        ("printed-no-value", tested, "The pair is \\pair{x} here.", 0),
+        ("printed-no-value", "", "The marker is \\texttt{-NoValue-}, or -NoValue- in prose.", 0),
+        ("at-outside-makeatletter", "\\title{T}\n\\newcommand\\head{\\@title}\n", "The head is \\head.", 1),
+        ("at-outside-makeatletter", "\\title{T}\n", "They work at NASA\\@. The title is long.", 0),
+        (
+            "at-outside-makeatletter",
+            "\\title{T}\n\\makeatletter\n\\newcommand\\head{\\@title}\n\\makeatother\n",
+            "The head is \\head.",
+            0,
+        ),
+    ];
+    for (i, (code, preamble, body, expected)) in rows.into_iter().enumerate() {
+        let found = told(&format!("on-the-page-{i}"), preamble, body, code);
+        assert_eq!(found.len(), expected, "{code} {preamble}{body}: {found:?}");
+    }
+}
+
 /// After an abandoned call a `}` may close the argument the author opened: no fix deletes it.
 /// Bug: `--fix` removed it.
 #[test]
@@ -1632,6 +1662,15 @@ fn prose_rules_read_ligatures_lines_and_neighbours() {
         ("script-decimal", "", "We have $x^1.5$.".into(), "math-script-braces", &["`^1.5`", "\"warning\""]),
         ("script-letters", "", "We have $x_ij$.".into(), "math-script-braces", &["`_ij`", "\"info\""]),
         ("script-formula", "", "We have $H_2O + x^2y$.".into(), "math-script-braces", &[]),
+        ("dash-minus", "", "It was cooled to -40 degrees.".into(), "wrong-dash", &["minus sign"]),
+        ("dash-code", "", "The value $-40$, part ab-40, \\texttt{-4} and 1--4.".into(), "wrong-dash", &[]),
+        ("factor", "", "It is 2x larger.".into(), "dimension-times", &["`2x`"]),
+        ("factor-not", "", "At 0x41, x2 and $2x$ it ends.".into(), "dimension-times", &[]),
+        ("german-marks", ngerman, "Das ``Wort'' ist alt.".into(), "wrong-quote-character", &["ngerman opens with"]),
+        ("german-right", ngerman, "Das \"`Wort\"' und ,,Wort`` sind alt.".into(), "wrong-quote-character", &[]),
+        ("german-abbr", ngerman, "Wir meinen z.B. den Speicher.".into(), "abbreviation-space", &["`z.B.`"]),
+        ("german-thin", ngerman, "Wir meinen z.\\,B. den von J.S. Bach.".into(), "abbreviation-space", &[]),
+        ("english-abbr", "", "We mean it, e.g. the store.".into(), "abbreviation-space", &[]),
         ("dash-names", "", "The Berlin--Hamburg line.".into(), "wrong-dash", &[]),
         ("dash-words", "", "A well--known line.".into(), "wrong-dash", &["en-dash between letters"]),
         ("t1-double", t1, "Hello,, there.".into(), "doubled-punctuation", &["opening quotation mark"]),

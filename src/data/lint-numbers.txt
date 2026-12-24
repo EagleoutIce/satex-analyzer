@@ -158,6 +158,7 @@ C069 conflicting-bibliography-fields
 C070 unknown-bibliography-entry-type
 C071 broken-bibliography-crossref
 S069 ignored-bibliography-field
+S078 old-font-command
 S070 spelled-out-macro
 # released v0.2.6: the 152 numbered lines above never change (fnv 0a475aeb30a1ef9f)
 # released v0.2.7: the 152 numbered lines above never change (fnv 0a475aeb30a1ef9f)
@@ -171,6 +172,7 @@ C075 dead-link
 S074 moved-link
 S075 tagging-testphase
 S076 long-without-arguments
+S077 abbreviation-space
 X003 foreign-read
 X004 runnable-write
 # released v0.2.8: the 164 numbered lines above never change (fnv 30e93a145daa3df8)
@@ -182,11 +184,14 @@ P008 repeated-test
 C077 unnumbered-label
 C078 utf8-read-as-bytes
 C079 texlive-compat
+C091 printed-no-value
+C092 at-outside-makeatletter
 C080 unescaped-percent
 C081 texlive-name-clash
 C082 open-at-end
 C083 build-never-settles
 C084 missing-character
+C090 write-without-open
 C085 missing-database
 C089 lua-comment-eats-code
 C086 missing-bibliography-style

@@ -89,6 +89,27 @@ Fix by deleting the character.",
         run: hidden_characters,
     },
     Rule {
+        code: "write-without-open",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "text written to a stream no file is open on",
+        explanation: "\
+`\\newwrite\\notes` only gives a stream its number.  Without
+`\\immediate\\openout\\notes=notes.txt` before it, `\\immediate\\write\\notes{…}` goes to
+the terminal and the log, and no file has the text (tex.web § 1370).  The same holds
+after `\\closeout`.
+
+Reported is a stream the document allocates itself.  `\\write-1`, `\\write16` and
+`\\typeout` mean the terminal and are fine.
+
+Fix by opening the stream first, or by writing with `\\typeout`.",
+        references: &[Ref { source: Source::TeXWeb, at: "§ 1370" }],
+        fixes: &[],
+        engines: &[],
+        run: write_without_open,
+    },
+    Rule {
         code: "unread-lua",
         since: "0.2.11",
         category: Category::Security,
@@ -151,8 +172,11 @@ fn line_comment(line: &str) -> Option<usize> {
 fn lua_comment_eats_code(report: &mut Report) {
     let analysis = report.analysis();
     let mut seen = std::collections::BTreeSet::new();
-    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua && report.index().own(o.span.file)) {
-        if !line_comment(&o.key).is_some_and(|at| !o.key[at..].contains('\n')) || !seen.insert(o.span) {
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua) {
+        if !report.index().own(o.span.file)
+            || !line_comment(&o.key).is_some_and(|at| !o.key[at..].contains('\n'))
+            || !seen.insert(o.span)
+        {
             continue;
         }
         let Some((path, text, mut scan, cs)) = report.edits().command(o.span) else { continue };
@@ -180,6 +204,30 @@ fn lua_comment_eats_code(report: &mut Report) {
             "this comment hides the Lua lines after it: TeX makes a space of each line end".to_string(),
             Fix::new("write it as `--[[ … ]]`", Applicability::Unsafe, edits),
         );
+    }
+}
+
+/// A write the run sent to the terminal, whose stream is a name the document defines.
+fn write_without_open(report: &mut Report) {
+    let analysis = report.analysis();
+    let mut seen = std::collections::BTreeSet::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message && o.certain) {
+        let number = o.detail.as_deref().and_then(|d| d.strip_prefix("stream ")?.parse::<i64>().ok());
+        if !number.is_some_and(|n| (0..=15).contains(&n)) || !report.index().own(o.span.file) || !seen.insert(o.span) {
+            continue;
+        }
+        let Some((_, _, mut scan, cs)) = report.edits().command(o.span) else { continue };
+        if scan.name(&cs) != Some("write") {
+            continue;
+        }
+        let Some(stream) = scan.advance().and_then(|t| scan.name(&t).map(str::to_string)) else { continue };
+        let sym = analysis.interner.lookup(&stream);
+        if !analysis.facts.defs.iter().any(|d| Some(d.name) == sym && report.index().own(d.span.file)) {
+            continue;
+        }
+        let message = format!("no file is open on `\\{stream}`: the text goes to the terminal and the log");
+        let help = format!("open it first: `\\immediate\\openout\\{stream}=⟨file⟩`");
+        report.add(o.span, &stream, message, Some(help));
     }
 }
 

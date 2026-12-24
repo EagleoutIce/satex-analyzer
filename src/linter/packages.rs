@@ -157,7 +157,7 @@ fn package_successors(report: &mut Report) {
         }
         let lost =
             |e: &crate::analysis::facts::Expansion| entry.lost.iter().any(|l| l == analysis.interner.name(e.name));
-        let keeps = entry.lost.is_empty() || !analysis.facts.expansions.iter().any(lost);
+        let keeps = !entry.by_hand && entry.lost.is_empty() || !analysis.facts.expansions.iter().any(lost);
         let edits = keeps.then(|| rename_load(report, load.span, from, to, &entry.options)).flatten();
         let message = format!("`{from}` is continued by `{to}`: {}", entry.changes);
         let fix = Fix::new(format!("load `{to}` instead of `{from}`"), Applicability::Unsafe, edits);

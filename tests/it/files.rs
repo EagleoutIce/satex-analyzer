@@ -376,3 +376,24 @@ fn a_lua_comment_that_hides_code_is_reported() {
     let found = document("lua-comment-env", Engine::LuaTeX, &["lua-comment-eats-code"], source);
     assert!(found.is_empty(), "{found:?}");
 }
+
+/// Intuition: `\newwrite` opens nothing, so the text lands in the log and the file the author looks for is not there
+/// (tex.web § 1370). pdflatex prints `the draft` on the terminal for the first row. The terminal asked for by number or
+/// `\typeout`, and a stream that is open, are right.
+#[test]
+fn a_write_to_a_stream_that_is_not_open_is_reported() {
+    if !crate::support::installed() {
+        return;
+    }
+    let open = "\\newwrite\\notes\n\\immediate\\openout\\notes=notes.dat\n";
+    let rows = [
+        ("\\newwrite\\notes\n\\immediate\\write\\notes{the draft}".to_string(), 1),
+        (format!("{open}\\immediate\\write\\notes{{the draft}}"), 0),
+        (format!("{open}\\immediate\\closeout\\notes\n\\immediate\\write\\notes{{the draft}}"), 1),
+        ("\\immediate\\write16{the draft}\\immediate\\write-1{x}\\typeout{y}".to_string(), 0),
+    ];
+    for (i, (body, expected)) in rows.into_iter().enumerate() {
+        let found = of(&format!("write-{i}"), Engine::PdfTeX, &["write-without-open"], &body);
+        assert_eq!(found.len(), expected, "{body}: {found:?}");
+    }
+}

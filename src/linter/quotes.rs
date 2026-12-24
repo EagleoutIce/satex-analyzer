@@ -20,10 +20,14 @@ font's ligature program pairs into the marks (The TeXbook, chapter 2).
 
 What a straight `\"` sets depends on the encoding it is set in: OT1 has a
 right double quote there, T1 and TU the typewriter one.  `´` is an acute
-accent, not the apostrophe `'`.  A prime in math is never reported, and the
-rule is silent where the text is set under a `\\languagename` that is not
+accent, not the apostrophe `'`.  A prime in math is never reported, and these
+checks are silent where the text is set under a `\\languagename` that is not
 English.  There a shorthand `\"` that eats the space after it is reported as
 command-terminated-space.
+
+German and some other languages (`conventions.quotes.low`) open a quotation with
+„ and close it with the mark that opens an English one.  There the two backticks at
+the start of a word are reported.
 
 Fix by opening with two backticks and closing with two apostrophes, or with
 `\\enquote{…}` from csquotes.",
@@ -172,6 +176,24 @@ fn english_marks(report: &Report) -> Vec<Mark> {
         None => true,
     };
     marks(report).into_iter().filter(in_english).collect()
+}
+
+/// The opening ``` `` ``` set in a language that opens with `„` (`conventions.quotes.low`).
+fn english_in_german(report: &Report) -> Vec<Rewrite> {
+    let (view, low) = (report.text(), &report.analysis.settings.conventions.quotes.low);
+    let enquote = loaded(report.analysis, "csquotes");
+    let opened = marks(report).into_iter().filter(|m| (m.kind, m.side, m.len()) == (Kind::Left, Side::Open, 2));
+    let told = |m: Mark| {
+        let language = view.font(m.start).map(|f| f.language.trim().to_string())?;
+        low.iter().any(|l| l.eq_ignore_ascii_case(&language)).then_some(())?;
+        let message = format!("an English quotation mark opens a quotation, where {language} opens with „");
+        let fix = match enquote {
+            true => "write `\\enquote{…}`, which knows the language",
+            false => "write `\\enquote{…}` from csquotes, which knows the language",
+        };
+        Some(Rewrite::told(m.start..m.end, "language", message, fix))
+    };
+    opened.filter_map(told).collect()
 }
 
 /// `'90s` and `rock 'n' roll`: an elision, not the start of a quotation.
@@ -405,6 +427,7 @@ fn wrong_quote_character(report: &mut Report) {
         };
         findings.push(finding);
     }
+    findings.extend(english_in_german(report));
     emit(report, findings);
 }
 
