@@ -1413,9 +1413,41 @@
 
   async function codemirror(parent, text) {
     const [{ EditorView, basicSetup }, language, lint, ac, view, st, { oneDark }, tex] = [...await EDITOR, await self.siteTex()];
+    /** The list as it last stood ready: its items, the selected one, where its word starts, and the text and caret then.
+     * CodeMirror goes on showing it while its source is asked again (the page's own refresh, an answer awaited up to
+     * FIRST_MS, a run's longer), but refuses every key and click: Enter typed a line end under the name offered. */
+    let ready = null, askedFrom = 0;
+    const holdShown = (u) => {
+      if (u.docChanged && ready) ready.from = u.changes.mapPos(ready.from);
+      const at = ac.selectedCompletionIndex(u.state);
+      if (at !== null) ready = { items: ac.currentCompletions(u.state), at, from: askedFrom, doc: u.state.doc, head: u.state.selection.main.head };
+      else if (ac.completionStatus(u.state) === null) ready = null;
+    };
+    /** Takes item `k` of a list shown but not ready (`holdShown`), whatever source named it: false where CodeMirror takes
+     * its own, none is shown, or the text typed meanwhile no longer starts it. */
+    const takeShown = (v, k = ready?.at) => {
+      const c = ready?.items[k];
+      if (!c || ac.selectedCompletion(v.state) || !v.dom.querySelector('.cm-tooltip-autocomplete')) return false;
+      const { head, empty } = v.state.selection.main, { from } = ready;
+      if (!empty || head < from || (v.state.doc !== ready.doc || head !== ready.head) && !c.label.startsWith(v.state.sliceDoc(from, head))) return false;
+      const a = c.apply ?? c.label;
+      ac.closeCompletion(v);
+      if (typeof a === 'function') a(v, c, from, head); else v.dispatch({ changes: { from, to: head, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
+      return true;
+    };
+    /** A click on a row of such a list (CodeMirror's rows end their id in the item's number). */
+    const clickShown = (e, v) => {
+      const row = e.target.closest?.('.cm-tooltip-autocomplete li[id]');
+      if (!row || !takeShown(v, +row.id.split('-').pop())) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      return true;
+    };
     /** Tab takes the completion list's item; right after `\\name` before the list shows (typed fast) it asks for the list
      * and takes its first item once it comes, the focus kept in the editor (Tab moved it away, the keys after it lost). */
     const tabCompletes = (v, indent) => {
+      // the shown item of a list being asked again
+      if (takeShown(v)) return true;
       // (a list refuses in its first moments, `interactionDelay`: the wait below takes its item then)
       const open = ac.completionStatus(v.state) === 'active';
       if (open && ac.acceptCompletion(v)) return true;
@@ -1971,7 +2003,7 @@
       // (symbolEnter first: basicSetup's completion keymap, as highest, would take Enter for the list's `\\\\` before it)
       // the page's own card shows a finding: CodeMirror's lint hover makes none (`null`, not `[]`: an empty list still opened
       // an empty bordered box above the word, which came and went with each run's findings, a flicker)
-      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(refreshed ? Object.create(c, { explicit: { value: false } }) : c) : null], activateOnTypingDelay: 40, icons: false, addToOptions: [{ position: 80, render: (c) => {
+      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: (v) => symbolEnter(v) || takeShown(v) }])), EditorView.updateListener.of(holdShown), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(refreshed ? Object.create(c, { explicit: { value: false } }) : c).then((r) => { askedFrom = r?.from ?? askedFrom; return r; }) : null], activateOnTypingDelay: 40, icons: false, addToOptions: [{ position: 80, render: (c) => {
         // the detail: a usage line colored like the hover's, then where it comes from
         const span = Object.assign(document.createElement('span'), { className: 'cm-completionDetail' });
         const [, use, from] = (c.usage ?? '').match(/^(.*?)(?:\s+(\([^)]*\)))?$/) ?? [];
@@ -1992,6 +2024,8 @@
         EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
     ev.dom.satexView = ev; // doc/site/showcase.mjs reads the text and the places through it
+    // the list stands beside the content, whose handlers hear nothing of it
+    ev.dom.addEventListener('mousedown', (e) => clickShown(e, ev), true);
     // the site's light/dark choice (site.js) picks the editor's theme, unless the Playground tab fixes one
     const scheme = () => ev.dispatch({ effects: theme.reconfigure((play.theme === 'site' ? self.siteDark?.() : play.theme === 'dark') ? oneDark : []) });
     new MutationObserver(scheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

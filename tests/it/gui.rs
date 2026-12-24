@@ -317,8 +317,15 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": params }));
         names(analyze())
     };
-    assert!(change(2, text("", "x y")).is_empty(), "a run that defines the same names sends none");
-    let more = change(3, text("\\def\\wombat{}", "x y"));
+    // natively another thread builds the installation's index: its common names come with a later run's list, once
+    let since = std::time::Instant::now();
+    let mut version = 2;
+    while !change(version, text("", &format!("x {version}"))).is_empty() {
+        assert!(since.elapsed().as_secs() < 60, "a run that defines the same names sends none");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        version += 1;
+    }
+    let more = change(version + 1, text("\\def\\wombat{}", "x y"));
     assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
 }
 

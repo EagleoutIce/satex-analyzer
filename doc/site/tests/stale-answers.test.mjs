@@ -236,7 +236,7 @@ test('a Tab at once takes no item that does not start with what was typed', asyn
     const v = { state: { doc, selection: { main: { head: text.length, empty: true } }, sliceDoc: () => '' }, dispatch: (t) => { if (t.effects != null) s.at = t.effects; } };
     let ticks = 0;
     const run = new Function('ac', 'rank', 'prefixed', 'nameBefore', 'scattered', 'kept', 's', 'setTimeout', `const lettersAt = () => '', letterTables = new Map(), state = {}, knownNames = () => kept, typeableItems = (x) => x, keptFor = () => kept,
-      inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, retryCompletion = false;
+      takeShown = () => false, inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, retryCompletion = false;
       ${body('const tabCompletes = (v, indent) =>')}}; return tabCompletes;`)(ac, rank, prefixed, nameBefore, scattered, kept, s, (f) => ++ticks < 50 ? (queueMicrotask(f), 1) : 0);
     run(v, () => { s.indented++; });
     for (let k = 0; k < 60; k++) await null;
@@ -247,4 +247,63 @@ test('a Tab at once takes no item that does not start with what was typed', asyn
   const none = await press(items('MakeTitlecase'), items('MakeTitlecase'));
   assert.deepEqual([none.taken, none.status, none.indented], [null, 'active', 0], 'the list stays open');
   assert.equal((await press(items('MakeTitlecase'), items('MakeTitlecase', 'maketitle'), 2)).taken, 'maketitle', 'also where the list refuses at first');
+});
+
+// CodeMirror shows a list on while its source is asked again, and takes nothing from it: every name offered has to be
+// taken there by the page, whatever named it (the server, the last run, the kept list, the bundle's loads, `\end{` from
+// the text, a .bib file's strings): they differ only in how their item writes. Pins `\textb`, `\newcomman` and
+// `\textcolo` Enter typing a line end under the name offered (2026-12-24).
+test('a name shown is taken while its list is asked again, whatever named it', () => {
+  const s = { ready: true, status: 'active', items: [], doc: null, head: 0, shown: true, out: null, closed: 0 };
+  const ac = {
+    selectedCompletion: () => s.ready ? s.items[0] : null, selectedCompletionIndex: () => s.ready ? 0 : null,
+    currentCompletions: () => s.ready ? s.items : [], completionStatus: () => s.status, closeCompletion: () => { s.closed++; },
+  };
+  const { holdShown, takeShown } = new Function('ac', `let ready = null, askedFrom = 1;
+    ${body('const holdShown = (u) =>')}};
+    ${body('const takeShown = (v, k = ready?.at) =>')}};
+    return { holdShown, takeShown };`)(ac);
+  const v = {
+    get state() { return { doc: s.doc, selection: { main: { head: s.head, empty: true } }, sliceDoc: (a, b) => s.doc.text.slice(a, b) }; },
+    dom: { querySelector: () => s.shown ? {} : null },
+    dispatch: (t) => { s.out = t.changes; },
+  };
+  const update = () => holdShown({ state: v.state, docChanged: false });
+  /** `item` shown after `text`, then its list asked again. */
+  const offer = (item, text) => {
+    Object.assign(s, { ready: true, status: 'active', items: [item], doc: { text }, head: text.length, shown: true, out: null });
+    update();
+    Object.assign(s, { ready: false, status: 'pending' });
+    update();
+  };
+  const wrote = (_, c, from, to) => { s.out = { from, to, insert: c.label }; };
+  // a command's item (a function), a load's or a key's text, a name alone
+  for (const [item, insert] of [[{ label: 'textbf', apply: wrote }, 'textbf'], [{ label: 'textbf', apply: 'textbf{}' }, 'textbf{}'], [{ label: 'textbf' }, 'textbf']]) {
+    offer(item, '\\textb');
+    assert.ok(takeShown(v));
+    assert.deepEqual(s.out, { from: 1, to: 6, insert });
+  }
+  const item = { label: 'textbf', apply: wrote };
+  offer(item, '\\text');
+  Object.assign(s, { doc: { text: '\\textb' }, head: 6 });
+  assert.ok(takeShown(v), 'typed on along the name');
+  offer(item, '\\text');
+  Object.assign(s, { doc: { text: '\\textsc' }, head: 7 });
+  assert.ok(!takeShown(v), 'typed away from it');
+  offer(item, '\\textb');
+  s.shown = false;
+  assert.ok(!takeShown(v), 'no list on screen');
+  offer(item, '\\textb');
+  s.ready = true;
+  assert.ok(!takeShown(v), 'a ready list takes its own');
+  offer(item, '\\textb');
+  s.status = null;
+  update();
+  s.status = 'pending';
+  assert.ok(!takeShown(v), 'a list closed since');
+  // one completion source, and every way of taking goes through it
+  assert.equal(src.split('ac.autocompletion({ override: [(c)').length, 2);
+  assert.match(src, /symbolEnter\(v\) \|\| takeShown\(v\)/);
+  assert.match(body('const tabCompletes = (v, indent) =>'), /if \(takeShown\(v\)\) return true/);
+  assert.match(body('const clickShown = (e, v) =>'), /takeShown\(v,/);
 });
