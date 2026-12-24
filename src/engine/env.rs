@@ -2737,6 +2737,11 @@ impl Env {
         self.marks.iter().map(|m| m.nest.as_deref().copied())
     }
 
+    /// The group code of the innermost list, past the plain groups in it.
+    pub fn list_code(&self) -> Option<u8> {
+        self.marks.iter().rev().find_map(|m| m.nest.as_deref())?.code
+    }
+
     /// Whether an `\halign` or `\valign` group is open anywhere.
     pub fn in_alignment(&self) -> bool {
         self.marks.iter().any(|m| m.nest.as_ref().is_some_and(|n| n.code == Some(crate::engine::mode::group::ALIGN)))

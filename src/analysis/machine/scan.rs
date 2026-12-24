@@ -1203,8 +1203,8 @@ impl<'a> Machine<'a> {
     }
 
     /// tex.web §§ 1046-1047 `insert_dollar_sign`: math material outside math, or `\par`, `\end` and vertical material inside
-    /// it, puts the `$` TeX lacks before `token`, which is read again. Entering math only outside alignments, in library
-    /// text too (`\sec` in text is `\mathop`).
+    /// it, puts the `$` TeX lacks before `token`, which is read again, in library text too (`\sec` in text is `\mathop`).
+    /// A cell is restricted horizontal (§ 787) but for the `$` of its template.
     pub(super) fn insert_dollar(&mut self, token: Token, meaning: Option<&Meaning>) -> bool {
         use crate::engine::mode::Modes;
         // Neither arm can insert in no known mode: skip the name lookup.
@@ -1229,10 +1229,16 @@ impl<'a> Machine<'a> {
             _ => return false,
         };
         let insert = match math {
-            true => !self.mode.is_empty() && !self.mode.meets(Modes::ANY_MATH) && !self.env.in_alignment(),
-            false => self.mode.within(Modes::ANY_MATH) && !self.mode.is_empty(),
+            true => !self.mode.meets(Modes::ANY_MATH),
+            false => self.mode.within(Modes::ANY_MATH),
         };
         if !insert {
+            return false;
+        }
+        if math && self.env.list_code() == Some(crate::engine::mode::group::ALIGN) && self.templates_lost() {
+            let text = "the alignment's templates are not followed here: whether its cells are formulas is not known";
+            let by = token.cs().unwrap_or(self.unknown);
+            self.note_gap_with("open-alignment", by, token.span, Severity::Unsupported, text.into());
             return false;
         }
         if self.own_file(token.span.file) {

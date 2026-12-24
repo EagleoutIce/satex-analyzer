@@ -632,6 +632,17 @@ const METADATA: &[crate::support::BodyRow] = &[
 \end{document}",
         &[("title", "The x squared rule")],
     ),
+    // hyperref drops `\kern` with its dimension and `\mkern` alone. Its `\ifx#1\kern` held for `\mkern`, with
+    // "Illegal unit of measure".
+    (
+        "a_math_kern_in_a_title_is_no_kern",
+        r"\documentclass{article}
+\usepackage{hyperref}
+\begin{document}
+\title{A\kern3pt B \mkern3mu C}\author{A}\maketitle
+\end{document}",
+        &[("title", "AB 3mu C")],
+    ),
     (
         "math_in_a_title_keeps_only_what_is_text",
         r"\documentclass{article}
@@ -3939,7 +3950,7 @@ fn math_styles_and_choices_keep_the_size_known() {
 
 /// tex.web § 1151: a script given by name, a `\mathchardef` constant or
 /// `\mathchar`, is one math character, as a letter is. Sizes as `pdflatex`
-/// prints.
+/// prints. Its class counts for nothing there: `x^*` and `x^+` lost the formula's width, and with it `align`'s.
 #[test]
 fn a_math_character_named_as_a_script_keeps_the_size_known() {
     if !installed() {
@@ -3950,6 +3961,11 @@ fn a_math_character_named_as_a_script_keeps_the_size_known() {
         (r"$x^\alpha$", "11.41403pt/6.6428pt/0.0pt"),
         (r"$x_\alpha^\beta$", "11.41403pt/8.49002pt/2.47217pt"),
         (r#"$x^\mathchar"0231$"#, "14.18752pt/6.6428pt/0.0pt"),
+        (r"$x^*$", "10.3125pt/6.88586pt/0.0pt"),
+        (r"$x^+$", "12.35419pt/7.96227pt/0.0pt"),
+        (r"$x^\ast_=$", "12.35419pt/6.88586pt/2.47217pt"),
+        (r"$x^\sum$", "16.77086pt/11.0765pt/0.0pt"),
+        (r"$x^*=y$", "28.90732pt/6.88586pt/1.94444pt"),
     ];
     let mut src = String::from("\\documentclass{article}\n\\begin{document}\n");
     for (i, (f, _)) in cases.iter().enumerate() {
@@ -7202,22 +7218,35 @@ fn library_arithmetic_over_an_unknown_quotient_is_no_possible_overflow() {
 /// pinned: the test of whose code it is read the file being read, which is the
 /// document's while any library macro runs from it, so l3mark's
 /// `\numexpr\lastnodetype` in memoir's output routine said a possible
-/// "Arithmetic overflow" at each `\chapter` (classes::memoir).
+/// "Arithmetic overflow" at each `\chapter` (classes::memoir). A dimension is judged alike, and a bound that is only
+/// the type's limit is no value of the run: the kernel's two-column output, amsmath's tag placement, longtable's
+/// widths and wrapfig's line count each gave a possible "Dimension too large" in a document TeX sets silently.
 #[test]
 fn a_possible_overflow_is_said_for_the_document_code_only() {
     if !installed() {
         return;
     }
-    for (body, said) in [
-        (r"\count2=\numexpr\pdfuniformdeviate 2*1073741824*2\relax", true),
-        (r"\ExplSyntaxOn\int_set:Nn\l_tmpa_int{\pdfuniformdeviate 2*1073741824*2}\ExplSyntaxOff", false),
+    let rows = r"\begin{longtable}{lr}\hline a&b\\\hline\endhead c&d\\\end{longtable}";
+    for (class, body, text, said) in [
+        ("{article}", r"\count2=\numexpr\pdfuniformdeviate 2*1073741824*2\relax", "Arithmetic overflow", true),
+        (
+            "{article}",
+            r"\ExplSyntaxOn\int_set:Nn\l_tmpa_int{\pdfuniformdeviate 2*1073741824*2}\ExplSyntaxOff",
+            "Arithmetic overflow",
+            false,
+        ),
+        ("{article}", r"\count1=\pdfuniformdeviate 20000 \dimen0=\count1 pt", "Dimension too large", true),
+        ("{article}", r"\count1=\pdfuniformdeviate 20000 \hspace{\count1 mm}", "Dimension too large", true),
+        ("[twocolumn]{article}", "Some text.", "Dimension too large", false),
+        ("{article}\\usepackage{amsmath}", r"\begin{align}x&={h\over 2}\end{align}", "Dimension too large", false),
+        ("{article}\\usepackage{longtable}", rows, "Dimension too large", false),
     ] {
-        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let source = format!("\\documentclass{class}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
         let found: Vec<_> = satex::linter::lint(&analyze(&source))
             .into_iter()
             .filter_map(|f| f.get("message")?.as_str().map(str::to_string))
             .collect();
-        assert_eq!(found.iter().any(|m| m.contains("Arithmetic overflow")), said, "{body}: {found:?}");
+        assert_eq!(found.iter().any(|m| m.contains(text)), said, "{class}{body}: {found:?}");
     }
 }
 

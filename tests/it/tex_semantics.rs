@@ -729,6 +729,9 @@ pin! {
     /// `\ignorespaces` keeps the `\noexpand` mark: the token acts as `\relax` ([tex.web § 1045](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377)).
     /// Log: `R=[macro:->N]`.
     rf_ignorespaces_noexpand: r#"\def\foo{\gdef\R{E}}\def\R{N}\ignorespaces\noexpand\foo\edef\R{\R}"# => r#"N"#;
+    /// `\ifx` tells apart two primitives that read their operands alike, also inside a macro ([tex.web § 507](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840)).
+    /// There only the kind of primitive was compared: hyperref took `\mkern` in a title for `\kern`.
+    rf_ifx_like_primitives: r#"\def\t#1#2{\ifx#1#2s\else d\fi}\let\k=\kern\edef\R{\t\kern\mkern\t\cr\crcr\t\raise\lower\t\k\mkern\t\k\kern}"# => r#"dddds"#;
     /// `\ifx` compares the parameter characters of two macros ([tex.web § 476](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357), [tex.web § 508](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9856)).
     /// Log: `R=[macro:->d]`.
     rf_ifx_param_char: r#"\catcode`\!=6 \def\a#1{x}\def\b!1{x}\edef\R{\ifx\a\b s\else d\fi}"# => r#"d"#;

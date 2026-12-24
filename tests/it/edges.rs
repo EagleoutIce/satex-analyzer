@@ -242,3 +242,36 @@ fn a_cr_out_of_place_is_an_error() {
         assert_eq!(printed(&analysis), [format!("Z={width}")], "{line}");
     }
 }
+
+/// Intuition: a cell is a restricted horizontal list (tex.web § 787) whatever stands around its alignment, so math
+/// material in it lacks a `$` unless the cell's template opened one. What a cell leaves open is closed before its end
+/// (§§ 1046, 1131 `do_endv`). No cell was checked at all, and a row after an open formula lost its templates.
+#[test]
+fn math_material_in_a_cell_needs_its_dollar() {
+    if !installed() {
+        return;
+    }
+    let script = ["Missing $ inserted", "Missing $ inserted before the cell's end"];
+    let latex = [script[0], "Extra }, or forgotten $", script[1], "Missing } inserted before the cell's end"];
+    for (line, raised) in [
+        (r"\vbox{\halign{#\cr a_b\cr c\cr}}", &script[..]),
+        (r"\vbox{\halign{#\cr \alpha\cr}}", &script[..]),
+        (r"\vbox{\halign{$#$\cr \omit a_b\cr}}", &script[..]),
+        (r"\vbox{\halign{#\cr $a\cr b\cr}}", &script[1..]),
+        (r"\vbox{\halign{{#}\cr $a\cr b\cr}}", &latex[1..]),
+        (r"\vbox{\halign{#&#\cr \bgroup a&b\cr c\cr}}", &latex[3..]),
+        (r"\vbox{\halign{#&#\cr \begingroup a&b\cr c\cr}}", &["Missing \\endgroup inserted"][..]),
+        (r"\vbox{\halign{#\cr $\left(a\cr b\cr}}", &[script[1], "Missing \\right"][..]),
+        (r"\begin{tabular}{l}x_y\\ $z_1$\end{tabular}", &latex[..]),
+        // formulas by the template, by a nested alignment's and inside a box of a cell
+        (r"\vbox{\halign{$#$\cr a_b\cr \hbox{$a_b$}\cr}}", &[][..]),
+        (r"\vbox{\halign{#\cr \vbox{\halign{$#$\cr a_b\cr}}\cr $a_b$\cr}}", &[][..]),
+        (r"$\begin{array}{l}a_1\\ \mbox{b}\end{array}$", &[][..]),
+    ] {
+        let found = errors(&run(line));
+        assert!(raised.iter().all(|r| found.iter().any(|e| e.contains(r))), "{line}: {found:?}");
+        assert_eq!(found.len(), raised.len(), "{line}: {found:?}");
+    }
+    let boxed = errors(&run(r"\vbox{\halign{$#$\cr \hbox{a_b}\cr}}"));
+    assert!(boxed.iter().any(|e| e.starts_with("Missing $ inserted")), "{boxed:?}");
+}

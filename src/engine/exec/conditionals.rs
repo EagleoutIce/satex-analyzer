@@ -268,6 +268,10 @@ impl Machine<'_> {
             {
                 None
             }
+            // Primitives satex models alike (`\kern` and `\mkern`) are told apart by name only.
+            (Meaning::Primitive(p), Meaning::Primitive(q)) if p == q && !one_primitive(self.out.plugins.engine, *p) => {
+                None
+            }
             _ => Some(x == y),
         }
     }

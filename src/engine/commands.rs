@@ -2167,15 +2167,40 @@ impl Machine<'_> {
             FontParam::SkewChar => (self.scan_font_ident(), Some("skewchar".into())),
             FontParam::CharCode(_) | FontParam::TagCode { .. } => {
                 let font = self.scan_font_ident();
-                // XeTeX also numbers a native font's glyphs here.
-                let c = match self.out.plugins.engine.has_xetex() {
-                    true => self.scan_number(),
+                let c = match self.out.plugins.engine.has_xetex() && font.is_none_or(|f| !self.keyed_by_char(f)) {
+                    true => self.scan_glyph_number(font),
                     false => self.scan_named(Names::Char, self.read_at),
                 };
                 // A `\let` copy writes the table of the primitive it copies.
                 let by = self.env.identity(by);
                 (font, c.map(|c| format!("{}.{c}", self.name(by))))
             }
+        }
+    }
+
+    /// xetex.web `scan_glyph_number`: a native font's glyph by its name (`/B`), its character (`u66`) or its number.
+    fn scan_glyph_number(&mut self, font: Option<u32>) -> Option<i64> {
+        if self.scan_keyword("/") {
+            let name = self.read_file_name();
+            return Some(self.native_charmap(font?)?.glyph_index(&name).into());
+        }
+        if self.scan_keyword("u") {
+            let c = self.scan_named(Names::Char, self.read_at)?;
+            return self.margin_key(font?, u32::try_from(c).ok()?).map(i64::from);
+        }
+        self.scan_number()
+    }
+
+    /// Whether `\lpcode` and `\rpcode` of `font` are kept per character: XeTeX keeps a native font's per glyph.
+    fn keyed_by_char(&mut self, font: u32) -> bool {
+        !self.out.plugins.engine.has_xetex() || self.font_native(font) == Some(false)
+    }
+
+    /// The number `\lpcode⟨font⟩` keeps character `c` under.
+    fn margin_key(&mut self, font: u32, c: u32) -> Option<u32> {
+        match self.keyed_by_char(font) {
+            true => Some(c),
+            false => Some(self.native_charmap(font)?.glyphs.get(&c).copied().unwrap_or(0)),
         }
     }
 
@@ -2287,11 +2312,12 @@ impl Machine<'_> {
 
     /// `\lpcode⟨font⟩⟨c⟩`.
     pub(crate) fn lp_code(&mut self, font: u32, c: u32) -> Option<i64> {
-        self.font_entry_value(FontParam::CharCode(0), font, &format!("lpcode.{c}"))?.as_int()
+        Some(self.margin_codes(font, c)?[0])
     }
 
     /// `\lpcode⟨font⟩⟨c⟩` and `\rpcode⟨font⟩⟨c⟩`.
     pub(crate) fn margin_codes(&mut self, font: u32, c: u32) -> Option<[i64; 2]> {
+        let c = self.margin_key(font, c)?;
         let mut code = |name| self.font_entry_value(FontParam::CharCode(0), font, &format!("{name}.{c}"))?.as_int();
         Some([code("lpcode")?, code("rpcode")?])
     }

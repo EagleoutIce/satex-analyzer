@@ -641,6 +641,11 @@ pub(crate) fn primitive_name(engine: crate::project::config::Engine, p: Primitiv
     with_primitives(engine, |all| all.names.get(&p).cloned().flatten())
 }
 
+/// Whether no two primitives of the engine share the modeled meaning `p`.
+fn one_primitive(engine: crate::project::config::Engine, p: Primitive) -> bool {
+    with_primitives(engine, |all| all.names.get(&p).is_none_or(Option::is_some))
+}
+
 /// The primitive `name` is at startup.
 pub(crate) fn primitive_named(engine: crate::project::config::Engine, name: &str) -> Option<Primitive> {
     with_primitives(engine, |all| all.by_name.get(name).copied())

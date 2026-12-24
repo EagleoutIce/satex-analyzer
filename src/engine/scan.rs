@@ -1720,13 +1720,16 @@ impl Machine<'_> {
     /// The value at the corners of `range`, through `conv`, with the sign attached (tex.web § 448).
     fn set_ranged(&mut self, range: Option<Ranged>, conv: impl Fn(i64, i64) -> Option<Scaled>) {
         // tex.web § 460: some value of a number the run bounds is too large. A single one is said by `attach_sign`.
-        let over = |n: i64, f: i64| n.checked_abs().and_then(|n| conv(n, f)).is_some_and(|v| v.abs() >= DIMEN_LIMIT);
+        // An end at the type's limit (in points or sp) says nothing is known there: no value the run may have.
+        let known = |n: &i64| [MAX_INT, MAX_INT / UNIT].iter().all(|m| !(*m..=m + 1).contains(n));
+        let over = |n: i64, f: i64| {
+            n.checked_abs().filter(known).and_then(|n| conv(n, f)).is_some_and(|v| v.abs() >= DIMEN_LIMIT)
+        };
         if let Some((r, (_, f), _)) = range
             && r.lo < r.hi
-            && r.is_bounded()
             && (over(r.lo, f) || over(r.hi, f))
         {
-            self.possible_tex_error("Dimension too large", self.position_span());
+            self.possible_tex_error("Dimension too large", self.read_at);
         }
         self.ranged = range.and_then(|(r, (flo, fhi), paired)| {
             let at = |n: i64, f: i64| {

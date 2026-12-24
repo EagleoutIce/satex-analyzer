@@ -75,6 +75,30 @@ fn xetex_queries_of_a_tfm_font_read_no_further() {
     );
 }
 
+/// Intuition: XeTeX keeps a native font's margin codes per glyph and takes a glyph by number, by name (`/B`) or by its
+/// character (`u65`; xetex.web `scan_glyph_number`). A TFM font's stay per character. Only a number was read, so
+/// microtype gave a hundred "Missing number" and the run ended at `\begin{document}`.
+#[test]
+fn xetex_margin_codes_name_a_glyph() {
+    if !installed() {
+        return;
+    }
+    // xetex: `7,8,9,6,6,0,0,0`
+    assert_eq!(
+        out_in(
+            Engine::XeTeX,
+            r#"\font\f="[lmroman10-regular]" at 10pt \f \lpcode\f U47=7 \lpcode\f u65=8 \lpcode\f /B =9 \lpcode\f\XeTeXcharglyph67=6 \edef\out{\the\lpcode\f\XeTeXcharglyph47 ,\the\lpcode\f\XeTeXcharglyph65 ,\the\lpcode\f\XeTeXglyphindex"B" ,\the\lpcode\f u67 ,\the\lpcode\f /C ,\the\lpcode\f47 ,\the\lpcode\f70000 ,\the\rpcode\f u65 }"#
+        ),
+        "7,8,9,6,6,0,0,0"
+    );
+    let source = "\\documentclass{article}\n\\usepackage{microtype}\n\\begin{document}\nA word.\n\\end{document}\n";
+    let cfg = Config { engine: Some(Engine::XeTeX), ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let raised: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == "raised-error").collect();
+    assert!(raised.is_empty(), "{raised:?}");
+    assert!(analysis.coverage().ended());
+}
+
 #[test]
 fn xetex_string_utilities_and_characters() {
     // xetex: `-1ABY0.999997` (TeX Live 2025): the version is the installed

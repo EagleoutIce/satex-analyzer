@@ -9,12 +9,14 @@ use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, insert};
 type Repair = fn(&Edits, Span, &str) -> Option<Vec<Fix>>;
 
 /// Each headline TeX (`print_err`) or LaTeX (`\@latex@error`) starts an error with, and its repair.
-const REPAIRS: [(&str, Repair); 17] = [
+const REPAIRS: [(&str, Repair); 18] = [
     ("File ended while scanning use of", close_argument),
     ("Paragraph ended before", close_argument),
     ("Too many }'s", drop_brace),
     // this `$` closes a formula: the token it stands before is no part of one
     ("Missing $ inserted before", |_, _, _| None),
+    // the group is the template's, lost to the `}` TeX dropped before it
+    ("Missing } inserted before the cell's end", |_, _, _| None),
     ("Missing $ inserted", wrap_math),
     ("Extra alignment tab", add_column),
     ("Misplaced alignment tab character", escape_tab),

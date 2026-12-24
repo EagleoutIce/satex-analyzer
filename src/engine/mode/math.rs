@@ -737,7 +737,7 @@ impl Machine<'_> {
     pub(super) fn math_atom(&mut self, class: i64, fam: i64, ch: u32) {
         let Some(mut n) = *self.natural else { return };
         if let Some(sup) = n.script {
-            return self.math_script_char(n, sup, class, fam, ch);
+            return self.math_script_char(n, sup, fam, ch);
         }
         (n.math_box, n.scripted) = (None, None);
         // tex.web § 1151: a noad is the list's new tail.
@@ -1244,12 +1244,11 @@ impl Machine<'_> {
         self.intern(["textfont", "scriptfont", "scriptscriptfont"][usize::from(size.min(2))])
     }
 
-    /// tex.web §§ 755-758: an ordinary character as the one script of a
-    /// nucleus, set in the font of the size below it.
-    pub(super) fn math_script_char(&mut self, n: Natural, sup: bool, class: i64, fam: i64, c: u32) {
+    /// tex.web §§ 755-758: a character as the one script of a nucleus, set in the font of the size below it.
+    /// Its class counts for nothing: § 1151 keeps only family and character, and § 720 sets them as an Ord.
+    pub(super) fn math_script_char(&mut self, n: Natural, sup: bool, fam: i64, c: u32) {
         let by = self.size_font(((n.style >> 1) + 1).min(2));
-        let font = self.family_font(by, fam).filter(|_| matches!(class, 0 | 7));
-        let script = font.and_then(|f| self.font_metrics(f)?.char_box(c, self.font_size(f)?));
+        let script = self.family_font(by, fam).and_then(|f| self.font_metrics(f)?.char_box(c, self.font_size(f)?));
         let Some(b) = script else {
             *self.natural = None;
             return;

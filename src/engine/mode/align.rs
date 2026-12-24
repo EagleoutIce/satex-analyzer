@@ -578,10 +578,8 @@ impl Machine<'_> {
         }
         let j = self.tpl_int("col");
         let back = self.tpl_int("vdone") == 1 || self.tpl_int("omit") == 1;
-        // Past the `v` part the cell's groups are closed (§ 1131).
         if back && self.env.depth() as i64 != self.tpl_int("cdepth") {
-            self.tpl_fail();
-            return false;
+            return self.close_in_cell(token);
         }
         self.cell_base = None;
         if self.tpl_int("omit") == 0 && self.tpl_int("vdone") == 0 {
@@ -648,6 +646,37 @@ impl Machine<'_> {
             self.tpl_set(what, Value::Int(0));
         }
         false
+    }
+
+    /// tex.web §§ 1046, 1131 `do_endv`: past the `v` part a formula or a group the cell opened is still open. What closes
+    /// it goes before `token`, which is read again. The cell is lost where the open groups may not be TeX's.
+    fn close_in_cell(&mut self, token: Token) -> bool {
+        let sure = !self.env.top_many() && !self.approximated && !self.after_cut();
+        let deeper = self.env.depth() as i64 > self.tpl_int("cdepth");
+        let math = !self.mode.is_empty() && self.mode.within(Modes::ANY_MATH);
+        let (closer, tok) = match self.env.group_kind().filter(|_| sure && deeper) {
+            Some(_) if math => ("$", Some(Tok::Chr('$', Catcode::Math))),
+            Some(GroupKind::Simple) => ("}", Some(Tok::Chr('}', Catcode::End))),
+            Some(GroupKind::SemiSimple) => ("\\endgroup", None),
+            _ => {
+                self.tpl_fail();
+                return false;
+            }
+        };
+        let text = format!("missing {closer} inserted before the cell's end");
+        self.diagnose(Severity::Warning, "mismatched-group", token.span, text);
+        self.unread(token);
+        match tok {
+            Some(tok) => self.unread(Token::new(tok, token.span)),
+            None => self.close_group(GroupKind::SemiSimple, token),
+        }
+        true
+    }
+
+    /// Whether the innermost alignment's cells are not set with their templates, so a `$` one opens is not seen.
+    pub(crate) fn templates_lost(&mut self) -> bool {
+        let ok = self.tpl("ok");
+        self.env.value(ok) != Value::Int(1)
     }
 
     /// tex.web §§ 1127-1128 `align_error`: `token` would end a cell `open` braces inside it. Near
