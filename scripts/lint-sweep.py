@@ -99,10 +99,10 @@ def document(context, triggers):
     for rule, template, word in triggers:
         if context in WRAP:
             body = template.replace("@", word)
-            if context == "verb":
-                body = WRAP[context].replace("|", "!").replace("<T>", body) if "|" in body else WRAP[context].replace("<T>", body)
-            else:
-                body = WRAP[context].replace("<T>", body)
+            wrap = WRAP[context]
+            if context == "verb" and "|" in body:
+                wrap = wrap.replace("|", "!")
+            body = wrap.replace("<T>", body)
         else:
             body = template.replace("@", BESIDE[context])
         start = text.count("\n") + 1

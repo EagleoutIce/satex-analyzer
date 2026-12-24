@@ -48,7 +48,9 @@ names() { grep -v '^\s*\(#\|$\)' "$1" || true; }
 # The seconds each test took: this checkout's latest (target/scratch/test-times.txt, which
 # every run updates with what it timed) over tests/times.txt, sorted by name.
 local_times=target/scratch/test-times.txt
-times() { { cat "$local_times" 2>/dev/null; join -v2 -1 2 -2 2 -o 2.1,2.2 <(sort -k2,2 "$local_times" 2>/dev/null) <(sort -k2,2 tests/times.txt 2>/dev/null); } | sort -k2,2; }
+# `seconds name` lines of $1, then those of $2 for the names $1 lacks, sorted by name.
+newer() { { cat "$1" 2>/dev/null; join -v2 -1 2 -2 2 -o 2.1,2.2 <(sort -k2,2 "$1" 2>/dev/null) <(sort -k2,2 "$2" 2>/dev/null); } | sort -k2,2; }
+times() { newer "$local_times" tests/times.txt; }
 mapfile -t slow < <(names tests/slow.txt)
 mapfile -t reds < <(names tests/known-red.txt)
 if [ "$tier" = reds ]; then
@@ -241,14 +243,14 @@ fi
 # This run's seconds of the tests that passed replace the checkout's older ones.
 sed -nE 's/^test (\S+) \.\.\. ok <([0-9.]+)s>$/\2 \1/p' "$out/results" | sort -k2,2 >"$out/timed"
 if [ -s "$out/timed" ]; then
-    { cat "$out/timed"; join -v2 -1 2 -2 2 -o 2.1,2.2 "$out/timed" <(sort -k2,2 "$local_times" 2>/dev/null); } | sort -k2,2 >"$out/local"
+    newer "$out/timed" "$local_times" >"$out/local"
     mv "$out/local" "$local_times"
 fi
 if [ "$tier" = measure ]; then
     # This run's seconds, then the old ones of tests it did not run. lean:: stays slow:
     # seconds here, eight minutes where the model is not built yet.
     sed -nE 's/^test (\S+) \.\.\. \S+ <([0-9.]+)s>$/\2 \1/p' "$out/results" >"$out/new"
-    { cat "$out/new"; join -v2 -1 2 -2 2 -o 2.1,2.2 <(sort -k2 "$out/new") <(sort -k2,2 tests/times.txt 2>/dev/null); } | sort -k2 >tests/times.txt
+    newer "$out/new" tests/times.txt >"$out/merged" && cp "$out/merged" tests/times.txt
     awk -v s="${SLOW_SECONDS:-20}" '$1 >= s || $2 ~ /^lean::/ {print $2}' tests/times.txt | sort >tests/slow.txt
     echo "tests/times.txt: $(wc -l <tests/times.txt) tests, tests/slow.txt: $(wc -l <tests/slow.txt)"
 fi

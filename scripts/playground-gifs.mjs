@@ -149,12 +149,17 @@ function gif(name, frames) {
   return statSync(target).size;
 }
 
+/** The document in the editor, the PDF view open and `button` ready. */
+async function openPdf(p, button) {
+  await p.setSource(DOC);
+  await p.click('[data-panel="play-pdf"]');
+  await p.until(`!document.querySelector('${button}').disabled`, 'the compile server');
+}
+
 const FEATURES = {
   /** Compile, then the PDF view with its pages. */
   async compile(p) {
-    await p.setSource(DOC);
-    await p.click('[data-panel="play-pdf"]');
-    await p.until(`!document.querySelector('#pdf-compile').disabled`, 'the compile server');
+    await openPdf(p, '#pdf-compile');
     await p.record();
     await p.click('#pdf-compile');
     await p.until(`document.querySelector('.pdf-page img')?.complete && document.querySelector('.pdf-page img').naturalWidth`, 'a page');
@@ -162,15 +167,11 @@ const FEATURES = {
   },
   /** Slice at the cursor: the badge and the separator mark it. */
   async slice(p) {
-    await p.setSource(DOC);
-    await p.click('[data-panel="play-pdf"]');
-    await p.until(`!document.querySelector('#pdf-slice').disabled`, 'the compile server');
-    const at = await p.textAt('Hello');
+    await openPdf(p, '#pdf-slice');
     await p.click('#pdf-more summary');
     await p.record();
     await p.click('#pdf-slice');
     await p.until(`document.querySelector('.pdf-sep') && document.querySelector('.pdf-page img')?.naturalWidth`, 'the slice');
-    void at;
   },
   /** The hover card of a command. */
   async hover(p) {

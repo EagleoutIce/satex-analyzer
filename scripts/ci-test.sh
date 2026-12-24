@@ -58,9 +58,8 @@ gated() {
     # Plus the reds of this TeX Live only (tests/known-red-tl<year>.txt).
     known=$(cat tests/known-red.txt ${tl:+$(ls tests/known-red-tl"$tl".txt 2>/dev/null)} | grep -v '^#' | LC_ALL=C sort -u)
     new=$(comm -23 <(printf '%s\n' "$failed" | sed '/^$/d') <(printf '%s\n' "$known"))
-    while read -r t; do
-        if [[ -n "$t" ]] && grep -q "^test $t \.\.\. ok$" "$log"; then echo "known red passes now, drop it from tests/known-red.txt: $t"; fi
-    done <<<"$known"
+    comm -12 <(sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$log" | LC_ALL=C sort -u) <(printf '%s\n' "$known") |
+        sed 's/^/known red passes now, drop it from tests\/known-red.txt: /'
     [[ -z "$failed" ]] || echo "known red: $(comm -12 <(printf '%s\n' "$failed") <(printf '%s\n' "$known") | tr '\n' ' ')"
     # A crash is never a known red: the crash tests are not listed, and a binary that died
     # (stack overflow, abort, out of memory) fails the job whatever it was running.

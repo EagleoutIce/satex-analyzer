@@ -37,8 +37,7 @@ fi
 
 # No files. A machine format refuses several roots before it reads any and names them, so each gets its own run.
 err=$(mktemp) out=$(mktemp)
-if [ "$format" = sarif ]; then satex lint ${extra[@]+"${extra[@]}"} --format sarif > "$out" 2> "$err"
-else satex lint ${extra[@]+"${extra[@]}"} --format "$format" > "$out" 2> "$err"; fi
+satex lint ${extra[@]+"${extra[@]}"} --format "$format" > "$out" 2> "$err"
 rc=$?
 roots=$(sed -n 's/^satex: \(.*\) are each a root: name one with -f$/\1/p' "$err")
 if [ "$rc" -ne 0 ] && [ -n "$roots" ]; then

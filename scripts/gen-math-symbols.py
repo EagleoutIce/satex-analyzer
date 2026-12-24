@@ -78,7 +78,7 @@ table, missing = {}, []
 for f in ["base/fontmath.ltx", "amsfonts/amssymb.sty", "amsfonts/amsfonts.sty"]:
     for m in decl.finditer(open(root + f, encoding="latin1").read()):
         cmd, font, slot = m[1], m[2], int(m[3], 16)
-        c = EXTRA.get(cmd) or chars.get(cmd) or chars.get(ALIAS.get(cmd, "")) or chars.get("mup" + cmd) or EXTRA.get(cmd)
+        c = EXTRA.get(cmd) or chars.get(cmd) or chars.get(ALIAS.get(cmd, "")) or chars.get("mup" + cmd)
         if font in FAM and c:
             table.setdefault(FAM[font] * 256 + slot, c)
             if font == "largesymbols":
