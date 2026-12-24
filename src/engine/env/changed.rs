@@ -194,13 +194,7 @@ pub type Pair<'a> = (u32, Option<&'a Entry>, Option<&'a Entry>);
 fn pairs<'a>(x: Option<&'a Kid>, y: Option<&'a Kid>, skip: &dyn Fn(u32) -> bool, out: &mut Vec<Pair<'a>>) {
     match (x, y) {
         (Some(Kid::Node(p)), Some(Kid::Node(q))) if Rc::ptr_eq(p, q) && skip(p.summary()) => {}
-        (Some(Kid::Node(p)), Some(Kid::Node(q))) => {
-            for i in 0..32 {
-                if (p.bits | q.bits) & (1 << i) != 0 {
-                    pairs(p.kid(i), q.kid(i), skip, out);
-                }
-            }
-        }
+        (Some(Kid::Node(p)), Some(Kid::Node(q))) => pairs_nodes(p, q, skip, out),
         (Some(Kid::Leaf(l)), Some(Kid::Leaf(m))) if Rc::ptr_eq(l, m) && skip(leaf_summary(l)) => {}
         (Some(Kid::Leaf(l)), y) => {
             let other = y.map(|y| with(y, l.key, false, out));
@@ -213,6 +207,14 @@ fn pairs<'a>(x: Option<&'a Kid>, y: Option<&'a Kid>, skip: &dyn Fn(u32) -> bool,
         (Some(Kid::Node(p)), None) => p.kids.iter().for_each(|k| pairs(Some(k), None, skip, out)),
         (None, Some(Kid::Node(q))) => q.kids.iter().for_each(|k| pairs(None, Some(k), skip, out)),
         (None, None) => {}
+    }
+}
+
+fn pairs_nodes<'a>(p: &'a Node, q: &'a Node, skip: &dyn Fn(u32) -> bool, out: &mut Vec<Pair<'a>>) {
+    for i in 0..32 {
+        if (p.bits | q.bits) & (1 << i) != 0 {
+            pairs(p.kid(i), q.kid(i), skip, out);
+        }
     }
 }
 
@@ -313,12 +315,7 @@ impl Changed {
         if Rc::ptr_eq(&self.root, &other.root) && skip(self.root.summary()) {
             return out;
         }
-        let (p, q) = (&self.root, &other.root);
-        for i in 0..32 {
-            if (p.bits | q.bits) & (1 << i) != 0 {
-                pairs(p.kid(i), q.kid(i), &skip, &mut out);
-            }
-        }
+        pairs_nodes(&self.root, &other.root, &skip, &mut out);
         walked.add(out.len());
         out
     }

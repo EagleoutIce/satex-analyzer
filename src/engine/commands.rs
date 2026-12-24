@@ -10,7 +10,7 @@ use crate::analysis::machine::{CondLimit, Machine, Unk, Whatsit};
 use crate::engine::builtins::DefMode;
 use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Primitive, Special, Syntax};
 use crate::engine::env::GroupKind;
-use crate::engine::exec::Names;
+use crate::engine::exec::{Names, primitive_named};
 use crate::engine::mode::group;
 use crate::engine::tex::{Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
@@ -110,19 +110,9 @@ const LAST_MATCH_COUNT: &str = "lastmatch.count";
 /// What `\pdflastmatch` is for a group that did not take part.
 const NO_MATCH: &str = "-1->";
 
-fn chars(text: &str, span: Span) -> Vec<Token> {
-    text.chars()
-        .map(|c| Token::new(Tok::Chr(c, if c == ' ' { Catcode::Space } else { Catcode::Other }), span))
-        .collect()
-}
-
 /// The family of font table entries one write may reach: a font's
-/// `\fontdimen`s, its `\lpcode`s, or one `\hyphenchar`/`\skewchar` entry.
-fn font_field_family(font: u32, field: &str) -> String {
-    Family(font, Key::Text(field)).to_string()
-}
-
-/// [`font_field_family`], written where asked for.
+/// `\fontdimen`s, its `\lpcode`s, or one `\hyphenchar`/`\skewchar` entry,
+/// written where asked for.
 struct Family<'a>(u32, Key<'a>);
 
 impl std::fmt::Display for Family<'_> {
@@ -299,12 +289,6 @@ impl Machine<'_> {
     pub(crate) fn engine_int(&mut self, key: &str) -> Option<i64> {
         let sym = self.engine_sym(key);
         self.env.value(sym).as_int()
-    }
-
-    /// `\pdfrefximage⟨n⟩`: a box of image `n`'s size, depth zero, placing it again.
-    /// graphicx loads a file once and refers to it on each include (pdftex.def `\Gin@setfile`).
-    fn ref_ximage(&mut self, n: Option<i64>, span: Span) {
-        self.use_resource(n, [None; 3], span)
     }
 
     /// A saved image, or a box LuaTeX saved, gets the next number: its width, height and depth.
@@ -699,19 +683,13 @@ impl Machine<'_> {
                         | "pdflastximagepages"
                 ) =>
             {
-                Some(Value::interval(
-                    crate::engine::value::Quantity::Int,
-                    crate::engine::value::Num::range(0, crate::engine::value::MAX_DIMEN),
-                ))
+                Some(Value::int_range(0, crate::engine::value::MAX_DIMEN))
             }
             // pdfTeX's return code and an image's colour depth are no positions: any integer.
             Primitive::LastItem(_)
                 if matches!(self.name(self.env.identity(sym)), "pdfretval" | "pdflastximagecolordepth") =>
             {
-                Some(Value::interval(
-                    crate::engine::value::Quantity::Int,
-                    crate::engine::value::Num::range(-crate::engine::value::MAX_INT - 1, crate::engine::value::MAX_INT),
-                ))
+                Some(Value::int_range(-crate::engine::value::MAX_INT - 1, crate::engine::value::MAX_INT))
             }
             Primitive::LastItem(LastItem::Resource) => {
                 let key = match self.name(self.env.identity(sym)) {
@@ -785,10 +763,9 @@ impl Machine<'_> {
                 };
                 match tail {
                     // Not known which: 0 or 7, never glue, a kern or a penalty.
-                    crate::engine::mode::Last::Char(_) => Some(ligature.map_or(
-                        Value::interval(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(0, 7)),
-                        |lig| Value::Int(if lig != 0 { 7 } else { 0 }),
-                    )),
+                    crate::engine::mode::Last::Char(_) => {
+                        Some(ligature.map_or(Value::int_range(0, 7), |lig| Value::Int(if lig != 0 { 7 } else { 0 })))
+                    }
                     crate::engine::mode::Last::Glue(..) => int(11),
                     crate::engine::mode::Last::Kern(_) => int(12),
                     crate::engine::mode::Last::Penalty(_) => int(13),
@@ -797,28 +774,19 @@ impl Machine<'_> {
                     crate::engine::mode::Last::Box | crate::engine::mode::Last::HBox(None) => int(1),
                     crate::engine::mode::Last::VBox => int(2),
                     // A row: unset (14) while its alignment is open.
-                    crate::engine::mode::Last::HBox(Some(_)) => Some(Value::interval(
-                        crate::engine::value::Quantity::Int,
-                        crate::engine::value::Num::range(1, 14),
-                    )),
+                    crate::engine::mode::Last::HBox(Some(_)) => Some(Value::int_range(1, 14)),
                     crate::engine::mode::Last::Node(t) => int(t.into()),
                     // A box, rule, insertion, mark, adjust, discretionary or
                     // math node, and in math a noad (etex.ch: 15).
                     crate::engine::mode::Last::Other => {
                         let hi = if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) { 15 } else { 10 };
-                        Some(Value::interval(
-                            crate::engine::value::Quantity::Int,
-                            crate::engine::value::Num::range(1, hi),
-                        ))
+                        Some(Value::int_range(1, hi))
                     }
                     // An item of an internal vertical list (etex.ch: 1-14).
                     crate::engine::mode::Last::Unknown(_)
                         if n.held > 0 && self.mode == crate::engine::mode::Modes::INTERNAL_VERTICAL =>
                     {
-                        Some(Value::interval(
-                            crate::engine::value::Quantity::Int,
-                            crate::engine::value::Num::range(1, 14),
-                        ))
+                        Some(Value::int_range(1, 14))
                     }
                     crate::engine::mode::Last::Unknown(_) => None,
                 }
@@ -836,10 +804,7 @@ impl Machine<'_> {
             // A group standing for any number of groups: at least the rest.
             L::GroupLevel => match self.env.many_groups() {
                 false => int(self.env.group_level() as i64),
-                true => Some(Value::interval(
-                    crate::engine::value::Quantity::Int,
-                    crate::engine::value::Num::range(self.env.group_level() as i64, i32::MAX.into()),
-                )),
+                true => Some(Value::int_range(self.env.group_level() as i64, i32::MAX.into())),
             },
             L::GroupType => match (self.env.group_kind(), self.env.nest()) {
                 (None, _) => int(0),
@@ -854,10 +819,7 @@ impl Machine<'_> {
                 let level = (self.conds.iter().filter(|c| !c.many).count() + TESTING.with(Cell::get)) as i64;
                 match self.conds.iter().any(|c| c.many) {
                     false => int(level),
-                    true => Some(Value::interval(
-                        crate::engine::value::Quantity::Int,
-                        crate::engine::value::Num::range(level, i32::MAX.into()),
-                    )),
+                    true => Some(Value::int_range(level, i32::MAX.into())),
                 }
             }
             // etex.ch: the innermost conditional, which is the one whose test
@@ -937,10 +899,7 @@ impl Machine<'_> {
             // pdfTeX's clock: scaled seconds since the run began, stopping
             // at 2^31-1, so never negative. Its interval is left to the
             // test or assignment that reads it, as a register's is.
-            L::ElapsedTime => Some(Value::interval(
-                crate::engine::value::Quantity::Int,
-                crate::engine::value::Num::range(0, crate::engine::value::MAX_INT),
-            )),
+            L::ElapsedTime => Some(Value::int_range(0, crate::engine::value::MAX_INT)),
             L::RandomSeed => None,
             // Where a mark lands on the page is layout, which satex does not follow.
             // The one point is the page's middle: arithmetic against the page's size stays on it.
@@ -1378,15 +1337,20 @@ impl Machine<'_> {
         self.env.value(sym)
     }
 
-    /// Whether the entry was assigned at all. An entry set to an unknown
-    /// value, or reachable by an unpinned write, is no longer the font
-    /// file's value.
-    fn font_field_set(&mut self, font: u32, field: Key) -> bool {
+    /// Whether an unpinned write may have reached `field`'s entry.
+    fn font_unpinned_written(&mut self, font: u32, field: Key) -> bool {
         // Every parameter's family is the font's `p`.
         let family = if let Key::Param(_) = field { Key::Static("p") } else { field };
         let name = Family(font, field);
         let unpinned = self.engine_key(KeyKind::FontUnpinned, family, font.into(), format_args!("{name}{ENGINE}any"));
-        if self.env.get(unpinned).is_some() {
+        self.env.get(unpinned).is_some()
+    }
+
+    /// Whether the entry was assigned at all. An entry set to an unknown
+    /// value, or reachable by an unpinned write, is no longer the font
+    /// file's value.
+    fn font_field_set(&mut self, font: u32, field: Key) -> bool {
+        if self.font_unpinned_written(font, field) {
             return true;
         }
         let sym = self.font_key(font, field);
@@ -2104,7 +2068,7 @@ impl Machine<'_> {
             }
         };
         self.font_added(font);
-        self.set_font_field(font, "name", Value::Toks(Rc::from(chars(name, Span::default()))));
+        self.set_font_field(font, "name", Value::Toks(Rc::from(self.text_tokens(name, Span::default()))));
         self.set_font_field(font, "size", size.map_or(Value::Unknown, Value::Dimen));
         self.set_font_field(font, "dsize", design.map_or(Value::Unknown, Value::Dimen));
         self.set_font_field(font, "request", request);
@@ -2179,10 +2143,7 @@ impl Machine<'_> {
         if font == 0 || self.font_native(font) != Some(false) || self.native_shaping(font).is_some() {
             return None;
         }
-        let name = Family(font, Key::Param(0));
-        let family = Key::Static("p");
-        let unpinned = self.engine_key(KeyKind::FontUnpinned, family, font.into(), format_args!("{name}{ENGINE}any"));
-        if self.env.get(unpinned).is_some() {
+        if self.font_unpinned_written(font, Key::Param(0)) {
             return None;
         }
         let params = self.font_params(font)?;
@@ -2385,7 +2346,7 @@ impl Machine<'_> {
             }
         };
         for font in std::iter::once(0).chain(self.fonts_loaded()) {
-            let family = font_field_family(font, &field);
+            let family = Family(font, Key::Text(&field)).to_string();
             self.weaken_engine(&family, true);
             if param == FontParam::HyphenChar && font != 0 {
                 self.keep_char_font(font);
@@ -2604,8 +2565,10 @@ impl Machine<'_> {
                 self.await_math_operand(span);
             }
             Syntax::Number if self.name(self.env.identity(by)) == "pdfrefximage" => {
+                // `\pdfrefximage⟨n⟩`: a box of image `n`'s size, depth zero, placing it again.
+                // graphicx loads a file once and refers to it on each include (pdftex.def `\Gin@setfile`).
                 let n = self.scan_int();
-                self.ref_ximage(n, span);
+                self.use_resource(n, [None; 3], span);
             }
             Syntax::Number if let Some(shift) = self.math_char_command(by) => {
                 let what = if shift == 0 { Names::MathChar } else { Names::Delimiter };
@@ -2871,15 +2834,11 @@ impl Machine<'_> {
             // XeTeX reference, "Graphics".
             Syntax::PicFile => {
                 self.read_file_name();
-                loop {
-                    if ["page", "scaled", "xscaled", "yscaled"].iter().any(|k| self.scan_keyword(k)) {
-                        self.scan_int();
-                    } else if ["width", "height", "rotated"].iter().any(|k| self.scan_keyword(k)) {
-                        self.scan_dimen();
-                    } else if !["crop", "media", "bleed", "trim", "art"].iter().any(|k| self.scan_keyword(k)) {
-                        break;
-                    }
-                }
+                self.scan_keywords(
+                    &["width", "height", "rotated"],
+                    &["crop", "media", "bleed", "trim", "art"],
+                    &["page", "scaled", "xscaled", "yscaled"],
+                );
             }
             Syntax::FontExpand => {
                 self.scan_font_ident();
@@ -3187,7 +3146,7 @@ impl Machine<'_> {
         if let Some(Ok(c)) = end_line.map(u8::try_from) {
             line.push(char::from(c));
         }
-        let mut body = chars(&line, span);
+        let mut body = self.text_tokens(&line, span);
         // tex.web § 482: the character appended is the one `\endlinechar`
         // names, which is not known.
         if end_line.is_none() {
@@ -3521,7 +3480,7 @@ impl Machine<'_> {
         };
         // What the engine gives and satex cannot know is unknown text.
         match text {
-            Some(t) => chars(&t, span),
+            Some(t) => self.text_tokens(&t, span),
             None => vec![self.unknown_text(Unk::Any, span)],
         }
     }
@@ -3542,7 +3501,7 @@ impl Machine<'_> {
             return vec![self.unknown_text(Unk::Any, span)];
         };
         let Ok(re) = regex::RegexBuilder::new(&pattern).case_insensitive(icase).build() else {
-            return chars("-1", span);
+            return self.text_tokens("-1", span);
         };
         let groups: Vec<Option<(usize, String)>> = match re.captures(&subject) {
             None => Vec::new(),
@@ -3555,9 +3514,9 @@ impl Machine<'_> {
                 Some((at, text)) => format!("{at}->{text}"),
                 None => NO_MATCH.to_string(),
             };
-            self.set_engine(&format!("{LAST_MATCH}{i}"), Value::Toks(Rc::from(chars(&text, span))), true);
+            self.set_engine(&format!("{LAST_MATCH}{i}"), Value::Toks(Rc::from(self.text_tokens(&text, span))), true);
         }
-        chars(if groups.is_empty() { "0" } else { "1" }, span)
+        self.text_tokens(if groups.is_empty() { "0" } else { "1" }, span)
     }
 
     /// `\pdflastmatch n`: `⟨position⟩->⟨text⟩` of group `n` of the last
@@ -3565,7 +3524,7 @@ impl Machine<'_> {
     fn pdf_last_match(&mut self, n: i64, span: Span) -> Vec<Token> {
         match self.engine_slot_int(LAST_MATCH, LAST_MATCH_COUNT) {
             None => vec![self.unknown_text(Unk::Any, span)],
-            Some(count) if n < 0 || n >= count => chars(NO_MATCH, span),
+            Some(count) if n < 0 || n >= count => self.text_tokens(NO_MATCH, span),
             Some(_) => {
                 let sym = self.engine_sym_fmt(format_args!("{LAST_MATCH}{n}"));
                 match self.env.value(sym) {
@@ -3690,7 +3649,7 @@ impl Machine<'_> {
         let Some(token) = self.next_token() else { return };
         let Some(sym) = token.cs() else { return };
         let name = self.name(sym).to_string();
-        let Some(p) = self.engine_primitive(&name) else { return };
+        let Some(p) = primitive_named(self.out.plugins.engine, &name) else { return };
         let builtin = |m: Meaning| crate::engine::env::Binding::builtin(m);
         // The frozen copy puts back the primitive itself: it is never frozen again.
         if !crate::engine::builtins::expandable(p) && !self.name(by).starts_with(FROZEN) {
@@ -3707,13 +3666,6 @@ impl Machine<'_> {
         let frozen = self.intern(&format!("{FROZEN}{name}"));
         self.env.set(frozen, builtin(Meaning::Primitive(p)), true);
         self.unread(Token::new(Tok::Cs(frozen), span));
-    }
-
-    fn engine_primitive(&mut self, name: &str) -> Option<Primitive> {
-        let engine = self.out.plugins.engine;
-        let mut interner = crate::engine::tex::Interner::default();
-        let table = crate::engine::builtins::initial_meanings(&mut interner, engine);
-        interner.lookup(name).and_then(|sym| table.get(&sym)).and_then(Meaning::prim)
     }
 
     // ---- conditionals ---------------------------------------------------------
@@ -3741,7 +3693,7 @@ impl Machine<'_> {
                 let sym = token.cs()?;
                 let name = self.name(sym).to_string();
                 let meaning = self.env.meaning(sym);
-                Some(self.engine_primitive(&name).is_some_and(|p| meaning == Meaning::Primitive(p)))
+                Some(primitive_named(self.out.plugins.engine, &name).is_some_and(|p| meaning == Meaning::Primitive(p)))
             }
             _ => None,
         }
@@ -3881,5 +3833,5 @@ fn last_item_range(item: LastItem) -> Option<Value> {
         L::IfLevel | L::InputLineNo | L::ElapsedTime => (0, i64::from(i32::MAX)),
         _ => return None,
     };
-    Some(Value::interval(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(lo, hi)))
+    Some(Value::int_range(lo, hi))
 }

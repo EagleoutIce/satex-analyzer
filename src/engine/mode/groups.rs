@@ -279,7 +279,8 @@ impl Machine<'_> {
             // what it left with a forced break in it, or behind one that waits, goes item by item
             let list = natural.and_then(|o| o.para.items).map(|id| self.vlist_of(id));
             let waits = self.list_slot("output.back").filter(|w| !w.0.is_empty());
-            let list = list.filter(|l| waits.is_some() || l.0.iter().any(|k| matches!(k, Kp::Penalty(..=-10000))));
+            let list =
+                list.filter(|l| waits.is_some() || l.0.iter().any(|k| matches!(k, Kp::Penalty(..=EJECT_PENALTY))));
             self.page_touched |= list.is_none() && material & BOXED != 0;
             // the boxes it put on its list (a here-float's `\box\@currbox`) reach the page with it:
             // no box encloses an output routine
@@ -293,7 +294,7 @@ impl Machine<'_> {
             }
             self.set_list_slot("disc.page", Some(Default::default()));
             let main = self.natural.and_then(|n| n.para.items);
-            self.save_discard(main.map(|_| crate::engine::linebreak::Kp::Penalty(10000)));
+            self.save_discard(main.map(|_| crate::engine::linebreak::Kp::Penalty(INF_PENALTY)));
             // tex.web § 1026: the page builder resumes where the routine was fired, whichever way its code went;
             // paths parted inside it meet there.
             self.at_join = Some(crate::analysis::machine::JoinAt::Output);

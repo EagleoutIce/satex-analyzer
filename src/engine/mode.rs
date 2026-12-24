@@ -11,6 +11,7 @@ use crate::analysis::machine::{Machine, Step};
 use crate::engine::builtins::{BoxCmd, Cond, Material, ModeCmd, Primitive};
 use crate::engine::env::GroupKind;
 use crate::engine::exec::Names;
+use crate::engine::linebreak::{EJECT_PENALTY, INF_PENALTY};
 use crate::engine::tex::{Catcode, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::{GlueHull, Scaled, Value};
 
@@ -908,9 +909,7 @@ impl Natural {
             (out, Some(k)) if out.kind() == Some(k % 2 == 1) => Some(k.saturating_add(1)),
             _ => None,
         };
-        for k in (1..TAIL).rev() {
-            self.tail[k] = self.tail[k - 1];
-        }
+        self.tail.copy_within(..TAIL - 1, 1);
         // A lone box followed by an item is no longer the list's size (a
         // forced break starts a new line): taken away, it is some box.
         if self.tail[1] == Last::Box {
@@ -962,9 +961,7 @@ impl Natural {
             (_, Some(k)) => Last::row_item(k - 1),
         };
         self.below = self.below.filter(|_| !matches!(next, Last::Unknown(_))).map(|k| k.saturating_sub(1));
-        for k in 1..TAIL {
-            self.tail[k - 1] = self.tail[k];
-        }
+        self.tail.copy_within(1.., 0);
         self.tail[TAIL - 1] = next;
         self.ligature = None;
         self.held = self.held.saturating_sub(1);
@@ -1192,7 +1189,7 @@ impl Natural {
                 !self.para.fresh
                     && !matches!(self.tail[1], Last::Glue(..) | Last::Penalty(_) | Last::Empty | Last::Unknown(_))
             }
-            Last::Penalty(p) => p > -10000 && p < 10000,
+            Last::Penalty(p) => p > EJECT_PENALTY && p < INF_PENALTY,
             _ => false,
         };
         if was && self.para.breakpoints != u32::MAX {

@@ -2,15 +2,21 @@
 
 use super::*;
 
+/// The modes `\ifvmode`, `\ifhmode`, `\ifmmode` and `\ifinner` test for.
+fn mode_class(cond: Cond) -> Option<Modes> {
+    Some(match cond {
+        Cond::VMode => Modes::ANY_VERTICAL,
+        Cond::HMode => Modes::ANY_HORIZONTAL,
+        Cond::MathMode => Modes::ANY_MATH,
+        Cond::InnerMode => Modes::INNER,
+        _ => return None,
+    })
+}
+
 impl Machine<'_> {
     /// `\ifvmode`, `\ifhmode`, `\ifmmode`, `\ifinner` (tex.web § 501).
     pub(crate) fn mode_test(&self, cond: Cond) -> Option<bool> {
-        let class = match cond {
-            Cond::VMode => Modes::ANY_VERTICAL,
-            Cond::HMode => Modes::ANY_HORIZONTAL,
-            Cond::MathMode => Modes::ANY_MATH,
-            _ => Modes::INNER,
-        };
+        let class = mode_class(cond).unwrap_or(Modes::INNER);
         self.tested_mode().test(class)
     }
 
@@ -25,13 +31,7 @@ impl Machine<'_> {
 
     /// The modes where the test is true, and where it is false.
     pub(crate) fn mode_parts(&self, cond: Cond) -> Option<(Modes, Modes)> {
-        let class = match cond {
-            Cond::VMode => Modes::ANY_VERTICAL,
-            Cond::HMode => Modes::ANY_HORIZONTAL,
-            Cond::MathMode => Modes::ANY_MATH,
-            Cond::InnerMode => Modes::INNER,
-            _ => return None,
-        };
+        let class = mode_class(cond)?;
         let mode = self.tested_mode();
         Some((mode.and(class), mode.without(class)))
     }
@@ -220,14 +220,7 @@ impl Machine<'_> {
             prev_depth,
         });
         if indented {
-            self.record_item(indent.known().map(|w| crate::engine::linebreak::Kp::Box {
-                w,
-                h: 0,
-                d: 0,
-                chr: None,
-                lig: 0,
-                line: None,
-            }));
+            self.record_item(indent.known().map(|w| crate::engine::linebreak::Kp::boxed(w, 0, 0)));
         }
         // tex.web § 1091.
         self.set_prevgraf(Value::Int(0));
@@ -554,7 +547,7 @@ impl Machine<'_> {
         };
         let fits = width.known().is_some()
             && loose == 0
-            && (1..10000).contains(&line)
+            && (1..INF_PENALTY).contains(&line)
             && [adj, double, fin, hyphen, ex, tol].iter().all(|&v| v >= 0)
             && fit <= 0
             && !n.para.awkward
@@ -675,12 +668,7 @@ impl Machine<'_> {
 
     /// The natural width of a glue parameter such as `\parskip`.
     pub(crate) fn glue_natural(&mut self, name: &str) -> Dim {
-        let sym = self.intern(name);
-        match self.env.value(sym) {
-            Value::Glue(g) => Dim::exact(g.width),
-            Value::Unknown if self.env.get(sym).is_none() => Dim::exact(0),
-            _ => Dim::ANY,
-        }
+        self.glue_parameter(name).map_or(Dim::ANY, |g| Dim::exact(g.width))
     }
 
     /// Vertical material in horizontal mode (tex.web § 1094
@@ -933,8 +921,6 @@ impl Machine<'_> {
         let mut after = after;
         if only && to == Modes::INTERNAL_VERTICAL {
             self.lone_line(&before, &n, &mut after);
-        }
-        if only && to == Modes::INTERNAL_VERTICAL {
             after.para.items = self.line_record(&before, &n);
         }
         // Where the mode was in doubt, the vertical list may be as it was.
@@ -1050,7 +1036,7 @@ impl Machine<'_> {
             let Some(low) = values.into_iter().try_fold(i64::MAX, |m, v| v.map(|v| m.min(v))) else { return true };
             least += if add { low.min(0) } else { low };
         }
-        least <= -10000
+        least <= EJECT_PENALTY
     }
 
     /// tex.web §§ 1145, 1199-1205: whether a display, which breaks the
@@ -1059,7 +1045,7 @@ impl Machine<'_> {
         self.line_penalty_may_force()
             || ["predisplaypenalty", "postdisplaypenalty"]
                 .iter()
-                .any(|p| self.int_parameter(p).is_none_or(|v| v <= -10000))
+                .any(|p| self.int_parameter(p).is_none_or(|v| v <= EJECT_PENALTY))
     }
 
     /// `\penalty⟨first⟩`, then `\vbox{}\penalty⟨second⟩`, through names of

@@ -613,18 +613,14 @@ impl Machine<'_> {
     }
 
     pub(crate) fn escape_state(&mut self) -> Option<Option<char>> {
+        // tex.web § 63: only a code in 0..=255 names a character.
         let sym = self.intern("escapechar");
         self.env.value(sym).as_int().map(|code| u8::try_from(code).ok().map(char::from))
     }
 
     /// The character `\escapechar` names, if it names one.
     pub(super) fn escape_char(&mut self) -> Option<char> {
-        let sym = self.intern("escapechar");
-        match self.env.value(sym).as_int() {
-            // tex.web § 63: only a code in 0..=255 names a character.
-            Some(code) => u8::try_from(code).ok().map(char::from),
-            None => Some('\\'),
-        }
+        self.escape_state().unwrap_or(Some('\\'))
     }
 
     /// `\meaning` of a macro up to its replacement text:
@@ -712,13 +708,6 @@ impl Machine<'_> {
             // tex.web § 296: a primitive shows its own name, so
             // `\csname undefined\endcsname` reads back as `\relax`.
             Meaning::Primitive(Primitive::Relax) => format!("{esc}relax"),
-            // tex.web § 296: a mark command shows a colon and the mark's text,
-            // empty until a page is built.
-            Meaning::Primitive(p @ Primitive::Convert(crate::engine::builtins::Convert::Mark(_))) => {
-                let name = primitive_name(self.out.plugins.engine, p);
-                let original = self.env.identity(sym);
-                format!("{esc}{}:", name.as_deref().unwrap_or_else(|| self.name(original)))
-            }
             // tex.web § 1261: a font identifier shows the font it selects
             // (expl3's `\__cctab_chk_if_valid_aux:NTF` looks for it).
             Meaning::Primitive(Primitive::FontIdent(font)) => {
@@ -730,10 +719,15 @@ impl Machine<'_> {
             }
             // tex.web § 1222: a `\let` copy of a primitive still prints its own
             // name. pgfkeys tests `\meaning` of its `\expanded` copy for that.
+            // § 296: a mark command adds a colon and the mark's text, empty until a page is built.
             Meaning::Primitive(p) => {
+                let colon = match p {
+                    Primitive::Convert(crate::engine::builtins::Convert::Mark(_)) => ":",
+                    _ => "",
+                };
                 let name = primitive_name(self.out.plugins.engine, p);
                 let original = self.env.identity(sym);
-                format!("{esc}{}", name.as_deref().unwrap_or_else(|| self.name(original)))
+                format!("{esc}{}{colon}", name.as_deref().unwrap_or_else(|| self.name(original)))
             }
             _ => format!("{esc}{}", self.name(sym)),
         }
@@ -756,7 +750,7 @@ impl Machine<'_> {
     }
 
     /// Characters produced by the gullet are `other`, except the space.
-    pub(crate) fn text_tokens(&mut self, text: &str, span: Span) -> Vec<Token> {
+    pub(crate) fn text_tokens(&self, text: &str, span: Span) -> Vec<Token> {
         // Sized once: `chars` guesses a quarter of the bytes, so collecting grew the list.
         let mut out = Vec::with_capacity(text.len());
         out.extend(text.chars().map(|c| {
@@ -789,30 +783,24 @@ impl Machine<'_> {
         if let Some(names) = spelled {
             names.iter().for_each(|name| crate::analysis::observe::csname(self, name, span, next));
             let token = self.one_of_spelled(&names, &crate::analysis::machine::one_of_names_text(&names), at);
-            {
-                self.unread(token);
-                return None;
-            }
+            self.unread(token);
+            return None;
         }
         // A name built from unknown text is known by the text around it.
         let name = match name {
             Ok(name) => name,
             Err((prefix, suffix, class, number)) => {
                 let token = self.unknown_name_token(&prefix, &suffix, class, number, at);
-                {
-                    self.unread(token);
-                    return None;
-                }
+                self.unread(token);
+                return None;
             }
         };
         // An unknown digit makes one of ten names, an unknown character one of the number's characters; the token holds one
         // of their meanings (tex.web § 372).
         if name.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
             let token = self.one_of_names(&name, at);
-            {
-                self.unread(token);
-                return None;
-            }
+            self.unread(token);
+            return None;
         }
         let sym = self.intern(&name);
         self.last_named_cs = Some(sym);

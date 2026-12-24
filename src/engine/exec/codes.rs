@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn to_char(n: i64) -> Option<char> {
+    u32::try_from(n).ok().and_then(char::from_u32)
+}
+
 impl Machine<'_> {
     pub(super) fn assign_char_code(&mut self, table: CodeTable, span: Span) {
         self.clear_abs();
@@ -90,7 +94,7 @@ impl Machine<'_> {
         const MOST: i64 = 4096;
         let num = abs?;
         let (lo, hi) = (num.lo.max(0), num.hi.min(i64::from(char::MAX as u32)));
-        (hi - lo < MOST).then(|| (lo..=hi).filter_map(|n| u32::try_from(n).ok().and_then(char::from_u32)).collect())
+        (hi - lo < MOST).then(|| (lo..=hi).filter_map(to_char).collect())
     }
 
     /// The characters a scanned number may name: the one it is, or the few its
@@ -101,19 +105,17 @@ impl Machine<'_> {
         abs: Option<crate::engine::value::Num>,
     ) -> Option<Vec<char>> {
         let limit = usize::from(self.limits.value_set).max(1) as i64;
-        let members: Vec<i64> = match scanned {
-            Some(n) => vec![n],
+        let (lo, hi) = match scanned {
+            Some(n) => (n, n),
             None => {
                 let num = abs?;
-                let width = num.hi.checked_sub(num.lo)?;
-                if width >= limit {
+                if num.hi.checked_sub(num.lo)? >= limit {
                     return None;
                 }
-                (num.lo..=num.hi).collect()
+                (num.lo, num.hi)
             }
         };
-        (members.len() as i64 <= limit)
-            .then(|| members.iter().filter_map(|n| u32::try_from(*n).ok().and_then(char::from_u32)).collect())
+        Some((lo..=hi).filter_map(to_char).collect())
     }
 
     pub(crate) fn char_code_sym(&mut self, table: CodeTable, c: char) -> Sym {

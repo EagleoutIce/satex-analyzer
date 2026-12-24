@@ -1520,13 +1520,8 @@ impl Machine<'_> {
         let num = places(num, (k, i, j));
         // The whole by name, not number: a replayed cache numbers names anew.
         let whole = self.name(whole).strip_prefix(TYPED_DIGITS).unwrap_or_default().to_string();
-        let sym = self.intern(&format!("{TYPED_DIGITS}{}..{}@{k}:{i}:{j}:{whole}", num.lo, num.hi));
-        if self.env.slot(sym).is_none() {
-            let mut binding =
-                crate::engine::env::Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other));
-            binding.value = Value::interval(crate::engine::value::Quantity::Int, num);
-            self.env.constant(sym, binding);
-        }
+        let name = format!("{TYPED_DIGITS}{}..{}@{k}:{i}:{j}:{whole}", num.lo, num.hi);
+        let sym = self.typed_name(&name, Value::interval(crate::engine::value::Quantity::Int, num));
         Token::new(Tok::Cs(sym), span)
     }
 
@@ -1622,17 +1617,24 @@ impl Machine<'_> {
         self.digits_valued(num, None, id, span)
     }
 
-    /// [`Machine::digits_of`], made with the few values `set` where given. A number
-    /// made before stays as it is.
-    fn digits_valued(&mut self, num: Num, set: Option<Value>, id: &str, span: Span) -> Vec<Token> {
-        let sym = self.intern(&format!("{TYPED_DIGITS}{}..{}#{id}", num.lo, num.hi));
+    /// The unknown character `name`, made with `value`. One made before stays as it is.
+    fn typed_name(&mut self, name: &str, value: Value) -> Sym {
+        let sym = self.intern(name);
         if self.env.slot(sym).is_none() {
             let mut binding =
                 crate::engine::env::Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other));
-            let whole = Value::interval(crate::engine::value::Quantity::Int, num);
-            binding.value = set.filter(|v| matches!(v, Value::OneOf(_))).unwrap_or(whole);
+            binding.value = value;
             self.env.constant(sym, binding);
         }
+        sym
+    }
+
+    /// [`Machine::digits_of`], made with the few values `set` where given. A number
+    /// made before stays as it is.
+    fn digits_valued(&mut self, num: Num, set: Option<Value>, id: &str, span: Span) -> Vec<Token> {
+        let whole = Value::interval(crate::engine::value::Quantity::Int, num);
+        let value = set.filter(|v| matches!(v, Value::OneOf(_))).unwrap_or(whole);
+        let sym = self.typed_name(&format!("{TYPED_DIGITS}{}..{}#{id}", num.lo, num.hi), value);
         vec![Token::new(Tok::Cs(sym), span)]
     }
 

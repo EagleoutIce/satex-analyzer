@@ -743,6 +743,15 @@ impl Machine<'_> {
         }
     }
 
+    /// Puts `\⟨by⟩⟨name⟩` and the token held back, to be read again.
+    fn unread_again(&mut self, by: Sym, name: Sym, span: Span, held: Option<Token>) {
+        let (by, name) = (Token::new(Tok::Cs(by), span), Token::new(Tok::Cs(name), span));
+        match held {
+            Some(held) => self.unread_all(&[by, name, held]),
+            None => self.unread_all(&[by, name]),
+        }
+    }
+
     pub(crate) fn primitive_let(&mut self, by: Sym, span: Span, global: bool, future: bool) {
         let span = self.definition_site(span);
         let Some(name) = self.read_r_token() else {
@@ -761,7 +770,7 @@ impl Machine<'_> {
                 && let Some((class, false)) = self.typed_text_of(more)
                 && self.split_rest(more, class)
             {
-                self.unread_all(&[Token::new(Tok::Cs(by), span), Token::new(Tok::Cs(name), span), held]);
+                self.unread_again(by, name, span, Some(held));
                 return;
             }
             // Bounded digits that may start with `-` split: a path for `-` and its magnitude,
@@ -772,7 +781,7 @@ impl Machine<'_> {
                 && !crate::engine::scan::unbounded_digits(num)
                 && self.part_sign(more, num)
             {
-                self.unread_all(&[Token::new(Tok::Cs(by), span), Token::new(Tok::Cs(name), span), held]);
+                self.unread_again(by, name, span, Some(held));
                 return;
             }
             let b = b.map(|t| match t.cs().and_then(|sym| self.typed_digits_of(sym)) {
@@ -796,11 +805,7 @@ impl Machine<'_> {
         let Some(source) = source else { return };
         // One of several texts: `\let` copies its first token, on a path per text.
         if self.split_one_of(source) {
-            let again: Vec<Token> = [Some(Token::new(Tok::Cs(by), span)), Some(Token::new(Tok::Cs(name), span)), held]
-                .into_iter()
-                .flatten()
-                .collect();
-            self.unread_all(&again);
+            self.unread_again(by, name, span, held);
             return;
         }
         // Past the split: a meaning of one of the texts' first tokens.

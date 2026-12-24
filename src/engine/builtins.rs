@@ -1629,7 +1629,6 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         }
         put(it, "pdfximagebbox", P::Convert(Convert::ImageBBox));
     }
-    matches!(engine, Engine::PdfTeX | Engine::XeTeX);
     if engine.has_unicode_math() {
         // Unicode math and `\primitive` extensions XeTeX and LuaTeX share: 21-bit math
         // codes, class/family/slot apart or packed in one number.

@@ -296,7 +296,7 @@ impl Machine<'_> {
         // A forced break takes the whole list; past any other, it is lost.
         let page = match &mut *self.natural {
             Some(n) if self.mode == Modes::VERTICAL => {
-                std::mem::replace(&mut n.para.items, (penalty <= -10000).then_some(0))
+                std::mem::replace(&mut n.para.items, (penalty <= EJECT_PENALTY).then_some(0))
             }
             _ => None,
         };
@@ -312,7 +312,7 @@ impl Machine<'_> {
             _ => None,
         };
         self.set_list_slot("marks.hist", hist);
-        let page = page.filter(|_| penalty <= -10000).map(|id| self.vlist_of(id));
+        let page = page.filter(|_| penalty <= EJECT_PENALTY).map(|id| self.vlist_of(id));
         let page_list = page.clone();
         self.set_list_slot("marks.page", page);
         // § 1017: `\box255` is as wide as its widest item: all of the page at a forced break.
@@ -320,7 +320,7 @@ impl Machine<'_> {
             Some(n) if self.mode == Modes::VERTICAL => std::mem::replace(&mut n.wide, Dim::exact(0)),
             _ => Dim::ANY,
         };
-        let width = if penalty <= -10000 { wide } else { Dim::exact(0).join(wide) };
+        let width = if penalty <= EJECT_PENALTY { wide } else { Dim::exact(0).join(wide) };
         // At a forced break the page holds the whole list (top discards
         // not counted, § 1000) and `\topskip` glue (§ 1001), which the
         // length holds once its first box is followed.
@@ -362,7 +362,7 @@ impl Machine<'_> {
             None => Dim::ANY,
         };
         self.set_box_dims(Some(255), [width.at_least_zero(), height, depth]);
-        if penalty <= -10000 {
+        if penalty <= EJECT_PENALTY {
             self.set_box_natural(Some(255), Dim::range(0, natural.hi.max(0)), [natural, self.main_depth]);
             let list = page_list.and_then(|list| self.page_box_list(list, penalty, [natural, self.main_depth]));
             self.set_box_slot(Some(255), "vl", crate::engine::linebreak::list_value(list));
@@ -373,7 +373,7 @@ impl Machine<'_> {
         self.set_box_last(Some(255), before[0]);
         // What lies under an earlier forced break went with that break's page (§ 1005).
         let mut tail = before;
-        let cut = tail.iter().position(|l| matches!(l, Last::Penalty(p) if *p <= -10000)).unwrap_or(TAIL);
+        let cut = tail.iter().position(|l| matches!(l, Last::Penalty(p) if *p <= EJECT_PENALTY)).unwrap_or(TAIL);
         tail[cut..].fill(Last::UNKNOWN);
         self.set_box_under(Some(255), tail);
         let lead = self.engine_sym("page.lead");
@@ -430,7 +430,7 @@ impl Machine<'_> {
         for (i, k) in items.iter().enumerate() {
             match *k {
                 Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_) if !self.page_touched => {}
-                Kp::Penalty(p @ ..=-10000) => {
+                Kp::Penalty(p @ ..=EJECT_PENALTY) => {
                     holds(self, &mut part);
                     self.fire_up(p, [Last::UNKNOWN; TAIL], span);
                     if self.output_active() {
@@ -504,7 +504,7 @@ impl Machine<'_> {
                 if let Some(n) = &mut *m.natural {
                     n.tail[1..].fill(Last::UNKNOWN);
                 }
-                m.fire_up(10000, [Last::UNKNOWN; TAIL], span);
+                m.fire_up(INF_PENALTY, [Last::UNKNOWN; TAIL], span);
             }
             true
         });
@@ -546,7 +546,7 @@ impl Machine<'_> {
 
     /// The `\topskip` width (tex.web § 1001).
     pub(super) fn topskip(&mut self) -> Dim {
-        self.glue_parameter("topskip").map_or(Dim::ANY, |g| Dim::exact(g.width))
+        self.glue_natural("topskip")
     }
 
     /// Which list is being built: `Some(true)` horizontal, `Some(false)` a
@@ -570,7 +570,7 @@ impl Machine<'_> {
         use crate::engine::linebreak::Kp;
         let known = |d: Option<Option<Scaled>>| d.flatten();
         match *item {
-            Item::Penalty(Some(..=-10000)) if self.mode == Modes::HORIZONTAL => None,
+            Item::Penalty(Some(..=EJECT_PENALTY)) if self.mode == Modes::HORIZONTAL => None,
             Item::Penalty(Some(p)) => Some(Some(Kp::Penalty(p))),
             Item::Glue(_, Some(g)) => Some(g.glue().map(Kp::glue)),
             Item::Kern(Some(w)) => Some(Some(Kp::Kern { w, explicit: true })),
@@ -578,14 +578,9 @@ impl Machine<'_> {
             Item::Node(10) => Some(Some(Kp::Kern { w: 0, explicit: true })),
             Item::Node(_) => Some(Some(Kp::Whatsit)),
             Item::Mark(k) if !horizontal => Some(k),
-            Item::Box(b) => Some(b.map(|x| x.known()).iter().copied().collect::<Option<Vec<_>>>().map(|b| Kp::Box {
-                w: b[0],
-                h: b[1],
-                d: b[2],
-                chr: None,
-                lig: 0,
-                line: None,
-            })),
+            Item::Box(b) => Some(
+                b.map(|x| x.known()).iter().copied().collect::<Option<Vec<_>>>().map(|b| Kp::boxed(b[0], b[1], b[2])),
+            ),
             // A running length adds nothing across: height and depth of a horizontal
             // list (§ 651), width of a vertical one (§ 668).
             Item::Rule { width, height, depth } => {
@@ -593,7 +588,7 @@ impl Machine<'_> {
                     |d: Option<Option<Scaled>>, running: bool| if running { d.unwrap_or(Some(0)) } else { known(d) };
                 let (width, height, depth) =
                     (across(width, !horizontal), across(height, horizontal), across(depth, horizontal));
-                Some(width.zip(height).zip(depth).map(|((w, h), d)| Kp::Box { w, h, d, chr: None, lig: 0, line: None }))
+                Some(width.zip(height).zip(depth).map(|((w, h), d)| Kp::boxed(w, h, d)))
             }
             _ => Some(None),
         }

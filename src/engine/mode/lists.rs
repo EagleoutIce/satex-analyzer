@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// A rule's dimension: not given, known, or any.
+fn length(d: Option<Option<Scaled>>) -> Option<Dim> {
+    d.map(|d| d.map_or(Dim::ANY, Dim::exact))
+}
+
+impl Natural {
+    /// `item`, `by` long along the list, goes onto it. A vertical list keeps what it was.
+    fn push_advancing(&mut self, horizontal: bool, by: Dim, item: Last) {
+        let before = (self.along, self.depth, self.first);
+        self.advance(horizontal, by);
+        self.pushed(item);
+        if !horizontal {
+            self.undo[0] = Some((self.tail[0], [before, (self.along, self.depth, self.first)]));
+        }
+    }
+}
+
 /// tex.web §§ 826, 1004: an infinite shrink component, an error in a paragraph or on a page.
 pub(crate) fn infinite_shrink(g: &GlueHull) -> bool {
     g.glue().is_some_and(|g| g.shrink.order > 0 && g.shrink.amount != 0)
@@ -41,7 +58,7 @@ impl Machine<'_> {
         if self.mode.meets(Modes::ANY_VERTICAL) && matches!(item, Item::Glue(..) | Item::Kern(_)) {
             self.par_kept = false;
         }
-        if matches!(item, Item::Penalty(Some(10000..))) && self.mode == Modes::VERTICAL && self.par_kept {
+        if matches!(item, Item::Penalty(Some(INF_PENALTY..))) && self.mode == Modes::VERTICAL && self.par_kept {
             let text = &mut self.out.facts.text;
             let at = text.at.len() as u32;
             if text.pars.last() == Some(&at) && text.kept.last() != Some(&at) {
@@ -49,7 +66,7 @@ impl Machine<'_> {
             }
         }
         // A penalty in a horizontal list breaks a line, not the list (§ 1103).
-        let forced = matches!(item, Item::Penalty(p) if p.is_none_or(|p| p <= -10000));
+        let forced = matches!(item, Item::Penalty(p) if p.is_none_or(|p| p <= EJECT_PENALTY));
         if matches!(item, Item::Unknown) || forced && self.mode.meets(Modes::ANY_VERTICAL) {
             self.material |= BREAKS;
         }
@@ -132,7 +149,7 @@ impl Machine<'_> {
                 None => Self::math_lost(&mut n),
             }
             n.math_breaks = match p {
-                Some(10000..) => n.math_breaks,
+                Some(INF_PENALTY..) => n.math_breaks,
                 Some(0..) => n.math_breaks.saturating_add(1),
                 _ => u32::MAX,
             };
@@ -171,7 +188,10 @@ impl Machine<'_> {
             let mut items = self.math_penalty(&mut n, None);
             match (&item, w.known()) {
                 (Item::Glue(_, Some(g)), Some(_)) if let Some(g) = g.glue() => {
-                    items.extend([crate::engine::linebreak::Kp::Penalty(10000), crate::engine::linebreak::Kp::glue(g)]);
+                    items.extend([
+                        crate::engine::linebreak::Kp::Penalty(INF_PENALTY),
+                        crate::engine::linebreak::Kp::glue(g),
+                    ]);
                 }
                 (Item::Kern(_), Some(w)) => items.push(crate::engine::linebreak::Kp::Kern { w, explicit: true }),
                 _ => Self::math_lost(&mut n),
@@ -193,15 +213,14 @@ impl Machine<'_> {
         if let (Item::Rule { width, height, depth }, true) = (&item, self.mode.within(Modes::ANY_MATH))
             && n.script.is_none()
         {
-            let size = |d: &Option<Option<Scaled>>| d.map(|d| d.map_or(Dim::ANY, Dim::exact));
             n.math_box = None;
             let italic = self.prev_italic(n.math_prev);
-            n.along = n.along.extended_by(italic).extended_by(size(width).unwrap_or(Dim::ANY));
+            n.along = n.along.extended_by(italic).extended_by(length(*width).unwrap_or(Dim::ANY));
             n.math_prev = None;
-            if let Some(h) = size(height) {
+            if let Some(h) = length(*height) {
                 n.height = n.height.max(h);
             }
-            if let Some(d) = size(depth) {
+            if let Some(d) = length(*depth) {
                 n.depth = n.depth.max(d);
             }
             n.pushed(Last::Node(RULE));
@@ -249,11 +268,6 @@ impl Machine<'_> {
         if horizontal && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_) | Item::Node(_)) {
             n.prior = false;
         }
-        let rule = |d: Option<Option<Scaled>>| match d {
-            None => None,
-            Some(Some(v)) => Some(Dim::exact(v)),
-            Some(None) => Some(Dim::ANY),
-        };
         match item {
             // Nothing or a whatsit: the tail is the new item or the old one, so a last glue, kern or penalty is in doubt.
             Item::Zero | Item::Mark(_) => {
@@ -268,20 +282,20 @@ impl Machine<'_> {
             }
             Item::Penalty(p) => {
                 // tex.web § 859: a negative penalty may make a break pay.
-                if p.is_none_or(|p| p > -10000 && p < 10000) {
+                if p.is_none_or(|p| p > EJECT_PENALTY && p < INF_PENALTY) {
                     n.para.breakpoints = n.para.breakpoints.saturating_add(1);
                     n.para.awkward |= p.is_none_or(|p| p < 0);
                 }
                 // tex.web § 851: a penalty of -10000 or less forces a break.
-                if let Some(p) = p.filter(|p| *p <= -10000 && self.mode == Modes::INTERNAL_VERTICAL) {
+                if let Some(p) = p.filter(|p| *p <= EJECT_PENALTY && self.mode == Modes::INTERNAL_VERTICAL) {
                     n.force(
                         i32::try_from(p).unwrap_or(i32::MIN),
                         matches!(n.tail[0], Last::Box | Last::Other | Last::HBox(_) | Last::VBox | Last::Node(RULE)),
                     );
                 }
                 match p {
-                    Some(p) if p <= -10000 && self.mode == Modes::HORIZONTAL => self.forced_break(&mut n),
-                    _ if self.mode.meets(Modes::HORIZONTAL) && p.is_none_or(|p| p <= -10000) => {
+                    Some(p) if p <= EJECT_PENALTY && self.mode == Modes::HORIZONTAL => self.forced_break(&mut n),
+                    _ if self.mode.meets(Modes::HORIZONTAL) && p.is_none_or(|p| p <= EJECT_PENALTY) => {
                         n.along = Dim::ANY;
                         n.para.lost = true;
                     }
@@ -290,12 +304,7 @@ impl Machine<'_> {
                 n.pushed(p.map_or(Last::UNKNOWN, Last::Penalty));
             }
             Item::Kern(k) => {
-                let before = (n.along, n.depth, n.first);
-                n.advance(horizontal, k.map_or(Dim::ANY, Dim::exact));
-                n.pushed(k.map_or(Last::UNKNOWN, Last::Kern));
-                if !horizontal {
-                    n.undo[0] = Some((n.tail[0], [before, (n.along, n.depth, n.first)]));
-                }
+                n.push_advancing(horizontal, k.map_or(Dim::ANY, Dim::exact), k.map_or(Last::UNKNOWN, Last::Kern));
             }
             Item::Glue(w, spec) => {
                 // tex.web § 868: glue breaks only after a non-discardable node or a kern.
@@ -310,19 +319,14 @@ impl Machine<'_> {
                     // stretch makes a line worse, bounded by `set_line`.
                     n.para.awkward |= spec.is_none_or(|g| g.stretch.lo < 0);
                 }
-                let before = (n.along, n.depth, n.first);
-                n.advance(horizontal, w);
-                n.pushed(Last::Glue(w, spec, false));
-                if !horizontal {
-                    n.undo[0] = Some((n.tail[0], [before, (n.along, n.depth, n.first)]));
-                }
+                n.push_advancing(horizontal, w, Last::Glue(w, spec, false));
             }
             Item::Rule { width, height, depth } => {
                 // tex.web § 1056: no interline glue before or after a rule.
                 if !horizontal {
                     n.prev_depth = None;
                 }
-                n.boxed(horizontal, [rule(width), rule(height), rule(depth)], skips);
+                n.boxed(horizontal, [length(width), length(height), length(depth)], skips);
                 n.solid = n.solid.saturating_add(1);
                 if !horizontal {
                     n.prev_depth = None;

@@ -422,7 +422,7 @@ impl Machine<'_> {
             Some(exact) => exact.iter().map(|&n| Num::exact(n)).collect(),
             None => self.env.get(sym).and_then(|b| b.value.member_nums())?.into(),
         };
-        (members.iter().copied().reduce(|a, b| a.join(&b)) == Some(whole)).then_some(members)
+        (hull(&members) == Some(whole)).then_some(members)
     }
 
     /// `\ifnum`/`\ifdim` on abstract numbers, decided when the intervals decide.
@@ -482,11 +482,7 @@ impl Machine<'_> {
             return decided;
         }
         // A register against a known number. On the right, the relation reads the other way round.
-        let flipped = match relation {
-            '<' => '>',
-            '>' => '<',
-            r => r,
-        };
+        let flipped = flip_relation(relation);
         // Against an interval each arm keeps the end that holds for every member: `x<y` gives `x<y.hi`, its failure `x>=y.lo`.
         let bounds = |relation: char, exact: Option<i64>, other: Option<Num>| match (exact, other, relation) {
             (Some(n), ..) => Some((n, n)),
@@ -529,14 +525,9 @@ impl Machine<'_> {
             return None;
         }
         // One slot per pair, operands in name order.
-        let flip = |r: char| match r {
-            '<' => '>',
-            '>' => '<',
-            r => r,
-        };
         let swap = self.name(x) > self.name(y);
         let ((x, cx, a), (y, cy, b), relation) =
-            if swap { ((y, cy, b), (x, cx, a), flip(relation)) } else { ((x, cx, a), (y, cy, b), relation) };
+            if swap { ((y, cy, b), (x, cx, a), flip_relation(relation)) } else { ((x, cx, a), (y, cy, b), relation) };
         let key = format!("difference {} {}", self.name(x), self.name(y));
         let sym = self.engine_sym(&key);
         let (lo, hi) = (a.lo.saturating_sub(cx), a.hi.saturating_sub(cx));
@@ -568,6 +559,15 @@ fn absolute(abs: bool, [x, y]: [Operand; 2]) -> (Operand, Operand) {
         (n.map(|n| n.abs()), e.map(|e| e.into_iter().map(i64::abs).collect()), v.map(i64::abs), None)
     };
     (f(x), f(y))
+}
+
+/// `relation` read with its operands swapped.
+fn flip_relation(relation: char) -> char {
+    match relation {
+        '<' => '>',
+        '>' => '<',
+        r => r,
+    }
 }
 
 /// The common answer when every member gives one and all agree.
@@ -632,6 +632,11 @@ fn with_primitives<R>(engine: crate::project::config::Engine, f: impl FnOnce(&Pr
 /// modeled meaning.
 fn primitive_name(engine: crate::project::config::Engine, p: Primitive) -> Option<String> {
     with_primitives(engine, |all| all.names.get(&p).cloned().flatten())
+}
+
+/// The primitive `name` is at startup.
+pub(crate) fn primitive_named(engine: crate::project::config::Engine, name: &str) -> Option<Primitive> {
+    with_primitives(engine, |all| all.by_name.get(name).copied())
 }
 
 /// Whether `name` is an engine primitive meaning `p` at startup. `\aftergroup` is. A `\csname` giving `\relax` for an unknown name is not.

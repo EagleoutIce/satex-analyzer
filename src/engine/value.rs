@@ -1013,6 +1013,11 @@ impl Value {
         }
     }
 
+    /// The count interval `lo..hi`.
+    pub fn int_range(lo: i64, hi: i64) -> Value {
+        Value::interval(Quantity::Int, Num::range(lo, hi))
+    }
+
     /// An interval of no known form.
     pub fn interval(quantity: Quantity, num: Num) -> Value {
         Value::Num { quantity, num, form: None }

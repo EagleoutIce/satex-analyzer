@@ -2513,16 +2513,19 @@ impl Mouth {
             })
     }
 
+    /// The character at source index `at` and its category, where the mouth gives it as it stands.
+    fn cat_at(&self, cats: &CatcodeTable, at: usize) -> Option<(char, Catcode)> {
+        let c = self.src.get(at).copied().filter(|c| (' '..Self::PRIVATE).contains(c))?;
+        Some((c, cats.get(c))).filter(|c| c.1 != Catcode::Sup)
+    }
+
     /// The control sequence [`Mouth::next`] would give, if it is a name met before lying plain in this line:
     /// no unknown or private character, no `^^`, and no line end that may carry it on.
     pub fn looked(&self, cats: &CatcodeTable, it: &Interner) -> Option<Looked> {
         if self.force_eof.is_some() || self.reduced.is_some() || self.line_choices().is_some() {
             return None;
         }
-        let plain = |at: usize| {
-            let c = self.src.get(at).copied().filter(|c| (' '..Self::PRIVATE).contains(c))?;
-            Some((c, cats.get(c))).filter(|c| c.1 != Catcode::Sup)
-        };
+        let plain = |at: usize| self.cat_at(cats, at);
         if plain(self.pos)?.1 != Catcode::Escape {
             return None;
         }
@@ -2567,11 +2570,7 @@ impl Mouth {
         plain: impl Fn(Sym) -> bool,
     ) -> bool {
         let mut at = l.end;
-        // The category of the character at `at`, where the mouth gives it as it stands.
-        let cat = |at: usize| {
-            let c = self.src.get(at).copied().filter(|c| (' '..Self::PRIVATE).contains(c))?;
-            Some(cats.get(c)).filter(|c| *c != Catcode::Sup && !self.line_ends_at(at))
-        };
+        let cat = |at: usize| self.cat_at(cats, at).map(|c| c.1).filter(|_| !self.line_ends_at(at));
         let name = |at: &mut usize| {
             let from = *at + 1;
             *at = from + 1;
@@ -3122,8 +3121,7 @@ impl Mouth {
                 self.end_line();
                 // The name is the line's last character, not known here (tex.web § 240).
                 if self.line_end.is_unknown() {
-                    self.state = LineState::Middle;
-                    return Some(it.intern(UNKNOWN_CS));
+                    return Some(self.unknown_cs(it));
                 }
                 let appended = self.line_end.char()?;
                 self.state = match cats.get(appended) {
@@ -3136,9 +3134,8 @@ impl Mouth {
         };
         // Whether the name goes on depends on `first`'s unknown category.
         if cats.is_unknown(first) || first == UNKNOWN_ANY {
-            self.state = LineState::Middle;
             self.undecided = Some(first);
-            return Some(it.intern(UNKNOWN_CS));
+            return Some(self.unknown_cs(it));
         }
         if cats.get(first) != Catcode::Letter {
             self.state = if cats.get(first) == Catcode::Space { LineState::Skipping } else { LineState::Middle };
@@ -3151,8 +3148,7 @@ impl Mouth {
             if matches!(c, ' ' | '\n' | '\r') && self.line_ends_at(self.pos) {
                 // Whether the appended character carries the name on is not known.
                 if self.line_end.is_unknown() {
-                    self.state = LineState::Middle;
-                    return Some(it.intern(UNKNOWN_CS));
+                    return Some(self.unknown_cs(it));
                 }
                 // The appended `\endlinechar` is the buffer's last character: a letter ends the name (tex.web § 356).
                 if let Some(appended) = self.line_end.char().filter(|a| cats.get(*a) == Catcode::Letter) {
@@ -3164,9 +3160,8 @@ impl Mouth {
             }
             // A character that may or may not carry the name on.
             if cats.is_unknown(c) {
-                self.state = LineState::Middle;
                 self.undecided = Some(c);
-                return Some(it.intern(UNKNOWN_CS));
+                return Some(self.unknown_cs(it));
             }
             if cats.get(c) == Catcode::Letter {
                 self.bump();
@@ -3187,6 +3182,12 @@ impl Mouth {
         }
         self.state = LineState::Skipping;
         Some(it.intern(&name))
+    }
+
+    /// The name of unknown text; the reader is then in mid-line.
+    fn unknown_cs(&mut self, it: &mut Interner) -> Sym {
+        self.state = LineState::Middle;
+        it.intern(UNKNOWN_CS)
     }
 
     /// Next token under the current catcode table, or `None` at EOF.
@@ -3229,31 +3230,28 @@ impl Mouth {
             };
             // An unknown category: this character's effect on the input is unknown, so it stands for unknown text.
             if cat != Catcode::Eol && cats.is_unknown(c) {
-                self.state = LineState::Middle;
                 self.last_unknown = Some(c);
                 self.undecided = Some(c);
-                return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
+                return Some(Token::new(Tok::Cs(self.unknown_cs(it)), span));
             }
             // Unknown text a run wrote reads back as that text where its categories still hold (tex.web § 343),
             // else as any text. A written number reads as unknown digits of its interval likewise.
             if written && c == WRITTEN_NUMBER {
-                self.state = LineState::Middle;
                 let read = read_written_number(&self.src[self.pos..]);
                 let class = match read {
                     Some(((lo, _), _)) if lo >= 0 => TextClass::DIGIT,
                     Some(_) => TextClass(TextClass::DIGIT.0 | TextClass::SIGN.0),
-                    None => return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span)),
+                    None => return Some(Token::new(Tok::Cs(self.unknown_cs(it)), span)),
                 };
                 (0..read.map_or(0, |r| r.1)).for_each(|_| _ = self.bump());
                 self.written = Some((class, true)).filter(|&(class, _)| reads_as_written(cats, class));
                 self.number = read.map(|r| r.0);
-                return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
+                return Some(Token::new(Tok::Cs(self.unknown_cs(it)), span));
             }
             // An unresolved line choice (read whole) is any text.
             if c == UNKNOWN_ANY || written && (c == LINE_OR || written_class(c).is_some()) {
-                self.state = LineState::Middle;
                 self.written = written_class(c).filter(|&(class, _)| reads_as_written(cats, class));
-                return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
+                return Some(Token::new(Tok::Cs(self.unknown_cs(it)), span));
             }
             // An unknown digit the run wrote is a digit where all its candidates are category 12 now.
             if written && is_unknown_digit(c) {
@@ -3483,6 +3481,7 @@ impl ArgSpec {
             return None;
         }
         let lit = |tok: Tok| detokenize(&[Token::new(tok, Span::default())], interner);
+        let delimited = |d: String| if d.is_empty() { ArgType::Mandatory } else { ArgType::Until(d) };
         let mut items = Vec::new();
         let mut pending: Option<String> = None;
         let mut prefix = String::new();
@@ -3497,7 +3496,7 @@ impl ArgSpec {
                         items.push(ArgType::Literal(std::mem::take(&mut prefix)));
                     }
                     if let Some(delimiter) = pending.replace(String::new()) {
-                        items.push(if delimiter.is_empty() { ArgType::Mandatory } else { ArgType::Until(delimiter) });
+                        items.push(delimited(delimiter));
                     }
                 }
             }
@@ -3507,7 +3506,7 @@ impl ArgSpec {
             if delimiter.is_empty() && text.brace_end {
                 delimiter.push('{');
             }
-            items.push(if delimiter.is_empty() { ArgType::Mandatory } else { ArgType::Until(delimiter) });
+            items.push(delimited(delimiter));
         }
         if !prefix.is_empty() {
             items.push(ArgType::Literal(prefix));

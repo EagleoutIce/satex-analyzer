@@ -555,10 +555,7 @@ impl Machine<'_> {
         range: Option<Num>,
         from: Option<From>,
     ) {
-        let on = self.force_reference(by, span);
-        self.record_with(Step::Condition, by, span, || Some("undecided"));
-        self.note_conditional(by, span, None);
-        self.note_test_end(span);
+        let on = self.open_undecided(by, span);
         let (lo, hi) = range.map_or((0, i64::MAX), |n| (n.lo.max(-1), n.hi));
         // A path per arm the selector may reach: the values past the last
         // `\or` (or below 0) all take the same one.
@@ -764,12 +761,18 @@ impl Machine<'_> {
         });
     }
 
-    /// Undecided condition: each arm is a path learning modes and intervals.
-    pub fn undecided(&mut self, by: Sym, span: Span, base: usize, kind: Option<i8>, learn: Option<Learn>) {
+    /// What every undecided test does first. Returns the node [`Machine::force_reference`] gave.
+    fn open_undecided(&mut self, by: Sym, span: Span) -> crate::engine::env::NodeId {
         let on = self.force_reference(by, span);
         self.record_with(Step::Condition, by, span, || Some("undecided"));
         self.note_conditional(by, span, None);
         self.note_test_end(span);
+        on
+    }
+
+    /// Undecided condition: each arm is a path learning modes and intervals.
+    pub fn undecided(&mut self, by: Sym, span: Span, base: usize, kind: Option<i8>, learn: Option<Learn>) {
+        let on = self.open_undecided(by, span);
         let blind = std::mem::take(&mut self.scratch.blind_box);
         let Some(arm) = self.branch(by, 2, span) else {
             return self.widen_conditional(by, span, base);
@@ -869,22 +872,18 @@ impl Machine<'_> {
         }
         // In a scan of text the scan ends as a whole in unknown text: its arms
         // would run code past the `\fi` on text no arm made.
-        if let Some(j) = self.scans.iter().rposition(|a| a.text) {
-            let message = format!(
-                "\\{} could not be decided past the choices one command may make. The expansion it is in is taken as unknown text",
-                self.name(by)
-            );
-            self.diagnose(Severity::Assumption, "undecided-condition", span, message);
-            self.record_with(Step::Branch, by, span, || Some("widened"));
-            self.scan_stop = Some(j);
-            return;
-        }
+        let scan = self.scans.iter().rposition(|a| a.text);
+        let taken = if scan.is_some() { "The expansion it is in" } else { "It" };
         let message = format!(
-            "\\{} could not be decided past the choices one command may make. It is taken as unknown text",
+            "\\{} could not be decided past the choices one command may make. {taken} is taken as unknown text",
             self.name(by)
         );
         self.diagnose(Severity::Assumption, "undecided-condition", span, message);
         self.record_with(Step::Branch, by, span, || Some("widened"));
+        if scan.is_some() {
+            self.scan_stop = scan;
+            return;
+        }
         let outer = self.skip_log.replace(Vec::new());
         self.pass_outer(true, span, base, None);
         let skipped = std::mem::replace(&mut self.skip_log, outer).unwrap_or_default();

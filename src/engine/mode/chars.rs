@@ -416,7 +416,7 @@ impl Machine<'_> {
             (Removed::Kern, Last::Kern(w)) => Dim::exact(w),
             (Removed::Penalty, Last::Penalty(p)) => {
                 // The paragraph's lines were set as if it broke there.
-                n.para.lost |= p <= -10000;
+                n.para.lost |= p <= EJECT_PENALTY;
                 Dim::exact(0)
             }
             _ => return,

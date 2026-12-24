@@ -5280,16 +5280,20 @@ pub fn ends_hull(texts: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
             class = class.union(typed.class_of(x).map_or_else(|| TextClass::of(x.tok), |c| c.0));
         }
     }
-    let span = first.get(head).or(first.last()).map_or(Span::default(), |t| t.span);
-    let mut text = first[..head].to_vec();
-    text.extend(typed.text(class, one, None, span));
-    text.extend_from_slice(&first[first.len() - tail..]);
-    Some(text)
+    Some(join_ends(first, head, tail, |span| typed.text(class, one, None, span)))
 }
 
-/// One macro for the parameterless macros `set`: common beginning and end, and typed text between them when
-/// that is balanced and holds no control sequence. `None` otherwise. Widened, the middle has no length bound.
-fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
+/// The first `head` and last `tail` tokens of `first` around `middle`, made at their seam.
+fn join_ends(first: &[Token], head: usize, tail: usize, middle: impl FnOnce(Span) -> Option<Token>) -> Vec<Token> {
+    let span = first.get(head).or(first.last()).map_or(Span::default(), |t| t.span);
+    let mut text = first[..head].to_vec();
+    text.extend(middle(span));
+    text.extend_from_slice(&first[first.len() - tail..]);
+    text
+}
+
+/// The texts of the parameterless macros `set`, and the first one's definition. `None` for any other meaning.
+fn plain_macro_texts(set: &[Meaning]) -> Option<(Vec<&[Token]>, &crate::engine::tex::MacroDef)> {
     let mut texts: Vec<&[Token]> = Vec::with_capacity(set.len());
     let mut def = None;
     for m in set {
@@ -5300,29 +5304,24 @@ fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
         texts.push(&d.replacement_text);
         def.get_or_insert(d);
     }
-    let first = texts[0];
-    let def = def?;
-    let made = |text: Vec<Token>| {
-        Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef {
-            replacement_text: text.into(),
-            ..(**def).clone()
-        }))
-    };
-    let (head, tail) = common_ends(&texts, typed, widen);
-    if let Some(text) = stretches_join(&texts, typed, widen, TextClass(!TextClass::CS.0)) {
-        return Some(made(text));
-    }
-    let mut class = TextClass::EMPTY;
-    let mut one = true;
-    // The hull of the middles' bounds, each the sum of its tokens'.
-    let mut len = Some(0);
-    for t in &texts {
-        let middle = &t[head..t.len() - tail];
-        one &= typed.holds_one(middle);
-        let sum = middle.iter().try_fold(0, |n, x| Some(n + text_len(typed.interner, x)?));
+    Some((texts, def?))
+}
+
+/// `def` with `text` as its replacement.
+fn with_text(def: &crate::engine::tex::MacroDef, text: Vec<Token>) -> Meaning {
+    Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef { replacement_text: text.into(), ..def.clone() }))
+}
+
+/// What `parts` may hold: their classes, whether each holds a token, and the hull of their bounds, each
+/// the sum of its tokens'. `None` for a control sequence or an unbalanced brace.
+fn parts_shape<'a>(parts: impl Iterator<Item = &'a [Token]>, typed: &Typed) -> Option<(TextClass, bool, Option<u32>)> {
+    let (mut class, mut one, mut len) = (TextClass::EMPTY, true, Some(0));
+    for part in parts {
+        one &= typed.holds_one(part);
+        let sum = part.iter().try_fold(0, |n, x| Some(n + text_len(typed.interner, x)?));
         len = len.zip(sum).map(|(a, b)| a.max(b));
         let mut depth = 0i32;
-        for x in middle {
+        for x in part {
             match x.tok {
                 Tok::Chr(_, Catcode::Begin) => depth += 1,
                 Tok::Chr(_, Catcode::End) => depth -= 1,
@@ -5337,26 +5336,27 @@ fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
             return None;
         }
     }
-    let span = first.get(head).or(first.last()).map_or(Span::default(), |t| t.span);
-    let mut text = first[..head].to_vec();
-    text.extend(typed.text(class, one, len.filter(|_| !widen), span));
-    text.extend_from_slice(&first[first.len() - tail..]);
-    Some(made(text))
+    Some((class, one, len))
+}
+
+/// One macro for the parameterless macros `set`: common beginning and end, and typed text between them when
+/// that is balanced and holds no control sequence. `None` otherwise. Widened, the middle has no length bound.
+fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
+    let (texts, def) = plain_macro_texts(set)?;
+    let first = texts[0];
+    let (head, tail) = common_ends(&texts, typed, widen);
+    if let Some(text) = stretches_join(&texts, typed, widen, TextClass(!TextClass::CS.0)) {
+        return Some(with_text(def, text));
+    }
+    let (class, one, len) = parts_shape(texts.iter().map(|t| &t[head..t.len() - tail]), typed)?;
+    let text = join_ends(first, head, tail, |span| typed.text(class, one, len.filter(|_| !widen), span));
+    Some(with_text(def, text))
 }
 
 /// Parameterless macros of one length whose texts differ only in numbers: one macro, the
 /// numbers typed digits ([`stretches_join`]).
 fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
-    let mut texts = Vec::with_capacity(set.len());
-    let mut def = None;
-    for m in set {
-        let Meaning::Macro(d) = m else { return None };
-        if !d.parameter_text.items.is_empty() || d.parameter_text.brace_end || d.arg_spec.is_some() {
-            return None;
-        }
-        texts.push(&d.replacement_text[..]);
-        def.get_or_insert(d);
-    }
+    let (texts, def) = plain_macro_texts(set)?;
     let number = TextClass(TextClass::DIGIT.0 | TextClass::SIGN.0);
     let is_number = |t: &Token| number.contains(typed.class_of(t).map_or_else(|| TextClass::of(t.tok), |c| c.0));
     // Each text as the tokens between its numbers, and its numbers.
@@ -5401,10 +5401,7 @@ fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
             text.push(x);
         }
     }
-    Some(Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef {
-        replacement_text: text.into(),
-        ..(**def?).clone()
-    })))
+    Some(with_text(def, text))
 }
 
 /// Decimals as `\the` prints them ([`crate::engine::scan::printed_number`], digits after a point) with typed
@@ -5464,26 +5461,9 @@ fn stretches_join(texts: &[&[Token]], typed: &Typed, widen: bool, allow: TextCla
 /// [`typed_join`] of stretches that differ: typed text of what they may hold, or `None` for a control
 /// sequence, an unbalanced brace or a class past `allow`.
 fn stretch_join(parts: &[&[Token]], typed: &Typed, widen: bool, allow: TextClass) -> Option<Vec<Token>> {
-    let (mut class, mut one, mut len) = (TextClass::EMPTY, true, Some(0));
-    for part in parts {
-        one &= typed.holds_one(part);
-        let sum = part.iter().try_fold(0, |n, x| Some(n + text_len(typed.interner, x)?));
-        len = len.zip(sum).map(|(a, b)| a.max(b));
-        let mut depth = 0i32;
-        for x in *part {
-            match x.tok {
-                Tok::Chr(_, Catcode::Begin) => depth += 1,
-                Tok::Chr(_, Catcode::End) => depth -= 1,
-                _ => {}
-            }
-            if depth < 0 {
-                return None;
-            }
-            class = class.union(typed.class_of(x).map_or_else(|| TextClass::of(x.tok), |c| c.0));
-        }
-        if depth != 0 || class.contains(TextClass::CS) || !allow.contains(class) {
-            return None;
-        }
+    let (class, one, len) = parts_shape(parts.iter().copied(), typed)?;
+    if !allow.contains(class) {
+        return None;
     }
     let span = parts[0].first().map_or(Span::default(), |t| t.span);
     Some(typed.text(class, one, len.filter(|_| !widen), span).into_iter().collect())

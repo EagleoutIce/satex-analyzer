@@ -49,6 +49,17 @@ impl Kp {
     pub(crate) fn glue(g: Glue) -> Kp {
         Kp::Glue { w: g.width, st: g.stretch.amount, sto: g.stretch.order, sh: g.shrink.amount, sho: g.shrink.order }
     }
+    /// A box that is no character and no line of the breaker's.
+    pub(crate) fn boxed(w: Scaled, h: Scaled, d: Scaled) -> Kp {
+        Kp::Box { w, h, d, chr: None, lig: 0, line: None }
+    }
+    /// Width, height and depth of `items` set side by side.
+    fn extent(items: &[Kp]) -> (Scaled, Scaled, Scaled) {
+        items.iter().fold((0, 0, 0), |(w, h, d), k| match *k {
+            Kp::Box { w: bw, h: bh, d: bd, .. } => (w + bw, h.max(bh), d.max(bd)),
+            k => (w + k.width(), h, d),
+        })
+    }
     pub(crate) fn width(self) -> Scaled {
         match self {
             Kp::Box { w, .. } | Kp::Glue { w, .. } | Kp::Kern { w, .. } => w,
@@ -118,7 +129,9 @@ pub(crate) fn letters(c: u32, lig: u32) -> Option<Vec<u32>> {
 }
 
 const INF_BAD: i64 = 10000;
-const EJECT: i64 = -10000;
+/// tex.web § 157 `inf_penalty` and `eject_penalty`: never break, always break.
+pub(crate) const INF_PENALTY: i64 = 10000;
+pub(crate) const EJECT_PENALTY: i64 = -INF_PENALTY;
 const AWFUL: i64 = 0o7777777777;
 pub(crate) const DECENT: u8 = 2;
 const DEPLORABLE: i64 = 100000;
@@ -245,10 +258,7 @@ impl Machine<'_> {
     fn segment(&self, n: &Natural) -> Option<(Vec<Kp>, usize)> {
         let items = self.kp_list(n.para.items?);
         let start = if n.para.lines == (0, 0) { 0 } else { skip_discardable(&items, 0) };
-        let (w, h, d) = items[start..].iter().fold((0, 0, 0), |(w, h, d), k| {
-            let (kh, kd) = if let Kp::Box { h, d, .. } = k { (*h, *d) } else { (0, 0) };
-            (w + k.width(), h.max(kh), d.max(kd))
-        });
+        let (w, h, d) = Kp::extent(&items[start..]);
         let summary = [n.along, n.height.at_least_zero(), n.depth.at_least_zero()].map(|x| x.known());
         (summary == [Some(w), Some(h), Some(d)]).then_some((items, start))
     }
@@ -515,7 +525,7 @@ pub(crate) fn line_break(
         if matches!(items.last(), Some(Kp::Glue { .. })) {
             items.pop();
         }
-        items.push(Kp::Penalty(10000));
+        items.push(Kp::Penalty(INF_PENALTY));
         items.push(Kp::glue(p.fill));
     }
     // § 825: infinite shrink is an error TeX makes finite.
@@ -729,11 +739,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
 /// and the last character.
 fn reconstitute(m: &crate::engine::tfm::Metrics, z: Scaled, letters: &[u32]) -> Option<(Dims, u32)> {
     let (items, last) = set_letters(m, z, 0, letters)?;
-    let dims = items.iter().fold((0, 0, 0), |(w, h, d), k| match *k {
-        Kp::Box { w: bw, h: bh, d: bd, .. } => (w + bw, h.max(bh), d.max(bd)),
-        k => (w + k.width(), h, d),
-    });
-    Some((dims, last))
+    Some((Kp::extent(&items), last))
 }
 
 /// `letters` as the main loop sets them (§§ 1034-1040): a box per character or `=:` ligature, its
@@ -824,13 +830,13 @@ fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
     let (mut cur, mut prev_dp, mut st, mut sh, mut best, mut least) = (0, 0, [0; 4], 0, 0, AWFUL);
     for i in 0..=items.len() {
         let pi = match items.get(i) {
-            None => Some(EJECT),
+            None => Some(EJECT_PENALTY),
             Some(Kp::Glue { .. }) => (i > 0 && items[i - 1].non_discardable()).then_some(0),
             Some(Kp::Kern { .. }) => matches!(items.get(i + 1), Some(Kp::Glue { .. })).then_some(0),
             Some(Kp::Penalty(p)) => Some(*p),
             _ => None,
         };
-        if let Some(pi) = pi.filter(|&p| p < 10000) {
+        if let Some(pi) = pi.filter(|&p| p < INF_PENALTY) {
             // § 975.
             let b = match cur < h {
                 true if st[1..] != [0; 3] => 0,
@@ -839,7 +845,7 @@ fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
                 false => badness(cur - h, sh),
             };
             let b = match b < AWFUL {
-                true if pi <= EJECT => pi,
+                true if pi <= EJECT_PENALTY => pi,
                 true if b < INF_BAD => b + pi,
                 true => DEPLORABLE,
                 false => b,
@@ -847,7 +853,7 @@ fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
             if b <= least {
                 (best, least) = (i, b);
             }
-            if b == AWFUL || pi <= EJECT {
+            if b == AWFUL || pi <= EJECT_PENALTY {
                 break;
             }
         }
@@ -987,7 +993,7 @@ impl Pass {
         let [line_pen, adj, double, fin, hyph, ex] = self.dem;
         for e in self.start..=n {
             let (pi, hyphenated, brk) = match items.get(e) {
-                None => (EJECT, self.end_hyphenated, None),
+                None => (EJECT_PENALTY, self.end_hyphenated, None),
                 Some(Kp::Glue { .. }) if e > 0 => match items[e - 1] {
                     k if k.non_discardable() || matches!(k, Kp::Kern { explicit: false, .. }) => (0, false, None),
                     _ => continue,
@@ -995,11 +1001,11 @@ impl Pass {
                 Some(Kp::Kern { explicit: true, .. }) if matches!(items.get(e + 1), Some(Kp::Glue { .. })) => {
                     (0, false, None)
                 }
-                Some(Kp::Penalty(p)) if *p < 10000 => ((*p).max(EJECT), false, None),
+                Some(Kp::Penalty(p)) if *p < INF_PENALTY => ((*p).max(EJECT_PENALTY), false, None),
                 // § 869: `try_break` at a discretionary's penalty, none at 10000 or more (§ 831).
                 Some(Kp::Disc(b, ..)) => match if b.is_some() { hyph } else { ex } {
-                    p if p >= 10000 => continue,
-                    p => (p.max(EJECT), true, *b),
+                    p if p >= INF_PENALTY => continue,
+                    p => (p.max(EJECT_PENALTY), true, *b),
                 },
                 _ => continue,
             };
@@ -1041,7 +1047,7 @@ impl Pass {
                     (b, if b > 12 { 3 } else { DECENT })
                 };
                 let mut artificial = false;
-                let stays = if b > INF_BAD || pi == EJECT {
+                let stays = if b > INF_BAD || pi == EJECT_PENALTY {
                     // § 854.
                     if last_pass && minimum == AWFUL && ri + 1 == count && kept.is_empty() {
                         artificial = true;
@@ -1062,7 +1068,7 @@ impl Pass {
                     d = if d.abs() >= 10000 { 100000000 } else { d * d };
                     if pi > 0 {
                         d += pi * pi;
-                    } else if pi < 0 && pi > EJECT {
+                    } else if pi < 0 && pi > EJECT_PENALTY {
                         d -= pi * pi;
                     }
                     if hyphenated && r.hyphenated {

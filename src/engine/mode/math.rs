@@ -4,8 +4,6 @@ use super::*;
 use crate::engine::linebreak::Kp;
 use crate::engine::umath::{MathParam, size_style, style_number};
 
-const INF_PENALTY: i64 = 10000;
-
 /// The parameters tex.web's `mlist_to_hlist` reads when the formula ends (§§ 719-767), not where satex
 /// meets the atom that needs them ([`Machine::formula_param`]).
 const FORMULA_END_READS: [&str; 9] = [
@@ -137,7 +135,7 @@ impl Machine<'_> {
             ["abovedisplayskip", "abovedisplayshortskip", "belowdisplayskip", "belowdisplayshortskip"]
                 .map(|g| self.glue_natural(g));
         let penalties = ["predisplaypenalty", "postdisplaypenalty"].map(|p| self.int_parameter(p));
-        if penalties.iter().any(|p| p.is_none_or(|p| p <= -10000)) {
+        if penalties.iter().any(|p| p.is_none_or(|p| p <= EJECT_PENALTY)) {
             self.material |= BREAKS;
         }
         let (z, s) = (self.dimen_parameter("displaywidth"), self.dimen_parameter("displayindent"));
@@ -284,7 +282,7 @@ impl Machine<'_> {
             return None;
         }
         let on = Kp::Kern { w: s, explicit: true };
-        let last = Kp::Box { w: along - seg.start, h, d, chr: None, lig: 0, line: None };
+        let last = Kp::boxed(along - seg.start, h, d);
         Some(std::iter::once(on).chain(cut).chain([last]).collect())
     }
 
@@ -537,7 +535,7 @@ impl Machine<'_> {
         let (Some(along), Some(h), Some(d)) = (n.along.known(), n.height.known(), n.depth.known()) else {
             return Self::math_lost(n);
         };
-        let piece = Kp::Box { w: along - seg.start, h, d, chr: None, lig: 0, line: None };
+        let piece = Kp::boxed(along - seg.start, h, d);
         for &k in std::iter::once(&piece).chain(items) {
             self.kp_push(&mut n.para.items, k);
         }
