@@ -486,6 +486,15 @@ fn unread(m: &mut Machine) {
 
 #[cfg(test)]
 mod tests {
+    /// Two builds of satex keep the checkpoints of one document apart.
+    #[test]
+    fn two_builds_keep_their_checkpoints_apart() {
+        let cfg = super::Config::default();
+        let name = || super::file_for("c".as_ref(), "/p/main.tex".as_ref(), &cfg);
+        assert_eq!(name(), name());
+        assert_ne!(name(), crate::caches::format::as_build("other", name));
+    }
+
     /// The packer streams: blocks are packed a batch at a time while the state is still being
     /// encoded, never the whole encoding at once (a thesis's 2.3 GB buffer, doubled while it
     /// grew). Writes of any size across block and batch borders must read back as written,

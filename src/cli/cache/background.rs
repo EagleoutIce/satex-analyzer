@@ -9,8 +9,8 @@
 //! `cache clear` leave them:
 //! - `background.run`: locked while it runs, keeps it single.
 //! - `background.start`: locked while a run decides to start one.
-//! - `background.state`: `started|done|full|stopped|failed <cache key>`. A `started` left
-//!   by a builder that is gone means it crashed.
+//! - `background.state-⟨cache key⟩`: `started|done|full|stopped|failed`, one per satex build. A
+//!   `started` left by a builder that is gone means it crashed.
 //! - `background.stop`: left by `satex cache stop`. Only a builder run by hand clears it.
 //! - `background.answer`: the setup answer, when the global config could not take it.
 //! - `background.log`: what the last one did.
@@ -203,16 +203,30 @@ pub fn running(dir: &Path) -> bool {
     file(dir, "run").exists() && matches!(try_lock(&file(dir, "run")), Ok(None))
 }
 
-/// The recorded state, when it is for this satex build.
-fn state(dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(file(dir, "state")).ok()?;
-    let (state, key) = text.trim().split_once(' ')?;
-    (key == crate::caches::format::cache_key()).then(|| state.to_string())
+/// Where this satex build's state is kept: with one file for all, two builds in turn would each start a builder.
+fn state_file(dir: &Path) -> PathBuf {
+    file(dir, &format!("{STATE}{}", crate::caches::format::cache_key()))
 }
 
+const STATE: &str = "state-";
+
+/// The recorded state of this satex build.
+fn state(dir: &Path) -> Option<String> {
+    Some(std::fs::read_to_string(state_file(dir)).ok()?.trim().to_string())
+}
+
+/// Records it, and drops those of builds whose caches are gone, `failed` apart: they prepare them again.
 fn set_state(dir: &Path, state: &str) {
-    let text = format!("{state} {}\n", crate::caches::format::cache_key());
-    let _ = crate::util::write_atomic(&file(dir, "state"), text.as_bytes());
+    let _ = crate::util::write_atomic(&state_file(dir), format!("{state}\n").as_bytes());
+    let names: Vec<_> = crate::caches::format::cache_entries(dir).map(|(name, path, _)| (name, path)).collect();
+    for (name, path) in &names {
+        let key = name.strip_prefix("background.").and_then(|n| n.strip_prefix(STATE));
+        let gone = |key: &str| !names.iter().any(|(n, _)| n.ends_with(".postcard") && n.split('-').any(|p| p == key));
+        let failed = || std::fs::read_to_string(path).is_ok_and(|state| state.trim() == "failed");
+        if key.is_some_and(|key| key != crate::caches::format::cache_key() && gone(key)) && !failed() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Starts the builder for `dir` unless it runs, was stopped, or has a state for this satex
@@ -614,10 +628,32 @@ mod tests {
             assert_eq!(start(&cfg, &dir, &dir.join("missing")), Ok(None), "{done}: nothing to start for this build");
         }
         assert_eq!(status(&dir).0, "failed", "started, and no builder holds the lock: it crashed");
-        // Another satex build: the state no longer counts, and the spawn of
-        // a missing binary is an error, not a panic.
-        std::fs::write(file(&dir, "state"), "done other\n").unwrap();
-        assert!(start(&cfg, &dir, &dir.join("missing")).is_err());
+        // Another satex build has no state yet, and the spawn of a missing binary is an error, not a panic.
+        crate::caches::format::as_build("other", || {
+            assert!(start(&cfg, &dir, &dir.join("missing")).is_err());
+        });
+    }
+
+    /// Intuition: a shell's satex and an editor's take turns on one cache folder, and each prepared its caches once.
+    /// Bug pinned: the one state file named the last builder, so every start of either ran a whole build again.
+    #[test]
+    fn two_builds_in_turn_prepare_their_caches_once_each() {
+        let dir = scratch("turns");
+        let other = "dother";
+        let kernel = dir.join(format!("format-pdftex-2026-{other}-1.postcard"));
+        std::fs::write(&kernel, "").unwrap();
+        let missing = dir.join("missing");
+        let as_other = |f: &dyn Fn()| crate::caches::format::as_build(other, f);
+        let quiet = || assert_eq!(start(&Config::default(), &dir, &missing), Ok(None), "it was done");
+        as_other(&|| set_state(&dir, "done"));
+        set_state(&dir, "done");
+        quiet();
+        as_other(&quiet);
+        // the other build's caches were pruned: its state goes, and it prepares them again
+        std::fs::remove_file(&kernel).unwrap();
+        set_state(&dir, "done");
+        as_other(&|| assert_eq!(state(&dir), None));
+        quiet();
     }
 
     /// The log is the last builder's. It counts towards `limits.cache_size`: an 887 MB log once
@@ -658,12 +694,12 @@ mod tests {
     fn pruning_leaves_the_builders_files() {
         let dir = scratch("prune");
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        for ext in ["run", "start", "state", "stop", "log", "answer"] {
+        for ext in ["run", "start", "state-other", "stop", "log", "answer"] {
             let f = std::fs::File::create(file(&dir, ext)).unwrap();
             f.set_modified(old).unwrap();
         }
         crate::analysis::machine::prune_caches(&dir, crate::caches::format::Keep { bytes: 1, versions: 4 });
-        for ext in ["run", "start", "state", "stop", "log", "answer"] {
+        for ext in ["run", "start", "state-other", "stop", "log", "answer"] {
             assert!(file(&dir, ext).exists(), "{ext} was pruned");
         }
         assert_eq!(crate::caches::format::clear(&dir).unwrap(), 0, "and `cache clear` too");
@@ -745,8 +781,9 @@ mod tests {
         assert_eq!(status(&cache).0, "failed");
         assert_eq!(start(&cfg(&dir), &cache, &exe).unwrap(), None);
         assert_eq!(starts(&cache).len(), 1, "started once");
-        std::fs::write(file(&cache, "state"), "failed other-build\n").unwrap();
-        start(&cfg(&dir), &cache, &exe).unwrap().expect("a new build tries again");
+        crate::caches::format::as_build("other", || {
+            start(&cfg(&dir), &cache, &exe).unwrap().expect("a new build tries again");
+        });
         assert_eq!(starts(&cache).len(), 2);
     }
 }

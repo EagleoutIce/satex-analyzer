@@ -103,16 +103,16 @@ fn own_name(name: &str) -> bool {
     name.starts_with("document-") && name.ends_with(".postcard")
 }
 
-/// `document-⟨file name⟩-⟨hash of the whole path and the settings⟩.postcard`: one per document and settings, so a
-/// query and a lint keep their runs beside each other, and so do a shell and an editor that name the document
-/// otherwise. Named so a listing can say which. Each file docstrip makes of a `.dtx` (`load.product`) is a
+/// `document-⟨file name⟩-⟨hash of the whole path, the settings and the satex build⟩.postcard`: one per document and
+/// settings, so a query and a lint keep their runs beside each other, and so do a shell and an editor that name the
+/// document otherwise or are two builds of satex. Named so a listing can say which. Each file docstrip makes of a `.dtx` (`load.product`) is a
 /// document of its own.
 fn file_for(dir: &Path, absolute: Option<&Path>, product: &str, settings: u64) -> PathBuf {
     let name = absolute.and_then(Path::file_name).map_or("text".into(), |n| n.to_string_lossy());
     let name = if product.is_empty() { name.into_owned() } else { format!("{name}-{product}") };
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
     let mut hash = Digest::new();
-    hash.put(&(&absolute, settings));
+    hash.put(&(&absolute, settings, format::cache_key()));
     if !product.is_empty() {
         hash.put(&product);
     }
@@ -757,6 +757,15 @@ mod tests {
             asked: crate::project::overlay::Asked::Text,
             print: crate::project::overlay::print_of(text.as_bytes()),
         }
+    }
+
+    /// Intuition: a shell and an editor may run two builds of satex on one document. Each keeps its run. Bug
+    /// pinned: both had one file, so each threw out the other's run and ran the document anew after it.
+    #[test]
+    fn two_builds_keep_their_runs_of_a_document_apart() {
+        let name = || file_for(Path::new("c"), Some(Path::new("/p/main.tex")), "", 1);
+        assert_eq!(name(), name());
+        assert_ne!(name(), format::as_build("other", name));
     }
 
     /// Intuition: columns count bytes under pdfTeX and characters under XeTeX, one setting per thread. A run inside

@@ -20,7 +20,25 @@ use crate::util::stamp::Stamp;
 /// The key every cache file name carries: the digest of the interpreter's source (build.rs).
 /// Editing what a cache holds or how it is encoded changes it, so no version is bumped by hand.
 pub fn cache_key() -> &'static str {
+    #[cfg(test)]
+    if let Some(key) = OTHER_BUILD.get() {
+        return key;
+    }
     env!("SATEX_CACHE_GUARD")
+}
+
+#[cfg(test)]
+thread_local! {
+    static OTHER_BUILD: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// What `f` gives in another satex build, one whose [`cache_key`] is `key`.
+#[cfg(test)]
+pub(crate) fn as_build<R>(key: &'static str, f: impl FnOnce() -> R) -> R {
+    let before = OTHER_BUILD.replace(Some(key));
+    let result = f();
+    OTHER_BUILD.set(before);
+    result
 }
 
 /// [`Severity`] by index, so a cache stores a byte and not a name.
@@ -473,8 +491,8 @@ fn family(source: &Path, engine: &str) -> String {
 pub struct Keep {
     /// `limits.cache_size`: the bytes all caches may take together (0: no bound).
     pub bytes: u64,
-    /// `cache.keep_versions`: other interpreters' kernels a family keeps whatever the size says. Two builds used
-    /// side by side (a release and a test binary) would otherwise evict each other's cache on every run.
+    /// `cache.keep_versions`: the other satex builds whose caches stay, as far as the size allows. All kernels of
+    /// one build count as one: a shell's satex and an editor's would otherwise evict each other's on every run.
     pub versions: usize,
 }
 
@@ -494,23 +512,6 @@ fn remove_with_lock(path: &Path) -> bool {
     removed
 }
 
-/// Keep this interpreter's caches of `family`, the `keep.versions` newest others, and older ones within `keep.bytes`.
-pub(crate) fn prune_family(dir: &Path, family: &str, interpreter: &str, keep: Keep) {
-    let bound = keep.bytes;
-    let mut others: Vec<(std::time::SystemTime, u64, PathBuf)> = cache_entries(dir)
-        .filter(|(name, ..)| split_cache_name(name).is_some_and(|(f, key, _)| f == family && key != interpreter))
-        .filter_map(|(_, path, meta)| Some((meta.modified().ok()?, meta.len(), path)))
-        .collect();
-    others.sort_by_key(|(modified, ..)| std::cmp::Reverse(*modified));
-    let mut total = 0u64;
-    for (i, (_, bytes, path)) in others.into_iter().enumerate() {
-        total += bytes;
-        if i >= keep.versions && (bound == 0 || total > bound) {
-            let _ = remove_with_lock(&path);
-        }
-    }
-}
-
 /// What [`prune_caches`] removed.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Pruned {
@@ -518,8 +519,8 @@ pub struct Pruned {
     pub bytes: u64,
 }
 
-/// Delete caches no build can use: other interpreters' kernels beyond the `keep.versions` newest, packages of
-/// interpreters without a kernel, locks nothing holds, then least recently used caches beyond `keep.bytes`.
+/// Delete caches no build can use: those of other builds beyond the `keep.versions` used last, packages of
+/// builds without a kernel, locks nothing holds, then least recently used caches beyond `keep.bytes`.
 /// This build's kernel is never dropped for size.
 pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
     let bound = keep.bytes;
@@ -564,14 +565,12 @@ pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
     };
     let mut live: crate::fixed::HashSet<String> = [cache_key().to_string()].into_iter().collect();
     kernels.sort_by_key(|(stamp, ..)| std::cmp::Reverse(*stamp));
-    let mut foreign = 0;
     // (stamp, bytes, path, may be dropped for size)
     let mut kept: Vec<(std::time::SystemTime, u64, PathBuf, bool)> = Vec::new();
     for (stamp, bytes, path, interpreter) in kernels {
         if interpreter == cache_key() {
             kept.push((stamp, bytes, path, false));
-        } else if foreign < keep.versions {
-            foreign += 1;
+        } else if live.contains(&interpreter) || live.len() <= keep.versions {
             live.insert(interpreter);
             kept.push((stamp, bytes, path, true));
         } else {
@@ -960,7 +959,7 @@ impl Format {
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };
         super::store(&target, |out| Ok(postcard::to_io(self, out).map(drop)?)).map_err(std::io::Error::other)?;
-        prune_family(dir, &family(source, engine), cache_key(), keep);
+        prune_caches(dir, keep);
         Ok(())
     }
 
@@ -1539,7 +1538,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pruned_family_leaves_no_lock_behind() {
+    fn a_pruned_kernel_leaves_no_lock_behind() {
         let dir = scratch("locks");
         let family = "format-pdftex-2026";
         let make = |interpreter: &str, key: &str, bytes: u64| {
@@ -1551,12 +1550,12 @@ mod tests {
                 }
             }
         };
-        make("mine", "1", 10);
+        make(cache_key(), "1", 10);
         for i in 0..6 {
             make(&format!("other{i}"), "1", 100);
         }
-        // Four other builds are kept whatever the bound; the rest only while they fit: 250 bytes keeps none of the last two.
-        prune_family(&dir, family, "mine", keep(250));
+        // Four other builds stay, the last two go.
+        prune_caches(&dir, keep(0));
         let mut left: Vec<String> =
             std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
@@ -1572,28 +1571,59 @@ mod tests {
         let dir = scratch("held");
         let family = "format-pdftex-2026";
         let path = |interpreter: &str| dir.join(format!("{family}-{interpreter}-1.postcard"));
-        // Six other builds, newest first. The four newest are kept whatever the bound, so `held` and `also` are the two it would evict.
+        // Six other builds, newest first. The four newest stay, so `held` and `also` are the two to go.
         let others = ["one", "two", "three", "four", "held", "also"];
         for (age, interpreter) in others.iter().enumerate() {
             let file = std::fs::File::create(path(interpreter)).unwrap();
             file.set_len(1000).unwrap();
             file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age as u64 + 1)).unwrap();
         }
-        std::fs::File::create(path("mine")).unwrap().set_len(1000).unwrap();
-        // `held` is being written: the bound says drop it, the lock says keep it. Unlinking would let the next writer lock an inode its holder cannot see.
+        std::fs::File::create(path(cache_key())).unwrap().set_len(1000).unwrap();
+        // `held` is being written: its age says drop it, the lock says keep it. Unlinking would let the next writer lock an inode its holder cannot see.
         let lock = StoreLock::try_take(&path("held")).expect("the lock is free to take here");
-        prune_family(&dir, family, "mine", keep(1));
+        prune_caches(&dir, keep(0));
         assert!(path("held").exists(), "a locked cache was evicted");
-        assert!(path("mine").exists(), "this build's own cache was evicted");
-        assert!(!path("also").exists(), "a free cache beyond the bound was kept");
+        assert!(path(cache_key()).exists(), "this build's own cache was evicted");
+        assert!(!path("also").exists(), "a free cache of a fifth build was kept");
         drop(lock);
         // Once it is free, the same rule removes it.
         crate::util::eventually(|| {
-            prune_family(&dir, family, "mine", keep(1));
+            prune_caches(&dir, keep(0));
             !path("held").exists()
         });
         assert!(!path("held").exists(), "a cache kept only by its lock was kept after the lock went");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a satex in the shell and another in the editor share a cache folder. One build has a kernel for
+    /// each engine it ran, and `cache.keep_versions` counts builds. Bug pinned: it counted kernels, so a build with
+    /// four of them left no room, and the third build's kernel and packages went at every store and were built again.
+    #[test]
+    fn a_build_with_many_kernels_leaves_room_for_the_next() {
+        let dir = scratch("builds");
+        let files = |build: &str, engines: &[&str]| -> Vec<PathBuf> {
+            let kernels = engines.iter().map(|e| format!("format-{e}-2026-{build}-1.postcard"));
+            kernels.chain([format!("package-a-{build}-1.postcard")]).map(|name| dir.join(name)).collect()
+        };
+        let engines = ["tex", "pdftex", "xetex", "luatex"];
+        let [editor, shell, old] = [("editor", &engines[..]), ("shell", &engines[1..2]), ("old", &engines[..])]
+            .map(|(build, engines)| files(build, engines));
+        for (age, path) in editor.iter().chain(&shell).chain(&old).enumerate() {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age as u64)).unwrap();
+        }
+        prune_caches(&dir, Keep { bytes: 0, versions: 2 });
+        let there = |files: &[PathBuf]| files.iter().filter(|f| f.exists()).count();
+        assert_eq!([&editor, &shell, &old].map(|f| there(f)), [editor.len(), shell.len(), 0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two builds name one kernel apart, so neither writes over the other's.
+    #[test]
+    fn two_builds_name_their_kernels_apart() {
+        let name = || cache_file(Path::new("c"), Path::new("latex.ltx"), "pdftex", 0, &Roots::new(&[], None, None));
+        assert_eq!(name(), name());
+        assert_ne!(name(), as_build("other", name));
     }
 
     #[test]

@@ -2152,8 +2152,7 @@ area! {
         pub dir: Option<PathBuf> = None,
         #[serde(default)]
         pub rebuild: bool = false,
-        /// Kernels of other satex builds that pruning keeps, the latest used first, with
-        /// their packages. A machine that runs one build at a time (CI) sets 0.
+        /// Other satex builds whose kernels and packages pruning keeps, the latest used first. A machine that runs one build at a time (CI) sets 0.
         #[serde(serialize_with = "user_only")]
         pub keep_versions: usize = 4,
         /// Build a kernel cache the cache directory lacks. Off: such a run goes on without its kernel,
