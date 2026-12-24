@@ -1870,7 +1870,25 @@ fn lsp_severity(record: &Record) -> u8 {
 /// positions 0-based and columns in UTF-16 code units, as the protocol
 /// counts them. An editor integration hands these on unchanged.
 pub fn lsp(records: &[Record]) -> String {
-    lsp_with(records, file_url)
+    let render = Published::under(&file_url);
+    let mut files: Vec<(String, Vec<(&Record, Json)>)> = Vec::new();
+    for record in records {
+        let path = field(record, "path");
+        let found = (record, render.diagnostic(record));
+        match files.iter_mut().find(|(p, _)| *p == path) {
+            Some((_, list)) => list.push(found),
+            None => files.push((path, vec![found])),
+        }
+    }
+    let out: Vec<Json> = files
+        .into_iter()
+        .map(|(path, found)| {
+            let actions = render.actions(found.iter().map(|(r, d)| (*r, d)));
+            let diagnostics: Vec<Json> = found.into_iter().map(|(_, d)| d).collect();
+            serde_json::json!({ "uri": file_url(&path), "diagnostics": diagnostics, "codeActions": actions })
+        })
+        .collect();
+    serde_json::to_string_pretty(&out).unwrap_or_default()
 }
 
 /// The column just past what a finding at `col` is about: a command with
@@ -1917,25 +1935,46 @@ fn call_end(line: &str, col: u32) -> u32 {
     crate::engine::source::col_of_byte(line, start + end)
 }
 
-/// [`lsp`] with the URI each path is published under.
-pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
-    let sources = crate::linter::fix::Sources::default();
-    let position = |path: &str, line: u64, col: u64| -> Json {
+/// Findings as the protocol has them: positions counted in the texts as first read, and the URI each path is published
+/// under.
+pub struct Published<'u> {
+    sources: crate::linter::fix::Sources,
+    uri: &'u dyn Fn(&str) -> String,
+    /// The URI of each path asked for: the server's looks at the disk.
+    uris: std::cell::RefCell<crate::fixed::HashMap<String, String>>,
+}
+
+impl<'u> Published<'u> {
+    pub fn under(uri: &'u dyn Fn(&str) -> String) -> Self {
+        Published { sources: Default::default(), uri, uris: Default::default() }
+    }
+
+    pub fn uri(&self, path: &str) -> String {
+        if let Some(uri) = self.uris.borrow().get(path) {
+            return uri.clone();
+        }
+        let uri = (self.uri)(path);
+        self.uris.borrow_mut().insert(path.to_string(), uri.clone());
+        uri
+    }
+
+    fn position(&self, path: &str, line: u64, col: u64) -> Json {
         let pos = crate::text::Pos::new(line.max(1) as u32, col.max(1) as u32);
         let (line, character) =
-            sources.get(path).and_then(|text| text.utf16(pos)).unwrap_or((pos.line - 1, pos.col - 1));
+            self.sources.get(path).and_then(|text| text.utf16(pos)).unwrap_or((pos.line - 1, pos.col - 1));
         serde_json::json!({ "line": line, "character": character })
-    };
-    let mut files: Vec<(String, Vec<Json>, Vec<Json>)> = Vec::new();
-    for record in records {
+    }
+
+    /// The `Diagnostic` of `record`.
+    pub fn diagnostic(&self, record: &Record) -> Json {
         let path = field(record, "path");
         let line = num(record, "line", 1);
         let col = num(record, "col", 1);
-        let at = position(&path, line, col);
-        let end = sources.get(&path).map_or(col, |text| call_end(text.line(line.max(1) as u32), col as u32) as u64);
+        let end =
+            self.sources.get(&path).map_or(col, |text| call_end(text.line(line.max(1) as u32), col as u32) as u64);
         let code = field(record, "code");
         let mut diagnostic = serde_json::json!({
-            "range": { "start": at, "end": position(&path, line, end) },
+            "range": { "start": self.position(&path, line, col), "end": self.position(&path, line, end) },
             "severity": lsp_severity(record),
             "code": rule_id(&code),
             "source": "satex",
@@ -1955,75 +1994,61 @@ pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
             let place = |r: &Json| {
                 let path = plain(r.get("path").unwrap_or(&Json::Null));
                 let (line, col) = (r["line"].as_u64().unwrap_or(1), r["col"].as_u64().unwrap_or(1));
-                let at = position(&path, line, col);
+                let at = self.position(&path, line, col);
                 let note = r.get("note").and_then(Json::as_str).unwrap_or("repeated here");
-                serde_json::json!({ "location": { "uri": uri(&path), "range": { "start": at, "end": at } }, "message": note })
+                serde_json::json!({ "location": { "uri": self.uri(&path), "range": { "start": at, "end": at } }, "message": note })
             };
             diagnostic["relatedInformation"] = related.iter().map(place).collect();
         }
-        // The finding's fix, and each other way to repair it (never in a fix-all).
-        let fixes = std::iter::once((record, false)).chain(
-            record
-                .get("alternatives")
-                .and_then(Json::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Json::as_object)
-                .map(|a| (a, true)),
-        );
-        let mut actions = Vec::new();
-        for (fix, alternative) in fixes {
-            let changes: serde_json::Map<String, Json> = edits_by_file(fix)
-                .into_iter()
-                .map(|(file, edits)| {
-                    let edits: Vec<Json> = edits
-                        .iter()
-                        .map(|edit| {
-                            serde_json::json!({
-                                "range": {
-                                    "start": position(&file, edit.start.line.into(), edit.start.col.into()),
-                                    "end": position(&file, edit.end.line.into(), edit.end.col.into()),
-                                },
-                                "newText": edit.replacement,
-                            })
-                        })
-                        .collect();
-                    (uri(&file), Json::Array(edits))
-                })
-                .collect();
-            if changes.is_empty() {
-                continue;
-            }
-            let mut action = serde_json::json!({
-                "title": field(fix, "fix"),
-                "kind": "quickfix",
-                "diagnostics": [diagnostic.clone()],
-                "isPreferred": !alternative && fix.get("applicability").and_then(Json::as_str) == Some("safe"),
-                "edit": { "changes": changes },
-            });
-            if alternative {
-                action["data"] = serde_json::json!({ "alternative": true, "applicability": fix.get("applicability") });
-            }
-            actions.push(action);
-        }
-        let slot = match files.iter().position(|(p, _, _)| *p == path) {
-            Some(index) => index,
-            None => {
-                files.push((path.clone(), Vec::new(), Vec::new()));
-                files.len() - 1
-            }
-        };
-        files[slot].1.push(diagnostic);
-        files[slot].2.extend(actions);
+        diagnostic
     }
-    let out: Vec<Json> = files
-        .into_iter()
-        .map(|(path, diagnostics, mut actions)| {
-            actions.extend(fix_all(&actions));
-            serde_json::json!({ "uri": uri(&path), "diagnostics": diagnostics, "codeActions": actions })
-        })
-        .collect();
-    serde_json::to_string_pretty(&out).unwrap_or_default()
+
+    /// The `CodeAction`s of a file's findings, each with its diagnostic, and the fixes of several at once.
+    pub fn actions<'r>(&self, found: impl Iterator<Item = (&'r Record, &'r Json)>) -> Vec<Json> {
+        let mut actions = Vec::new();
+        for (record, diagnostic) in found {
+            // The finding's fix, and each other way to repair it (never in a fix-all).
+            let others = record.get("alternatives").and_then(Json::as_array).into_iter().flatten();
+            let fixes = std::iter::once((record, false)).chain(others.filter_map(Json::as_object).map(|a| (a, true)));
+            for (fix, alternative) in fixes {
+                let changes: serde_json::Map<String, Json> = edits_by_file(fix)
+                    .into_iter()
+                    .map(|(file, edits)| {
+                        let edits: Vec<Json> = edits
+                            .iter()
+                            .map(|edit| {
+                                serde_json::json!({
+                                    "range": {
+                                        "start": self.position(&file, edit.start.line.into(), edit.start.col.into()),
+                                        "end": self.position(&file, edit.end.line.into(), edit.end.col.into()),
+                                    },
+                                    "newText": edit.replacement,
+                                })
+                            })
+                            .collect();
+                        (self.uri(&file), Json::Array(edits))
+                    })
+                    .collect();
+                if changes.is_empty() {
+                    continue;
+                }
+                let mut action = serde_json::json!({
+                    "title": field(fix, "fix"),
+                    "kind": "quickfix",
+                    "diagnostics": [diagnostic],
+                    "isPreferred": !alternative && fix.get("applicability").and_then(Json::as_str) == Some("safe"),
+                    "edit": { "changes": changes },
+                });
+                if alternative {
+                    action["data"] =
+                        serde_json::json!({ "alternative": true, "applicability": fix.get("applicability") });
+                }
+                actions.push(action);
+            }
+        }
+        actions.extend(fix_all(&actions));
+        actions
+    }
 }
 
 /// The fixes of a file at once, per rule, per category and all of them: an
@@ -2033,8 +2058,10 @@ pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
 /// next check. `data` names the scope (`rule`, `category`, `all`), its key and
 /// how many findings it fixes.
 fn fix_all(actions: &[Json]) -> Vec<Json> {
-    let field = |a: &Json, k: &str| a["diagnostics"][0]["data"][k].as_str().unwrap_or_default().to_string();
-    let mut scopes: Vec<(&str, String)> = vec![("all", String::new())];
+    fn field<'a>(a: &'a Json, k: &str) -> &'a str {
+        a["diagnostics"][0]["data"][k].as_str().unwrap_or_default()
+    }
+    let mut scopes: Vec<(&str, &str)> = vec![("all", "")];
     for a in actions {
         for scope in [("category", field(a, "category")), ("rule", field(a, "rule"))] {
             if !scope.1.is_empty() && !scopes.contains(&scope) {
@@ -2090,10 +2117,17 @@ fn applied(mut actions: Vec<&Json>) -> Vec<&Json> {
     // as `--fix` has it: two different insertions at one place both go in, the same one twice once
     let overlaps = |a: &Range, b: &Range| a.0 == b.0 && ((a.1 < b.2 && b.1 < a.2) || (a.1 == a.2 && a == b));
     actions.sort_by_cached_key(|a| ranges(a).into_iter().map(|r| (r.0, r.1)).min());
-    let mut taken: Vec<Range> = Vec::new();
+    // Those taken overlap nowhere, so they end in the order they start: only the last ones starting before a range's
+    // end may reach into it.
+    let mut taken: std::collections::BTreeSet<Range> = Default::default();
+    let clashes = |taken: &std::collections::BTreeSet<Range>, r: &Range| {
+        let before = taken.range(..(r.0.clone(), r.2, (0, 0), String::new())).rev();
+        taken.contains(r) || before.take_while(|o| o.0 == r.0 && o.2 > r.1).any(|o| overlaps(r, o))
+    };
     actions.retain(|a| {
         let mine = ranges(a);
-        let clash = mine.iter().enumerate().any(|(i, r)| mine[..i].iter().chain(&taken).any(|o| overlaps(r, o)));
+        let clash =
+            mine.iter().enumerate().any(|(i, r)| clashes(&taken, r) || mine[..i].iter().any(|o| overlaps(r, o)));
         if !clash {
             taken.extend(mine);
         }

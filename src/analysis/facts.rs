@@ -463,6 +463,9 @@ pub struct Text {
     pub par_starts: Vec<(u32, Span)>,
     /// The `pars` ends a `\penalty` of at least 10000 follows: no page break may part the paragraph from what comes next.
     pub kept: Vec<u32>,
+    /// The `pars` ends of a paragraph set between rigid `\leftskip` and `\rightskip`, ascending ([`Text::justified`]).
+    #[serde(default)]
+    pub rigid: Vec<u32>,
     /// The `pars` ends that only some path made: there the paragraph may go on.
     pub open: Vec<u32>,
     /// For a character set under an undecided conditional: its index, the
@@ -701,6 +704,17 @@ impl Text {
         })
     }
 
+    /// How many characters the body sets in justified paragraphs, a footnote or box in one as part of it.
+    pub fn justified(&self) -> usize {
+        let from = |end: u32| match self.pars.partition_point(|&p| p < end) {
+            0 => 0,
+            k => self.pars[k - 1],
+        };
+        let set = |end: u32| self.at.get(from(end) as usize..end as usize).unwrap_or_default();
+        let horizontal = |s: &&Spot| s.modes == crate::engine::mode::Modes::HORIZONTAL;
+        self.rigid.iter().map(|&end| set(end).iter().filter(horizontal).count()).sum()
+    }
+
     /// How many rows it holds besides its characters.
     pub(crate) fn marks(&self) -> usize {
         self.backgrounds.len()
@@ -708,6 +722,7 @@ impl Text {
             + self.pars.len()
             + self.par_starts.len()
             + self.kept.len()
+            + self.rigid.len()
             + self.open.len()
             + self.placed.len()
             + self.dropped.len()

@@ -3589,7 +3589,7 @@ fn a_run_with_little_to_skip_looks_for_no_way_into_the_last_one() {
     assert_eq!(first_difference(said, said_on), None);
 }
 
-/// A word typed into a chapter that changes its length moves the count of justified characters (`Analysis::justified_text`,
+/// A word typed into a chapter that changes its length moves the count of justified characters (`Text::justified`,
 /// read by the microtype lint): the run that met the last one after the chapter must say what a full run says, with
 /// checkpoints placed around the edit (the default) or without.
 /// Bug pinned: the rejoined run kept the last run's count (33727 for 33724 characters on a four-chapter document) while
@@ -3617,7 +3617,11 @@ fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters()
         let incremental = checkpoints.analyze(&text, &main);
         let full = Machine::analyze_once(&text, Some(&main), &cfg);
         assert_eq!(first_difference(&said(&incremental), &said(&full)), None);
-        assert_eq!(incremental.justified_text, full.justified_text, "meeting {meet_steps} steps past the edit");
+        assert_eq!(
+            incremental.facts.text.justified(),
+            full.facts.text.justified(),
+            "meeting {meet_steps} steps past the edit"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3704,4 +3708,170 @@ fn a_replay_needs_a_definition_where_its_run_had_one() {
         assert_eq!(replays(4, 0) - replays(3, 0), 1, "{read}: the last call before replays");
         assert_eq!(replays(4, 4) - replays(4, 3), 1, "{read}: the last call after replays");
     }
+}
+
+/// One section of [`every_kind_of_line`]: a paragraph with references, a citation, a footnote, a macro and a formula,
+/// then a display, a figure, a table, lists and boxes. `k` names its labels.
+fn every_kind(k: usize) -> String {
+    let words = "some words that fill the line and go on for a while until there are enough of them";
+    format!(
+        "\\section{{Heading {k} here}}\\label{{sec:{k}}}\n\
+         Plain{k} {words}, {words}, see Section~\\ref{{sec:{k}}}, Figure~\\ref{{fig:{k}}} and \\eqref{{eq:{k}}}~\\cite{{key1}}.\n\
+         Noted{k} {words}\\footnote{{Below{k} a few words.}} \\term{{marked{k} text}} \\textcolor{{shade}}{{tinted{k} text}} $x_{{{k}}} + y^2$ after{k}.\n\n\
+         \\begin{{equation}}\\label{{eq:{k}}}\n  a_{{{k}}} = \\sum_{{i=1}}^{{n}} b_i + {k}00\n\\end{{equation}}\n\
+         \\begin{{figure}}\n  \\centering\n  \\rule{{3cm}}{{2cm}}\n  \\caption{{Shown{k} in words}}\\label{{fig:{k}}}\n\\end{{figure}}\n\
+         \\begin{{table}}\n  \\centering\n  \\begin{{tabular}}{{lrr}}\n    \\hline\n    cell{k} & 1 & 2 \\\\\n    other{k} & 3 & 4 \\\\\n    \\hline\n  \\end{{tabular}}\n  \\caption{{Listed{k} values}}\\label{{tab:{k}}}\n\\end{{table}}\n\
+         \\begin{{itemize}}\n  \\item first{k} {words}\n  \\item second{k} {words}\n\\end{{itemize}}\n\n\
+         \\begin{{quote}}\n  quoted{k} {words}\n\\end{{quote}}\n\n\
+         \\begin{{center}}\n  centred{k} words\n\\end{{center}}\n\n\
+         \\noindent\\begin{{minipage}}{{5cm}}\n  boxed{k} {words}\n\\end{{minipage}}\n\n\
+         Last{k} {words}. %said{k}\n\n"
+    )
+}
+
+/// A document of `sections` sections with every kind of line a thesis has ([`every_kind`]), in one file.
+fn every_kind_of_line(sections: usize) -> String {
+    let body: String = (0..sections).map(every_kind).collect();
+    format!(
+        "\\documentclass{{article}}\n\\usepackage{{amsmath,xcolor}}\n\\newcommand\\term[1]{{\\emph{{#1}}}}\n\
+         \\definecolor{{shade}}{{rgb}}{{0.2,0.3,0.4}}\n\\begin{{document}}\n\\tableofcontents\n{body}\
+         \\begin{{thebibliography}}{{9}}\n\\bibitem{{key1}} A. Author. \\emph{{A title}}.\n\\end{{thebibliography}}\n\\end{{document}}\n"
+    )
+}
+
+/// Intuition: a key typed anywhere in a long document runs its paragraph, then meets the last run and takes its rest,
+/// whatever the line holds: a footnote, a float's caption, a cell, a list's item, a formula. What the runs say, and
+/// what the rules find in them, is what a fresh run says and finds.
+/// Bug pinned: a running sum of the characters justified paragraphs set was compared where the runs meet. A paragraph
+/// with a footnote counted some twice, so every key in one ran the document to its end (24 s for 16,000 lines). Any
+/// other statistic among what must be equal there would do the same for its kind of line.
+#[test]
+fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
+    if !installed() {
+        return;
+    }
+    /// The edited section, of how many.
+    const AT: usize = 3;
+    const OF: usize = 12;
+    /// The second key at a place runs at most this share of the document.
+    const SHARE: u64 = 10;
+    // What stands before the key (`@` for the section), the two keys typed there, and whether the second one's run
+    // must meet the last run. One that changes a file the build reads (a heading, a caption, a label) reruns.
+    let edits: [(&str, [&str; 2], bool); 26] = [
+        ("Plain@", ["x", "xy"], true),
+        ("Noted@", ["x", "xy"], true),
+        ("\\footnote{Below@", ["x", "xy"], true),
+        ("\\term{marked@", ["x", "xy"], true),
+        ("{shade}{tinted@", ["x", "xy"], true),
+        ("+ y^2", ["z", "zw"], true),
+        ("after@", ["x", "xy"], true),
+        ("b_i + @", ["1", "12"], true),
+        ("cell@", ["x", "xy"], true),
+        ("other@ & 3", ["1", "12"], true),
+        ("first@", ["x", "xy"], true),
+        ("second@", ["x", "xy"], true),
+        ("quoted@", ["x", "xy"], true),
+        ("centred@", ["x", "xy"], true),
+        ("boxed@", ["x", "xy"], true),
+        ("Last@", ["x", "xy"], true),
+        ("%said@", ["x", "xy"], true),
+        // a word of its own, one longer than a line, a paragraph more
+        ("Plain@", [" one", " one more"], true),
+        (
+            "Plain@",
+            [
+                " and so on, for more than a line of the text there is",
+                " and so on, for more than two lines of the text there is, and some",
+            ],
+            true,
+        ),
+        ("Last@", ["\n\nx", "\n\nxy"], true),
+        // a command, its argument, one more reference
+        ("Plain@", [" \\emph{x}", " \\emph{xy}"], true),
+        ("Plain@", ["\\", "\\e"], true),
+        ("Noted@", ["\\footnote{x}", "\\footnote{xy}"], false),
+        ("Plain@", ["~\\ref{fig:1}", "~\\ref{fig:2}"], true),
+        ("Heading @", ["x", "xy"], false),
+        ("\\caption{Shown@", ["x", "xy"], false),
+    ];
+    let text = every_kind_of_line(OF);
+    let dir = crate::support::tmp_root().join("incremental-every-kind");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let mut wrong = Vec::new();
+    for (at, keys, meets) in edits {
+        // each place in a document just opened, as the edits before would move it
+        let mut checkpoints = Checkpoints::new(&cfg);
+        std::fs::write(&main, &text).unwrap();
+        let first = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+        let (_, kept) = satex::linter::lint_document_keeping(&first, None);
+        let mut linted = (first, kept);
+        let at = at.replace('@', &AT.to_string());
+        // `y^2` stands in every section
+        let from = text.find(&format!("Plain{AT} ")).unwrap() - 60;
+        let place = from + text[from..].find(&at).unwrap() + at.len();
+        for (n, key) in keys.into_iter().enumerate() {
+            let edited = format!("{}{key}{}", &text[..place], &text[place..]);
+            std::fs::write(&main, &edited).unwrap();
+            let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+            let (met, (ran, all)) = (checkpoints.converged.clone(), checkpoints.ran);
+            let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.0, &linted.1)));
+            let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+            let differs = first_difference(&said(&run), &said(&full));
+            if differs.is_some() || found != satex::linter::lint_document(&full) {
+                wrong.push(format!("{key:?} after {at:?}: not a fresh run's result, from {differs:?}"));
+            }
+            if n == 1 && meets && (met.is_none() || ran * SHARE > all) {
+                wrong.push(format!("{key:?} after {at:?}: met {met:?}, ran {ran} of {all} steps"));
+            }
+            linted = (run, kept);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Intuition: a run stopped for a newer key says nothing, so it leaves nothing: the next run starts from the last
+/// finished run as if the stopped one had never been. It resumes at the edited line, places no state, meets the
+/// finished run past the paragraph and says what a fresh run says. Checked for runs stopped early and late, and for a
+/// build's later run.
+/// Bug pinned: the last run's states, its end and its files' texts went into the run that was stopped. The next key
+/// placed the states anew (40 million steps, 20 s) and then ran the document from its start: typing faster than a
+/// run made every key cost more than opening the document.
+#[test]
+fn a_run_stopped_for_a_newer_key_leaves_the_last_finished_one() {
+    if !installed() {
+        return;
+    }
+    const SHARE: u64 = 10;
+    let text = every_kind_of_line(12);
+    let dir = crate::support::tmp_root().join("incremental-stopped");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    std::fs::write(&main, &text).unwrap();
+    let typed = |keys: &str| text.replacen("Plain6", &format!("Plain6{keys}"), 1);
+    Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+    Machine::build(&mut checkpoints, &typed("a"), &main, &cfg, true);
+    // (the text stopped, after how many asks: at once, in run 1, in a later run)
+    let stops = [("ab", 0), ("abc", 1), ("abc\\label{new}", 2), ("abc\\label{new}\\ref{new}", 40), ("abcd", 3)];
+    for (keys, asks) in stops {
+        let asked = std::cell::Cell::new(0);
+        let stale = move || asked.replace(asked.get() + 1) >= asks;
+        let build = || Machine::build(&mut checkpoints, &typed(keys), &main, &cfg, true);
+        let (run, stopped) = satex::analysis::probe::cancellable(Box::new(stale), build);
+        assert!(stopped || !run.exhausted, "{keys}: stopped without a newer text");
+    }
+    let edited = typed("abcde");
+    let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+    let ((ran, all), placed) = (checkpoints.ran, checkpoints.placed);
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(first_difference(&said(&run), &said(&full)), None);
+    assert_eq!(placed, 0, "states around the edit were placed again");
+    assert!(ran * SHARE <= all, "ran {ran} of {all} steps");
 }

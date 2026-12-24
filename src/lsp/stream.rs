@@ -65,7 +65,7 @@ impl Engine {
                     may.contains(&(rule, u64::from(d.range.start.line) + 1))
                 };
                 let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
-                for mut p in publish(&mut HashMap::default(), &prefix, &records, &root, &open) {
+                for mut p in publish(&mut HashMap::default(), &prefix, records, &root, &open) {
                     p.diagnostics =
                         std::mem::take(&mut p.diagnostics).into_iter().map(|d| provisional(d, false)).collect();
                     p.version = version_of(&versions, &p.uri);

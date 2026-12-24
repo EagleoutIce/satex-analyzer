@@ -112,7 +112,6 @@ impl<'a> Machine<'a> {
                 },
                 document_depth: None,
                 preamble_cost: None,
-                justified_text: 0,
                 entry: Vec::new(),
                 format: None,
                 fonts: Default::default(),
@@ -638,6 +637,8 @@ impl<'a> Machine<'a> {
         let mut leftovers = false;
         // The finished build that left them: its files and runs.
         let mut before = BuildPending::default();
+        // Stopped for a newer text, the build leaves the last one's files ([`Checkpoints::analyze`]).
+        let last = checkpoints.pending.clone().filter(|(run, _)| keep && run.is_none());
         // A build an earlier process left between two runs goes on from there. One it finished
         // left its files, as latexmk finds the last build's on disk: run 1 reads them.
         if let Some((earlier, pending)) = checkpoints.pending.take() {
@@ -972,7 +973,11 @@ impl<'a> Machine<'a> {
         }
         if keep {
             let files = Machine::build_files(&mut placed);
-            checkpoints.pending = Some((None, BuildPending { files, runs: history.clone(), ..Default::default() }));
+            let made = (None, BuildPending { files, runs: history.clone(), ..Default::default() });
+            checkpoints.pending = Some(match analysis.exhausted && crate::analysis::probe::unwanted() {
+                true => last.unwrap_or(made),
+                false => made,
+            });
         }
         placed.iter().for_each(|p| crate::project::overlay::remove(p));
         given.into_iter().for_each(|(at, text)| crate::project::overlay::set(&at, text));

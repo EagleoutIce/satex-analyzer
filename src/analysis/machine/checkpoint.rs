@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The whole state of a run at the start of a line in a user's file, with all paths joined.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Checkpoint<'a> {
-    machine: Machine<'a>,
+    machine: Rc<Machine<'a>>,
     drive: Drive,
     /// Number of entries of [`Checkpoints::log`] read up to this checkpoint.
     reads: usize,
@@ -259,7 +259,7 @@ pub(super) struct Prior<'a> {
     /// Its checkpoints that no longer hold, in run order.
     stale: Vec<Checkpoint<'a>>,
     /// Its machine at its end, before concluding.
-    pub(super) end: Option<Box<Machine<'a>>>,
+    pub(super) end: Option<Rc<Machine<'a>>>,
     /// Every file it read, in order.
     log: Vec<crate::project::overlay::Read>,
     steps: u64,
@@ -566,12 +566,12 @@ impl Machine<'_> {
         let reads = taking.log.len();
         taking.list.extend(match (machine, again) {
             (Some(machine), _) => {
-                let machine = disk::roundtrip(machine);
+                let machine = Rc::new(disk::roundtrip(machine));
                 Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, used, clock })
             }
             // The same state, with the files as this run reads them.
             (None, Some(last)) => {
-                let machine = Machine { input: self.input.clone(), ..last.machine };
+                let machine = Rc::new(Machine { input: self.input.clone(), ..Rc::unwrap_or_clone(last.machine) });
                 let (pinned, anchor, opens) = (last.pinned || pinned, last.anchor || anchor, last.opens || opens);
                 let used = then_uses(Some(last.used), used);
                 Some(Checkpoint {
@@ -1640,7 +1640,7 @@ pub struct Checkpoints<'a> {
     /// none where they stood already ([`Checkpoints::place_at`]).
     pub placed: u64,
     /// The last run's machine at its end, before concluding.
-    end: Option<Box<Machine<'a>>>,
+    end: Option<Rc<Machine<'a>>>,
     /// When the build's first run started. `limits.seconds` counts from here for every run.
     pub build_started: Option<std::time::Instant>,
     /// The package caching of the build's finished runs ([`Analysis::caching`]). Each run starts with
@@ -1721,7 +1721,7 @@ impl<'a> Checkpoints<'a> {
         let _files = self.placed_files();
         let Some(mut now) = self.list.first().map(|c| c.machine.resolver.fresh()) else { return };
         let mut holds = |c: &mut Checkpoint<'a>| {
-            let (m, trees) = (&mut c.machine, now.distribution().clone());
+            let (m, trees) = (Rc::make_mut(&mut c.machine), now.distribution().clone());
             // Its kernel is no lookup of the resolver's, and what a run reads of the trees themselves goes by the roots.
             let kernel = m.out.format.as_ref().map(|f| PathBuf::from(&f.source)).is_none_or(|kernel| {
                 let name = kernel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -1769,7 +1769,7 @@ impl<'a> Checkpoints<'a> {
         crate::util::progress::note!("satex: trace from the checkpoint at {at:?}");
         let (mut input, mut drive) = (c.machine.input.clone(), c.drive.clone());
         reread(&c.machine.out, &mut input, &mut drive, &self.log[..c.reads], source, &mut HashMap::default()).ok()?;
-        let mut m: Machine<'b> = c.machine.clone();
+        let mut m: Machine<'b> = Machine::clone(&c.machine);
         (m.input, m.cfg, m.started) = (input, std::borrow::Cow::Borrowed(cfg), std::time::Instant::now());
         m.checkpoints.resume = Some(Box::new(drive));
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
@@ -1877,7 +1877,8 @@ impl<'a> Checkpoints<'a> {
         }
         let resumed_in = clock.elapsed();
         // The first changed line of the document is the best guess for the edit.
-        let changed = first_changed_line(&std::mem::replace(&mut self.source, source.to_string()), source);
+        let was = std::mem::replace(&mut self.source, source.to_string());
+        let changed = first_changed_line(&was, source);
         crate::project::overlay::log(true);
         let (mut m, id) = match resumed {
             Some(resumed) => resumed,
@@ -1985,6 +1986,12 @@ impl<'a> Checkpoints<'a> {
             self.kept.push(old.len());
         }
         let edited = edit.as_ref().map(|(path, _)| path.clone());
+        // Stopped for a newer text, this run leaves what the last one kept: the next goes on from that.
+        let before = self
+            .end
+            .clone()
+            .filter(|_| self.meet)
+            .map(|end| (self.list.iter().chain(&old).cloned().collect(), log.clone(), end, was, self.every));
         // Uses are timed as the run resumed counts them ([`crate::engine::env::LastUse`]).
         let now = m.env.touched.now().max(m.out.steps);
         let taking = Taking {
@@ -2031,6 +2038,15 @@ impl<'a> Checkpoints<'a> {
             m.run_guarded();
         }
         m.stream_end();
+        let unwanted = m.out.exhausted && crate::analysis::probe::unwanted();
+        if unwanted && let Some((before, mut taking)) = before.zip(m.checkpoints.on.take()) {
+            (self.list, self.log, self.end, self.source, self.every) =
+                (before.0, before.1, Some(before.2), before.3, before.4);
+            self.used = taking.prior.used;
+            self.hooks.provisional = taking.provisional.take().map(|(.., then)| then);
+            self.resumed = None;
+            return m.conclude(id, source);
+        }
         self.used = m.env.use_times();
         let ran = (clock.elapsed(), m.out.steps - from - skipped);
         self.skipped = skipped;
@@ -2098,7 +2114,8 @@ impl<'a> Checkpoints<'a> {
         if self.cfg.limits.call_memo_carry > 0 && super::IN_BUILD.get() {
             self.memo_carry = Some(m.export_memos());
         }
-        self.end = Some(Box::new(m.clone()));
+        // No end of the document: no later run takes a rest from it.
+        self.end = (!unwanted).then(|| Rc::new(m.clone()));
         laps.lap("end kept");
         drop(laps);
         let (clock, verbose) = (std::time::Instant::now(), self.cfg.verbose >= 2);
@@ -2120,7 +2137,7 @@ impl<'a> Checkpoints<'a> {
     fn concluded(&mut self, m: Machine<'a>, id: crate::engine::tex::FileId, source: &str) -> Analysis {
         let mut analysis = m.conclude(id, source);
         disk::compacted(&mut analysis);
-        if let Some(end) = &mut self.end {
+        if let Some(end) = self.end.as_mut().and_then(Rc::get_mut) {
             end.out.run = analysis.run;
         }
         analysis
@@ -2199,7 +2216,7 @@ impl<'a> Checkpoints<'a> {
             restore();
             return false;
         }
-        let mut m = last.machine.clone();
+        let mut m = Machine::clone(&last.machine);
         let id = m.out.main_file;
         let at = change.path.clone().unwrap_or_else(|| PathBuf::from(&m.out.files[usize::from(id)].path));
         m.input = input;
@@ -2375,7 +2392,7 @@ impl<'a> Checkpoints<'a> {
                 old.push(checkpoint);
                 continue;
             }
-            let mut m = checkpoint.machine.clone();
+            let mut m = Machine::clone(&checkpoint.machine);
             m.env.touched.set_clock(checkpoint.clock, m.out.steps);
             m.input = input;
             // `limits.seconds` bounds the whole build, so a resumed run gets only the time the earlier runs

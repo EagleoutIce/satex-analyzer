@@ -524,8 +524,6 @@ pub struct Analysis {
     /// Files read and tokens taken at `\begin{document}`: the preamble's
     /// share of the build.
     pub preamble_cost: Option<(usize, u64)>,
-    /// Characters set in the body's justified paragraphs.
-    pub justified_text: u64,
     /// For each file, the position in the main file where its contents
     /// become visible: a definition in it is in scope from there.
     pub entry: Vec<Option<Span>>,

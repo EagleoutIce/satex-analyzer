@@ -714,7 +714,7 @@ fn includeonly_available<'a>(report: &mut Report<'a>) {
         .map(|l| l.name.as_str())
         .collect();
     let cost = &analysis.settings.lints.build_cost;
-    let long = analysis.justified_text >= cost.characters;
+    let long = analysis.facts.text.justified() as u64 >= cost.characters;
     if only || parts.len() < 2 || !long || !cost.costly(body, body + preamble) {
         return;
     }

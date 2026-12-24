@@ -860,11 +860,12 @@ impl Machine<'_> {
             && rigid(self.glue_parameter("leftskip"))
             && rigid(self.glue_parameter("rightskip"))
         {
-            // `pars` ends with this paragraph; the end before is where it began.
-            let text = &self.out.facts.text;
-            let start = text.pars.iter().rev().nth(1).map_or(0, |&c| c as usize);
-            let set = text.at.get(start..).unwrap_or_default().iter().filter(|s| s.modes == Modes::HORIZONTAL).count();
-            self.out.justified_text += set as u64;
+            // One inside an outer paragraph ends none of its own ([`Machine::block_ended`]).
+            let text = &mut self.out.facts.text;
+            let at = text.at.len() as u32;
+            if text.pars.last() == Some(&at) && text.rigid.last() != Some(&at) {
+                text.rigid.push(at);
+            }
         }
         n.para.lost |= self.engine_value_set("localbox");
         // one line, though the breaker was not followed: it ends with the paragraph

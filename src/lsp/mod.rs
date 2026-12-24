@@ -542,24 +542,17 @@ fn style_prompt(id: lsp_server::RequestId, candidate: &Json) -> Request {
 
 /// The two exits from a finding: "ignore here" writes `% satex-disable-next-line CODE` above its line, "ignore rule"
 /// turns the rule off in `satex.yaml` ([`STYLE_COMMAND`], `off`).
-fn ignore_actions(uri: &Uri, diagnostics: &[lsp_types::Diagnostic]) -> Vec<Json> {
-    let mut seen = Vec::new();
+fn ignore_actions<'d>(uri: &Uri, diagnostics: impl Iterator<Item = &'d Json>) -> Vec<Json> {
+    let (mut seen, mut ruled) = (HashSet::new(), HashSet::new());
     let mut out = Vec::new();
     for d in diagnostics {
         // The rule name reads in a comment (`hand-set-quantity`), else the number.
-        let rule = d.data.as_ref().and_then(|x| x["rule"].as_str()).map(str::to_string);
-        let Some(code) = rule.or_else(|| match &d.code {
-            Some(lsp_types::NumberOrString::String(c)) => Some(c.clone()),
-            _ => None,
-        }) else {
-            continue;
-        };
-        let code = &code;
-        if seen.contains(&(code.clone(), d.range.start.line)) {
+        let Some(code) = d["data"]["rule"].as_str().or(d["code"].as_str()) else { continue };
+        let line = d["range"]["start"]["line"].as_u64().unwrap_or_default();
+        if !seen.insert((code, line)) {
             continue;
         }
-        seen.push((code.clone(), d.range.start.line));
-        let at = lsp_types::Position { line: d.range.start.line, character: 0 };
+        let at = lsp_types::Position { line: line as u32, character: 0 };
         let edit = serde_json::json!({ "range": { "start": at, "end": at }, "newText": format!("% satex-disable-next-line {code}\n") });
         out.push(serde_json::json!({
             "title": format!("Ignore {code} here"),
@@ -568,7 +561,7 @@ fn ignore_actions(uri: &Uri, diagnostics: &[lsp_types::Diagnostic]) -> Vec<Json>
             "data": { "ignore": true },
             "edit": { "changes": { uri.as_str(): [edit] } },
         }));
-        if !out.iter().any(|a| a["command"]["arguments"][0]["code"] == code.as_str()) {
+        if ruled.insert(code) {
             out.push(serde_json::json!({
                 "title": format!("Ignore rule {code} in this project"),
                 "kind": "quickfix",
@@ -848,9 +841,9 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
         "textDocument/codeAction" => {
             let p: CodeActionParams = params_of(params)?;
             let uri = p.text_document.uri;
-            let actions = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
+            let (fixes, typed) = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
             let dialogs = ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Actions(uri, p.range), reply))??;
-            let actions = actions.into_iter().chain(dialogs.as_array().cloned().unwrap_or_default());
+            let actions = fixes.iter().chain(&typed).chain(dialogs.as_array().into_iter().flatten());
             Ok(Json::Array(actions.filter_map(|a| offered(a, &p.range, &p.context)).collect()))
         }
         // The table and image dialogs (`dialogs.rs`): their state, the text they write.
@@ -896,14 +889,15 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
 /// touches the range or the client lists it. A fix-all (`data.scope`) names the findings it fixes, so it follows the
 /// same rule, and is a `source.fixAll` where the client asks for source actions. One without findings (a refactor at
 /// the cursor) is offered as is.
-fn offered(mut action: Json, range: &lsp_types::Range, context: &lsp_types::CodeActionContext) -> Option<Json> {
+fn offered(action: &Json, range: &lsp_types::Range, context: &lsp_types::CodeActionContext) -> Option<Json> {
     let only = context.only.as_deref().unwrap_or_default();
     if action["data"]["scope"].is_string() && only.iter().any(|k| k.as_str().starts_with("source")) {
+        let mut action = action.clone();
         action["kind"] = "source.fixAll".into();
         return Some(action);
     }
     let listed = |d: &Json| {
-        let at = serde_json::from_value::<lsp_types::Range>(d["range"].clone()).ok()?;
+        let at = <lsp_types::Range as serde::Deserialize>::deserialize(&d["range"]).ok()?;
         let listed = |c: &lsp_types::Diagnostic| {
             c.range == at && serde_json::to_value(&c.code).ok().as_ref() == Some(&d["code"])
         };
@@ -916,7 +910,7 @@ fn offered(mut action: Json, range: &lsp_types::Range, context: &lsp_types::Code
     let wanted = |k: &lsp_types::CodeActionKind| {
         kind == k.as_str() || kind.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('.'))
     };
-    (only.is_empty() || only.iter().any(wanted)).then_some(action)
+    (only.is_empty() || only.iter().any(wanted)).then(|| action.clone())
 }
 
 /// The engine message for a notification, `None` if ignored. Edits arrive as ranges (incremental sync), applied to
@@ -998,7 +992,7 @@ enum EngineMsg {
     Rename(Uri, Position, String, Sender<Result<lsp_types::WorkspaceEdit, String>>),
     WorkspaceSymbol(String, Sender<Vec<lsp_types::SymbolInformation>>),
     /// The lint fixes of a document, and the type plugins' actions at a position.
-    CodeAction(Uri, Position, Sender<Vec<Json>>),
+    CodeAction(Uri, Position, Sender<(std::sync::Arc<Vec<Json>>, Vec<Json>)>),
     Dialog(Ask, Sender<Result<Json, String>>),
     View(Uri, Option<Position>, Option<String>, Sender<Vec<Json>>),
     Presentation(Uri, lsp_types::Range, lsp_types::Color, Sender<Vec<lsp_types::ColorPresentation>>),
@@ -1170,7 +1164,7 @@ fn client_roots(params: &Json) -> Vec<PathBuf> {
 /// The analysis state: open documents, their analyses and quick fixes.
 struct Engine {
     docs: HashMap<Uri, Doc>,
-    actions: HashMap<Uri, Vec<Json>>,
+    actions: HashMap<Uri, Fixes>,
     dirty: Vec<Uri>,
     /// When the last analysis began: an edit after a quiet spell runs at once.
     flushed: Option<std::time::Instant>,
@@ -1601,7 +1595,7 @@ impl Engine {
             laps.lap("rules");
             let candidates = crate::linter::style_candidates(&records, &analysis.settings.lints.style_prompt);
             laps.lap("style");
-            let published = publish(&mut engine.actions, analysis, &records, path, &open);
+            let published = publish(&mut engine.actions, analysis, records, path, &open);
             laps.lap("diagnostics");
             (published, candidates)
         });
@@ -1646,7 +1640,7 @@ impl Engine {
                 let mut moved = serde_json::to_value(&p.diagnostics).unwrap_or_default();
                 shift.apply(&mut moved);
                 p.diagnostics = serde_json::from_value(moved).unwrap_or_default();
-                self.actions.get_mut(&own).into_iter().flatten().for_each(|a| shift.apply(a));
+                self.actions.get_mut(&own).into_iter().for_each(|f| f.shift(shift));
             }
             if analysis.stopped() {
                 keep_unfinished(p, self.published.get(&p.uri).map(|(_, last)| last));
@@ -1766,7 +1760,7 @@ impl Engine {
             };
             let records = unsilenced(&silenced, records);
             let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
-            for mut params in publish(&mut HashMap::default(), analysis, &records, &root, &open) {
+            for mut params in publish(&mut HashMap::default(), analysis, records, &root, &open) {
                 params.version = version_of(&versions, &params.uri);
                 // what the file shows while the next run reads on ([`stream`])
                 if all && let Some(shown) = shows.borrow_mut().get_mut(&params.uri) {
@@ -1800,7 +1794,7 @@ impl Engine {
         let (sketch, records) = handlers::early_findings(text, path, cfg);
         let records = unsilenced(&self.silenced, records);
         let open: Vec<&Path> = self.docs.values().map(|d| d.path.as_path()).collect();
-        for params in publish(&mut HashMap::default(), &sketch, &records, path, &open) {
+        for params in publish(&mut HashMap::default(), &sketch, records, path, &open) {
             if !params.diagnostics.is_empty() && !self.published.contains_key(&params.uri) {
                 let _ = self.outbox.send(Notification::new("textDocument/publishDiagnostics".into(), params.clone()));
                 // what a budget-stopped run keeps ([`keep_unfinished`]): it cannot retract them
@@ -1876,7 +1870,7 @@ impl Engine {
             let versions = self.versions();
             for (path, analysis) in analyzed {
                 let records = unsilenced(&self.silenced, handlers::findings(&analysis));
-                let mut published = publish(&mut self.actions, &analysis, &records, &path, &open);
+                let mut published = publish(&mut self.actions, &analysis, records, &path, &open);
                 for p in &mut published {
                     p.version = version_of(&versions, &p.uri);
                     self.published.insert(p.uri.clone(), (Rc::downgrade(&analysis), p.clone()));
@@ -2249,7 +2243,10 @@ impl Engine {
         let (queue, had) = (self.deferred.clone(), self.deferred.borrow().len());
         let waits = move || queue.borrow().len() > had;
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
-            self.serving(|_| handlers::warm(&analysis));
+            self.serving(|engine| {
+                handlers::warm(&analysis);
+                engine.actions.values().for_each(|fixes| drop(fixes.actions()));
+            });
         });
         if done.is_none() {
             self.settle = Some(analysis);
@@ -2553,7 +2550,7 @@ impl Engine {
             }
             EngineMsg::CodeAction(uri, pos, reply) => {
                 self.fresh(&uri);
-                let mut out = self.actions.get(&uri).cloned().unwrap_or_default();
+                let fixes = self.actions.get(&uri).map(Fixes::actions).unwrap_or_default();
                 let path = path_of(&self.docs, &uri);
                 let docs = &self.docs;
                 let typed = with_doc(docs, &uri, |analysis, text| {
@@ -2561,8 +2558,8 @@ impl Engine {
                         plugins::actions(analysis, text, &path, handlers::to_pos(text, pos))
                     })
                 });
-                out.extend(typed.into_iter().flatten().map(|a| serde_json::to_value(a).unwrap_or_default()));
-                let _ = reply.send(out);
+                let typed = typed.into_iter().flatten().map(|a| serde_json::to_value(a).unwrap_or_default());
+                let _ = reply.send((fixes, typed.collect()));
             }
             EngineMsg::Style(code, choice, reply) => {
                 let _ = reply.send(self.answer_style(code, choice));
@@ -3061,43 +3058,73 @@ fn keep_unfinished(new: &mut PublishDiagnosticsParams, last: Option<&PublishDiag
     new.diagnostics.iter_mut().for_each(|d| d.source = Some(UNFINISHED.into()));
 }
 
-/// The diagnostics of `analysis` by file, with an empty list for `own` and each open file it reads that has none,
-/// clearing what an earlier run found there. Stashes their quick fixes for `textDocument/codeAction`.
+/// The lint fixes of a file, built when first asked for: a key replaces most before any request.
+struct Fixes {
+    uri: Uri,
+    /// The findings and their diagnostics as first published, and the texts they stand in.
+    found: Vec<(crate::queries::query::Record, Json)>,
+    render: Rc<crate::cli::render::Published<'static>>,
+    /// Where edits since moved them ([`plugins::incremental`]).
+    shifts: Vec<plugins::incremental::Shift>,
+    built: std::cell::OnceCell<std::sync::Arc<Vec<Json>>>,
+    /// What the run read a character as: its columns count those.
+    encoding: crate::text::Encoding,
+}
+
+impl Fixes {
+    fn shift(&mut self, by: plugins::incremental::Shift) {
+        self.shifts.push(by);
+        self.built = Default::default();
+    }
+
+    /// The `CodeAction`s, unfiltered.
+    fn actions(&self) -> std::sync::Arc<Vec<Json>> {
+        let build = || {
+            let mut out = self.render.actions(self.found.iter().map(|(r, d)| (r, d)));
+            out.extend(ignore_actions(&self.uri, self.found.iter().map(|(_, d)| d)));
+            self.shifts.iter().for_each(|by| out.iter_mut().for_each(|a| by.apply(a)));
+            out.into()
+        };
+        self.built.get_or_init(|| crate::engine::source::with(self.encoding, build)).clone()
+    }
+}
+
+/// The diagnostics of `analysis` in the shown files, with an empty list for `own` and each open file it reads that has
+/// none, clearing what an earlier run found there. Keeps what makes their quick fixes for `textDocument/codeAction`.
 fn publish(
-    actions: &mut HashMap<Uri, Vec<Json>>,
+    fixes: &mut HashMap<Uri, Fixes>,
     analysis: &Analysis,
-    records: &[crate::queries::query::Record],
+    records: Vec<crate::queries::query::Record>,
     own: &Path,
     open: &[&Path],
 ) -> Vec<PublishDiagnosticsParams> {
     let names = analysis.file_names();
     let read = |p: &&Path| names.iter().any(|f| crate::project::paths::same_file(Path::new(f), p));
+    let render = Rc::new(crate::cli::render::Published::under(&handlers::uri_text));
     // Findings of the file worked on and of the other open files it reads. The rest of the run is context.
-    let shown: Vec<String> = std::iter::once(own)
-        .chain(open.iter().copied().filter(read))
-        .map(|p| handlers::path_uri(&p.display().to_string()).to_string())
-        .collect();
-    let mut groups: Vec<Json> = handlers::diagnostics_json(records)
-        .into_iter()
-        .filter(|g| g.get("uri").and_then(Json::as_str).is_some_and(|u| shown.iter().any(|s| s == u)))
-        .collect();
+    let mut shown: Vec<(String, Vec<_>)> = Vec::new();
     for path in std::iter::once(own).chain(open.iter().copied().filter(read)) {
-        let uri = handlers::path_uri(&path.display().to_string());
-        if !groups.iter().any(|g| g.get("uri").and_then(Json::as_str) == Some(uri.as_str())) {
-            groups.push(serde_json::json!({ "uri": uri, "diagnostics": [], "codeActions": [] }));
+        let uri = render.uri(&path.display().to_string());
+        if !shown.iter().any(|(u, _)| *u == uri) {
+            shown.push((uri, Vec::new()));
+        }
+    }
+    for record in records {
+        let Some(uri) = record.get("path").and_then(Json::as_str).map(|p| render.uri(p)) else { continue };
+        if let Some((_, found)) = shown.iter_mut().find(|(u, _)| *u == uri) {
+            let diagnostic = render.diagnostic(&record);
+            found.push((record, diagnostic));
         }
     }
     let mut published = Vec::new();
-    for group in groups {
-        let Some(group_uri) = group.get("uri").and_then(Json::as_str).and_then(|s| s.parse::<Uri>().ok()) else {
-            continue;
-        };
-        let diagnostics: Vec<lsp_types::Diagnostic> =
-            group.get("diagnostics").cloned().and_then(|d| serde_json::from_value(d).ok()).unwrap_or_default();
-        let mut code_actions = group.get("codeActions").and_then(|a| a.as_array()).cloned().unwrap_or_default();
-        code_actions.extend(ignore_actions(&group_uri, &diagnostics));
-        actions.insert(group_uri.clone(), code_actions);
-        published.push(PublishDiagnosticsParams { uri: group_uri, diagnostics, version: None });
+    for (uri, found) in shown {
+        let Ok(uri) = uri.parse::<Uri>() else { continue };
+        use serde::Deserialize;
+        let diagnostics = found.iter().filter_map(|(_, d)| lsp_types::Diagnostic::deserialize(d).ok()).collect();
+        let (render, encoding) = (render.clone(), crate::engine::source::encoding());
+        let (shifts, built) = Default::default();
+        fixes.insert(uri.clone(), Fixes { uri: uri.clone(), found, render, shifts, built, encoding });
+        published.push(PublishDiagnosticsParams { uri, diagnostics, version: None });
     }
     published
 }

@@ -303,7 +303,7 @@ type Stored<'a> = (
     crate::fixed::HashMap<PathBuf, Rc<str>>,
     Vec<crate::project::overlay::Read>,
     Vec<Checkpoint<'a>>,
-    Option<Box<Machine<'a>>>,
+    Option<Rc<Machine<'a>>>,
 );
 
 /// `checkpoints-⟨file name⟩-⟨hash⟩.postcard`: by the document's whole path, the settings and the interpreter.
@@ -369,12 +369,12 @@ impl<'a> Checkpoints<'a> {
         let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
         let counted = |m: &Machine| m.out.hot.is_some();
         if super::super::HOT.load(std::sync::atomic::Ordering::Relaxed)
-            && !list.iter().map(|c| &c.machine).chain(end.as_deref()).all(counted)
+            && !list.iter().map(|c| &*c.machine).chain(end.as_deref()).all(counted)
         {
             return checkpoints;
         }
         format::touch(&file);
-        for m in list.iter_mut().map(|c| &mut c.machine).chain(end.as_deref_mut()) {
+        for m in list.iter_mut().map(|c| &mut c.machine).chain(&mut end).map(Rc::make_mut) {
             settle(m, cfg);
             carried(m);
         }

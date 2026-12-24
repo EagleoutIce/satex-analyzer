@@ -199,17 +199,15 @@ fn microtype_available(report: &mut Report) {
         _ => ["pdfprotrudechars", "pdfadjustspacing"],
     };
     let off = |name: &str| analysis.interner.lookup(name).is_none_or(|sym| analysis.env.value(sym).as_int() == Some(0));
-    if !(off(protrude) && off(adjust))
-        || analysis.justified_text < analysis.settings.lints.microtype_available.characters
-    {
+    let justified = analysis.facts.text.justified() as u64;
+    if !(off(protrude) && off(adjust)) || justified < analysis.settings.lints.microtype_available.characters {
         return;
     }
     let Some(span) = document_start(analysis) else { return };
     let message = format!(
-        "microtype is not loaded. Under {} it evens out the spacing and line breaks of the {} characters \
+        "microtype is not loaded. Under {} it evens out the spacing and line breaks of the {justified} characters \
          the body sets justified",
-        plugins.engine.as_str(),
-        analysis.justified_text
+        plugins.engine.as_str()
     );
     // What a stopped run did not read may switch either on, and sets more text.
     if let Some(note) = report.unended("switched on") {

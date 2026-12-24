@@ -90,6 +90,11 @@ pub fn path_uri(path: &str) -> Uri {
     crate::project::paths::file_url(&absolute).parse().unwrap_or_else(|_| "file:///".parse().unwrap())
 }
 
+/// [`path_uri`] as text.
+pub fn uri_text(path: &str) -> String {
+    path_uri(path).to_string()
+}
+
 thread_local! {
     /// The paths the client named on the engine thread, which makes every URI.
     pub static VIEW: std::cell::RefCell<ClientView> = std::cell::RefCell::default();
@@ -3777,13 +3782,6 @@ fn of_document(records: Vec<Record>) -> Vec<Record> {
         .filter(|r| r.get("origin").and_then(Json::as_str) == Some("document"))
         .filter(|r| r.get("category").and_then(Json::as_str) != Some("precision"))
         .collect()
-}
-
-/// `records` in `render::lsp`'s shape: `[{uri, diagnostics, codeActions}, …]`,
-/// one entry per file they touch.
-pub fn diagnostics_json(records: &[Record]) -> Vec<Json> {
-    let text = crate::cli::render::lsp_with(records, |path| path_uri(path).to_string());
-    serde_json::from_str(&text).unwrap_or_default()
 }
 
 /// `textDocument/documentLink`: each name a load of this file resolved (`\usepackage{hyperref}`,

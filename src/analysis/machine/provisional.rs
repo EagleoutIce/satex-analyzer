@@ -443,6 +443,7 @@ fn splice_text(
         pars,
         par_starts,
         kept,
+        rigid,
         open,
         arms,
         repeats,
@@ -491,6 +492,7 @@ fn splice_text(
     let lists = [
         (offsets(&new.closed, &at.closed, closed, lens), "text closed"), (offsets(&new.pars, &at.pars, pars, lens), "text pars"),
         (offsets(&new.par_starts, &at.par_starts, par_starts, lens), "text par starts"), (offsets(&new.kept, &at.kept, kept, lens), "text kept"),
+        (offsets(&new.rigid, &at.rigid, rigid, lens), "text rigid"),
         (offsets(&new.arms, &at.arms, arms, lens), "text arms"), (offsets(&new.repeats, &at.repeats, repeats, lens), "text repeats"),
         (offsets(&new.numbers, &at.numbers, numbers, lens), "text numbers"),
         (offsets(&new.hyphens, &at.hyphens, hyphens, lens), "text hyphens"),
@@ -601,7 +603,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
     let Analysis { interner, graph, calls, observed, files: _, main_file: _, literate: _, project: _, plugins: _, distribution: _,
-        document_depth: _, preamble_cost: _, justified_text, entry: _, format: _, config: _, settings: _, metadata: _, kernel_sites: _, fonts: _,
+        document_depth: _, preamble_cost: _, entry: _, format: _, config: _, settings: _, metadata: _, kernel_sites: _, fonts: _,
         font_states: _, env: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
         journal_size: _, held_tokens_left: _, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written: _, written_runs: _, build_runs: _, class_caches: _,
@@ -669,21 +671,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (peak_output_paths, new.peak_output_paths), (memory_reported, new.memory_reported)] {
         *end = (*end).max(new);
     }
-    // A paragraph's characters are counted where it ends. The rest counts the edited paragraph as this run set
-    // it only if the sum so far moved as the characters did (not so when a paragraph reaching into its footnote
-    // counts it twice). Its pending part then moves the sum by the difference.
-    let horizontal = |a: &Analysis, from: usize| {
-        let at = a.facts.text.at.get(from..).unwrap_or_default();
-        at.iter().filter(|s| s.modes == crate::engine::mode::Modes::HORIZONTAL).count() as i64
-    };
-    let pending = |a: &Analysis| horizontal(a, a.facts.text.pars.last().map_or(0, |&c| c as usize));
-    let moved = pending(new) - pending(at);
-    if new.justified_text as i64 - at.justified_text as i64 + moved != horizontal(new, 0) - horizontal(at, 0) {
-        return Err("counted characters");
-    }
-    *justified_text = justified_text.saturating_add_signed(moved);
     // Counts: the rest's share added to this run's.
-    for (end, new, at) in [(justified_text, new.justified_text, at.justified_text), (steps, new.steps, at.steps),
+    for (end, new, at) in [(steps, new.steps, at.steps),
         (load_steps, new.load_steps, at.load_steps), (served_steps, new.served_steps, at.served_steps),
         (lines, new.lines, at.lines), (forks, new.forks, at.forks), (output_forks, new.output_forks, at.output_forks),
         (joined_slots, new.joined_slots, at.joined_slots), (untyped, new.untyped, at.untyped)] {
