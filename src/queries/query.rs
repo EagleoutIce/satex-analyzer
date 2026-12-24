@@ -18,7 +18,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::commands::UNKNOWN_FONT;
 use crate::engine::env::NodeId;
-use crate::engine::tex::{Catcode, FileId, Meaning, Span, Sym, Tok, Token, detokenize, group_end};
+use crate::engine::tex::{Catcode, FileId, Meaning, Span, Sym, Tok, Token, group_end};
 
 pub type Record = Map<String, Json>;
 
@@ -399,6 +399,36 @@ impl Query {
     /// The satex release that first had the query.
     pub fn since(self) -> &'static str {
         self.row().3
+    }
+
+    /// The columns its table shows, the row's subject first, where the usual ones miss some of its fields.
+    pub fn columns(self) -> &'static [&'static str] {
+        match self {
+            Query::FeatureModel => &[
+                "feature",
+                "type",
+                "default",
+                "initial",
+                "value",
+                "implies",
+                "overrides",
+                "excludes",
+                "loads",
+                "passes",
+                "governs",
+                "errors",
+                "effects",
+                "note",
+                "file",
+            ],
+            Query::Keys => &[
+                "key", "dialect", "kind", "target", "argument", "default", "initial", "choices", "value", "package",
+                "file",
+            ],
+            Query::Recursion => &["name", "kind", "cycle", "file"],
+            Query::Dependencies => &["name", "kind", "options", "by", "status", "file"],
+            _ => &[],
+        }
     }
 
     /// The one-line answer `--list`, the wiki and the playground show.
@@ -2538,7 +2568,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Gaps => gaps(analysis),
         Query::Keys => all_keys(analysis, None),
         Query::Library => crate::queries::library::library(analysis),
-        Query::FeatureModel => crate::queries::features::feature_model(analysis, &[]),
+        Query::FeatureModel => crate::queries::features::feature_model(analysis, &[]).unwrap_or_default(),
         // `--for` arrives too late for `run`: `cmd::query` calls `options` directly.
         Query::Options => Vec::new(),
         Query::Typeset => typeset(analysis),
@@ -2606,7 +2636,7 @@ fn definitions(analysis: &Analysis) -> Vec<Record> {
             record.insert("certain".into(), json!(def.certain));
             record.insert("depth".into(), json!(def.depth));
             record.insert("node".into(), json!(def.node));
-            record.insert("body".into(), json!(mac.map(|m| detokenize(&m.replacement_text, &analysis.interner))));
+            record.insert("body".into(), json!(mac.map(|m| analysis.spelled(&m.replacement_text))));
             record
         })
         .collect()
@@ -2638,7 +2668,7 @@ fn expansions(analysis: &Analysis) -> Vec<Record> {
             // what follows itself (`\documentclass` through `\@ifnextchar`).
             record.insert(
                 "arguments".into(),
-                json!(use_.arguments.iter().map(|a| detokenize(a, &analysis.interner)).collect::<Vec<_>>()),
+                json!(use_.arguments.iter().map(|a| analysis.spelled(a)).collect::<Vec<_>>()),
             );
             record.insert("conditional".into(), json!(!use_.cds.is_empty()));
             record
@@ -2893,14 +2923,19 @@ fn tagging(analysis: &Analysis) -> Vec<Record> {
     let Some(t) = crate::analysis::tagging::of(analysis) else {
         return crate::analysis::tagging::loaded(analysis).iter().map(status).collect();
     };
-    let val = |v: &crate::analysis::tagging::Val| json!(v);
+    use crate::analysis::tagging::Val;
+    let val = |v: &Val| match v {
+        Val::Empty => Json::Null,
+        Val::Text(text) => json!(text),
+        Val::Unknown => json!("⟨?⟩"),
+    };
     let mut out = vec![
         row("tagging", val(&t.tagging), json!(analysis.plugins.engine.as_str())),
         row("running", val(&t.running), Json::Null),
         row("modules", json!(t.modules), Json::Null),
         row("marked", json!(t.marked.iter().map(|(tag, n)| format!("{tag} ×{n}")).collect::<Vec<_>>()), Json::Null),
         row("standard", json!(t.standards), Json::Null),
-        row("lang", val(&t.lang), json!({ "set": t.lang_set })),
+        row("lang", val(&t.lang), json!({ "set": val(&t.lang_set) })),
         row("title", val(&t.title), Json::Null),
         row("pdfversion", val(&t.pdfversion), Json::Null),
     ];
@@ -4273,12 +4308,7 @@ pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
         let given = (analysis.facts.expansions.iter())
             .filter(|e| e.name == call && e.span.file == at.file && (e.span.line, e.span.col) <= (at.line, at.col))
             .max_by_key(|e| (e.span.line, e.span.col))
-            .and_then(|e| {
-                e.arguments
-                    .iter()
-                    .map(|a| detokenize(a, &analysis.interner))
-                    .find(|a| keys.iter().any(|k| a.contains(k)))
-            });
+            .and_then(|e| e.arguments.iter().map(|a| analysis.spelled(a)).find(|a| keys.iter().any(|k| a.contains(k))));
         let mut record = place(analysis, at);
         record.insert("tag".into(), json!("option"));
         record.insert("name".into(), json!(package));
@@ -4343,7 +4373,7 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
     let execute = analysis.interner.lookup("ExecuteOptions");
     for e in analysis.facts.expansions.iter().filter(|e| Some(e.name) == execute) {
         let (Some(package), Some(list)) = (e.package, e.arguments.first()) else { continue };
-        let list = detokenize(list, &analysis.interner);
+        let list = analysis.spelled(list);
         let ran = list.split(',').filter_map(|o| Some(o.split('=').next()?.trim().to_string()));
         defaults.entry(analysis.interner.name(package).to_string()).or_default().extend(ran.filter(|o| !o.is_empty()));
     }
@@ -4391,6 +4421,18 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
     out
 }
 
+/// `package`'s own `\DeclareOption*`, not the kernel's `\let` resetting the handler at each load.
+pub(crate) fn declared_handler<'a>(
+    analysis: &'a Analysis,
+    package: &str,
+) -> Option<&'a crate::analysis::facts::Definition> {
+    analysis.facts.defs.iter().rev().find(|d| {
+        analysis.interner.name(d.name) == "default@ds"
+            && d.package.is_some_and(|p| analysis.interner.name(p) == package)
+            && !(d.tag == "alias" && is_kernel_file(analysis, d.span.file))
+    })
+}
+
 /// Whether `package`'s `\DeclareOption*` code takes options it does not name, other than by handing
 /// them to a key family or another package ([`option_handler`]): inputenc's `\inputencoding{\CurrentOption}`
 /// reads any encoding there is a file for. The kernel's own handlers (`\OptionNotUsed`,
@@ -4398,13 +4440,7 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
 fn takes_any_option(analysis: &Analysis, package: &str) -> bool {
     let body = |name: &str| analysis.interner.lookup(name).and_then(|s| analysis.env.meaning(s).as_macro().cloned());
     let refusers = [body("OptionNotUsed"), body("@unknownoptionerror")];
-    let handler = analysis.facts.defs.iter().rev().find(|d| {
-        // the package's own `\DeclareOption*`, not the kernel's `\let` resetting the handler at each load
-        analysis.interner.name(d.name) == "default@ds"
-            && d.package.is_some_and(|p| analysis.interner.name(p) == package)
-            && !(d.tag == "alias" && is_kernel_file(analysis, d.span.file))
-    });
-    let Some(mac) = handler.and_then(|d| d.mac.as_ref()) else { return false };
+    let Some(mac) = declared_handler(analysis, package).and_then(|d| d.mac.as_ref()) else { return false };
     let (families, passed) = option_handler(analysis, package);
     families.is_empty()
         && passed.is_empty()
@@ -4438,7 +4474,7 @@ pub fn option_values(analysis: &Analysis, package: &str, key: &str) -> Vec<Strin
     let mut out = BTreeSet::new();
     for def in &analysis.facts.defs {
         let Some(mac) = def.mac.as_ref() else { continue };
-        let body = detokenize(&mac.replacement_text, &analysis.interner);
+        let body = analysis.spelled(&mac.replacement_text);
         let name = analysis.interner.name(def.name);
         let ours = def.package.is_some_and(|p| packages.iter().any(|q| stem(q) == stem(analysis.interner.name(p))));
         if !ours {
@@ -4498,9 +4534,10 @@ pub(crate) fn handler_values(analysis: &Analysis, body: &str) -> BTreeSet<String
         // the prefix with the macros in it read as the text they hold (`\@lst` is `lst`)
         let mut known = true;
         let prefix = cs.replace_all(&c[1], |m: &regex::Captures| {
-            let text = analysis.interner.lookup(&m[1]).and_then(|s| {
-                Some(detokenize(&analysis.env.meaning(s).as_macro()?.replacement_text, &analysis.interner))
-            });
+            let text = analysis
+                .interner
+                .lookup(&m[1])
+                .and_then(|s| Some(analysis.spelled(&analysis.env.meaning(s).as_macro()?.replacement_text)));
             known &= text.is_some();
             text.unwrap_or_default()
         });
@@ -4526,7 +4563,7 @@ pub fn key_values(analysis: &Analysis, cmd: &str, key: &str) -> Vec<String> {
     });
     let Some(store) = store.filter(|s| s != key) else { return Vec::new() };
     let bodies = analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == store);
-    let bodies = bodies.filter_map(|d| Some(detokenize(&d.mac.as_ref()?.replacement_text, &analysis.interner)));
+    let bodies = bodies.filter_map(|d| Some(analysis.spelled(&d.mac.as_ref()?.replacement_text)));
     bodies.flat_map(|b| handler_values(analysis, &b)).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
@@ -4622,7 +4659,7 @@ fn option_family_names(analysis: &Analysis, package: &str, families: Vec<String>
 fn option_module(analysis: &Analysis, package: &str) -> String {
     let handler = ["sty", "cls"].iter().find_map(|ext| {
         let sym = analysis.interner.lookup(&format!("opt@handler@{package}.{ext}"))?;
-        let body = detokenize(&analysis.env.meaning(sym).as_macro()?.replacement_text, &analysis.interner);
+        let body = analysis.spelled(&analysis.env.meaning(sym).as_macro()?.replacement_text);
         let module = body.split_once('[')?.1.split_once(']')?.0.trim().trim_matches(['{', '}']).trim().to_string();
         (!module.is_empty()).then_some(module)
     });
@@ -4667,7 +4704,7 @@ pub(crate) fn option_families(analysis: &Analysis, package: &str) -> BTreeSet<St
     let ours = |p: Option<Sym>| p.is_some_and(|p| analysis.interner.name(p) == package);
     let names_package = |d: &crate::analysis::facts::Definition| {
         let Some(m) = d.mac.as_ref() else { return false };
-        let body = detokenize(&m.replacement_text, &analysis.interner);
+        let body = analysis.spelled(&m.replacement_text);
         let rest = body.trim_start().strip_prefix('\\').and_then(|b| b.split_once(['{', ' ']).map(|(_, r)| r));
         rest.is_some_and(|r| {
             r.trim_start().trim_start_matches('{').strip_prefix(package).is_some_and(|r| r.starts_with('}'))
@@ -4748,9 +4785,7 @@ pub(crate) fn option_handler(analysis: &Analysis, package: &str) -> (Vec<String>
     });
     let own = analysis.facts.defs.iter().filter(|d| d.package.is_some_and(|p| analysis.interner.name(p) == package));
     let bodies: Vec<(&str, String)> = own
-        .filter_map(|d| {
-            Some((analysis.interner.name(d.name), detokenize(&d.mac.as_ref()?.replacement_text, &analysis.interner)))
-        })
+        .filter_map(|d| Some((analysis.interner.name(d.name), analysis.spelled(&d.mac.as_ref()?.replacement_text))))
         .collect();
     let mut named: BTreeSet<&str> = BTreeSet::from(["\\CurrentOption"]);
     let mut passed: Vec<String> = Vec::new();
@@ -4841,6 +4876,12 @@ pub fn controls(analysis: &Analysis, name: &str, all: bool) -> Vec<Record> {
     };
     let mut out: Vec<Record> =
         switches(analysis, true).into_iter().filter(|r| r["tag"] == "switch" && named(r)).collect();
+    // it governs what the rows below list, as without a name
+    let counts = governed_counts(analysis, all);
+    for row in &mut out {
+        let sym = row["name"].as_str().and_then(|n| analysis.interner.lookup(crate::engine::tex::bare_name(n)));
+        row.insert("governs".into(), json!(sym.and_then(|s| counts.get(&s)).unwrap_or(&0)));
+    }
     for (cds, span, tag, name) in governed(analysis, all) {
         // One row names every switch asked for it depends on: an option may set several.
         let (mut means, mut detail) = (Vec::new(), Vec::new());
@@ -5636,12 +5677,29 @@ pub fn signature(
     probed(analysis, sym, Some(mac), Some(crate::analysis::probe::State::End)).filter(|p| p.complete).map(|p| p.spec)
 }
 
-/// `view` is `None` where a listing wants only the definition's own spec (ltcmd or parameter text);
-/// otherwise the probe says what a call reads. Both use one notation ([`crate::analysis::probe::raw_of`]).
-/// Whether a body ends in a command, which may read on past the call (`\sqrt␣` ends in `\sqrtsign`).
-fn hands_on(m: &crate::engine::tex::MacroDef) -> bool {
-    let last = m.replacement_text.iter().rev().find(|t| !t.is_space()).map(|t| t.tok);
-    matches!(last, Some(Tok::Cs(_) | Tok::Chr(_, crate::engine::tex::Catcode::Active)))
+/// Whether a body ends in a command, which may read on past the call (`\sqrt␣` ends in `\sqrtsign`). `\relax`
+/// reads nothing, nor do the digits of a number. A body that ends in a conditional ends where each
+/// arm does, unless an `\expandafter` carries one past the `\fi`.
+fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
+    use crate::engine::builtins::Primitive::{Else, ExpandAfter, Fi, Or, Relax};
+    let body: Vec<Tok> = m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect();
+    let prim = |t: &Tok| t.cs().and_then(|sym| analysis.env.meaning(sym).prim());
+    let reads = |t: &Tok| match t {
+        Tok::Cs(sym) => match prim(t) {
+            Some(p) => p != Relax,
+            None => crate::engine::scan::typed_range(analysis.interner.name(*sym)).is_none(),
+        },
+        Tok::Chr(_, catcode) => *catcode == Catcode::Active,
+        _ => false,
+    };
+    let part = |t: &Tok| matches!(prim(t), Some(Else | Or | Fi));
+    match body.last() {
+        Some(last) if prim(last) == Some(Fi) => {
+            body.iter().any(|t| prim(t) == Some(ExpandAfter))
+                || body.windows(2).any(|w| part(&w[1]) && !part(&w[0]) && reads(&w[0]))
+        }
+        last => last.is_some_and(reads),
+    }
 }
 
 /// A robust command's inner command (`\sqrt` is `\protect\sqrt␣`): the one that reads its arguments.
@@ -5666,6 +5724,8 @@ pub(crate) fn environment_name(analysis: &Analysis, sym: crate::engine::tex::Sym
     (halves || analysis.facts.defs.iter().any(|d| d.name == sym && d.tag == "environment")).then(|| name.to_string())
 }
 
+/// `view` is `None` where a listing wants only the definition's own spec (ltcmd or parameter text);
+/// otherwise the probe says what a call reads. Both use one notation ([`crate::analysis::probe::raw_of`]).
 fn probed(
     analysis: &Analysis,
     sym: crate::engine::tex::Sym,
@@ -5684,7 +5744,7 @@ fn probed(
     let own = mac
         .and_then(|m| crate::engine::tex::ArgSpec::from_parameter_text(&m.parameter_text, &analysis.interner))
         .map(|spec| crate::engine::tex::ArgSpec { raw: crate::analysis::probe::raw_of(&spec.items), ..spec });
-    let tail = mac.is_some_and(hands_on);
+    let tail = mac.is_some_and(|m| hands_on(analysis, m));
     let Some(at) = view else {
         return own.map(|spec| unprobed(spec, !tail));
     };
@@ -5735,12 +5795,14 @@ fn takes_of(
                 let inner = robust_inner(analysis, mac);
                 let reader = inner.as_ref().map_or(mac, |(_, m)| &**m);
                 // an environment's body grab ends what `\begin` reads: its end is seen
-                let seen =
-                    p.body || p.complete && !(p.spec.items.is_empty() && (p.error.is_some() || hands_on(reader)));
+                let seen = p.body
+                    || p.complete && !(p.spec.items.is_empty() && (p.error.is_some() || hands_on(analysis, reader)));
                 high = seen.then_some(arguments.count() as u8);
             }
             // unprobed: only a body ending in a command reads on past its own parameters
-            None => (low, high) = (mac.parameter_text.arity, (!hands_on(mac)).then_some(mac.parameter_text.arity)),
+            None => {
+                (low, high) = (mac.parameter_text.arity, (!hands_on(analysis, mac)).then_some(mac.parameter_text.arity))
+            }
         }
         // A call that was seen to read more than that settles it.
         if let Some((seen_low, seen_high)) = analysis.facts.shapes.get(&sym).map(|s| shape_bounds(s)) {
@@ -6119,7 +6181,7 @@ fn body_of(
     mac: Option<&crate::engine::tex::MacroDef>,
 ) -> (Json, bool) {
     match mac {
-        Some(m) => (json!(detokenize(&m.replacement_text, &analysis.interner)), false),
+        Some(m) => (json!(analysis.spelled(&m.replacement_text)), false),
         None => match analysis.env.meaning(sym) {
             // A name `\let` to a primitive (a `\newif` switch is `\iffalse`)
             // shows the primitive by its own name.
@@ -6531,6 +6593,7 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
         let one_of: Vec<Json> = texts.into_iter().map(|b| json!({ "line": def.span.line, "body": b })).collect();
         record.insert("one_of".into(), json!(one_of));
     }
+    insert_alternatives(&mut record, analysis, def);
     if primitive {
         record.insert("kind".into(), json!("primitive"));
     }
@@ -6978,10 +7041,38 @@ fn defs_reaching(analysis: &Analysis, sym: Sym, node: NodeId) -> Vec<&crate::ana
     defs
 }
 
+/// What the name may mean where the run ends, when paths that joined left it several meanings and `def` made one
+/// of them: every text in `body`, each with its line in `one_of`, and `defined` when a path left the name undefined.
+fn insert_alternatives(record: &mut Record, analysis: &Analysis, def: &crate::analysis::facts::Definition) {
+    let latest = || def_at(analysis, def.name, None).is_some_and(|d| d.node == def.node);
+    let Some(may) = analysis.env.slot(def.name).and_then(|b| b.may.clone()).filter(|_| latest()) else { return };
+    if may.iter().any(|m| matches!(m, Meaning::Undefined)) {
+        record.insert("defined".into(), json!("on some paths"));
+    }
+    let made = |mac: &crate::engine::tex::MacroDef| {
+        let same = |d: &&crate::analysis::facts::Definition| {
+            d.name == def.name && d.mac.as_ref().is_some_and(|m| m.replacement_text[..] == mac.replacement_text[..])
+        };
+        analysis.facts.defs.iter().rev().find(same).map(|d| d.span.line)
+    };
+    let mut one_of: Vec<(String, Option<u32>)> =
+        (may.iter().filter_map(|m| m.as_macro())).map(|m| (analysis.spelled(&m.replacement_text), made(m))).collect();
+    one_of.sort_by_key(|(_, line)| *line);
+    one_of.dedup_by(|a, b| a.0 == b.0);
+    if one_of.len() > 1 {
+        let bodies: Vec<&str> = one_of.iter().map(|(body, _)| body.as_str()).collect();
+        record.insert("body".into(), json!(bodies.join(" | ")));
+        // the one definition laid out is not the meaning
+        record.remove("pretty");
+        let rows: Vec<Json> = one_of.iter().map(|(body, line)| json!({ "line": line, "body": body })).collect();
+        record.insert("one_of".into(), json!(rows));
+    }
+}
+
 fn def_body(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> String {
     match site_alternatives(analysis, def.mac.as_deref()) {
         Some(texts) => format!("one of: {}", texts.join(" | ")),
-        None => def.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner)).unwrap_or_default(),
+        None => def.mac.as_ref().map(|m| analysis.spelled(&m.replacement_text)).unwrap_or_default(),
     }
 }
 
@@ -6993,7 +7084,7 @@ fn site_alternatives(analysis: &Analysis, mac: Option<&crate::engine::tex::Macro
     let name = analysis.interner.name(sym).strip_prefix(crate::analysis::machine::UNKNOWN_NAME)?;
     name.strip_prefix(crate::analysis::machine::explore::ONE_OF)?;
     let may = analysis.env.slot(sym)?.may.clone()?;
-    Some(may.iter().filter_map(|m| m.as_macro()).map(|m| detokenize(&m.replacement_text, &analysis.interner)).collect())
+    Some(may.iter().filter_map(|m| m.as_macro()).map(|m| analysis.spelled(&m.replacement_text)).collect())
 }
 
 /// The latest definition of `sym` at or before `boundary`; `None` for the
@@ -7147,10 +7238,10 @@ fn def_context_label(analysis: &Analysis, entries: &[(Vec<Sym>, Option<Sym>)]) -
 /// What a `\def`-family definition's replacement amounts to, for telling
 /// two definitions with the same meaning apart from two with different
 /// ones: a macro's own body, or a coarse tag for anything else (a register,
-/// a switch) satex does not detokenize.
+/// a switch) satex does not print.
 fn meaning_identity(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> String {
     match &def.mac {
-        Some(m) => detokenize(&m.replacement_text, &analysis.interner),
+        Some(m) => analysis.spelled(&m.replacement_text),
         None => format!("<{}>", def.tag),
     }
 }
@@ -7588,7 +7679,7 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
         if unprintable_name(analysis.interner.name(def.name)) {
             continue;
         }
-        let body = detokenize(&mac.replacement_text, &analysis.interner);
+        let body = analysis.spelled(&mac.replacement_text);
         if !body.contains(text) {
             continue;
         }
@@ -7609,7 +7700,7 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
         // A token register holds text rather than a number, and that text is
         // what it produces.
         let rendered = match &value {
-            crate::engine::value::Value::Toks(tokens) => detokenize(tokens, &analysis.interner),
+            crate::engine::value::Value::Toks(tokens) => analysis.spelled(tokens),
             other => other.render(),
         };
         if !rendered.contains(text) {
@@ -7647,7 +7738,7 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
     }
     for use_ in &analysis.facts.expansions {
         let name = analysis.interner.cs(use_.name);
-        let argument = use_.arguments.iter().map(|a| detokenize(a, &analysis.interner)).find(|a| a.contains(text));
+        let argument = use_.arguments.iter().map(|a| analysis.spelled(a)).find(|a| a.contains(text));
         let matched = match (name.contains(text), argument) {
             (_, Some(argument)) => argument,
             (true, None) => name.clone(),
@@ -7759,7 +7850,7 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
         _ => None,
     };
     let text = |sym: Option<Sym>| match sym.and_then(body) {
-        Some(m) => json!(detokenize(&m.replacement_text, &analysis.interner)),
+        Some(m) => json!(analysis.spelled(&m.replacement_text)),
         None => Json::Null,
     };
     // A choice's values are the keys stored one level below it (`/tcb/halign/left`, pgfmanual `.is choice`).
@@ -7844,7 +7935,7 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
             record.insert("default".into(), text(key.default));
             // the value the key was declared with, before the document set it (`regular polygon sides/.initial=5`)
             if let Some(first) = key.value.and_then(|v| analysis.facts.defs.iter().find(|d| d.name == v)) {
-                let first = first.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner));
+                let first = first.mac.as_ref().map(|m| analysis.spelled(&m.replacement_text));
                 record.insert("initial".into(), first.map_or(Json::Null, |f| json!(f)));
             }
             let choices = match handler {
@@ -7903,7 +7994,7 @@ fn l3keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
     let text = |root: &str, path: &str| {
         let sym = analysis.interner.lookup(&format!("key {root} > {path}"))?;
         let m = analysis.env.meaning(sym).as_macro()?.clone();
-        Some(detokenize(&m.replacement_text, &analysis.interner))
+        Some(analysis.spelled(&m.replacement_text))
     };
     let keys: BTreeMap<&str, Sym> = (0..analysis.interner.len() as u32)
         .map(Sym)
@@ -8056,7 +8147,7 @@ fn key_facts<'a>(
     record.insert("may".into(), json!(!defs.is_empty() && defs.iter().all(|d| !d.certain)));
     let run = index.first_run(analysis, sym).filter(|e| package.is_some() && e.package == package);
     // a value holding a parameter (`##1`) is a definition's text handed on, not a value the key ran with
-    let value = run.and_then(|e| e.arguments.first()).map(|v| detokenize(v, &analysis.interner).trim().to_string());
+    let value = run.and_then(|e| e.arguments.first()).map(|v| analysis.spelled(v).trim().to_string());
     // nor is a value the document gave as a load option (`\usepackage[paper=b5]{fmkv}` runs `paper`): the
     // package's processing of its option list runs the key with it
     let key = path.rsplit(['/', '@']).next().unwrap_or(path);
@@ -8138,7 +8229,7 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
             let spelled = format!("\\{} {{", analysis.interner.name(current));
             let from_body = parent.get(&current).into_iter().find_map(|&s| {
                 let m = analysis.env.meaning(s).as_macro()?.clone();
-                let body = detokenize(&m.replacement_text, &analysis.interner);
+                let body = analysis.spelled(&m.replacement_text);
                 let at = body.find(&spelled)? + spelled.len();
                 Some(body[at..].split('}').next()?.to_string())
             });
@@ -8146,7 +8237,7 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
             // no enclosing macro), not those a package made while it loaded (kvoptions' `\kvsetkeys{KVO}`).
             let calls =
                 calls.into_iter().filter(|e| e.within.is_some_and(|w| seen.contains(&w)) || e.package.is_none());
-            let texts = calls.into_iter().filter_map(|e| Some(detokenize(e.arguments.first()?, &analysis.interner)));
+            let texts = calls.into_iter().filter_map(|e| Some(analysis.spelled(e.arguments.first()?)));
             let mut found: Vec<String> = texts
                 .chain(from_body)
                 .flat_map(|text| {
@@ -8463,7 +8554,7 @@ fn keyval_rows<'a>(analysis: &'a Analysis, index: &KeyIndex<'a>, store: &str, fa
             });
             let default = default.filter(|_| !sentinel);
             record.insert("default".into(), default.map_or(Json::Null, |d| json!(d)));
-            let code = def.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner));
+            let code = def.mac.as_ref().map(|m| analysis.spelled(&m.replacement_text));
             // the words its code selects the value among, as a pgf or l3keys choice lists its values
             let choices = code.as_deref().map(|c| handler_values(analysis, c)).unwrap_or_default();
             put_nonempty(&mut record, "choices", choices.into_iter().collect());
@@ -8509,7 +8600,7 @@ fn stored_default(analysis: &Analysis, key: &str, text: &[Token]) -> Option<Stri
         .rev()
         .find(|&i| matches!(text[i].tok, Tok::Chr(_, Catcode::Begin)) && group_end(text, i + 1) == Some(close))?;
     let call = matches!(text.get(open.checked_sub(1)?)?.tok, Tok::Cs(s) if analysis.interner.name(s) == key);
-    call.then(|| detokenize(&text[open + 1..close], &analysis.interner))
+    call.then(|| analysis.spelled(&text[open + 1..close]))
 }
 
 /// Where the key stored as `sym` was declared: its first definition (a later `key=value` in the document

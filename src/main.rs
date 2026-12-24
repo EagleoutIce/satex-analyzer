@@ -1720,7 +1720,11 @@ fn safe_for(text: bool, t: &str) -> std::borrow::Cow<'_, str> {
 }
 
 fn rendered_owned(records: Vec<query::Record>, cli: &Cli, links: Links) -> String {
-    cli.format.render_owned(records, links, env!("CARGO_PKG_VERSION"))
+    let query = match &cli.command {
+        Some(Command::Query { name: Some(name), .. }) => query::Query::parse(name),
+        _ => None,
+    };
+    cli.format.render_owned(records, links, env!("CARGO_PKG_VERSION"), query.map_or(&[], query::Query::columns))
 }
 
 /// The documents to read when none is named: the roots in `dir`, each

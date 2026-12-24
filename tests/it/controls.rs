@@ -116,6 +116,9 @@ fn the_governs_count_is_the_number_of_rows() {
         let rows = governed(&analysis, "\\iffoo", all).len();
         assert!(rows > 0, "the switch governs something");
         assert_eq!(count, Some(serde_json::json!(rows)), "all: {all}");
+        // asked by name, the switch's own row says the same (it counted the kernel's rows too)
+        let own = query::controls(&analysis, "\\iffoo", all).into_iter().find(|r| r["tag"] == "switch");
+        assert_eq!(own.map(|r| r["governs"].clone()), count, "all: {all}");
     }
 }
 

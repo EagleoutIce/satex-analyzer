@@ -1113,6 +1113,11 @@ fn run_command(command: &str, limit: Option<usize>) -> Result<String, String> {
     }
     let stdout = satex_stdout(command, args)?;
     let stdout = String::from_utf8_lossy(&stdout);
+    // An example that answers nothing shows the reader nothing (queries.md printed an empty feature model).
+    let says = |line: &str| !matches!(line.trim(), "" | "features" | "document" | "optional" | "[]");
+    if !stdout.lines().any(says) {
+        return Err(format!("the example `{command}` has no results: name a document it answers for"));
+    }
     // Settings files above the repo and the user's own are local.
     let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let elsewhere = |line: &str| {

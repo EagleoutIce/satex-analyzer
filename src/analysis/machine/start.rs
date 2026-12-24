@@ -553,14 +553,7 @@ impl<'a> Machine<'a> {
         if names.is_empty() {
             return (first, later);
         }
-        let cache = crate::caches::format::enabled_cache_dir(cfg);
-        let exports = crate::caches::exports::Exports::of(
-            &first.distribution.roots,
-            cache.as_deref(),
-            &crate::caches::exports::definers(&first, &cfg.conventions.definers),
-        );
-        for (file, _) in exports.providers(&names).into_iter().take(3) {
-            let name = file.trim_end_matches(".sty").trim_end_matches(".cls").to_string();
+        for name in Machine::expected_first(&first, &names) {
             let mut with = cfg.clone();
             with.load.expect = vec![name.clone()];
             let mut second = Machine::analyze_once(source, path, &with);
@@ -583,6 +576,15 @@ impl<'a> Machine<'a> {
             return (second, later);
         }
         (first, later)
+    }
+
+    /// The installed files that define most of `names`, which the run `first` lacked: what may be expected loaded first.
+    pub(crate) fn expected_first(first: &Analysis, names: &[String]) -> Vec<String> {
+        let cache = crate::caches::format::enabled_cache_dir(&first.settings);
+        let definers = crate::caches::exports::definers(first, &first.settings.conventions.definers);
+        let exports = crate::caches::exports::Exports::of(&first.distribution.roots, cache.as_deref(), &definers);
+        let files = exports.providers(names).into_iter().take(3);
+        files.map(|(f, _)| f.trim_end_matches(".sty").trim_end_matches(".cls").to_string()).collect()
     }
 
     /// The build as latexmk runs it (challenge 11): runs until the files read back
@@ -1286,7 +1288,7 @@ impl<'a> Machine<'a> {
     /// The directory a run of the file at `path` reads from. `-f doc.tex`
     /// has an empty parent, not a missing one, so the filter is what keeps
     /// a bare name rooted at the working directory.
-    pub(super) fn base_of(path: Option<&Path>) -> PathBuf {
+    pub(crate) fn base_of(path: Option<&Path>) -> PathBuf {
         path.and_then(|p| p.parent().map(Path::to_path_buf))
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())

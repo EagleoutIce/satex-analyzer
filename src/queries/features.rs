@@ -6,22 +6,24 @@ use std::fmt::Write as _;
 
 use serde_json::{Value as Json, json};
 
-use crate::analysis::machine::Analysis;
-use crate::queries::interface::{Key, effects, interface};
+use crate::analysis::machine::{Analysis, Machine, REGISTER_PREFIX};
+use crate::engine::builtins::LoadKind;
+use crate::engine::tex::Meaning;
+use crate::queries::interface::{Dialect, Key, effects, fingerprint, interface, stem};
 use crate::queries::query::{Record, place};
 
 /// `satex query feature-model PKG…`: one record per feature of each named package, or of the
-/// packages the main file loads (the main file itself when it is one).
-pub fn feature_model(analysis: &Analysis, names: &[String]) -> Vec<Record> {
+/// packages the main file loads (the main file itself when it is one). Fails for a name no package or class has.
+pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record>, String> {
     let packages: Vec<String> = match names {
         [] => {
             let main = analysis.main_file;
             let own = analysis.file_name(main);
-            let stem = std::path::Path::new(own).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
             if own.ends_with(".sty") || own.ends_with(".cls") {
-                vec![stem.to_string()]
+                vec![own.to_string()]
             } else {
                 let loads = analysis.facts.loads.iter().filter(|l| l.span.file == main && l.file.is_some());
+                let loads = loads.filter(|l| l.kind.is_package() || l.kind == LoadKind::Class);
                 let mut seen = BTreeSet::new();
                 loads.map(|l| l.name.clone()).filter(|n| seen.insert(n.clone())).collect()
             }
@@ -30,30 +32,119 @@ pub fn feature_model(analysis: &Analysis, names: &[String]) -> Vec<Record> {
     };
     let mut out = Vec::new();
     for package in packages {
-        out.extend(model(analysis, &package));
+        out.extend(model(analysis, &package)?);
     }
-    out
+    Ok(out)
 }
 
-/// The records of `package`'s model: its keys, internal ones aside, with their [`effects`].
-fn model(analysis: &Analysis, package: &str) -> Vec<Record> {
+/// The run of a document that loads `package` alone, without options: what a package offers and how its
+/// features act is the package's, the same for every document. `None` where no such file is found.
+///
+/// A file that uses names it never defines (a beamer theme) is loaded after what defines them, as
+/// `load.expect_detect` does for a file analyzed itself, or under the document's class where that defines them.
+fn alone(document: &Analysis, package: &str) -> Option<Analysis> {
+    let root = stem(package);
+    let load = document.facts.loads.iter().find(|l| stem(&l.name) == root && l.file.is_some());
+    let mut resolver = crate::engine::loader::Resolver::for_project(&document.settings, &document.project);
+    let dir = Machine::base_of(Some(document.main_path()));
+    let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, &dir).is_some();
+    let class = match load.map(|l| l.kind) {
+        Some(kind) => kind == LoadKind::Class,
+        None if package.ends_with(".cls") => true,
+        None => !is(root, LoadKind::Package) && !package.ends_with(".sty"),
+    };
+    if !is(root, if class { LoadKind::Class } else { LoadKind::Package }) {
+        return None;
+    }
+    let mut cfg = document.settings.clone();
+    (cfg.engine, cfg.record_arguments, cfg.trace) = (Some(document.plugins.engine), true, false);
+    cfg.limits.build_runs = 1;
+    let around = match cfg.load.alone.is_empty() {
+        true => "article".to_string(),
+        false => cfg.load.alone.clone(),
+    };
+    let run = |before: &str| {
+        let source = match class {
+            true => format!("{before}\\documentclass{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
+            false => format!("{before}\\usepackage{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
+        };
+        Machine::analyze(&source, Some(&dir.join("satex-feature-model.tex")), &cfg)
+    };
+    let under = |class: &str| format!("\\documentclass{{{class}}}\n");
+    let missing = |a: &Analysis| -> Vec<String> {
+        let undefined = a.facts.expansions.iter().filter(|e| e.meaning.undefined() && e.cds.is_empty());
+        let own = undefined.filter(|e| e.package.is_some_and(|p| stem(a.interner.name(p)) == root));
+        own.map(|e| a.interner.name(e.name).to_string()).collect::<BTreeSet<_>>().into_iter().collect()
+    };
+    let mut best = run(&if class { String::new() } else { under(&around) });
+    let mut names = missing(&best);
+    if names.is_empty() || class {
+        return Some(best);
+    }
+    let own = document.facts.loads.iter().find(|l| l.kind == LoadKind::Class && l.name != around);
+    let mut before: Vec<String> = own.filter(|_| load.is_some()).map(|l| under(&l.name)).into_iter().collect();
+    before.extend(Machine::expected_first(&best, &names).into_iter().map(|name| match is(&name, LoadKind::Class) {
+        true => under(&name),
+        false => format!("{}\\RequirePackage{{{name}}}\n", under(&around)),
+    }));
+    for text in before {
+        let second = run(&text);
+        let left = missing(&second);
+        if left.len() < names.len() {
+            (best, names) = (second, left);
+        }
+    }
+    Some(best)
+}
+
+/// The records of `package`'s model: its keys, internal ones aside, with their [`effects`], from the run that
+/// loads it [`alone`]. Only `value` and `applied` are `document`'s.
+fn model(document: &Analysis, package: &str) -> Result<Vec<Record>, String> {
+    let run = alone(document, package).ok_or_else(|| format!("no package or class `{package}` is found"))?;
+    let (analysis, package) = (&run, stem(package));
     let keys: Vec<Key> = interface(analysis, package).into_iter().filter(|k| !k.internal).collect();
     let effects = effects(analysis, package, &keys);
-    let names = |set: &BTreeSet<usize>| json!(set.iter().map(|&j| keys[j].id.clone()).collect::<Vec<_>>());
+    // A switch's two values stand below it only where setting it to `false` does more than undo `true`.
+    let by_id: BTreeMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
+    let acts = |i: usize| {
+        let (e, id) = (&effects, &keys[i].id);
+        !(e.implies[i].is_empty() && e.excludes[i].is_empty() && e.may_exclude[i].is_empty())
+            || !(e.loads[i].is_empty() && e.passes[i].is_empty() && e.errors[i].is_empty())
+            || by_id.keys().any(|k| k.starts_with(&format!("{id}/")))
+    };
+    let wrong = |i: usize| keys[i].guessed && !effects.errors[i].is_empty();
+    let shown = |i: &usize| {
+        let k = &keys[*i];
+        if wrong(*i) {
+            return false;
+        }
+        let up = by_id.get(k.parent.as_str()).filter(|&&p| k.kind == "choice" && keys[p].ty == "bool");
+        up.is_none_or(|_| by_id.get(format!("{}/false", k.parent).as_str()).is_some_and(|&f| acts(f)))
+    };
+    let shown: BTreeSet<usize> = (0..keys.len()).filter(shown).collect();
+    let names = |set: &BTreeSet<usize>| {
+        // the value of a switch shown as one feature is the switch
+        let of = |&j: &usize| if shown.contains(&j) { keys[j].id.clone() } else { keys[j].parent.clone() };
+        json!(set.iter().map(of).collect::<BTreeSet<_>>())
+    };
+    let used = document.facts.loads.iter().find(|l| stem(&l.name) == package && l.file.is_some());
     let mut records = Vec::new();
-    for (i, key) in keys.iter().enumerate() {
+    for (i, key) in keys.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
         let mut record = place(analysis, key.span);
+        let taken = |c: &&String| by_id.get(format!("{}/{c}", key.id).as_str()).is_none_or(|&v| !wrong(v));
+        let choices: Vec<&String> = key.choices.iter().filter(taken).collect();
         record.insert("package".into(), json!(package));
         record.insert("feature".into(), json!(key.id));
         record.insert("parent".into(), json!(key.parent));
         record.insert("kind".into(), json!(key.kind));
         record.insert("type".into(), json!(key.ty));
         record.insert("default".into(), key.default.as_ref().map_or(Json::Null, |d| json!(d)));
-        record.insert("choices".into(), json!(key.choices));
+        record.insert("choices".into(), json!(choices));
         record.insert("implies".into(), names(&effects.implies[i]));
         record.insert("applies".into(), json!(effects.applies[i]));
         record.insert("overrides".into(), names(&effects.overrides[i]));
         record.insert("excludes".into(), names(&effects.excludes[i]));
+        record.insert("may_exclude".into(), names(&effects.may_exclude[i]));
         // the groups it is in, by the names their keys write, and the keys of those groups
         let groups = effects.group_of[i].iter().map(|&g| &effects.groups[g]);
         record.insert("group".into(), json!(groups.clone().map(|(names, _)| names.join(" ")).collect::<Vec<_>>()));
@@ -63,108 +154,61 @@ fn model(analysis: &Analysis, package: &str) -> Vec<Record> {
         record.insert("initial".into(), json!(key.initial));
         record.insert("usage".into(), effects.usage[i].map_or(Json::Null, |u| json!(u)));
         record.insert("sets".into(), json!(effects.sets[i]));
-        let (governs, loads) = governed(analysis, &effects.sets[i]);
-        let mut all_loads = effects.loads[i].clone();
-        all_loads.extend(loads.into_iter().filter(|l| !effects.loads[i].contains(l)));
-        record.insert("loads".into(), json!(all_loads));
-        record.insert("governs".into(), json!(governs));
+        record.insert("loads".into(), json!(effects.loads[i]));
+        record.insert("passes".into(), json!(effects.passes[i]));
+        record.insert("governs".into(), json!(effects.governs[i]));
         record.insert("errors".into(), json!(effects.errors[i]));
         record.insert("effects".into(), json!(effects.how[i]));
-        record.insert("value".into(), json!(effects.values[i]));
-        record.insert("applied".into(), json!(key.applied.iter().map(|&at| place(analysis, at)).collect::<Vec<_>>()));
+        let untried = effects.untried[i].len();
+        if untried > 0 {
+            let said = format!("not tried together with {untried} others (`limits.feature_steps`)");
+            record.insert("note".into(), json!(said));
+        }
+        record.insert("value".into(), json!(used.map_or_else(Vec::new, |_| held(document, &effects.stores[i]))));
+        record.insert("applied".into(), json!(applied(document, analysis, package, key)));
         record.insert("may".into(), json!(key.may));
         records.push(record);
     }
-    records
+    Ok(records)
 }
 
-/// What the package's code does in the arms the switches a feature `sets` take (`\\ifx=true`): the names
-/// it defines there and the packages it loads. pka's `draft` sets `\\ifpkadraft` true, under which the
-/// package defines `\\pkamode` and loads xcolor. The run decided those conditionals at load and keeps no
-/// dependency on them, so the arms are read off the switch's file: from each `\\ifx` to its `\\else` and
-/// `\\fi` (tex.web § 498), conditionals nested inside counted. Code a decided arm skipped defines nothing
-/// the run saw, so only the arm the document took names any.
-fn governed(analysis: &Analysis, sets: &[String]) -> (Vec<String>, Vec<String>) {
-    let (mut names, mut loads) = (Vec::new(), Vec::new());
-    for (switch, taken) in sets.iter().filter_map(|s| {
-        let (name, value) = s.strip_prefix('\\')?.split_once('=')?;
-        Some((name, value == "true"))
-    }) {
-        let Some(sym) = analysis.interner.lookup(switch) else { continue };
-        let Some(file) = analysis.facts.defs.iter().find(|d| d.name == sym).map(|d| d.span.file) else { continue };
-        let Ok(text) = crate::project::overlay::read_to_string(std::path::Path::new(analysis.file_name(file))) else {
-            continue;
-        };
-        let arms = arms(&text, switch, taken);
-        let inside = |span: crate::engine::tex::Span| {
-            span.file == file && arms.iter().any(|(from, to)| (*from..*to).contains(&(span.line, span.col)))
-        };
-        for d in analysis.facts.defs.iter().filter(|d| d.name != sym && inside(d.span)) {
-            let name = analysis.interner.cs(d.name);
-            if !names.contains(&name) {
-                names.push(name);
+/// `\name=value` for each of `names` as `document` leaves it.
+fn held(document: &Analysis, names: &[String]) -> Vec<String> {
+    let value = |name: &String| {
+        let bare = name.strip_prefix('\\').unwrap_or(name);
+        let sym = document.interner.lookup(bare);
+        // a register's name stands for the slot that holds its value
+        let slot = sym.and_then(|s| match document.env.meaning(s) {
+            Meaning::Register(kind, n) if !kind.is_constant() => {
+                document.interner.lookup(&format!("{REGISTER_PREFIX}{}{n}", kind.as_str()))
             }
-        }
-        for l in analysis.facts.loads.iter().filter(|l| inside(l.span)) {
-            if !loads.contains(&l.name) {
-                loads.push(l.name.clone());
-            }
-        }
-    }
-    (names, loads)
+            _ => Some(s),
+        });
+        let value = slot.map_or("undefined".into(), |s| fingerprint(document, &document.env, s));
+        format!("{name}={}", crate::linter::shared::readable(&value))
+    };
+    names.iter().map(value).collect()
 }
 
-/// The places (line, column, from 1) of `text`'s arms of `\\switch` its value `taken` selects: after the
-/// test to the `\\else` (or `\\fi`), or after the `\\else` to the `\\fi`. Comments are skipped, and the
-/// switch's own `\\newif` is no test.
-fn arms(text: &str, switch: &str, taken: bool) -> Vec<((u32, u32), (u32, u32))> {
-    let mut words: Vec<(String, (u32, u32))> = Vec::new();
-    for (n, line) in text.lines().enumerate() {
-        let line = line
-            .char_indices()
-            .find(|&(i, c)| c == '%' && !line[..i].ends_with('\\'))
-            .map_or(line, |(i, _)| &line[..i]);
-        let mut chars = line.char_indices().peekable();
-        while let Some((i, c)) = chars.next() {
-            if c != '\\' {
-                continue;
-            }
-            let mut end = i + 1;
-            while let Some(&(j, d)) = chars.peek() {
-                if !(d.is_ascii_alphabetic() || d == '@') {
-                    break;
-                }
-                end = j + d.len_utf8();
-                chars.next();
-            }
-            if end > i + 1 {
-                words.push((line[i + 1..end].to_string(), (n as u32 + 1, i as u32 + 1)));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for (at, (word, from)) in words.iter().enumerate() {
-        if word != switch || at > 0 && words[at - 1].0 == "newif" {
-            continue;
-        }
-        let (mut depth, mut start, mut arm) = (0, taken.then_some(*from), None);
-        for (word, place) in &words[at + 1..] {
-            match word.as_str() {
-                w if w.starts_with("if") && w != "ifthenelse" => depth += 1,
-                "fi" if depth > 0 => depth -= 1,
-                "else" if depth == 0 => {
-                    arm = start.map(|s| (s, *place));
-                    start = (!taken).then_some(*place);
-                }
-                "fi" => {
-                    out.extend(arm.or(start.map(|s| (s, *place))));
-                    break;
-                }
-                _ => {}
-            }
-        }
-    }
-    out
+/// The places `document` sets `key`: the load that gave the option, and each call outside the package's own
+/// files that ran its code.
+fn applied(document: &Analysis, run: &Analysis, package: &str, key: &Key) -> Vec<Json> {
+    let option = key.id.strip_prefix(&format!("{package}/")).filter(|_| key.kind == "option");
+    let loads = (document.facts.loads.iter()).filter(|l| {
+        // a class's options are global: every package that declares one takes it (clsguide § 4.4)
+        stem(&l.name) == package || l.kind == LoadKind::Class && key.dialect == Dialect::Option
+    });
+    let given = loads.filter(|l| {
+        l.options.iter().any(|o| option.is_some_and(|name| o.split('=').next().is_some_and(|o| o.trim() == name)))
+    });
+    let mut places: Vec<_> = given.map(|l| l.call.unwrap_or(l.span)).collect();
+    let code = key.code.and_then(|c| document.interner.lookup(run.interner.name(c)));
+    let own = document.facts.loads.iter().find(|l| stem(&l.name) == package).and_then(|l| l.file);
+    let calls = document.facts.expansions.iter().filter(|e| Some(e.name) == code && key.dialect != Dialect::Option);
+    places.extend(calls.map(|e| e.span).filter(|s| document.project_file(s.file) && own != Some(s.file)));
+    let mut seen = BTreeSet::new();
+    places.retain(|s| seen.insert((s.file, s.line, s.col)));
+    places.into_iter().map(|at| json!(place(document, at))).collect()
 }
 
 /// The text of field `f`, empty where it is none.
@@ -172,9 +216,40 @@ fn text(r: &Record, f: &str) -> String {
     r.get(f).and_then(Json::as_str).unwrap_or_default().to_string()
 }
 
-/// `id` as a quoted name of UVL or Graphviz.
+/// `id` as a quoted name of Graphviz.
 fn quote(id: &str) -> String {
-    format!("\"{}\"", id.replace('"', "'"))
+    format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The names of the features in UVL, whose quoted names hold no quote, dot or line end (the grammar's
+/// `ID_NOT_STRICT`): those become `_`, told apart by a number where two features would be one.
+fn uvl_names(ids: impl Iterator<Item = String>) -> BTreeMap<String, String> {
+    let mut used = BTreeSet::new();
+    let mut out = BTreeMap::new();
+    for id in ids {
+        let name = id.replace(['"', '.', '\n', '\r'], "_");
+        let unique = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name}_{n}")));
+        let name = unique.into_iter().find(|n| !used.contains(n)).expect("numbers do not end");
+        used.insert(name.clone());
+        out.entry(id).or_insert(format!("\"{name}\""));
+    }
+    out
+}
+
+/// `key` with `value` as a UVL attribute. Its strings hold no quote and are not empty: an empty one is the bare key.
+fn attribute(key: &str, value: &str) -> String {
+    match value.is_empty() {
+        true => key.to_string(),
+        false => format!("{key} '{}'", value.replace('\'', "\u{2019}").replace(['\n', '\r'], " ")),
+    }
+}
+
+/// How two features are tied, and whether surely.
+struct Tie {
+    from: String,
+    to: String,
+    rel: &'static str,
+    sure: bool,
 }
 
 /// The model as UVL (the Universal Variability Language) or Graphviz: the tree of features with
@@ -192,92 +267,134 @@ pub fn render(records: &[Record], dot: bool) -> String {
             roots.push(package);
         }
     }
-    let mut out = String::new();
-    let mut constraints: Vec<(String, String, &str, bool)> = Vec::new();
+    let ids: BTreeSet<String> = records.iter().map(|r| text(r, "feature")).collect();
+    let mut ties: Vec<Tie> = Vec::new();
+    // what it hands a package the model does not cover, or an option that package does not declare
+    let mut passed: Vec<(String, String)> = Vec::new();
     for r in records {
-        let exact = text(r, "effects") == "exact";
-        for (field, rel) in [("implies", "=>"), ("excludes", "excludes"), ("overrides", "overrides")] {
-            for other in list(r, field) {
-                // a symmetric relation once
-                if rel != "=>" && other < text(r, "feature") {
+        let (from, exact) = (text(r, "feature"), text(r, "effects") == "exact");
+        for (field, rel, sure) in [
+            ("implies", "=>", exact),
+            ("excludes", "excludes", true),
+            ("may_exclude", "excludes", false),
+            ("overrides", "overrides", exact),
+        ] {
+            for to in list(r, field) {
+                // a symmetric relation once, and none to a feature a filter left out
+                if (rel != "=>" && to < from) || !ids.contains(&to) {
                     continue;
                 }
-                constraints.push((text(r, "feature"), other, rel, exact || rel == "excludes"));
+                ties.push(Tie { from: from.clone(), to, rel, sure });
+            }
+        }
+        for pass in list(r, "passes") {
+            let Some((package, options)) = pass.split_once(": ") else { continue };
+            for option in options.split(", ") {
+                let to = format!("{package}/{option}");
+                match ids.contains(&to) {
+                    true => ties.push(Tie { from: from.clone(), to, rel: "=>", sure: exact }),
+                    false => passed.push((from.clone(), to)),
+                }
             }
         }
     }
     if dot {
         // not prose: Graphviz statements
-        out.push_str("digraph features {\n  rankdir=LR;\n  node [shape=box, fontname=\"monospace\"];\n");
+        let mut out = String::from("digraph features {\n  rankdir=LR;\n  node [shape=box, fontname=\"monospace\"];\n");
         for root in &roots {
             let _ = writeln!(out, "  {} [shape=folder];", quote(root)); // not prose: Graphviz
         }
         for r in records {
             let id = text(r, "feature");
-            let label = format!("{}\\n{}", id.rsplit('/').next().unwrap_or(&id), text(r, "type"));
+            let last = id.strip_prefix(&format!("{}/", text(r, "parent"))).unwrap_or(&id);
+            let last = quote(last);
+            let label = format!("{}\\n{}\"", &last[..last.len() - 1], text(r, "type"));
             let style = if text(r, "effects") == "unknown" { ", style=dashed" } else { "" };
-            let _ = writeln!(out, "  {} [label={}{style}];", quote(&id), quote(&label)); // not prose: Graphviz
+            let _ = writeln!(out, "  {} [label={label}{style}];", quote(&id)); // not prose: Graphviz
             let _ = writeln!(out, "  {} -> {};", quote(&text(r, "parent")), quote(&id)); // not prose: Graphviz
         }
-        for (a, b, rel, sure) in constraints {
+        for Tie { from, to, rel, sure } in ties {
             let (color, dir) = match rel {
                 "=>" => ("blue", "forward"),
                 "excludes" => ("red", "none"),
                 _ => ("orange", "none"),
             };
-            let style = if sure { "solid" } else { "dashed" };
+            // overriding is no constraint: both may be given
+            let style = if sure && rel != "overrides" { "solid" } else { "dashed" };
             let _ = writeln!(
                 out,
                 "  {} -> {} [color={color}, dir={dir}, style={style}, label=\"{rel}\"];", // not prose: Graphviz
-                quote(&a),
-                quote(&b)
+                quote(&from),
+                quote(&to)
             );
         }
         out.push_str("}\n");
         return out;
     }
-    fn tree(out: &mut String, children: &BTreeMap<String, Vec<&Record>>, id: &str, depth: usize) {
-        let Some(kids) = children.get(id) else { return };
-        let choice = kids.iter().all(|k| text(k, "kind") == "choice");
-        let _ = writeln!(out, "{}{}", "    ".repeat(depth), if choice { "alternative" } else { "optional" });
-        for k in kids {
-            let id = text(k, "feature");
-            let typed = match text(k, "type").as_str() {
-                "value" | "style" => "String ",
-                _ => "",
-            };
-            let mut attributes = Vec::new();
-            if let Some(d) = k.get("default").and_then(Json::as_str) {
-                attributes.push(format!("default '{}'", d.replace('\'', "\\'")));
+    let names = uvl_names(roots.iter().cloned().chain(records.iter().map(|r| text(r, "feature"))));
+    fn tree(
+        out: &mut String,
+        children: &BTreeMap<String, Vec<&Record>>,
+        names: &BTreeMap<String, String>,
+        id: &str,
+        depth: usize,
+    ) {
+        // the values of a key are alternatives, the keys below it are options
+        let (values, keys): (Vec<&Record>, Vec<&Record>) =
+            children.get(id).into_iter().flatten().copied().partition(|k| text(k, "kind") == "choice");
+        for (kids, word) in [(values, "alternative"), (keys, "optional")] {
+            if !kids.is_empty() {
+                let _ = writeln!(out, "{}{word}", "    ".repeat(depth));
             }
-            if k.get("initial").and_then(Json::as_bool) == Some(true) {
-                attributes.push("initial true".into());
+            for k in kids {
+                let id = text(k, "feature");
+                let typed = match (text(k, "type").as_str(), text(k, "kind").as_str()) {
+                    (_, "choice") => "",
+                    ("value" | "style", _) => "String ",
+                    _ => "",
+                };
+                let mut attributes = Vec::new();
+                let name = &names[&id];
+                if name[1..name.len() - 1] != id {
+                    attributes.push(attribute("name", &id));
+                }
+                if let Some(d) = k.get("default").and_then(Json::as_str) {
+                    attributes.push(attribute("default", d));
+                }
+                if k.get("initial").and_then(Json::as_bool) == Some(true) {
+                    attributes.push("initial true".into());
+                }
+                if let Some(u) = k.get("usage").and_then(Json::as_str) {
+                    attributes.push(attribute("usage", u));
+                }
+                if text(k, "effects") == "unknown" {
+                    attributes.push("unknown".into());
+                }
+                let attrs =
+                    if attributes.is_empty() { String::new() } else { format!(" {{{}}}", attributes.join(", ")) };
+                let _ = writeln!(out, "{}{typed}{name}{attrs}", "    ".repeat(depth + 1));
+                tree(out, children, names, &id, depth + 2);
             }
-            if let Some(u) = k.get("usage").and_then(Json::as_str) {
-                attributes.push(format!("usage '{u}'"));
-            }
-            if text(k, "effects") == "unknown" {
-                attributes.push("unknown".into());
-            }
-            let attrs = if attributes.is_empty() { String::new() } else { format!(" {{{}}}", attributes.join(", ")) };
-            let _ = writeln!(out, "{}{typed}{}{attrs}", "    ".repeat(depth + 1), quote(&id));
-            tree(out, children, &id, depth + 2);
         }
     }
-    out.push_str("features\n");
+    let mut out = String::from("features\n");
     match roots.as_slice() {
         [one] => {
-            let _ = writeln!(out, "    {}", quote(one));
-            tree(&mut out, &children, one, 2);
+            let _ = writeln!(out, "    {}", names[one]);
+            tree(&mut out, &children, &names, one, 2);
         }
         many => {
-            out.push_str("    document\n        optional\n");
+            out.push_str("    document\n");
+            if !many.is_empty() {
+                out.push_str("        optional\n");
+            }
             for root in many {
-                let _ = writeln!(out, "            {}", quote(root));
-                tree(&mut out, &children, root, 4);
+                let _ = writeln!(out, "            {}", names[root]);
+                tree(&mut out, &children, &names, root, 4);
             }
         }
     }
+    let mut lines: Vec<String> = Vec::new();
     // the groups of keys the last given of holds, once each
     let mut groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for r in records {
@@ -285,24 +402,36 @@ pub fn render(records: &[Record], dot: bool) -> String {
             groups.entry(format!("{}/{g}", text(r, "package"))).or_default().insert(text(r, "feature"));
         }
     }
-    if !constraints.is_empty() || !groups.is_empty() {
+    for (g, members) in &groups {
+        let members: Vec<&str> = members.iter().map(|m| names[m].as_str()).collect();
+        lines.push(format!("// one holds, the last set ({g}): {}", members.join(" | ")));
+    }
+    for r in records {
+        // what always errs is no choice a document has
+        let wrong = list(r, "errors");
+        if let (Some(error), "exact", id) = (wrong.first(), text(r, "effects").as_str(), text(r, "feature")) {
+            lines.push(format!("!{} // {}", names[&id], error.replace(['\n', '\r'], " ")));
+        }
+    }
+    for Tie { from, to, rel, sure } in &ties {
+        let (a, b) = (&names[from], &names[to]);
+        // two keys that override each other may both be given: no constraint, the later one wins
+        lines.push(match (*rel, sure) {
+            ("=>", true) => format!("{a} => {b}"),
+            ("=>", false) => format!("// may: {a} => {b}"),
+            ("excludes", true) => format!("!({a} & {b})"),
+            ("excludes", false) => format!("// may: !({a} & {b})"),
+            _ => format!("// overrides: {a} {b}"),
+        });
+    }
+    lines.extend(passed.iter().map(|(a, b)| format!("// passes: {} {}", names[a], quote(b))));
+    // a section of comments alone is empty, which the grammar has none of
+    let rules = lines.iter().any(|l| !l.starts_with("//"));
+    if rules {
         out.push_str("constraints\n");
     }
-    for (g, members) in &groups {
-        let members: Vec<String> = members.iter().map(|m| quote(m)).collect();
-        let _ = writeln!(out, "    // one holds, the last set ({g}): {}", members.join(" | "));
-    }
-    if !constraints.is_empty() {
-        for (a, b, rel, sure) in constraints {
-            // two keys that override each other may both be given: no constraint, the later one wins
-            let rule = match rel {
-                "=>" => format!("{} => {}", quote(&a), quote(&b)),
-                "excludes" => format!("!({} & {})", quote(&a), quote(&b)),
-                _ => format!("// overrides: {} {}", quote(&a), quote(&b)),
-            };
-            let may = if sure || rel == "overrides" { "" } else { "// may: " };
-            let _ = writeln!(out, "    {may}{rule}");
-        }
+    for line in &lines {
+        let _ = writeln!(out, "    {line}");
     }
     out
 }

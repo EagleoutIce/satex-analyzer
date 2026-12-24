@@ -1,0 +1,30 @@
+\ProvidesPackage{fmrel}[2026/01/01 v1 feature model fixture: what options do beyond a switch]
+\newif\iffmrel@draft
+\newif\iffmrel@color
+\newdimen\fmrel@width
+\def\fmrel@lang{en}
+\DeclareOption{draft}{\fmrel@drafttrue}
+\DeclareOption{final}{\fmrel@draftfalse}
+\DeclareOption{color}{\fmrel@colortrue}
+\DeclareOption{mono}{\fmrel@colorfalse}
+\DeclareOption{print}{\ExecuteOptions{mono,final}}
+\DeclareOption{german}{\def\fmrel@lang{de}\PassOptionsToPackage{ngerman}{babel}}
+\DeclareOption{wide}{\def\fmrel@tmp{x}\ifx\fmrel@tmp\@empty\else\fmrel@width=2cm\fi}
+\DeclareOption{narrow}{\def\fmrel@tmp{y}\ifx\fmrel@tmp\@empty\else\fmrel@width=1cm\fi}
+\DeclareOption{strict}{\iffmrel@draft\PackageError{fmrel}{strict excludes draft}{}\fi}
+\DeclareOption*{\PackageWarning{fmrel}{Unknown option \CurrentOption}}
+\ExecuteOptions{color,final}
+\ProcessOptions\relax
+\iffmrel@draft
+  \RequirePackage{fmdep}%
+  \newcommand\fmrel@note[1]{[#1]}
+  \iffmrel@color\else\PackageError{fmrel}{draft needs color}{}\fi
+\else
+  \newcommand\fmrel@note[1]{}
+\fi
+\AtBeginDocument{\ifdim\fmrel@width>0pt \def\fmrel@late{\the\fmrel@width}\fi}
+\RequirePackage{keyval}
+\define@key{fmrel}{frame}[true]{\csname fmrel@frame#1\endcsname}
+\def\fmrel@frametrue{\let\fmrel@frame\@empty}
+\def\fmrel@framefalse{\let\fmrel@frame\relax\RequirePackage{fmdep}}
+\endinput

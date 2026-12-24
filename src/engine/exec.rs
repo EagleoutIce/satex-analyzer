@@ -637,7 +637,7 @@ fn with_primitives<R>(engine: crate::project::config::Engine, f: impl FnOnce(&Pr
 
 /// The engine's one name for a primitive, or `None` when several share the
 /// modeled meaning.
-fn primitive_name(engine: crate::project::config::Engine, p: Primitive) -> Option<String> {
+pub(crate) fn primitive_name(engine: crate::project::config::Engine, p: Primitive) -> Option<String> {
     with_primitives(engine, |all| all.names.get(&p).cloned().flatten())
 }
 

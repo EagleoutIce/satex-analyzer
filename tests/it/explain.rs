@@ -1627,3 +1627,65 @@ fn a_robust_command_argument_is_no_definition_body() {
     let record = explain_one(&analysis, "rob");
     assert!(!format!("{record:?}").contains("definition body"), "{record:?}");
 }
+
+/// Every query prints a value the run does not know by what it knows of it, a set of texts `{a|b}`, a number
+/// `⟨0 to 9⟩`, else `⟨?⟩` or `…`: never satex's own name for it, a debug form or JSON.
+///
+/// Intuition: the reader asks what `\val` may be, and `\^^Bunknown digits:0..9#5.5.0` is no answer. Pins `explain`
+/// printing that name and the last arm of an undecided `\who` as its body, and `tagging` printing
+/// `{"kind":"text","text":"active"}`. The document has each kind of unknown: a set, a number, a dimension, typed text,
+/// a name built around one, and a name one path alone defines.
+#[test]
+fn no_query_prints_an_internal_name_of_an_unknown_value() {
+    if !installed() {
+        return;
+    }
+    use satex::cli::render::{Links, fields, table};
+    use satex::queries::query::{Filter, Query};
+    let a = analyze_latex(
+        "\\DocumentMetadata{lang=en,tagging=on}\n\\documentclass{article}\n\\newif\\ifbig\n\
+         \\ifnum\\pdfelapsedtime>100000 \\bigtrue \\def\\who{Alice}\\newcommand{\\only}{x}\\else \\def\\who{Bob}\\fi\n\
+         \\newcount\\n \\n=\\pdfuniformdeviate 10\n\\edef\\val{\\the\\n}\n\\newdimen\\w \\w=\\n pt\\edef\\wide{\\the\\w}\n\
+         \\newcommand\\size{\\ifbig large\\else small\\fi}\\edef\\sets{<\\ifbig a\\else b\\fi>}\\edef\\file{\\pdffiledump length 3 {article.cls}}\n\
+         \\expandafter\\def\\csname at\\the\\n\\endcsname{\\val}\\newtoks\\t \\t=\\expandafter{\\val}\n\
+         \\begin{document}\nHello \\who, \\val, \\wide. \\ifbig Big text.\\fi\\label{l\\val}\\ref{l\\val}\\typeout{\\val}\n\
+         \\csname at\\the\\n\\endcsname\\section{\\val}\\end{document}\n",
+    );
+    let names: Vec<String> =
+        ["who", "only", "val", "w", "wide", "sets", "file", "t"].iter().map(|n| n.to_string()).collect();
+    let mut answers: Vec<(String, Vec<Record>)> =
+        Query::ALL.iter().map(|&(name, query)| (name.to_string(), query::run(&a, query, &Filter::Always))).collect();
+    answers.push(("explain".into(), query::explain(&a, &names, false).expect("names").0));
+    answers.push(("explain --all".into(), query::explain(&a, &names, true).expect("names").0));
+    let mut wrong = Vec::new();
+    for (name, rows) in answers {
+        let named = Query::ALL.iter().find(|(n, _)| *n == name).map_or(&[][..], |(_, q)| q.columns());
+        let records = satex::cli::render::shown(rows);
+        let json = query::render_json(&records);
+        for (form, text) in
+            [("table", table(&records, Links(false), named)), ("fields", fields(&records, Links(false)))]
+        {
+            let bad = |l: &&str| {
+                l.contains(['\u{2}', '\u{4}', '\u{5}', '�'])
+                    || ["unknown digits", "unknown name", "one of:", "{\"", "Toks(", "Token {"]
+                        .iter()
+                        .any(|w| l.contains(w))
+            };
+            wrong.extend(text.lines().find(bad).map(|l| format!("{name} ({form}): {l}")));
+        }
+        wrong.extend(json.lines().find(|l| l.contains("\\u0002")).map(|l| format!("{name} (json): {l}")));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // a body ending in digits or in arms of text takes nothing
+    for name in ["val", "size"] {
+        assert_eq!(explain_one(&a, name).get("takes"), Some(&json!({ "min": 0, "max": 0 })), "\\{name}");
+    }
+    let explained = |name: &str| fields(&[explain_one(&a, name)], Links(false));
+    for (name, expected) in
+        [("who", "Alice | Bob"), ("only", "on some paths"), ("val", "⟨0 to 9⟩"), ("sets", "<{a|b}>")]
+    {
+        let text = explained(name);
+        assert!(text.contains(expected), "\\{name}: {expected} in {text}");
+    }
+}

@@ -52,20 +52,21 @@ impl Format {
     }
 
     pub fn render(self, records: &[Record], links: Links, version: &str) -> String {
-        self.render_owned(records.to_vec(), links, version)
+        self.render_owned(records.to_vec(), links, version, &[])
     }
 
     /// [`Format::render`] of records that are not needed after: a large table is not copied to show columns.
-    pub fn render_owned(self, records: Vec<Record>, links: Links, version: &str) -> String {
+    /// `columns` are the ones a table shows ([`crate::queries::query::Query::columns`]), none the usual ones.
+    pub fn render_owned(self, records: Vec<Record>, links: Links, version: &str, columns: &[&'static str]) -> String {
         // LSP counts UTF-16 units from the engine's columns, every other format code points.
         let records = if self == Format::Lsp { records } else { render::shown(records) };
         let records = records.as_slice();
         match self {
-            Format::Text => render::table(records, links),
+            Format::Text => render::table(records, links, columns),
             Format::Compact => render::compact(records, links),
             Format::Json => crate::queries::query::render_json(records),
-            Format::Csv => render::csv(records),
-            Format::Markdown => render::markdown(records),
+            Format::Csv => render::csv(records, columns),
+            Format::Markdown => render::markdown(records, columns),
             Format::Dot | Format::Uvl | Format::Github => render::github(records),
             Format::Sarif => render::sarif(records, version),
             Format::Lsp => render::lsp(records),

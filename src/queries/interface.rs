@@ -23,11 +23,11 @@ use serde_json::Value as Json;
 use crate::analysis::facts::Definition;
 use crate::analysis::machine::{Analysis, Machine};
 use crate::engine::env::{ReadKind, Touched};
-use crate::engine::tex::{MacroDef, Meaning, Span, Sym, detokenize};
-use crate::queries::query::{Record, all_keys, option_families, option_handler};
+use crate::engine::tex::{MacroDef, Meaning, Span, Sym, Token, detokenize};
+use crate::queries::query::{Record, all_keys, declared_handler, option_families, option_handler};
 
-/// The pairs of keys of one package set together to find the errors only both raise.
-const PAIRS: usize = 400;
+/// Keys a family needs before the state they all share counts as its machinery.
+const MACHINERY_FAMILY: usize = 3;
 
 /// A key that does nothing, set during loading in each dialect whose setter is defined: what the
 /// setters and the loading prefix themselves write is scratch.
@@ -81,6 +81,8 @@ pub struct Key {
     recorded: Option<Rc<MacroDef>>,
     /// The text that sets it, its value its default, its choice, or [`VALUE`].
     pub set: Option<String>,
+    /// A value no code of the key names: one only where its run raises no error.
+    pub guessed: bool,
     /// Its definition was made on some paths of the run only.
     pub may: bool,
     /// Where the run set it: each place its code ran.
@@ -106,6 +108,7 @@ fn node(id: String, parent: String) -> Key {
         code: None,
         recorded: None,
         set: None,
+        guessed: false,
         may: false,
         applied: Vec::new(),
         initial: false,
@@ -113,7 +116,31 @@ fn node(id: String, parent: String) -> Key {
     }
 }
 
+/// The values of a key that are features below it: a switch's two, a choice's.
+fn values(key: &Key) -> Vec<&str> {
+    match key.ty {
+        "bool" => vec!["false", "true"],
+        "choice" => key.choices.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The feature "`key` set to `value`" by the text `set`.
+fn valued(key: &Key, value: &str, set: String) -> Key {
+    Key {
+        dialect: key.dialect,
+        kind: "choice",
+        ty: "value",
+        internal: key.internal,
+        span: key.span,
+        set: Some(set),
+        ..node(format!("{}/{value}", key.id), key.id.clone())
+    }
+}
+
+/// The name a package goes by: without the folder and extension of its file.
 pub(crate) fn stem(name: &str) -> &str {
+    let name = name.rsplit('/').next().unwrap_or(name);
     name.trim_end_matches(".sty").trim_end_matches(".cls")
 }
 
@@ -140,12 +167,12 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
         .map_or("sty", |kind| if kind.contains("class") { "cls" } else { "sty" });
     let loading = format!("\\def\\@currname{{{root}}}\\def\\@currext{{{ext}}}");
     // `\ds@⟨option⟩`, and `\default@ds` for the options it does not name.
+    let handler = declared_handler(analysis, &root);
     for def in analysis.facts.defs.iter().filter(|d| owned(analysis, d, package)) {
         let name = analysis.interner.name(def.name);
-        let option = match (def.tag, name) {
-            ("option", _) => def.subject.map(|s| analysis.interner.name(s).to_string()),
-            (_, "default@ds") => Some("*".to_string()),
-            _ => None,
+        let option = match def.tag {
+            "option" => def.subject.map(|s| analysis.interner.name(s).to_string()),
+            _ => handler.filter(|h| std::ptr::eq(*h, def)).map(|_| "*".to_string()),
         };
         let Some(option) = option.filter(|_| def.mac.is_some()) else { continue };
         let given = if option == "*" { format!("\\{VALUE}") } else { option.clone() };
@@ -188,13 +215,26 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
             || declared.contains(family);
         let parent = if options { root.clone() } else { format!("{root}/{family}") };
         let body = text(r, "value").unwrap_or_default();
-        let choices = list(r, "choices");
+        let mut choices = list(r, "choices");
         // a marker such as kvoptions' `@VOID@` is no value; `unknown` is a stored default of another shape
         let stored = text(r, "default");
         let marker = stored.as_ref().is_some_and(|d| d.contains('@'));
         let unknown = stored.as_deref() == Some("unknown");
         let default = stored.clone().filter(|_| !marker && !unknown);
         let forbidden = text(r, "argument").as_deref() == Some("forbidden");
+        // The words its own code compares are not all it takes: KOMA's `titlepage` names `firstiscover` and hands
+        // the rest on. Its default is one, and beside a default `true` most likely `false`: tried, then kept.
+        let read = choices.len();
+        if let Some(d) = default.as_ref().filter(|d| read > 0 && !d.is_empty() && !d.contains(['\\', '{', ','])) {
+            let more = [Some(d.as_str()), (d == "true").then_some("false")];
+            more.into_iter().flatten().for_each(|v| {
+                if !choices.iter().any(|c| c == v) {
+                    choices.push(v.to_string());
+                }
+            });
+            choices[..].sort();
+        }
+        let guessed = choices.len() > read && !list(r, "choices").iter().any(|c| c == "false");
         let ty = match (&default, choices.is_empty()) {
             _ if forbidden => "flag",
             (_, false) if choices.iter().eq(["false", "true"].iter()) => "bool",
@@ -207,10 +247,16 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
             (None, _) if unknown || body.contains('#') => "value",
             (None, _) => "flag",
         };
-        // a choice is set to its first value: unknown text is none of them
-        let given = default.clone().or_else(|| choices.first().cloned()).unwrap_or_else(|| format!("\\{VALUE}"));
+        // a choice without a default is set through its values, each a feature below it: unknown text is none
+        let given = match (&default, ty) {
+            (Some(d), _) => Some(d.clone()),
+            (None, "bool") => Some("true".into()),
+            (None, "choice") => None,
+            _ => Some(format!("\\{VALUE}")),
+        };
         let during = if options { loading.as_str() } else { "" };
         let def = analysis.facts.defs.iter().find(|d| d.name == code);
+        let set = |value: &str| format!("{during}\\csname {store}{name}\\endcsname{{{value}}}");
         let key = Key {
             dialect: Dialect::Keyval,
             kind: if options { "option" } else { "key" },
@@ -221,16 +267,20 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
             span: def.map_or(Span::default(), |d| d.span),
             code: Some(code),
             // a flag is set as its stored default sets it: `\KV@⟨family⟩@⟨key⟩@default`
-            set: Some(match ty == "flag" && sym(&format!("{store}{name}@default")).is_some() {
-                true => format!("{during}\\csname {store}{name}@default\\endcsname"),
-                false => format!("{during}\\csname {store}{name}\\endcsname{{{given}}}"),
-            }),
+            set: match ty == "flag" && sym(&format!("{store}{name}@default")).is_some() {
+                true => Some(format!("{during}\\csname {store}{name}@default\\endcsname")),
+                false => given.as_deref().map(set),
+            },
             ..node(format!("{parent}/{name}"), parent.clone())
         };
         // `\ds@x` beside a key x is one option: the one the load ran stands for it
         let ran = |s: Option<Sym>| analysis.facts.expansions.iter().any(|e| Some(e.name) == s);
         if out.get(&key.id).is_some_and(|o| o.dialect == Dialect::Option && ran(o.code) && !ran(key.code)) {
             continue;
+        }
+        for value in values(&key) {
+            let one = Key { guessed: guessed && value == "false", ..valued(&key, value, set(value)) };
+            out.insert(one.id.clone(), one);
         }
         out.insert(key.id.clone(), key);
     }
@@ -271,8 +321,11 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
         }
         let l3 = !path.starts_with('/');
         let default = text(r, "default");
+        let choices = list(r, "choices");
+        let truth = choices.iter().eq(["false", "true"].iter()) || kind == "is if";
         let (key, value) = match choice {
             true => (up.to_string(), last.to_string()),
+            false if truth => (path.clone(), default.clone().unwrap_or_else(|| "true".into())),
             false => (path.clone(), default.clone().unwrap_or_else(|| format!("\\{VALUE}"))),
         };
         // the family a key's users set it from: a style's keys are relative to it
@@ -296,23 +349,24 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
             }
         };
         let during = if options { loading.as_str() } else { "" };
-        let set = match l3 {
-            _ if kind == "initial" || choosers.contains(&path) || key.len() <= family.len() => None,
-            true => Some(format!(
-                "{during}\\csname keys_set:nn\\endcsname{{{family}}}{{{}={value}}}",
-                &key[family.len() + 1..]
-            )),
-            false => Some(format!("{during}\\pgfkeys{{{family}/.cd,{}={value}}}", &key[family.len() + 1..])),
+        let setter = match l3 {
+            true => format!("\\csname keys_set:nn\\endcsname{{{family}}}"),
+            false => format!("\\pgfkeys{{{family}/.cd,"),
         };
+        let setter = |value: &str| match l3 {
+            true => format!("{during}{setter}{{{}={{{value}}}}}", &key[family.len() + 1..]),
+            false => format!("{during}{setter}{}={{{value}}}}}", &key[family.len() + 1..]),
+        };
+        let settable = kind != "initial" && !choosers.contains(&path) && key.len() > family.len();
+        let set = settable.then(|| setter(&value));
         let code = match (l3, kind.as_str()) {
             (true, _) => sym(&format!("key code > {path}")),
             (false, "initial") => sym(&format!("pgfk@{path}")),
             _ => sym(&format!("pgfk@{path}/.@cmd")),
         };
-        let choices = list(r, "choices");
         let ty = match kind.as_str() {
             _ if choice => "value",
-            _ if choices.iter().eq(["false", "true"].iter()) || kind == "is if" => "bool",
+            _ if truth => "bool",
             _ if !choices.is_empty() => "choice",
             "style" | "style args" => "style",
             _ => "value",
@@ -337,6 +391,10 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
             set,
             ..node(path.clone(), parent)
         };
+        for value in values(&key).into_iter().filter(|_| settable) {
+            let one = valued(&key, value, setter(value));
+            out.insert(one.id.clone(), one);
+        }
         out.insert(path, key);
     }
     // path prefixes no key names: `/tikz` above `/tikz/draw`
@@ -364,7 +422,7 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
         .filter(|e| Some(e.name) == execute && e.package.is_some_and(|p| stem(analysis.interner.name(p)) == root))
         .filter_map(|e| e.arguments.first())
         .flat_map(|list| {
-            let list = detokenize(list, &analysis.interner);
+            let list = analysis.spelled(list);
             list.split(',').filter_map(|o| Some(o.split('=').next()?.trim().to_string())).collect::<Vec<_>>()
         })
         .collect();
@@ -394,21 +452,23 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
 /// What setting each of `keys` alone did, and what setting two together did that neither did alone.
 #[derive(Default)]
 pub struct Effects {
-    /// Per key: the keys whose code its run ran, or whose value it stored.
+    /// Per key: the keys whose code its run ran, or whose value it stored, and the values of those it gave.
     pub implies: Vec<BTreeSet<usize>>,
     /// The implied keys it gives a value, as `key=value`: an alias such as `a4paper` for `paper=a4`.
     pub applies: Vec<Vec<String>>,
     /// The keys that write some of the same state to other values: the later one wins.
     pub overrides: Vec<BTreeSet<usize>>,
-    /// The keys that raise an error set together with it that neither raises alone.
+    /// The keys that raise an error set together with it that neither raises alone, and those that may.
     pub excludes: Vec<BTreeSet<usize>>,
+    pub may_exclude: Vec<BTreeSet<usize>>,
     /// The switches it sets, as `\ifx=true`.
     pub sets: Vec<Vec<String>>,
     pub loads: Vec<Vec<String>>,
+    /// The options it hands to other packages, as `babel: ngerman`.
+    pub passes: Vec<Vec<String>>,
     pub errors: Vec<Vec<String>>,
-    /// What it stores in, as `\\name=value` in effect at the run's end (`?` where unknown): the state
-    /// its run writes, or the value a key only holds.
-    pub values: Vec<Vec<String>>,
+    /// The names it stores in: the state its run writes, or the name of the value a key only holds.
+    pub stores: Vec<Vec<String>>,
     /// `exact`, `may` where the run passed unknown text or approximated, `unknown` where it was cut short,
     /// met code it could not follow or wrote a name it could not tell, `none` without code to run.
     pub how: Vec<&'static str>,
@@ -418,6 +478,10 @@ pub struct Effects {
     /// Per group the names, and per key the groups it is in.
     pub groups: Vec<(Vec<String>, BTreeSet<usize>)>,
     pub group_of: Vec<Vec<usize>>,
+    /// What the package's own load defines otherwise once the key is given ([`Statement`]).
+    pub governs: Vec<Vec<String>>,
+    /// The keys it was not set together with, as `limits.feature_steps` ran out.
+    pub untried: Vec<BTreeSet<usize>>,
 }
 
 /// What a run left, by name: its value as text ([`fingerprint`]).
@@ -428,12 +492,41 @@ struct Run {
     touched: Touched,
     /// What each name it wrote for good holds after it, as text to compare.
     held: Footprint,
-    errors: Vec<String>,
+    /// The errors it raised, each with whether it surely does.
+    errors: BTreeMap<String, bool>,
     loads: Vec<String>,
     how: &'static str,
 }
 
+/// A statement or key, and what it read of the others: each name with its state.
+type Asked<S> = (usize, Vec<(Sym, S)>);
 type State = (crate::engine::env::Env, crate::engine::tex::CatcodeTable);
+
+/// The names no code reads before it writes them: every macro body of the run that names one first defines
+/// it (`\def\Hy@tempa{…}\ifx\Hy@tempa…`). What a key leaves in such a name is no state.
+fn rewritten(analysis: &Analysis) -> BTreeSet<Sym> {
+    use crate::engine::builtins::Primitive;
+    use crate::engine::tex::Tok;
+    let (mut written, mut read) = (BTreeSet::new(), BTreeSet::new());
+    for mac in analysis.facts.defs.iter().filter_map(|d| d.mac.as_ref()) {
+        let mut met = BTreeSet::new();
+        let mut before = None;
+        for t in mac.replacement_text.iter() {
+            let Tok::Cs(sym) = t.tok else {
+                before = None;
+                continue;
+            };
+            if met.insert(sym) {
+                let defines = before.is_some_and(|b| {
+                    matches!(analysis.env.meaning(b).prim(), Some(Primitive::Def { .. } | Primitive::Let { .. }))
+                });
+                if defines { &mut written } else { &mut read }.insert(sym);
+            }
+            before = Some(sym);
+        }
+    }
+    written.difference(&read).copied().collect()
+}
 
 /// [`Effects`] of setting each of `package`'s `keys`.
 pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
@@ -466,7 +559,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
         m.env.set(code, crate::engine::env::Binding::builtin(Meaning::Macro(first.clone())), true);
         let then: State = (m.env.snapshot(), (*m.catcodes).clone());
         let loading = run(&mut m, &then, set);
-        if runs[i].as_ref().is_some_and(|r| r.errors.iter().any(|e| !loading.errors.contains(e))) {
+        if runs[i].as_ref().is_some_and(|r| r.errors.keys().any(|e| !loading.errors.contains_key(e))) {
             (runs[i], usage[i]) = (Some(loading), Some("load"));
         }
     }
@@ -492,60 +585,64 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
         let module = name.split_once("__").and_then(|(_, rest)| rest.split('_').next());
         module.is_some_and(|m| m != root) || owner(name).is_some_and(|p| !p.starts_with(root))
     };
-    // A kernel name the run left as it found it (`\protect` after `\PassOptionsToPackage`) is no effect.
-    let restored =
-        |s: Sym, v: &str| owner(m.out.interner.name(s)).is_none() && fingerprint(&base.0, &m.out.interner, s) == v;
+    let was = |m: &Machine, s: Sym| fingerprint(&m.out, &base.0, s);
     // A name defined over and over (`\reserved@a`, `\@gtempa`, the dependency graph's scratch names) is read
     // only soon after it is made: no state of the package.
-    let scratch = analysis.graph.scratch_names();
-    let written: Vec<Option<Footprint>> = (runs.iter())
+    let mut scratch: BTreeSet<Sym> = analysis.graph.scratch_names().into_iter().collect();
+    scratch.extend(rewritten(analysis));
+    // What each run left other than it found it, a family's own machinery included: what the next key may read.
+    let left: Vec<Option<Footprint>> = (runs.iter())
+        .map(|r| {
+            let held = r.as_ref()?.held.iter().filter(|(s, _)| !idle.contains(s) && !scratch.contains(s));
+            Some(held.filter(|(s, v)| was(&m, **s) != **v).map(|(s, v)| (*s, v.clone())).collect())
+        })
+        .collect();
+    let mut written: Vec<Option<Footprint>> = (runs.iter())
         .map(|r| {
             let held = r.as_ref()?.held.iter().filter(|(s, _)| !idle.contains(s) && !code.contains_key(s));
             let held = held.filter(|(s, _)| !scratch.contains(s) && !foreign(m.out.interner.name(**s)));
+            let held = held.filter(|(s, _)| option_list(m.out.interner.name(**s)).is_none());
             Some(held.map(|(s, v)| (*s, v.clone())).collect())
         })
         .collect();
-    // What it changed: a kernel name it set to the value it had (`10pt` where `\@ptsize` is 0 already) is
-    // written, so it overrides other values, but shows no state of its own.
-    let states: Vec<Option<Footprint>> = (written.iter())
-        .map(|w| Some(w.as_ref()?.iter().filter(|(s, v)| !restored(**s, v)).map(|(s, v)| (*s, v.clone())).collect()))
-        .collect();
-    // What every key of a family of three or more writes to one value is the family's machinery, not a
+    // What every key of a family writes to one value is the family's machinery, not a
     // key's state (KOMA's `\FamilyMemberOfKey`, which its setter writes for each key). Paper sizes all
     // write `\paperheight`, each its own value: that stays.
-    let mut shared: BTreeMap<&str, (usize, Option<Footprint>)> = BTreeMap::new();
     // A family is the store its keys' code shares: `KV@KOMA.scrartcl.cls@`, `ds@`.
-    let family = |k: &Key| {
-        k.code.and_then(|c| Some(analysis.interner.name(c).rsplit_once('@')?.0)).filter(|_| k.kind != "choice")
-    };
-    for (k, state) in keys.iter().zip(&states) {
+    let family = |k: &Key| k.code.and_then(|c| Some(analysis.interner.name(c).rsplit_once('@')?.0));
+    let mut shared: BTreeMap<&str, (usize, Footprint)> = BTreeMap::new();
+    for (k, state) in keys.iter().zip(&written) {
         let (Some(state), Some(f)) = (state, family(k)) else { continue };
-        let (size, all) = shared.entry(f).or_insert_with(|| (0, Some(state.clone())));
+        let (size, all) = shared.entry(f).or_insert_with(|| (0, state.clone()));
         *size += 1;
-        if let Some(all) = all {
-            all.retain(|s, v| state.get(s) == Some(v));
-        }
+        all.retain(|s, v| state.get(s) == Some(v));
     }
-    let (mut states, mut written) = (states, written);
-    for ((k, state), w) in keys.iter().zip(states.iter_mut()).zip(written.iter_mut()) {
-        let machinery = family(k).and_then(|f| shared.get(f).filter(|(size, _)| *size >= 3)?.1.as_ref());
-        for state in [state, w] {
-            if let (Some(state), Some(machinery)) = (state, machinery) {
-                state.retain(|s, _| !machinery.contains_key(s));
-            }
+    let by_id: BTreeMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
+    for (k, w) in keys.iter().zip(written.iter_mut()) {
+        // a value's code is its key's
+        let of = if k.kind == "choice" { by_id.get(k.parent.as_str()).map_or(k, |&p| &keys[p]) } else { k };
+        if let (Some(w), Some((_, machinery))) =
+            (w, family(of).and_then(|f| shared.get(f)).filter(|(size, _)| *size >= MACHINERY_FAMILY))
+        {
+            w.retain(|s, v| machinery.get(s) != Some(v));
         }
     }
     let mut out = Effects::sized(n);
-    for (i, k) in keys.iter().enumerate() {
-        // a key that only holds a value (`.initial`): what it holds
-        if let Some(code) = k.code.filter(|_| k.set.is_none() && k.ty == "value") {
-            out.values[i] = vec![fingerprint(&analysis.env, &analysis.interner, code)];
+    let aliases = crate::queries::debug::register_aliases(analysis);
+    let spelled = |m: &Machine, s: Sym| -> Option<String> {
+        match m.out.interner.name(s).strip_prefix(crate::analysis::machine::REGISTER_PREFIX) {
+            // a register shows by the name the package or kernel gave it, one it allocated nothing for by none
+            Some(slot) => aliases.get(&format!("\\{slot}")).and_then(|a| a.iter().min()).cloned(),
+            None => Some(shown(&m.out.interner.cs(s))),
         }
-    }
+    };
     let below = |i: usize, j: usize| keys[i].id.starts_with(&format!("{}/", keys[j].id));
     for (i, r) in runs.iter().enumerate() {
         let Some(r) = r else {
             out.how[i] = "none";
+            // a key that only holds a value (`.initial`)
+            out.stores[i] =
+                keys[i].code.filter(|_| keys[i].ty == "value").and_then(|c| spelled(&m, c)).into_iter().collect();
             continue;
         };
         let ran = (r.touched.reads.iter())
@@ -554,103 +651,405 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
         let stored =
             r.touched.writes.iter().filter_map(|(s, _)| code.get(s).copied()).filter(|&j| keys[j].set.is_none());
         out.implies[i] = ran.chain(stored).filter(|&j| j != i && !below(i, j)).collect();
-        let mine = states[i].as_ref().expect("a run has a state");
+        let mine = written[i].as_ref().expect("a run has a state");
+        // The value it gives an implied key: the one whose own run leaves nothing else than this run did.
+        let values = (0..n).filter(|&j| keys[j].kind == "choice" && !below(i, j) && !below(j, i)).filter(|&j| {
+            by_id.get(keys[j].parent.as_str()).is_some_and(|p| out.implies[i].contains(p) && keys[*p].code.is_some())
+                && written[j].as_ref().is_some_and(|w| !w.is_empty() && w.iter().all(|(s, v)| mine.get(s) == Some(v)))
+        });
+        let values: Vec<usize> = values.collect();
         // The value it leaves where an implied key's own run stores one name: `paper` stores `\fmkv@paper`.
         out.applies[i] = (out.implies[i].iter())
+            .filter(|&&j| !matches!(keys[j].ty, "flag" | "group") && keys[j].kind != "choice")
             .filter_map(|&j| {
-                let theirs = states[j].as_ref().filter(|t| t.len() == 1)?;
+                if let Some(&v) = values.iter().find(|&&v| keys[v].parent == keys[j].id) {
+                    let value = &keys[v].id[keys[j].id.len() + 1..];
+                    return Some(format!("{}={value}", keys[j].id));
+                }
+                let theirs = written[j].as_ref().filter(|t| t.len() == 1)?;
                 let v = mine.get(theirs.keys().next()?)?;
-                Some(shown(&format!("{}={}", keys[j].id, v.strip_prefix("if:").unwrap_or(v))))
+                Some(shown(&format!("{}={v}", keys[j].id)))
             })
             .collect();
-        out.overrides[i] = (0..n)
-            .filter(|&j| j != i && !below(i, j) && !below(j, i))
-            // two values of one choice are alternatives already
-            .filter(|&j| !(keys[i].kind == "choice" && keys[j].kind == "choice" && keys[i].parent == keys[j].parent))
-            .filter(|&j| {
-                let (mine, theirs) = (written[i].as_ref().expect("a run has a state"), written[j].as_ref());
-                // a list both add to (KOMA's `\scr@kav@…`, `\@filelist`) keeps what each added
-                let grown = |s: &Sym, v: &str| {
-                    fingerprint(&base.0, &m.out.interner, *s).len().max(1) < v.len()
-                        && v.contains(&fingerprint(&base.0, &m.out.interner, *s))
-                };
-                theirs.is_some_and(|t| {
-                    mine.iter().any(|(s, v)| {
-                        t.get(s).is_some_and(|w| w != v && v != "?" && w != "?" && !(grown(s, v) && grown(s, w)))
-                    })
-                })
-            })
+        out.implies[i].extend(values);
+        // What it changed: a kernel name it set to the value it had (`10pt` where `\@ptsize` is 0 already) is
+        // written, so it overrides other values, but shows no state of its own.
+        out.stores[i] = (mine.iter())
+            .filter(|(s, v)| owner(m.out.interner.name(**s)).is_some() || was(&m, **s) != **v)
+            .filter_map(|(s, _)| spelled(&m, *s))
             .collect();
-        // a name the run never made holds nothing at its end
-        let end = |s: Sym| match (s.0 as usize) < analysis.interner.len() {
-            true => fingerprint(&analysis.env, &analysis.interner, s),
-            false => "undefined".into(),
-        };
-        // a register's slot is named `\u{2}dimen132`
-        out.values[i] = mine
-            .keys()
-            .map(|s| shown(&format!("\\{}={}", m.out.interner.name(*s).trim_start_matches('\u{2}'), end(*s))))
+        // a switch it sets to the value the package's load left is set all the same
+        out.sets[i] = (mine.iter())
+            .filter(|(s, _)| switch(&m.env, **s) || switch(&base.0, **s))
+            .filter_map(|(s, v)| Some(format!("{}={v}", spelled(&m, *s)?)))
             .collect();
-        // a switch it sets to the value the document's load left is set all the same
-        out.sets[i] = (written[i].as_ref().expect("a run has a state").iter())
-            .filter_map(|(s, v)| Some(format!("\\{}={}", m.out.interner.name(*s), v.strip_prefix("if:")?)))
-            .collect();
-        (out.loads[i], out.errors[i], out.how[i]) = (r.loads.clone(), r.errors.clone(), r.how);
+        // Options for another package's list (`\opt@babel.sty`, clsguide's `\PassOptionsToPackage`).
+        for (s, v) in &r.held {
+            let Some(file) = option_list(m.out.interner.name(*s)) else { continue };
+            let had = was(&m, *s);
+            let had: BTreeSet<&str> = had.split(',').map(str::trim).collect();
+            let new: Vec<&str> = v.split(',').map(str::trim).filter(|o| !o.is_empty() && !had.contains(o)).collect();
+            if !new.is_empty() && stem(file) != root {
+                out.passes[i].push(shown(&format!("{}: {}", stem(file), new.join(", "))));
+            }
+        }
+        (out.loads[i], out.how[i]) = (r.loads.clone(), r.how);
+        out.errors[i] = r.errors.keys().cloned().collect();
     }
     out.usage = usage;
-    // Keys that write one name to differing values form a group, its last given value holds. Values of one
-    // choice are alternatives already.
-    let mut writers: BTreeMap<Sym, BTreeMap<&str, BTreeSet<usize>>> = BTreeMap::new();
-    for (i, state) in written.iter().enumerate().filter(|(i, _)| keys[*i].kind != "choice") {
-        for (s, v) in state.iter().flatten().filter(|(_, v)| v.as_str() != "?") {
-            writers.entry(*s).or_default().entry(v.as_str()).or_default().insert(i);
+    let mut steps = analysis.settings.limits.feature_steps;
+
+    // An option acts through the package's load too: the code after `\ProcessOptions` reads what the option
+    // stored. Each statement of the file that reads a name the key left otherwise runs again from the state
+    // the key left, once per state, and what it does otherwise than without the key is the key's doing.
+    let statements = statements(&mut m, &base, analysis, root);
+    steps = steps.saturating_sub(m.out.tex_steps());
+    let mut again: BTreeMap<Asked<String>, Rc<Run>> = BTreeMap::new();
+    // Per statement, the keys it ran again for, each with what it read of them.
+    let mut acted = vec![Vec::<(usize, Rc<Run>)>::new(); statements.len()];
+    for (i, k) in keys.iter().enumerate() {
+        let (Some(set), Some(delta)) = (&k.set, &left[i]) else { continue };
+        if out.how[i] == "unknown" || delta.is_empty() {
+            continue;
+        }
+        let mut delta = delta.clone();
+        // the state after the key and the statements run so far, made when one has to run
+        let (mut state, mut due): (Option<State>, Vec<usize>) = (None, Vec::new());
+        for (at, statement) in statements.iter().enumerate() {
+            // what is no load option is set after the load: only what runs at `\begin{document}` sees it
+            if !statement.hook && k.kind != "option" && !(k.kind == "choice" && of_option(keys, &by_id, k)) {
+                continue;
+            }
+            let read = reads(&statement.alone, &delta);
+            if read.is_empty() {
+                continue;
+            }
+            let key = (at, read);
+            if !again.contains_key(&key) {
+                if steps == 0 {
+                    out.how[i] = if out.how[i] == "exact" { "may" } else { out.how[i] };
+                    continue;
+                }
+                let mut from = match state.take() {
+                    Some(state) => state,
+                    None => {
+                        run(&mut m, &base, set);
+                        (m.env.snapshot(), base.1.clone())
+                    }
+                };
+                for &earlier in &due {
+                    run_tokens(&mut m, &from, statements[earlier].body.clone(), false);
+                    from.0 = m.env.snapshot();
+                }
+                due.clear();
+                let ran = run_tokens(&mut m, &from, statement.body.clone(), false);
+                steps = steps.saturating_sub(m.out.tex_steps().max(1));
+                state = Some((m.env.snapshot(), from.1));
+                again.insert(key.clone(), Rc::new(ran));
+            } else {
+                due.push(at);
+            }
+            let (ran, alone) = (again[&key].clone(), &statement.alone);
+            for l in ran.loads.iter().filter(|l| !alone.loads.contains(l)) {
+                if !out.loads[i].contains(l) {
+                    out.loads[i].push(l.clone());
+                }
+            }
+            for e in ran.errors.keys().filter(|e| !alone.errors.contains_key(*e)) {
+                if !out.errors[i].contains(e) {
+                    out.errors[i].push(e.clone());
+                }
+            }
+            for (s, v) in ran.held.iter().filter(|(s, v)| alone.held.get(s) != Some(v)) {
+                delta.insert(*s, v.clone());
+                let name = m.out.interner.name(*s);
+                if idle.contains(s) || scratch.contains(s) || code.contains_key(s) || foreign(name) {
+                    continue;
+                }
+                if let Some(name) = spelled(&m, *s).filter(|n| !out.governs[i].contains(n)) {
+                    out.governs[i].push(name);
+                }
+            }
+            if ran.how == "unknown" && alone.how != "unknown" && out.how[i] == "exact" {
+                out.how[i] = "may";
+            }
+            acted[at].push((i, ran));
         }
     }
+
+    // Two keys set one after the other. What the second does depends on the state the first left in the names
+    // the second reads before it writes them: where there is none, it does what it does alone, and equal
+    // such states make equal runs. So each second key is run once per state, and no pair is left out. A key
+    // whose own run was cut short is: its effects are unknown already.
+    // A list many keys add to (KOMA's `\scr@kav@…`) holds something else after each of them and ties none.
+    let grown = |m: &Machine, s: Sym, v: &str| {
+        let had = was(m, s);
+        had.len().max(1) < v.len() && v.contains(&had)
+    };
+    let mut growers: BTreeMap<Sym, usize> = BTreeMap::new();
+    for (s, v) in left.iter().flatten().flatten() {
+        *growers.entry(*s).or_default() += usize::from(grown(&m, *s, v));
+    }
+    let many = (n / 8).max(3);
+    // `\ProcessOptions` runs options in the order they were declared, `\ProcessOptions*` and setters as given.
+    let given = analysis.facts.expansions.iter().any(|e| {
+        e.package.is_some_and(|p| stem(analysis.interner.name(p)) == root)
+            && analysis.interner.name(e.name) == "@xprocess@ptions"
+    });
+    let mut place: BTreeMap<usize, usize> = BTreeMap::new();
+    for (at, d) in analysis.facts.defs.iter().enumerate() {
+        if let Some(&i) = code.get(&d.name).filter(|&&i| !given && keys[i].dialect == Dialect::Option) {
+            place.entry(i).or_insert(if keys[i].id.ends_with("/*") { usize::MAX } else { at });
+        }
+    }
+    let follows = |a: usize, b: usize| match (place.get(&a), place.get(&b)) {
+        (Some(x), Some(y)) => x < y,
+        _ => true,
+    };
+    let cut = |i: usize| out.how[i] == "unknown";
+    let mut both: BTreeMap<Asked<&str>, Option<Run>> = BTreeMap::new();
+    // Per pair (first, second): the state the second read of the first, none where the second ran as alone.
+    let mut after: BTreeMap<(usize, usize), Vec<(Sym, &str)>> = BTreeMap::new();
+    for (b, r) in runs.iter().enumerate().filter(|(b, _)| !cut(*b)) {
+        let Some(r) = r else { continue };
+        for (a, state) in left.iter().enumerate().filter(|(a, _)| *a != b && !cut(*a) && follows(*a, b)) {
+            let Some(state) = state.as_ref().filter(|_| !below(a, b) && !below(b, a)) else { continue };
+            let read = (r.touched.reads.iter())
+                .filter(|(s, _)| growers.get(s).is_none_or(|&g| g <= many))
+                .filter_map(|(s, _)| Some((*s, state.get(s)?.as_str())));
+            let read: Vec<(Sym, &str)> = read.collect();
+            if read.is_empty() {
+                continue;
+            }
+            let key = (b, read);
+            if !both.contains_key(&key) {
+                let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
+                let ran = (steps > 0).then(|| run(&mut m, &base, &format!("{ta}{tb}")));
+                steps = steps.saturating_sub(m.out.tex_steps().max(1));
+                both.insert(key.clone(), ran);
+            }
+            after.insert((a, b), key.1);
+        }
+    }
+    let ran = |a: usize, b: usize| after.get(&(a, b)).map(|read| &both[&(b, read.clone())]);
+    for &(a, b) in after.keys() {
+        let Some(Some(r)) = ran(a, b) else {
+            out.untried[a].insert(b);
+            out.untried[b].insert(a);
+            continue;
+        };
+        let new = r.errors.iter().filter(|(e, _)| !out.errors[a].contains(e) && !out.errors[b].contains(e));
+        let (mut any, mut sure) = (false, false);
+        new.for_each(|(_, certain)| (any, sure) = (true, sure || *certain));
+        if any {
+            let list = if sure { &mut out.excludes } else { &mut out.may_exclude };
+            list[a].insert(b);
+            list[b].insert(a);
+        }
+    }
+    // The same for the load's statements: one that reads the state of two options may err only for both.
+    let mut met: BTreeMap<Asked<String>, Option<Rc<Run>>> = BTreeMap::new();
+    for (at, acts) in acted.iter().enumerate() {
+        for (x, (a, ran_a)) in acts.iter().enumerate() {
+            for (b, ran_b) in &acts[x + 1..] {
+                let (a, b) = (*a, *b);
+                let (Some(da), Some(db)) = (&left[a], &left[b]) else { continue };
+                if below(a, b) || below(b, a) || (keys[a].kind == "choice" && keys[a].parent == keys[b].parent) {
+                    continue;
+                }
+                // The first option's run does not read the second's state, nor the other way round: as alone.
+                if reads(ran_a, db).is_empty() && reads(ran_b, da).is_empty() {
+                    continue;
+                }
+                let mut state = da.clone();
+                state.extend(db.iter().map(|(s, v)| (*s, v.clone())));
+                let mut read = reads(ran_a, &state);
+                read.extend(reads(ran_b, &state));
+                read.sort();
+                read.dedup();
+                let key = (at, read);
+                if !met.contains_key(&key) {
+                    let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
+                    let ran = (steps > 0).then(|| {
+                        run(&mut m, &base, &format!("{ta}{tb}"));
+                        let from = (m.env.snapshot(), base.1.clone());
+                        Rc::new(run_tokens(&mut m, &from, statements[at].body.clone(), false))
+                    });
+                    steps = steps.saturating_sub(m.out.tex_steps().max(1));
+                    met.insert(key.clone(), ran);
+                }
+                let Some(ran) = &met[&key] else {
+                    out.untried[a].insert(b);
+                    out.untried[b].insert(a);
+                    continue;
+                };
+                let known = |e: &String| [ran_a, ran_b].iter().any(|r| r.errors.contains_key(e));
+                let known = |e: &String| known(e) || statements[at].alone.errors.contains_key(e);
+                let mut new = ran.errors.iter().filter(|(e, _)| !known(e)).peekable();
+                if new.peek().is_some() {
+                    let list = if new.any(|(_, sure)| *sure) { &mut out.excludes } else { &mut out.may_exclude };
+                    list[a].insert(b);
+                    list[b].insert(a);
+                }
+            }
+        }
+    }
+    for (may, sure) in out.may_exclude.iter_mut().zip(&out.excludes) {
+        may.retain(|j| !sure.contains(j));
+    }
+    // Whether `b` set after `a` leaves in `s` what it leaves alone: a key that adds to the name does not.
+    let wins = |a: usize, b: usize, s: Sym, v: &str| match ran(a, b) {
+        Some(Some(r)) => r.held.get(&s).is_some_and(|h| h == v),
+        _ => !follows(a, b) || written[b].as_ref().is_some_and(|w| w.contains_key(&s)),
+    };
+    let rivals = |a: usize, b: usize, s: Sym| {
+        let of = |i: usize| written[i].as_ref().and_then(|w| w.get(&s)).filter(|v| v.as_str() != "?");
+        let (Some(x), Some(y)) = (of(a), of(b)) else { return false };
+        x != y && wins(a, b, s, y) && wins(b, a, s, x)
+    };
+    let mut writers: BTreeMap<Sym, BTreeSet<usize>> = BTreeMap::new();
+    for (i, state) in written.iter().enumerate() {
+        for (s, _) in state.iter().flatten() {
+            writers.entry(*s).or_default().insert(i);
+        }
+    }
+    // Keys that write one name, each replacing the others' values, form a group: its last given value holds.
+    // Values of one choice are alternatives already.
     let mut groups: BTreeMap<BTreeSet<usize>, Vec<String>> = BTreeMap::new();
-    for (s, values) in writers.iter().filter(|(_, values)| values.len() >= 2) {
-        let members: BTreeSet<usize> = values.values().flatten().copied().collect();
-        let name = format!("\\{}", m.out.interner.name(*s).trim_start_matches('\u{2}'));
-        groups.entry(members).or_default().push(name);
+    for (&s, keyed) in &writers {
+        let siblings = |a: usize, b: usize| {
+            below(a, b) || below(b, a) || (keys[a].kind == "choice" && keys[a].parent == keys[b].parent)
+        };
+        let mut members: BTreeSet<usize> = BTreeSet::new();
+        for &a in keyed {
+            for &b in keyed.range(a + 1..) {
+                if !siblings(a, b) && rivals(a, b, s) {
+                    out.overrides[a].insert(b);
+                    out.overrides[b].insert(a);
+                    members.extend([a, b].into_iter().filter(|&i| keys[i].kind != "choice"));
+                }
+            }
+        }
+        // a member that adds to what another wrote is no alternative of the group's
+        let values = |i: usize| written[i].as_ref().and_then(|w| w.get(&s));
+        let fits = |a: usize, b: usize| a == b || values(a) == values(b) || rivals(a, b, s);
+        let members: BTreeSet<usize> =
+            members.iter().copied().filter(|&a| members.iter().all(|&b| fits(a, b))).collect();
+        if let Some(name) = spelled(&m, s).filter(|_| members.len() >= 2) {
+            groups.entry(members).or_default().push(name);
+        }
     }
     for (g, (members, names)) in groups.into_iter().enumerate() {
         members.iter().for_each(|&i| out.group_of[i].push(g));
         out.groups.push((names, members));
     }
-    // Set together, `a` then `b`, where `b` reads state `a` writes. A key whose own run was cut short
-    // is left out: its effects are unknown already, and its runs are the costly ones. State most keys
-    // read (a family's style list, its machinery) ties no two keys: past an eighth of the runs a name
-    // ties none. Each key leads its pairs in turn, so the bound does not spend them on the first keys.
-    let cut = |i: usize| out.how[i] == "unknown";
-    let mut readers: BTreeMap<Sym, usize> = BTreeMap::new();
-    for r in runs.iter().flatten() {
-        r.touched.reads.iter().for_each(|(s, _)| *readers.entry(*s).or_default() += 1);
-    }
-    let common = (runs.iter().flatten().count() / 8).max(3);
-    let mut led: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
-    for (a, state) in states.iter().enumerate().filter(|(a, _)| !cut(*a)) {
-        let Some(state) = state else { continue };
-        let tie = |s: &Sym| state.contains_key(s) && readers.get(s).is_some_and(|&k| k <= common);
-        for (b, r) in runs.iter().enumerate() {
-            let Some(r) = r.as_ref().filter(|_| a != b && !cut(b)) else { continue };
-            if r.touched.reads.iter().any(|(s, _)| tie(s)) {
-                led[a].push((a, b));
-            }
-        }
-    }
-    let mut pairs = Vec::new();
-    for round in 0..led.iter().map(Vec::len).max().unwrap_or(0) {
-        pairs.extend(led.iter().filter_map(|l| l.get(round).copied()));
-    }
-    pairs.truncate(PAIRS);
-    for (a, b) in pairs {
-        let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
-        let both = run(&mut m, &base, &format!("{ta}{tb}"));
-        if both.errors.iter().any(|e| !out.errors[a].contains(e) && !out.errors[b].contains(e)) {
-            out.excludes[a].insert(b);
-            out.excludes[b].insert(a);
-        }
-    }
     out
+}
+
+/// Whether the key `k` is a value of is a load option.
+fn of_option(keys: &[Key], by_id: &BTreeMap<&str, usize>, k: &Key) -> bool {
+    by_id.get(k.parent.as_str()).is_some_and(|&p| keys[p].kind == "option")
+}
+
+/// What `ran` read, before it wrote it, of the state `delta`.
+fn reads(ran: &Run, delta: &Footprint) -> Vec<(Sym, String)> {
+    ran.touched.reads.iter().filter_map(|(s, _)| Some((*s, delta.get(s)?.clone()))).collect()
+}
+
+/// A statement of the package's file, or what it left to run at `\begin{document}` (`hook`).
+struct Statement {
+    body: Vec<Token>,
+    hook: bool,
+    /// What it does run again without any option.
+    alone: Run,
+}
+
+/// The statements of `package`'s own file: from a command that starts a line outside every group and
+/// conditional to the next. Each runs with the package current and its `\AtEndOfPackage` code after it.
+fn statements(m: &mut Machine, base: &State, analysis: &Analysis, package: &str) -> Vec<Statement> {
+    use crate::engine::builtins::Primitive;
+    use crate::engine::tex::{Catcode, Tok};
+    let load = analysis.facts.loads.iter().find(|l| stem(&l.name) == package && l.path.is_some());
+    let Some(load) = load else { return Vec::new() };
+    let path = load.path.as_deref().unwrap_or_default();
+    let Ok(text) = crate::project::overlay::read_to_string(std::path::Path::new(path)) else { return Vec::new() };
+    let (mut cats, mut expl) = (base.1.clone(), None::<crate::engine::tex::CatcodeTable>);
+    cats.set('@', Catcode::Letter);
+    let mut bodies: Vec<Vec<Token>> = Vec::new();
+    let mut open: Vec<Token> = Vec::new();
+    // groups and conditionals open
+    let (mut depth, mut ended) = (0i32, false);
+    for line in text.lines() {
+        *m.catcodes = expl.clone().unwrap_or_else(|| cats.clone());
+        // expl3 reads the end of a line as a space, which it ignores
+        let tokens = m.tokenize(&format!("{line}{}\n", if expl.is_some() { "%" } else { "" }));
+        if depth <= 0 && matches!(tokens.first().map(|t| t.tok), Some(Tok::Cs(_))) && !open.is_empty() {
+            bodies.push(std::mem::take(&mut open));
+            depth = 0;
+        }
+        let mut before = None;
+        for t in tokens {
+            let sym = if let Tok::Cs(s) = t.tok { Some(s) } else { None };
+            let prim = |s: Option<Sym>| s.and_then(|s| base.0.meaning(s).prim());
+            // `\newif\ifx`, `\let\ifx\iftrue`: a name given, not a test
+            let named = matches!(prim(before), Some(Primitive::Let { .. } | Primitive::Def { .. }))
+                || before.is_some_and(|b| m.out.interner.name(b).starts_with("newif"));
+            match (t.tok, prim(sym)) {
+                (Tok::Chr(_, Catcode::Begin), _) => depth += 1,
+                (Tok::Chr(_, Catcode::End), _) => depth -= 1,
+                (_, Some(Primitive::If(_) | Primitive::BeginGroup)) if !named => depth += 1,
+                (_, Some(Primitive::Fi | Primitive::EndGroup)) if !named => depth -= 1,
+                _ => {}
+            }
+            match sym.map(|s| m.out.interner.name(s)) {
+                // interface3, `\ExplSyntaxOn`
+                Some(name) if name == "ExplSyntaxOn" || name.starts_with("ProvidesExpl") => {
+                    let mut on = cats.clone();
+                    [(':', Catcode::Letter), ('_', Catcode::Letter), ('~', Catcode::Space), (' ', Catcode::Ignored)]
+                        .into_iter()
+                        .for_each(|(c, cat)| on.set(c, cat));
+                    expl = Some(on);
+                }
+                Some("ExplSyntaxOff") => expl = None,
+                Some("endinput") if depth <= 0 => ended = true,
+                _ => {}
+            }
+            if ended {
+                break;
+            }
+            open.push(t);
+            before = sym;
+        }
+        if ended {
+            break;
+        }
+    }
+    bodies.push(open);
+    *m.catcodes = cats;
+    let file =
+        format!("{package}.{}", if load.kind == crate::engine::builtins::LoadKind::Class { "cls" } else { "sty" });
+    let (name, ext) = file.rsplit_once('.').expect("a file has an extension");
+    let before = m.tokenize(&format!("\\def\\@currname{{{name}}}\\def\\@currext{{{ext}}}"));
+    let after = m.tokenize(&format!("\\ifcsname {file}-h@@k\\endcsname\\csname {file}-h@@k\\endcsname\\fi"));
+    let hook = m.tokenize("\\ifcsname UseHook\\endcsname\\UseHook{begindocument}\\else\\@begindocumenthook\\fi");
+    let whole = |body: Vec<Token>| (before.iter().copied().chain(body).chain(after.iter().copied()).collect(), false);
+    let bodies: Vec<(Vec<Token>, bool)> =
+        bodies.into_iter().filter(|b| b.len() > 1).map(whole).chain([(hook, true)]).collect();
+    let run =
+        |(body, hook): (Vec<Token>, bool)| Statement { alone: run_tokens(m, base, body.clone(), false), body, hook };
+    bodies.into_iter().map(run).collect()
+}
+
+/// The file whose option list `name` is: `babel.sty` of `\opt@babel.sty` (ltclass).
+fn option_list(name: &str) -> Option<&str> {
+    let file = name.strip_prefix("@raw@").unwrap_or(name).strip_prefix("opt@")?;
+    (file.ends_with(".sty") || file.ends_with(".cls")).then_some(file)
+}
+
+/// Whether `sym` is a switch: `\iftrue` or `\iffalse`.
+fn switch(env: &crate::engine::env::Env, sym: Sym) -> bool {
+    use crate::engine::builtins::{Cond, Primitive};
+    matches!(env.meaning(sym), Meaning::Primitive(Primitive::If(Cond::True | Cond::False)))
 }
 
 impl Effects {
@@ -660,14 +1059,18 @@ impl Effects {
             applies: vec![Vec::new(); n],
             overrides: vec![BTreeSet::new(); n],
             excludes: vec![BTreeSet::new(); n],
+            may_exclude: vec![BTreeSet::new(); n],
             sets: vec![Vec::new(); n],
             loads: vec![Vec::new(); n],
+            passes: vec![Vec::new(); n],
             errors: vec![Vec::new(); n],
-            values: vec![Vec::new(); n],
+            stores: vec![Vec::new(); n],
             how: vec!["none"; n],
             usage: vec![None; n],
             groups: Vec::new(),
             group_of: vec![Vec::new(); n],
+            governs: vec![Vec::new(); n],
+            untried: vec![BTreeSet::new(); n],
         }
     }
 }
@@ -675,9 +1078,8 @@ impl Effects {
 /// What running `text` from `base` did. It runs as the body of a macro, where [`VALUE`] stands for
 /// the machine's own unknown text: a word of letters and digits, as a user writes one.
 fn run(m: &mut Machine, base: &State, text: &str) -> Run {
-    use crate::engine::tex::{Catcode, TextClass, Tok, Token};
-    (m.env, *m.catcodes) = (base.0.snapshot(), base.1.clone());
-    m.out.facts.raised.clear();
+    use crate::engine::tex::{Catcode, TextClass, Tok};
+    *m.catcodes = base.1.clone();
     m.catcodes.set('@', Catcode::Letter);
     let value = m.out.interner.intern(VALUE);
     let word = TextClass(TextClass::LETTER.0 | TextClass::DIGIT.0);
@@ -687,6 +1089,14 @@ fn run(m: &mut Machine, base: &State, text: &str) -> Run {
             false => t,
         })
         .collect();
+    run_tokens(m, base, body, text.contains(VALUE))
+}
+
+/// What running `body` from `base` did, `guessed` where it holds unknown text.
+fn run_tokens(m: &mut Machine, base: &State, body: Vec<Token>, guessed: bool) -> Run {
+    (m.env, *m.catcodes) = (base.0.snapshot(), base.1.clone());
+    m.out.facts.raised.clear();
+    m.catcodes.set('@', crate::engine::tex::Catcode::Letter);
     let call = m.out.interner.intern("satexfm@run");
     let mac = MacroDef {
         parameter_text: Default::default(),
@@ -712,7 +1122,7 @@ fn run(m: &mut Machine, base: &State, text: &str) -> Run {
     };
     let how = match (
         m.out.exhausted || m.halted || gap || touched.writes.iter().any(|(s, _)| typed(s)),
-        m.scratch.approximations != approximations || text.contains(VALUE),
+        m.scratch.approximations != approximations || guessed,
     ) {
         (true, _) => "unknown",
         (_, true) => "may",
@@ -724,44 +1134,44 @@ fn run(m: &mut Machine, base: &State, text: &str) -> Run {
         .kept
         .iter()
         .filter(|(s, _)| !m.out.interner.name(*s).starts_with("\u{2}unknown"))
-        .map(|(s, _)| (*s, fingerprint(&m.env, &m.out.interner, *s)))
+        .map(|(s, _)| (*s, fingerprint(&m.out, &m.env, *s)))
         .collect();
-    let mut errors: Vec<String> = Vec::new();
+    let mut errors: BTreeMap<String, bool> = BTreeMap::new();
     for e in m.out.facts.raised.iter() {
-        // the message without its help, unknown text as `…`
-        let said = shown(e.text.split("\n\n").next().unwrap_or_default());
-        if !errors.contains(&said) {
-            errors.push(said);
-        }
+        // the message without its help
+        *errors.entry(shown(e.text.split("\n\n").next().unwrap_or_default())).or_default() |= e.certain;
     }
     let loads = m.out.facts.loads[loads..].iter().map(|l| l.name.clone()).collect();
     Run { touched, held, errors, loads, how }
 }
 
-/// `text` with the machine's unknown text shown as `…`.
+/// `text` with what the machine does not know shown as `…`.
 fn shown(text: &str) -> String {
-    static UNKNOWN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let unknown = UNKNOWN.get_or_init(|| regex::Regex::new("\\\\?\u{2}[^ ']*( |$)").expect("valid regex"));
-    unknown.replace_all(text, "…").to_string()
+    crate::linter::shared::readable(text)
 }
 
-/// What `sym` holds, as text two equal states share: `if:true` for a switch, `?` unknown.
-fn fingerprint(env: &crate::engine::env::Env, interner: &crate::engine::tex::Interner, sym: Sym) -> String {
+/// What `sym` holds in `env`, as text two equal states share: `true` for a switch, `?` unknown.
+pub(crate) fn fingerprint(run: &Analysis, env: &crate::engine::env::Env, sym: Sym) -> String {
     use crate::engine::builtins::{Cond, Primitive};
+    use crate::engine::value::Value;
+    let value = |else_: &dyn Fn() -> String| match env.value(sym) {
+        Value::Unknown => else_(),
+        Value::Toks(tokens) => detokenize(&tokens, &run.interner),
+        value => value.render(),
+    };
     match env.meaning(sym) {
         // a register's slot (`\dimen132` for `\paperheight`) holds its value under no meaning
-        Meaning::Unknown => match env.value(sym) {
-            crate::engine::value::Value::Unknown => "?".into(),
-            value => format!("{value:?}"),
-        },
+        Meaning::Unknown => value(&|| "?".into()),
         Meaning::Undefined => "undefined".into(),
-        Meaning::Primitive(Primitive::If(Cond::True)) => "if:true".into(),
-        Meaning::Primitive(Primitive::If(Cond::False)) => "if:false".into(),
-        Meaning::Macro(mac) => detokenize(&mac.replacement_text, interner),
-        meaning => match env.value(sym) {
-            crate::engine::value::Value::Unknown if !matches!(meaning, Meaning::Undefined) => format!("{meaning:?}"),
-            crate::engine::value::Value::Unknown => "?".into(),
-            value => format!("{value:?}"),
-        },
+        Meaning::Primitive(Primitive::If(Cond::True)) => "true".into(),
+        Meaning::Primitive(Primitive::If(Cond::False)) => "false".into(),
+        Meaning::Macro(mac) => detokenize(&mac.replacement_text, &run.interner),
+        Meaning::Char(c, _) => c.to_string(),
+        Meaning::Register(kind, n) if !kind.is_constant() => format!("\\{}{n}", kind.as_str()),
+        Meaning::Register(_, n) => value(&|| n.to_string()),
+        Meaning::Primitive(p) => value(&|| {
+            let name = crate::engine::exec::primitive_name(run.plugins.engine, p);
+            format!("\\{}", name.as_deref().unwrap_or_else(|| run.interner.name(env.identity(sym))))
+        }),
     }
 }

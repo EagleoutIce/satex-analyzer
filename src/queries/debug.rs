@@ -7,7 +7,7 @@
 //! server's `satex/query` hand them to the playground, and `satex-doc` films them. A step's call nesting is its
 //! `depth`: [`calls`] and [`within`] read the calls around a step and the steps inside one.
 use crate::analysis::machine::{Analysis, Event, Step};
-use crate::engine::tex::{Meaning, Span, Sym, detokenize};
+use crate::engine::tex::{Meaning, Span, Sym};
 use crate::fixed::HashMap;
 use crate::queries::query::{Record, place};
 use serde_json::{Map, Value as Json, json};
@@ -149,7 +149,7 @@ impl<'a> Steps<'a> {
         } else if let Some((call, m)) = def {
             let args: Vec<Vec<_>> = call.arguments.iter().map(|a| a.to_vec()).collect();
             if let Some(body) = crate::analysis::machine::substitute(m, &args, usize::MAX) {
-                record.insert("inserts".into(), json!(detokenize(&body, &analysis.interner)));
+                record.insert("inserts".into(), json!(analysis.spelled(&body)));
             }
         }
         if !event.fork.is_empty() {
@@ -263,7 +263,7 @@ pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
 /// The names allocated to each register, by the register as [`step_name`] writes it (`\count188`): a
 /// `\countdef`-style name's own register, and the box of a `\chardef` constant made by an allocation macro, the
 /// macro that made such names (`\newbox` gives `\@tempboxa` its number so).
-fn register_aliases(analysis: &Analysis) -> HashMap<String, Vec<String>> {
+pub(crate) fn register_aliases(analysis: &Analysis) -> HashMap<String, Vec<String>> {
     use crate::engine::tex::RegKind;
     let meaning = |sym| analysis.env.meaning(sym);
     let register = |m: &Meaning| matches!(m, Meaning::Register(k, _) if !matches!(k, RegKind::Char | RegKind::MathChar | RegKind::UMathChar));

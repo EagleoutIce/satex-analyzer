@@ -384,6 +384,52 @@ pub struct Hot {
 }
 
 impl Analysis {
+    /// `toks` as every answer shows them: [`detokenize`] with unknown text by what the run knows of it, a set of
+    /// texts `{a|b}`, a number `⟨0 to 9⟩`, else `⟨?⟩`. Never one of satex's own names.
+    ///
+    /// [`detokenize`]: crate::engine::tex::detokenize
+    pub fn spelled(&self, toks: &[Token]) -> String {
+        self.spelled_in(&self.env, toks, 0)
+    }
+
+    /// [`Analysis::spelled`] over the values of `env`, `depth` sets deep.
+    pub(crate) fn spelled_in(&self, env: &Env, toks: &[Token], depth: u16) -> String {
+        const DEEP: u16 = 4;
+        const HOLE: &str = "⟨?⟩";
+        let own = |t: &Token| match t.tok {
+            Tok::Cs(sym) => self.interner.name(sym).starts_with('\u{2}'),
+            Tok::Chr(c, _) => crate::engine::tex::is_unknown_char(c),
+            _ => false,
+        };
+        let mut out = String::new();
+        for run in toks.chunk_by(|a, b| !own(a) && !own(b)) {
+            if !own(&run[0]) {
+                out.push_str(&crate::engine::tex::detokenize(run, &self.interner));
+                continue;
+            }
+            let slot = run[0].cs().and_then(|sym| Some((self.interner.name(sym), env.slot(sym)?)));
+            let one_of = |name: &str| name.strip_prefix(UNKNOWN_NAME).is_some_and(|n| n.starts_with(explore::ONE_OF));
+            let text = match slot {
+                Some((name, Binding { may: Some(may), .. })) if one_of(name) && depth < DEEP => {
+                    let mut texts: Vec<String> = (may.iter().filter_map(|m| m.as_macro()))
+                        .map(|m| self.spelled_in(env, &m.replacement_text, depth + 1))
+                        .collect();
+                    texts.dedup();
+                    format!("{{{}}}", texts.join("|"))
+                }
+                _ => {
+                    let name = run[0].cs().map_or("", |sym| self.interner.name(sym));
+                    crate::engine::scan::typed_range(name).map_or(HOLE.into(), |n| n.shown(false))
+                }
+            };
+            // a run of holes is one hole
+            if text != HOLE || !out.ends_with(HOLE) {
+                out.push_str(&text);
+            }
+        }
+        out
+    }
+
     /// Counts one unit of work at `span` in a hotspot table, when `--stats` is on.
     pub(crate) fn heat(&mut self, table: fn(&mut Hot) -> &mut LookupMap<(FileId, u32), u64>, span: Span) {
         if let Some(hot) = &mut self.hot {

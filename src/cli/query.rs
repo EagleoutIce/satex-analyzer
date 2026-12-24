@@ -144,7 +144,7 @@ pub fn run(
         (Query::Keys, ..) => return keep(query::all_keys(context.analysis, prefix)).map(Output::Records),
         (Query::Options, _, Some(for_)) => return keep(query::options(context.analysis, for_)).map(Output::Records),
         (Query::FeatureModel, ..) => {
-            let records = keep(crate::queries::features::feature_model(context.analysis, args))?;
+            let records = keep(crate::queries::features::feature_model(context.analysis, args)?)?;
             use crate::plugins::format::Format;
             if matches!(context.format, Format::Uvl | Format::Dot) {
                 let _ = write!(out, "{}", crate::queries::features::render(&records, context.format == Format::Dot));
@@ -562,7 +562,7 @@ fn answered(
             records
         }
         "controls" => query::controls_of(analysis, &strings("names"), flag("all")),
-        "feature-model" => crate::queries::features::feature_model(analysis, &strings("names")),
+        "feature-model" => crate::queries::features::feature_model(analysis, &strings("names"))?,
         // Every name in force at the document's end, as `satex query scope` lists them.
         "scope" if flag("lean") && string("at").is_none() => query::scope_lean(analysis, flag("all")),
         "scope" => query::scope_asked(analysis, source, string("at"), flag("all"))?,

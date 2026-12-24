@@ -53,7 +53,7 @@ pub(crate) fn step_style(step: Step) -> Style {
 
 fn column_style(column: &str) -> Style {
     match column {
-        "name" | "callee" | "key" | "subject" | "package" | "class" | "for" => NAME,
+        "name" | "callee" | "key" | "feature" | "subject" | "package" | "class" | "for" => NAME,
         "number" | "code" | "category" | "by" | "status" | "kind" | "tag" | "step" | "file" | "root" | "when"
         | "context" => DIM,
         _ => Style::new(),
@@ -124,6 +124,11 @@ pub fn plain(value: &Json) -> String {
                 None => format!("{min}+"),
             }
         }
+        // any other object by its fields: `set en`
+        Json::Object(map) => {
+            let shown = map.iter().map(|(k, v)| (k, plain(v))).filter(|(_, v)| !v.is_empty());
+            shown.map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")
+        }
         other => other.to_string(),
     }
 }
@@ -145,9 +150,9 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 57] = [
+const COLUMNS: [&str; 58] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
-    "tag", "name", "callee", "key", "char", "letter", "subject", "for", "means", "when", "context", "redefined", "usage", "effective", "error",
+    "tag", "name", "callee", "key", "char", "letter", "subject", "for", "means", "when", "context", "defined", "redefined", "usage", "effective", "error",
     "signature", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
     "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "body", "reference", "root",
     "file", "state",
@@ -259,13 +264,15 @@ fn shows(record: &Record, column: &str) -> bool {
 }
 
 /// The columns these records carry, in the order the table shows them.
-fn present_columns(records: &[Record]) -> Vec<&'static str> {
-    COLUMNS.iter().copied().filter(|c| records.iter().any(|r| shows(r, c))).collect()
+/// `named` are the query's own, else the usual ones.
+fn present_columns(records: &[Record], named: &[&'static str]) -> Vec<&'static str> {
+    let columns = if named.is_empty() { &COLUMNS[..] } else { named };
+    columns.iter().copied().filter(|c| records.iter().any(|r| shows(r, c))).collect()
 }
 
 /// For a terminal that follows links, the reference rides on the `documentation` cell instead of a column.
-fn shown_columns(records: &[Record], links: Links) -> Vec<&'static str> {
-    let mut present = present_columns(records);
+fn shown_columns(records: &[Record], links: Links, named: &[&'static str]) -> Vec<&'static str> {
+    let mut present = present_columns(records, named);
     if links.0 {
         present.retain(|column| *column != "reference");
     }
@@ -275,8 +282,8 @@ fn shown_columns(records: &[Record], links: Links) -> Vec<&'static str> {
 /// RFC 4180: a field with a comma, quote or newline is quoted, and quotes inside are doubled.
 /// The columns a CSV or Markdown table carries: the text table's, and the `@ file:line:col` place.
 /// A table of columns the text table does not know (`compat`'s releases) carries its records' own, in their order.
-fn data_columns(records: &[Record]) -> Vec<&str> {
-    let mut present: Vec<&str> = present_columns(records);
+fn data_columns<'a>(records: &'a [Record], named: &[&'static str]) -> Vec<&'a str> {
+    let mut present: Vec<&str> = present_columns(records, named);
     if present.is_empty() {
         return records.first().map_or_else(Vec::new, |r| r.keys().map(String::as_str).collect());
     }
@@ -286,8 +293,8 @@ fn data_columns(records: &[Record]) -> Vec<&str> {
     present
 }
 
-pub fn csv(records: &[Record]) -> String {
-    let present = data_columns(records);
+pub fn csv(records: &[Record], named: &[&'static str]) -> String {
+    let present = data_columns(records, named);
     let escape = |text: &str| {
         if text.contains([',', '"', '\n']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.to_string() }
     };
@@ -302,8 +309,8 @@ pub fn csv(records: &[Record]) -> String {
 }
 
 /// A GitHub-flavoured Markdown table. A pipe is escaped, and a backslash before one too (`\|`): it would unescape it.
-pub fn markdown(records: &[Record]) -> String {
-    let present = data_columns(records);
+pub fn markdown(records: &[Record], named: &[&'static str]) -> String {
+    let present = data_columns(records, named);
     if present.is_empty() {
         return String::new();
     }
@@ -518,11 +525,11 @@ fn drop_for_width(records: &[Record], present: &mut Vec<&'static str>, budget: u
     }
 }
 
-pub fn table(records: &[Record], links: Links) -> String {
+pub fn table(records: &[Record], links: Links, named: &[&'static str]) -> String {
     if records.is_empty() {
         return String::new();
     }
-    let mut present = shown_columns(records, links);
+    let mut present = shown_columns(records, links, named);
     let position_width = records.iter().map(|record| width(&position(record))).max().unwrap_or(0);
     drop_for_width(records, &mut present, terminal_width().saturating_sub(position_width));
     let rows: Vec<Vec<(String, String)>> =
@@ -1579,6 +1586,7 @@ pub(crate) fn file_url(path: &str) -> String {
 }
 
 /// `records` as every format but LSP shows them: findings in source order (files in first-named order), columns in code points.
+/// No string holds satex's own spelling of unknown text ([`crate::linter::shared::readable`]).
 /// Satex counts columns in bytes, as pdfTeX does; LSP converts them to UTF-16 itself. A place is an object with `line` and `col`;
 /// its file is its own `path` or the nearest enclosing one's.
 pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
@@ -1598,6 +1606,10 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
         match value {
             Json::Object(map) => walk_map(map, path, sources),
             Json::Array(items) => items.iter_mut().for_each(|v| walk(v, path, sources)),
+            // the last net below [`Analysis::spelled`]: a name built around unknown text, a message quoting it
+            Json::String(s) if s.contains(|c| c == '\u{2}' || c >= '\u{F0000}') => {
+                *s = crate::linter::shared::readable(s);
+            }
             _ => {}
         }
     }
@@ -1678,7 +1690,7 @@ pub fn github(records: &[Record]) -> String {
 /// message (not findings) keep the table.
 pub fn compact(records: &[Record], links: Links) -> String {
     if records.iter().any(|r| r.get("message").is_none()) {
-        return table(records, links);
+        return table(records, links, &[]);
     }
     let mut out = String::new();
     for record in records {

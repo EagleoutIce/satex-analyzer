@@ -680,15 +680,8 @@ pub struct Run<'a> {
 impl Text {
     /// What unknown character `i` stands for: the values of a number (`⟨2 or more⟩`), else `⟨?⟩`.
     pub fn unknown_at(&self, i: u32) -> String {
-        use crate::engine::value::{WORD_MAX, WORD_MIN};
-        let Some(&(_, n)) = self.numbers.iter().find(|(at, _)| *at == i) else { return "⟨?⟩".into() };
-        match (n.lo, n.hi) {
-            (WORD_MIN, WORD_MAX) => "⟨any number⟩".into(),
-            (lo, WORD_MAX) => format!("⟨{lo} or more⟩"),
-            (WORD_MIN, hi) => format!("⟨{hi} or less⟩"),
-            (lo, hi) if hi == lo + 1 => format!("⟨{lo} or {hi}⟩"),
-            (lo, hi) => format!("⟨{lo} to {hi}⟩"),
-        }
+        let number = self.numbers.iter().find(|(at, _)| *at == i);
+        number.map_or("⟨?⟩".into(), |(_, n)| n.shown(false))
     }
 
     /// The text in runs of one font state, in order, so font-only queries run once per run.

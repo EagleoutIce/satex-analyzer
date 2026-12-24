@@ -252,6 +252,20 @@ pub struct Num {
 }
 
 impl Num {
+    /// The values as every answer shows them (`⟨0 to 9⟩`), a dimension's (`dimen`) in points.
+    pub fn shown(&self, dimen: bool) -> String {
+        let one = |n: i64| if dimen { render_dimen(n as Scaled) } else { n.to_string() };
+        let all = Num::full(dimen);
+        match (self.lo, self.hi) {
+            (lo, hi) if lo <= all.lo && hi >= all.hi => format!("⟨any {}⟩", if dimen { "length" } else { "number" }),
+            (lo, hi) if lo == hi => one(lo),
+            (lo, hi) if hi >= all.hi => format!("⟨{} or more⟩", one(lo)),
+            (lo, hi) if lo <= all.lo => format!("⟨{} or less⟩", one(hi)),
+            (lo, hi) if hi == lo + 1 => format!("⟨{} or {}⟩", one(lo), one(hi)),
+            (lo, hi) => format!("⟨{} to {}⟩", one(lo), one(hi)),
+        }
+    }
+
     pub fn exact(n: i64) -> Num {
         Num { lo: n, hi: n, nz: false }
     }
@@ -1054,12 +1068,12 @@ impl Value {
             Value::Toks(t) => format!("<{} tokens>", t.len()),
             Value::Chars(t) => format!("<{} characters>", t.chars().count()),
             Value::Color(c) => format!("{} {}", c.hull.model.as_str(), c.hull.spell()),
-            Value::Unknown
-            | Value::Num { .. }
-            | Value::GlueNum { .. }
-            | Value::OneOf(_)
-            | Value::List(..)
-            | Value::Facts(_) => "?".into(),
+            Value::Num { quantity: Quantity::Int, num, .. } => num.shown(false),
+            Value::Num { quantity: Quantity::Dimen, num, .. } => num.shown(true),
+            Value::OneOf(set) => format!("{{{}}}", set.iter().map(Value::render).collect::<Vec<_>>().join("|")),
+            Value::Unknown | Value::Num { .. } | Value::GlueNum { .. } | Value::List(..) | Value::Facts(_) => {
+                "⟨?⟩".into()
+            }
         }
     }
 }
