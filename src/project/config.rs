@@ -383,6 +383,10 @@ pub struct Limits {
         /// limit.
     #[serde(serialize_with = "exact_size")]
     pub memory: bytesize::ByteSize = bytesize::ByteSize::gib(8),
+        /// The longest file read: a source, a database, a font, a picture. A longer one is named and
+        /// left out before any of it is in memory. Zero lifts the limit.
+    #[serde(serialize_with = "exact_size")]
+    pub file: bytesize::ByteSize = bytesize::ByteSize::mib(256),
         /// What the checkpoints a run keeps for its reruns may copy together. Past it every other
         /// one goes, as past their number. Zero leaves only their number as the bound. The ones
         /// where the document begins stay outside it. Results never depend on it, only how far
@@ -922,7 +926,7 @@ area! {
         pub engines: Vec<String> = Vec::new(),
         /// Analyze the regression tests as documents of the bundle too.
         pub checks: bool = false,
-        /// Seconds a build file may run in `texlua` before it is stopped and only its plain
+        /// Seconds a build file may run before it is stopped and only its plain
         /// assignments are read. 0: no limit.
         #[serde(serialize_with = "user_only")]
         pub seconds: u32 = 10,
@@ -3638,7 +3642,9 @@ fn plain(value: &mut serde_yaml_ng::Value) {
 /// rewrites legacy keys ([`migrate_legacy`]). The first step of [`Config::read`],
 /// [`Config::merge`] and [`merge_file`].
 fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // A pipe is the user's own word (`--config <(…)`).
+    let read = if path.is_file() { crate::util::read_to_string(path) } else { std::fs::read_to_string(path) };
+    let text = read.map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     plain(&mut value);

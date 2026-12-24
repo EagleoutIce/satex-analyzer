@@ -13,6 +13,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <string.h>
+#include <time.h>
 
 #include "lua.h"
 
@@ -670,6 +671,48 @@ int satex_choose (lua_State *L) {
     return (g->satex_choices >> g->satex_chosen++) & 1;
   g->satex_asked = 1;
   satex_unknown(L);
+}
+
+
+#define SATEX_PERIOD	1000
+
+/* satex: a run's work, one unit per instruction and per kilobyte or element
+** a library function goes through.  'satex_charge' only counts, so memory and
+** string code may call it: the next instruction stops a run past its limits. */
+void satex_charge (lua_State *L, size_t units) {
+  global_State *g = G(L);
+  g->satex_left -= (lua_Integer)units;
+  if (g->satex_left < 0 || units > SATEX_PERIOD) L->hookcount = 1;
+}
+
+/* Counts, and ends the run past its limits.  Every instruction after that
+** ends it again, so no 'pcall', coroutine or finalizer goes on. */
+void satex_spend (lua_State *L, size_t units) {
+  global_State *g = G(L);
+  if (g->satex_until != 0 && (lua_Integer)time(NULL) >= g->satex_until)
+    g->satex_left = -1;
+  satex_charge(L, units);
+  if (g->satex_left < 0)
+    luaG_runerror(L, "satex: step limit");
+}
+
+static void satex_hook (lua_State *L, lua_Debug *ar) {
+  UNUSED(ar);
+  satex_spend(L, SATEX_PERIOD);
+}
+
+/* 'limit(units, until)', a lua_CFunction, gives the next run its work and the
+** second it ends at (0 none), and returns what the last run had left, below 0
+** if it was stopped.  The hook is the main thread's, so every coroutine has it. */
+int satex_limit (lua_State *L) {
+  global_State *g = G(L);
+  lua_Integer left = g->satex_left;
+  g->satex_left = lua_tointeger(L, 1);
+  g->satex_until = lua_tointeger(L, 2);
+  lua_sethook(g->mainthread, satex_hook, LUA_MASKCOUNT, SATEX_PERIOD);
+  lua_sethook(L, satex_hook, LUA_MASKCOUNT, SATEX_PERIOD);
+  lua_pushinteger(L, left);
+  return 1;
 }
 
 

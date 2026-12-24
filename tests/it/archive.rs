@@ -107,6 +107,25 @@ fn names(package: &Package) -> Vec<String> {
     package.roots.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
 }
 
+/// Intuition: gzip members in a row are one file (RFC 1952 § 2.2), and the limit holds over them all. Pins: only the
+/// first was read, so the package lost files without a word.
+#[test]
+fn gzip_members_are_read_to_the_last() {
+    let dir = scratch("members");
+    let mut cfg = config(&dir);
+    let whole = tar(&files());
+    let (head, tail) = whole.split_at(700);
+    let members = [gzip(head), gzip(tail)].concat();
+    let package = open(&dir, "demo.tar.gz", &members, &cfg).unwrap().unwrap();
+    assert_eq!((names(&package), package.batches.len()), (vec!["demo.dtx".to_string()], 1));
+    let junk = [gzip(&whole), b"no gzip".to_vec()].concat();
+    assert!(open(&dir, "junk.tar.gz", &junk, &cfg).unwrap_err().contains("gzip"));
+    assert!(open(&dir, "short.tar.gz", &members[..members.len() - 9], &cfg).unwrap_err().contains("gzip"));
+    cfg.archive.max_size = bytesize::ByteSize::b(whole.len() as u64 - 1);
+    assert!(open(&dir, "long.tar.gz", &members, &cfg).unwrap_err().contains("archive.max_size"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every container gives the package: its documented source is the root and its batch file is known.
 #[test]
 fn a_folder_a_zip_and_a_tar_gz_are_the_same_package() {

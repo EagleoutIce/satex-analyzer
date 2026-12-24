@@ -6,14 +6,16 @@
 //!
 //! What satex cannot answer (an unimplemented library field, a register of unknown value, a global an unfinished earlier
 //! run may lack) fails the run when it is read, `pcall` included, so no unknown value reaches a test. The TeX side reads
-//! a failed run as an unknown result. The step limit (an instruction-count hook) and a memory limit bound each run.
+//! a failed run as an unknown result. The VM charges each run for its work, its coroutines', finalizers' and C loops'
+//! included, and ends it past its steps or `limits.seconds` ([`limit`]). A memory limit bounds the state, and what a run
+//! prints counts to it too.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mlua::{
-    AnyUserData, HookTriggers, IntoLuaMulti, Lua as State, LuaOptions, MetaMethod, MultiValue, StdLib, Table, UserData,
-    UserDataMethods, Value as LV, VmState,
+    AnyUserData, IntoLuaMulti, Lua as State, LuaOptions, MetaMethod, MultiValue, StdLib, Table, UserData,
+    UserDataMethods, Value as LV,
 };
 
 use crate::analysis::machine::Machine;
@@ -53,12 +55,16 @@ unsafe extern "C-unwind" {
     /// `choices(bits, n)`: outcomes of the next run's first `n` tests of unknown values; returns whether the last run
     /// stopped past its own (`satex_choose`).
     fn satex_choices(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    /// `limit(units, until)`: the work the next run may do and the Unix second it ends at, 0 for none; returns what the
+    /// last run had left, negative where it was stopped (`satex_spend`).
+    fn satex_limit(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
 }
 
 /// The registry slots of the table `lua.get_functions_table` returns and of `satex_track`.
 const FUNCTIONS: &str = "satex.functions";
 const TRACK: &str = "satex.track";
 const CHOICES: &str = "satex.choices";
+const LIMIT: &str = "satex.limit";
 /// Registry keys of the prelude's two functions for [`dump`]: the registers' texts, and one put back.
 const DUMP: &str = "satex.dump";
 const UNDUMP: &str = "satex.undump";
@@ -79,8 +85,8 @@ const AFTER_CHOICE: &[&str] = &[
     "tex.cprint",
     "tex.getcatcode",
 ];
-/// Lua instructions one step of `limits.steps` pays for.
-const INSTRUCTIONS_A_STEP: u32 = 1000;
+/// Lua instructions, or as much work of a library function, one step of `limits.steps` pays for.
+const UNITS_A_STEP: u64 = 1000;
 
 /// `lua:` in `satex.yaml`: whether and how far `\directlua` code runs.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -99,6 +105,17 @@ pub struct LuaConfig {
     pub modules: usize,
     /// Runs one piece of code gets at most, one per outcome of its tests of unknown values.
     pub outcomes: usize,
+    /// The environment variables `os.getenv` answers, `*` at the end for any rest. Another one's value is unknown:
+    /// what the code prints ends in reports others may read.
+    #[serde(serialize_with = "crate::project::config::user_only")]
+    pub environment: Vec<String>,
+}
+
+impl LuaConfig {
+    /// Whether Lua may see the environment variable `name`.
+    pub fn shows(&self, name: &str) -> bool {
+        self.environment.iter().any(|n| n.strip_suffix('*').map_or(n == name, |head| name.starts_with(head)))
+    }
 }
 
 impl Default for LuaConfig {
@@ -110,6 +127,9 @@ impl Default for LuaConfig {
             depth: 16,
             modules: 8,
             outcomes: 8,
+            environment: ["TEX*", "SOURCE_DATE_EPOCH", "FORCE_SOURCE_DATE", "OSFONTDIR", "LANG", "LC_*"]
+                .map(String::from)
+                .into(),
         }
     }
 }
@@ -119,8 +139,6 @@ const ANONYMOUS: char = '\u{4}';
 /// What the hook and the library functions share with the machine side.
 #[derive(Default)]
 struct Shared {
-    used: Cell<u64>,
-    limit: Cell<u64>,
     /// The current run has met something unknown.
     failed: Cell<bool>,
     /// The VM's write count at the failure. Lua code cannot catch an unknown (the prelude's `pcall`, `xpcall`,
@@ -320,6 +338,8 @@ pub(super) struct Run<'r, 'a> {
     m: &'r mut Machine<'a>,
     span: Span,
     out: Vec<Pending>,
+    /// The bytes it may still print, as tokens.
+    room: usize,
     /// The modules being loaded, innermost last.
     files: Vec<crate::engine::tex::FileId>,
     /// The modules whose loading stopped.
@@ -340,10 +360,12 @@ pub(super) struct Run<'r, 'a> {
 
 impl<'r, 'a> Run<'r, 'a> {
     fn new(m: &'r mut Machine<'a>, span: Span) -> Self {
+        let room = lua_memory(m) as usize;
         Run {
             m,
             span,
             out: Vec::new(),
+            room,
             files: Vec::new(),
             stopped: Vec::new(),
             captured: Vec::new(),
@@ -432,22 +454,38 @@ fn dispatch(lua: &State, k: usize, mut args: MultiValue) -> R<MultiValue> {
     d.call(args)
 }
 
+/// A state with `libs` beside `string`, `table` and `math`, held to `memory` bytes and [`limit`]ed: every Lua satex
+/// runs, a document's as a build file's, runs in one.
+pub(crate) fn bounded(libs: StdLib, memory: u64, steps: u64, seconds: u64) -> R<State> {
+    let lua = State::new_with(StdLib::STRING | StdLib::TABLE | StdLib::MATH | libs, LuaOptions::new())?;
+    lua.set_memory_limit(usize::try_from(memory).unwrap_or(usize::MAX))?;
+    // SAFETY: `satex_limit` is a `lua_CFunction` of this state's Lua (vendor/lua/ldebug.c).
+    lua.set_named_registry_value(LIMIT, unsafe { lua.create_c_function(satex_limit) }?)?;
+    limit(&lua, steps, seconds)?;
+    Ok(lua)
+}
+
+/// The function that makes a read-only file handle of a text; `unknown` is what it calls for the rest.
+pub(crate) fn file_of(lua: &State, unknown: &mlua::Function) -> R<mlua::Function> {
+    lua.load(include_str!("file.lua")).set_name("=satex").set_mode(ChunkMode::Text).call(unknown)
+}
+
+/// Gives the next run `steps` and `seconds` (0: no end). Returns the steps the last one had left, negative where a limit
+/// stopped it.
+pub(crate) fn limit(lua: &State, steps: u64, seconds: u64) -> R<i64> {
+    let units = i64::try_from(steps.saturating_mul(UNITS_A_STEP)).unwrap_or(i64::MAX);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+    // The clock counts whole seconds: one more, so none is cut short.
+    let until = if seconds == 0 { 0 } else { i64::try_from(now.saturating_add(seconds) + 1).unwrap_or(i64::MAX) };
+    let left = lua.named_registry_value::<mlua::Function>(LIMIT)?.call::<i64>((units, until))?;
+    // A step begun is not used up.
+    Ok(if left < 0 { -1 } else { left.saturating_add(UNITS_A_STEP as i64 - 1) / UNITS_A_STEP as i64 })
+}
+
 /// Sets Lua's library functions, the LuaTeX globals and the prelude up.
 fn new_state(memory: u64, steps: u64) -> R<State> {
-    let libs = StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE;
-    let lua = State::new_with(libs, LuaOptions::new())?;
-    lua.set_app_data(Shared { limit: Cell::new(steps), ..Shared::default() });
-    lua.set_memory_limit(usize::try_from(memory).unwrap_or(usize::MAX))?;
-    lua.set_hook(HookTriggers::new().every_nth_instruction(INSTRUCTIONS_A_STEP), |lua, _| {
-        let shared = lua.app_data_ref::<Shared>().expect("shared");
-        shared.used.set(shared.used.get() + 1);
-        if shared.used.get() > shared.limit.get() {
-            drop(shared);
-            fail(lua);
-            return Err(mlua::Error::runtime("satex: step limit"));
-        }
-        Ok(VmState::Continue)
-    })?;
+    let lua = bounded(StdLib::UTF8 | StdLib::COROUTINE, memory, steps, 0)?;
+    lua.set_app_data(Shared::default());
     lua.set_named_registry_value(FUNCTIONS, lua.create_table()?)?;
     let unknown_mt = lua.create_table()?;
     for mm in
@@ -493,7 +531,9 @@ fn new_state(memory: u64, steps: u64) -> R<State> {
     let satex: Table = libraries.get("satex")?;
     satex.set("marker", marker(&lua)?)?;
     satex.set("fields", include_str!("../../data/luatex-fields.txt"))?;
-    satex.set("unknown", lua.create_function(|lua, ()| -> R<()> { unknown(lua) })?)?;
+    let stop = lua.create_function(|lua, ()| -> R<()> { unknown(lua) })?;
+    satex.set("file_of", file_of(&lua, &stop)?)?;
+    satex.set("unknown", stop)?;
     satex.set(
         "failed",
         lua.create_function(|lua, ()| Ok(lua.app_data_ref::<Shared>().is_some_and(|s| s.failed.get())))?,
@@ -529,11 +569,18 @@ fn new_state(memory: u64, steps: u64) -> R<State> {
     Ok(lua)
 }
 
+/// What the state of `m` may hold, and what a run may print: `lua.memory`, at most a quarter of `limits.memory`.
+fn lua_memory(m: &Machine) -> u64 {
+    match m.cfg.limits.memory.as_u64() {
+        0 => m.cfg.lua.memory.as_u64(),
+        all => (all / 4).min(m.cfg.lua.memory.as_u64()),
+    }
+}
+
 /// The state of this machine, made on first use.
 fn state(m: &mut Machine) -> Option<State> {
     if m.lua.state.is_none() {
-        let memory = (m.cfg.limits.memory.as_u64() / 4).min(m.cfg.lua.memory.as_u64());
-        let lua = new_state(memory, m.cfg.lua.steps).ok()?;
+        let lua = new_state(lua_memory(m), m.cfg.lua.steps).ok()?;
         // The platform the document is built on, as kpathsea lookups assume.
         let kind = match m.out.plugins.platform {
             super::super::Platform::Linux | super::super::Platform::Macos => "unix",
@@ -732,13 +779,16 @@ fn enter(
         }
         let shared = lua.app_data_ref::<Shared>()?;
         shared.ran.set(shared.ran.get() + 1);
-        if outer {
-            let left = m.cfg.limits.steps.saturating_sub(m.out.steps);
-            shared.used.set(0);
-            shared.limit.set(left.min(m.cfg.lua.steps));
-        }
         (shared.failed.replace(false), shared.failed_writes.take())
     };
+    let steps = m.cfg.limits.steps.saturating_sub(m.out.steps).min(m.cfg.lua.steps);
+    if outer {
+        let seconds = match m.cfg.limits.seconds {
+            0 => 0,
+            all => all.saturating_sub(m.clocked().as_secs()).max(1),
+        };
+        limit(&lua, steps, seconds).ok()?;
+    }
     let track: mlua::Function = lua.named_registry_value(TRACK).ok()?;
     // Whether the run wrote state it found: unless the VM's count says it did not, it did.
     let mut wrote = true;
@@ -769,6 +819,10 @@ fn enter(
             }
             if again.is_some() {
                 return f(&run, lua, args);
+            }
+            // What the calls keep is the run's own memory: past `limits.memory` it ends here.
+            if crate::analysis::budget::over() {
+                return unknown(lua);
             }
             let shared = lua.app_data_ref::<Shared>().ok_or_else(|| mlua::Error::runtime("satex: no state"))?;
             let (asked, before) = (asked(&*run.borrow().m, name, &args), shared.runs.borrow().len());
@@ -871,20 +925,24 @@ fn enter(
         }
         result
     });
-    let Run { m, out, stopped, calls, digest, .. } = run.into_inner();
+    let Run { m, out, room, stopped, calls, digest, .. } = run.into_inner();
     m.lua.depth -= 1;
-    let cut = |shared: &Shared| {
-        let memory = |e: &mlua::Error| ["memory error", "not enough memory"].iter().any(|w| e.to_string().contains(w));
-        shared.used.get() > shared.limit.get() || result.as_ref().is_err_and(memory)
+    let memory = |e: &mlua::Error| ["memory error", "not enough memory"].iter().any(|w| e.to_string().contains(w));
+    let left = if outer { limit(&lua, m.cfg.lua.steps, 0).ok()? } else { 0 };
+    let cut = if left < 0 {
+        Some(("steps", m.cfg.lua.steps.to_string()))
+    } else {
+        let full = room == 0 || result.as_ref().is_err_and(memory);
+        full.then(|| ("memory", m.cfg.lua.memory.to_string()))
     };
-    let mut lost = spoiled;
+    let lost = spoiled || cut.is_some();
     let failed = {
         let shared = lua.app_data_ref::<Shared>()?;
         if outer {
-            m.out.steps += shared.used.get();
+            m.out.steps += steps.saturating_sub(left.max(0) as u64);
         }
-        lost |= cut(&shared);
-        let failed = result.is_err() || shared.failed.replace(failed_before);
+        // A `pcall` may have caught the limit's error: what ran on is no result.
+        let failed = result.is_err() || cut.is_some() || shared.failed.replace(failed_before);
         // A run that changed the state is now the state's last, and this path's. A run that wrote nothing leaves both,
         // failed or not: its taint only makes missing globals unknown, over-approximating them for siblings too, so forked
         // paths stay in step.
@@ -901,6 +959,11 @@ fn enter(
     };
     if lost {
         m.spoil_recording(if spoiled { "an outcome of its Lua changed the state" } else { "a limit cut its Lua" });
+    }
+    if let Some((key, value)) = cut {
+        let what =
+            format!("lua.{key} ({value}) or what the run has left was reached: the result of this Lua is unknown");
+        m.diagnose(crate::analysis::facts::Severity::Unsupported, "limit-reached", span, what);
     }
     let mut unfinished = Taint::default();
     if failed {
@@ -1108,8 +1171,7 @@ fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: boo
         let (at, same) = (Cell::new(0), Cell::new(true));
         let (failed_before, writes_before) = (shared.failed.replace(false), shared.failed_writes.take());
         if outer {
-            shared.used.set(0);
-            shared.limit.set(m.cfg.lua.steps);
+            let _ = limit(lua, m.cfg.lua.steps, m.cfg.limits.seconds);
         }
         let result = lua.scope(|scope| {
             let d = scope.create_function(|lua, mut args: MultiValue| {
@@ -1730,13 +1792,24 @@ fn set_lua<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
 
 // ---- the tex library -----------------------------------------------------
 
-/// A string, number or token list printed: strings to be read later,
-/// tokens as they are.
-fn printed(lua: &State, v: &LV, strings: &mut Vec<String>, tokens: &mut Vec<Token>) -> R<()> {
+/// A string, number or token list printed: strings to be read later, tokens as they are. Each byte is a token
+/// once read, and counts to `room` as one. A table nested deeper than `nesting` may hold itself: unknown.
+fn printed(
+    lua: &State,
+    v: &LV,
+    (room, nesting): (&mut usize, u32),
+    strings: &mut Vec<String>,
+    tokens: &mut Vec<Token>,
+) -> R<()> {
+    let size = if let LV::String(s) = v { s.as_bytes().len() } else { 1 };
+    *room = room.saturating_sub(size.saturating_mul(size_of::<Token>()));
+    if *room == 0 || nesting == 0 {
+        return unknown(lua);
+    }
     match v {
         LV::Table(list) => {
             for v in list.sequence_values::<LV>() {
-                printed(lua, &v?, strings, tokens)?;
+                printed(lua, &v?, (room, nesting - 1), strings, tokens)?;
             }
         }
         LV::UserData(_) => tokens.push(known(lua, token_of(v))?),
@@ -1759,7 +1832,8 @@ fn print(run: &RefCell<Run>, lua: &State, args: MultiValue, lines: bool) -> R<Mu
     let mut run = run.borrow_mut();
     for v in rest {
         let (mut strings, mut tokens) = (Vec::new(), Vec::new());
-        printed(lua, v, &mut strings, &mut tokens)?;
+        let nesting = run.m.cfg.limits.nesting;
+        printed(lua, v, (&mut run.room, nesting), &mut strings, &mut tokens)?;
         if !tokens.is_empty() {
             if lines {
                 return unknown(lua);
@@ -1804,7 +1878,7 @@ fn written<'v>(
 ) -> R<MultiValue> {
     for v in values {
         let (mut strings, mut tokens) = (Vec::new(), Vec::new());
-        printed(lua, v, &mut strings, &mut tokens)?;
+        printed(lua, v, (&mut run.room, run.m.cfg.limits.nesting), &mut strings, &mut tokens)?;
         tokens.extend(chars(&strings.concat(), run.span));
         run.out.push(Pending::Tokens(tokens));
     }
@@ -2030,8 +2104,12 @@ fn random<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<M
 }
 
 fn getenv<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let name = text(lua, &arg(&args, 0))?;
+    if !run.borrow().m.cfg.lua.shows(&name) {
+        return unknown(lua);
+    }
     run.borrow_mut().m.spoil_recording("its Lua reads the environment");
-    ret(lua, crate::project::overlay::variable(&text(lua, &arg(&args, 0))?))
+    ret(lua, crate::project::overlay::variable(&name))
 }
 
 // ---- files -------------------------------------------------------------

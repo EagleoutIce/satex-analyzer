@@ -1,11 +1,12 @@
 //! l3build: the LaTeX Project's build system, configured by a `build.lua` beside the sources
-//! (manual: `texdoc l3build`). satex runs the Lua with `texlua` in a sandbox that cannot write,
-//! run programs or load code, for at most `l3build.seconds`. Without `texlua`, or past that time,
-//! only the plain assignments are read.
+//! (manual: `texdoc l3build`). satex runs the Lua in a state of its own ([`run::bounded`]) that has no way out:
+//! it cannot write, run programs or load code, reads the bundle's files only, sees only the environment variables
+//! `lua.environment` names, and ends after `l3build.seconds`. Past that time only the plain assignments are read.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::lua::run;
 use crate::project::config::Engine;
 
 pub const FILE: &str = "build.lua";
@@ -22,11 +23,11 @@ pub enum Var {
 pub struct L3build {
     pub path: PathBuf,
     pub root: PathBuf,
-    /// `texlua`, `texlua, then read` when the run stopped early, or `read`.
+    /// `run`, `run, then read` when the run stopped early, or `read`.
     #[serde(with = "crate::fixed::leaked")]
     pub how: crate::fixed::Str,
     pub vars: BTreeMap<String, Var>,
-    /// Why `texlua` stopped, when it did.
+    /// Why the run stopped, when it did.
     pub error: Option<String>,
     /// The test file patterns and whether tests are analyzed (`l3build:` in `satex.yaml`).
     pub tests: Vec<String>,
@@ -41,78 +42,9 @@ const REPORTED: [&str; 7] =
 /// Runs `build.lua` in a table whose unknown globals are a stub that absorbs every index, call and
 /// concatenation, so configuration written against l3build's functions (`options`, `uploadconfig`,
 /// `target_list`) still assigns its variables. Then `l3build-variables.lua` fills in the rest, as
-/// `l3build.lua` does after `dofile("build.lua")`. Every string or list-of-strings global is
-/// printed; `=` marks one `build.lua` set.
-const EVALUATOR: &str = r#"
-local build, defaults = arg[1], arg[2]
-local stub = setmetatable({}, {})
-local mt = getmetatable(stub)
-mt.__index = function(_, k) if type(k) == "string" then return stub end end
-mt.__call = function() return stub end
-mt.__concat = function(a, b) if a == stub then return b == stub and "" or b end return a end
-mt.__len = function() return 0 end
-mt.__tostring = function() return "" end
-mt.__eq = function() return false end
-local function readonly(name, mode)
-  if mode ~= nil and mode ~= "r" and mode ~= "rb" then return nil, "read-only" end
-  local f, err = io.open(name, "r")
-  if not f then return nil, err end
-  return { read = function(_, ...) return f:read(...) end, lines = function(_, ...) return f:lines(...) end,
-    seek = function(_, ...) return f:seek(...) end, close = function() return f:close() end }
-end
-local handle = { read = function() return "" end, close = function() return true end,
-  lines = function() return function() return nil end end }
-local safe = {
-  string = string, table = table, math = math, pairs = pairs, ipairs = ipairs,
-  type = type, tostring = tostring, tonumber = tonumber, select = select,
-  next = next, pcall = pcall, error = error, assert = assert, unpack = table.unpack,
-  setmetatable = setmetatable, getmetatable = getmetatable, rawget = rawget,
-  rawset = rawset, print = function() end, status = status,
-  os = { getenv = os.getenv, date = os.date, time = os.time, clock = os.clock,
-    type = os.type, execute = function() return 0 end, exit = function() error("exit") end },
-  io = { open = readonly, popen = function() return handle end, read = function() return "" end,
-    write = function() end, lines = function() return function() return nil end end },
-  lfs = lfs and { attributes = lfs.attributes, dir = lfs.dir, currentdir = lfs.currentdir,
-    isdir = lfs.isdir, isfile = lfs.isfile },
-  require = function() return stub end, dofile = function() return stub end,
-  loadfile = function() return nil end,
-  fileexists = function(f) local h = io.open(f, "r") if h then h:close() return true end return false end,
-  direxists = function(d) return lfs and lfs.isdir and lfs.isdir(d) or false end,
-}
-local env = setmetatable({}, { __index = function(_, k)
-  local v = safe[k] if v ~= nil then return v end
-  if type(k) == "string" then return stub end end })
-local chunk, err = loadfile(build, "t", env)
-local ok = chunk ~= nil
-if chunk then ok, err = pcall(chunk) end
-if not ok then io.write("!\t", tostring(err):gsub("[\t\n]", " "), "\n") end
-local set = {}
-for k, v in pairs(env) do if v ~= stub then set[k] = true else env[k] = nil end end
-for k, v in pairs(env) do if type(v) == "table" then for i, x in ipairs(v) do if x == stub then v[i] = nil end end end end
-getmetatable(env).__index = safe
-if defaults and defaults ~= "" then
-  local d = loadfile(defaults, "t", env)
-  if d then pcall(d) end
-end
-local function strings(v)
-  if type(v) ~= "table" then return nil end
-  local out = {}
-  for _, x in ipairs(v) do if type(x) ~= "string" then return nil end out[#out + 1] = x end
-  local n = 0 for _ in pairs(v) do n = n + 1 end
-  if n ~= #out then return nil end
-  return out
-end
-for k, v in pairs(env) do
-  if type(k) == "string" then
-    local mark = set[k] and "=" or ""
-    if type(v) == "string" then io.write(mark, k, "\ts\t", (v:gsub("[\t\n]", " ")), "\n")
-    else
-      local list = strings(v)
-      if list then io.write(mark, k, "\tl\t", table.concat(list, "\31"), "\n") end
-    end
-  end
-end
-"#;
+/// `l3build.lua` does after `dofile("build.lua")`. Returns why the file stopped, and every string or
+/// list-of-strings global with whether `build.lua` set it.
+const EVALUATOR: &str = include_str!("evaluate.lua");
 
 impl L3build {
     /// The configuration of the bundle `dir` belongs to: the `build.lua` in it or the nearest
@@ -139,7 +71,7 @@ impl L3build {
         }
         let (root, name) = found?;
         let path = root.join(name);
-        let text = std::fs::read_to_string(&path).ok()?;
+        let text = crate::util::read_to_string(&path).ok()?;
         let defaults = defaults_file();
         let mut config = L3build {
             path: path.clone(),
@@ -149,9 +81,9 @@ impl L3build {
             ..L3build::default()
         };
         let written = assignments(&text, &BTreeMap::new());
-        match evaluate(root, name, defaults.as_deref(), settings.seconds) {
+        match evaluate(root, name, &text, defaults.as_deref(), settings.seconds) {
             Some((vars, error)) => {
-                config.how = if error.is_some() { "texlua, then read" } else { "texlua" };
+                config.how = if error.is_some() { "run, then read" } else { "run" };
                 config.vars = vars.iter().map(|(k, (v, _))| (k.clone(), v.clone())).collect();
                 // What the run did not reach is read from the file itself.
                 if let Some(error) = &error {
@@ -170,7 +102,7 @@ impl L3build {
             None => {
                 config.how = "read";
                 let base = defaults
-                    .and_then(|file| std::fs::read_to_string(file).ok())
+                    .and_then(|file| crate::util::read_to_string(&file).ok())
                     .map(|text| assignments(&text, &written))
                     .unwrap_or_default();
                 config.vars = base;
@@ -179,7 +111,7 @@ impl L3build {
         }
         // `l3build --config` files, then the settings that override the bundle's.
         for file in &settings.config {
-            if let Ok(text) = std::fs::read_to_string(root.join(file)) {
+            if let Some(Ok(text)) = inside(root, file).map(|f| crate::util::read_to_string(&f)) {
                 let read = assignments(&text, &config.vars);
                 config.vars.extend(read);
             }
@@ -356,9 +288,15 @@ fn owned_alike(dir: &Path, a: &Path) -> bool {
     }
 }
 
-/// What `build` sets, run in `texlua` for at most `seconds` (0: no limit). `None` when it did not
-/// run to its end: a file stopped once is not run again by this process until it changes.
-fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> Option<Evaluated> {
+/// The file `name` of the bundle at `root`, links followed: `None` outside it.
+fn inside(root: &Path, name: &str) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(root.join(name)).ok()?;
+    path.starts_with(std::fs::canonicalize(root).ok()?).then_some(path)
+}
+
+/// What `build`, whose text is `source`, sets when run for at most `seconds` (0: no limit). `None` when it did
+/// not run to its end: a file stopped once is not run again by this process until it changes.
+fn evaluate(root: &Path, build: &str, source: &str, defaults: Option<&Path>, seconds: u32) -> Option<Evaluated> {
     type Stopped = std::collections::HashSet<(PathBuf, Option<std::time::SystemTime>)>;
     static STOPPED: std::sync::Mutex<Option<Stopped>> = std::sync::Mutex::new(None);
     let path = root.join(build);
@@ -366,63 +304,103 @@ fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> 
     if crate::util::lock(&STOPPED).get_or_insert_default().contains(&state) {
         return None;
     }
-    let texlua = crate::project::paths::which("texlua").ok()?;
-    let script = std::env::temp_dir().join(format!(
-        "satex-l3build-{}-{:?}.lua",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    // A new file only this user may write: never one that is there, or a
-    // link another user planted.
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(&script).ok()?, EVALUATOR.as_bytes()).ok()?;
-    let defaults = defaults.map(|p| p.display().to_string()).unwrap_or_default();
-    let mut command = std::process::Command::new(texlua);
-    command.arg(&script).arg(build).arg(defaults).current_dir(root);
-    let start = std::time::Instant::now();
-    let late = || seconds > 0 && start.elapsed() >= std::time::Duration::from_secs(seconds.into());
-    #[cfg(not(target_os = "emscripten"))]
-    let output = crate::util::process::output_unless(&mut command, || late().then(String::new));
-    #[cfg(target_os = "emscripten")]
-    let output = command.output();
-    let _ = std::fs::remove_file(&script);
-    if output.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted) && late() {
+    let lua_settings = run::LuaConfig::default();
+    let most = crate::analysis::budget::limit().map_or(u64::MAX, |all| all / 4);
+    let memory = lua_settings.memory.as_u64().min(most);
+    let lua = run::bounded(mlua::StdLib::OS, memory, u64::MAX, seconds.into()).ok()?;
+    let defaults = defaults.and_then(|p| crate::util::read_to_string(p).ok());
+    let ran = run_in(&lua, root, build, source, defaults, lua_settings);
+    if run::limit(&lua, 0, 0).is_ok_and(|left| left < 0) {
         crate::util::lock(&STOPPED).get_or_insert_default().insert(state);
         crate::project::config::warn(format!(
             "satex: {}: not finished after {seconds} s (`l3build.seconds`) and stopped: only its plain assignments are read",
             path.display()
         ));
+        return None;
     }
-    let output = output.ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut vars = BTreeMap::new();
-    let mut error = None;
-    for line in text.lines() {
-        if let Some(message) = line.strip_prefix("!\t") {
-            error = Some(message.to_string());
-            continue;
+    let said = |e: &mlua::Error| {
+        let why = e.to_string().replace(char::is_control, " ");
+        crate::project::config::warn(format!("satex: {}: {why}: only its plain assignments are read", path.display()));
+    };
+    ran.inspect_err(said).ok()
+}
+
+fn run_in(
+    lua: &mlua::Lua,
+    root: &Path,
+    build: &str,
+    source: &str,
+    defaults: Option<String>,
+    settings: run::LuaConfig,
+) -> mlua::Result<Evaluated> {
+    let refused = lua.create_function(|_, ()| -> mlua::Result<()> { Err(mlua::Error::runtime("not supported")) })?;
+    let found = {
+        let (root, build) = (root.to_path_buf(), root.join(build));
+        move |name: &str| {
+            let file = inside(&root, name);
+            if file.is_none() && root.join(name).exists() {
+                crate::project::config::warn(format!(
+                    "satex: {}: {name:?} is outside the bundle and not read",
+                    build.display()
+                ));
+            }
+            file
         }
-        let mut parts = line.splitn(3, '\t');
-        let (Some(key), Some(kind), Some(value)) = (parts.next(), parts.next(), parts.next()) else { continue };
-        let (key, set) = match key.strip_prefix('=') {
-            Some(key) => (key, true),
-            None => (key, false),
+    };
+    let host = lua.create_table()?;
+    host.set("file_of", run::file_of(lua, &refused)?)?;
+    let at = found.clone();
+    host.set(
+        "read",
+        lua.create_function(move |lua, name: String| {
+            let bytes = at(&name).and_then(|file| crate::util::read(&file).ok());
+            bytes.map(|bytes| lua.create_string(bytes)).transpose()
+        })?,
+    )?;
+    let at = found.clone();
+    host.set(
+        "stat",
+        lua.create_function(move |lua, name: String| {
+            let Some(meta) = at(&name).and_then(|file| std::fs::metadata(file).ok()) else { return Ok(None) };
+            let table = lua.create_table()?;
+            table.set("mode", if meta.is_dir() { "directory" } else { "file" })?;
+            table.set("size", meta.len())?;
+            let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            table.set("modification", time.map(|t| t.as_secs()))?;
+            Ok(Some(table))
+        })?,
+    )?;
+    host.set(
+        "list",
+        lua.create_function(move |_, name: String| {
+            let entries = found(&name).and_then(|dir| std::fs::read_dir(dir).ok());
+            Ok(entries
+                .map(|all| all.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()))
+        })?,
+    )?;
+    host.set(
+        "getenv",
+        lua.create_function(move |_, name: String| {
+            Ok((settings.shows(&name), std::env::var(&name).ok().filter(|_| settings.shows(&name))))
+        })?,
+    )?;
+    host.set("root", root.display().to_string())?;
+    host.set("system", if cfg!(windows) { "windows" } else { "unix" })?;
+    let (error, set): (Option<mlua::LuaString>, mlua::Table) =
+        lua.load(EVALUATOR).set_name("=satex").call((source, build, defaults, host))?;
+    let mut vars = BTreeMap::new();
+    for row in set.sequence_values::<mlua::Table>() {
+        let row = row?;
+        let text = |v: mlua::Value| v.as_string().map(|s| s.to_string_lossy());
+        let value = match row.get::<mlua::Value>("value")? {
+            mlua::Value::Table(list) => Var::List(list.sequence_values().filter_map(|v| text(v.ok()?)).collect()),
+            v => Var::Str(text(v).unwrap_or_default()),
         };
-        let value = match kind {
-            "s" => Var::Str(value.to_string()),
-            "l" if value.is_empty() => Var::List(Vec::new()),
-            "l" => Var::List(value.split('\u{1f}').map(str::to_string).collect()),
-            _ => continue,
-        };
-        vars.insert(key.to_string(), (value, set));
+        vars.insert(row.get::<mlua::LuaString>("name")?.to_string_lossy(), (value, row.get("set")?));
     }
-    if let Some(message) = &mut error {
-        *message = message.trim().to_string();
-    }
-    Some((vars, error))
+    // It may quote what the file raises: no control character reaches the terminal.
+    let error = error.map(|e| e.to_string_lossy().trim().replace(char::is_control, " "));
+    Ok((vars, error))
 }
 
 /// The assignments that need no Lua to read: `x = "…"`, `x = {"a", "b"}`,

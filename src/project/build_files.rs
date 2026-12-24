@@ -61,7 +61,7 @@ impl Project {
                 _ => Vec::new(),
             };
             if matches!(tool, "latexmk" | "make")
-                && let Some(dir) = std::fs::read_to_string(&path).ok().as_deref().and_then(output_directory_flag)
+                && let Some(dir) = crate::util::read_to_string(&path).ok().as_deref().and_then(output_directory_flag)
             {
                 settings.push((OUTPUT_FLAG.to_string(), dir));
             }
@@ -147,7 +147,7 @@ impl Project {
     /// Where a build finds files the project provides beyond the document's directory: l3build's, then each git submodule's (`.gitmodules`).
     pub fn search_paths(&self) -> Vec<PathBuf> {
         let mut paths = self.l3build.as_ref().map(|config| config.search_paths()).unwrap_or_default();
-        let modules = std::fs::read_to_string(self.root.join(".gitmodules")).unwrap_or_default();
+        let modules = crate::util::read_to_string(self.root.join(".gitmodules")).unwrap_or_default();
         paths.extend(
             modules
                 .lines()
@@ -206,7 +206,7 @@ const LATEXMK_KEYS: [&str; 8] = ["biber", "pdf_mode", "pdflatex", "lualatex", "x
 
 /// latexmk rc is Perl; only plain `$key = value;` can be read without running it.
 fn latexmk_settings(path: &Path) -> Vec<(String, String)> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -299,7 +299,7 @@ fn add_kpse_path(out: &mut Vec<(String, String)>, variable: &str, value: String)
 /// Values are literals joined by Perl's `.`; `getcwd()` and `cwd()` name the project directory latexmk runs in.
 fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let quoted_literal = |text: &str| perl_string(text, cwd);
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
@@ -329,7 +329,7 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
 /// a recipe line passes to its shell. A `$VAR`/`$(VAR)` reference to the variable's own previous value
 /// is already in the real environment, so only the literal part before it is read.
 fn makefile_paths(path: &Path) -> Vec<(String, String)> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out = Vec::new();
     for raw in text.lines() {
         // A recipe line starts with a tab; its value ends at the command that follows it,

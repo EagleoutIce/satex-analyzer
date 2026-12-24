@@ -3540,8 +3540,17 @@ impl Machine<'_> {
             self.set_engine(LAST_MATCH_COUNT, Value::Unknown, true);
             return vec![self.unknown_text(Unk::Any, span)];
         };
-        let Ok(re) = regex::RegexBuilder::new(&pattern).case_insensitive(icase).build() else {
-            return self.text_tokens("-1", span);
+        // A match takes the pattern's compiled size for each byte of the subject: what they may take together bounds it.
+        const WORK: usize = 1 << 34;
+        self.out.steps += (pattern.len() + subject.len()) as u64;
+        let most = (WORK / (subject.len() + 1)).min(10 << 20);
+        let re = match regex::RegexBuilder::new(&pattern).case_insensitive(icase).size_limit(most).build() {
+            Ok(re) => re,
+            Err(regex::Error::CompiledTooBig(_)) => {
+                self.set_engine(LAST_MATCH_COUNT, Value::Unknown, true);
+                return vec![self.unknown_text(Unk::Any, span)];
+            }
+            Err(_) => return self.text_tokens("-1", span),
         };
         let groups: Vec<Option<(usize, String)>> = match re.captures(&subject) {
             None => Vec::new(),

@@ -237,8 +237,10 @@ const char *match (lua_State *L, const char *o, const char *s, const char *e,
   int ndyncap = 0;  /* number of dynamic captures (in Lua stack) */
   const Instruction *p = op;  /* current instruction */
   stack->p = &giveup; stack->s = s; stack->caplevel = 0; stack++;
+  size_t work = 0;  /* satex: instructions since the last 'satex_spend' */
   lua_pushlightuserdata(L, stackbase);
   for (;;) {
+    if (++work >= 1024) { satex_spend(L, work); work = 0; }
 #if defined(DEBUG)
       printf("-------------------------------------\n");
       printcaplist(capture, capture + captop);
@@ -315,10 +317,12 @@ const char *match (lua_State *L, const char *o, const char *s, const char *e,
         continue;
       }
       case ISpan: {
+        const char *from = s;
         for (; s < e; s++) {
           uint c = (byte)*s;
           if (!charinset(p, (p+1)->buff, c)) break;
         }
+        work += (size_t)(s - from) >> 4;
         p += 1 + p->i.aux2.set.size;
         continue;
       }

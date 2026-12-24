@@ -4,6 +4,9 @@
 //! Each run counts on its own ([`Run`]): runs side by side in one process
 //! (parallel tests, the language server) never see each other's memory.
 //! A run alone in the process answers for all of it ([`charged`]).
+//!
+//! A run stops itself at a limit, between two steps. What no step ends (one step that takes the memory or the time
+//! itself, work beside any run) ends the process instead, with one line that names the limit ([`end`], [`hold`]).
 
 #[cfg(any(not(feature = "mimalloc"), target_os = "emscripten"))]
 use std::alloc::System;
@@ -163,6 +166,65 @@ pub fn whole_process(on: bool) {
     WHOLE.store(on, Ordering::Relaxed);
 }
 
+/// Whether the process ends at a limit it goes half of it past ([`hold`]).
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Holds the whole process to its limits, for a command that reads one document and ends: it ends where the bytes of
+/// all its threads pass `limits.memory` by half, or where work stood still ([`crate::util::BEAT`]) for one and a half
+/// times `seconds` (0: no end).
+pub fn hold(seconds: u64) {
+    HELD.store(true, Ordering::Relaxed);
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    if seconds == 0 {
+        return;
+    }
+    WATCH.call_once(|| {
+        let watch = move || {
+            use crate::util::BEAT;
+            let (mut seen, mut since) = (BEAT.load(Ordering::Relaxed), std::time::Instant::now());
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let now = BEAT.load(Ordering::Relaxed);
+                if now != seen {
+                    (seen, since) = (now, std::time::Instant::now());
+                } else if since.elapsed().as_millis() as u64 > seconds.saturating_mul(1500) {
+                    end("seconds", seconds);
+                }
+            }
+        };
+        // Without a thread to spare the runs still stop themselves.
+        let _ = std::thread::Builder::new().name("limits".into()).stack_size(256 << 10).spawn(watch);
+    });
+}
+
+/// Ends the process at `limits.key`, saying so. Called where nothing may be allocated.
+#[cold]
+fn end(key: &str, value: u64) -> ! {
+    use std::io::Write;
+    let mut text = [0u8; 256];
+    let mut left = &mut text[..];
+    let _ = writeln!(
+        left,
+        "satex: stopped: one step took all that limits.{key} ({value}) gives and half of it more, so there is no \
+         result. Raise it with --set limits.{key}=N, 0 for no limit"
+    );
+    let unwritten = left.len();
+    let text = &text[..text.len() - unwritten];
+    #[cfg(unix)]
+    {
+        // SAFETY: writes from a live buffer; `_exit` runs no handler that would allocate.
+        unsafe {
+            libc::write(2, text.as_ptr().cast(), text.len());
+            libc::_exit(1)
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::io::stderr().write_all(text);
+        std::process::exit(1)
+    }
+}
+
 /// Keeps freed pages for reuse (`keep_freed` in `satex.yaml`). Otherwise a run that frees and
 /// regrows big tables faults every page in again, a fifth of a long text's cycles. An explicit
 /// `MIMALLOC_PURGE_DELAY` wins.
@@ -182,6 +244,11 @@ const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
 /// Sets `limits.memory`, which every run is held to.
 pub fn set_limit(bytes: u64) {
     LIMIT.store(usize::try_from(bytes).unwrap_or(usize::MAX), Ordering::Relaxed);
+}
+
+/// `limits.memory`, `None` for no limit.
+pub fn limit() -> Option<u64> {
+    Some(LIMIT.load(Ordering::Relaxed) as u64).filter(|&bytes| bytes > 0)
 }
 
 /// The system allocator, counting what is live. Only the binary installs it, so
@@ -240,8 +307,13 @@ fn flush(bytes: isize, last: isize) -> bool {
     let now = counter.live.fetch_add(bytes, Ordering::Relaxed) + bytes;
     TOTAL.fetch_add(bytes, Ordering::Relaxed);
     // Only the run's own bytes count: a run over the limit stops between tokens, never by failing another's allocation.
-    let admitted = counter.admit(now.max(0) as usize, last.max(0) as usize, LIMIT.load(Ordering::Relaxed));
-    if !admitted && last > 0 && !std::ptr::eq(counter, &PROCESS) {
+    let limit = LIMIT.load(Ordering::Relaxed);
+    let admitted = counter.admit(now.max(0) as usize, last.max(0) as usize, limit);
+    let refused = !admitted && !std::ptr::eq(counter, &PROCESS);
+    if last > 0 && limit > 0 && WHOLE.load(Ordering::Relaxed) && (refused || overrun(last as usize, limit)) {
+        end("memory", limit as u64);
+    }
+    if refused && last > 0 {
         counter.live.fetch_sub(last, Ordering::Relaxed);
         TOTAL.fetch_sub(last, Ordering::Relaxed);
         return false;
@@ -250,6 +322,15 @@ fn flush(bytes: isize, last: isize) -> bool {
         counter.peak.fetch_max(now as usize, Ordering::Relaxed);
     }
     true
+}
+
+/// Whether the process [`hold`]s itself to `limit`, and the block of `last` bytes takes it half of it past. The block
+/// that crosses the limit is granted, as [`Counter::admit`] grants it.
+fn overrun(last: usize, limit: usize) -> bool {
+    let total = TOTAL.load(Ordering::Relaxed).max(0) as usize;
+    HELD.load(Ordering::Relaxed)
+        && total > limit.saturating_add(limit / 2)
+        && (total.saturating_sub(last) > limit || last > limit)
 }
 
 /// What an allocation of `size` bytes takes from the system: a header word, 16-byte

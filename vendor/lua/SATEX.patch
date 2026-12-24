@@ -740,3 +740,386 @@ the same calls in the same order. Soundness does not rest on the patch: where co
  #if !defined(l_randomizePivot)		/* { */
  
  #include <time.h>
+
+satex work: a run is charged one unit per VM instruction, per kilobyte it allocates or reads as a string and per
+element or pattern step a library function goes through (`satex_charge`, `satex_spend`), and ends past the units or
+the second the host gives it (`satex_limit`). A count hook alone sees instructions of one thread only: a coroutine, a
+finalizer and a C loop ran without end (src/plugins/lua/run.rs). vendor/lpeg calls it too, and a finalizer that fails
+at the state's close leaves no message on the stack, which overflowed.
+--- lua-5.3.6/lapi.c
++++ lua-5.3.6/lapi.c
+@@ -386,6 +386,7 @@
+     o = index2addr(L, idx);  /* previous call may reallocate the stack */
+     lua_unlock(L);
+   }
++  satex_charge(L, vslen(o) >> 10);
+   if (len != NULL)
+     *len = vslen(o);
+   return svalue(o);
+--- lua-5.3.6/ldebug.c
++++ lua-5.3.6/ldebug.c
+@@ -13,6 +13,7 @@
+ #include <stdarg.h>
+ #include <stddef.h>
+ #include <string.h>
++#include <time.h>
+ 
+ #include "lua.h"
+ 
+@@ -673,6 +674,48 @@
+ }
+ 
+ 
++#define SATEX_PERIOD	1000
++
++/* satex: a run's work, one unit per instruction and per kilobyte or element
++** a library function goes through.  'satex_charge' only counts, so memory and
++** string code may call it: the next instruction stops a run past its limits. */
++void satex_charge (lua_State *L, size_t units) {
++  global_State *g = G(L);
++  g->satex_left -= (lua_Integer)units;
++  if (g->satex_left < 0 || units > SATEX_PERIOD) L->hookcount = 1;
++}
++
++/* Counts, and ends the run past its limits.  Every instruction after that
++** ends it again, so no 'pcall', coroutine or finalizer goes on. */
++void satex_spend (lua_State *L, size_t units) {
++  global_State *g = G(L);
++  if (g->satex_until != 0 && (lua_Integer)time(NULL) >= g->satex_until)
++    g->satex_left = -1;
++  satex_charge(L, units);
++  if (g->satex_left < 0)
++    luaG_runerror(L, "satex: step limit");
++}
++
++static void satex_hook (lua_State *L, lua_Debug *ar) {
++  UNUSED(ar);
++  satex_spend(L, SATEX_PERIOD);
++}
++
++/* 'limit(units, until)', a lua_CFunction, gives the next run its work and the
++** second it ends at (0 none), and returns what the last run had left, below 0
++** if it was stopped.  The hook is the main thread's, so every coroutine has it. */
++int satex_limit (lua_State *L) {
++  global_State *g = G(L);
++  lua_Integer left = g->satex_left;
++  g->satex_left = lua_tointeger(L, 1);
++  g->satex_until = lua_tointeger(L, 2);
++  lua_sethook(g->mainthread, satex_hook, LUA_MASKCOUNT, SATEX_PERIOD);
++  lua_sethook(L, satex_hook, LUA_MASKCOUNT, SATEX_PERIOD);
++  lua_pushinteger(L, left);
++  return 1;
++}
++
++
+ l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {
+   CallInfo *ci = L->ci;
+   const char *msg;
+--- lua-5.3.6/lgc.c
++++ lua-5.3.6/lgc.c
+@@ -814,7 +814,7 @@
+     int status;
+     lu_byte oldah = L->allowhook;
+     int running  = g->gcrunning;
+-    L->allowhook = 0;  /* stop debug hooks during GC metamethod */
++    /* satex: the count hook stays on, so a finalizer ends too */
+     g->gcrunning = 0;  /* avoid GC steps */
+     setobj2s(L, L->top, tm);  /* push finalizer... */
+     setobj2s(L, L->top + 1, &v);  /* ... and its argument */
+@@ -834,6 +834,8 @@
+       }
+       luaD_throw(L, status);  /* re-throw error */
+     }
++    else if (status != LUA_OK)
++      L->top--;  /* satex: drop the message, else a close overflows the stack */
+   }
+ }
+ 
+--- lua-5.3.6/lmem.c
++++ lua-5.3.6/lmem.c
+@@ -79,6 +79,7 @@
+   global_State *g = G(L);
+   size_t realosize = (block) ? osize : 0;
+   lua_assert((realosize == 0) == (block == NULL));
++  if (nsize > realosize) satex_charge(L, (nsize - realosize) >> 10);
+ #if defined(HARDMEMTESTS)
+   if (nsize > realosize && g->gcrunning)
+     luaC_fullgc(L, 1);  /* force a GC whenever possible */
+--- lua-5.3.6/lstate.c
++++ lua-5.3.6/lstate.c
+@@ -318,6 +318,8 @@
+   g->satex_epoch = g->satex_epochs = 0;
+   g->satex_choices = g->satex_nchoices = g->satex_chosen = 0;
+   g->satex_asked = 0;
++  g->satex_left = LUA_MAXINTEGER;
++  g->satex_until = 0;
+   L->satex_epoch = 0;
+   g->gcpause = LUAI_GCPAUSE;
+   g->gcstepmul = LUAI_GCMUL;
+--- lua-5.3.6/lstate.h
++++ lua-5.3.6/lstate.h
+@@ -176,6 +176,8 @@
+   unsigned int satex_nchoices;  /* satex: how many of them are given */
+   unsigned int satex_chosen;  /* satex: how many of them were taken */
+   lu_byte satex_asked;  /* satex: the run stopped at a test past them */
++  lua_Integer satex_left;  /* satex: units of work the run may still do */
++  lua_Integer satex_until;  /* satex: the second ('time') the run ends at, 0 never */
+ } global_State;
+ 
+ 
+--- lua-5.3.6/lstrlib.c
++++ lua-5.3.6/lstrlib.c
+@@ -124,13 +124,14 @@
+   const char *s = luaL_checklstring(L, 1, &l);
+   lua_Integer n = luaL_checkinteger(L, 2);
+   const char *sep = luaL_optlstring(L, 3, "", &lsep);
+-  if (n <= 0) lua_pushliteral(L, "");
++  if (n <= 0 || l + lsep == 0) lua_pushliteral(L, "");  /* satex: no loop over nothing */
+   else if (l + lsep < l || l + lsep > MAXSIZE / n)  /* may overflow? */
+     return luaL_error(L, "resulting string too large");
+   else {
+     size_t totallen = (size_t)n * l + (size_t)(n - 1) * lsep;
+     luaL_Buffer b;
+     char *p = luaL_buffinitsize(L, &b, totallen);
++    satex_spend(L, (size_t)n);
+     while (n-- > 1) {  /* first n-1 copies (followed by separator) */
+       memcpy(p, s, l * sizeof(char)); p += l;
+       if (lsep > 0) {  /* empty 'memcpy' is not that cheap */
+@@ -216,6 +217,7 @@
+   const char *src_end;  /* end ('\0') of source string */
+   const char *p_end;  /* end ('\0') of pattern */
+   lua_State *L;
++  size_t work;  /* satex: done since the last 'satex_spend' */
+   int matchdepth;  /* control for recursive depth (to avoid C stack overflow) */
+   unsigned char level;  /* total number of captures (finished or unfinished) */
+   struct {
+@@ -225,6 +227,11 @@
+ } MatchState;
+ 
+ 
++/* satex: counts 'n' steps of a match, which no instruction of the VM shows */
++#define satex_work(ms,n) \
++  { if (((ms)->work += (n)) >= 1024) { \
++      size_t w_ = (ms)->work; (ms)->work = 0; satex_spend((ms)->L, w_); } }
++
+ /* recursive function */
+ static const char *match (MatchState *ms, const char *s, const char *p);
+ 
+@@ -352,6 +359,7 @@
+         if (--cont == 0) return s+1;
+       }
+       else if (*s == b) cont++;
++      satex_work(ms, 1);
+     }
+   }
+   return NULL;  /* string ends out of balance */
+@@ -363,6 +371,7 @@
+   ptrdiff_t i = 0;  /* counts maximum expand for item */
+   while (singlematch(ms, s + i, p, ep))
+     i++;
++  satex_work(ms, (size_t)i);
+   /* keeps trying to match with the maximum repetitions */
+   while (i>=0) {
+     const char *res = match(ms, (s+i), ep+1);
+@@ -423,6 +432,7 @@
+ 
+ 
+ static const char *match (MatchState *ms, const char *s, const char *p) {
++  satex_work(ms, 1);
+   if (ms->matchdepth-- == 0)
+     luaL_error(ms->L, "pattern too complex");
+   init: /* using goto's to optimize tail recursion */
+@@ -525,7 +535,7 @@
+ 
+ 
+ 
+-static const char *lmemfind (const char *s1, size_t l1,
++static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
+                                const char *s2, size_t l2) {
+   if (l2 == 0) return s1;  /* empty strings are everywhere */
+   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
+@@ -535,6 +545,7 @@
+     l1 = l1-l2;  /* 's2' cannot be found after that */
+     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
+       init++;   /* 1st char is already checked */
++      satex_spend(L, 1 + (l2 >> 10));
+       if (memcmp(init, s2+1, l2) == 0)
+         return init-1;
+       else {  /* correct 'l1' and 's1' to try again */
+@@ -591,6 +602,7 @@
+ static void prepstate (MatchState *ms, lua_State *L,
+                        const char *s, size_t ls, const char *p, size_t lp) {
+   ms->L = L;
++  ms->work = 0;
+   ms->matchdepth = MAXCCALLS;
+   ms->src_init = s;
+   ms->src_end = s + ls;
+@@ -617,7 +629,7 @@
+   /* explicit request or no special characters? */
+   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+     /* do a plain search */
+-    const char *s2 = lmemfind(s + init - 1, ls - (size_t)init + 1, p, lp);
++    const char *s2 = lmemfind(L, s + init - 1, ls - (size_t)init + 1, p, lp);
+     if (s2) {
+       lua_pushinteger(L, (s2 - s) + 1);
+       lua_pushinteger(L, (s2 - s) + lp);
+--- lua-5.3.6/ltable.c
++++ lua-5.3.6/ltable.c
+@@ -185,20 +185,24 @@
+ 
+ int luaH_next (lua_State *L, Table *t, StkId key) {
+   unsigned int i = findindex(L, t, key);  /* find original element */
++  unsigned int from = i;
+   for (; i < t->sizearray; i++) {  /* try first array part */
+     if (!ttisnil(&t->array[i])) {  /* a non-nil value? */
+       setivalue(key, i + 1);
+       setobj2s(L, key+1, &t->array[i]);
++      satex_charge(L, i - from);
+       return 1;
+     }
+   }
+   for (i -= t->sizearray; cast_int(i) < sizenode(t); i++) {  /* hash part */
+     if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
++      satex_charge(L, i + t->sizearray - from);
+       setobj2s(L, key, gkey(gnode(t, i)));
+       setobj2s(L, key+1, gval(gnode(t, i)));
+       return 1;
+     }
+   }
++  satex_charge(L, i + t->sizearray - from);
+   return 0;  /* no more elements */
+ }
+ 
+--- lua-5.3.6/ltablib.c
++++ lua-5.3.6/ltablib.c
+@@ -92,6 +92,7 @@
+       lua_Integer i;
+       pos = luaL_checkinteger(L, 2);  /* 2nd argument is the position */
+       luaL_argcheck(L, 1 <= pos && pos <= e, 2, "position out of bounds");
++      satex_spend(L, (size_t)(e - pos));
+       for (i = e; i > pos; i--) {  /* move up elements */
+         lua_geti(L, 1, i - 1);
+         lua_seti(L, 1, i);  /* t[i] = t[i - 1] */
+@@ -113,6 +114,7 @@
+   if (pos != size)  /* validate 'pos' if given */
+     luaL_argcheck(L, 1 <= pos && pos <= size + 1, 1, "position out of bounds");
+   lua_geti(L, 1, pos);  /* result = t[pos] */
++  if (pos < size) satex_spend(L, (size_t)(size - pos));
+   for ( ; pos < size; pos++) {
+     lua_geti(L, 1, pos + 1);
+     lua_seti(L, 1, pos);  /* t[pos] = t[pos + 1] */
+@@ -143,6 +145,7 @@
+     n = e - f + 1;  /* number of elements to move */
+     luaL_argcheck(L, t <= LUA_MAXINTEGER - n + 1, 4,
+                   "destination wrap around");
++    satex_spend(L, (size_t)n);
+     if (t > e || t <= f || (tt != 1 && !lua_compare(L, 1, tt, LUA_OPEQ))) {
+       for (i = 0; i < n; i++) {
+         lua_geti(L, 1, f + i);
+@@ -162,6 +165,7 @@
+ 
+ 
+ static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {
++  satex_spend(L, 1);
+   lua_geti(L, 1, i);
+   if (lua_type(L, -1) == LUA_TLIGHTUSERDATA &&
+       lua_touserdata(L, -1) == (void *)&satex_unknown_tag)
+@@ -219,6 +223,7 @@
+   n = (lua_Unsigned)e - i;  /* number of elements minus 1 (avoid overflows) */
+   if (n >= (unsigned int)INT_MAX  || !lua_checkstack(L, (int)(++n)))
+     return luaL_error(L, "too many results to unpack");
++  satex_spend(L, (size_t)n);
+   for (; i < e; i++) {  /* push arg[i..e - 1] (to avoid overflows) */
+     lua_geti(L, 1, i);
+   }
+@@ -299,6 +304,7 @@
+ ** index 'b' (according to the order of the sort).
+ */
+ static int sort_comp (lua_State *L, int a, int b) {
++  satex_spend(L, 1);
+   if (lua_isnil(L, 2))  /* no function? */
+     return lua_compare(L, a, b, LUA_OPLT);  /* a < b */
+   else {  /* function */
+--- lua-5.3.6/lua.h
++++ lua-5.3.6/lua.h
+@@ -325,6 +325,10 @@
+ LUA_API void  (satex_state_written) (lua_State *L);
+ LUA_API int   (satex_track) (lua_State *L);
+ LUA_API int   (satex_choices) (lua_State *L);
++/* satex: the work a run may do (ldebug.c 'satex_spend') */
++LUA_API void  (satex_charge) (lua_State *L, size_t units);
++LUA_API void  (satex_spend) (lua_State *L, size_t units);
++LUA_API int   (satex_limit) (lua_State *L);
+ LUA_API void  (lua_len)    (lua_State *L, int idx);
+ 
+ LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);
+--- lua-5.3.6/lvm.c
++++ lua-5.3.6/lvm.c
+@@ -246,9 +246,10 @@
+ ** and it uses 'strcoll' (to respect locales) for each segments
+ ** of the strings.
+ */
+-static int l_strcmp (const TString *ls, const TString *rs) {
++static int l_strcmp (lua_State *L, const TString *ls, const TString *rs) {
+   const char *l = getstr(ls);
+   size_t ll = tsslen(ls);
++  satex_charge(L, ll >> 10);
+   const char *r = getstr(rs);
+   size_t lr = tsslen(rs);
+   for (;;) {  /* for each segment */
+@@ -369,7 +370,7 @@
+   if (ttisnumber(l) && ttisnumber(r))  /* both operands are numbers? */
+     return LTnum(l, r);
+   else if (ttisstring(l) && ttisstring(r))  /* both are strings? */
+-    return l_strcmp(tsvalue(l), tsvalue(r)) < 0;
++    return l_strcmp(L, tsvalue(l), tsvalue(r)) < 0;
+   else if ((res = luaT_callorderTM(L, l, r, TM_LT)) < 0)  /* no metamethod? */
+     luaG_ordererror(L, l, r);  /* error */
+   return res;
+@@ -391,7 +392,7 @@
+   if (ttisnumber(l) && ttisnumber(r))  /* both operands are numbers? */
+     return LEnum(l, r);
+   else if (ttisstring(l) && ttisstring(r))  /* both are strings? */
+-    return l_strcmp(tsvalue(l), tsvalue(r)) <= 0;
++    return l_strcmp(L, tsvalue(l), tsvalue(r)) <= 0;
+   else if ((res = luaT_callorderTM(L, l, r, TM_LE)) >= 0)  /* try 'le' */
+     return res;
+   else {  /* try 'lt': */
+--- lpeg/lpvm.c
++++ lpeg/lpvm.c
+@@ -237,8 +237,10 @@
+   int ndyncap = 0;  /* number of dynamic captures (in Lua stack) */
+   const Instruction *p = op;  /* current instruction */
+   stack->p = &giveup; stack->s = s; stack->caplevel = 0; stack++;
++  size_t work = 0;  /* satex: instructions since the last 'satex_spend' */
+   lua_pushlightuserdata(L, stackbase);
+   for (;;) {
++    if (++work >= 1024) { satex_spend(L, work); work = 0; }
+ #if defined(DEBUG)
+       printf("-------------------------------------\n");
+       printcaplist(capture, capture + captop);
+@@ -315,10 +317,12 @@
+         continue;
+       }
+       case ISpan: {
++        const char *from = s;
+         for (; s < e; s++) {
+           uint c = (byte)*s;
+           if (!charinset(p, (p+1)->buff, c)) break;
+         }
++        work += (size_t)(s - from) >> 4;
+         p += 1 + p->i.aux2.set.size;
+         continue;
+       }
+--- lpeg/lua.h
++++ lpeg/lua.h
+@@ -320,6 +320,9 @@
+ LUA_API int   (lua_next) (lua_State *L, int idx);
+ 
+ LUA_API void  (lua_concat) (lua_State *L, int n);
++
++/* satex: the work a run may do (vendor/lua/ldebug.c 'satex_spend') */
++LUA_API void  (satex_spend) (lua_State *L, size_t units);
+ LUA_API void  (lua_len)    (lua_State *L, int idx);
+ 
+ LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);

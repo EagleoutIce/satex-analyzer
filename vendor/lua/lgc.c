@@ -814,7 +814,7 @@ static void GCTM (lua_State *L, int propagateerrors) {
     int status;
     lu_byte oldah = L->allowhook;
     int running  = g->gcrunning;
-    L->allowhook = 0;  /* stop debug hooks during GC metamethod */
+    /* satex: the count hook stays on, so a finalizer ends too */
     g->gcrunning = 0;  /* avoid GC steps */
     setobj2s(L, L->top, tm);  /* push finalizer... */
     setobj2s(L, L->top + 1, &v);  /* ... and its argument */
@@ -834,6 +834,8 @@ static void GCTM (lua_State *L, int propagateerrors) {
       }
       luaD_throw(L, status);  /* re-throw error */
     }
+    else if (status != LUA_OK)
+      L->top--;  /* satex: drop the message, else a close overflows the stack */
   }
 }
 

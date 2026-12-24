@@ -30,7 +30,7 @@ const INSIDE: [&str; 10] =
 fn labels(fls: &str, dir: &Path) -> std::collections::HashSet<String> {
     let aux = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).filter(|n| n.ends_with(".aux"));
     let mut names = std::collections::HashSet::new();
-    for text in aux.filter_map(|n| std::fs::read_to_string(dir.join(n)).ok()) {
+    for text in aux.filter_map(|n| crate::util::read_to_string(dir.join(n)).ok()) {
         let keys = text.split("\\newlabel{").skip(1).filter_map(|r| r.split_once('}'));
         names.extend(keys.map(|(key, _)| key.to_string()));
     }
@@ -72,7 +72,7 @@ fn defined(text: &str) -> Vec<String> {
 /// environments are judged), and an installed memoize. Files are the main one (`source`, at `main`)
 /// and each other `.tex` file of `dir` that the last pass read (`fls`). With no last pass, None.
 pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> Option<usize> {
-    let read = std::fs::read_to_string(fls).ok()?;
+    let read = crate::util::read_to_string(fls).ok()?;
     let root = dir.canonicalize().ok()?;
     let mut paths: Vec<std::path::PathBuf> = read
         .lines()
@@ -84,7 +84,7 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
     paths.sort_unstable();
     paths.dedup();
     let mut texts = vec![source.to_string()];
-    texts.extend(paths.iter().map(|p| std::fs::read_to_string(p).unwrap_or_default()));
+    texts.extend(paths.iter().map(|p| crate::util::read_to_string(p).unwrap_or_default()));
     let all = texts.concat();
     let bodies: Vec<&str> =
         all.split("\\begin{tikzpicture}").skip(1).map(|b| b.split("\\end{tikzpicture}").next().unwrap_or(b)).collect();
@@ -112,7 +112,7 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
 /// Not the `.fls`: TikZ looks for `memoize.sty` without loading it. [`PRETEX`] is harmless where memoize is not loaded, so a guess suffices.
 pub fn may_load(source: &str, log: &Path) -> bool {
     let sty = b"/memoize.sty";
-    source.contains("memoize") || std::fs::read(log).is_ok_and(|l| l.windows(sty.len()).any(|w| w == sty))
+    source.contains("memoize") || crate::util::read(log).is_ok_and(|l| l.windows(sty.len()).any(|w| w == sty))
 }
 
 /// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`): path, page, width, height. `None` for
@@ -165,7 +165,7 @@ pub fn extractions(job: &str, at: &Path) -> Vec<([String; 4], String, String)> {
     if !plain(job) {
         return Vec::new();
     }
-    let mmz = std::fs::read_to_string(at.join(format!("{job}.mmz"))).unwrap_or_default();
+    let mmz = crate::util::read_to_string(at.join(format!("{job}.mmz"))).unwrap_or_default();
     let run = |[path, page, width, height]: [String; 4]| {
         let base = path.strip_suffix(".pdf")?.to_string();
         let script = format!(

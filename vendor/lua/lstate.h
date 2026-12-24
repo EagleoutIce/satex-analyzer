@@ -176,6 +176,8 @@ typedef struct global_State {
   unsigned int satex_nchoices;  /* satex: how many of them are given */
   unsigned int satex_chosen;  /* satex: how many of them were taken */
   lu_byte satex_asked;  /* satex: the run stopped at a test past them */
+  lua_Integer satex_left;  /* satex: units of work the run may still do */
+  lua_Integer satex_until;  /* satex: the second ('time') the run ends at, 0 never */
 } global_State;
 
 

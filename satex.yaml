@@ -878,6 +878,10 @@ lua:  # \directlua code, run by satex's own Lua 5.3 with no io, os or debug libr
     #! affects: precision, speed
     #! example: `outcomes: 1`: `\directlua{if os.clock() > 1 then tex.print("a") end}` prints something unknown
     #! plugin: lua_run
+  environment: ["TEX*", SOURCE_DATE_EPOCH, FORCE_SOURCE_DATE, OSFONTDIR, LANG, "LC_*"]  # the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them
+    #! affects: precision
+    #! example: `environment+: [MY_FLAG]`
+    #! plugin: lua_run
 
 watch:  # how satex lint --watch and satex compile --watch wait for an edit
   poll_ms: 100  # how often the files the last run read are looked at for a change. Lower answers sooner but reads the files more often
@@ -1469,9 +1473,12 @@ keep_freed: true  # keep the memory a run frees for its next allocations instead
 # and records a diagnostic. Only choices, site_forks, digit_lengths, paths, meaning_splits, widen_after, recursion_depth,
 # call_summary_after, meaning_set and value_set trade precision for time, the rest only stop a run.
 limits:  # what bounds the analysis: reaching one stops that part of the run, so no input makes it loop
-  memory: 8GiB  # most memory one run may use. It stops cleanly beyond it. 0 lifts the limit
+  memory: 8GiB  # most memory one run may use. It stops cleanly beyond it, and satex ends where one step takes half of it more. 0 lifts the limit
     #! affects: memory
     #! example: `memory: 2GiB` stops a runaway run before it slows the machine
+  file: 256MiB  # the longest file read (a source, a database, a font, a picture). A longer one is named and left out. 0 lifts the limit
+    #! affects: memory, precision
+    #! example: `file: 1GiB` for a data file of that size
   checkpoint_memory: 1GiB  # most memory the saved states for reruns may copy together. Past it every other one goes. 0 = only their number bounds them
     #! affects: memory, speed
     #! example: `checkpoint_memory: 256MiB` for a long document on a small machine, reruns then resume further back
@@ -1558,7 +1565,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   replay_steps: 50000  # how long satex may rerun a line the document wrote to a file, to learn the labels in it
     #! affects: precision, speed
     #! example: a huge `\write` to the `.aux` is read without its labels past this
-  seconds: 600  # most seconds one run may take. 0 for no limit
+  seconds: 600  # most seconds one run may take. It stops cleanly after them, and satex ends where one step takes half of them more. 0 for no limit
     #! affects: speed
     #! example: `seconds: 30` for an editor that should never wait long
   lock_seconds: 60  # how long a run waits for another one building the same cache before it builds it itself

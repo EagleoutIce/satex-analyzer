@@ -1499,7 +1499,7 @@ impl<'a> Ligatures<'a> {
         let read = |name: &String| {
             let base = crate::project::paths::dir_of(analysis.main_path());
             let path = crate::engine::tfm::locate(&base, &analysis.distribution.roots, name, "map")?;
-            let pairs = crate::engine::native::mapping_pairs(&std::fs::read_to_string(path).ok()?)?;
+            let pairs = crate::engine::native::mapping_pairs(&crate::util::read_to_string(path).ok()?)?;
             let spell = |s: Vec<u32>| s.into_iter().filter_map(char::from_u32).collect::<String>();
             Some(Mapping::new(pairs.into_iter().map(|(from, to)| (spell(from), spell(to))).collect()))
         };
@@ -1852,7 +1852,8 @@ fn unicode_symbols(analysis: &Analysis) -> std::sync::Arc<HashMap<String, char>>
     // what the kernel declares, never the machine's load: steps bound it, the clock would cut a cold kernel build short
     settings.limits.seconds = 0;
     let text = "\\documentclass{article}\\begin{document}\\end{document}\n";
-    crate::caches::document::once(text, &analysis.distribution.roots, &settings, |run| {
+    let run = || crate::analyze(text, None, &settings);
+    crate::caches::document::once(text, &analysis.distribution.roots, &settings, run, |run| {
         let names = run.interner.names();
         let symbols = names.iter().enumerate().filter_map(|(i, n)| match run.env.meaning(Sym(i as u32)) {
             Meaning::Register(kind, c) if kind.is_constant() => {
@@ -3696,7 +3697,7 @@ fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
     let path = std::iter::once(dir.join(file))
         .chain(["pdf", "png", "jpg", "jpeg"].iter().map(|ext| dir.join(format!("{file}.{ext}"))))
         .find(|p| p.is_file())?;
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = crate::util::read(&path).ok()?;
     let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     let mut keys: Vec<(String, String)> = options
         .split(',')
@@ -6352,7 +6353,7 @@ fn guides(analysis: &Analysis) -> &'static HashMap<String, String> {
                     Some("dtx") if doc.join(format!("{stem}-doc.pdf")).exists() => (format!("{stem}-doc"), "function"),
                     _ => continue,
                 };
-                let Ok(text) = std::fs::read(&file) else { continue };
+                let Ok(text) = crate::util::read(&file) else { continue };
                 let text = String::from_utf8_lossy(&text);
                 for part in text.split(&format!("\\begin{{{block}}}")).skip(1) {
                     // a `function` block names its commands in its argument, a `decl` block in its body

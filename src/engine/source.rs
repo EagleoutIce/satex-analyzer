@@ -124,7 +124,7 @@ pub fn read_piped(bytes: Vec<u8>) -> String {
 /// Only the text read counts: an editor's buffer is Unicode.
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> Cow<'t, str> {
     // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
-    let raw = path.map_or_else(|| PIPED.get().cloned(), |p| std::fs::read(p).ok());
+    let raw = path.map_or_else(|| PIPED.get().cloned(), |p| crate::util::read(p).ok());
     let raw = raw.filter(|b| std::str::from_utf8(b).is_err() && b.len() == text.chars().count());
     match raw {
         Some(b) if text.chars().zip(&b).all(|(c, &x)| c == char::from(x)) => Cow::Owned(decode(&b)),

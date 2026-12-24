@@ -508,7 +508,7 @@ pub fn load(path: &Path) -> Option<Rc<Metrics>> {
         cache
             .borrow_mut()
             .entry(path.to_path_buf())
-            .or_insert_with(|| std::fs::read(path).ok().and_then(|b| Metrics::parse(&b)).map(Rc::new))
+            .or_insert_with(|| crate::util::read(path).ok().and_then(|b| Metrics::parse(&b)).map(Rc::new))
             .clone()
     })
 }

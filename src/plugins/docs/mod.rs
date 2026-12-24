@@ -126,7 +126,7 @@ fn entries_of(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
 
 fn read(file: &Path) -> std::io::Result<Vec<u8>> {
     kept::note(file);
-    std::fs::read(file)
+    crate::util::read(file)
 }
 
 /// The file name of `p` without its extension, empty if it has none.
@@ -195,7 +195,7 @@ pub fn about(config: &DocsConfig, file: &Path) -> Option<String> {
     catalogue_of(file)
         .and_then(|c| c.line(file).map(str::to_string))
         .or_else(|| readme(Dirs::of(config, file)?.doc.as_deref()?))
-        .or_else(|| provided(&std::fs::read_to_string(file).ok()?))
+        .or_else(|| provided(&crate::util::read_to_string(file).ok()?))
 }
 
 /// A TeX Live database's `shortdesc` of each run file's package, by the
@@ -247,7 +247,7 @@ fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
 /// The first sentence of a README's first paragraph of prose.
 fn readme(doc: &Path) -> Option<String> {
     let path = entries_of(doc).find(|p| stem(p).eq_ignore_ascii_case("readme") && p.is_file())?;
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = crate::util::read_to_string(path).ok()?;
     let para = text
         .split("\n\n")
         .map(|p| p.lines().map(str::trim).collect::<Vec<_>>().join(" "))

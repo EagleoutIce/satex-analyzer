@@ -46,6 +46,7 @@ pub fn install() {
 /// question does) is no bug and goes on. Guards nest: the innermost one around a panic gets it.
 pub fn caught<T>(f: impl FnOnce() -> T) -> Result<T, Bug> {
     install();
+    crate::util::beat();
     let outer = AT.replace(Some(None));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     let at = AT.replace(outer).flatten();

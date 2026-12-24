@@ -71,6 +71,8 @@ pub fn output_unless(
             return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, why));
         }
         std::thread::sleep(pause);
+        // the program has its own time limit
+        crate::util::beat();
         pause = (pause * 2).min(std::time::Duration::from_millis(20));
     };
     Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })

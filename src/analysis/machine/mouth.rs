@@ -1059,6 +1059,13 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The text a primitive made, before what is read next (tex.web § 470, `ins_list`). A long one is a list of its own:
+    /// tokens put back are copied with every state kept, which a list read from its start is not.
+    pub(crate) fn insert_made(&mut self, tokens: &[Token]) {
+        const LONG: usize = 256;
+        if tokens.len() < LONG { self.unread_all(tokens) } else { self.push_tokens(tokens.into()) }
+    }
+
     /// The position of the file the next read takes from, when no token list
     /// is left above it, with `at` tokens of the scan read.
     pub(super) fn source_mark(&self, at: usize) -> Option<SourceMark> {

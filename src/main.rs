@@ -636,10 +636,12 @@ fn run() -> Result<(), String> {
     let unnamed = !satex::util::progress::terminal(io::stdin()) && found.as_ref().is_some_and(|f| f.roots().is_empty());
     let piped = match reads_input && (named_stdin || unnamed) {
         true => Some(match &stream {
-            Some(path) if path != Path::new("-") => std::fs::read(path)
+            Some(path) if path != Path::new("-") => std::fs::File::open(path)
+                .map_err(|e| e.to_string())
+                .and_then(|file| all_of(file, cfg_file_limit(&cli)?))
                 .map(satex::engine::source::read_piped)
                 .map_err(|e| format!("{}: {e}", path.display()))?,
-            _ => read_stdin()?,
+            _ => read_stdin(cfg_file_limit(&cli)?)?,
         })
         .filter(|text| named_stdin || !text.trim().is_empty()),
         false => None,
@@ -1489,6 +1491,10 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
     satex::analysis::budget::set_limit(cfg.limits.memory.as_u64());
     satex::analysis::budget::keep_freed(cfg.keep_freed && !cli.command.as_ref().is_some_and(Command::idles));
     satex::analysis::budget::whole_process(true);
+    satex::util::set_longest(cfg.limits.file.as_u64());
+    if cli.command.as_ref().is_some_and(Command::ends_at_limits) {
+        satex::analysis::budget::hold(cfg.limits.seconds);
+    }
     Ok((cfg, layers))
 }
 
@@ -1847,7 +1853,7 @@ const STDIN_NOTE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// All of stdin. A stdin that stays open and silent gets one note, so a run
 /// started from a pipe that never closes does not wait unexplained.
-fn read_stdin() -> Result<String, String> {
+fn read_stdin(longest: u64) -> Result<String, String> {
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let waiting = done.clone();
     std::thread::spawn(move || {
@@ -1858,10 +1864,25 @@ fn read_stdin() -> Result<String, String> {
             );
         }
     });
-    let mut buf = Vec::new();
-    let read = io::stdin().read_to_end(&mut buf).map_err(|e| format!("stdin: {e}"));
+    let read = all_of(io::stdin(), longest).map_err(|e| format!("stdin: {e}"));
     done.store(true, std::sync::atomic::Ordering::Relaxed);
-    read.map(|_| satex::engine::source::read_piped(buf))
+    read.map(satex::engine::source::read_piped)
+}
+
+/// `limits.file` as set for this run.
+fn cfg_file_limit(cli: &Cli) -> Result<u64, String> {
+    Ok(configure(cli, None)?.0.limits.file.as_u64())
+}
+
+/// All a pipe gives, an error past `longest` bytes (0: no limit).
+fn all_of(from: impl io::Read, longest: u64) -> Result<Vec<u8>, String> {
+    let most = if longest == 0 { u64::MAX } else { longest };
+    let mut buf = Vec::new();
+    from.take(most.saturating_add(1)).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    match buf.len() as u64 > most {
+        true => Err(format!("longer than limits.file ({longest} bytes)")),
+        false => Ok(buf),
+    }
 }
 
 /// The config and limit flags as given, for the runs `satex gui` starts.

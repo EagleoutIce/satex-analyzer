@@ -5612,6 +5612,16 @@
           ],
           "x-example": "queries miss facts past this on huge documents"
         },
+        "file": {
+          "default": "256.0 MiB",
+          "description": "the longest file read (a source, a database, a font, a picture). A longer one is named and left out. 0 lifts the limit",
+          "type": "string",
+          "x-affects": [
+            "memory",
+            "precision"
+          ],
+          "x-example": "`file: 1GiB` for a data file of that size"
+        },
         "file_depth": {
           "default": 64,
           "description": "how deeply \\input and \\usepackage may nest",
@@ -5829,7 +5839,7 @@
         },
         "memory": {
           "default": "8.0 GiB",
-          "description": "most memory one run may use. It stops cleanly beyond it. 0 lifts the limit",
+          "description": "most memory one run may use. It stops cleanly beyond it, and satex ends where one step takes half of it more. 0 lifts the limit",
           "type": "string",
           "x-affects": [
             "memory"
@@ -6032,7 +6042,7 @@
         },
         "seconds": {
           "default": 600,
-          "description": "most seconds one run may take. 0 for no limit",
+          "description": "most seconds one run may take. It stops cleanly after them, and satex ends where one step takes half of them more. 0 for no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -7705,6 +7715,26 @@
             "precision"
           ],
           "x-example": "`depth: 1`: Lua that calls `\\directlua` again gets an unknown result",
+          "x-plugin": "lua_run"
+        },
+        "environment": {
+          "default": [
+            "TEX*",
+            "SOURCE_DATE_EPOCH",
+            "FORCE_SOURCE_DATE",
+            "OSFONTDIR",
+            "LANG",
+            "LC_*"
+          ],
+          "description": "the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "precision"
+          ],
+          "x-example": "`environment+: [MY_FLAG]`",
           "x-plugin": "lua_run"
         },
         "memory": {

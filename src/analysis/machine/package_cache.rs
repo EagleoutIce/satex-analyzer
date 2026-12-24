@@ -4641,7 +4641,7 @@ impl Machine<'_> {
 
     /// The time `limits.seconds` counts. None of a shared cache being built (the kernel's, a package's or
     /// a class's): one-time work with step bounds of its own, which a cut would repeat in every run.
-    pub(in crate::analysis) fn clocked(&self) -> std::time::Duration {
+    pub(crate) fn clocked(&self) -> std::time::Duration {
         let loads = self.suspended.iter().map(|s| (s.kind, s.started));
         let mut loads = loads.chain(self.package_capture.as_ref().map(|r| (r.kind, r.started)));
         let building = loads.find(|(kind, _)| *kind != LoadKind::Input).map(|(_, at)| at.elapsed());

@@ -813,7 +813,17 @@ pub fn package_caches(directory: &Path) -> (usize, u64) {
 
 /// Whether `bytes` decode as a kernel cache, the texts' digest included.
 pub fn decodes(bytes: &[u8]) -> bool {
-    postcard::from_bytes::<Format>(bytes).is_ok()
+    unsealed(bytes).is_ok_and(|b| postcard::from_bytes::<Format>(b).is_ok())
+}
+
+/// A kernel cache's contents without the digest at its end. A flipped bit may still decode, to numbers that lead
+/// out of their tables.
+fn unsealed(bytes: &[u8]) -> Result<&[u8], String> {
+    let (bytes, digest) = bytes.split_last_chunk::<8>().ok_or("the cache is cut short")?;
+    match bytes_hash(bytes) == u64::from_le_bytes(*digest) {
+        true => Ok(bytes),
+        false => Err("the cache is damaged".into()),
+    }
 }
 
 /// Clear satex caches to re-index on next run.
@@ -920,7 +930,8 @@ impl Format {
             std::io::ErrorKind::NotFound => miss_reason(dir, &path),
             _ => format!("{}: {e}", path.display()),
         })?;
-        let mut format: Format = postcard::from_bytes(&bytes).map_err(|e| format!("cannot decode the cache: {e}"))?;
+        let mut format: Format =
+            postcard::from_bytes(unsealed(&bytes)?).map_err(|e| format!("cannot decode the cache: {e}"))?;
         for ((file, _), hash) in format.files.iter_mut().zip(&format.hashes) {
             *file = roots.decode(file);
             if content_hash(Path::new(file)) != *hash {
@@ -949,7 +960,8 @@ impl Format {
             return Ok(());
         }
         crate::util::private_dir(dir)?;
-        let bytes = postcard::to_allocvec(self).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let mut bytes = postcard::to_allocvec(self).map_err(|e| std::io::Error::other(e.to_string()))?;
+        bytes.extend(bytes_hash(&bytes).to_le_bytes());
         save_hashes(dir);
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };

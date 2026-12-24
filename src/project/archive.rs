@@ -36,10 +36,15 @@ pub fn open(path: &Path, cfg: &Config) -> Result<Option<Package>, String> {
     let root = if path.is_dir() {
         path.to_path_buf()
     } else {
-        let Ok(bytes) = std::fs::read(path) else { return Ok(None) };
-        if Format::sniff(&bytes).is_none() {
+        // What it is stands in its first tar header: only an archive is read whole here.
+        let mut head = Vec::new();
+        let start = std::fs::File::open(path).map(|file| std::io::Read::take(file, 512));
+        if start.and_then(|mut start| std::io::Read::read_to_end(&mut start, &mut head)).is_err()
+            || Format::sniff(&head).is_none()
+        {
             return Ok(None);
         }
+        let bytes = crate::util::read(path).map_err(|e| fail(e.to_string()))?;
         unpack(&bytes, cfg).map_err(fail)?
     };
     discover(&root, cfg).map(Some).map_err(fail)
@@ -213,6 +218,28 @@ fn single(dir: &Path) -> PathBuf {
     }
 }
 
+/// The deflate stream `data` begins with, at most `limit` bytes unpacked, and how many of `data` it took. `Err(None)`:
+/// it unpacks to more.
+fn inflated(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize), Option<String>> {
+    use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus, inflate::stream::InflateState};
+    let mut state = InflateState::new_boxed(DataFormat::Raw);
+    let (mut out, mut part, mut taken) = (Vec::new(), vec![0; 64 << 10], 0);
+    loop {
+        let step = miniz_oxide::inflate::stream::inflate(&mut state, &data[taken..], &mut part, MZFlush::None);
+        taken += step.bytes_consumed;
+        if out.len() + step.bytes_written > limit {
+            return Err(None);
+        }
+        out.extend_from_slice(&part[..step.bytes_written]);
+        match step.status {
+            Ok(MZStatus::StreamEnd) => return Ok((out, taken)),
+            Ok(_) if step.bytes_consumed + step.bytes_written > 0 => {}
+            Ok(_) | Err(MZError::Buf) => return Err(Some("truncated gzip".into())),
+            Err(e) => return Err(Some(format!("gzip: {e:?}"))),
+        }
+    }
+}
+
 /// `bytes` without their compression, at most `archive.max_size` long.
 fn decompress(compression: Compression, bytes: &[u8], limits: &Archive) -> Result<Vec<u8>, String> {
     let limit = limits.max_size.as_u64() as usize;
@@ -220,23 +247,35 @@ fn decompress(compression: Compression, bytes: &[u8], limits: &Archive) -> Resul
     match compression {
         Compression::None => Ok(bytes.to_vec()),
         Compression::Gzip => {
-            let (mut at, flags) = (10, *bytes.get(3).ok_or("truncated gzip")?);
-            if flags & 4 != 0 {
-                at += 2 + le16(bytes, 10)?;
-            }
-            for bit in [8, 16] {
-                if flags & bit != 0 {
-                    at += bytes.get(at..).and_then(|b| b.iter().position(|&c| c == 0)).ok_or("truncated gzip")? + 1;
+            // One member after the other makes the file (RFC 1952 § 2.2).
+            let (mut out, mut rest) = (Vec::new(), bytes);
+            while !rest.is_empty() {
+                let (mut at, flags) = (10, *rest.get(3).ok_or("truncated gzip")?);
+                if !rest.starts_with(&[0x1f, 0x8b]) {
+                    return Err("gzip: what follows its data is no gzip".into());
+                }
+                if flags & 4 != 0 {
+                    at += 2 + le16(rest, 10)?;
+                }
+                for bit in [8, 16] {
+                    if flags & bit != 0 {
+                        at += rest.get(at..).and_then(|b| b.iter().position(|&c| c == 0)).ok_or("truncated gzip")? + 1;
+                    }
+                }
+                if flags & 2 != 0 {
+                    at += 2;
+                }
+                let body = rest.get(at..).ok_or("truncated gzip")?;
+                let (part, taken) = inflated(body, limit - out.len()).map_err(|e| e.unwrap_or_else(too_large))?;
+                out.extend(part);
+                // its checksum and length
+                rest = body.get(taken + 8..).ok_or("truncated gzip")?;
+                // `tar` pads a file to whole blocks
+                if rest.iter().all(|&b| b == 0) {
+                    break;
                 }
             }
-            if flags & 2 != 0 {
-                at += 2;
-            }
-            let body = bytes.get(at..).ok_or("truncated gzip")?;
-            miniz_oxide::inflate::decompress_to_vec_with_limit(body, limit).map_err(|e| match e.status {
-                miniz_oxide::inflate::TINFLStatus::HasMoreOutput => too_large(),
-                _ => format!("gzip: {:?}", e.status),
-            })
+            Ok(out)
         }
         Compression::Xz => {
             struct Limited(Vec<u8>, usize);
@@ -401,7 +440,7 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         .filter(|p| match ext(p).as_str() {
             "dtx" => true,
             "sty" | "cls" => !written.contains_key(&*p.file_name().unwrap_or_default().to_string_lossy()),
-            "tex" => std::fs::read_to_string(p).is_ok_and(|t| crate::plugins::discovery::is_document(&t)),
+            "tex" => crate::util::read_to_string(p).is_ok_and(|t| crate::plugins::discovery::is_document(&t)),
             _ => false,
         })
         .cloned()

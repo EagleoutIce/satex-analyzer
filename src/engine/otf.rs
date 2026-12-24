@@ -166,7 +166,7 @@ pub fn load(path: &Path) -> Option<Rc<CharMap>> {
         cache
             .borrow_mut()
             .entry(path.to_path_buf())
-            .or_insert_with(|| std::fs::read(path).ok().and_then(parse).map(Rc::new))
+            .or_insert_with(|| crate::util::read(path).ok().and_then(parse).map(Rc::new))
             .clone()
     })
 }

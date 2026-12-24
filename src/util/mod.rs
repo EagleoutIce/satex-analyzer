@@ -1,7 +1,7 @@
 #[macro_use]
 pub(crate) mod names;
 pub mod color;
-pub(crate) mod digest;
+pub mod digest;
 pub mod equiv;
 pub mod guard;
 pub mod keys;
@@ -26,6 +26,67 @@ pub fn cores() -> usize {
 /// `m` locked, even if a panicking holder poisoned it (the data stays usable).
 pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Moves whenever work goes on: a step of a run, a rule, a file read. Where it stands still for longer than
+/// `limits.seconds` allows, the process ends (`analysis::budget::hold`).
+pub(crate) static BEAT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Work goes on ([`BEAT`]).
+#[inline]
+pub(crate) fn beat() {
+    BEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `limits.file`: the longest file read, 0 for none ([`read`]).
+static LONGEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(256 << 20);
+
+/// Sets `limits.file`.
+pub fn set_longest(bytes: u64) {
+    LONGEST.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The bytes of a file someone else wrote: a regular one no longer than `limits.file`. Any other is refused before
+/// it is read and named once, so a pipe holds nothing up and a disk's worth of zeros takes no memory.
+pub fn read(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    let path = path.as_ref();
+    let refused = |what: String| {
+        static SAID: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
+        if lock(&SAID).insert(path.to_path_buf()) {
+            progress::message(format_args!("satex: {} is not read: {what}", path.display()));
+        }
+        Err(std::io::Error::other(what))
+    };
+    if path == std::path::Path::new("/dev/null") {
+        return Ok(Vec::new());
+    }
+    beat();
+    // Asked first: opening a pipe waits for its writer.
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return if meta.is_dir() {
+            Err(std::io::ErrorKind::IsADirectory.into())
+        } else {
+            refused("no regular file".into())
+        };
+    }
+    let longest = LONGEST.load(std::sync::atomic::Ordering::Relaxed);
+    let most = if longest == 0 { u64::MAX } else { longest };
+    let too_long = || format!("longer than limits.file ({})", bytesize::ByteSize::b(longest).display().iec());
+    if meta.len() > most {
+        return refused(too_long());
+    }
+    let mut out = Vec::with_capacity(meta.len() as usize);
+    // It may have grown since.
+    let mut file = std::io::Read::take(std::fs::File::open(path)?, most.saturating_add(1));
+    std::io::Read::read_to_end(&mut file, &mut out)?;
+    if out.len() as u64 > most { refused(too_long()) } else { Ok(out) }
+}
+
+/// [`read`], as text.
+pub fn read_to_string(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    String::from_utf8(read(path)?).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// A hidden temporary file beside `target`, unique per process and call, to rename into its place.
@@ -253,6 +314,7 @@ pub fn parallel<T: Sync, R: Send>(workers: usize, items: &[T], f: impl Fn(&T) ->
         let mut done = Vec::new();
         while let Some((i, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
             done.push((i, f(item)));
+            beat();
         }
         done
     };

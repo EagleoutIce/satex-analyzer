@@ -724,6 +724,21 @@ impl Command {
         matches!(self, Command::Trace { .. })
     }
 
+    /// Whether the command reads one document, says what it found and ends: its limits end the whole process, too
+    /// ([`crate::analysis::budget::hold`]). Not where it waits for a person, a request or a TeX run.
+    pub fn ends_at_limits(&self) -> bool {
+        match self {
+            Command::Lint { watch, .. } => !watch,
+            Command::Query { request, .. } => request.is_none(),
+            Command::Slice { .. }
+            | Command::Compile { .. }
+            | Command::Install { .. }
+            | Command::New { .. }
+            | Command::Trace { .. } => false,
+            _ => self.needs_source(),
+        }
+    }
+
     /// Whether the command idles between requests (editor server, playground), so it hands freed memory back.
     pub fn idles(&self) -> bool {
         matches!(self, Command::Lsp { .. } | Command::Gui { .. })

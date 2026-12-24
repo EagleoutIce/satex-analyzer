@@ -1,6 +1,7 @@
 //! The bibliography databases a document names: where `\bibliography{refs}`
 //! finds `refs.bib`, and the keys its entries declare.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::analysis::machine::Analysis;
@@ -134,7 +135,11 @@ pub fn entries(text: &str) -> Vec<Entry> {
 /// `@string` constants (after the `style`'s own) and `#` concatenation expanded, constants
 /// defined in database order.
 pub fn database<'a>(texts: impl IntoIterator<Item = &'a str>, style: &[(String, String)]) -> Vec<Entry> {
-    let mut strings = style.to_vec();
+    let texts: Vec<&str> = texts.into_iter().collect();
+    // Constants built from each other double with every line, so what they expand to is held to this.
+    let room = (texts.iter().map(|t| t.len()).sum::<usize>()).saturating_mul(4).max(ROOM);
+    let mut strings = Strings { known: HashMap::new(), room };
+    strings.known.extend(style.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.clone())));
     texts.into_iter().flat_map(|text| read(text, Some(&mut strings))).collect()
 }
 
@@ -157,9 +162,20 @@ pub fn inherit(e: &Entry, all: &[Entry], to: impl Fn(&str, &str, &str) -> Vec<St
     out
 }
 
+/// What a database's values may expand to in all, in bytes, where that is less than four times its size: no style
+/// prints more of one.
+const ROOM: usize = 4 << 20;
+
+/// The `@string` constants defined so far, the last of a name, in lower case (bibtex.web, "Reading the database
+/// file(s)": case is ignored), and the bytes values may still expand to.
+struct Strings {
+    known: HashMap<String, String>,
+    room: usize,
+}
+
 /// A value as written, `bare`, with its constants replaced by their `strings` (a constant not
-/// defined stays as written) and its pieces joined.
-fn expand(raw: &str, strings: &[(String, String)]) -> String {
+/// defined stays as written, as any does once the room is used up) and its pieces joined.
+fn expand(raw: &str, strings: &mut Strings) -> String {
     let mut scan = Scan { text: raw, at: 0, close: '}' };
     let mut out = String::new();
     loop {
@@ -171,8 +187,12 @@ fn expand(raw: &str, strings: &[(String, String)]) -> String {
             },
             Some(_) => {
                 let name = scan.name();
-                let defined = strings.iter().rev().find(|s| s.0.eq_ignore_ascii_case(name));
-                out.push_str(defined.map_or(name, |s| s.1.as_str()));
+                let value = strings.known.get(&name.to_ascii_lowercase()).map_or(name, String::as_str);
+                if out.len() + value.len() > strings.room {
+                    strings.room = 0;
+                    return raw.to_string();
+                }
+                out.push_str(value);
             }
             None => break,
         }
@@ -181,11 +201,12 @@ fn expand(raw: &str, strings: &[(String, String)]) -> String {
             break;
         }
     }
+    strings.room = strings.room.saturating_sub(out.len());
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// [`entries`]; with `strings`, the `@string` constants defined so far, values expanded.
-fn read(text: &str, mut strings: Option<&mut Vec<(String, String)>>) -> Vec<Entry> {
+fn read(text: &str, mut strings: Option<&mut Strings>) -> Vec<Entry> {
     let mut out = Vec::new();
     let (mut line, mut counted, mut from) = (1u32, 0, 0);
     while let Some(at) = text[from..].find('@').map(|i| from + i) {
@@ -206,7 +227,8 @@ fn read(text: &str, mut strings: Option<&mut Vec<(String, String)>>) -> Vec<Entr
                 let mut e = Entry::default();
                 if scan.value(name.clone(), 0, &mut e).is_ok() {
                     let value = &e.fields[0].1;
-                    strings.push((name, if e.bare.is_empty() { value.clone() } else { expand(value, strings) }));
+                    let value = if e.bare.is_empty() { value.clone() } else { expand(value, strings) };
+                    strings.known.insert(name, value);
                 }
             }
         }
@@ -222,7 +244,7 @@ fn read(text: &str, mut strings: Option<&mut Vec<(String, String)>>) -> Vec<Entr
         let mut entry = Entry { key: key.to_string(), line, kind, ..Default::default() };
         entry.fault = scan.fields(&mut entry).err().map(|expected| (scan.at, expected));
         entry.span = (at, scan.at);
-        if let Some(strings) = strings.as_deref() {
+        if let Some(strings) = strings.as_deref_mut() {
             for (_, value) in entry.fields.iter_mut().filter(|f| entry.bare.contains(&f.0)) {
                 *value = expand(value, strings);
             }

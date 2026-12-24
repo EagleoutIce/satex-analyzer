@@ -42,6 +42,7 @@ mod assertions;
 mod bbl;
 mod bibdb;
 mod bibdb_outside;
+mod bounds;
 mod budgets;
 mod build_lints;
 mod cache_agreement;

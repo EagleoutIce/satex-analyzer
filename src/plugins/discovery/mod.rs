@@ -117,7 +117,7 @@ pub struct Texts(Vec<(PathBuf, String, PathBuf)>);
 
 impl Texts {
     pub fn of(found: &Discovery) -> Texts {
-        let read = |p: &PathBuf| (p.clone(), std::fs::read_to_string(p).unwrap_or_default(), canonical(p));
+        let read = |p: &PathBuf| (p.clone(), crate::util::read_to_string(p).unwrap_or_default(), canonical(p));
         Texts(found.documents.iter().chain(&found.inputs).map(read).collect())
     }
 }

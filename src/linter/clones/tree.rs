@@ -299,7 +299,7 @@ fn prints(
                 return Some(old.clone());
             }
             fresh.fetch_add(1, Ordering::Relaxed);
-            Some(Print { stamp, ..reader.print(&std::fs::read(path).ok()?) })
+            Some(Print { stamp, ..reader.print(&crate::util::read(path).ok()?) })
         });
         drop(old);
         let changed = fresh.into_inner() > 0 || before != of.len();
@@ -563,7 +563,7 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
     let needed: BTreeSet<u32> = pairs.iter().flat_map(|p| [p.0, p.1]).collect();
     let needed: Vec<u32> = needed.into_iter().collect();
     let read = parallel(jobs, &needed, |&g| {
-        std::fs::read(&sources[groups[g as usize][0]].path).ok().map(|b| reader.units(&b))
+        crate::util::read(&sources[groups[g as usize][0]].path).ok().map(|b| reader.units(&b))
     });
     let mut names = Names::default();
     let mut units: HashMap<u32, Vec<Unit>> = HashMap::default();

@@ -445,7 +445,7 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
 /// since a fix may name a file this thread never read.
 pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let path = &super::paths::behind_link(path)?;
-    let original = std::fs::read(path).unwrap_or_default();
+    let original = crate::util::read(path).unwrap_or_default();
     let text = if crlf(&original) { to_crlf(text) } else { text.to_string() };
     // Latin-1 is what `read_to_string` decoded, and only it reverses byte for byte;
     // a fix that inserts a character outside it leaves no choice but UTF-8.
@@ -537,7 +537,7 @@ fn read_bytes_unlogged(path: &Path) -> std::io::Result<Vec<u8>> {
     match text(path) {
         // The overlay holds a file as it is written, so its bytes are its.
         Some(text) => Ok(text.into_bytes()),
-        None => std::fs::read(path),
+        None => crate::util::read(path),
     }
 }
 

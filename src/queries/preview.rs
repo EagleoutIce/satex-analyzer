@@ -393,7 +393,7 @@ fn load(sheet: &mut Sheet, analysis: &Analysis) {
 /// The sprites drawn in the sheet at `path`. One TeX could not draw, or drew cut off ([`whole`]), is
 /// never read back: a later run tries it again.
 fn read_sheet(path: &std::path::Path) -> BTreeMap<String, String> {
-    let read = std::fs::read(path).ok();
+    let read = crate::util::read(path).ok();
     let svgs = read.and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok()).unwrap_or_default();
     svgs.into_iter().filter(|(key, svg)| whole(key, svg)).collect()
 }
@@ -705,7 +705,7 @@ fn draw(
     let size = SIZE.get_or_init(|| regex::Regex::new(r"(width|height)='([0-9.]+)pt'").unwrap());
     let mut svgs: BTreeMap<String, String> = wanted.iter().map(|w| (w.clone(), String::new())).collect();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let Ok(svg) = std::fs::read_to_string(entry.path()) else { continue };
+        let Ok(svg) = crate::util::read_to_string(entry.path()) else { continue };
         let n = mark.captures(&svg).and_then(|c| c[1].parse::<usize>().ok());
         let (Some(at), Some(w)) = (svg.find("<svg"), n.and_then(|n| wanted.get(n))) else { continue };
         let svg = mark.replace(svg[at..].trim(), "");

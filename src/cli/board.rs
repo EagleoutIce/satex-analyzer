@@ -83,7 +83,7 @@ pub struct Stats {
 
 impl Stats {
     pub fn load(path: &std::path::Path) -> Vec<Stats> {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let text = crate::util::read_to_string(path).unwrap_or_default();
         let line = |l: &str| {
             let n: Vec<u64> = l.split(' ').filter_map(|w| w.parse().ok()).collect();
             let [pages, files, bytes, millis, format] = n[..] else { return None };

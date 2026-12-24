@@ -386,6 +386,7 @@ LUA_API const char *lua_tolstring (lua_State *L, int idx, size_t *len) {
     o = index2addr(L, idx);  /* previous call may reallocate the stack */
     lua_unlock(L);
   }
+  satex_charge(L, vslen(o) >> 10);
   if (len != NULL)
     *len = vslen(o);
   return svalue(o);

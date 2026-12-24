@@ -236,7 +236,8 @@ fn installed(file: &str) -> Option<Source> {
     if path.is_empty() {
         return None;
     }
-    let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let text =
+        crate::util::read(Path::new(&path)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
     Some(Source {
         file: file.into(),
@@ -439,18 +440,17 @@ pub fn unzip(buf: &[u8], cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>
             continue;
         }
         let Some(path) = inside(&name) else { return Err(format!("{name}: a path outside the project")) };
-        total += size;
-        if total > limit {
-            return Err(format!("unpacks to more than {}", cfg.max_bytes));
-        }
         let from = local + 30 + u16_at(local + 26).ok_or_else(bad)? + u16_at(local + 28).ok_or_else(bad)?;
         let data = buf.get(from..from + packed).ok_or_else(bad)?;
         let bytes = match method {
+            _ if size > limit - total => return Err(format!("unpacks to more than {}", cfg.max_bytes)),
+            0 if data.len() as u64 != size => return Err(format!("{name}: damaged")),
             0 => data.to_vec(),
             8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, size as usize)
                 .map_err(|_| format!("{name}: damaged"))?,
             _ => return Err(format!("{name}: an unsupported compression")),
         };
+        total += bytes.len() as u64;
         out.push((path, bytes));
     }
     let top = out.first().and_then(|(p, _)| p.split_once('/')).map(|(t, _)| format!("{t}/"));
@@ -485,7 +485,7 @@ pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
     let (files, location, sha) = if local.is_dir() {
         (without_build(local, folder(local, cfg)?), local.display().to_string(), None)
     } else if local.is_file() {
-        let bytes = std::fs::read(local).map_err(|e| format!("{from}: {e}"))?;
+        let bytes = crate::util::read(local).map_err(|e| format!("{from}: {e}"))?;
         (unzip(&bytes, cfg)?, local.display().to_string(), Some(crate::util::digest::sha256(&bytes)))
     } else {
         if !from.contains("://") && github(from).is_none() {
@@ -564,7 +564,7 @@ pub(crate) fn folder(dir: &Path, cfg: &TemplatesConfig) -> Result<Vec<(String, V
         if total > cfg.max_bytes.as_u64() || out.len() >= cfg.max_files {
             return Err(format!("{}: more than {} or more than {} files", dir.display(), cfg.max_bytes, cfg.max_files));
         }
-        out.push((rel, std::fs::read(e.path()).map_err(|err| format!("{}: {err}", e.path().display()))?));
+        out.push((rel, crate::util::read(e.path()).map_err(|err| format!("{}: {err}", e.path().display()))?));
     }
     Ok(out)
 }

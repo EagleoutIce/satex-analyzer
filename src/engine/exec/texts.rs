@@ -79,7 +79,7 @@ impl Machine<'_> {
         let text = match kind {
             // Its characters as the engine input holds them, tagged in a recorded load.
             TextOf::JobName => match self.ambient_text(crate::analysis::machine::JOB_NAME, span) {
-                Some(text) => return self.unread_all(&text),
+                Some(text) => return self.insert_made(&text),
                 None => self.job_name_text(),
             },
             // Arms of a test inside the scan join at its end.
@@ -117,7 +117,7 @@ impl Machine<'_> {
                         // Any 32-bit value: a sign and at most 10 digits (tex.web § 65).
                         _ => self.digits_in(Num::range(value::WORD_MIN, value::WORD_MAX), span),
                     };
-                    return self.unread_all(&digits);
+                    return self.insert_made(&digits);
                 }
             },
             TextOf::Detokenize => {
@@ -125,10 +125,10 @@ impl Machine<'_> {
                 // Text with unknown parts: known runs are characters, unknown tokens stay, so a known prefix such as `data:,` is kept.
                 if self.has_unknown(&body) {
                     let tokens = self.detokenize_known_runs(&body);
-                    return self.unread_all(&tokens);
+                    return self.insert_made(&tokens);
                 }
                 match self.detokenized(&body, at) {
-                    Some(tokens) => return self.unread_all(&tokens),
+                    Some(tokens) => return self.insert_made(&tokens),
                     None => return self.unread_unknown(span),
                 }
             }
@@ -157,7 +157,7 @@ impl Machine<'_> {
                 {
                     let mut tokens = self.escape_tokens(span);
                     tokens.extend(self.text_tokens("relax", span));
-                    return self.unread_all(&tokens);
+                    return self.insert_made(&tokens);
                 }
                 // One of several meanings prints each on its path; a built name prints each name it may be, `\relax` if none
                 // (tex.web § 372).
@@ -213,7 +213,7 @@ impl Machine<'_> {
                         let name = crate::engine::tex::printed_name(self.name(sym)).to_string();
                         let mut tokens = self.escape_tokens(token.span);
                         tokens.extend(self.text_tokens(&name, token.span));
-                        return self.unread_all(&tokens);
+                        return self.insert_made(&tokens);
                     }
                     let mut tokens = Vec::new();
                     let known = match (kind, token.cs().and_then(|sym| self.name_pattern(sym))) {
@@ -232,7 +232,7 @@ impl Machine<'_> {
                     if let Some((_, suffix)) = &known {
                         tokens.extend(self.text_tokens(suffix, token.span));
                     }
-                    return self.unread_all(&tokens);
+                    return self.insert_made(&tokens);
                 }
                 // The characters of a name stand where the name was written.
                 if kind == TextOf::String {
@@ -261,7 +261,7 @@ impl Machine<'_> {
                     {
                         let mut tokens = self.text_tokens("select font ", at);
                         tokens.push(self.unknown_text(Unk::Class(TextClass::PRINTED, false, None, &[]), at));
-                        return self.unread_all(&tokens);
+                        return self.insert_made(&tokens);
                     }
                     // A register named by a number satex could not pin down prints that number (tex.web § 1224).
                     (TextOf::Meaning, Tok::Cs(sym))
@@ -275,7 +275,7 @@ impl Machine<'_> {
                             Some((_, num)) => tokens.extend(self.digits_in(num, at)),
                             None => tokens.push(self.unknown_digits_token(at)),
                         }
-                        return self.unread_all(&tokens);
+                        return self.insert_made(&tokens);
                     }
                     // A `\Umathchardef` whose code satex could not pin down: its class, family and slot are unknown.
                     (TextOf::Meaning, Tok::Cs(sym))
@@ -285,7 +285,7 @@ impl Machine<'_> {
                         let esc: String = self.escape_char().into_iter().collect();
                         let mut tokens = self.text_tokens(&format!("{esc}Umathchar"), at);
                         tokens.push(self.unknown_text(Unk::Class(TextClass::PRINTED, false, None, &[]), at));
-                        return self.unread_all(&tokens);
+                        return self.insert_made(&tokens);
                     }
                     (TextOf::Meaning, Tok::Cs(_) | Tok::Chr(_, Catcode::Active)) => {
                         let sym = match token.tok {
@@ -318,7 +318,7 @@ impl Machine<'_> {
                                     (_, Some(body)) => self.spelled(&m.replacement_text, &body, at),
                                     _ => self.detokenize_known_runs(&m.replacement_text),
                                 });
-                                return self.unread_all(&tokens);
+                                return self.insert_made(&tokens);
                             }
                         }
                         self.meaning_text(sym)
@@ -326,7 +326,7 @@ impl Machine<'_> {
                     (TextOf::Meaning, Tok::Chr(c, cat)) => char_meaning_text(c, cat),
                     (TextOf::The, _) => {
                         let tokens = self.the_tokens_from(token, span);
-                        self.unread_all(&tokens);
+                        self.insert_made(&tokens);
                         return;
                     }
                     _ => String::new(),
@@ -334,7 +334,7 @@ impl Machine<'_> {
             }
         };
         let tokens = self.text_tokens(&text, at);
-        self.unread_all(&tokens);
+        self.insert_made(&tokens);
     }
 
     /// What `\the` yields (tex.web § 465): a token register its tokens, anything else the characters of its value.

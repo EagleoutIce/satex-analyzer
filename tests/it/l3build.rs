@@ -101,13 +101,13 @@ fn a_build_sketch_picks_the_engine_the_run_picks() {
 
 #[test]
 fn defaults_come_from_l3build_itself() {
-    if satex::project::paths::which("texlua").is_err() || !installed() {
+    if !installed() {
         return;
     }
     let dir = bundle("defaults");
     let config =
         satex::plugins::l3build::L3build::read(&dir, &crate::support::settings(&dir).l3build).expect("build.lua");
-    assert_eq!(config.how, "texlua");
+    assert_eq!(config.how, "run");
     // l3build-variables.lua: `unpackfiles = unpackfiles or {"*.ins"}`.
     assert_eq!(config.list("unpackfiles"), vec!["*.ins".to_string()]);
     assert!(config.batches().iter().any(|batch| batch.ends_with("demo.ins")), "{:?}", config.batches());
@@ -118,7 +118,7 @@ fn defaults_come_from_l3build_itself() {
 /// writing is refused, so reading a bundle never changes a file.
 #[test]
 fn build_lua_cannot_write_a_file() {
-    if !installed() || satex::project::paths::which("texlua").is_err() {
+    if !installed() {
         return;
     }
     let dir = bundle("sandbox");
@@ -163,9 +163,7 @@ fn a_build_lua_that_never_ends_is_stopped() {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    if satex::project::paths::which("texlua").is_ok() {
-        assert!(said.contains("build.lua: not finished after 1 s"), "{said}");
-    }
+    assert!(said.contains("build.lua: not finished after 1 s"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -173,7 +171,7 @@ fn a_build_lua_that_never_ends_is_stopped() {
 /// Pins: a syntax error in `build.lua` was silent: the bundle just looked configured by less.
 #[test]
 fn a_failing_build_file_is_named() {
-    if !installed() || satex::project::paths::which("texlua").is_err() {
+    if !installed() {
         return;
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-l3build-broken"));

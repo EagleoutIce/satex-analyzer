@@ -23,11 +23,12 @@ pub fn page_box(pdf: &[u8], which: &str, page: i64) -> Option<(i64, i64)> {
     if find(pdf, b"/UserUnit").is_some() || page < 1 {
         return None;
     }
-    match Objects::read(pdf).and_then(|objects| objects.page(page)) {
+    let mut left = MAX_INFLATED;
+    match Objects::read(pdf, &mut left).and_then(|objects| objects.page(page)) {
         Some(Some(attrs)) => attrs.size(which),
         // The tree was read but has no such page, or a box or rotation on it is unreadable.
         Some(None) => None,
-        None if page == 1 => only_box(pdf, which),
+        None if page == 1 => only_box(pdf, which, &mut left),
         None => None,
     }
 }
@@ -73,12 +74,14 @@ struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
-    fn read(pdf: &'a [u8]) -> Option<Self> {
+    /// `left`: what its streams may still unpack to ([`inflate`]).
+    fn read(pdf: &'a [u8], left: &mut usize) -> Option<Self> {
         let mut bodies: HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>> = HashMap::new();
         let mut roots = Vec::new();
         let mut add = |n: u32, body: std::borrow::Cow<'a, [u8]>| {
             let list = bodies.entry(n).or_default();
-            if !list.iter().any(|b| trim(b) == trim(&body)) {
+            // Two already say that it has no one body.
+            if list.len() < 2 && !list.iter().any(|b| trim(b) == trim(&body)) {
                 list.push(body);
             }
         };
@@ -131,8 +134,9 @@ impl<'a> Objects<'a> {
             }
             let data = match value(dict, b"/Filter").map(name) {
                 None => data.to_vec(),
-                Some(Some(b"FlateDecode")) => match inflate_zlib(data) {
+                Some(Some(b"FlateDecode")) => match inflate_zlib(data, left) {
                     Some(d) => d,
+                    None if *left == 0 => return None,
                     None => continue,
                 },
                 _ => continue,
@@ -241,7 +245,7 @@ impl<'a> Objects<'a> {
 
 /// The page box when every page has the same one, read without the page tree:
 /// the one page, or pages sharing one media box and no other crop box.
-fn only_box(pdf: &[u8], which: &str) -> Option<(i64, i64)> {
+fn only_box(pdf: &[u8], which: &str, left: &mut usize) -> Option<(i64, i64)> {
     let mut texts = vec![pdf.to_vec()];
     let mut at = 0;
     while let Some(i) = find(&pdf[at..], b"stream") {
@@ -252,8 +256,10 @@ fn only_box(pdf: &[u8], which: &str) -> Option<(i64, i64)> {
             [b'\n', ..] => start + 1,
             _ => continue,
         };
-        if let Some(text) = inflate_zlib(&pdf[body..]) {
-            texts.push(text);
+        match inflate_zlib(&pdf[body..], left) {
+            Some(text) => texts.push(text),
+            None if *left == 0 => return None,
+            None => {}
         }
     }
     let (mut pages, mut media, mut crop) = (0, None, None);
@@ -516,12 +522,12 @@ fn numbers_after(text: &[u8], key: &[u8]) -> Vec<Vec<f64>> {
 }
 
 /// RFC 1950: a two-byte header, then deflate data.
-fn inflate_zlib(data: &[u8]) -> Option<Vec<u8>> {
+fn inflate_zlib(data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
     let (cmf, flg) = (*data.first()?, *data.get(1)?);
     if cmf & 0x0f != 8 || (u16::from(cmf) << 8 | u16::from(flg)) % 31 != 0 || flg & 0x20 != 0 {
         return None;
     }
-    inflate(&data[2..])
+    inflate(&data[2..], left)
 }
 
 struct Bits<'a> {
@@ -595,13 +601,22 @@ const DBASE: [u16; 30] = [
 const DEXT: [u8; 30] =
     [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
-/// What [`inflate`] gives out at most: a small hostile stream may expand a thousandfold.
+/// What [`inflate`] reads and gives out at most for one PDF, all its streams together: a small one may expand a
+/// thousandfold, and many may begin in each other's data.
 const MAX_INFLATED: usize = 64 << 20;
 
-/// RFC 1951, at most [`MAX_INFLATED`] bytes out.
-fn inflate(data: &[u8]) -> Option<Vec<u8>> {
+/// RFC 1951. What it reads and gives out is taken from `left`, which is 0 where that did not suffice.
+fn inflate(data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
     let mut b = Bits { data, pos: 0, bit: 0 };
     let mut out: Vec<u8> = Vec::new();
+    let done = inflate_into(&mut b, &mut out, *left);
+    *left = left.saturating_sub(b.pos + out.len());
+    done.filter(|()| *left > 0).map(|()| out)
+}
+
+/// [`inflate`], stopped past `most` bytes read and given out.
+fn inflate_into(b: &mut Bits, out: &mut Vec<u8>, most: usize) -> Option<()> {
+    let data = b.data;
     loop {
         let last = b.get(1)?;
         match b.get(2)? {
@@ -646,6 +661,10 @@ fn inflate(data: &[u8]) -> Option<Vec<u8>> {
                     }
                 };
                 loop {
+                    // Bounded within a block too: one block of copies could fill memory.
+                    if b.pos + out.len() > most {
+                        return None;
+                    }
                     match b.decode(&lit)? {
                         s @ 0..=255 => out.push(s as u8),
                         256 => break,
@@ -655,10 +674,6 @@ fn inflate(data: &[u8]) -> Option<Vec<u8>> {
                             let d = usize::from(b.decode(&dist)?);
                             let back = usize::from(*DBASE.get(d)?) + b.get(u32::from(DEXT[d]))? as usize;
                             let from = out.len().checked_sub(back)?;
-                            // Bounded within a block too: one block of copies could fill memory.
-                            if out.len() + len > MAX_INFLATED {
-                                return None;
-                            }
                             for k in 0..len {
                                 out.push(out[from + k]);
                             }
@@ -668,11 +683,11 @@ fn inflate(data: &[u8]) -> Option<Vec<u8>> {
             }
             _ => return None,
         }
-        if out.len() > MAX_INFLATED {
+        if b.pos + out.len() > most {
             return None;
         }
         if last == 1 {
-            return Some(out);
+            return Some(());
         }
     }
 }
@@ -718,8 +733,14 @@ pub fn eps_page_size(eps: &[u8]) -> Option<(i64, i64)> {
     if eps.len() > 30 && eps.starts_with(b"\xC5\xD0\xD3\xC6") {
         let word = |at: usize| u32::from_le_bytes([eps[at], eps[at + 1], eps[at + 2], eps[at + 3]]) as usize;
         let (offset, length) = (word(4), word(8));
-        return eps_page_size(eps.get(offset..offset.checked_add(length)?)?);
+        // One header is all there is: a section that begins with another is no PostScript.
+        return bounding_box(eps.get(offset..offset.checked_add(length)?)?);
     }
+    bounding_box(eps)
+}
+
+/// [`eps_page_size`] of the PostScript text itself.
+fn bounding_box(eps: &[u8]) -> Option<(i64, i64)> {
     if !eps.starts_with(b"%!") {
         return None;
     }
@@ -739,7 +760,7 @@ pub fn eps_page_size(eps: &[u8]) -> Option<(i64, i64)> {
         let n: Vec<i64> = rest.split_whitespace().take(4).map_while(|v| v.parse().ok()).collect();
         // `(atend)`, fractions, or anything else the script may read otherwise.
         let [llx, lly, urx, ury] = n[..] else { return None };
-        let (w, h) = (urx - llx, ury - lly);
+        let (w, h) = (urx.checked_sub(llx)?, ury.checked_sub(lly)?);
         return (w > 0 && h > 0).then(|| (bp_to_sp(w as f64), bp_to_sp(h as f64)));
     }
     None
@@ -827,7 +848,7 @@ mod tests {
     fn stored_block_inflates() {
         // zlib header, one final stored block "abc".
         let data = [0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
-        assert_eq!(super::inflate_zlib(&data).as_deref(), Some(&b"abc"[..]));
+        assert_eq!(super::inflate_zlib(&data, &mut { 100 }).as_deref(), Some(&b"abc"[..]));
     }
 
     /// Pages that all share one media box give it; a crop box on one page leaves the size unknown.
