@@ -238,7 +238,14 @@ impl Machine<'_> {
 
     /// The number of a `what`, read as a ⟨number⟩. `None` leaves its interval as any number does.
     pub(crate) fn scan_named(&mut self, what: Names, span: Span) -> Option<i64> {
-        self.scan_number().map(|n| self.named(what, n, span))
+        let n = self.scan_number();
+        if n.is_none()
+            && let Some((most, word)) = what.last(self.out.plugins.engine)
+            && self.abs.is_some_and(|num| num.is_bounded() && (num.lo < 0 || num.hi > most))
+        {
+            self.possible_tex_error(&format!("Bad {word}"), span);
+        }
+        n.map(|n| self.named(what, n, span))
     }
 
     /// A stream's ⟨4-bit number⟩ (tex.web § 435: outside 0..=15 it is "Bad number" and 0). An interval read

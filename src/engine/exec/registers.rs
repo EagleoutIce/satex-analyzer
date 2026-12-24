@@ -670,7 +670,7 @@ impl Machine<'_> {
     }
 
     pub(super) fn arithmetic(&mut self, op: Arith, span: Span) {
-        let Some((via, target, kind, spread)) = self.read_register() else { return };
+        let Some((via, target, kind, spread)) = self.read_register(op) else { return };
         // `\advance\count\x` with unknown `\x` may reach any register. None keeps a value satex can name.
         let Some((via, target)) = via.zip(target) else {
             self.scan_keyword("by");
@@ -732,7 +732,11 @@ impl Machine<'_> {
                         }
                     }
                     _ => match (glue_of(&current), self.scan_number()) {
-                        (Some(a), Some(n)) => scale_glue(a, n, op).or(Some(a)),
+                        // Kept on error (tex.web § 1240).
+                        (Some(a), Some(n)) => scale_glue(a, n, op).or_else(|| {
+                            self.diagnose(Severity::Warning, "arithmetic-overflow", span, "Arithmetic overflow".into());
+                            Some(a)
+                        }),
                         _ => None,
                     },
                 };
@@ -818,9 +822,36 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web § 1237: what `token` is, where it surely names neither a register nor a parameter with a number in it.
+    fn no_register(&mut self, token: Token) -> Option<String> {
+        use crate::engine::builtins::PdfOp;
+        let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
+            return match token.tok {
+                Tok::Chr(c, _) if crate::engine::tex::is_unknown_char(c) => None,
+                Tok::Chr(c, cat) => Some(char_meaning_text(c, cat)),
+                _ => None,
+            };
+        };
+        let register = match self.env.meaning(sym) {
+            Meaning::Register(kind, _) => !kind.is_constant() && kind != RegKind::Toks,
+            Meaning::Primitive(Primitive::TokensParameter | Primitive::Register(RegKind::Toks)) => false,
+            // LuaTeX's `\pdfvariable` names a parameter, and `\undefined` is an error of its own.
+            Meaning::Primitive(p) => {
+                p.is_parameter() || matches!(p, Primitive::Register(_) | Primitive::Pdf(PdfOp::Variable))
+            }
+            Meaning::Undefined | Meaning::Unknown | Meaning::Macro(_) => return None,
+            Meaning::Char(..) => false,
+        };
+        let text = self.meaning_text(sym);
+        // `\prevgraf`, `\pagegoal`: assigned by commands of their own (tex.web §§ 1242-1246), no parameters
+        let name = text.trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+        let own = crate::engine::builtins::owned(name).is_some() || crate::engine::builtins::always_global(name);
+        (!register || own).then_some(text)
+    }
+
     /// The register an arithmetic command names: the source's name, the storage it stands for, and its kind.
     #[allow(clippy::type_complexity)]
-    pub(super) fn read_register(&mut self) -> Option<(Option<Sym>, Option<Sym>, RegKind, Option<Vec<Num>>)> {
+    pub(super) fn read_register(&mut self, op: Arith) -> Option<(Option<Sym>, Option<Sym>, RegKind, Option<Vec<Num>>)> {
         // tex.web § 1237 reads the register with `get_x_token`, so
         // `\advance\csname c@page\endcsname` reaches the register.
         let token = loop {
@@ -835,6 +866,19 @@ impl Machine<'_> {
                 _ => break token,
             }
         };
+        if let Some(named) = self.no_register(token) {
+            // The token is gone, and `by 1` after it is typeset.
+            self.next_token();
+            self.take_global();
+            let after = match op {
+                Arith::Advance => "advance",
+                Arith::Multiply => "multiply",
+                Arith::Divide => "divide",
+            };
+            let text = format!("You can't use `{named}' after \\{after}");
+            self.diagnose(Severity::Warning, "misused-command", token.span, text);
+            return None;
+        }
         if let Tok::Cs(sym) = token.tok
             && let Some(Primitive::Register(kind)) = self.env.meaning(sym).prim()
         {

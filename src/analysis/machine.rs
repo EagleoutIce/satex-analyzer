@@ -4265,7 +4265,7 @@ const ENGINE_WARNINGS: [&str; 10] = [
 /// Errors of the engine that keep TeX's recovery but carry satex's wording: raised like
 /// [`TEX_ERRORS`] where the path is TeX's, a note otherwise. The arithmetic ones (tex.web
 /// §§ 445, 448, 1236, 1240 and e-TeX's expressions) leave the limit, or the register as it was.
-const ENGINE_ERRORS: [&str; 20] = [
+const ENGINE_ERRORS: [&str; 21] = [
     // tex.web § 484: "*** (cannot \read from terminal in nonstop modes)"
     "terminal-read-fatal",
     // tex.web § 336: "Incomplete \if...", "Forbidden control sequence found"
@@ -4276,6 +4276,8 @@ const ENGINE_ERRORS: [&str; 20] = [
     "arithmetic-overflow",
     "number-too-big",
     "dimension-too-large",
+    // tex.web § 408
+    "incompatible-glue",
     "mismatched-group",
     "missing-box",
     "missing-left-brace",

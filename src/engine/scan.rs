@@ -556,7 +556,8 @@ impl Machine<'_> {
             Tok::Chr('\'', Catcode::Other) => (self.scan_digits(OCTAL, None).0, false),
             Tok::Chr('"', Catcode::Other) => (self.scan_digits(HEXADECIMAL, None).0, false),
             _ => match self.scan_internal(token) {
-                Some((_, value)) => {
+                Some((kind, value)) => {
+                    self.mixed_glue(kind == RegKind::MuSkip, false, token.span);
                     // The digits read on the way (the `1` of `\count1`) are not the value's.
                     self.abs_odd = None;
                     (value.and_then(|v| v.as_int()), false)
@@ -1129,6 +1130,7 @@ impl Machine<'_> {
                     // tex.web § 449: an internal dimension or glue is the
                     // whole value; no unit follows.
                     Some((kind, value)) => {
+                        self.mixed_glue(kind == RegKind::MuSkip, mu, token.span);
                         let width = value.as_ref().and_then(GlueHull::of).map(|g| g.width);
                         let value = value.and_then(|v| v.as_dimen());
                         // A dimension register of unknown value leaves its
@@ -1684,6 +1686,15 @@ impl Machine<'_> {
 
     /// The value at the corners of `range`, through `conv`, with the sign attached (tex.web § 448).
     fn set_ranged(&mut self, range: Option<Ranged>, conv: impl Fn(i64, i64) -> Option<Scaled>) {
+        // tex.web § 460: some value of a number the run bounds is too large. A single one is said by `attach_sign`.
+        let over = |n: i64, f: i64| n.checked_abs().and_then(|n| conv(n, f)).is_some_and(|v| v.abs() >= DIMEN_LIMIT);
+        if let Some((r, (_, f), _)) = range
+            && r.lo < r.hi
+            && r.is_bounded()
+            && (over(r.lo, f) || over(r.hi, f))
+        {
+            self.possible_tex_error("Dimension too large", self.position_span());
+        }
         self.ranged = range.and_then(|(r, (flo, fhi), paired)| {
             let at = |n: i64, f: i64| {
                 let v = conv(n.checked_abs()?, f)?;
@@ -1712,6 +1723,16 @@ impl Machine<'_> {
         if inf && self.scan_keyword("fil") {
             let mut order = 1;
             while self.scan_keyword("l") {
+                // tex.web § 454: each `l` past `filll` is an error of its own.
+                if order == MAX_FIL_ORDER {
+                    let text = "Illegal unit of measure (replaced by filll)".into();
+                    self.diagnose(
+                        crate::analysis::facts::Severity::Warning,
+                        "illegal-unit",
+                        self.position_span(),
+                        text,
+                    );
+                }
                 order = (order + 1).min(MAX_FIL_ORDER);
             }
             let value = integer.map(|n| attach_fraction(n, fraction));
@@ -1724,6 +1745,8 @@ impl Machine<'_> {
         } else if let Some(token) = self.next_non_blank_x_token() {
             match self.scan_internal(token) {
                 Some((kind, unit)) => {
+                    // tex.web § 455: a mu unit is a mu quantity, and no other unit is one.
+                    self.mixed_glue(kind == RegKind::MuSkip, mu, token.span);
                     let unit = unit.and_then(|v| v.as_dimen());
                     let value = integer.zip(unit).map(|(n, v)| scale_unit(n, v, fraction));
                     if let Some(v) = unit {
@@ -1876,6 +1899,18 @@ impl Machine<'_> {
         (value, 0)
     }
 
+    /// tex.web § 408 (`mu_error`): a mu quantity where `mu` is not wanted, or the other way. The value stands, 1mu as 1pt.
+    pub(crate) fn mixed_glue(&mut self, is_mu: bool, mu: bool, span: Span) {
+        if is_mu != mu {
+            self.diagnose(
+                crate::analysis::facts::Severity::Warning,
+                "incompatible-glue",
+                span,
+                "Incompatible glue units".into(),
+            );
+        }
+    }
+
     /// tex.web § 448 (`attach_sign`): a value of 2^30 or more is "Dimension
     /// too large" and becomes `\maxdimen`.
     fn attach_sign(&mut self, value: Scaled, negative: bool) -> Scaled {
@@ -1900,7 +1935,8 @@ impl Machine<'_> {
         self.probe_scans(token, if mu { "muglue" } else { "glue" });
         let sign = |num: Num| if negative { num.neg() } else { num };
         let width = match self.scan_internal(token) {
-            Some((RegKind::Skip | RegKind::MuSkip, value)) => {
+            Some((kind @ (RegKind::Skip | RegKind::MuSkip), value)) => {
+                self.mixed_glue(kind == RegKind::MuSkip, mu, token.span);
                 let hull = value.as_ref().and_then(GlueHull::of).unwrap_or_else(GlueHull::full);
                 return Some(if negative { hull.neg() } else { hull });
             }
@@ -1911,10 +1947,13 @@ impl Machine<'_> {
                 let width = self.scan_dimen_with(mu, false, Some(integer)).0;
                 width.map(Num::exact).or_else(|| self.abs.take())
             }
-            Some((_, value)) => match value.and_then(|v| v.as_dimen()) {
-                Some(v) => Some(Num::exact(if negative { -v } else { v })),
-                None => self.abs.take().map(sign),
-            },
+            Some((_, value)) => {
+                self.mixed_glue(false, mu, token.span);
+                match value.and_then(|v| v.as_dimen()) {
+                    Some(v) => Some(Num::exact(if negative { -v } else { v })),
+                    None => self.abs.take().map(sign),
+                }
+            }
             None => {
                 self.unread(token);
                 let width = self.scan_dimen_with(mu, false, None).0;

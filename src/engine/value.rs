@@ -256,6 +256,10 @@ impl Num {
         Num { lo: n, hi: n, nz: false }
     }
 
+    /// Whether anything is known of it: some 32-bit number is not in it.
+    pub fn is_bounded(&self) -> bool {
+        self.lo > -MAX_INT || self.hi < MAX_INT
+    }
     pub fn range(lo: i64, hi: i64) -> Num {
         Num { lo: lo.min(hi), hi: hi.max(lo), nz: false }
     }

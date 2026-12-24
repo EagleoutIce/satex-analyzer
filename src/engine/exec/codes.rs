@@ -7,6 +7,13 @@ fn to_char(n: i64) -> Option<char> {
 }
 
 impl Machine<'_> {
+    /// A code known by its interval may be one the table `name` refuses (tex.web § 1232).
+    fn may_be_no_code(&mut self, name: &str, code: Option<Num>, (most, signed): (i64, bool), span: Span) {
+        if code.is_some_and(|n| n.lo < n.hi && n.is_bounded() && (n.hi > most || n.lo < 0 && !signed)) {
+            self.possible_tex_error(&format!("Invalid code for \\{name}"), span);
+        }
+    }
+
     pub(super) fn assign_char_code(&mut self, table: CodeTable, span: Span) {
         self.clear_abs();
         let code = self.scan_named(Names::Char, span);
@@ -19,6 +26,7 @@ impl Machine<'_> {
         // tex.web § 1232: an out-of-range code is "Invalid code" and the engine
         // goes on with 0.
         let (most, signed) = self.code_limit(table);
+        self.may_be_no_code(table.as_str(), value.num().map(|(_, n)| n), (most, signed), span);
         let value = match value {
             // A set or interval of codes stays one while every member is valid
             // and stored as read.
@@ -226,6 +234,7 @@ impl Machine<'_> {
         let cat_abs = self.abs.take();
         // tex.web § 1232, as for the other codes ([`Machine::assign_char_code`])
         let cat = cat.map(|n| self.valid_code("catcode", n, (15, false), span));
+        self.may_be_no_code("catcode", cat_abs, (15, false), span);
         self.abs_exact = None;
         let catcode = cat.and_then(|n| Catcode::from_u8(n as u8));
         // An unknown `\globaldefs` was made global to be widened ([`Machine::scoped`]).

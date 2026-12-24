@@ -905,3 +905,95 @@ fn a_missing_character_ends_the_word_before_it_without_the_boundary() {
         assert_eq!(body(&analysis, "R"), width, "{word}");
     }
 }
+
+/// Every error `pdftex -ini -etex` raises for `source`, as (line, message without its full stop). `None` without pdftex.
+fn pdftex_errors(tag: &str, source: &str) -> Option<Vec<(u32, String)>> {
+    pdftex_result_in(tag, source);
+    let dir = crate::support::tmp_root().join(format!("satex-{tag}-{}", std::process::id()));
+    let log = String::from_utf8_lossy(&std::fs::read(dir.join("a.log")).ok()?).into_owned();
+    let mut out = Vec::new();
+    let mut said = None;
+    for line in log.lines() {
+        if let Some(message) = line.strip_prefix("! ") {
+            said = Some(message.trim_end_matches('.').to_string());
+        } else if let Some(at) = line.strip_prefix("l.").and_then(|l| l.split(' ').next()?.parse().ok()) {
+            out.extend(said.take().map(|message| (at, message)));
+        }
+    }
+    Some(out)
+}
+
+/// Every error satex says for sure `source` raises, as [`pdftex_errors`], and those it may raise.
+fn satex_errors(source: &str) -> [Vec<(u32, String)>; 2] {
+    let cfg = Config { engine: Some(Engine::PdfTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let messages = analysis.facts.occurrences.iter().filter(|o| o.kind == satex::engine::builtins::OccKind::Message);
+    [true, false].map(|sure| {
+        let of = messages.clone().filter(|o| o.certain == sure);
+        let mut found: Vec<_> = of.map(|o| (o.span.line, o.key.trim_end_matches('.').to_string())).collect();
+        found.sort();
+        found
+    })
+}
+
+/// Intuition: an assignment TeX refuses, or takes with an error, stops a build, so satex must say it in TeX's words.
+/// Bugs pinned: `\advance` on a `\chardef` changed the constant. Mixed glue units, an overflow of `\multiply` on glue,
+/// and `1fillll` were taken silently (tex.web §§ 408, 454, 1237, 1240).
+#[test]
+fn a_refused_assignment_raises_what_pdftex_raises() {
+    let lines = [
+        r"\chardef\q=200 \advance\q by 1",
+        r"\mathchardef\m=5 \divide\m by 1",
+        r"\advance\relax by 1",
+        r"\advance x by 1",
+        r"\advance\lastpenalty by 1",
+        r"\toks0={a}\advance\toks0 by 1",
+        r"\advance\tolerance by 1 \advance\count1 by 1 \advance\hsize by 1pt \advance\parskip by 1pt",
+        r"\advance\prevgraf by 1",
+        r"\let\p=\pagegoal \advance\p by 1pt",
+        r"\multiply\deadcycles by 2",
+        r"\advance\spacefactor by 1",
+        r"\skip1=2pt \muskip1=3mu",
+        r"\skip2=\muskip1",
+        r"\muskip2=\skip1",
+        r"\advance\muskip1 by \skip1",
+        r"\dimen1=\muskip1",
+        r"\count1=\muskip1",
+        r"\muskip1=2\dimen1",
+        r"\dimen1=2\muskip1",
+        r"\muskip1=2\count1",
+        r"\muskip1=1mu plus 2\muskip2 minus 1fil \skip1=1pt plus 1filll",
+        r"\skip0=16000pt \multiply\skip0 by 2",
+        r"\skip1=1pt plus 16000pt \multiply\skip1 by 2",
+        r"\muskip0=16000mu \multiply\muskip0 by 2",
+        r"\skip2=1pt \divide\skip2 by 0",
+        r"\skip1=1pt plus -1fillll",
+        r"\skip1=1pt plus 1filllll",
+    ];
+    let source = format!("{PRELUDE}\n{}\n", lines.join("\n"));
+    let [sure, _] = satex_errors(&source);
+    let Some(mut real) = pdftex_errors("refused", &source) else { return };
+    real.retain(|(_, message)| !message.contains("not loadable"));
+    real.sort();
+    assert!(real.len() >= 20, "{real:?}");
+    assert_eq!(sure, real);
+}
+
+/// Intuition: a random number that may be out of range may stop the build, as one that surely is does.
+/// Bug pinned: only a known number was checked, and the run said the document was clean.
+#[test]
+fn a_number_that_may_be_out_of_range_may_raise_an_error() {
+    let source = |top: u32| {
+        format!(
+            "{PRELUDE}\n\\count1=\\pdfuniformdeviate {top} \\relax\n\\dimen0=\\count1 pt\n\\chardef\\a=\\count1\n\
+             \\catcode`\\@=\\count1\n\\skip0=1pt plus \\count1 pt\n"
+        )
+    };
+    let first = 3 + PRELUDE.matches('\n').count() as u32;
+    let [sure, may] = satex_errors(&source(20_000));
+    assert!(sure.is_empty(), "{sure:?}");
+    let lines: Vec<u32> = may.iter().map(|m| m.0).collect();
+    assert_eq!(lines, [first, first + 1, first + 2, first + 3], "{may:?}");
+    // Each of these takes every number up to 15.
+    assert_eq!(satex_errors(&source(16)), [Vec::new(), Vec::new()]);
+}
