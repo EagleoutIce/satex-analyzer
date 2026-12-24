@@ -627,7 +627,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         font_states: _, env: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
         journal_size: _, held_tokens_left: _, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written: _, written_runs: _, build_runs: _, class_caches: _,
-        cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, context_probes: _, takes: _, run: _, since: _, stored,
+        cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, sandboxes: _, context_probes: _, takes: _, run: _, since: _, stored,
         role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, explained: _, said: _, build_pending: _, build_files: _, origins: _ } = end;
     let crate::analysis::facts::Facts { defs, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,

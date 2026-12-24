@@ -3261,11 +3261,13 @@ fn carry_probes(old: &Analysis, new: &Analysis) {
     }
     let own: HashSet<&str> =
         new.facts.defs.iter().filter(|d| d.package.is_none()).map(|d| new.interner.name(d.name)).collect();
+    let Some(standing) = crate::analysis::probe::Standing::between(old, new) else { return };
     let (Ok(from), Ok(mut to)) = (old.probes.lock(), new.probes.lock()) else { return };
     for (&(sym, at), probed) in from.iter() {
         let name = old.interner.name(sym);
-        if at != crate::analysis::probe::State::End
+        if crate::analysis::probe::EARLIER.contains(&at)
             && !own.contains(name)
+            && standing.holds(probed)
             && let Some(sym) = new.interner.lookup(name)
         {
             to.entry((sym, at)).or_insert_with(|| probed.clone());

@@ -139,10 +139,10 @@ fn record(name: &str, row: Row) -> Record {
     r
 }
 
-/// Each row's documentation: its first file's package's documented sources mined
-/// ([`crate::plugins::docs::mine`]), every package once.
+/// Each row's documentation: its first file's package's documented sources mined, every package once and again only
+/// after a change ([`crate::plugins::docs::kept`]).
 fn document(analysis: &Analysis, roots: &[PathBuf], rows: &mut BTreeMap<String, Row>) {
-    use crate::plugins::docs::{Dirs, PLUGINS, mine};
+    use crate::plugins::docs::{Dirs, kept::mine_all};
     let config = &analysis.settings.docs;
     let mut by_dirs: HashMap<Dirs, Vec<String>> = HashMap::new();
     let mut found: HashMap<String, Option<Dirs>> = HashMap::new();
@@ -155,14 +155,14 @@ fn document(analysis: &Analysis, roots: &[PathBuf], rows: &mut BTreeMap<String, 
             by_dirs.entry(dirs.clone()).or_default().push(name.clone());
         }
     }
-    let jobs: Vec<(Dirs, Vec<String>)> = by_dirs.into_iter().collect();
-    let mined = crate::util::parallel(analysis.settings.limits.workers(8), &jobs, |(dirs, names)| {
-        let mut entries = mine(PLUGINS, config, dirs);
-        names.iter().filter_map(|n| Some((n.clone(), entries.remove(n)?))).collect::<Vec<_>>()
-    });
-    for (name, entry) in mined.into_iter().flatten() {
-        if let Some(row) = rows.get_mut(&name) {
-            row.doc = Some(entry);
+    let (packages, names): (Vec<Dirs>, Vec<Vec<String>>) = by_dirs.into_iter().unzip();
+    let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
+    let (mined, _) = mine_all(cache.as_deref(), roots, config, analysis.settings.limits.workers(8), &packages);
+    for (names, mut entries) in names.iter().zip(mined) {
+        for name in names {
+            if let (Some(row), Some(entry)) = (rows.get_mut(name), entries.remove(name)) {
+                row.doc = Some(entry);
+            }
         }
     }
 }

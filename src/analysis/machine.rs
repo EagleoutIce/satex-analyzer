@@ -646,6 +646,9 @@ pub struct Analysis {
     /// The error calling each name on unknown arguments raises ([`crate::analysis::probe::call_faults`]).
     #[serde(skip)]
     pub faults: crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<String>>>>,
+    /// The machines made from this run's state to answer questions in ([`Machine::sandbox`]).
+    #[serde(skip)]
+    pub sandboxes: crate::fixed::Mutex<u32>,
     /// Cache for [`crate::analysis::probe::probe_contexts`]: environments worth probing a name
     /// inside, and what that found.
     #[serde(skip)]
@@ -1021,12 +1024,7 @@ impl Analysis {
         if !self.same_but_text(prior) {
             return false;
         }
-        if let (Ok(from), Ok(mut to)) = (prior.probes.lock(), self.probes.lock()) {
-            from.iter().for_each(|(key, probed)| _ = to.entry(*key).or_insert_with(|| probed.clone()));
-        }
-        if let (Ok(from), Ok(mut to)) = (prior.faults.lock(), self.faults.lock()) {
-            from.iter().for_each(|(sym, fault)| _ = to.entry(*sym).or_insert_with(|| fault.clone()));
-        }
+        crate::analysis::probe::carry_all(prior, self);
         fn take<T: Clone>(to: &std::sync::OnceLock<T>, from: &std::sync::OnceLock<T>) {
             if let Some(built) = from.get() {
                 let _ = to.set(built.clone());

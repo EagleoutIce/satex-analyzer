@@ -275,46 +275,87 @@ pub(crate) fn probing(cfg: &Config) -> Config {
     settings
 }
 
+/// What tells one answer of [`once`] from another in this process: the settings and trees, and the text.
+type Asked = (u64, Vec<PathBuf>, String);
+
+/// The answers of [`once`] in this process, each with what it read.
+type Answers = crate::fixed::HashMap<Asked, (Box<dyn std::any::Any + Send>, Vec<Read>)>;
+
+static ANSWERS: std::sync::Mutex<Option<Answers>> = std::sync::Mutex::new(None);
+
+fn answer<T: Clone + Send + 'static>(asked: Asked, value: &T, reads: Vec<Read>) {
+    crate::util::lock(&ANSWERS).get_or_insert_with(Default::default).insert(asked, (Box::new(value.clone()), reads));
+}
+
+/// The answer [`once`] has for `source` without a run, where all it read stands.
+pub(crate) fn known<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Option<T>
+where
+    T: Clone + Send + serde::de::DeserializeOwned + 'static,
+{
+    held(source, roots, cfg).ok()
+}
+
+/// [`known`], else what a run's answer goes under, and where it is kept (`None`: nowhere).
+fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, (Asked, Option<Kept>)>
+where
+    T: Clone + Send + serde::de::DeserializeOwned + 'static,
+{
+    let mut settings = Digest::new();
+    settings.put(&(serde_json::to_string(cfg).unwrap_or_default(), crate::caches::distribution::index_id(roots)));
+    let asked = (settings.0, roots.to_vec(), source.to_string());
+    let held = crate::util::lock(&ANSWERS)
+        .as_ref()
+        .and_then(|a| a.get(&asked))
+        .and_then(|(value, reads)| Some((value.downcast_ref::<T>()?.clone(), reads.clone())));
+    // a log around it (a kept lint) holds on what the value read, however it was had
+    if let Some((value, reads)) = held.filter(|(_, reads)| reads.iter().all(Read::holds)) {
+        crate::project::overlay::served(&reads);
+        return Ok(value);
+    }
+    match Kept::find::<T>(source, cfg, folder_free(cfg, roots)) {
+        Ok((value, reads)) => {
+            answer(asked, &value, reads);
+            Ok(value)
+        }
+        Err(kept) => Err((asked, kept)),
+    }
+}
+
 /// What `make` says of a run of the text `source` under `cfg` and the trees `roots`: once per process, and
-/// once per installation where `make` lets it be kept ([`Kept`]). `make` gives the value and whether to keep it.
-pub(crate) fn once<T>(source: &str, roots: &[PathBuf], cfg: &Config, make: impl FnOnce(&Analysis) -> (T, bool)) -> T
+/// once per installation where `make` lets it be kept ([`Kept`]). `run` makes the run, `make` gives the value and
+/// whether to keep it.
+pub(crate) fn once<T>(
+    source: &str,
+    roots: &[PathBuf],
+    cfg: &Config,
+    run: impl FnOnce() -> Analysis,
+    make: impl FnOnce(&Analysis) -> (T, bool),
+) -> T
 where
     T: Clone + Send + serde::Serialize + serde::de::DeserializeOwned + 'static,
 {
-    type Runs = crate::fixed::HashMap<(u64, Vec<PathBuf>, String), (Box<dyn std::any::Any + Send>, Vec<Read>)>;
-    static RUNS: std::sync::Mutex<Option<Runs>> = std::sync::Mutex::new(None);
-    let mut settings = Digest::new();
-    settings.put(&(serde_json::to_string(cfg).unwrap_or_default(), crate::caches::distribution::index_id(roots)));
-    let key = (settings.0, roots.to_vec(), source.into());
-    let held = RUNS.lock().ok().and_then(|r| {
-        let (value, reads) = r.as_ref()?.get(&key).filter(|(_, reads)| reads.iter().all(Read::holds))?;
-        Some((value.downcast_ref::<T>()?.clone(), reads.clone()))
-    });
-    // a log around it (a kept lint) holds on what the value read, however it was had
-    if let Some((value, reads)) = held {
-        crate::project::overlay::served(&reads);
-        return value;
-    }
-    let memo = |value: &T, reads: Vec<Read>| {
-        RUNS.lock()
-            .ok()
-            .map(|mut r| r.get_or_insert_with(Default::default).insert(key.clone(), (Box::new(value.clone()), reads)))
+    let (asked, kept) = match held(source, roots, cfg) {
+        Ok(value) => return value,
+        Err(open) => open,
     };
-    let kept = match Kept::find::<T>(source, cfg, folder_free(cfg, roots)) {
-        Ok((value, reads)) => {
-            memo(&value, reads);
-            return value;
-        }
-        Err(kept) => kept,
-    };
+    // kept nowhere, the answer still knows what it read
+    let log = kept.is_none().then(crate::project::overlay::Recorder::start);
     // Under its own encoding, put back after: a XeTeX run left the columns of the pdfTeX run around it in bytes.
     let (run, (value, keep)) = crate::engine::source::with(crate::engine::source::encoding(), || {
-        let run = crate::analyze(source, None, cfg);
+        let run = run();
         let made = make(&run);
         (run, made)
     });
     if keep {
-        memo(&value, kept.map(|kept| kept.keep(&run, &value)).unwrap_or_default());
+        let reads = match kept {
+            Some(kept) => kept.keep(&run, &value),
+            None => {
+                let reads = reads_of(&run, log.map(|log| log.reads()).unwrap_or_default());
+                crate::project::overlay::served(&reads);
+                reads
+            }
+        };
+        answer(asked, &value, reads);
     }
     value
 }
@@ -672,7 +713,9 @@ mod tests {
         let mut cfg = Config { engine: Some(Engine::XeTeX), ..Default::default() };
         cfg.cache.enabled = false;
         crate::engine::source::with(Encoding::Bytes, || {
-            let inside = once("a\\bye\n", &[], &cfg, |_| (crate::engine::source::encoding() == Encoding::Utf8, false));
+            let run = || crate::analyze("a\\bye\n", None, &cfg);
+            let inside =
+                once("a\\bye\n", &[], &cfg, run, |_| (crate::engine::source::encoding() == Encoding::Utf8, false));
             assert_eq!((inside, crate::engine::source::encoding()), (true, Encoding::Bytes));
         });
     }

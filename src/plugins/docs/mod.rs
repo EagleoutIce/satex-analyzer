@@ -4,6 +4,7 @@
 //! the analysis thread: a missing or broken file yields nothing, and a lookup never waits. A
 //! package's entries are mined once per process.
 
+pub mod kept;
 mod l3doc;
 mod labels;
 mod ltxdoc;
@@ -18,14 +19,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::project::config::DocsConfig;
 
 /// Whether an entry documents a command for users or its implementation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Audience {
     User,
     Code,
 }
 
 /// One documented command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     /// Without the backslash.
     pub name: String,
@@ -43,7 +44,7 @@ pub struct Entry {
 }
 
 /// A place in a documented source: its file, 1-based line and the heading it stands under.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub path: String,
     pub line: usize,
@@ -51,7 +52,7 @@ pub struct Place {
 }
 
 /// A package's documented sources: its `source/…` and `doc/…` directories.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Dirs {
     pub source: Option<PathBuf>,
     pub doc: Option<PathBuf>,
@@ -119,7 +120,13 @@ impl Dirs {
 
 /// The paths in `dir`, none if it cannot be read.
 fn entries_of(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    kept::note(dir);
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+}
+
+fn read(file: &Path) -> std::io::Result<Vec<u8>> {
+    kept::note(file);
+    std::fs::read(file)
 }
 
 /// The file name of `p` without its extension, empty if it has none.
@@ -132,7 +139,7 @@ fn stem(p: &Path) -> String {
 pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> HashMap<String, Entry> {
     let mut entries = Vec::new();
     for file in dirs.files(config) {
-        let Ok(bytes) = std::fs::read(&file) else { continue };
+        let Ok(bytes) = read(&file) else { continue };
         let text = String::from_utf8_lossy(&bytes);
         for plugin in plugins {
             // A plugin that fails on one file loses only that file.

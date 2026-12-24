@@ -57,32 +57,19 @@ impl<'a> Machine<'a> {
         self.env.kind_touched.track(Vec::new(), 1, self.out.steps);
     }
 
-    /// Enters the document body once (a package's run ends in its preamble),
-    /// with a budget a `\begin{document}` needs, and returns the state to
-    /// start each [`Machine::call_from`] in.
-    pub fn document_state(&mut self) -> (crate::engine::env::Env, CatcodeTable) {
+    /// Enters the document body (a package's run ends in its preamble), with a budget a `\begin{document}` needs.
+    pub(crate) fn enter_document(&mut self) {
         if self.out.interner.lookup("document").is_some_and(|d| self.env.is_defined(d)) {
             let budget = self.cfg.limits.replay_steps.max(self.cfg.limits.probe_steps.saturating_mul(20));
             self.run_line_budget("\\begin{document}", budget);
         }
-        (self.env.snapshot(), (*self.catcodes).clone())
     }
 
-    /// [`Machine::run_call`] from `state`, leaving no input behind for the next call.
-    pub fn call_from(
-        &mut self,
-        state: &(crate::engine::env::Env, CatcodeTable),
-        sym: Sym,
-        args: &[Token],
-    ) -> crate::analysis::probe::Watch {
-        (self.env, *self.catcodes) = (state.0.snapshot(), state.1.clone());
-        let (input, conds) = (self.input.len(), self.conds.len());
-        let watch = self.run_call(sym, args, ".");
-        while self.input.len() > input {
-            self.pop_frame();
-        }
-        self.drop_conditionals(conds);
-        watch
+    /// A copy to run a probe in, which leaves this machine as it is. Its time is its own, or the lint's.
+    pub(crate) fn beside(&self) -> Self {
+        let mut machine = self.clone();
+        machine.started = crate::analysis::probe::run_started().unwrap_or_else(std::time::Instant::now);
+        machine
     }
 
     /// [`Machine::run_probe`] with `args` read right after the name: a call

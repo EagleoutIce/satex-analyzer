@@ -35,7 +35,7 @@ impl super::DocPlugin for Texdoc {
             .iter()
             .filter(|(s, _)| pdfs.contains(*s))
             .map(|(s, p)| {
-                let text = std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+                let text = super::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
                 let code = lines(p, &text).iter().any(|l| l.contains("\\EnableImplementation"));
                 Manual { name: s.clone(), code, reads: reads(config, s, &sources) }
             })
@@ -58,7 +58,7 @@ fn reads(config: &DocsConfig, name: &str, sources: &HashMap<String, PathBuf>) ->
         let mut next = Vec::new();
         for s in todo.drain(..) {
             let Some(path) = sources.get(&s) else { continue };
-            let Ok(bytes) = std::fs::read(path) else { continue };
+            let Ok(bytes) = super::read(path) else { continue };
             let text = lines(path, &String::from_utf8_lossy(&bytes)).join("\n");
             for cmd in config.reads.iter().map(String::as_str) {
                 for (at, _) in text.match_indices(cmd) {

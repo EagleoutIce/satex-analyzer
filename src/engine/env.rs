@@ -2379,13 +2379,6 @@ impl Env {
         format!("{:?}{:?}", self.marks, &self.journal[from.min(self.journal.len())..])
     }
 
-    /// Whether `other` has the same open groups with the same saves.
-    pub fn saves_alike(&self, other: &Env) -> bool {
-        self.marks.len() == other.marks.len()
-            && self.journal.len() == other.journal.len()
-            && (self.journal.is_empty() && self.marks.is_empty() || self.saves(0) == other.saves(0))
-    }
-
     /// The slots `other` binds differently, in order.
     pub fn differing(&self, other: &Env) -> Vec<u32> {
         self.differing_by(other, false)
@@ -2399,7 +2392,15 @@ impl Env {
             (Some(a), Some(b)) => same_slot(a, b) && (!defs || defs_of(a) == defs_of(b)),
             (a, b) => a.is_none_or(Option::is_none) && b.is_none_or(Option::is_none),
         };
-        self.slots.differing(&other.slots, same).into_iter().map(|i| i as u32).collect()
+        let mut apart: Vec<u32> = self.slots.differing(&other.slots, same).into_iter().map(|i| i as u32).collect();
+        // copies of other primitives satex models alike
+        let aliased = (self.aliases.iter().chain(&other.aliases))
+            .filter(|(k, _)| self.aliases.get(k) != other.aliases.get(k))
+            .map(|(k, _)| k.0);
+        apart.extend(aliased);
+        apart.sort_unstable();
+        apart.dedup();
+        apart
     }
 
     /// [`Env::saves`] and the bindings written since `since`, less the names `but` (sorted): what a later

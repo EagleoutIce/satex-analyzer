@@ -263,3 +263,55 @@ fn comma_lists_document_every_package() {
     assert_eq!(list, names("\\usepackage{tikz}\n\\usepackage{makeidx}\n"));
     assert!(list.iter().any(|n| n == "tikzpicture") && list.iter().any(|n| n == "printindex"), "{}", list.len());
 }
+
+/// Intuition: what a package's manuals say stands until one of them changes, so an index of all packages mines again
+/// only a package whose files changed: its text, a file more, or the class its headings are read from. The entries are
+/// those of an index that keeps nothing, for any number of threads. Bug pinned: `satex query library` mined every
+/// installed manual on each call, nearly all its time.
+#[test]
+fn an_index_mines_a_package_again_only_after_a_change() {
+    use satex::plugins::docs::kept::mine_all;
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("kept-manuals"));
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    for name in ["one", "two", "three"] {
+        write(&format!("tex/latex/{name}/{name}.sty"), "");
+        let text = "% \\documentclass{own}\n% \\chapter{Use}\n% \\DescribeMacro{\\NAMEx}\n% Draws a NAME.\n";
+        write(&format!("source/latex/{name}/{name}.dtx"), &text.replace("NAME", name));
+    }
+    write("tex/latex/own/own.cls", "\\newcommand\\chapter{\\secdef\\a\\b}\n");
+    let (cache, roots, config) = (root.join("cache"), vec![root.clone()], DocsConfig::default());
+    std::fs::create_dir_all(&cache).unwrap();
+    let packages: Vec<Dirs> = ["three", "one", "two"]
+        .iter()
+        .map(|n| Dirs::of(&config, &root.join(format!("tex/latex/{n}/{n}.sty"))).unwrap())
+        .collect();
+    type Step<'a> = (&'a str, &'a str, usize);
+    let steps: [Step; 7] = [
+        ("", "", 3),
+        ("", "", 0),
+        ("source/latex/two/two.dtx", "% \\DescribeMacro{\\twoy}\n% Draws another.\n", 1),
+        // the same text written again is no change
+        ("source/latex/two/two.dtx", "% \\DescribeMacro{\\twoy}\n% Draws another.\n", 0),
+        ("source/latex/one/more.dtx", "% \\DescribeMacro{\\onez}\n% Draws more.\n", 1),
+        ("tex/latex/own/own.cls", "\\newcommand\\part{\\secdef\\a\\b}\n", 2),
+        ("", "", 0),
+    ];
+    for (i, (file, text, mined)) in steps.into_iter().enumerate() {
+        if !file.is_empty() {
+            write(file, text);
+        }
+        let workers = 1 + i % 3;
+        let (entries, made) = mine_all(Some(&cache), &roots, &config, workers, &packages);
+        assert_eq!(made, mined, "packages mined in step {i}");
+        assert_eq!(entries, mine_all(None, &roots, &config, workers, &packages).0, "step {i}");
+        assert!(entries.iter().all(|e| !e.is_empty()), "step {i}: {entries:?}");
+    }
+    // other settings are another index
+    let other = DocsConfig { describe: Vec::new(), ..config };
+    assert_eq!(mine_all(Some(&cache), &roots, &other, 1, &packages).1, 3);
+    let _ = std::fs::remove_dir_all(&root);
+}

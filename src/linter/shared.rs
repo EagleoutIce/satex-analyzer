@@ -721,7 +721,21 @@ fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) 
 /// process for that text and the settings it runs under. Its step limits decide; one the clock
 /// (`limits.probe_seconds`) stopped is [`Probed::timed`], kept by nobody.
 fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
-    let probed = probe_run(analysis, with, package, call);
+    let text = trial(class_of(analysis), with, package, call);
+    let settings = crate::caches::document::probing(&analysis.settings);
+    let roots = &analysis.distribution.roots;
+    match OPEN.with_borrow(Clone::clone) {
+        Plan::Off => {}
+        Plan::Open(_) => return Probed::open(),
+        Plan::Ahead => {
+            return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
+                OPEN.set(Plan::Open(Trial { with: with.to_vec(), package: package.into(), call: call.into() }));
+                Probed::open()
+            });
+        }
+    }
+    let run = || crate::analyze(&text, None, &settings);
+    let probed = crate::caches::document::once(&text, roots, &settings, run, |run| judge(run, package));
     if let Some(why) = &probed.cut {
         let what = match call {
             "" => format!("whether `{package}` defines the names asked for"),
@@ -734,69 +748,190 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
     probed
 }
 
-fn probe_run(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
+/// The class the run names first, else LaTeX's standard one.
+fn class_of(analysis: &Analysis) -> &str {
     use crate::engine::builtins::LoadKind;
-    // LaTeX's standard class where the run names none
-    let class = analysis.facts.loads.iter().find(|l| l.kind == LoadKind::Class).map_or("article", |l| l.name.as_str());
+    analysis.facts.loads.iter().find(|l| l.kind == LoadKind::Class).map_or("article", |l| l.name.as_str())
+}
+
+/// The document of one trial ([`probe`]).
+fn trial(class: &str, with: &[String], package: &str, call: &str) -> String {
     let loads: String = with.iter().filter(|p| *p != package).map(|p| format!("\\usepackage{{{p}}}\n")).collect();
-    let text = format!(
+    format!(
         "\\documentclass{{{class}}}\n{loads}\\usepackage{{{package}}}\n\\begin{{document}}\n{call}\n\\end{{document}}\n"
-    );
-    let settings = crate::caches::document::probing(&analysis.settings);
-    crate::caches::document::once(&text, &analysis.distribution.roots, &settings, |run| {
-        // a file the probe's document does not have (`example-image` where the playground's bundle
-        // has not fetched it) says nothing about whether the package takes the call
-        let fault = |e: &crate::analysis::facts::RaisedError| e.certain && missing_file(&e.text).is_none();
-        let clean = !run.exhausted
-            && !run.facts.raised.iter().any(fault)
-            && !run.facts.diagnostics.iter().any(|d| d.code == "missing-end");
-        let base = |file: FileId| {
-            run.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or(&f.path))
-        };
-        // a file is the package's own when the nearest package or class up its chain of loads is it
-        let own = format!("{package}.sty");
-        let mine = |mut file: FileId| {
-            for _ in 0..run.files.len() {
-                let name = base(file);
-                if name.ends_with(".sty") || name.ends_with(".cls") {
-                    return name == own;
-                }
-                let Some(load) = run.facts.loads.iter().find(|l| l.file == Some(file)) else { return false };
-                file = load.span.file;
+    )
+}
+
+/// What the run of a [`trial`] of `package` says, and whether another may take its word.
+fn judge(run: &Analysis, package: &str) -> (Probed, bool) {
+    // a file the probe's document does not have (`example-image` where the playground's bundle
+    // has not fetched it) says nothing about whether the package takes the call
+    let fault = |e: &crate::analysis::facts::RaisedError| e.certain && missing_file(&e.text).is_none();
+    let clean = !run.exhausted
+        && !run.facts.raised.iter().any(fault)
+        && !run.facts.diagnostics.iter().any(|d| d.code == "missing-end");
+    let base =
+        |file: FileId| run.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or(&f.path));
+    // a file is the package's own when the nearest package or class up its chain of loads is it
+    let own = format!("{package}.sty");
+    let mine = |mut file: FileId| {
+        for _ in 0..run.files.len() {
+            let name = base(file);
+            if name.ends_with(".sty") || name.ends_with(".cls") {
+                return name == own;
             }
-            false
-        };
-        let made: HashSet<Sym> = run.facts.defs.iter().filter(|d| mine(d.span.file)).map(|d| d.name).collect();
-        let all = std::sync::Arc::new(made.iter().map(|&s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
-        let held = made.into_iter().filter(|&s| !matches!(run.env.meaning(s), crate::engine::tex::Meaning::Undefined));
-        let own = std::sync::Arc::new(held.map(|s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
-        let absent = run.facts.loads.iter().any(|l| {
+            let Some(load) = run.facts.loads.iter().find(|l| l.file == Some(file)) else { return false };
+            file = load.span.file;
+        }
+        false
+    };
+    let made: HashSet<Sym> = run.facts.defs.iter().filter(|d| mine(d.span.file)).map(|d| d.name).collect();
+    let all = std::sync::Arc::new(made.iter().map(|&s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
+    let held = made.into_iter().filter(|&s| !matches!(run.env.meaning(s), crate::engine::tex::Meaning::Undefined));
+    let own = std::sync::Arc::new(held.map(|s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
+    let absent =
+        run.facts.loads.iter().any(|l| {
             l.name == package && l.kind.is_package() && l.status == crate::analysis::facts::LoadStatus::NotFound
         });
-        // A probe a limit stopped is untried: it says nothing of what the package does.
-        let hit = run.limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory")).or(run.limits.last());
-        // named as the user sets them: the probe's own clock and steps
-        let named = |key: &str| match key {
-            "seconds" => "probe_seconds".to_string(),
-            "steps" => "provider_steps".to_string(),
-            key => key.to_string(),
+    // A probe a limit stopped is untried: it says nothing of what the package does.
+    let hit = run.limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory")).or(run.limits.last());
+    // named as the user sets them: the probe's own clock and steps
+    let named = |key: &str| match key {
+        "seconds" => "probe_seconds".to_string(),
+        "steps" => "provider_steps".to_string(),
+        key => key.to_string(),
+    };
+    let cut =
+        run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), l.shown())));
+    // One the clock stopped says how loaded the machine was: for this ask only, a later one runs it again.
+    let timed = run.limits.iter().any(|l| l.key == "seconds");
+    let probed = Probed {
+        clean: clean && cut.is_none(),
+        absent: absent || cut.is_some(),
+        missing: absent,
+        own,
+        made: all,
+        cut,
+        timed,
+    };
+    // Nor does one stopped as unwanted say what the package does, nor one whose package was not there yet.
+    (probed, !timed && !absent && !crate::analysis::probe::unwanted())
+}
+
+impl Probed {
+    /// The answer to a trial not made yet: a search it is asked in ends.
+    fn open() -> Probed {
+        let (own, made) = Default::default();
+        Probed { clean: false, absent: true, timed: true, missing: false, own, made, cut: None }
+    }
+}
+
+/// What a trial tries ([`probe`]).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Trial {
+    with: Vec<String>,
+    package: String,
+    call: String,
+}
+
+/// Whether trials are made as they are asked for, or [`ahead`] looks for the first one still to make.
+#[derive(Clone, Default)]
+enum Plan {
+    #[default]
+    Off,
+    Ahead,
+    Open(Trial),
+}
+
+thread_local!(static OPEN: std::cell::RefCell<Plan> = const { std::cell::RefCell::new(Plan::Off) });
+
+/// Plans no more when it goes, as when an ask unwinds.
+struct Planned;
+
+impl Drop for Planned {
+    fn drop(&mut self) {
+        OPEN.set(Plan::Off);
+    }
+}
+
+/// The most trials run side by side: each loads the kernel and holds a document of its own.
+const SIDE_BY_SIDE: usize = 4;
+
+/// Makes the trials `ask` of each of `asks` will want, so that it finds them answered. Which those are hangs on
+/// answers, so each round runs the first open one of every ask. The trials of one package follow each other from one
+/// load of it, and packages go side by side. `call`: the call an ask tries once a package is found, run with the search.
+/// The asks still decide: a trial no one may keep (its clock ran out) they make themselves.
+pub(crate) fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn(&A) -> Option<String>) {
+    use crate::project::overlay;
+    let settings = crate::caches::document::probing(&analysis.settings);
+    let (class, roots) = (class_of(analysis), &analysis.distribution.roots);
+    // A thread that finds no kernel in the cache builds its own, and one whose work may be stopped is asked here.
+    let alone = crate::analysis::probe::held_here() || crate::caches::format::enabled_cache_dir(&settings).is_none();
+    let workers = if alone { 1 } else { analysis.settings.limits.workers(SIDE_BY_SIDE) };
+    let (started, encoding) = (crate::analysis::probe::run_started(), crate::engine::source::encoding());
+    let mut asked: HashSet<Trial> = HashSet::default();
+    let mut loads = 0;
+    let mut asks: Vec<&A> = asks.iter().collect();
+    let _planned = Planned;
+    loop {
+        let mut round: std::collections::BTreeMap<(Vec<String>, String), Vec<String>> = Default::default();
+        asks.retain(|a| {
+            OPEN.set(Plan::Ahead);
+            ask(a);
+            let Plan::Open(open) = OPEN.take() else { return false };
+            let also = call(a).filter(|_| open.call.is_empty()).map(|call| Trial { call, ..open.clone() });
+            // tried in an earlier round, and kept by no one
+            let at = |t: &Trial| (t.with.clone(), t.package.clone());
+            if asked.contains(&open) && round.get(&at(&open)).is_none_or(|calls| !calls.contains(&open.call)) {
+                return false;
+            }
+            for t in std::iter::once(open).chain(also).filter(|t| asked.insert(t.clone())) {
+                round.entry((t.with, t.package)).or_default().push(t.call);
+            }
+            true
+        });
+        if round.is_empty() {
+            break;
+        }
+        loads += round.len();
+        let round: Vec<_> = round.into_iter().collect();
+        let files = overlay::files();
+        crate::util::parallel(workers, &round, |((with, package), calls)| {
+            overlay::with_files(files.clone(), || {
+                crate::analysis::probe::within_run(started, || {
+                    crate::engine::source::with(encoding, || trials(class, with, package, calls, roots, &settings))
+                })
+            })
+        });
+    }
+    if analysis.settings.verbose >= 1 && loads > 0 {
+        crate::util::progress::note!("satex: {} trials of packages made ahead in {loads} loads", asked.len());
+    }
+}
+
+/// The trials of `calls`, each on from the state the one before it reached with its package loaded.
+fn trials(
+    class: &str,
+    with: &[String],
+    package: &str,
+    calls: &[String],
+    roots: &[std::path::PathBuf],
+    settings: &crate::project::config::Config,
+) {
+    let mut states = (calls.len() > 1).then(|| crate::analysis::machine::Checkpoints::new(settings));
+    for call in calls {
+        let text = trial(class, with, package, call);
+        let run = || match &mut states {
+            Some(states) => states.analyze_text(&text),
+            None => crate::analyze(&text, None, settings),
         };
-        let cut =
-            run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), l.shown())));
-        // One the clock stopped says how loaded the machine was: for this ask only, a later one runs it again.
-        let timed = run.limits.iter().any(|l| l.key == "seconds");
-        let probed = Probed {
-            clean: clean && cut.is_none(),
-            absent: absent || cut.is_some(),
-            missing: absent,
-            own,
-            made: all,
-            cut,
-            timed,
+        let judge = |run: &Analysis| {
+            let (probed, keep) = judge(run, package);
+            // states held beside the run weigh on `limits.memory`: a cut here may be none alone
+            (probed.clone(), keep && (calls.len() == 1 || probed.cut.is_none()))
         };
-        // Nor does one stopped as unwanted say what the package does, nor one whose package was not there yet.
-        (probed, !timed && !absent && !crate::analysis::probe::unwanted())
-    })
+        crate::caches::document::once(&text, roots, settings, run, judge);
+    }
 }
 
 /// The installed package to load for `name`: a code file's own package, else the one that defines

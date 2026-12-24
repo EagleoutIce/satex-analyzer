@@ -479,12 +479,8 @@ fn sectioning(file: &Path, text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut class = loaded(text, "\\documentclass");
     for _ in 0..8 {
-        let Some(path) =
-            class.and_then(|c| crate::caches::distribution::tex_file(&[root.to_path_buf()], &format!("{c}.cls")))
-        else {
-            break;
-        };
-        let Ok(code) = std::fs::read_to_string(&path) else { break };
+        let Some(path) = class.and_then(|c| super::kept::class(root, format!("{c}.cls"))) else { break };
+        let Some(code) = super::read(&path).ok().and_then(|bytes| String::from_utf8(bytes).ok()) else { break };
         let mut cache = crate::util::lock(&CLASSES);
         names.extend(
             cache

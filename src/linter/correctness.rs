@@ -705,7 +705,7 @@ fn undefined_control_sequences(report: &mut Report) {
     let mut known: Option<Vec<String>> = None;
     // Per name: other definitions, the package that defines it, and the nearest known name (looked up once).
     let mut elsewheres: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
-    let mut fixes: crate::fixed::HashMap<Sym, Vec<Fix>> = crate::fixed::HashMap::default();
+    let mut found = Vec::new();
     let mut nearest: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
     let local: crate::fixed::HashSet<Sym> =
         report.analysis.facts.defs.iter().filter(|d| !d.global).map(|d| d.name).collect();
@@ -734,8 +734,20 @@ fn undefined_control_sequences(report: &mut Report) {
         } else {
             (Severity::Error, format!("`{name}` is never defined in this run"))
         };
+        found.push((expansion, name, raw, elsewhere, severity, message));
+    }
+    // each name's first place, where a package may define it
+    let mut lacking: Vec<(Sym, &str, Span)> = Vec::new();
+    for &(e, _, raw, ref elsewhere, severity, _) in &found {
+        if severity == Severity::Error && elsewhere.is_none() && !lacking.iter().any(|l| l.0 == e.name) {
+            lacking.push((e.name, raw, e.span));
+        }
+    }
+    let fixes = load_fixes_of(report, lacking.iter().map(|&(_, raw, at)| (raw, at)).collect());
+    let fixes: crate::fixed::HashMap<Sym, Vec<Fix>> = lacking.iter().map(|l| l.0).zip(fixes).collect();
+    for (expansion, name, raw, elsewhere, severity, message) in found {
         let loads = match severity == Severity::Error && elsewhere.is_none() {
-            true => fixes.entry(expansion.name).or_insert_with(|| load_fixes(report, raw, expansion.span)).clone(),
+            true => fixes.get(&expansion.name).cloned().unwrap_or_default(),
             false => Vec::new(),
         };
         match loads.is_empty() {
@@ -768,12 +780,24 @@ fn undefined_control_sequences(report: &mut Report) {
 /// How sure [`load_fixes`] is: the rules that offer it declare it.
 const LOAD_FIX: Applicability = Applicability::Unsafe;
 
+/// [`load_fixes`] of each name at its place, the trials they need made together ([`super::shared::ahead`]).
+fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Vec<Fix>> {
+    let ask = |&(name, at): &(&str, Span)| _ = load_fixes(report, name, at);
+    super::shared::ahead(report.analysis, &names, ask, |&(name, at)| call_at(report, name, at));
+    names.into_iter().map(|(name, at)| load_fixes(report, name, at)).collect()
+}
+
+/// The call of `name` at `at` that only some packages take ([`call_with_option`]).
+fn call_at(report: &Report, name: &str, at: Span) -> Option<String> {
+    call_with_option(&report.edits().text(at.file)?.1, at, name)
+}
+
 /// Loads the installed package that defines `name`. Offered, never applied alone. A package that defines all it does
 /// and more takes its place (xcolor for `\textcolor`). Of several, the one whose definition takes the call at `at`
 /// as written (graphicx for `\includegraphics[width=…]`).
 fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
     let Some(mut package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
-    let call = report.edits().text(at.file).and_then(|(_, t)| call_with_option(&t, at, name));
+    let call = call_at(report, name, at);
     // the index's own pick only: one a trial run found (url's `\path`) stays
     let indexed = super::shared::provider(report.analysis, name).as_ref() == Some(&package);
     if let Some(call) = call.as_ref().filter(|_| indexed) {
@@ -1156,6 +1180,8 @@ fn caused_library_errors(report: &mut Report) {
 /// ⟨name⟩ undefined.`
 fn undefined_environments(report: &mut Report) {
     let found = kernel_errors(report, |text| Some(crate::linter::verbatim::undefined_environment(text)?.to_string()));
+    let sure = found.iter().filter(|f| f.2.is_none()).map(|(span, name, _)| (name.as_str(), *span)).collect();
+    let mut fixes = load_fixes_of(report, sure).into_iter();
     for (span, name, doubt) in found {
         let message = format!("LaTeX Error: Environment {name} undefined");
         if let Some(cause) = doubt {
@@ -1173,7 +1199,7 @@ fn undefined_environments(report: &mut Report) {
             let edits = report.edits().replace_argument(span, &name, &other);
             Some(Fix::new(format!("did you mean `{other}`?"), Applicability::Unsafe, edits))
         };
-        let loads = load_fixes(report, &name, span);
+        let loads = fixes.next().unwrap_or_default();
         if !loads.is_empty() {
             report.add_fixes(span, &name, message, loads);
             continue;

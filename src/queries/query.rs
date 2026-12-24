@@ -5611,6 +5611,7 @@ pub fn call_items(
             std::iter::once(State::End).chain(EARLIER).find_map(at)
         }),
     };
+    let probed = crate::analysis::probe::found_inside(analysis, sym).or(probed);
     // a primitive's probe counts only where it read some (`\def`, `\count0=` are no arguments)
     if let Some(p) = probed.filter(|p| p.complete && !p.refused() && (mac.is_some() || !p.spec.items.is_empty())) {
         return Some(p.spec.items);
@@ -5809,7 +5810,7 @@ fn probed(
     let kept = match at {
         crate::analysis::probe::State::Preamble => analysis.preamble.is_some(),
         crate::analysis::probe::State::Start => analysis.preamble.is_some() && analysis.kernel.is_some(),
-        crate::analysis::probe::State::End => true,
+        crate::analysis::probe::State::End | crate::analysis::probe::State::Inside => true,
     };
     let at = if kept { at } else { crate::analysis::probe::State::End };
     // Where the run could not say, what the parameter text reads is certain.

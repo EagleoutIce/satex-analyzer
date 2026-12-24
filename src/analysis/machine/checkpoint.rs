@@ -1013,13 +1013,7 @@ impl Machine<'_> {
             return Err("read log");
         }
         // The names bound otherwise ([`crate::engine::env::Env::touched`]).
-        let mut delta = self.env.differing_by(&c.env, told);
-        let aliased = (self.env.aliases.iter().chain(&c.env.aliases))
-            .filter(|(k, _)| self.env.aliases.get(k) != c.env.aliases.get(k))
-            .map(|(k, _)| k.0);
-        delta.extend(aliased);
-        delta.sort_unstable();
-        delta.dedup();
+        let delta = self.env.differing_by(&c.env, told);
         // The stretch to `t`, used as `u`, leaves alone what differs here.
         let alone = |t: &Checkpoint, u: &Uses| -> Result<(), &'static str> {
             let t = &t.machine;
@@ -1844,8 +1838,20 @@ impl<'a> Checkpoints<'a> {
     /// Analyzes `source`, the document at `path`. Resumes from the last checkpoint whose input is
     /// unchanged, else starts from the beginning. The result equals a full run either way.
     pub fn analyze(&mut self, source: &str, path: &Path) -> Analysis {
+        self.analyze_at(source, Some(path))
+    }
+
+    /// [`Checkpoints::analyze`] of a text without a file, under a clock of its own: [`Machine::analyze_once`], on from
+    /// where the last such text was the same.
+    pub(crate) fn analyze_text(&mut self, source: &str) -> Analysis {
+        self.build_started = None;
+        self.analyze_at(source, None)
+    }
+
+    fn analyze_at(&mut self, source: &str, path: Option<&Path>) -> Analysis {
         let (_run, _entered) = crate::analysis::budget::Run::start();
-        let setup = Some((path.to_path_buf(), setup_key(self.cfg, source, path)));
+        let at = path.unwrap_or(Path::new(crate::project::overlay::NO_FILE));
+        let setup = Some((at.to_path_buf(), setup_key(self.cfg, source, at)));
         // The last run's end depends on what its log saw: forgotten with the log.
         if setup != self.setup {
             (self.list, self.log, self.end) = (Vec::new(), Vec::new(), None);
@@ -1892,7 +1898,7 @@ impl<'a> Checkpoints<'a> {
             Some(resumed) => resumed,
             None => {
                 self.log.clear();
-                let (m, id) = Machine::begin(source, Some(path), self.cfg);
+                let (m, id) = Machine::begin(source, path, self.cfg);
                 // A literate source is read through docstrip's view.
                 if m.out.literate.is_some() {
                     crate::project::overlay::log(false);

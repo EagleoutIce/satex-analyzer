@@ -159,6 +159,7 @@ impl<'a> Machine<'a> {
                 kernel: None,
                 probes: Default::default(),
                 faults: Default::default(),
+                sandboxes: Default::default(),
                 context_probes: Default::default(),
                 takes: Default::default(),
                 role_sources: Default::default(),

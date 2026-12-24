@@ -198,6 +198,30 @@ pub fn aside<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// `f`, and what it read or looked for, the overlay's files included: what an answer it gives stands on. A log
+/// around it takes the same.
+pub fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
+    struct Outer(Option<Vec<Read>>, bool);
+    impl Drop for Outer {
+        fn drop(&mut self) {
+            LOG.set(self.0.take());
+            OWN.set(self.1);
+        }
+    }
+    let mut outer = Outer(LOG.replace(Some(Vec::new())), own_read(false));
+    let out = f();
+    let mut reads: Vec<Read> = Vec::new();
+    for read in LOG.take().unwrap_or_default() {
+        if !reads.contains(&read) {
+            reads.push(read);
+        }
+    }
+    if let Some(log) = &mut outer.0 {
+        log.extend(reads.iter().cloned());
+    }
+    (out, reads)
+}
+
 fn own(path: &Path, asked: Asked) -> bool {
     asked == Asked::Own || !matches!(asked, Asked::Variable | Asked::Zone) && holds(path)
 }
@@ -489,6 +513,19 @@ pub fn text(path: &Path) -> Option<String> {
 /// Whether the overlay holds `path`.
 pub fn holds(path: &Path) -> bool {
     FILES.with_borrow(|files| held_key(files, path).is_some_and(|k| files.contains_key(&k)))
+}
+
+/// What the overlay holds, for a thread that works for this one ([`with_files`]).
+pub(crate) fn files() -> HashMap<PathBuf, String> {
+    FILES.with_borrow(Clone::clone)
+}
+
+/// `f` with `files` as the overlay ([`files`]).
+pub(crate) fn with_files<T>(files: HashMap<PathBuf, String>, f: impl FnOnce() -> T) -> T {
+    let own = FILES.replace(files);
+    let out = f();
+    FILES.set(own);
+    out
 }
 
 pub fn clear() {
