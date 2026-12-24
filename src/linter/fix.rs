@@ -55,6 +55,8 @@ impl Fix {
 pub struct Sources {
     /// The files asked for since the last [`Sources::read`], with their texts.
     read: RefCell<Vec<Read>>,
+    /// The buffer opened last: the text a request is about.
+    asked: RefCell<Option<String>>,
     texts: RefCell<HashMap<String, Option<Rc<Text>>>>,
     /// [`editable`] canonicalizes the file and each installation root, so it runs once per path, not per fix.
     editable: RefCell<HashMap<String, bool>>,
@@ -77,6 +79,7 @@ impl Sources {
     pub fn open(&self, path: &str, text: &str) {
         self.texts.borrow_mut().insert(path.to_string(), Some(Rc::new(Text::new(text.to_string()))));
         self.editable.borrow_mut().insert(path.to_string(), true);
+        *self.asked.borrow_mut() = Some(path.to_string());
     }
 
     pub fn get(&self, path: &str) -> Option<Rc<Text>> {
@@ -198,6 +201,18 @@ pub struct Lexeme {
 /// A call in a file's text: the file, its text, the command's name and its argument.
 pub type Call = (String, Rc<Text>, String, Group);
 type Calls = Rc<Vec<Call>>;
+
+/// `line` on a line of its own after `end`: at the start of the next line, or right after `end` when more follows.
+fn insert_after(path: String, text: &Text, end: Pos, line: &str) -> Vec<Edit> {
+    let columns = text.columns(end.line);
+    let rest: String = columns.iter().skip(end.col as usize - 1).collect();
+    let (at, new) = match rest.trim_start().is_empty() || rest.trim_start().starts_with('%') {
+        true if (end.line as usize) < text.line_count() => (Pos::new(end.line + 1, 1), format!("{line}\n")),
+        true => (Pos::new(end.line, columns.len() as u32 + 1), format!("\n{line}")),
+        false => (end, format!("\n{line}\n")),
+    };
+    vec![insert(path, at, new)]
+}
 
 /// `{…}` or `[…]`: where the delimiters are, and the tokens between them.
 #[derive(Clone)]
@@ -603,8 +618,8 @@ impl<'a> Edits<'a> {
     /// `{calc,positioning}`). Else the call goes on a line of its own: a package after the last `\usepackage`
     /// (hyperref asks to come late), else after `\documentclass` (before the document's own definitions, which a
     /// later package may clash with), else before `\begin{document}`; a library before it. Places come from the
-    /// run's loads, so a file the root reads (`\input{preamble}`) gets its load where the run met it. `None`
-    /// where the run met no preamble to put it in.
+    /// run's loads, so a file the root reads (`\input{preamble}`) gets its load where the run met it. Where the run met
+    /// no preamble (none has read the document yet), after the last load of the open buffer's. `None` without one.
     pub fn load(&self, cmd: &str, items: &[&str], options: &str) -> Option<Vec<Edit>> {
         let (missing, calls) = self.unloaded(cmd, items);
         if missing.is_empty() {
@@ -622,16 +637,38 @@ impl<'a> Edits<'a> {
         let line = format!("\\{cmd}{options}{{{}}}", missing.join(","));
         let after = |kind: LoadKind| own().filter(|l| l.kind == kind).find_map(|l| self.insert_after_load(l, &line));
         let before = || self.insert_before(crate::linter::shared::document_start(self.analysis)?, &line);
+        let unread = || {
+            let (path, text, _, list) = self.asked_calls(&["usepackage", "RequirePackage", "documentclass"]).pop()?;
+            Some(insert_after(path, &text, list.end, &line))
+        };
         match package {
             true => after(LoadKind::Package).or_else(|| after(LoadKind::Class)).or_else(before),
             false => before().or_else(|| after(LoadKind::Package)).or_else(|| after(LoadKind::Class)),
         }
+        .or_else(unread)
     }
 
-    /// The packages the preamble's text loads, whether or not the run has read them.
+    /// The files the preamble's text loads (`amsmath.sty`, `article.cls`), whether or not the run has read them.
     pub fn listed(&self) -> Vec<String> {
-        let lists = self.unloaded("usepackage", &[]).1;
-        lists.iter().flat_map(|(.., list)| list_items(list).into_iter().flatten()).map(|(_, _, name)| name).collect()
+        let names = |calls: &[Call], ext: &str| -> Vec<String> {
+            let names = calls.iter().flat_map(|(.., list)| list_items(list).into_iter().flatten());
+            names.map(|(_, _, name)| format!("{name}.{ext}")).collect()
+        };
+        let mut files = names(&self.unloaded("usepackage", &[]).1, "sty");
+        files.extend(names(&self.asked_calls(&["documentclass"]), "cls"));
+        files
+    }
+
+    /// The calls of `kinds` in the preamble of the buffer asked about, while the run met no preamble: a document no run
+    /// has read yet.
+    fn asked_calls(&self, kinds: &[&str]) -> Vec<Call> {
+        let package = |l: &Load| l.by.is_none() && matches!(l.kind, LoadKind::Package | LoadKind::Class);
+        let met = self.analysis.facts.loads.iter().any(package)
+            || crate::linter::shared::document_start(self.analysis).is_some();
+        let asked = self.sources.asked.borrow().clone().filter(|_| !met);
+        let Some((path, text)) = asked.and_then(|p| self.path(&p)) else { return Vec::new() };
+        // no file of the run: a document's category codes
+        self.calls(FileId::MAX, &path, &text, kinds)
     }
 
     /// What of `items` neither the run loads by `\\cmd` nor the preamble's text lists (an open buffer may be ahead
@@ -652,7 +689,7 @@ impl<'a> Edits<'a> {
             }
         }
         // each text is asked for here, so that what a rule read counts it
-        let calls: Vec<Rc<Vec<Call>>> = (files.into_iter())
+        let mut calls: Vec<Rc<Vec<Call>>> = (files.into_iter())
             .filter_map(|file| {
                 let (path, text) = self.text(file)?;
                 let known = self.sources.calls.borrow().get(&(file, cmd == "usepackage")).cloned();
@@ -663,6 +700,7 @@ impl<'a> Edits<'a> {
                 }))
             })
             .collect();
+        calls.push(Rc::new(self.asked_calls(kinds)));
         let calls = || calls.iter().flat_map(|c| c.iter());
         let listed: Vec<String> =
             calls().flat_map(|(.., list)| list_items(list)).flatten().map(|(_, _, i)| i).collect();
@@ -713,15 +751,7 @@ impl<'a> Edits<'a> {
         let (path, text, mut scan, cs) = self.command(load.span)?;
         scan.name(&cs).filter(|n| matches!(*n, "usepackage" | "RequirePackage" | "documentclass"))?;
         scan.optional();
-        let end = scan.group()?.end;
-        let columns = text.columns(end.line);
-        let rest: String = columns.iter().skip(end.col as usize - 1).collect();
-        let edit = |at: Pos, replacement: String| Some(vec![insert(path, at, replacement)]);
-        match rest.trim_start().is_empty() || rest.trim_start().starts_with('%') {
-            true if (end.line as usize) < text.line_count() => edit(Pos::new(end.line + 1, 1), format!("{line}\n")),
-            true => edit(Pos::new(end.line, columns.len() as u32 + 1), format!("\n{line}")),
-            false => edit(end, format!("\n{line}\n")),
-        }
+        Some(insert_after(path, &text, scan.group()?.end, line))
     }
 
     /// Insert a line before the line `at` starts, when `at` is the first thing on it.

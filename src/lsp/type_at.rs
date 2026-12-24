@@ -194,24 +194,33 @@ fn overlay(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, item: &Item) -
     seen.then_some(k)
 }
 
-/// Whether a call of the place's command reads an argument there, as far as the run can say: text in braces after a
-/// command without arguments (`\\today{…}`) is a group of its own.
+/// Whether a call of the place's command may read an argument there: text in braces after a command without arguments
+/// (`\\today{…}`) is a group of its own. Only what bounds the call denies one: its definition, or a whole probe. The
+/// calls the run saw are examples, and code that tests for a character (TikZ's `\\node`) reads on by what it finds.
 fn reads(analysis: &Analysis, p: &Place) -> bool {
     use crate::engine::tex::ArgType as A;
     let env = p.environment();
     let name = env.as_deref().unwrap_or(&p.cmd);
+    let nth = p.nth().saturating_sub(usize::from(env.is_some()));
+    // a call was seen to name something there, or the conventions say so, whatever a probe of a run that ended in
+    // an error reads (`\\end` where an environment is still open)
+    let named = |r: &roles::Role| r.arg == nth && !matches!(r.kind, RoleKind::Type(_));
+    if p.open == '{' && roles::roles(analysis, name).iter().any(named) {
+        return true;
+    }
     let Some(sym) = analysis.interner.lookup(name) else { return true };
     let meaning = analysis.env.meaning(sym);
-    let items = crate::queries::query::call_items(analysis, sym, meaning.as_macro().map(|m| &**m), true);
+    let items = crate::queries::query::call_bounds(analysis, sym, meaning.as_macro().map(|m| &**m), true);
     let Some(items) = items else { return true };
-    // an item no bracket shows (a delimited text, a keyword) leaves the count open
-    if items.iter().any(|i| matches!(i, A::Until(_) | A::Quantity(_) | A::Keyword { .. } | A::Literal(_))) {
+    // an item no bracket shows (a delimited text, a keyword, a character tested for) leaves the count open
+    let open = |i: &A| matches!(i, A::Until(_) | A::Quantity(_) | A::Keyword { .. } | A::Literal(_) | A::TokenFlag(_));
+    if items.iter().any(open) {
         return true;
     }
     let braced = |i: &&A| matches!(i, A::Mandatory | A::Embellishment(_) | A::Delimited { open: '{', .. });
     let bracketed = |i: &&A| matches!(i, A::Optional(_) | A::Delimited { open: '[', .. });
     match p.open {
-        '{' => p.nth() - usize::from(env.is_some()) < items.iter().filter(braced).count(),
+        '{' => nth < items.iter().filter(braced).count(),
         _ => p.brackets() < items.iter().filter(bracketed).count(),
     }
 }
@@ -272,11 +281,12 @@ fn argument_roles(analysis: &Analysis, p: &Place) -> Vec<Hit> {
             ..hit(r.ty(), &r.prefix, &r.suffix, matches!(r.kind, RoleKind::Load(_)))
         })
         .collect();
-    // a key list: a command the run saw store keys, or a `/path` in the list
+    // a key list: a command the run saw store keys, or a `/path` in the list. A colour may stand in one
+    // (`\\tikzset{red}`)
     let keyed = mine.iter().all(|r| match r.kind {
         RoleKind::Occ(k) => matches!(k, OccKind::Key | OccKind::KeyUse),
         RoleKind::Load(_) => false,
-        RoleKind::Type(t) => !matches!(t, Ty::Key(_) | Ty::File(_)),
+        RoleKind::Type(t) => !matches!(t, Ty::Key(_) | Ty::File(_)) || t == Ty::Key(KeyKind::Color),
     });
     let path = p.inside.split(',').any(|k| k.trim_start().starts_with('/'));
     // an argument that names a declared key whole is no list

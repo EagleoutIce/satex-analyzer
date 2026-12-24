@@ -14,16 +14,24 @@ pub fn writable(name: &str) -> bool {
     name.chars().count() == 1 || name.chars().all(char::is_alphabetic)
 }
 
+/// What starts a name satex made itself, raw and as TeX prints it (tex.web § 49, [`crate::engine::tex::Interner::cs`]).
+const MARKS: [&str; 2] = ["\u{2}", "^^B"];
+
+/// Whether `text` may hold a name satex made itself: only then [`readable`] is asked about a whole record.
+pub fn names_internals(text: &str) -> bool {
+    MARKS.iter().any(|m| text.contains(m)) || text.contains(|c| c >= '\u{F0000}')
+}
+
 /// `text` as the author reads it. An uncomputed name is held under satex's mark (`\u{2}unknown name:r@sec:…`),
 /// raw in TeX's messages or `^^B` as TeX prints it. It becomes its known head and `…` (`\\r@sec:…`); an unknown
 /// text becomes `…` alone.
+/// A register's own name (`\u{2}count3`) becomes the command that names it (`\\count3`).
 pub fn readable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     loop {
-        let raw = rest.find("\u{2}unknown").map(|at| (at, 1));
-        let printed = rest.find("^^Bunknown").map(|at| (at, 3));
-        let Some((at, mark)) = [raw, printed].into_iter().flatten().min() else { break };
+        let marks = MARKS.iter().filter_map(|m| rest.find(&format!("{m}unknown")).map(|at| (at, m.len())));
+        let Some((at, mark)) = marks.min() else { break };
         out.push_str(&rest[..at]);
         // the mark (`unknown name:`), an unknown text's kind (`text of:`), then the name to a space or quote
         let body = &rest[at + mark..];
@@ -58,7 +66,12 @@ pub fn readable(text: &str) -> String {
     });
     static RUN: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"…(?:[\s.,\\]*…)+").expect("a valid pattern"));
+    static REGISTER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\\?(?:\x02|\^\^B)((?:count|dimen|skip|muskip|toks|box|attribute)\d+)")
+            .expect("a valid pattern")
+    });
     let out = RAW.replace_all(&out, "…");
+    let out = REGISTER.replace_all(&out, r"\$1");
     RUN.replace_all(&out, "…").into_owned()
 }
 
@@ -705,6 +718,22 @@ pub fn wider_packages(analysis: &Analysis, package: &str, name: &str) -> Vec<Str
     exports(analysis).map_or(Vec::new(), |e| e.wider(package, name))
 }
 
+/// The package documents load to get `package`, where that is another one ([`Exports::whole`]): graphicx for graphics.
+///
+/// [`Exports::whole`]: crate::caches::exports::Exports::whole
+pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
+    exports(analysis)?.whole(package).map(str::to_string)
+}
+
+/// The package to offer for `name` of `package`: one that has all of it and is loaded more (xcolor for color, not amstex
+/// for amsfonts), else the one it is a part of ([`whole_package`]).
+pub fn package_instead(analysis: &Analysis, package: &str, name: &str) -> Option<String> {
+    let index = exports(analysis)?;
+    let loads = |p: &str| index.load_count(&format!("{p}.sty"));
+    let wider = index.wider(package, name).into_iter().find(|p| loads(p) > loads(package));
+    wider.or_else(|| index.whole(package).map(str::to_string))
+}
+
 /// What one probe run said: whether its call ran clean, and the names the probed package's own
 /// files define (the package, or a file it reads itself, never one another package reads) and
 /// the run still holds at its end.
@@ -1091,34 +1120,48 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
 
 /// The names a document can write, each with the file to load for it
 /// ([`crate::caches::exports::Exports::names`]), the arguments that file's text gives it
-/// ([`crate::caches::exports::Exports::arguments`]) and how many files load it: `satex query exports`, which the site
-/// build ships.
-pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>, usize)> {
+/// ([`crate::caches::exports::Exports::arguments`]), how many files load it, and the package it is a part of and those
+/// that replace it, comma-separated: `satex query exports`, which the site build ships.
+pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>, usize, [String; 2])> {
     let Some(e) = exports(analysis) else { return Vec::new() };
+    let mut instead: crate::fixed::HashMap<String, [String; 2]> = Default::default();
     let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();
     named
         .map(|(name, file)| {
-            let args = e.arguments(&name, file.trim_end_matches(".sty")).map(str::to_string);
+            let package = file.trim_end_matches(".sty");
+            let args = e.arguments(&name, package).map(str::to_string);
             let loads = e.load_count(&file);
-            (name, file, args, loads)
+            let sty = |p: String| format!("{p}.sty");
+            // a `+name` names no definer to replace
+            let instead = match name.starts_with('+') {
+                true => Default::default(),
+                false => (instead.entry(file.clone()))
+                    .or_insert_with(|| {
+                        let wider: Vec<String> = e.wider(package, &name).into_iter().map(sty).collect();
+                        [e.whole(package).map(|p| sty(p.to_string())).unwrap_or_default(), wider.join(",")]
+                    })
+                    .clone(),
+            };
+            (name, file, args, loads, instead)
         })
         .collect()
 }
 
-/// The names that packages the preamble's text loads and the run has not read yet (an edit since) define, each with
-/// its package: in scope at the caret, though no run says so ([`crate::caches::exports::Exports::brought`]).
+/// The names that packages the preamble's text loads and the run has not read yet (an edit since, or no run yet, then
+/// its class's too) define, each with its package: in scope at the caret, though no run says so
+/// ([`crate::caches::exports::Exports::brought`]).
 pub fn brought(
     analysis: &Analysis,
     sources: &super::fix::Sources,
     keep: impl Fn(&str) -> bool,
     env: bool,
 ) -> Vec<(String, String)> {
-    let mut packages = super::fix::Edits { analysis, sources }.listed();
-    packages.retain(|p| !loaded(analysis, p));
-    if packages.is_empty() {
+    let mut files = super::fix::Edits { analysis, sources }.listed();
+    files.retain(|f| f.strip_suffix(".sty").is_none_or(|p| !loaded(analysis, p)));
+    if files.is_empty() {
         return Vec::new();
     }
-    exports(analysis).map(|e| e.brought(&packages, keep, env)).unwrap_or_default()
+    exports(analysis).map(|e| e.brought(&files, keep, env)).unwrap_or_default()
 }
 
 /// The arguments `name` reads as `package` defines it, as letters ([`crate::caches::exports::Exports::arguments`]).
@@ -1233,31 +1276,67 @@ pub fn load_parts(load: &str) -> Option<(&str, &str)> {
 
 pub(crate) use crate::engine::tex::uncommented_text as uncommented;
 
+type Index = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::caches::exports::Exports>>>;
+
+/// The index [`exports`] builds: by what the trees hold, as a server outlives an installed package.
+fn index(analysis: &Analysis) -> Index {
+    static INDEX: std::sync::Mutex<Option<(u64, Index)>> = std::sync::Mutex::new(None);
+    let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
+    let mut held = crate::util::lock(&INDEX);
+    if held.as_ref().is_none_or(|(of, _)| *of != id) {
+        *held = Some((id, Index::default()));
+    }
+    held.as_ref().expect("set above").1.clone()
+}
+
 /// The installation's index of what each file defines, built once and cached. The playground's bundle holds few
 /// packages, so it reads every installed name from `exports.tsv`, which the site build ships beside `ls-R`.
 pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
-    // By what the trees hold: a server outlives an installed package.
-    static INDEX: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::caches::exports::Exports>)>> =
-        std::sync::Mutex::new(None);
-    let roots = &analysis.distribution.roots;
-    let id = crate::caches::distribution::index_id(roots);
-    let mut held = crate::util::lock(&INDEX);
-    if let Some((_, exports)) = held.as_ref().filter(|(held, _)| *held == id) {
-        return Some(exports.clone());
-    }
-    let cfg = &analysis.settings;
+    let shipped = || {
+        let bundle = analysis.distribution.bundle.as_ref()?;
+        crate::project::overlay::read_to_string(&bundle.join("exports.tsv")).ok()
+    };
+    let build = || {
+        std::sync::Arc::new(match shipped() {
+            Some(text) => crate::caches::exports::Exports::of_names(&text),
+            None => builder(analysis)(),
+        })
+    };
+    Some(index(analysis).get_or_init(build).clone())
+}
+
+/// Reads the trees `analysis` found; apart from it, so another thread can.
+fn builder(analysis: &Analysis) -> impl FnOnce() -> crate::caches::exports::Exports + Send + use<> {
+    let (roots, cfg) = (analysis.distribution.roots.clone(), &analysis.settings);
     let cache = crate::caches::format::enabled_cache_dir(cfg);
-    let shipped = (analysis.distribution.bundle.as_ref())
-        .and_then(|bundle| crate::project::overlay::read_to_string(&bundle.join("exports.tsv")).ok());
-    let exports = std::sync::Arc::new(match shipped {
-        Some(text) => crate::caches::exports::Exports::of_names(&text),
-        None => {
-            let definers = crate::caches::exports::definers(analysis, &cfg.conventions.definers);
-            crate::caches::exports::Exports::of(roots, cache.as_deref(), &definers)
-        }
-    });
-    *held = Some((id, exports.clone()));
-    Some(exports)
+    let definers = crate::caches::exports::definers(analysis, &cfg.conventions.definers);
+    move || crate::caches::exports::Exports::of(&roots, cache.as_deref(), &definers)
+}
+
+/// Whether [`exports`] answers at once. If not, a thread builds the index, which takes seconds where none is cached:
+/// for what a user waits for.
+pub(crate) fn exports_ready(analysis: &Analysis) -> bool {
+    let index = index(analysis);
+    if index.get().is_some() || analysis.distribution.bundle.is_some() {
+        return true;
+    }
+    static BUILDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::AcqRel;
+    if BUILDS.swap(true, AcqRel) {
+        return false;
+    }
+    let build = builder(analysis);
+    let run = move || {
+        // a panic there leaves the index unbuilt: the next asker tries again
+        let _ = crate::util::guard::caught(|| _ = index.get_or_init(|| std::sync::Arc::new(build())));
+        BUILDS.store(false, std::sync::atomic::Ordering::Release);
+    };
+    // no thread to be had: built by whoever needs it
+    let started = std::thread::Builder::new().name("exports".into()).spawn(run).is_ok();
+    if !started {
+        BUILDS.store(false, std::sync::atomic::Ordering::Release);
+    }
+    !started
 }
 
 /// The document's files that only define (`stats.tex`, the numbers a script writes for the text to
@@ -1297,6 +1376,7 @@ mod readable_tests {
     /// Intuition: what the run did not know shows as one `…`, never as satex's own names for it. Pins
     /// fse-2027's "Suggested extra height (\-16384..16383#8970.8059.0… .\… pt)" and color models listed
     /// as 32-digit digests.
+    /// Pins `calls` and `dependency-graph` printing `\^^Bunknown digits:…`: TeX's spelling of the mark passed the gate.
     #[test]
     fn unknown_values_read_as_one_ellipsis() {
         let raw = "Suggested extra height (\\-16384..16383#8970.8059.0\u{2}unknown name:text of:x .\\\u{2}unknown name:text of:y pt)";
@@ -1310,6 +1390,16 @@ mod readable_tests {
                       bacbdd01d8bbacd1e2180721dad61bf7]\u{8}ds+ ' by zero";
         assert_eq!(readable(one_of), "divide `… ' by zero");
         assert_eq!(readable("calculate `1/0.\\\u{2}unknown digits:\u{4}23\u{5}5 '"), "calculate `1/0.… '");
+        let printed = [
+            (r"\^^Bunknown digits:-2147483648..2147483647#12.297145.0", "…"),
+            (r"\^^Bunknown name:text of:dslo_*^^D5", "…"),
+            (r"\^^Bcount10", r"\count10"),
+        ];
+        for (name, read) in printed {
+            assert!(super::names_internals(name), "{name}");
+            assert_eq!(readable(name), read);
+        }
+        assert!(!super::names_internals(r"\straftat{2c23b40e24b957da589ac529572b5849}"));
     }
 }
 

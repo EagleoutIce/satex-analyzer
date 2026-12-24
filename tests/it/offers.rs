@@ -133,7 +133,9 @@ fn probed(analysis: &Analysis, name: &str) -> Option<usize> {
                 | ArgType::Embellishment(_)
         )
     });
-    plain.then(|| items.iter().filter(|i| matches!(i, ArgType::Mandatory)).count())
+    // a call with fewer arguments than the parameter text has went astray in the body
+    let declared = analysis.env.meaning(sym).as_macro().map_or(0, |m| m.parameter_text.arity as usize);
+    plain.then(|| items.iter().filter(|i| matches!(i, ArgType::Mandatory)).count()).filter(|n| *n >= declared)
 }
 
 /// How many mandatory arguments each environment's declaration in the loaded files reads.
@@ -169,7 +171,45 @@ fn kind(i: &CompletionItem) -> String {
     }
 }
 
-fn sweep(name: &str) {
+/// Which of a document's names a sweep asks for.
+#[derive(Clone, Copy)]
+enum Share {
+    /// This many commands and a quarter as many environments, spread evenly over the alphabet.
+    Sample(usize),
+    /// Every [`PARTS`]th from this one on, and what is offered inside the arguments of a sixth of them.
+    Part(usize),
+}
+
+/// How many tests share a full sweep of a document.
+const PARTS: usize = 8;
+
+impl Share {
+    fn of<T>(self, all: Vec<T>, few: usize) -> Vec<T> {
+        let (from, step) = match self {
+            Share::Sample(n) => (0, all.len().div_ceil((n / few).max(1)).max(1)),
+            Share::Part(at) => (at, PARTS),
+        };
+        all.into_iter().skip(from).step_by(step).collect()
+    }
+}
+
+/// The letters of `n` typed: the first three (where completion of names not loaded begins), half of the rest, all.
+fn typed(n: &str) -> BTreeSet<usize> {
+    let first = 3.min(n.len());
+    BTreeSet::from([first, (first + n.len()) / 2, n.len()])
+}
+
+/// Whether `item` says what its command reads: one that does not is written bare until the server knows.
+fn says(item: &CompletionItem) -> bool {
+    let data = item.data.clone().unwrap_or_default();
+    data["args"].is_string() || data["known"] == true || written(item) != item.label
+}
+
+/// Asks for the commands and environments a document's files and the LaTeX2e manual declare, by three lengths of each
+/// name, over one run. Wrong are: a name neither offered nor said to be cut off, or not offered though typed whole; two
+/// insertions of one name; and arguments of the lean list a trial call does not read. The declarations are read by
+/// patterns, so what differs from them is printed, not asserted, and so is what is offered inside an argument.
+fn sweep(name: &str, share: Share) {
     if !support::installed() {
         return;
     }
@@ -179,81 +219,106 @@ fn sweep(name: &str) {
     let (source, manual) = (declared(&analysis), manual());
     let names: BTreeSet<&String> =
         source.keys().chain(manual.keys()).filter(|n| support::defined(&analysis, n)).collect();
+    let all = names.len();
+    let names = share.of(names.into_iter().collect(), 1);
+    assert!(!names.is_empty(), "{name}: no name declared");
     let (mut asked, mut spent) = (0u32, std::time::Duration::ZERO);
     let mut bad: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut probing = std::time::Duration::ZERO;
+    let mut ask = |typed: &str, after: &str| {
+        let t = std::time::Instant::now();
+        let found = offers(&analysis, &path, &text, typed, after);
+        spent += t.elapsed();
+        asked += 1;
+        found
+    };
     for n in &names {
         let mut seen: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for k in 3.min(n.len())..=n.len() {
-            let t = std::time::Instant::now();
-            let (items, more) = offers(&analysis, &path, &text, &format!("\\{}", &n[..k]), "");
-            spent += t.elapsed();
-            asked += 1;
+        for k in typed(n) {
+            let (items, more) = ask(&format!("\\{}", &n[..k]), "");
             match items.iter().find(|i| i.label == **n) {
-                Some(i) => seen.entry(written(i)).or_default().push(k),
-                None if more => bad.entry("cut off").or_default().push(format!("{n}@{k}")),
+                Some(i) if says(i) => seen.entry(written(i)).or_default().push(k),
+                Some(_) => {}
+                None if more && k < n.len() => bad.entry("cut off").or_default().push(format!("{n}@{k}")),
                 None => bad.entry("missing").or_default().push(format!("{n}@{k}")),
             }
         }
         if seen.len() > 1 {
             bad.entry("two insertions").or_default().push(format!("{n} {seen:?}"));
         }
-        let Some((w, _)) = seen.iter().max_by_key(|(_, k)| k.iter().max()) else { continue };
-        let got = w.trim_start_matches("\\(").matches('{').count();
         let t = std::time::Instant::now();
         let probe = probed(&analysis, n);
         probing += t.elapsed();
-        let mut check = |kind: &'static str, want: Option<usize>| {
-            if let Some(want) = want.filter(|w| *w != got) {
-                bad.entry(kind).or_default().push(format!("{w} want {want}"));
+        if let Some((w, _)) = seen.iter().max_by_key(|(_, k)| k.iter().max()) {
+            let got = w.trim_start_matches("\\(").matches('{').count();
+            let wanted = [("against probe", probe), ("against source", source.get(*n).copied())];
+            for (kind, want) in wanted.into_iter().chain([("against manual", manual.get(*n).copied())]) {
+                if let Some(want) = want.filter(|w| *w != got) {
+                    bad.entry(kind).or_default().push(format!("{w} want {want}"));
+                }
             }
-        };
-        check("against probe", probe);
-        check("against source", source.get(*n).copied());
-        check("against manual", manual.get(*n).copied());
+        }
         let sym = analysis.interner.lookup(n).unwrap();
         let mac = analysis.env.meaning(sym);
-        let lean = satex::queries::query::arg_letters(&analysis, sym, mac.as_macro().map(|m| &**m)).unwrap_or_default();
-        if probe.is_some_and(|p| p != lean.matches('m').count()) {
-            bad.entry("lean against probe").or_default().push(format!("{n} lean {lean:?} probe {probe:?}"));
+        let lean = satex::queries::query::arg_letters(&analysis, sym, mac.as_macro().map(|m| &**m));
+        if let Some((lean, p)) = lean.zip(probe).filter(|(lean, p)| *p != lean.matches('m').count()) {
+            bad.entry("lean against probe").or_default().push(format!("{n} lean {lean:?} probe {p}"));
         }
     }
     let environments = declared_environments(&analysis);
-    for (n, want) in environments.iter().filter(|(n, _)| support::defined(&analysis, n)) {
+    let environments: Vec<_> = environments.iter().filter(|(n, _)| support::defined(&analysis, n)).collect();
+    let environments = share.of(environments, 4);
+    for (n, want) in &environments {
         let mut seen: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for k in 3.min(n.len())..=n.len() {
-            let (items, _) = offers(&analysis, &path, &text, &format!("\\begin{{{}", &n[..k]), "}");
+        for k in typed(n) {
+            let (items, more) = ask(&format!("\\begin{{{}", &n[..k]), "}");
             match items.iter().find(|i| i.label == **n) {
                 Some(i) => seen.entry(written(i)).or_default().push(k),
-                None => bad.entry("environment missing").or_default().push(format!("{n}@{k}")),
+                None if more && k < n.len() => bad.entry("cut off").or_default().push(format!("{{{n}}}@{k}")),
+                None => bad.entry("missing").or_default().push(format!("{{{n}}}@{k}")),
             }
         }
         if seen.len() > 1 {
-            bad.entry("two insertions").or_default().push(format!("{n} {seen:?}"));
+            bad.entry("two insertions").or_default().push(format!("{{{n}}} {seen:?}"));
         }
-        let got = seen.keys().next().map_or(0, |w| w.split("\n").next().unwrap().matches('{').count());
+        let got = seen.keys().next().map_or(0, |w| w.split('\n').next().unwrap().matches('{').count());
         let probe = probed(&analysis, n);
-        if got != *want || probe.is_some_and(|p| p != got) {
-            bad.entry("environment arguments")
-                .or_default()
-                .push(format!("{n} got {got} source {want} probe {probe:?}"));
+        if got != **want || probe.is_some_and(|p| p != got) {
+            let found = format!("{n} got {got} source {want} probe {probe:?}");
+            bad.entry("environment arguments").or_default().push(found);
         }
     }
-    eprintln!("{name}: {} environments", environments.len());
-    eprintln!("{name}: {} names, {asked} questions in {spent:?}, probes {probing:?}", names.len());
+    eprintln!("{name}: {} of {all} names, {} environments", names.len(), environments.len());
+    eprintln!("{name}: {asked} questions in {spent:?}, probes {probing:?}");
     for (kind, list) in &bad {
         eprintln!("== {name} {kind}: {}\n  {}", list.len(), list.join("\n  "));
     }
-    // inside each argument
+    if matches!(share, Share::Part(_)) {
+        inside(name, &names, &analysis, &path, &text, |n| source.get(n).or(manual.get(n)).copied().unwrap_or(0));
+    }
+    let wrong = ["missing", "two insertions", "lean against probe"].map(|k| bad.remove(k).map(|l| (k, l)));
+    let wrong: Vec<_> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{name}: {wrong:#?}");
+}
+
+/// Prints the kinds of things offered inside each argument, and after the last, of a sixth of `names` (each question
+/// may probe); SATEX_OFFERS_ALL=1 asks for all.
+fn inside(
+    name: &str,
+    names: &[&String],
+    analysis: &Analysis,
+    path: &str,
+    text: &str,
+    declared: impl Fn(&String) -> usize,
+) {
     let mut inside: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let t = std::time::Instant::now();
-    // a sixth of the names, spread over the alphabet (each question may probe); SATEX_OFFERS_ALL=1 asks for all
     let step = if std::env::var_os("SATEX_OFFERS_ALL").is_some() { 1 } else { 6 };
     for n in names.iter().step_by(step) {
-        let count = source.get(*n).or(manual.get(*n)).copied().unwrap_or(0).max(probed(&analysis, n).unwrap_or(0));
+        let count = declared(n).max(probed(analysis, n).unwrap_or(0));
         let braced = (0..=count).map(|k| (format!("\\{n}{}{{", "{}".repeat(k)), "}", format!("{{{k}")));
         for (typed, close, place) in braced.chain([(format!("\\{n}["), "]", "[".to_string())]) {
-            let (items, _) = offers(&analysis, &path, &text, &typed, close);
+            let (items, _) = offers(analysis, path, text, &typed, close);
             let kinds: BTreeSet<String> = items.iter().map(kind).collect();
             if !kinds.is_empty() {
                 let past = if place == format!("{{{count}") { " past its arguments" } else { "" };
@@ -267,19 +332,41 @@ fn sweep(name: &str) {
     }
 }
 
+/// Commands a sweep of the fast tier asks for: with six environments about ninety questions.
+const SAMPLE: usize = 24;
+
 #[test]
 fn thesis() {
-    sweep("thesis");
+    sweep("thesis", Share::Sample(SAMPLE));
 }
 
 #[test]
 fn slides() {
-    sweep("slides");
+    sweep("slides", Share::Sample(SAMPLE));
 }
 
 #[test]
 fn koma() {
-    sweep("koma");
+    sweep("koma", Share::Sample(SAMPLE));
+}
+
+/// Every name of the three documents, in the slow tier (tests/slow.txt).
+mod every {
+    macro_rules! parts {
+        ($($doc:ident: $($part:ident $at:literal)*;)*) => {
+            $(mod $doc {
+                $(#[test]
+                fn $part() {
+                    super::super::sweep(stringify!($doc), super::super::Share::Part($at));
+                })*
+            })*
+        };
+    }
+    parts! {
+        thesis: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
+        slides: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
+        koma: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
+    }
 }
 
 /// `text`, run as `main.tex`, and what is offered after `typed` in `edited` (the text now, which the run may not know).
@@ -420,6 +507,34 @@ fn every_source_writes_a_name_the_same() {
     }
 }
 
+/// A body that ends in a group may still read on: the command called last lacks arguments, or looks ahead. Its letters
+/// are not known then; where the last call has all it reads they are none. Bugs pinned: `\\setbeamercolor` and what
+/// ends in `\\setkeys{family}` counted as reading nothing, and were written bare.
+#[test]
+fn a_body_that_ends_in_a_group_may_read_on() {
+    if !support::installed() {
+        return;
+    }
+    let text = document(
+        "\\makeatletter\n\\def\\two#1#2{}\n\\def\\lacks{\\two{a}}\n\\def\\has{\\two{a}{b}}\n\
+        \\def\\stars{\\@ifstar{a}{b}}\n\\def\\looks{\\@ifnextchar[{a}{b}}\n\\def\\heads{\\section{X}}\n\
+        \\def\\bolds{\\textbf{a}}\n\
+        \\def\\picks{\\ifx\\a\\b\\expandafter\\@firstoftwo\\else\\expandafter\\@secondoftwo\\fi{a}{b}}\n\
+        \\NewDocumentCommand\\grabs{+m m}{}\n\\makeatother\n",
+    );
+    let run = satex::analysis::machine::Machine::analyze(&text, None, &support::config());
+    let known = |name: &str| {
+        let sym = run.interner.lookup(name).unwrap();
+        satex::queries::query::known_items(&run, sym, run.env.meaning(sym).as_macro().map(|m| &**m), false)
+    };
+    for name in ["lacks", "stars", "looks", "picks", "grabs", "subsection"] {
+        assert_eq!(known(name), None, "\\{name} reads on");
+    }
+    for name in ["has", "heads", "bolds"] {
+        assert_eq!(known(name), Some(Vec::new()), "\\{name} reads nothing");
+    }
+}
+
 /// Every source of an offer says what a command takes or that this is not known, never "none" for "not known", and
 /// [`satex::lsp::insertion`], asked as such an item is taken, says it. Bug pinned (`\\usepackage`, four
 /// times, then three other commands): each source wrote the bare name, or the braces a macro inside it reads first.
@@ -490,15 +605,24 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
 
 /// A command authors type most leads though its package is not loaded, and another package's name does not win by being
 /// what is typed so far. Bugs pinned: `\\includegraphic` offered itself (lnavicol's), `\\textcolo` the kernel's
-/// `\\textcolonmonetary`, and graphics was loaded for `\\includegraphics`, which reads no keys.
+/// `\\textcolonmonetary`, and graphics was loaded for `\\includegraphics`, which reads no keys. The packages come from
+/// what the installed files load, no setting names one: xcolor has all of color, graphics is a part of graphicx, soul-ori
+/// of soul.
 #[test]
 fn a_common_command_leads_with_its_package() {
     if !support::installed() {
         return;
     }
-    for (typed, name, load) in
-        [("\\includegraphic", "includegraphics", "{graphicx}"), ("\\textcolo", "textcolor", "{xcolor}")]
-    {
+    for (typed, name, load) in [
+        ("\\includegraphic", "includegraphics", "{graphicx}"),
+        ("\\rotatebo", "rotatebox", "{graphicx}"),
+        ("\\textcolo", "textcolor", "{xcolor}"),
+        ("\\toprul", "toprule", "{booktabs}"),
+        ("\\Blinddocumen", "Blinddocument", "{blindtext}"),
+        ("\\usetikzlibrar", "usetikzlibrary", "{tikz}"),
+        ("\\sethlcolo", "sethlcolor", "{soul}"),
+        ("\\captionsetu", "captionsetup", "{caption}"),
+    ] {
         let items = ask("common", &document(""), &document(""), typed, "");
         assert_eq!(listed(items.clone()).first().map(String::as_str), Some(name), "{typed}");
         let item = items.iter().find(|i| i.label == name).unwrap();
@@ -535,13 +659,20 @@ fn offers_are_ordered_by_what_fits() {
 }
 
 /// Of the names packages not loaded define, those with the case typed come first, then the most used package's. Bug
-/// pinned: `\\geo` offered `\\geografi`, whose package no other loads, before `\\geometry`.
+/// pinned: `\\geo` offered `\\geografi`, whose package no other loads, before `\\geometry`. A name comes from the package
+/// that defines it for good, whatever its definer. Bugs pinned: `\\lipsum` (`\\NewDocumentCommand`) was not offered at all,
+/// and `\\xspace` loaded hyperref.
 #[test]
 fn names_of_other_packages_are_ordered_by_use() {
     if !support::installed() {
         return;
     }
     let text = document("");
-    let found = listed(ask("geo", &text, &text, "\\geo", ""));
-    assert_eq!(found.first().map(String::as_str), Some("geometry"), "{found:?}");
+    for (typed, name) in [("\\geo", "geometry"), ("\\lipsu", "lipsum"), ("\\xspac", "xspace")] {
+        let items = ask("geo", &text, &text, typed, "");
+        let found = listed(items.clone());
+        assert_eq!(found.first().map(String::as_str), Some(name), "{found:?}");
+        let load = items.iter().find(|i| i.label == name).and_then(|i| i.additional_text_edits.clone());
+        assert!(load.unwrap_or_default().iter().any(|e| e.new_text == format!("\\usepackage{{{name}}}\n")), "{name}");
+    }
 }

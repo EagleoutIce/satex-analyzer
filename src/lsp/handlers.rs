@@ -167,9 +167,7 @@ pub fn hover(analysis: &Analysis, doc: &Text, path: &str, position: Position) ->
     }
     let word = code_word(analysis, doc, path, pos);
     let markdown = match word {
-        Some((name, true)) => {
-            placed(analysis, command_hover(analysis, &name, active_at(analysis, &name, path, pos))?, &name, path, pos)
-        }
+        Some((name, true)) => placed(analysis, command_at(analysis, &name, path, pos)?, &name, path, pos),
         _ => super::argument_hover::typed_hover(analysis, doc, path, pos, || {
             let (name, _) = word.as_ref()?;
             (option_hover(analysis, doc, path, pos))
@@ -506,6 +504,23 @@ pub fn command_markdown(analysis: &Analysis, name: &str) -> Option<String> {
     command_hover(analysis, name, None)
 }
 
+/// The hover of `name` at `pos` of `path`: the definition in force there first.
+pub fn command_at(analysis: &Analysis, name: &str, path: &str, pos: Pos) -> Option<String> {
+    command_hover(analysis, name, active_at(analysis, name, path, pos))
+}
+
+/// Whether the project's own files give `name` one meaning among several, so that its hover depends on the place
+/// ([`command_at`]) and is not kept.
+pub fn set_anew(analysis: &Analysis, name: &str) -> bool {
+    let Some(sym) = analysis.interner.lookup(name) else { return false };
+    let (mut meanings, mut own) = (usize::from(analysis.kernel_sites.contains_key(&sym)), false);
+    for d in analysis.facts.defs.iter().filter(|d| d.name == sym) {
+        meanings += 1;
+        own |= analysis.project_file(d.span.file);
+    }
+    own && meanings > 1
+}
+
 /// The record of `name` in force at `pos` of `path`, when its definitions differ.
 fn active_at(analysis: &Analysis, name: &str, path: &str, pos: Pos) -> Option<Record> {
     let at = query::ExplainAt::At(query::At { file: Some(path.to_string()), line: pos.line, col: pos.col, end: None });
@@ -579,13 +594,17 @@ fn chain_line(chain: &Json) -> String {
 }
 
 pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Record>) -> Option<String> {
-    let (mut records, left) = query::explain_first(analysis, name, MEANINGS).ok()?;
+    let (mut records, mut left) = query::explain_first(analysis, name, MEANINGS).ok()?;
     // The definition in force at the cursor first, the others after it.
     let place = |r: &Record| (r.get("path").cloned(), r.get("line").cloned());
-    if let Some(active) = active {
+    if let Some(mut active) = active {
         match records.iter().position(|r| place(r) == place(&active)) {
             Some(i) => records[..=i].rotate_right(1),
-            None => records.insert(0, active),
+            None => {
+                active.insert("when".into(), serde_json::json!("in force here"));
+                records.insert(0, active);
+                left = left.saturating_sub(1);
+            }
         }
     }
     // an environment's command heads as the `\\begin` that runs it
@@ -1761,8 +1780,13 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             });
             let math = in_math(doc, pos, &analysis.settings.conventions.completion.math_environments);
             let (mut items, more) = command_items(analysis, file, pos, typed, math);
-            // what a package not loaded yet would define, last (`\\tikz` before tikz is loaded)
-            extend_new(&mut items, unloaded_items(analysis, doc, path, typed, false));
+            // what a package not loaded yet would define, last (`\\tikz` before tikz is loaded); asked again while its
+            // index is not built, which is not waited for
+            let known = crate::linter::shared::exports_ready(analysis);
+            if known {
+                extend_new(&mut items, unloaded_items(analysis, doc, path, typed, false));
+            }
+            let more = more || !known;
             // In an argument TeX reads as a quantity, the names holding one
             // that fits come first.
             if let Some(want) = argument_at(before).and_then(|arg| quantity_wanted(analysis, &arg)) {
@@ -3080,8 +3104,9 @@ pub(super) fn material(analysis: &Analysis, name: &str) -> Option<usize> {
         .position(|names| names.iter().any(|n| analysis.interner.lookup(n).is_some_and(|s| reach.contains(&s))))
 }
 
-/// Builds what completion reads of `analysis` once, ahead of the first request.
-pub fn warm(analysis: &Analysis) {
+/// Builds what completion reads of `analysis` once, ahead of the first request, and the list a `\` typed at `caret`
+/// (the end of the main file without one) shows: its rows and signatures are the most of what that list costs.
+pub fn warm(analysis: &Analysis, caret: Option<(&str, u32)>) {
     let mut laps = crate::util::progress::Laps::new(analysis.settings.verbose >= 2, "warm");
     takes(analysis);
     laps.lap("takes");
@@ -3091,6 +3116,13 @@ pub fn warm(analysis: &Analysis) {
     crate::util::progress::pause();
     query::scope_named(analysis, None, false, |_| false);
     laps.lap("scope");
+    crate::util::progress::pause();
+    crate::linter::shared::exports_ready(analysis);
+    let (path, line) = caret.unwrap_or_default();
+    let file = super::type_at::file_of(analysis, path);
+    let line = if file.is_some() { line } else { u32::MAX };
+    command_items(analysis, file.unwrap_or(analysis.main_file), Pos::new(line, 1), "", false);
+    laps.lap("offers");
 }
 
 /// The fewest arguments each defined name takes, once per analysis.
@@ -3263,14 +3295,12 @@ fn command_items(
         let meaning = analysis.env.meaning(sym);
         let mac = meaning.as_macro().map(|m| &**m);
         let Some(read) = query::known_items(analysis, sym, mac, i < probes) else {
-            // a body that ends in a command may read on: say so, the name alone is written
-            if mac.is_some_and(|m| query::hands_on(analysis, m)) {
-                let said = "arguments not known, writes the name only";
-                item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
-                    Some((usage, by)) => format!("{usage}, {said}  ({by}"),
-                    None => format!("{d}, {said}"),
-                });
-            }
+            // its body may read on: say so, the name alone is written
+            let said = "arguments not known, writes the name only";
+            item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
+                Some((usage, by)) => format!("{usage}, {said}  ({by}"),
+                None => format!("{d}, {said}"),
+            });
             continue;
         };
         // the row was made before this: `known` where letters do not say it all
@@ -3363,11 +3393,10 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     let mut found: Vec<(String, String)> =
         crate::linter::shared::offered(analysis, |n| spelled(n) && new(n), env, rank, cfg.unloaded)
             .into_iter()
-            // the same choice as `undefined-control-sequence`'s fix: xcolor, not color, for `\textcolor`
-            .map(|(n, p)| {
-                let wider = crate::linter::shared::wider_packages(analysis, &p, &n).into_iter().next();
-                (n, wider.unwrap_or(p))
-            })
+            // the same choice as `undefined-control-sequence`'s fix: xcolor, not color, for `\textcolor`, graphicx, not
+            // graphics, for `\includegraphics`
+            .map(|(n, p)| (crate::linter::shared::package_instead(analysis, &p, &n).unwrap_or(p), n))
+            .map(|(p, n)| (n, p))
             .filter(|(_, p)| !crate::linter::shared::loaded(analysis, p))
             .collect();
     // the seed's names first where the index cannot tell their package, each only with its package installed

@@ -389,7 +389,6 @@ impl<'a> Machine<'a> {
             body: Vec::new(),
             spare_args: Default::default(),
             key_names: Vec::new(),
-            counter_namespace: None,
             held: Vec::new(),
             command_level: false,
             package_capture: None,

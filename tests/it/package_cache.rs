@@ -954,6 +954,46 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
     }
 }
 
+/// Intuition: article ends with `\onecolumn`, which throws an empty page out. After it the page is as empty as
+/// before, so a package loaded where no page went out yet (in `beamer.cls`, before the class) is served from
+/// article's cache. So is one that makes a register where none was made before. A rule that waits on the page is
+/// another state: the package's blank line freezes the page then. And `\value` names the counters, so a package
+/// that makes a register is read where it says otherwise.
+/// Bug: the page left its marks at 0 where they had been unset, and the first `\newcount` of a document keyed
+/// every package after it, so beamer built 105 of 108 packages that other documents had cached.
+#[test]
+fn a_page_gone_and_a_register_made_do_not_key_the_packages_after() {
+    // package text, the other document's lines before the load, whether article's cache serves, and whether
+    // `\M` says the same there
+    let count = "\\newcount\\zz@own\n\\def\\M{q}";
+    let goal = "\\def\\N{q}\n\n\\edef\\M{\\the\\pagegoal}";
+    let table = [
+        ("blank-line", "\\def\\M{q}\n\n\\def\\N{q}", "", true, true),
+        ("goal", goal, "", true, true),
+        ("register", count, "", true, true),
+        ("rule", goal, "\\hrule", false, false),
+        ("value", count, "\\def\\value#1{\\csname zz@#1\\endcsname}", false, true),
+    ];
+    for (name, text, before, serves, same) in table {
+        let dir = project(&format!("page-gone-{name}"));
+        std::fs::write(dir.join("passer.sty"), format!("\\ProvidesPackage{{passer}}\n{text}\n")).expect("passer.sty");
+        let document = |class: &str, before: &str| {
+            format!(
+                "\\documentclass{{{class}}}\n{before}\n\\usepackage{{passer}}\n\\begin{{document}}x\\end{{document}}\n"
+            )
+        };
+        let first = run(&dir, &document("article", ""));
+        assert_eq!(served(&first, "passer"), Some(false), "{name}: the first run stores");
+        let other = document("minimal", before);
+        let (warm, cold) = (run(&dir, &other), run_cold(&dir, &other));
+        assert_eq!(served(&warm, "passer"), Some(serves), "{name}: {:?}", warm.package_caches);
+        same_facts(&cold, &warm);
+        let [was, found, right] = [&first, &warm, &cold].map(|a| crate::support::last_body(a, "M"));
+        assert_eq!(found, right, "{name}");
+        assert_eq!(was == found, same, "{name}: {was} and {found}");
+    }
+}
+
 /// Intuition: a `\\fi` in a package closes whatever conditional is open around the load, so its cache
 /// holds only where the same ones are. Served across the two, the `\\iftrue` of the document would stay
 /// open, or an extra `\\fi` go unsaid.

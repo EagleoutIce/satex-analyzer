@@ -208,6 +208,31 @@ coldwarm::a_graph_does_not_depend_on_what_the_cache_holds
 coldwarm::a_limit_a_served_load_reached_is_named_once
 coldwarm::a_load_that_was_cut_leaves_the_same_doubt_built_and_served
 coldwarm::a_run_that_builds_the_kernel_keeps_the_vertex_cap
+# Every name of three documents as completion offers it, eight parts each (offers::sweep).
+offers::every::koma::part_0
+offers::every::koma::part_1
+offers::every::koma::part_2
+offers::every::koma::part_3
+offers::every::koma::part_4
+offers::every::koma::part_5
+offers::every::koma::part_6
+offers::every::koma::part_7
+offers::every::slides::part_0
+offers::every::slides::part_1
+offers::every::slides::part_2
+offers::every::slides::part_3
+offers::every::slides::part_4
+offers::every::slides::part_5
+offers::every::slides::part_6
+offers::every::slides::part_7
+offers::every::thesis::part_0
+offers::every::thesis::part_1
+offers::every::thesis::part_2
+offers::every::thesis::part_3
+offers::every::thesis::part_4
+offers::every::thesis::part_5
+offers::every::thesis::part_6
+offers::every::thesis::part_7
 # Run the Lean model: seconds where it is built, about eight minutes where it is not.
 lean::generated_cases_agree
 lean::shared_cases_agree

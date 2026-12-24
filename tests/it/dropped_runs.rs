@@ -201,6 +201,9 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
     let far = "\\def\\flag{0}\\def\\wa{\\wb}\\def\\wb{\\wc}\\def\\wc{\\wx}\\def\\wx{\\we}\
          \\def\\we{\\futurelet\\seen\\wf}\\def\\wf{\\wg\\made}\\def\\wg#1{\\def#1{}}";
+    // As pgfmath, which unread made every register behind a `\pgfmathparse` a name of unknown meaning.
+    let own = "\\def\\flag{0}\\def\\wa{\\futurelet\\seen\\wb}\\def\\wb{\\wc\\made{}\\expandafter\\wc\\expandafter\\made\\expandafter{\\seen}}\
+         \\def\\wc#1#2{\\def#1{#2}}";
     let rows = [
         ("source of a \\let", "", "\\let\\x\\nothing", "\\ifx\\nothing\\nolate U\\else D\\fi", "U"),
         ("compared name", "", "\\ifx\\nothing\\x\\fi", "\\ifx\\nothing\\nolate U\\else D\\fi", "U"),
@@ -215,6 +218,7 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
         ),
         ("another name", "\\def\\flag{0}", "\\def\\other{1}", "\\flag", "0"),
         ("behind a call that looks far down", far, "\\wa\\flag", "\\flag", "0"),
+        ("behind a call that defines a name of its own", own, "\\wa\\flag", "\\flag", "0"),
     ];
     crate::support::table(
         &rows,
@@ -276,7 +280,8 @@ fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
          \\long\\def\\look#1{\\def\\then{#1}\\futurelet\\next\\looked}\\def\\looked{\\then}\
          \\def\\star{\\look\\give}\\def\\give#1{\\def#1}\
          \\def\\far{\\farb\\give}\\def\\farb#1{\\farc{#1}}\\def\\farc#1{\\look{#1}}\
-         \\def\\run{\\nxt}\\def\\sets{\\def\\f{1}}";
+         \\def\\run{\\nxt}\\def\\sets{\\def\\f{1}}\
+         \\def\\hand{\\futurelet\\next\\handb}\\def\\handb#1{\\expandafter\\give\\expandafter#1}";
     let rows = [
         ("definer", "\\def\\f{0}", "\\mydef\\f{1}", "\\f", "0"),
         ("\\let", "\\def\\f{0}", "\\mylet\\f\\relax", "\\ifx\\f\\relax R\\else N\\fi", "N"),
@@ -284,6 +289,7 @@ fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
         ("target behind a look-ahead", "\\def\\f{0}", "\\star\\f{1}", "\\f", "0"),
         // As deep as `\renewcommand`'s.
         ("target behind a look three macros down", "\\def\\f{0}", "\\far\\f{1}", "\\f", "0"),
+        ("target handed on behind an \\expandafter", "\\def\\f{0}", "\\hand\\f{1}", "\\f", "0"),
         // The body of `\run` is read before the second `\let` and after it.
         ("a call bound anew", "\\def\\f{0}", "\\let\\nxt\\relax\\run\\let\\nxt\\sets\\run", "\\f", "0"),
         ("two \\expandafter", "\\def\\f{0}", "\\expandafter\\def\\expandafter\\f\\expandafter{\\f1}", "\\f", "0"),

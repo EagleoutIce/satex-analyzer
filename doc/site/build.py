@@ -1023,7 +1023,7 @@ def exports(satex, work, dist):
     # the index is what this binary's code reads off the trees (caches/exports.rs), not cached analysis: its key
     # a fast build takes the last index, and makes one where there is none: without it the page's
     # package fixes and completion know no package outside the bundle
-    return memo(work, "exports", [str(dist), *signed()], lambda: exports_run(satex, work), key=BINARY, stale=True)
+    return memo(work, "exports", [str(dist), "whole", *signed()], lambda: exports_run(satex, work), key=BINARY, stale=True)
 
 
 def signed():
@@ -1059,7 +1059,10 @@ def exports_run(satex, work):
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("\\documentclass{article}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
-    by, loads = {}, {r["file"]: r["loads"] for r in rows}
+    # `file#n#whole#wider`: how many files load it, the package it is a part of, and those that replace it
+    by, loads = {}, {}
+    for r in rows:
+        loads[r["file"]] = max(loads.get(r["file"], ""), "#".join([str(r["loads"]), r.get("whole", ""), r.get("wider", "")]).rstrip("#"), key=len)
     unsaid = {f: [r["name"] for r in rows if r["file"] == f and r.get("args") is None and re.fullmatch("[A-Za-z]{3,}", r["name"])] for f in signed()}
     said = signatures(satex, work, unsaid)
     for r in rows:

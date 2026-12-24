@@ -704,11 +704,15 @@
   // and what the worker answered before stands in meanwhile.
   const order = new Map();
   let running = 0, lspLast = 0;
-  function lspSend(message, runs, sent = textsSent ? Atomics.load(textsSent, 0) : null) {
+  function lspSend(message, runs) {
     order.set(++lspLast, runs);
     running += +runs;
-    worker.postMessage({ type: 'lsp', req: lspLast, message, sent });
+    worker.postMessage({ type: 'lsp', req: lspLast, message, sent: textsSent ? Atomics.load(textsSent, 0) : null });
   }
+  /** Questions a newer text overtook: asked again behind the run of that text. Asked before it, one ran the older text
+   * whole itself, and no key could stop that run. */
+  const overtaken = [];
+  const askAgain = () => { for (const m of overtaken.splice(0)) if (pending.has(m.id)) lspSend(m, false); };
   /** The message `req` is answered. */
   function lspDone(req) {
     if (order.get(req)) running--;
@@ -772,6 +776,7 @@
     if (notify || runs) underWay.clear();
     else if (read && underWay.has(key)) return underWay.get(key);
     lspSend(message, runs);
+    if (runs) askAgain();
     if (notify) return null;
     // what a panel lists (`satex/query`) never takes a dropped question for an empty list; a `soon` one goes to the mailbox next time
     const again = keep && !runs ? message : null;
@@ -795,6 +800,7 @@
     : METHOD[method] ?? method.replace(/^.*\//, '');
   // The worker answers in order: a question it is on for more than 400 ms (no word from it meanwhile) is named, and an edit's run waiting behind it too.
   setInterval(() => {
+    if (overtaken.length && !pendingRun()) askAgain();
     if (act.phase && act.phase !== 'Waiting') return;
     const q = pending.values().next().value, now = performance.now();
     if (!q) { if (act.phase === 'Waiting') idle(); return; }
@@ -1099,8 +1105,9 @@
     if (running === 0) hang = HANG_MS;
     if (running > 0) return;
     refreshKept();
-    // the run's letters: what names are typeable where (completion, the editor's command colors)
-    primeLetters();
+    // the run's letters: what names are typeable where (completion, the editor's command colors); of the last run due,
+    // as a question of a text not run yet runs it
+    if (!analysisQueued) primeLetters();
     // the first whole run has ended (no package still on its way): TeX's line breaks may be asked of it
     if (!analysisQueued && !loadingFor && analyzedVersion > 0) texReady = true;
     if (!analysisQueued) { if (heldFindings) publish(heldFindings); markStale(); return; }
@@ -1175,6 +1182,21 @@
     if (!i || !unknown(i) || insertions.has(insertionKey(i))) return;
     const at = version;
     aheadTimer = setTimeout(() => { if (version === at && !(running && i.data?.package)) insertionOf(i); }, REFINE_MS);
+  }
+  /** The arguments of `i`, written by its name alone as they were not known: once the server says them. What a run under
+   * way does not say yet, its end does. One rule for the editor and the pages: `place` says the text and the caret now
+   * (`seen`, null where there is none), waits for the keys under way (`turn`) and writes (`write`). */
+  function argumentsLater(i, place, tries = 40) {
+    const then = place.seen(), file = uri();
+    if (!then) return;
+    const ask = () => insertionOf(i).then((text) => place.turn(() => {
+      const now = place.seen();
+      if (!now || uri() !== file || now.text.slice(then.at - i.label.length, then.at) !== i.label) return;
+      if (text == null) { if ((running || pendingRun()) && tries-- > 0) setTimeout(ask, 250); return; }
+      const late = argumentsLate(text, i.label, then.at, then.text.length, now.text, now.at);
+      if (late) place.write(late, itemWriting(i, text));
+    }));
+    ask();
   }
   /** The names a `\\` in `file` completes from at once: its root's last run's, else the installation's. */
   const ranNames = () => rootNames.get(path(state.root ?? state.file));
@@ -1531,23 +1553,17 @@
       const a = itemApply({ ...i, textEdit: undefined, insertText: wrap ?? bare(i), insertTextFormat: wrap ? 2 : i.insertTextFormat });
       if (wrap) from = start;
       if (typeof a === 'function') a(v, c, from, to); else v.dispatch({ changes: { from, to, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
-      if (unknown(i)) argumentsLater(v, i);
+      if (unknown(i)) argumentsLater(i, editorPlace(v));
     };
-    /** The arguments of `i`, written by its name alone as they were not known: once the server says them. What a run under
-     * way does not say yet, its end does. */
-    function argumentsLater(v, i, tries = 40) {
-      const at = v.state.selection.main.head, length = v.state.doc.length, file = uri();
-      const ask = () => insertionOf(i).then((text) => {
-        const doc = v.state.doc.toString(), { head, empty } = v.state.selection.main;
-        if (uri() !== file || !empty || doc.slice(at - i.label.length, at) !== i.label) return;
-        if (text == null) { if ((running || pendingRun()) && tries-- > 0) setTimeout(ask, 250); return; }
-        const late = argumentsLate(text, i.label, at, length, doc, head);
-        if (!late) return;
-        if (head === at) return again(itemWriting(i, text), ac.snippet(fields(text.slice(i.label.length))))(v, null, at, at);
+    /** The editor `v` for `argumentsLater`: a name with nothing typed after it yet takes them as a snippet with its fields. */
+    const editorPlace = (v) => ({
+      seen: () => v.state.selection.main.empty ? { text: v.state.doc.toString(), at: v.state.selection.main.head } : null,
+      turn: (f) => f(),
+      write: (late, i) => {
+        if (late.from === late.to) return again(i, ac.snippet(fields(i.insertText.slice(i.label.length))))(v, null, late.from, late.to);
         v.dispatch({ changes: { from: late.from, to: late.to, insert: late.insert }, selection: { anchor: late.caret }, userEvent: 'input.complete' });
-      });
-      ask();
-    }
+      },
+    });
     /** An item that writes its name's closing brace (`tabular}` after `\\end{tab`) takes the `}` already after the caret along, so
      * the name never ends in two (`\\end{tabular}}`, a list kept from another place has no range that would cover it). */
     function closing1(i, apply) {
@@ -15245,6 +15261,8 @@
     // the chosen row in view, the list's own scroll only (a page scroll would move what the caret stands on)
     const li = /** @type {HTMLElement} */ (el.children[sel]);
     if (li) el.scrollTop = Math.max(li.offsetTop + li.offsetHeight - el.clientHeight, Math.min(el.scrollTop, li.offsetTop));
+    // what the chosen command takes, asked before it is taken
+    askAhead(!pdfMenu.arg && items[sel] ? pdfServed(items[sel]) : null);
     // the echo draws the chosen symbol (pdfEchoSeen)
     const chose = items[sel]?.label;
     if (pdfMenu.drew !== chose) { pdfMenu.drew = chose; pdfCaretDraw(); }
@@ -15255,6 +15273,15 @@
     pdfMenuOff();
     if (item) (arg ? pdfArgApply : pdfMenuApply)(item, from);
   }
+  /** The pages for `argumentsLater`: the Type caret, its keys in their turn. */
+  const pagesPlace = {
+    seen: () => { const c = pdfCaret; return c && !pdfSel && c.v === version && c.file === state.file && c.target === uri() ? { text: editor.text(), at: c.at } : null; },
+    turn: pdfQueue,
+    write: (late, item) => {
+      pdfWritten(() => [late.from, late.to, late.insert, late.caret - late.from], { free: true });
+      if (late.from === late.to && opensArgument(item)) pdfMenuShow();
+    },
+  };
   /** `item` written over `\\name` from `from`; `now`: in the typing queue's turn already (pdfWritten, not pdfEdit). */
   function pdfMenuApply(item, from, now = false) {
     // a name from the list of names in force: the server's item of that name brings its snippet
@@ -15280,6 +15307,7 @@
     if (item.additionalTextEdits?.length) { if (now) pdfLoads(item); else pdfQueue(() => pdfLoads(item)); }
     // the caret in a braced first argument (`\\usepackage{|}`): that argument's list opens, as in the editor
     if (opensArgument(item)) pdfQueue(() => pdfMenuShow());
+    else if (unknown(item) && !pdfCaret?.made) { if (now) argumentsLater(item, pagesPlace); else pdfQueue(() => argumentsLater(item, pagesPlace)); }
     // a macro's call renamed: its text is the new command's, the caret has no word left to stand in
     const c = pdfCaret;
     if (c?.made) pdfQueue(() => { if (pdfCaret === c) { pdfCaretOff(); pdfTypeIn.blur(); } if (c.view === 'pdf') pdfRebuild(true); });
@@ -16653,7 +16681,7 @@
             const since = underWay.get(p.key);
             if (since && since !== p.kept) { pending.delete(m.id); since.then(p.resolve, p.reject); continue; }
             if (p.key) underWay.set(p.key, p.kept);
-            lspSend(p.again, false, null);
+            overtaken.push(p.again);
             continue;
           }
           pending.delete(m.id);
@@ -16661,6 +16689,7 @@
         } else notified(m, ended);
       }
       drainAnalysis();
+      if (overtaken.length && !pendingRun()) askAgain();
       if (!running && act.idleDue) idle();
       // a hover a run held back is asked again once no run goes on
       if (!running) editor?.hoverAgain?.();

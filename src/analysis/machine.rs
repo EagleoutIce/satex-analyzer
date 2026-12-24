@@ -3247,8 +3247,6 @@ pub struct Machine<'a> {
     pub key_names: Vec<crate::analysis::observe::KeyName>,
     /// The file each open `\openout` stream writes.
     pub stream_files: HashMap<i64, String>,
-    /// The prefix of LaTeX's counter registers, once learnt.
-    counter_namespace: Option<String>,
     /// What each `\expandafter` being carried out holds back, innermost last, with the token it
     /// expands meanwhile (tex.web § 368).
     pub held: Vec<(Token, Option<Token>)>,

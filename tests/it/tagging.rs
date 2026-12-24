@@ -723,3 +723,23 @@ fn a_random_number_of_the_document_is_any_number() {
     let said = format!("{:?}", satex::linter::lint(&analysis));
     assert!(said.contains("undefinedlow") && said.contains("undefinedhigh"), "{said}");
 }
+
+/// Intuition: tagpdf reads its marks as a list, and with a `\ref` to no label their text is unknown. The walk over it
+/// was cut in the middle of a test, so the list was stored with a `}` too many. Read back, that `}` ended
+/// `\pdfstrcmp`'s text early: the rest was typeset, a paragraph and a group that never closed, and so at every
+/// `\par` of `\end{document}` again, to `limits.line_steps`.
+#[test]
+fn a_ref_to_no_label_leaves_the_marks_of_a_tagged_page_whole() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let a = analyze(
+        "\\DocumentMetadata{lang=en,tagging=on}\n\\documentclass{article}\n\\begin{document}\n\
+         \\ref{l}\\section{a}\n\\end{document}\n",
+    );
+    let marks = crate::support::last_body(&a, "l__tag_mc_firstmarks_seq");
+    assert_eq!(marks.matches('{').count(), marks.matches('}').count(), "{marks}");
+    let limits: Vec<&str> =
+        a.facts.diagnostics.iter().filter(|d| d.code == "limit-reached").map(|d| d.message.as_str()).collect();
+    assert!(limits.is_empty(), "{limits:?}");
+}

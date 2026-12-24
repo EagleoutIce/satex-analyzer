@@ -35,13 +35,12 @@ interface Engine {
 let mailBuf: SharedArrayBuffer | null = null;
 /** Where a mailed request's answer goes: to the page as a `mail` message. */
 let mailReply: (json: string) => void = () => {};
+const mailWaits = () => { const h = mailBuf && new Int32Array(mailBuf, 0, 4); return !!h && Atomics.load(h, 0) !== Atomics.load(h, 1); };
 /** The request the mailbox holds, taken out of it; null when it holds none. */
 function mailTake(): string | null {
-  if (!mailBuf) return null;
-  const h = new Int32Array(mailBuf, 0, 4);
-  if (Atomics.load(h, 0) === Atomics.load(h, 1)) return null;
-  const n = Atomics.load(h, 2), bytes = new Uint8Array(n);
-  bytes.set(new Uint8Array(mailBuf, 16, n));
+  if (!mailWaits()) return null;
+  const h = new Int32Array(mailBuf!, 0, 4), n = Atomics.load(h, 2), bytes = new Uint8Array(n);
+  bytes.set(new Uint8Array(mailBuf!, 16, n));
   Atomics.store(h, 1, Atomics.load(h, 0));
   return new TextDecoder().decode(bytes);
 }
@@ -590,6 +589,8 @@ if (typeof cjs === 'object' && cjs.exports) {
   let serial = Promise.resolve(), begun = Promise.resolve();
   /** The page's count of texts sent (an Int32Array on a SharedArrayBuffer), when the page is cross-origin isolated. */
   let cancelFlag: Int32Array | null = null;
+  /** Whether the engine is `satex gui`'s, not the page's own. */
+  let local = false;
   /** Texts the page sent, and files it showed: each message knows how many came before it. */
   let texts = 0, shown: unknown = null;
   self.onmessage = ({ data }: { data: Rec }) => {
@@ -618,7 +619,8 @@ if (typeof cjs === 'object' && cjs.exports) {
         cancelFlag = data.cancel ?? null;
         mailBuf = data.mail ?? null;
         mailReply = (json) => self.postMessage({ type: 'mail', out: [JSON.parse(json)] });
-        if (data.manifest.local) {
+        local = !!data.manifest.local;
+        if (local) {
           engine = LocalEngine(data.base, (s) => self.postMessage({ type: 'status', ...s }), undefined, (m) => self.postMessage({ type: 'note', out: [m] }));
           answer({ type: 'ready', ...(await engine!.init()) });
           return;
@@ -634,9 +636,13 @@ if (typeof cjs === 'object' && cjs.exports) {
         }, typeof indexedDB === 'object' ? idb() : null, (s) => self.postMessage({ type: 'status', ...s }), (m) => self.postMessage({ type: 'note', out: [m] }));
         answer({ type: 'ready', ...(await engine!.init(data.base, data.manifest, given)) });
       } else if (data.type === 'mail') {
-        // the page's nudge: a request no run's pause took is answered now (no run holds the thread)
-        const m = mailTake();
-        if (m && engine) self.postMessage({ type: 'mail', out: await engine.lsp(JSON.parse(m)) });
+        // the page's nudge: a request no run's pause took is answered now, as a pause answers it (src/lsp/mod.rs `mail`).
+        // As a message of its own it ran an edited text whole, and no key stopped that run
+        if (!engine || !mailWaits()) return;
+        if (!local) return void await engine.lsp({ jsonrpc: '2.0', method: 'satex/mail' });
+        // the server of `satex gui` reads no mailbox: a newer text ends the question
+        const sent = cancelFlag && Atomics.load(cancelFlag, 0);
+        self.postMessage({ type: 'mail', out: await engine.lsp(JSON.parse(mailTake()!), () => sent !== null && Atomics.load(cancelFlag!, 0) > sent) });
       } else if (data.type === 'bundle') {
         answer({ type: 'bundle', id: data.entry.id, ...(await engine!.bundle(data.base, data.entry, data.given)) });
       } else if (data.type === 'bundles') {
@@ -669,7 +675,11 @@ if (typeof cjs === 'object' && cjs.exports) {
       } else if (data.type === 'lsp') {
         // the page's shared counter of texts sent: a run of fewer stops once a newer one came
         const flag = cancelFlag, sent = data.sent;
-        answer({ type: 'lsp', out: await engine!.lsp(data.message, flag && sent != null ? () => Atomics.load(flag, 0) > sent : undefined) });
+        const newer = () => !!flag && sent != null && Atomics.load(flag, 0) > sent;
+        const out = await engine!.lsp(data.message, newer);
+        // a question cut short for a newer text is one the page asks again
+        if (readOnly(data.message) && newer()) for (const m of out) if (m.id === data.message.id && m.result === null) m.dropped = true;
+        answer({ type: 'lsp', out });
       }
     } catch (e) {
       answer({ type: 'error', of: data.type, message: e instanceof Error ? `${e.message}\n${e.stack}` : String(e) });

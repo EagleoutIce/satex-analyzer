@@ -7,6 +7,7 @@ use crate::engine::builtins::{CodeTable, Cond, Deferred, Prefix, Primitive, Spec
 use crate::engine::env::{Binding, join_slot};
 use crate::engine::tex::{ParamItem, RegKind};
 use crate::engine::value::Value;
+use std::borrow::Cow;
 
 /// A code table, `None` where not known, and the character and value set there.
 type CodeSet = (Option<CodeTable>, (Option<char>, Option<i64>));
@@ -40,8 +41,8 @@ struct Effects {
     rebound: usize,
     /// The texts followed: `rebound` then, the groups open before and after.
     seen: HashMap<Body, (usize, i64, i64)>,
-    /// The macros asked for by [`Machine::defines_ahead`].
-    ahead: HashMap<Sym, bool>,
+    /// The macros asked for by [`Machine::defines_ahead`], and whether the call showed their arguments.
+    ahead: HashMap<(Sym, bool), bool>,
     /// It raises an error.
     raises: bool,
     /// Macros past the depth followed, or a target not known.
@@ -529,7 +530,10 @@ impl<'a> Machine<'a> {
                     args = args.max(i + 1 + read);
                     taken |= read == 0 && !m.plain() || self.call_reads_on(m);
                     if let Some(target) = self.name_ahead(&text[i + 1 + read..])
-                        && *fx.ahead.entry(cs).or_insert_with(|| self.defines_ahead(cs, &mut fx.left))
+                        && *fx
+                            .ahead
+                            .entry((cs, read > 0))
+                            .or_insert_with(|| self.defines_ahead(cs, read > 0, &mut fx.left))
                     {
                         match self.env.meaning(target) {
                             Meaning::Undefined => fx.fresh.push(target),
@@ -681,43 +685,88 @@ impl<'a> Machine<'a> {
         name.cs().filter(|&s| !matches!(self.env.meaning(s), Meaning::Primitive(_)))
     }
 
-    /// Whether `sym` reaches a look at the next token (`\futurelet`) and a definition of a name it is given
-    /// (`\def#1`): the name behind such a call (`\renewcommand*\x`) may be the one, though no argument shows it.
-    /// The look stands at most `limits.may_run_depth` macros below, as `\renewcommand`'s does. Nearly every macro
-    /// reaches a deeper one over an error message. The report on macros past the depth speaks for those.
-    fn defines_ahead(&self, sym: Sym, left: &mut usize) -> bool {
+    /// What the call at `at` in `text` reads. An `\expandafter` chain it stands in (`\expandafter\a\expandafter{\b}`)
+    /// is gone by then. What the token the chain expands first gives stays inside the braces open there: with none
+    /// open, nothing past it is known.
+    fn read_by_call<'t>(&self, text: &'t [Token], at: usize) -> Cow<'t, [Token]> {
+        let puts_off = |i: usize| self.prim_at(text.get(i)) == Some(Primitive::ExpandAfter);
+        if at == 0 || !puts_off(at - 1) {
+            return Cow::Borrowed(&text[at + 1..]);
+        }
+        let (mut out, mut i) = (Vec::<Token>::new(), at + 1);
+        while puts_off(i) {
+            while puts_off(i) {
+                i += 1;
+            }
+            out.extend(text.get(i).copied());
+            i += 1;
+        }
+        let open = |cat: Catcode| out.iter().filter(|t| matches!(t.tok, Tok::Chr(_, c) if c == cat)).count();
+        if open(Catcode::Begin) > open(Catcode::End) {
+            out.extend_from_slice(text.get(i..).unwrap_or_default());
+        }
+        Cow::Owned(out)
+    }
+
+    /// Whether `sym` reaches a look at the next token (`\futurelet`) and a definition of a name it takes from behind
+    /// the call (`\def#1`): that name (`\renewcommand*\x`) may be the one, though no argument shows it. `shown`: the
+    /// call's own arguments stand before that name.
+    ///
+    /// The look stands at most `limits.may_run_depth` macros below, as `\renewcommand`'s does, and the definition as
+    /// many below that. Nearly every macro reaches both somewhere, over an error message. The report on macros past the
+    /// depth speaks for those.
+    fn defines_ahead(&self, sym: Sym, shown: bool, left: &mut usize) -> bool {
+        const ANY: u16 = u16::MAX;
+        let near = self.limits.may_run_depth;
         let (mut looks, mut takes) = (false, false);
-        let mut seen: HashSet<Sym> = HashSet::default();
-        seen.insert(sym);
+        // The macros reached, each with the parameters (a bit each) that may hold text from behind the call.
+        let first = (sym, if shown { 0 } else { ANY });
+        let mut seen: HashSet<(Sym, u16)> = HashSet::default();
+        seen.insert(first);
         // Breadth first, so a macro counts at its least depth.
-        let mut queue = std::collections::VecDeque::from([(sym, 0u8)]);
-        while let Some((sym, depth)) = queue.pop_front() {
-            if !looks && depth > self.limits.may_run_depth {
+        let mut queue = std::collections::VecDeque::from([(first, 0u8)]);
+        while let Some(((sym, behind), depth)) = queue.pop_front() {
+            let far = if looks { near.saturating_mul(2) } else { near };
+            if depth > far {
                 return false;
             }
             let Meaning::Macro(m) = self.env.meaning(sym) else { continue };
-            let mut definer = false;
-            self.env.walked.add(m.replacement_text.len());
-            for t in m.replacement_text.iter() {
+            let from_behind = |t: &Token| matches!(t.tok, Tok::Param(n) if behind & (1u16 << n.min(15)) != 0);
+            // A definer waits for its target. `true`: an `\expandafter` expands that first.
+            let mut definer = None::<bool>;
+            let text: &[Token] = &m.replacement_text;
+            self.env.walked.add(text.len());
+            for (i, t) in text.iter().enumerate() {
                 if *left == 0 {
                     return true;
                 }
                 *left -= 1;
                 let Some(cs) = t.cs() else {
-                    takes |= definer && matches!(t.tok, Tok::Param(_));
-                    definer &= t.is_space();
+                    takes |=
+                        matches!(t.tok, Tok::Param(_)) && definer.is_some_and(|expanded| expanded || from_behind(t));
+                    definer = definer.filter(|_| t.is_space());
                     continue;
                 };
                 match self.env.meaning(cs) {
-                    Meaning::Primitive(Primitive::ExpandAfter) => {}
+                    Meaning::Primitive(Primitive::ExpandAfter) => definer = definer.map(|_| false),
                     Meaning::Primitive(Primitive::Let { future: true, .. }) => looks = true,
-                    Meaning::Macro(_) => {
-                        definer = false;
-                        if seen.insert(cs) {
-                            queue.push_back((cs, depth.saturating_add(1)));
+                    Meaning::Macro(called) => {
+                        definer = None;
+                        let passed = match arguments_in(&called, &self.read_by_call(text, i)) {
+                            _ if called.parameter_text.arity == 0 => 0,
+                            Some((args, _)) => (args.iter().zip(1u16..))
+                                .filter(|(arg, _)| arg.iter().any(from_behind))
+                                .fold(0, |bits, (_, n)| bits | (1u16 << n)),
+                            None => ANY,
+                        };
+                        if seen.insert((cs, passed)) {
+                            queue.push_back(((cs, passed), depth.saturating_add(1)));
                         }
                     }
-                    _ => definer = self.defines_next(cs),
+                    _ => {
+                        let put_off = i > 0 && self.prim_at(text.get(i - 1)) == Some(Primitive::ExpandAfter);
+                        definer = self.defines_next(cs).then_some(put_off);
+                    }
                 }
             }
             if looks && takes {

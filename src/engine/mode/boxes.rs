@@ -179,10 +179,11 @@ impl Machine<'_> {
             // §§ 987, 1076: a box on the main vertical list freezes the page.
             if self.mode == Modes::VERTICAL {
                 self.freeze_page();
-                self.set_engine("page.rule", Value::Int(0), true);
+                self.clear_engine("page.rule");
             }
             self.page_touched = true;
-            self.page_grew = true;
+            // Read only without the assumption: under it, a page gone would leave a trace no run looks at.
+            self.page_grew = !self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks);
             // The page builder may run now. Lines reach it at the paragraph's end,
             // which sets `\badness` (§§ 1096, 1145), so characters leave it.
             if !self.mode.within(Modes::HORIZONTAL) {
@@ -214,7 +215,7 @@ impl Machine<'_> {
             }
         }
         if fresh {
-            self.set_engine("page.set", Value::Int(0), true);
+            self.clear_engine("page.set");
         }
     }
 
@@ -242,7 +243,7 @@ impl Machine<'_> {
             (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) | (false, Item::Rule { .. }) => return,
             (true, _) if waits && (self.page_empty() || self.page_wait() != Some(None)) => return,
             (true, _) if waits => self.page_length().value(),
-            (true, _) => Value::Int(0),
+            (true, _) => return self.clear_engine("page.wait"),
             (false, _) => Value::Unknown,
         };
         self.set_engine("page.wait", wait, true);
@@ -346,9 +347,9 @@ impl Machine<'_> {
         if let Some(n) = self.natural.as_mut().filter(|_| main.is_some()) {
             n.first = None;
         }
-        self.set_engine("page.wait", Value::Int(0), true);
-        self.set_engine("page.built", Value::Int(0), true);
-        self.set_engine("page.inserts", Value::Int(0), true);
+        self.clear_engine("page.wait");
+        self.clear_engine("page.built");
+        self.clear_engine("page.inserts");
         let sym = self.intern("outputpenalty");
         self.env.set_value(sym, Value::Int(penalty), true);
         self.box_stage_open(Some(OUTPUT_BOX));
@@ -390,7 +391,7 @@ impl Machine<'_> {
         self.set_box_slot(Some(OUTPUT_BOX), "lead", lead);
         self.box_commit();
         self.set_engine("page.lead", Value::Int(0), true);
-        self.set_engine("page.mark", Value::Int(0), true);
+        self.clear_engine("page.mark");
         match self.every("output") {
             Some(tokens) if !tokens.is_empty() => {
                 // § 1024: an output with no `\shipout` since is a dead cycle. Past
@@ -485,7 +486,7 @@ impl Machine<'_> {
     /// unknown. One path fires the output routine (§ 1005, a break at glue:
     /// `\outputpenalty` 10000), the other goes on; they join after.
     pub(crate) fn build_page(&mut self, span: Span) {
-        self.set_engine("page.wait", Value::Int(0), true);
+        self.clear_engine("page.wait");
         self.take_contributions();
         self.page_so_far_moved(false);
         if self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {

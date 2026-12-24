@@ -356,6 +356,15 @@ impl Machine<'_> {
         self.env.set_value(sym, value, global);
     }
 
+    /// Sets `key` to 0, as an unset key reads, where it is not. A state that came back is then the one
+    /// before it: a cached package loaded under one holds under the other.
+    pub(crate) fn clear_engine(&mut self, key: &str) {
+        let sym = self.engine_sym(key);
+        if self.env.get(sym).is_some_and(|b| b.value != Value::Int(0)) {
+            self.env.set_value(sym, Value::Int(0), true);
+        }
+    }
+
     /// The slot standing for a whole family of engine keys, e.g. every
     /// `charclass.⟨n⟩`. A real key never holds an `ENGINE` character, so this is none of them.
     fn unpinned_sym(&mut self, family: &str) -> Sym {

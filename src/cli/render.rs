@@ -1622,7 +1622,7 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
             Json::Object(map) => walk_map(map, path, sources),
             Json::Array(items) => items.iter_mut().for_each(|v| walk(v, path, sources)),
             // the last net below [`Analysis::spelled`]: a name built around unknown text, a message quoting it
-            Json::String(s) if s.contains(|c| c == '\u{2}' || c >= '\u{F0000}') => {
+            Json::String(s) if crate::linter::shared::names_internals(s) => {
                 *s = crate::linter::shared::readable(s);
             }
             _ => {}

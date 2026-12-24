@@ -814,9 +814,19 @@ impl<'a> Machine<'a> {
         // since the recursion began. Writes before it, or undone by a closed group, are not the call's.
         let mark = self.expansion_sites.get(&(span, sym)).map_or(0, |site| site.recent);
         self.widen_since(mark);
+        let goes_on = !nested && self.ends_walk(sym);
+        // What the call's text would have taken after it (`\use_ii:nn` its two arms) stands there unread. In a scan of
+        // text that would expand on text no round made, to a `}` in the middle of it, so the scan ends as a whole in
+        // unknown text, as at a refused choice ([`Machine::widen_conditional`]). It assigns nothing, so nothing is lost.
+        // Not where a nested cut dropped the scan's own text with the rounds.
+        let kept = |j: &usize| !nested || self.text_levels() >= self.scans[*j].base;
+        let scan = self.scans.iter().rposition(|a| a.text).filter(kept);
+        if !goes_on && scan.is_some() {
+            self.scan_stop = scan;
+            return;
+        }
         self.taint_after_cut();
         let mut next = Vec::new();
-        let goes_on = !nested && self.ends_walk(sym);
         // An arm no round took may assign what none of them did.
         if !goes_on {
             self.may_run_call(sym, &[], span);
@@ -1247,7 +1257,10 @@ impl<'a> Machine<'a> {
                         self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
                     }
                     self.cut_call(sym, span, key, true, reason);
-                    self.halted |= certain;
+                    if certain {
+                        // no scan goes on in unknown text: it would undo the halt
+                        (self.scan_stop, self.halted) = (None, true);
+                    }
                     return;
                 }
                 self.cut_call(sym, span, key, nesting || depth >= bound, reason);

@@ -2151,45 +2151,50 @@ impl Engine {
         (analysis, true)
     }
 
+    /// Answers what the page's mailbox holds from the analyses there are, never from a run it starts. One thread: read
+    /// at a run's pauses, or at the page's nudge (`satex/mail`) when no run takes it.
+    #[cfg(target_os = "emscripten")]
+    fn mail(&self) -> impl FnMut() + use<> {
+        let (mut docs, hovers, blank) = (self.docs.clone(), self.hovers.clone(), self.blank.clone());
+        move || {
+            while let Some(req) = wasm::mail() {
+                let id = req.id.clone();
+                // A question that brings its text (the page's offers) is of that text, as a native server's
+                // pause reads the changes that came meanwhile.
+                let uri = req.params.pointer("/textDocument/uri").and_then(Json::as_str);
+                if let Some(text) = req.params.get("text").and_then(Json::as_str)
+                    && let Some(doc) = uri.and_then(|u| u.parse::<Uri>().ok()).and_then(|u| docs.get_mut(&u))
+                {
+                    doc.text = text.to_string();
+                }
+                // As a native server's pause: whatever only reads is answered from the analyses there are.
+                let mut send = |msg| {
+                    crate::analysis::probe::apart(|| match msg {
+                        EngineMsg::ExecuteCommand(body, reply) => {
+                            if let Some(found) = held_query(&docs, &body) {
+                                let _ = reply.send(Ok(found));
+                            }
+                        }
+                        msg => drop(answer(&docs, &hovers, blank.as_deref(), msg)),
+                    });
+                    true
+                };
+                let out = respond(&mut send, req);
+                // What needs the engine itself is asked again in the worker's order.
+                wasm::reply(&match out.response_result {
+                    Ok(_) => out,
+                    Err(_) => Response::new_err(id, ErrorCode::RequestCanceled as i32, "not during a run".into()),
+                });
+            }
+        }
+    }
+
     /// `f`'s run. Requests that only read are answered from the analyses there are (none before a document's first run,
     /// never a wait). Others wait for the run's end.
     fn serving<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         #[cfg(target_os = "emscripten")]
         if self.inbox.is_none() {
-            // One thread: the page's mailbox is read at the run's pauses, its cheap requests answered there.
-            let (mut docs, hovers, blank) = (self.docs.clone(), self.hovers.clone(), self.blank.clone());
-            let pause = Box::new(move || {
-                while let Some(req) = wasm::mail() {
-                    let id = req.id.clone();
-                    // A question that brings its text (the page's offers) is of that text, as a native server's
-                    // pause reads the changes that came meanwhile.
-                    let uri = req.params.pointer("/textDocument/uri").and_then(Json::as_str);
-                    if let Some(text) = req.params.get("text").and_then(Json::as_str)
-                        && let Some(doc) = uri.and_then(|u| u.parse::<Uri>().ok()).and_then(|u| docs.get_mut(&u))
-                    {
-                        doc.text = text.to_string();
-                    }
-                    // As a native server's pause: whatever only reads is answered from the analyses there are.
-                    let mut send = |msg| {
-                        crate::analysis::probe::apart(|| match msg {
-                            EngineMsg::ExecuteCommand(body, reply) => {
-                                if let Some(found) = held_query(&docs, &body) {
-                                    let _ = reply.send(Ok(found));
-                                }
-                            }
-                            msg => drop(answer(&docs, &hovers, blank.as_deref(), msg)),
-                        });
-                        true
-                    };
-                    let out = respond(&mut send, req);
-                    // What needs the engine itself is asked again in the worker's order.
-                    wasm::reply(&match out.response_result {
-                        Ok(_) => out,
-                        Err(_) => Response::new_err(id, ErrorCode::RequestCanceled as i32, "not during a run".into()),
-                    });
-                }
-            });
-            return crate::util::progress::pausing(pause, || f(self));
+            return crate::util::progress::pausing(Box::new(self.mail()), || f(self));
         }
         let Some(inbox) = self.inbox.clone() else { return f(self) };
         let (mut docs, hovers, blank) = (self.docs.clone(), self.hovers.clone(), self.blank.clone());
@@ -2348,7 +2353,11 @@ impl Engine {
         let waits = move || queue.borrow().len() > had || newer.as_ref().is_some_and(|newer| newer());
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
             self.serving(|engine| {
-                handlers::warm(&analysis);
+                let caret = (engine.caret.as_ref().map(|(uri, line)| (uri, *line)))
+                    .or(engine.placed.as_ref().map(|(uri, line, _)| (uri, *line)));
+                let caret =
+                    caret.and_then(|(uri, line)| Some((engine.docs.get(uri)?.path.display().to_string(), line)));
+                handlers::warm(&analysis, caret.as_ref().map(|(path, line)| (path.as_str(), *line)));
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
                 crate::queries::query::probe_common(&analysis);
                 engine.send_names(&analysis, Some(analysis.main_path()));
@@ -2792,14 +2801,18 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                 let formula = handlers::formula_hover(analysis, text, &path, at);
                 // A control sequence's hover is kept for next time, and placed where asked.
                 if let Some((name, true)) = handlers::word_at(text.line(at.line), at.col) {
-                    let key = (uri.clone(), name.clone());
-                    let kept = crate::util::lock(hovers).get(&key).cloned();
-                    let markdown = kept.unwrap_or_else(|| {
-                        let markdown =
-                            crate::util::progress::because("hover", || handlers::command_markdown(analysis, &name));
-                        crate::util::lock(hovers).insert(key, markdown.clone());
-                        markdown
-                    });
+                    let because = |f: &dyn Fn() -> Option<String>| crate::util::progress::because("hover", f);
+                    let markdown = if handlers::set_anew(analysis, &name) {
+                        because(&|| handlers::command_at(analysis, &name, &path, at))
+                    } else {
+                        let key = (uri.clone(), name.clone());
+                        let kept = crate::util::lock(hovers).get(&key).cloned();
+                        kept.unwrap_or_else(|| {
+                            let markdown = because(&|| handlers::command_markdown(analysis, &name));
+                            crate::util::lock(hovers).insert(key, markdown.clone());
+                            markdown
+                        })
+                    };
                     // what a type plugin adds for the name's type (a length register's value in every unit)
                     let typed = plugins::command_hover(analysis, text, &path, at, &name);
                     let markdown = match (markdown, typed) {

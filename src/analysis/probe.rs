@@ -554,7 +554,14 @@ fn remember<K: std::hash::Hash + Eq, V, S: std::hash::BuildHasher>(
 
 /// The states before the run's end a command may read its arguments in: only the preamble's (`\@onlypreamble` makes it
 /// an error at `\begin{document}`), or only the document's first line (`\documentclass`, an error once it ran).
-pub const EARLIER: [State; 2] = [State::Preamble, State::Start];
+pub(crate) const EARLIER: [State; 2] = [State::Preamble, State::Start];
+
+/// What a command refused at the run's end read before it, `ask`ed of each state of [`EARLIER`]: the fullest reading.
+/// Once the class is read `\documentclass` is an error that takes a group, and `\LoadClassWithOptions` ends in one.
+pub(crate) fn earlier(ask: impl FnMut(State) -> Option<Probed>) -> Option<Probed> {
+    let read = EARLIER.into_iter().filter_map(ask).filter(|p| p.complete && !p.refused());
+    read.reduce(|a, b| if b.spec.items.len() > a.spec.items.len() { b } else { a })
+}
 
 /// [`probe`] at the run's end. For a command that raises an error alone before reading its arguments, the one at a
 /// state before it ([`EARLIER`]), else (`\caption` outside a float) the first complete probe inside an environment whose
@@ -563,16 +570,12 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     if let Some(found) = known(analysis, sym, State::Inside) {
         return found;
     }
-    let refused = |p: &Option<Probed>| p.as_ref().is_some_and(Probed::refused);
     let bare = probe(analysis, sym, State::End);
-    if !refused(&bare) {
+    if !bare.as_ref().is_some_and(Probed::refused) {
         return bare;
     }
-    let reads = |p: &Option<Probed>| !refused(p) && p.as_ref().is_some_and(|p| p.complete);
-    if analysis.preamble.is_some()
-        && let Some(before) = EARLIER.into_iter().map(|at| probe(analysis, sym, at)).find(reads)
-    {
-        return before;
+    if let Some(before) = earlier(|at| probe(analysis, sym, at)) {
+        return Some(before);
     }
     let cfg = sandbox_config(&analysis.settings);
     let base = Base::of(&cfg, analysis, State::Inside);
@@ -697,11 +700,12 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
 
 /// Whether a call of `sym` looks an argument's text up as a key: one probe call with a marker there, after `groups`
 /// (the call's arguments before it), and whether the code formed a key store's name of it
-/// ([`key_stored`]). True where the run cannot say (no meaning, no budget).
+/// ([`key_stored`]). True where the run cannot say: no budget, or no macro at its end (TikZ's `\fill` is one only inside
+/// a picture, the kernel's is a length).
 pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bool {
     use crate::analysis::roles::{KeyKind, Role, RoleKind, Ty};
     const MARKER: &str = "satexprobekey";
-    if !analysis.env.is_defined(sym) {
+    if analysis.env.meaning(sym).as_macro().is_none() {
         return true;
     }
     let close = if open == '[' { ']' } else { '}' };

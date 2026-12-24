@@ -704,6 +704,29 @@ fn text_a_cut_left_raises_no_extra_brace() {
     }
 }
 
+/// Intuition: a call cut in an `\edef` leaves its caller's code unread: here the rest of a list walk, `,`. Run on
+/// its own, that code wrote a `,` behind the unknown text, an end no text TeX makes has. The definition is unknown
+/// from the cut on instead. In the output routine, where each undecided test takes one arm, the walk ends in a cut.
+#[test]
+fn a_cut_in_an_expansion_leaves_no_code_of_its_caller() {
+    let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \chardef\zero=0
+        \count1=\pdfuniformdeviate 100 \marks\count1{a,b}\setbox\count1\hbox{}\setbox2\vsplit\count1 to 1pt
+        \edef\unsure{\splitfirstmarks0 }\def\empty{}\def\stop{\stop}\def\first#1#2{#1}\def\second#1#2{#2}
+        \def\trim#1,{\ifx\empty#1\empty\expandafter\first\else\expandafter\second\fi{\trim}{\zero{#1}}}
+        \def\item#1{\unexpanded{\it{#1}}}
+        \def\map#1{\ifx\stop#1\expandafter\first\else\expandafter\second\fi{}{\item{#1}\next}}
+        \def\next{\expandafter\map\romannumeral\trim}
+        \def\walk#1{\xdef\result{\expandafter\map\romannumeral\trim#1,\stop,}}
+        \output{\expandafter\walk\expandafter{\unsure}\shipout\box255 }\hbox{a}\penalty-10000
+        \def\after{}";
+    let a = Machine::analyze(source, None, &cfg(200_000));
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"recursion-widened"), "no cut: {codes:?}");
+    let result = crate::support::last_body(&a, "result");
+    assert!(!result.is_empty() && !result.trim_end().ends_with(','), "{result}");
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+}
+
 /// A summarized loop never ends the analysis: the input after it (a second file here) is still read.
 #[test]
 fn a_summarized_loop_leaves_the_rest_of_the_document_read() {
@@ -2646,6 +2669,20 @@ fn a_loop_whose_body_is_cut_for_its_unknown_text_is_cut_itself() {
     );
     let a = Machine::analyze(&source, None, &cfg);
     assert!(a.steps < LINE / 10, "{} steps", a.steps);
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+}
+
+/// Intuition: an endless loop that opens a group each pass is in the state of the pass before, only deeper. It is
+/// summarized as one that goes round, and does not run until its choice is out of `limits.site_forks`.
+#[test]
+fn a_loop_that_only_nests_deeper_goes_round() {
+    let cfg = crate::support::bare();
+    let source = format!(
+        "{}\\def\\l{{\\begingroup\\ifnum\\pdfuniformdeviate2=0 \\def\\a{{1}}\\else\\def\\a{{2}}\\fi\\l}}\\l\\def\\after{{}}",
+        crate::support::PRELUDE
+    );
+    let a = Machine::analyze(&source, None, &cfg);
+    assert!(a.forks < u64::from(cfg.limits.site_forks), "{} forks", a.forks);
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 

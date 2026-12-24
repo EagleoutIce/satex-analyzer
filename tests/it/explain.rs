@@ -1657,6 +1657,13 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
         Query::ALL.iter().map(|&(name, query)| (name.to_string(), query::run(&a, query, &Filter::Always))).collect();
     answers.push(("explain".into(), query::explain(&a, &names, false).expect("names").0));
     answers.push(("explain --all".into(), query::explain(&a, &names, true).expect("names").0));
+    // A JSON object has a key: a macro may hold `{"` itself. A `�` may be a byte of a latin-1 file: satex's own marks
+    // stand past U+F0000. Library descriptions say `one of:` in plain words.
+    let own = regex::Regex::new(
+        r#"[\x02\x04\x05\u{F0000}-\u{10FFFF}]|\\u000[245]|unknown digits|unknown name|one of:\[|\{"\w+":|Toks\(|Token \{"#,
+    )
+    .unwrap();
+    let bad = |l: &&str| own.is_match(l);
     let mut wrong = Vec::new();
     for (name, rows) in answers {
         let named = Query::ALL.iter().find(|(n, _)| *n == name).map_or(&[][..], |(_, q)| q.columns());
@@ -1665,15 +1672,9 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
         for (form, text) in
             [("table", table(&records, Links(false), named)), ("fields", fields(&records, Links(false)))]
         {
-            let bad = |l: &&str| {
-                l.contains(['\u{2}', '\u{4}', '\u{5}', '�'])
-                    || ["unknown digits", "unknown name", "one of:", "{\"", "Toks(", "Token {"]
-                        .iter()
-                        .any(|w| l.contains(w))
-            };
             wrong.extend(text.lines().find(bad).map(|l| format!("{name} ({form}): {l}")));
         }
-        wrong.extend(json.lines().find(|l| l.contains("\\u0002")).map(|l| format!("{name} (json): {l}")));
+        wrong.extend(json.lines().find(bad).map(|l| format!("{name} (json): {l}")));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 

@@ -2019,22 +2019,34 @@ fn hover_shows_the_active_definition_and_folds_the_others() {
 
 /// Intuition: a name set anew in each of many environments (a loop's variable) has as many meanings. The hover shows
 /// a few and counts the rest, for `explain` to list.
-/// Bug pinned: the hover on a `\\foreach` variable built a card per value: seconds, and 112 KB.
+/// Set anew in one kind of environment they are one chain of definitions. Either way the value where the cursor is
+/// leads.
+/// Bugs pinned: the hover on a `\\foreach` variable built a card per value: seconds, and 112 KB. The card kept for a name
+/// answered every place, so each `\\each` showed the last value.
 #[test]
 fn a_hover_counts_the_meanings_it_does_not_show() {
-    let set: String =
-        (0..30).map(|n| format!("\\begin{{center}}\\def\\each{{value {n}}}\\each\\end{{center}}\n")).collect();
-    let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{set}\\end{{document}}\n");
-    let (mut server, uri, _, dir) = open_loaded("meanings", &text);
-    let id = server.request(
-        "textDocument/hover",
-        json!({ "textDocument": { "uri": uri }, "position": { "line": 5, "character": 20 } }),
-    );
-    let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
-    assert!(hover.contains("26 more meanings"), "{hover}");
-    assert!(hover.len() < 8000, "{} bytes", hover.len());
-    server.shutdown();
-    let _ = std::fs::remove_dir_all(&dir);
+    for (name, envs, counted) in
+        [("meanings", ["center", "quote"], "26 more meanings"), ("meaning", ["center"; 2], "+28 earlier")]
+    {
+        let set = |n: usize| format!("\\begin{{{0}}}\\def\\each{{value {n}}}\\each\\end{{{0}}}\n", envs[n % 2]);
+        let set: String = (0..30).map(set).collect();
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{set}\\end{{document}}\n");
+        let (mut server, uri, _, dir) = open_loaded(name, &text);
+        // the last one first: its card is not the answer for the others
+        for (line, value) in [(31, "`value 29`"), (5, "`value 3`")] {
+            let id = server.request(
+                "textDocument/hover",
+                json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": 20 } }),
+            );
+            let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+            let leads = hover.split("#### ").next().unwrap_or_default();
+            assert!(leads.contains(value), "{hover}");
+            assert!(hover.contains(counted) || line == 31, "{hover}");
+            assert!(hover.len() < 8000, "{} bytes", hover.len());
+        }
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// What a quantity is, from the knowledge base, under the hover of a command
@@ -8769,7 +8781,15 @@ fn a_package_the_text_loads_already_is_not_added_again() {
             .map(str::to_string)
             .collect()
     };
-    let before = complete(&mut server, &uri, 2, 8);
+    // no answer waits for the installation's index: a list made without it says it is incomplete
+    let since = std::time::Instant::now();
+    let before = loop {
+        let items = complete(&mut server, &uri, 2, 8);
+        if labels(&items).contains(&"textcolor") || since.elapsed().as_secs() > 60 {
+            break items;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     assert_eq!(loads(&before), ["\\usepackage{xcolor}"], "{:?}", labels(&before));
     let edited = text.replace("\\begin{document}", "\\usepackage{xcolor}\n\\begin{document}");
     server.notify(
@@ -10028,7 +10048,9 @@ fn a_write_of_several_names_tries_each_package_once() {
     }
     let after = applied(&written, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[]);
     let loads: Vec<&str> = after.lines().filter(|l| l.starts_with("\\usepackage")).collect();
-    assert!(loads.len() == asked && loads.contains(&"\\usepackage{lipsum}"), "{after}");
+    // hyperref changes `\\xspace` for its bookmarks and is loaded more: no name comes from there
+    let own = ["\\usepackage{lipsum}", "\\usepackage{xspace}"];
+    assert!(loads.len() == asked && own.iter().all(|l| loads.contains(l)), "{after}");
     let made: usize = trial_loads(&server.shutdown()).iter().sum();
     assert!(made <= asked, "{made} loads for {asked} names");
     std::fs::remove_dir_all(dir).ok();

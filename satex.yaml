@@ -100,7 +100,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
   internal: ['@', '^__', '_.*:']  # names matching these patterns count as internal: hidden in completion, private to lints
     #! affects: output
     #! example: add `'^my@'` to hide your package's helper macros
-  definers: ['NewDocumentEnvironment', 'NewDocumentEnvironment end', 'RenewDocumentEnvironment', 'RenewDocumentEnvironment end', 'ProvideDocumentEnvironment', 'ProvideDocumentEnvironment end', 'DeclareDocumentEnvironment', 'DeclareDocumentEnvironment end']  # commands that define the name written after them, like \newcommand, besides those the runs show (`X end`: also `end` + the name)
+  definers: ['NewDocumentEnvironment', 'NewDocumentEnvironment end', 'RenewDocumentEnvironment', 'RenewDocumentEnvironment end', 'ProvideDocumentEnvironment', 'ProvideDocumentEnvironment end', 'DeclareDocumentEnvironment', 'DeclareDocumentEnvironment end', 'NewDocumentCommand', 'NewExpandableDocumentCommand', 'RenewDocumentCommand', 'RenewExpandableDocumentCommand', 'ProvideDocumentCommand', 'ProvideExpandableDocumentCommand', 'DeclareDocumentCommand', 'DeclareExpandableDocumentCommand']  # commands that define the name written after them, like \newcommand, besides those the runs show (`X end`: also `end` + the name)
     #! affects: precision
     #! example: `definers: ['\defmacro']`
     #! example: `\defmacro\foo{...}` then counts as a definition of `\foo`
@@ -293,7 +293,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
     unloaded_min: 3  # letters typed before names of packages not loaded are offered
       #! affects: output, speed
       #! example: `unloaded_min: 1`
-    unloaded_seed: {tikzpicture: tikz, \tikz: tikz, \usetikzlibrary: tikz, \includegraphics: graphicx, \resizebox: graphicx, \rotatebox: graphicx, \scalebox: graphicx}  # names whose package the index cannot tell (pgf defines with \def in a .code.tex file; graphicx reads the keys of graphics' commands), commands with their backslash. Used where installed
+    unloaded_seed: {}  # names of yours whose package the installation's index does not tell, commands with their backslash, each with the package to load. Used where installed
       #! affects: output
       #! example: `unloaded_seed+: {\pgfplotsset: pgfplots}`
     math_depth: 2  # expansions a command's body is followed to find math-only material (\over, a \mathchardef), which ranks it first in math
@@ -878,7 +878,7 @@ lua:  # \directlua code, run by satex's own Lua 5.3 with no io, os or debug libr
     #! affects: precision, speed
     #! example: `outcomes: 1`: `\directlua{if os.clock() > 1 then tex.print("a") end}` prints something unknown
     #! plugin: lua_run
-  environment: ["TEX*", SOURCE_DATE_EPOCH, FORCE_SOURCE_DATE, OSFONTDIR, LANG, "LC_*"]  # the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them
+  environment: ["TEX*", "LUAOTFLOAD_*", SOURCE_DATE_EPOCH, FORCE_SOURCE_DATE, OSFONTDIR, LANG, "LC_*"]  # the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them
     #! affects: precision
     #! example: `environment+: [MY_FLAG]`
     #! plugin: lua_run
@@ -962,7 +962,7 @@ lsp:  # how satex lsp serves an editor
   files_check_ms: 2000  # how often an idle server looks whether a file its findings stand on changed on disk. 0 only listens to the editor
     #! affects: soundness, speed
     #! example: `0`: a file another program changes is seen once the editor tells of it, or at the next edit
-  ahead_ms: 15000  # how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead
+  ahead_ms: 2000  # how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead
     #! affects: speed
     #! example: `0`: a laptop on battery computes a hover only when asked for it
   # port: 2087  # a TCP port to serve on instead of stdio. Only your own config sets it

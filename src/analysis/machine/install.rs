@@ -924,8 +924,6 @@ will look undefined",
         // Definitions and uses belong to the kernel, but diagnostics about its reading do not. The
         // budget restarts for the document.
         self.halted = false;
-        // A cached kernel run has not learnt the counter namespace yet either. Both learn it alike.
-        self.counter_namespace = None;
         self.out.exhausted = false;
         self.rebase_steps(0);
         (self.out.load_steps, self.out.served_steps) = (0, 0);

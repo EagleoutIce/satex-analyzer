@@ -132,3 +132,32 @@ test("a kept file's folder is made", () => {
   const dir = mkdtempSync(join(tmpdir(), 'satex-keep-'));
   try { keep(join(dir, 'target/e2e/times.json'), '{}'); assert.equal(readFileSync(join(dir, 'target/e2e/times.json'), 'utf8'), '{}'); } finally { rmSync(dir, { recursive: true }); }
 });
+
+// One rule writes the arguments of a command taken before they were known, for the editor and the pages: a second copy
+// left the pages writing `\subsection` bare after the editor was right.
+test('the arguments said late are written by one function, in the editor and on the pages', async () => {
+  assert.equal(src.split(/\bargumentsLate\(/).length - 1, 1, 'one place decides the change');
+  assert.match(body('const commandApply = (item) =>'), /argumentsLater\(i, editorPlace\(v\)\)/);
+  assert.match(body('function pdfMenuApply(item, from, now = false)'), /argumentsLater\(item, pagesPlace\)/);
+  assert.match(body('function pdfMenuDraw()'), /askAhead\(/);
+  const { argumentsLate, itemWriting } = self.satexViews.complete;
+  const make = new Function('uri', 'insertionOf', 'argumentsLate', 'itemWriting', 'pendingRun', 'setTimeout', `const running = 0; ${body('function argumentsLater(i, place')}}; return argumentsLater;`);
+  const run = async (said, typed, moved = false) => {
+    let text = '\\subsection', at = text.length, asked = 0;
+    const place = {
+      seen: () => ({ text, at }),
+      turn: (f) => f(),
+      write: (l) => { text = text.slice(0, l.from) + l.insert + text.slice(l.to); at = l.caret; },
+    };
+    // the first answers come while a run goes on
+    const later = make(() => moved && asked ? 'other' : 'file', async () => { if (!asked) { text += typed; at = text.length; } return said[Math.min(asked++, said.length - 1)]; }, argumentsLate, itemWriting, () => asked < said.length, (f) => f());
+    later({ label: 'subsection' }, place);
+    for (let k = 0; k < 20; k++) await null;
+    return `${text.slice(0, at)}|${text.slice(at)}`;
+  };
+  assert.equal(await run(['subsection{$1}$0'], ''), '\\subsection{|}');
+  assert.equal(await run([null, null, 'subsection{$1}$0'], 'Q'), '\\subsection{Q|}');
+  assert.equal(await run([null], 'Q'), '\\subsectionQ|', 'nothing said: as written');
+  assert.equal(await run(['subsection{$1}$0'], '{Q'), '\\subsection{Q|', 'the person writes them');
+  assert.equal(await run(['subsection{$1}$0'], '', true), '\\subsection|', 'another file is open');
+});

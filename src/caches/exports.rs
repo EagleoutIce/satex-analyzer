@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 12;
+const VERSION: u32 = 14;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
@@ -18,6 +18,10 @@ pub struct Exports {
     pub files: Vec<String>,
     /// Name (no backslash) to defining files.
     defines: HashMap<String, Vec<u32>>,
+    /// Name to those of its `defines` that define it only inside a group: in the body of another command, or in code
+    /// run later (hyperref's `\\let\\xspace` for bookmarks). None is the package a name comes from where another file
+    /// defines it outside one.
+    inner: HashMap<String, Vec<u32>>,
     /// Name a document can write (no `@`, `_`, `:`) to files where it stands right after a
     /// command starting its line that the index knows as no definer (url's `\\DeclareUrlCommand\\url`).
     /// Candidates a run confirms.
@@ -26,6 +30,14 @@ pub struct Exports {
     /// Name to the arguments its definition reads where that is known (empty: none), per defining file, as
     /// [`crate::queries::query::arg_letters`] writes them (`om`).
     takes: HashMap<String, Vec<(u32, String)>>,
+    /// Package to the one it is a part of ([`Exports::whole`]).
+    wholes: HashMap<u32, String>,
+    /// Package to the packages that replace it, in the shipped index ([`Exports::wider`]).
+    #[serde(skip)]
+    replaced: HashMap<u32, Vec<String>>,
+    /// Per file, how many names a document can write it defines, and whether one of them is its own alone. Made once.
+    #[serde(skip)]
+    widths: std::sync::OnceLock<Vec<(u32, bool)>>,
     /// Per name, the shipped index's other packages that may provide it (`+name` in `exports.tsv`).
     #[serde(skip)]
     alternatives: HashMap<String, Vec<u32>>,
@@ -61,8 +73,8 @@ pub fn written(
             let text = path(file).and_then(|p| crate::util::read_to_string(p).ok()).unwrap_or_default();
             let (tokens, names) = tokenize(&text);
             let mut lines = Lines::default();
-            for (line, cmd, name, _) in pairs(&tokens, &names) {
-                lines.entry(line).or_default().insert((names.name(cmd).into(), name));
+            for (at, cmd, name, _) in pairs(&tokens, &names) {
+                lines.entry(tokens[at].span.line).or_default().insert((names.name(cmd).into(), name));
             }
             lines
         });
@@ -120,11 +132,12 @@ fn tokenize(text: &str) -> (Vec<crate::engine::tex::Token>, crate::engine::tex::
 }
 
 /// Each control sequence with the name after it, past `{`, `*` and spaces (`\\newcommand*{\\x}`),
-/// or the word braced right after it (`\\newenvironment{align*}`), the line it stands on, and the token after it.
+/// or the word braced right after it (`\\newenvironment{align*}`), the place of its
+/// token, and of the one after the name.
 fn pairs<'a>(
     tokens: &'a [crate::engine::tex::Token],
     names: &'a crate::engine::tex::Interner,
-) -> impl Iterator<Item = (u32, crate::engine::tex::Sym, String, usize)> + 'a {
+) -> impl Iterator<Item = (usize, crate::engine::tex::Sym, String, usize)> + 'a {
     use crate::engine::tex::{Catcode, Tok};
     tokens.iter().enumerate().filter_map(|(i, t)| {
         let Tok::Cs(cmd) = t.tok else { return None };
@@ -145,14 +158,13 @@ fn pairs<'a>(
             // a control character or a bad byte makes no name anyone types
             Tok::Cs(name) => {
                 let name = names.name(name);
-                (!name.contains(|c: char| c.is_control() || c == '\u{fffd}'))
-                    .then(|| (t.span.line, cmd, name.to_string(), k + 1))
+                (!name.contains(|c: char| c.is_control() || c == '\u{fffd}')).then(|| (i, cmd, name.to_string(), k + 1))
             }
             // a word of letters and others closed right after it: no argument made of code
             Tok::Chr(_, Catcode::Letter | Catcode::Other) if braced => {
                 let word = letters(tokens[k..].iter());
                 let end = k + word.chars().count();
-                matches!(tokens.get(end)?.tok, Tok::Chr(_, Catcode::End)).then(|| (t.span.line, cmd, word, end))
+                matches!(tokens.get(end)?.tok, Tok::Chr(_, Catcode::End)).then(|| (i, cmd, word, end))
             }
             _ => None,
         }
@@ -202,15 +214,17 @@ impl Exports {
         let position: HashMap<String, u32> =
             found.iter().enumerate().map(|(i, (name, _))| (name.clone(), i as u32)).collect();
         let code: HashMap<String, PathBuf> = code.into_iter().collect();
+        let mut firm: Vec<Vec<u32>> = Vec::new();
         let definers: HashSet<&str> = definers.iter().map(String::as_str).collect();
         for (i, (name, path)) in found.iter().enumerate() {
             exports.files.push(name.clone());
             let Ok(bytes) = crate::util::read(path) else {
                 exports.loads.push(Vec::new());
+                firm.push(Vec::new());
                 continue;
             };
             let text = String::from_utf8_lossy(&bytes);
-            let (mut defined, loaded, mentioned) = scan(&text, &definers);
+            let (mut defined, loaded, mentioned, mut outer) = scan(&text, &definers);
             if name.ends_with(".code.tex") {
                 defined.extend(declared(&text).into_iter().map(|n| (n, String::new())));
             }
@@ -218,14 +232,16 @@ impl Exports {
                 defined.push((format!("mathfont:{stem}"), String::new()));
             }
             // what the code files it inputs define is the package's own, as far as they input more
-            let mut inputs: Vec<String> = loaded.iter().filter(|l| l.ends_with(".code.tex")).cloned().collect();
+            let mut inputs: Vec<String> =
+                loaded.iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")).cloned().collect();
             let mut read: HashSet<String> = HashSet::default();
             while let Some(input) = inputs.pop() {
                 let Some(path) = code.get(&input).filter(|_| read.insert(input.clone())) else { continue };
                 let Ok(bytes) = crate::util::read(path) else { continue };
-                let (more, also, _) = scan(&String::from_utf8_lossy(&bytes), &definers);
+                let (more, also, _, out) = scan(&String::from_utf8_lossy(&bytes), &definers);
                 defined.extend(more);
-                inputs.extend(also.into_iter().filter(|l| l.ends_with(".code.tex")));
+                outer.extend(out);
+                inputs.extend(also.into_iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")));
             }
             // the last definition of a name in the file counts, as in TeX
             for (name, args) in defined.iter().rev().filter(|(n, a)| !a.is_empty() && !n.contains(['@', '_', ':'])) {
@@ -234,8 +250,12 @@ impl Exports {
                     known.push((i as u32, args.clone()));
                 }
             }
-            let defined = defined.into_iter().map(|(name, _)| name).collect();
-            for (into, names) in [(&mut exports.defines, defined), (&mut exports.mentions, mentioned)] {
+            let defined: Vec<String> = defined.into_iter().map(|(name, _)| name).collect();
+            // a declared `arrow:Kite` is no definition, wherever it stands
+            let inner = defined.iter().filter(|n| !outer.contains(*n) && !n.contains(':')).cloned().collect();
+            for (into, names) in
+                [(&mut exports.defines, defined), (&mut exports.inner, inner), (&mut exports.mentions, mentioned)]
+            {
                 for name in names {
                     let files = into.entry(name).or_default();
                     if files.last() != Some(&(i as u32)) {
@@ -243,7 +263,11 @@ impl Exports {
                     }
                 }
             }
-            exports.loads.push(loaded.iter().filter_map(|l| position.get(l).copied()).collect());
+            let at = |always: bool| {
+                loaded.iter().filter(move |(_, firm)| *firm || !always).filter_map(|(l, _)| position.get(l).copied())
+            };
+            exports.loads.push(at(false).collect());
+            firm.push(at(true).collect());
         }
         // the OpenType math fonts (`\setmathfont`): one file a family, its regular face where it has one
         let mut families: HashMap<String, (u32, bool)> = HashMap::default();
@@ -264,6 +288,7 @@ impl Exports {
         for (family, (i, _)) in families {
             exports.defines.insert(format!("mathfont:{family}"), vec![i]);
         }
+        exports.wholes = exports.parts(&firm);
         if let Some(file) = file {
             super::keep(&file, &exports);
         }
@@ -336,14 +361,21 @@ impl Exports {
     /// How widely `name` is used, as far as the installation says: the loads of the most loaded file defining it.
     pub fn fame(&self, name: &str) -> usize {
         let count = self.load_counts();
-        self.defines.get(name).into_iter().flatten().map(|&f| count[f as usize]).max().unwrap_or(0)
+        self.definers_of(name).map(|f| count[f as usize]).max().unwrap_or(0)
+    }
+
+    /// The files defining `name`, those that do so outside a group where some do ([`Exports::inner`]).
+    fn definers_of(&self, name: &str) -> impl Iterator<Item = u32> + '_ {
+        let all = self.defines.get(name).map_or(&[][..], Vec::as_slice);
+        let inner = self.inner.get(name).map_or(&[][..], Vec::as_slice);
+        let inner = if inner.len() < all.len() { inner } else { &[] };
+        all.iter().copied().filter(move |f| !inner.contains(f))
     }
 
     /// The package defining `name` itself, the one most files load (directly or through others)
     /// when several do: the likely provider (`graphics` for `\includegraphics`, not adjustbox).
     pub fn provider(&self, name: &str) -> Option<String> {
-        let files = self.defines.get(name)?;
-        let best = (files.iter().copied())
+        let best = (self.definers_of(name))
             .filter(|&f| self.package(f))
             .map(|f| (self.users(f), std::cmp::Reverse(&self.files[f as usize]), f))
             .max()?;
@@ -381,33 +413,81 @@ impl Exports {
         ranked.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
     }
 
+    /// The package `package` is a part of, the one documents load to get it: it always loads `package`, changes its
+    /// inside, and is loaded far more (graphicx for graphics, soul for soul-ori, caption for caption3).
+    pub fn whole(&self, package: &str) -> Option<&str> {
+        let own = self.position().get(&format!("{package}.sty"))?;
+        self.wholes.get(own).map(|f| f.trim_end_matches(".sty"))
+    }
+
+    /// [`Exports::whole`] of every package that has one, from the loads each file makes whatever its options (`firm`).
+    /// It defines a name again that only files building on the part define: a package that merely uses another
+    /// (geometry and keyval) does not.
+    fn parts(&self, firm: &[Vec<u32>]) -> HashMap<u32, String> {
+        /// How many times as many files load the whole as load the part themselves.
+        const FAR: usize = 4;
+        let count = self.load_counts();
+        // each part's candidates, and the files building on it
+        let mut pairs: HashMap<u32, (Vec<u32>, HashSet<u32>)> = HashMap::default();
+        for (whole, parts) in firm.iter().enumerate() {
+            let far = |&&part: &&u32| part as usize != whole && count[whole] >= FAR * count[part as usize];
+            for &part in parts.iter().filter(far).filter(|&&p| self.package(p) && self.package(whole as u32)) {
+                let users = || (Vec::new(), closure(self.loaded_by(), vec![part], usize::MAX));
+                pairs.entry(part).or_insert_with(users).0.push(whole as u32);
+            }
+        }
+        let mut inside: HashSet<(u32, u32)> = HashSet::default();
+        for files in self.defines.values().filter(|files| files.len() > 1) {
+            for part in files {
+                let Some((wholes, users)) = pairs.get(part) else { continue };
+                // an old release beside it (`graphics-2017-06-25.sty`) is no other definer
+                let old = |f: u32| self.files[f as usize].ends_with(".sty") && !self.package(f);
+                let mut again = wholes.iter().filter(|w| files.contains(w)).peekable();
+                if again.peek().is_some() && files.iter().all(|&f| users.contains(&f) || old(f)) {
+                    inside.extend(again.map(|w| (*part, *w)));
+                }
+            }
+        }
+        let mut out: HashMap<u32, (usize, std::cmp::Reverse<&String>)> = HashMap::default();
+        for (part, whole) in inside {
+            let this = (count[whole as usize], std::cmp::Reverse(&self.files[whole as usize]));
+            let best = out.entry(part).or_insert(this);
+            *best = (*best).max(this);
+        }
+        out.into_iter().map(|(part, (_, whole))| (part, whole.0.clone())).collect()
+    }
+
     /// The other packages defining `name` themselves, and every name `package` defines plus more,
     /// so each fits where `package` does (xcolor for color's `\\textcolor`). Most loaded first.
     pub fn wider(&self, package: &str, name: &str) -> Vec<String> {
-        let public = |n: &str| !n.contains(['@', '_', ':']);
         let Some(&own) = self.position().get(&format!("{package}.sty")) else { return Vec::new() };
+        if let Some(shipped) = self.replaced.get(&own) {
+            return shipped.iter().map(|f| f.trim_end_matches(".sty").to_string()).collect();
+        }
+        // a name of its own alone: no other package defines all it does
+        let widths = self.widths();
+        if widths[own as usize].1 {
+            return Vec::new();
+        }
         let definers = self.defines.get(name).into_iter().flatten().copied();
-        // how many public names each defines beyond `package`'s; one that lacks any of those is out
-        let mut fits: Vec<(u32, usize)> = definers
+        let mut fits: Vec<u32> = definers
             .filter(|&f| f != own && self.package(f))
             // one that requires `package` itself builds on it, it does not replace it (tcolorbox loads
             // tikz); a load further down may hang on an option (xcolor's `table` loads colortbl, color)
             .filter(|&f| !self.loads[f as usize].contains(&own))
-            .map(|f| (f, 0))
+            // more than `package`: a copy of it (`color-ltx`) is no other choice
+            .filter(|&f| widths[f as usize].0 > widths[own as usize].0)
             .collect();
-        // most names have no other definer: the index is read only for the few that have
+        // one that lacks any of its names is out; most have none, and the index is read only for the few that do
+        for (_, files) in self.defines.iter().filter(|(n, files)| files.contains(&own) && writable(n)) {
+            if fits.is_empty() {
+                break;
+            }
+            fits.retain(|f| files.contains(f));
+        }
         if fits.is_empty() {
             return Vec::new();
         }
-        for (_, files) in self.defines.iter().filter(|(n, _)| public(n)) {
-            if files.contains(&own) {
-                fits.retain(|(f, _)| files.contains(f));
-            } else {
-                fits.iter_mut().filter(|(f, _)| files.contains(f)).for_each(|(_, more)| *more += 1);
-            }
-        }
-        // more than `package`: a copy of it (`color-ltx`) is no other choice
-        let fits: Vec<u32> = fits.into_iter().filter(|&(_, more)| more > 0).map(|(f, _)| f).collect();
         // a file another one loads is that one's part (xcolor's rollback copy `xcolor-2022-06-12`)
         let reached: HashSet<u32> =
             fits.iter().chain([&own]).flat_map(|&g| self.reach(g).into_iter().filter(move |&f| f != g)).collect();
@@ -417,6 +497,20 @@ impl Exports {
             .collect();
         out.sort();
         out.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
+    }
+
+    fn widths(&self) -> &[(u32, bool)] {
+        self.widths.get_or_init(|| {
+            let mut widths = vec![(0, false); self.files.len()];
+            for (_, files) in self.defines.iter().filter(|(n, _)| writable(n)) {
+                for &f in files {
+                    let (names, alone) = &mut widths[f as usize];
+                    *names += 1;
+                    *alone |= files.len() == 1;
+                }
+            }
+            widths
+        })
     }
 
     /// Whether `file` is a package to load by its name: no old release kept beside it for LaTeX's
@@ -487,8 +581,9 @@ impl Exports {
     }
 
     /// The index of [`Exports::names`], one file a line: `file<TAB>name<TAB>name…`, `#n` after the file how many load it.
-    /// Each name has one defining file, and `#om` after it the arguments it reads (`#`: none; no `#`: not known);
-    /// `+name` names another package that may provide it.
+    /// After the count its whole and the packages that replace it: `graphics.sty#46#graphicx.sty`,
+    /// `color.sty#178##xcolor.sty,…`. Each name has one defining file, and `#om` after it the arguments it reads (`#`:
+    /// none; no `#`: not known); `+name` names another package that may provide it.
     pub fn of_names(text: &str) -> Exports {
         let mut exports = Exports { version: VERSION, ..Exports::default() };
         let mut counts = Vec::new();
@@ -496,8 +591,15 @@ impl Exports {
             let mut fields = line.split('\t');
             let Some(file) = fields.next() else { continue };
             let i = exports.files.len() as u32;
-            let (file, count) = file.split_once('#').unwrap_or((file, "0"));
-            counts.push(count.parse().unwrap_or(0));
+            let mut fields_of = file.split('#');
+            let file = fields_of.next().unwrap_or_default();
+            counts.push(fields_of.next().and_then(|n| n.parse().ok()).unwrap_or(0));
+            if let Some(whole) = fields_of.next().filter(|w| !w.is_empty()) {
+                exports.wholes.insert(i, whole.to_string());
+            }
+            if let Some(wider) = fields_of.next() {
+                exports.replaced.insert(i, wider.split(',').map(str::to_string).collect());
+            }
             exports.files.push(file.to_string());
             exports.loads.push(Vec::new());
             for name in fields {
@@ -530,7 +632,7 @@ impl Exports {
     /// shows none. The body may read on (`\\includegraphics` declares nothing), so that is no "takes none".
     pub fn arguments(&self, name: &str, package: &str) -> Option<&str> {
         let known = self.takes.get(name)?;
-        let own = self.position().get(&format!("{package}.sty")).copied();
+        let own = [".sty", ".cls"].iter().find_map(|ext| self.position().get(&format!("{package}{ext}")).copied());
         let reach = own.map(|f| self.reach(f)).unwrap_or_default();
         let of = known.iter().find(|(f, _)| Some(*f) == own).or_else(|| known.iter().find(|(f, _)| reach.contains(f)));
         // the shipped index names one file a name, its package's own
@@ -538,11 +640,11 @@ impl Exports {
         of.or_else(only).map(|(_, args)| args.as_str())
     }
 
-    /// The names `keep` takes that one of `packages`, or what it loads, defines, each with that package
-    /// (`pair`: environments only).
-    pub fn brought(&self, packages: &[String], keep: impl Fn(&str) -> bool, pair: bool) -> Vec<(String, String)> {
-        let reach: Vec<(&String, HashSet<u32>)> = (packages.iter())
-            .filter_map(|p| Some((p, self.reach(*self.position().get(&format!("{p}.sty"))?))))
+    /// The names `keep` takes that one of `files` (packages, a class), or what it loads, defines, each with that
+    /// package or class (`pair`: environments only).
+    pub fn brought(&self, files: &[String], keep: impl Fn(&str) -> bool, pair: bool) -> Vec<(String, String)> {
+        let reach: Vec<(&str, HashSet<u32>)> = (files.iter())
+            .filter_map(|f| Some((f.rsplit_once('.')?.0, self.reach(*self.position().get(f)?))))
             .collect();
         if reach.is_empty() {
             return Vec::new();
@@ -712,8 +814,49 @@ fn takes(tokens: &[crate::engine::tex::Token]) -> String {
     if depth == 0 && cat(rest.peek(), Catcode::Begin) { out } else { String::new() }
 }
 
-/// What [`scan`] reads: names defined, each with the arguments its definition shows ([`takes`]), files loaded, names mentioned.
-type Scanned = (Vec<(String, String)>, Vec<String>, Vec<String>);
+/// Whether a document writes `name`: no letter of a package's inside.
+fn writable(name: &str) -> bool {
+    !name.contains(['@', '_', ':'])
+}
+
+/// What [`scan`] reads: names defined, each with the arguments its definition shows ([`takes`]), files loaded, each with
+/// whether it always is ([`levels`]), names mentioned, and those of the defined names a definition outside every group
+/// makes.
+type Scanned = (Vec<(String, String)>, Vec<(String, bool)>, Vec<String>, HashSet<String>);
+
+/// Of each token, whether it stands outside every group (an option's code, a macro's body), and whether it also stands
+/// in no branch of a switch the file made itself (`\\newif\\ifHy@backref`, set by an option), so it is run whenever the file
+/// is read. What tests the engine or the format (soul's `\\ifx\\documentclass\\@undefined`) counts as always.
+fn levels(tokens: &[crate::engine::tex::Token], names: &crate::engine::tex::Interner) -> Vec<(bool, bool)> {
+    use crate::engine::tex::{Catcode, Tok};
+    let is = |at: usize, of: &[&str]| tokens[at].cs().is_some_and(|cs| of.contains(&names.name(cs)));
+    let switches: HashSet<crate::engine::tex::Sym> =
+        (1..tokens.len()).filter(|&i| is(i - 1, &["newif"])).filter_map(|i| tokens[i].cs()).collect();
+    // the conditionals open outside groups, true for a switch
+    let (mut open, mut depth): (Vec<bool>, usize) = (Vec::new(), 0);
+    let mut out = Vec::with_capacity(tokens.len());
+    for (i, t) in tokens.iter().enumerate() {
+        out.push((depth == 0, depth == 0 && !open.contains(&true)));
+        match t.tok {
+            Tok::Chr(_, Catcode::Begin) => depth += 1,
+            // one group closed too often leaves the file's own level, not a level below it
+            Tok::Chr(_, Catcode::End) => depth = depth.saturating_sub(1),
+            Tok::Cs(cs) if depth == 0 => {
+                let name = names.name(cs);
+                // `\\newif\\ifx`, `\\let\\ifx`, and `\\ifthenelse{` open none
+                let given = i > 0 && is(i - 1, &["newif", "let"]);
+                let call = tokens.get(i + 1).is_some_and(|t| matches!(t.tok, Tok::Chr(_, Catcode::Begin)));
+                if name == "fi" {
+                    open.pop();
+                } else if name.starts_with("if") && !given && !call {
+                    open.push(switches.contains(&cs));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
 
 /// Names defined after one of `definers`, files loaded, and the names a document can write that
 /// stand after another command that starts its line.
@@ -734,12 +877,17 @@ fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
     }
     // a primitive that is no definer defines nothing (`\ifx\undefined`)
     let primitives = crate::engine::builtins::primitive_names(crate::project::config::Engine::PdfTeX);
-    let (mut defined, mut mentioned) = (Vec::new(), Vec::new());
-    for (line, cmd, name, after) in pairs(&tokens, &names) {
+    let (mut defined, mut mentioned, mut outer) = (Vec::new(), Vec::new(), HashSet::default());
+    let levels = levels(&tokens, &names);
+    for (at, cmd, name, after) in pairs(&tokens, &names) {
+        let line = tokens[at].span.line;
         match made.get(names.name(cmd)) {
             Some(prefixes) => {
                 let args = takes(&tokens[after.min(tokens.len())..]);
                 let args = |p: &str| if p.is_empty() { args.clone() } else { String::new() };
+                if levels[at].0 {
+                    outer.extend(prefixes.iter().map(|p| format!("{p}{name}")));
+                }
                 defined.extend(prefixes.iter().map(|p| (format!("{p}{name}"), args(p))));
             }
             None if first.get(&line) == Some(&Some(cmd))
@@ -769,7 +917,7 @@ fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
                     };
                     let name = if braced.is_empty() { bare() } else { braced };
                     if name.ends_with(".code.tex") {
-                        loaded.push(name.trim().to_string());
+                        loaded.push((name.trim().to_string(), levels[i].1));
                     }
                     continue;
                 }
@@ -777,9 +925,9 @@ fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
             },
             _ => continue,
         };
-        loaded.extend(group(&tokens[i + 1..]).split(',').map(|n| format!("{}{ext}", n.trim())));
+        loaded.extend(group(&tokens[i + 1..]).split(',').map(|n| (format!("{}{ext}", n.trim()), levels[i].1)));
     }
-    (defined, loaded, mentioned)
+    (defined, loaded, mentioned, outer)
 }
 
 /// The kinds of names a pgf or TikZ library declares besides macros, as [`declared`] records them.
@@ -855,8 +1003,12 @@ fn group(tokens: &[crate::engine::tex::Token]) -> String {
 #[cfg(test)]
 mod tests {
     /// What a scan reads, its names without their arguments.
-    fn names((defined, loaded, mentioned): super::Scanned) -> (Vec<String>, Vec<String>, Vec<String>) {
-        (defined.into_iter().map(|(name, _)| name).collect(), loaded, mentioned)
+    fn names((defined, loaded, mentioned, _): super::Scanned) -> (Vec<String>, Vec<String>, Vec<String>) {
+        (
+            defined.into_iter().map(|(name, _)| name).collect(),
+            loaded.into_iter().map(|(name, _)| name).collect(),
+            mentioned,
+        )
     }
 
     /// The arguments a definition declares are read off its text, for the insertion of a name whose package no run
@@ -880,7 +1032,7 @@ mod tests {
         let e2 = super::Exports::of_names("rare.sty\tgeografi\ngeometry.sty#90\tgeometry\n");
         assert_eq!([e2.fame("geometry"), e2.fame("geografi")], [90, 0], "the shipped counts");
         let x = vec![("one".to_string(), "x".to_string())];
-        assert_eq!(e.brought(&["x".into()], |n| n.contains('o') && n.ends_with('e'), false), x);
+        assert_eq!(e.brought(&["x.sty".into()], |n| n.contains('o') && n.ends_with('e'), false), x);
     }
 
     /// The names a file defines depend on the definers asked with: a run that knows `\newcommand`
@@ -896,6 +1048,24 @@ mod tests {
         assert!(super::defined_in(&file, &def, "b") && !super::defined_in(&file, &def, "a"));
         assert!(super::defined_in(&file, &both, "a"), "the second set's answer, not the first's");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// Intuition: a package that changes a name for a moment, in another command's body, is not where the name comes from.
+    /// Bug pinned: `\\xspace` typed or pasted added hyperref, which lets it to something else for bookmarks and is
+    /// loaded more than xspace.
+    #[test]
+    fn a_name_comes_from_where_it_is_defined_for_good() {
+        let definers = ["def", "let", "DeclareRobustCommand"].into_iter().collect();
+        let hyper = "\\def\\marks#1{\\begingroup\\let\\xspace\\none}\\def\\href{}";
+        let (defined, _, _, outer) = super::scan(hyper, &definers);
+        let is = |n: &str| (defined.iter().any(|d| d.0 == n), outer.contains(n));
+        assert_eq!([is("marks"), is("xspace"), is("href")], [(true, true), (true, false), (true, true)]);
+        let mut e = super::Exports::of_names("hyperref.sty#443\thref\nxspace.sty#30\tother\n");
+        e.defines.insert("xspace".into(), vec![0, 1]);
+        e.defines.insert("only".into(), vec![0]);
+        e.inner.extend([("xspace".into(), vec![0]), ("only".into(), vec![0])]);
+        assert_eq!([e.package_for("xspace"), e.package_for("only")], [Some("xspace".into()), Some("hyperref".into())]);
+        assert_eq!(e.fame("xspace"), 30);
     }
 
     /// A control character or bad byte after a backslash is no macro name, so the names table
@@ -995,6 +1165,55 @@ mod tests {
         }
         assert!(e.wider("tikz", "tikzpicture").is_empty(), "{:?}", e.wider("tikz", "tikzpicture"));
         assert_eq!(e.wider("color", "textcolor"), ["xcolor"]);
+    }
+
+    /// A package another one always loads, changes inside and is loaded far more than is that one's part (graphics of
+    /// graphicx). One that only uses it (geometry and keyval), or that an option loads (hyperref and backref), is not
+    /// the whole. Pins graphicx named in a setting for four commands, and `\\hl` loading soul-ori.
+    #[test]
+    fn a_part_is_loaded_through_its_whole() {
+        let files = ["part.sty", "part-2017-06-25.sty", "whole.sty", "user.sty", "option.sty", "a.sty"];
+        let mut e = super::Exports { files: files.map(String::from).to_vec(), ..Default::default() };
+        // each of the rest is loaded by eight files, `part` by three and by those
+        let more = 8;
+        e.files.extend((0..more).map(|i| format!("doc{i}.sty")));
+        e.loads = vec![vec![], vec![], vec![0], vec![0], vec![], vec![0]];
+        e.loads.extend((0..more).map(|_| vec![2, 3, 4]));
+        e.loads[4] = vec![5];
+        for (name, at) in
+            [("draw", vec![0, 1]), ("in@side", vec![0, 1, 2]), ("tmp@", vec![0, 3, 4]), ("a@b", vec![4, 5])]
+        {
+            e.defines.insert(name.to_string(), at);
+        }
+        let mut firm = e.loads.clone();
+        firm[4].clear();
+        assert_eq!(e.load_counts()[..5], [3, 0, 8, 8, 8]);
+        assert!(e.parts(&firm).is_empty(), "not far more");
+        e.loads[5].clear();
+        firm[5].clear();
+        e.load_counts = Default::default();
+        e.loaded_by = Default::default();
+        e.wholes = e.parts(&firm);
+        assert_eq!([e.whole("part"), e.whole("a"), e.whole("whole")], [Some("whole"), None, None]);
+
+        let shipped = super::Exports::of_names(
+            "graphics.sty#46#graphicx.sty\tincludegraphics#\ncolor.sty#178##xcolor.sty\tcolor\n",
+        );
+        assert_eq!([shipped.whole("graphics"), shipped.whole("color")], [Some("graphicx"), None]);
+        assert_eq!(shipped.wider("color", "color"), ["xcolor"]);
+        assert!(shipped.wider("graphics", "includegraphics").is_empty());
+        assert_eq!(shipped.load_count("graphics.sty"), 46);
+    }
+
+    /// A load in an option's code or in a branch of the file's own switch does not always happen; one after a test of
+    /// the format does (soul's `\\ifx\\documentclass\\@undefined … \\else`).
+    #[test]
+    fn a_load_an_option_makes_is_told_apart() {
+        let text = "\\newif\\ifH@b\\DeclareOption{a}{\\RequirePackage{a}}\\RequirePackage{b,c}\n\\ifH@b\\RequirePackage{d}\\fi\n\
+                    \\ifx\\documentclass\\@undefined\\else\\RequirePackage{e}\\fi\\ifthenelse{x}{}{}\\RequirePackage{f}";
+        let (_, loaded, ..) = super::scan(text, &["def"].into_iter().collect());
+        let of = |firm: bool| -> Vec<&str> { loaded.iter().filter(|l| l.1 == firm).map(|l| &l.0[..1]).collect() };
+        assert_eq!((of(true), of(false)), (vec!["b", "c", "e", "f"], vec!["a", "d"]));
     }
 
     #[test]

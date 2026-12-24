@@ -657,7 +657,6 @@ struct Lists {
     verbatim: Keyed<String, ()>,
     section: Option<String>,
     lua: Vec<PathBuf>,
-    counter_namespace: Option<String>,
     streams: Keyed<i64, Vec<StreamText>>,
     outputs: Keyed<String, Option<String>>,
     pending: Vec<Vec<super::Whatsit>>,
@@ -2005,9 +2004,6 @@ impl Machine<'_> {
                 self.conds.iter().map(|c| (c.limit as u8, c.kind, span_out(c.at, site))).collect();
             hash.put(&conds);
             parts.push((OPEN_CONDS.into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // Counter namespace known: decides whether package's first counter probes.
-            hash.put(&self.counter_namespace);
-            parts.push(("the counter namespace".into(), std::mem::replace(&mut hash, Digest::new()).0));
             // A replay restores them whole. An undefined name a pattern matches may be
             // defined, so the recording must have seen the same. Class options need no key.
             hash.put(&self.wild);
@@ -2067,7 +2063,6 @@ impl Machine<'_> {
             verbatim: keyed(self.verbatim_environments.iter().map(|n| (n.clone(), ()))),
             section: self.section.as_deref().map(str::to_string),
             lua: self.lua.files().iter().map(|f| PathBuf::from(roots.encode(&f.display().to_string()))).collect(),
-            counter_namespace: self.counter_namespace.clone(),
             streams: self.stream_texts(),
             outputs: keyed(self.outputs.iter().map(|(n, t)| (n.clone(), t.clone()))),
             pending: super::plain_pending(&self.pending),
@@ -2402,7 +2397,6 @@ impl Machine<'_> {
             text_site: _,
             built_name: _,
             file_calls: _,
-            counter_namespace: _,
             name_token: _,
             def_command: _,
             own_files: _,
@@ -2667,6 +2661,11 @@ impl Machine<'_> {
         Some((&rec.label, at.unwrap_or(self.input.len())))
     }
 
+    /// Whether the run keeps what it interprets of a package.
+    fn stores_packages(&self) -> bool {
+        self.cfg.cache.index.auto || self.cfg.cache.index.building
+    }
+
     pub(super) fn open_package(&mut self, source: &str, id: FileId, name: &str, kind: LoadKind, span: Span) -> Mouth {
         if !self.cacheable_at_push(kind, name, id) {
             return Mouth::file(source, id);
@@ -2705,8 +2704,10 @@ impl Machine<'_> {
             kind,
             cache: {
                 let cache = cache_file(&dir, &held(name, kind), key.0);
-                // The background builder takes none: no run waits on it.
+                // The background builder takes none: no run waits on it. Nor does a run that stores nothing (a
+                // probe): others would wait for a cache that never comes.
                 if outermost
+                    && self.stores_packages()
                     && !self.cfg.cache.index.background
                     && !cache.exists()
                     && let Some(lock) = crate::caches::format::build_lock(
@@ -3187,7 +3188,7 @@ impl Machine<'_> {
                 self.out.package_caches.push((name.to_string(), cache_text.clone(), format!("{STALE}{why}")));
             }
         }
-        if !self.cfg.cache.index.auto && !self.cfg.cache.index.building {
+        if !self.stores_packages() {
             return end;
         }
         let lookups = self.resolver.asked();
@@ -4117,7 +4118,6 @@ impl Machine<'_> {
             self.section = lists.section.as_deref().map(Rc::from);
             self.lua
                 .set_files(lists.lua.iter().map(|f| PathBuf::from(roots.decode(&f.display().to_string()))).collect());
-            self.counter_namespace = lists.counter_namespace.clone();
             let at = |(lines, lo, hi): &StreamText| super::At {
                 lines: Rc::new(relocated(lines, |path| roots.decode(path))),
                 lo: *lo,

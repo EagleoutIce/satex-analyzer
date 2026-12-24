@@ -102,6 +102,11 @@ impl Batch {
                 }
                 vec![]
             }
+            #[cfg(target_os = "emscripten")]
+            Message::Notification(not) if not.method == "satex/mail" => {
+                engine.mail()();
+                vec![]
+            }
             // Opened documents also wait for `satex/analyze`: the page opens a project's files together.
             Message::Notification(not) => {
                 if let Some(m) = notification(not, |uri| engine.docs.get(uri).map(|d| d.text.as_str())) {

@@ -1793,14 +1793,9 @@ area! {
         pub calls: usize = 4,
         /// Names of packages not loaded yet one completion offers, below those in scope, loading the package when taken.
         pub unloaded: usize = 20,
-        /// Names whose package the installation's index cannot tell (pgf defines with `\def` in a `.code.tex`
-        /// file; graphicx reads the keys of graphics' commands), with the package to load: commands with their `\`, environments
-        /// without. A seed, used only where that package is installed.
-        pub unloaded_seed: BTreeMap<String, String> = texts(&[
-            ("tikzpicture", "tikz"), (r"\tikz", "tikz"), (r"\usetikzlibrary", "tikz"),
-            (r"\includegraphics", "graphicx"), (r"\resizebox", "graphicx"), (r"\rotatebox", "graphicx"),
-            (r"\scalebox", "graphicx"),
-        ]),
+        /// Names of yours whose package the installation's index does not tell, with the package to load: commands
+        /// with their `\`, environments without. Used only where that package is installed.
+        pub unloaded_seed: BTreeMap<String, String> = BTreeMap::new(),
         /// Letters typed before names of packages not loaded are offered.
         pub unloaded_min: usize = 3,
         /// Expansions a command's body is followed to find math-only material, which ranks it first in math.
@@ -1892,8 +1887,8 @@ impl Default for Conventions {
         ];
         Conventions {
             internal: vec!["@".into(), "^__".into(), "_.*:".into()],
-            // ltcmd's environment definers (usrguide, "Creating document commands and environments"):
-            // the kernel never calls them itself, so no run of a document without them shows them
+            // ltcmd's definers (usrguide, "Creating document commands and environments"): the kernel never calls
+            // them itself, so no run of a document without them shows them, and `\lipsum` or `\tblr` were not known
             definers: [
                 "NewDocumentEnvironment",
                 "RenewDocumentEnvironment",
@@ -1902,6 +1897,11 @@ impl Default for Conventions {
             ]
             .into_iter()
             .flat_map(|d| [d.to_string(), format!("{d} end")])
+            .chain(
+                ["New", "Renew", "Provide", "Declare"]
+                    .into_iter()
+                    .flat_map(|d| [format!("{d}DocumentCommand"), format!("{d}ExpandableDocumentCommand")]),
+            )
             .collect(),
             math_symbols: default_math_symbols(),
             signatures: signatures.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),

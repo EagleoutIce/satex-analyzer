@@ -227,8 +227,9 @@ struct Round {
     nest: (usize, usize),
     /// [`crate::engine::env::Env::assignments`] then.
     at: u64,
-    /// The changes no slot holds ([`crate::engine::env::Env::effective`]).
-    other: u64,
+    /// The state no slot holds: categories, `\endlinechar`, streams and the list being built.
+    catcodes: crate::engine::tex::CatcodeTable,
+    end_line: crate::engine::tex::EndLineChar,
     streams: Streams,
     /// The list being built: `\lastbox` and `\unskip` take from its end, and no slot tells.
     natural: Option<crate::engine::mode::Natural>,
@@ -934,7 +935,8 @@ impl Machine<'_> {
 
     /// Whether loop `f`, met again, came back to a state it was in before but for unknown text: the same text to
     /// read, and every name written since holds what the round before left it with. Known values alone decide how
-    /// it goes on, so it never ends by itself (tex.web § 366). A wrong yes costs precision only: the loop is
+    /// it goes on, so it never ends by itself (tex.web § 366). Groups and conditionals each round leaves open change
+    /// no value it reads, so a round may end deeper than it began. A wrong yes costs precision only: the loop is
     /// summarized. The first round is noted at the second meeting, later ones at each power of two, so a loop that
     /// does get somewhere pays for a logarithm of its passes.
     fn goes_round(&self, f: &mut Followed) -> bool {
@@ -948,16 +950,18 @@ impl Machine<'_> {
         }
         let places: Vec<Place> = self.input.iter().filter_map(place).collect();
         let nest = (self.conds.len(), self.env.depth());
-        let (at, other) = (self.env.assignments, self.env.effective - self.env.slot_changes);
+        let at = self.env.assignments;
         let natural = *self.natural.peek();
         let end = |n: Option<crate::engine::mode::Natural>| n.map(|n| (n.tail, n.below, n.held));
         let back = f.round.take_if(|r| {
-            r.nest == nest
+            r.nest.0 <= nest.0
+                && r.nest.1 <= nest.1
                 && r.places.len() == places.len()
                 && r.places.iter().zip(&places).rev().all(|(a, b)| self.one_place(a, b))
         });
         if let Some(mut r) = back
-            && r.other == other
+            && r.end_line == self.end_line
+            && r.catcodes == *self.catcodes
             && end(r.natural) == end(natural)
             && same_streams(&r.streams, &self.streams)
             && let Some(names) = self.env.written_since(r.at)
@@ -983,8 +987,8 @@ impl Machine<'_> {
             }
         }
         if noted && !f.idle {
-            let streams = self.streams.clone();
-            f.round = Some(Round { places, nest, at, other, streams, natural, written: None });
+            let (catcodes, end_line, streams) = ((*self.catcodes).clone(), self.end_line, self.streams.clone());
+            f.round = Some(Round { places, nest, at, catcodes, end_line, streams, natural, written: None });
         }
         f.idle
     }

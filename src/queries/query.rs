@@ -2618,8 +2618,10 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
             .unwrap_or_default(),
         Query::Exports => crate::linter::shared::export_names(analysis)
             .into_iter()
-            .map(|(name, file, args, loads)| {
+            .map(|(name, file, args, loads, [whole, wider])| {
                 let args = args.map(|args| ("args".to_string(), json!(args)));
+                let instead = [("whole", whole), ("wider", wider)].into_iter().filter(|(_, p)| !p.is_empty());
+                let args = args.into_iter().chain(instead.map(|(k, p)| (k.to_string(), json!(p))));
                 let row = [("name", json!(name)), ("file", json!(file)), ("loads", json!(loads))];
                 row.map(|(k, v)| (k.to_string(), v)).into_iter().chain(args).collect()
             })
@@ -5395,7 +5397,8 @@ impl ScopeRow {
 
     /// What [`ScopeRow::full`] adds to the lean record.
     pub fn more(&self, analysis: &Analysis) -> &Record {
-        self.more.get_or_init(|| std::sync::Arc::new(self.more_of(analysis)))
+        // a probe in it may pause, and a request answered there may ask for the same row
+        crate::util::progress::built(&self.more, || std::sync::Arc::new(self.more_of(analysis)))
     }
 
     fn more_of(&self, analysis: &Analysis) -> Record {
@@ -5623,12 +5626,14 @@ pub fn known_items(
 ) -> Option<Vec<crate::engine::tex::ArgType>> {
     use crate::engine::tex::ArgType as A;
     let read = call_items(analysis, sym, mac, probe);
+    let before = before_refused(analysis, sym);
+    let mac = before.as_ref().and_then(|m| m.as_macro()).map(|m| &**m).or(mac);
     // a primitive reads no arguments, or tokens no brace holds
     let Some(m) = mac else { return Some(read.unwrap_or_default()) };
     let whole = m.arg_spec.is_some()
-        || kept_probe(analysis, sym).is_some_and(|p| p.complete)
+        || kept_probe(analysis, sym).is_some_and(|p| p.complete && shows_declared(&p, m))
         || analysis.facts.shapes.get(&sym).is_some_and(|s| !s.is_empty())
-        || !hands_on(analysis, m);
+        || !(hands_on(analysis, m) || reads_on(analysis, m));
     let mut items = whole.then(|| read.unwrap_or_default())?;
     if items.iter().any(|i| matches!(i, A::Quantity(k) if k == "cs")) && !hands_to_primitive(analysis, m) {
         items.iter_mut().filter(|i| matches!(i, A::Quantity(k) if k == "cs")).for_each(|i| *i = A::Mandatory);
@@ -5657,11 +5662,11 @@ fn hands_to_primitive(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> 
 
 /// The probe of `sym` this run has: one inside an environment, at the end, or at a state before it, that was not refused.
 fn kept_probe(analysis: &Analysis, sym: Sym) -> Option<crate::analysis::probe::Probed> {
-    use crate::analysis::probe::{EARLIER, State};
+    use crate::analysis::probe::{State, earlier};
     crate::analysis::probe::found_inside(analysis, sym).filter(|p| !p.refused()).or_else(|| {
         let known = crate::util::lock(&analysis.probes);
-        let at = |state| known.get(&(sym, state)).and_then(|k| k.found.clone()).filter(|p| !p.refused());
-        std::iter::once(State::End).chain(EARLIER).find_map(at)
+        let at = |state| known.get(&(sym, state)).and_then(|k| k.found.clone());
+        at(State::End).filter(|p| !p.refused()).or_else(|| earlier(at))
     })
 }
 
@@ -5676,6 +5681,26 @@ pub fn call_items(
     mac: Option<&crate::engine::tex::MacroDef>,
     probe: bool,
 ) -> Option<Vec<crate::engine::tex::ArgType>> {
+    items_of(analysis, sym, mac, probe, true)
+}
+
+/// [`call_items`] without the calls the run saw: all a call may read, not what one was seen to.
+pub fn call_bounds(
+    analysis: &Analysis,
+    sym: Sym,
+    mac: Option<&crate::engine::tex::MacroDef>,
+    probe: bool,
+) -> Option<Vec<crate::engine::tex::ArgType>> {
+    items_of(analysis, sym, mac, probe, false)
+}
+
+fn items_of(
+    analysis: &Analysis,
+    sym: Sym,
+    mac: Option<&crate::engine::tex::MacroDef>,
+    probe: bool,
+    seen: bool,
+) -> Option<Vec<crate::engine::tex::ArgType>> {
     use crate::engine::tex::ArgType as A;
     let probed = match probe {
         true => crate::analysis::probe::probe_inside(analysis, sym),
@@ -5683,13 +5708,16 @@ pub fn call_items(
     };
     let probed = crate::analysis::probe::found_inside(analysis, sym).or(probed);
     // a primitive's probe counts only where it read some (`\def`, `\count0=` are no arguments)
-    if let Some(p) = probed.filter(|p| p.complete && !p.refused() && (mac.is_some() || !p.spec.items.is_empty())) {
+    let of_call = |p: &crate::analysis::probe::Probed| mac.map_or(!p.spec.items.is_empty(), |m| shows_declared(p, m));
+    if let Some(p) = probed.filter(|p| p.complete && !p.refused() && of_call(p)) {
         return Some(p.spec.items);
     }
+    let before = before_refused(analysis, sym);
+    let mac = before.as_ref().and_then(|m| m.as_macro()).map(|m| &**m).or(mac);
     if let Some(spec) = mac.and_then(|m| m.arg_spec.as_ref()) {
         return Some(spec.items.clone());
     }
-    if let Some(shape) = analysis.facts.shapes.get(&sym).filter(|s| !s.is_empty()) {
+    if let Some(shape) = analysis.facts.shapes.get(&sym).filter(|s| seen && !s.is_empty()) {
         let mut chars = shape.chars();
         let mut items = Vec::new();
         while let Some(open) = chars.next() {
@@ -5722,11 +5750,31 @@ pub fn call_items(
             return None;
         }
         if next_mac.arg_spec.is_some() || next_mac.parameter_text.arity > 0 {
-            return call_items(analysis, next, Some(&next_mac), false);
+            return items_of(analysis, next, Some(&next_mac), false, seen);
         }
         last = next_mac.replacement_text.last()?.tok;
     }
     None
+}
+
+/// Whether a probe of `m` shows at least the arguments its parameter text declares (tex.web § 391). One with fewer went
+/// astray in the body (`\pgfmathbasetobase` given no numbers).
+fn shows_declared(p: &crate::analysis::probe::Probed, m: &crate::engine::tex::MacroDef) -> bool {
+    use crate::engine::tex::{ArgType as A, ParamItem};
+    let plain = !m.parameter_text.brace_end && !m.parameter_text.items.iter().any(|i| matches!(i, ParamItem::Lit(_)));
+    let may_lack =
+        |i: &&A| matches!(i, A::Optional(_) | A::Star | A::TokenFlag(_) | A::Delimited { required: false, .. });
+    !plain || p.spec.items.iter().filter(|i| !may_lack(i)).count() >= m.parameter_text.arity as usize
+}
+
+/// The definition of a preamble command the document's start made an error, before that: where the probe kept of `sym`
+/// at the run's end met an error alone ([`crate::analysis::probe::Probed::refused`]).
+fn before_refused(analysis: &Analysis, sym: Sym) -> Option<Meaning> {
+    use crate::analysis::probe::{Probed, State};
+    let refused = (crate::util::lock(&analysis.probes).get(&(sym, State::End)))
+        .and_then(|k| k.found.as_ref())
+        .is_some_and(Probed::refused);
+    analysis.preamble.as_ref().filter(|_| refused).map(|state| state.0.meaning(sym))
 }
 
 /// Whether `sym` sets material only math mode takes (tex.web § 1046): a math character
@@ -5805,7 +5853,7 @@ pub fn signature(
 /// Whether a body ends in a command, which may read on past the call (`\sqrt␣` ends in `\sqrtsign`). `\relax`
 /// reads nothing, nor do the digits of a number. A body that ends in a conditional ends where each
 /// arm does, unless an `\expandafter` carries one past the `\fi`.
-pub(crate) fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
+fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
     use crate::engine::builtins::Primitive::{Else, ExpandAfter, Fi, Or, Relax};
     let body: Vec<Tok> = m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect();
     let prim = |t: &Tok| match t {
@@ -5828,6 +5876,107 @@ pub(crate) fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) ->
         }
         last => last.is_some_and(reads),
     }
+}
+
+/// Whether the last call in a body reads past it though the body ends in a group: a macro with fewer arguments there
+/// than its parameters (`\setkeys{family}`), or one that looks ahead (`\@ifstar{…}{…}`, which `\section` ends in, too).
+/// The macros called last are expanded without substituting their arguments, a few times. Where that cannot tell, it
+/// may: what an `\expandafter` brings back at the end, or a conditional before the last groups (`\iftoggle`), takes.
+fn reads_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
+    use crate::engine::builtins::Primitive as P;
+    use crate::engine::tex::ParamItem;
+    const TAIL_STEPS: usize = 16;
+    let is = |t: Option<&Tok>, cat: Catcode| matches!(t, Some(Tok::Chr(_, c)) if *c == cat);
+    // past the token or group at `i`; `None` at the body's end
+    let past = |toks: &[Tok], i: usize| -> Option<usize> {
+        toks.get(i)?;
+        let mut depth = 0usize;
+        for (k, t) in toks.iter().enumerate().skip(i) {
+            depth += usize::from(is(Some(t), Catcode::Begin));
+            depth = depth.saturating_sub(usize::from(is(Some(t), Catcode::End)));
+            if depth == 0 {
+                return Some(k + 1);
+            }
+        }
+        Some(toks.len())
+    };
+    // past the groups and parameters from `i` on
+    let leftovers = |toks: &[Tok], mut i: usize| -> usize {
+        while is(toks.get(i), Catcode::Begin) || matches!(toks.get(i), Some(Tok::Param(_))) {
+            i = past(toks, i).unwrap_or(toks.len());
+        }
+        i
+    };
+    // a macro brought back behind what expands last
+    let carries = |after: &[Tok]| {
+        matches!(after.first(), Some(Tok::Cs(sym)) if analysis.env.meaning(*sym).as_macro().is_some())
+            && after.iter().all(|t| matches!(t, Tok::Cs(_)))
+    };
+    let body = |m: &crate::engine::tex::MacroDef| -> Vec<Tok> {
+        m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect()
+    };
+    let mut toks = body(m);
+    'expand: for _ in 0..TAIL_STEPS {
+        let mut i = 0;
+        while let Some(&tok) = toks.get(i) {
+            let meaning = match tok {
+                Tok::Cs(sym) => analysis.env.meaning(sym),
+                _ => Meaning::Undefined,
+            };
+            match meaning {
+                // the name, the parameter text and the body
+                Meaning::Primitive(P::Def { .. }) => {
+                    let open = (i + 1..toks.len()).find(|&k| is(toks.get(k), Catcode::Begin));
+                    i = open.and_then(|k| past(&toks, k)).unwrap_or(toks.len());
+                }
+                Meaning::Primitive(P::Let { future: true, .. }) if i + 3 >= toks.len() => return true,
+                Meaning::Primitive(P::Let { .. }) => {
+                    i += 3 + usize::from(matches!(toks.get(i + 2), Some(Tok::Chr('=', _))));
+                }
+                Meaning::Primitive(P::Fi) if i + 1 < toks.len() && leftovers(&toks, i + 1) == toks.len() => {
+                    return true;
+                }
+                Meaning::Primitive(P::ExpandAfter) if carries(&toks[i + 1..]) => return true,
+                Meaning::Primitive(P::NoExpand | P::String) => i += 2,
+                Meaning::Primitive(P::If(crate::engine::builtins::Cond::IfX)) => i += 3,
+                Meaning::Macro(called) => {
+                    let mut at = i + 1;
+                    let items = &called.parameter_text.items;
+                    for (k, item) in items.iter().enumerate() {
+                        let next = match (item, items.get(k + 1)) {
+                            (ParamItem::Lit(l), _) => toks.get(at).filter(|t| *t == l).map(|_| at + 1),
+                            // up to its delimiter
+                            (ParamItem::Param(..), Some(ParamItem::Lit(l))) => {
+                                let mut end = at;
+                                while toks.get(end).is_some_and(|t| t != l) {
+                                    end = past(&toks, end).unwrap_or(toks.len());
+                                }
+                                (end < toks.len()).then_some(end)
+                            }
+                            (ParamItem::Param(..), _) => match past(&toks, at) {
+                                None => return true,
+                                next => next,
+                            },
+                        };
+                        // another form of call than this reading knows
+                        let Some(next) = next else { return false };
+                        at = next;
+                    }
+                    // the last call: only its arguments' leftovers stand after it
+                    if leftovers(&toks, at) == toks.len() {
+                        let after = toks.split_off(at);
+                        toks = body(&called);
+                        toks.extend(after);
+                        continue 'expand;
+                    }
+                    i = at;
+                }
+                _ => i = past(&toks, i).unwrap_or(toks.len()),
+            }
+        }
+        return false;
+    }
+    false
 }
 
 /// A robust command's inner command (`\sqrt` is `\protect\sqrt␣`): the one that reads its arguments.
@@ -7195,18 +7344,20 @@ fn insert_alternatives(record: &mut Record, analysis: &Analysis, def: &crate::an
         let same = |d: &&crate::analysis::facts::Definition| {
             d.name == def.name && d.mac.as_ref().is_some_and(|m| m.replacement_text[..] == mac.replacement_text[..])
         };
-        analysis.facts.defs.iter().rev().find(same).map(|d| d.span.line)
+        analysis.facts.defs.iter().rev().find(same).map(|d| d.span)
     };
-    let mut one_of: Vec<(String, Option<u32>)> =
+    let mut one_of: Vec<(String, Option<crate::engine::tex::Span>)> =
         (may.iter().filter_map(|m| m.as_macro())).map(|m| (analysis.spelled(&m.replacement_text), made(m))).collect();
-    one_of.sort_by_key(|(_, line)| *line);
+    // in the order the source states them, not the order the paths joined
+    one_of.sort_by_key(|(_, at)| *at);
     one_of.dedup_by(|a, b| a.0 == b.0);
     if one_of.len() > 1 {
         let bodies: Vec<&str> = one_of.iter().map(|(body, _)| body.as_str()).collect();
         record.insert("body".into(), json!(bodies.join(" | ")));
         // the one definition laid out is not the meaning
         record.remove("pretty");
-        let rows: Vec<Json> = one_of.iter().map(|(body, line)| json!({ "line": line, "body": body })).collect();
+        let rows: Vec<Json> =
+            one_of.iter().map(|(body, at)| json!({ "line": at.map(|s| s.line), "body": body })).collect();
         record.insert("one_of".into(), json!(rows));
     }
 }

@@ -821,7 +821,10 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
         packages.retain(|p| super::shared::takes(report.analysis, p, call));
     }
     if packages.is_empty() {
-        packages.push(package);
+        // the package it is a part of loads it whatever its options: only a call as written may fail there
+        let whole = super::shared::whole_package(report.analysis, &package)
+            .filter(|p| call.as_ref().is_none_or(|call| super::shared::takes(report.analysis, p, call)));
+        packages.push(whole.unwrap_or(package));
     }
     let fix = |p: String| {
         let edits = report.edits().ensure_package(&p)?;
