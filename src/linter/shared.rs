@@ -363,7 +363,7 @@ pub struct Index<'a> {
     document_start: OnceCell<Option<Span>>,
     recursion: OnceCell<Vec<Recursion>>,
     load_spans: OnceCell<HashSet<Span>>,
-    error_spans: OnceCell<HashSet<Span>>,
+    error_spans: OnceCell<HashMap<Span, Span>>,
     unsure: OnceCell<HashMap<Span, Option<Unsure>>>,
     sites: OnceCell<Sites>,
     origins: RefCell<Vec<Option<bool>>>,
@@ -478,14 +478,46 @@ impl<'a> Index<'a> {
         self.label_counters.get_or_init(|| crate::linter::numbering::LabelCounters::of(self.analysis))
     }
 
+    /// The places of every token of the document's own macro bodies.
+    pub fn bodies(&self) -> &HashSet<Span> {
+        self.bodies.get_or_init(|| {
+            let defs = self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file));
+            defs.filter_map(|d| d.mac.as_ref()).flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
+        })
+    }
+
+    /// Where a macro body of the document's holds the command `o` came from, which the call at `o` runs, itself or
+    /// through others of its macros. A body command read before that call has no part in `o`.
+    pub fn in_body(&self, o: &Occurrence) -> Option<Span> {
+        let facts = &self.analysis.facts;
+        let at = [Some(o.span), o.expanded].into_iter().flatten().find(|s| self.bodies().contains(s))?;
+        let calls: Vec<(Sym, Span)> = o.site.into_iter().chain(o.call).collect();
+        let mut names: Vec<Sym> = calls.iter().map(|c| c.0).collect();
+        // `\begin{x}` runs `\x`, and `\end{x}` runs `\endx`
+        let ends = |e: &&Occurrence| matches!(e.kind, OccKind::BeginEnvironment | OccKind::EndEnvironment);
+        for e in facts.occurrences.iter().filter(ends).filter(|e| calls.iter().any(|c| c.1 == e.span)) {
+            names.extend(["", "end"].iter().filter_map(|k| self.analysis.interner.lookup(&format!("{k}{}", e.key))));
+        }
+        let mut seen: HashSet<Sym> = HashSet::default();
+        while let Some(name) = names.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            let own = facts.defs.iter().filter(|d| d.name == name && self.own(d.span.file));
+            for text in own.filter_map(|d| d.mac.as_ref()).map(|m| &m.replacement_text) {
+                if text.iter().any(|t| t.span == at) {
+                    return Some(at);
+                }
+                names.extend(text.iter().filter_map(|t| t.cs()));
+            }
+        }
+        None
+    }
+
     /// The document call an occurrence came out of, when its own text is
     /// not the document's: a macro body or a package's code.
     pub fn call(&self, o: &Occurrence) -> Option<(Sym, Span)> {
-        let bodies = self.bodies.get_or_init(|| {
-            let defs = self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file));
-            defs.filter_map(|d| d.mac.as_ref()).flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
-        });
-        let foreign = !self.own(o.span.file) || bodies.contains(&o.span);
+        let foreign = !self.own(o.span.file) || self.bodies().contains(&o.span);
         // The innermost command of the call's own text (`\begin{nb}` inside
         // `\sbox{…}{…}`) is closer than the call, for an occurrence at it too.
         let outer = o.call.is_some_and(|(_, at)| at == o.span);
@@ -515,10 +547,16 @@ impl<'a> Index<'a> {
         self.load_spans.get_or_init(|| self.analysis.facts.loads.iter().map(|l| l.span).collect())
     }
 
-    /// Where an `\errmessage`-family occurrence stands.
-    pub fn error_spans(&self) -> &HashSet<Span> {
+    /// The places of errors, and of the macro body commands they came from, each with the place it is reported at.
+    pub fn error_spans(&self) -> &HashMap<Span, Span> {
         self.error_spans.get_or_init(|| {
-            self.analysis.facts.occurrences.iter().filter(|o| is_error(self.analysis, o)).map(|o| o.span).collect()
+            let errors = self.analysis.facts.occurrences.iter().filter(|o| is_error(self.analysis, o));
+            let mut places: HashMap<Span, Span> = HashMap::default();
+            for o in errors {
+                let body = self.in_body(o).filter(|at| *at != o.span);
+                [Some(o.span), body].into_iter().flatten().for_each(|at| _ = places.entry(at).or_insert(o.span));
+            }
+            places
         })
     }
 
@@ -817,7 +855,8 @@ pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
 /// The package to offer for `name` of `package`: one that has all of it and is loaded more (xcolor for color, not amstex
 /// for amsfonts), else the one it is a part of ([`whole_package`]).
 pub fn package_instead(analysis: &Analysis, package: &str, name: &str) -> Option<String> {
-    instead(&exports(analysis)?, package, name)
+    let index = exports(analysis)?;
+    instead(&index, package, name)
 }
 
 fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -> Option<String> {
@@ -1633,7 +1672,7 @@ mod readable_tests {
             (r"\^^Bjob name", r"\jobname"),
             (r"\^^Bone of names:^^@a@b^^@c", r"{\a@b|\c}"),
             (r"\^^Bhanded argument:1", "…"),
-            (r"\^^Bcreation date", "…"),
+            (r"\^^Bcreation date", r"\creationdate"),
         ];
         for (name, read) in named {
             assert!(super::names_internals(name), "{name}");

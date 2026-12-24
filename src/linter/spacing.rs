@@ -343,7 +343,7 @@ fn command_terminated_space(report: &mut Report) {
         if analysis.interner.name(expansion.name).starts_with(crate::engine::tex::ACTIVE) {
             let at = Span { col: span.col + 1, ..span };
             // it stopped the run with an error of its own (a byte that is no UTF-8): that is the finding
-            if report.index().error_spans().contains(&span) {
+            if report.index().error_spans().contains_key(&span) {
                 continue;
             }
             let Some(&before) = eaten.get(&at).filter(|_| !analysis.facts.spaces.contains_key(&at)) else { continue };

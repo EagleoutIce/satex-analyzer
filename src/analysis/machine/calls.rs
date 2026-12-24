@@ -1776,7 +1776,7 @@ impl Machine<'_> {
                         turn: self.out.calls.turn(),
                         place: Some(self.call_site(Span::default())).filter(|s| *s != Span::default()),
                         made_at: self.file_call.map_or(Span::default(), |c| c.1),
-                        occ: (self.raise(), self.raised(), self.text_site, self.package()),
+                        occ: (self.raise(), self.raised(Span::default()), self.text_site, self.package()),
                     })
                 }),
             };
@@ -4017,7 +4017,8 @@ impl Machine<'_> {
         let mut boxes = memo.boxes.iter().peekable();
         for i in 0..=memo.writes.len() {
             while let Some(&(_, kind, at)) = opens.next_if(|o| o.0 as usize == i) {
-                self.open_group(kind, at);
+                let site = self.stood_at(at);
+                self.env.push_group_at(kind, at, site);
             }
             let Some((sym, b, global)) = memo.writes.get(i) else { break };
             let mut b = moved_binding(b, &places).unwrap_or_else(|| b.clone());
@@ -4245,7 +4246,7 @@ impl Machine<'_> {
             &|| {
                 m.said().iter().all(|s| match s {
                     SaidAgain::Occurrence(k, key, _, Some(at)) => self.said_before(*k, key, *at).is_some(),
-                    SaidAgain::Occurrence(.., None) => self.raised().is_some(),
+                    SaidAgain::Occurrence(.., None) => self.raised(Span::default()).is_some(),
                     SaidAgain::Did(_, None, _) => self.file_call.is_some(),
                     SaidAgain::Did(_, Some(k), _) => {
                         let mut moved = Moved::of(&m.args, args);

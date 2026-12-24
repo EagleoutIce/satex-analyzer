@@ -1058,10 +1058,15 @@ pub fn found_in(rows: &[crate::queries::query::Record], dir: &Path) -> Vec<Found
         |r: &crate::queries::query::Record, k: &str| r.get(k).and_then(|v| v.as_u64()).unwrap_or_default() as u32;
     let mut out: Vec<Found> = (rows.iter())
         .map(|r| {
-            let path = text(r, "path");
-            let file = Path::new(&path).strip_prefix(dir).map_or(path.clone(), |p| p.to_string_lossy().into_owned());
+            let file = |r: &crate::queries::query::Record| {
+                let path = text(r, "path");
+                Path::new(&path).strip_prefix(dir).map_or(path.clone(), |p| p.to_string_lossy().into_owned())
+            };
+            let about = r.get("related").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|p| p.as_object());
+            let related = about.map(|p| (file(p), number(p, "line"))).collect();
+            let file = file(r);
             let (code, severity, message) = (text(r, "code"), text(r, "severity"), text(r, "message"));
-            Found { code, severity, file, line: number(r, "line"), col: number(r, "col"), message }
+            Found { code, severity, file, line: number(r, "line"), col: number(r, "col"), message, related }
         })
         .collect();
     out.sort();

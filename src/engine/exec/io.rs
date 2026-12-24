@@ -626,14 +626,24 @@ impl Machine<'_> {
         // tex.web § 1280: shown as `show_token_list` shows it, `\Join ` with its space.
         let text = self.terminal_text(&expanded, span);
         // The message belongs to the command the file called, wherever the raising code is.
-        let at = self.raised_at(span);
-        crate::analysis::observe::warned(self, &text, at);
-        if let (Some(watch), Some(Primitive::Message { error: true })) = (&mut self.probe, self.env.meaning(by).prim())
+        let mut at = self.raised_at(span);
+        // Tokens stored earlier and run later raise errors at the later place: the text says where it was written.
+        let written = self.written_runs(&expanded);
+        // Text the message quotes from a later line, past the last text set or command run there: TeX was at it (a
+        // verbatim line, the `\end` a frame runs from its own code).
+        let error = matches!(self.env.meaning(by).prim(), Some(Primitive::Message { error: true }));
+        if error
+            && (self.typed_at == Some(at) || self.after_file_call(at))
+            && let Some(read) = written.iter().find(|w| w.file == at.file && w.line > at.line)
         {
+            at = *read;
+        }
+        crate::analysis::observe::warned(self, &text, at);
+        if let Some(watch) = self.probe.as_mut().filter(|_| error) {
             watch.error.get_or_insert_with(|| text.clone());
             watch.errors += 1;
         }
-        if self.probe.is_none() && matches!(self.env.meaning(by).prim(), Some(Primitive::Message { error: true })) {
+        if self.probe.is_none() && error {
             self.note_raised(&text, at);
             self.certain_error(&text, false, span);
             // tex.web § 1283: `\errmessage` is one of the engine's errors.
@@ -642,8 +652,6 @@ impl Machine<'_> {
         if self.probe.is_none() {
             self.note_missing_file_error(&text, at);
         }
-        // Tokens stored earlier and run later raise errors at the later place: the text says where it was written.
-        let written = self.written_runs(&expanded);
         if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written) {
             self.reads_value(node, &raw);
         }

@@ -70,19 +70,36 @@ fn unnumbered_label(report: &mut Report) {
             *refs.entry(o.key.as_str()).or_default() += 1;
         }
     }
-    let labels = report.analysis().facts.occurrences.iter().filter(|o| o.kind == OccKind::Label);
-    let found: Vec<(Span, String, usize)> = labels
-        .filter(|o| label_text(report.analysis(), &o.key).is_some_and(|n| n.is_empty()))
-        .filter_map(|o| Some((report.site(o).0, o.key.clone(), *refs.get(o.key.as_str())?)))
-        .collect();
-    for (span, key, n) in found {
-        let message = format!("`\\label{{{key}}}` records an empty number, so {} nothing", print(n));
-        report.add(
-            span,
-            &key,
-            message,
-            Some("move the `\\label` after what numbers it (`\\caption`), or into a numbered display".into()),
-        );
+    let index = report.index();
+    let empty = |o: &Occurrence| label_text(analysis, &o.key).is_some_and(|n| n.is_empty());
+    // A `\label` in a macro body that is empty at every call is wrong there: said once, with the calls beside it.
+    let mut places: HashMap<Span, usize> = HashMap::default();
+    let mut found: Vec<(Span, bool, Vec<(Span, &str, usize)>)> = Vec::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
+        let (site, body) = (report.site(o).0, index.in_body(o));
+        let at = body.unwrap_or(site);
+        let i = *places.entry(at).or_insert(found.len());
+        if i == found.len() {
+            found.push((at, body.is_some(), Vec::new()));
+        }
+        match empty(o) {
+            true => found[i].2.extend(refs.get(o.key.as_str()).map(|n| (site, o.key.as_str(), *n))),
+            false => found[i].1 = false,
+        }
+    }
+    for (body, whole, calls) in found {
+        let said: Vec<(Span, &str, usize)> = match calls.first() {
+            Some(&(_, key, _)) if whole => {
+                report.about(calls.iter().map(|c| report.at(c.0).noted("called here")).collect());
+                vec![(body, key, calls.iter().map(|c| c.2).sum())]
+            }
+            _ => calls,
+        };
+        for (span, key, n) in said {
+            let message = format!("`\\label{{{key}}}` records an empty number, so {} nothing", print(n));
+            let help = "move the `\\label` after what numbers it (`\\caption`), or into a numbered display";
+            report.add(span, key, message, Some(help.into()));
+        }
     }
     for (key, m) in misplaced(report).iter() {
         report.add(m.span, key, m.message.clone(), Some(m.help.clone()));

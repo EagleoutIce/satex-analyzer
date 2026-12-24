@@ -2,7 +2,8 @@
 //! prints, at the line TeX names, and nothing from past a fatal stop. Each case's
 //! expectation is pdfLaTeX's log (TeX Live 2026) for the same input.
 
-/// `satex lint` of `source` as a LaTeX document on disk: each finding as `line code message`.
+/// `satex lint` of `source` as a LaTeX document on disk: each finding as `line code message`, then the lines of its
+/// related places, each as `<line>`.
 pub(crate) fn lint(tag: &str, source: &str) -> Vec<String> {
     let dir = crate::support::tmp_root().join(format!("satex-tex-end-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -13,7 +14,12 @@ pub(crate) fn lint(tag: &str, source: &str) -> Vec<String> {
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
     let _ = std::fs::remove_dir_all(&dir);
     rows.iter()
-        .map(|r| format!("{} {} {}", r["line"], r["code"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or("")))
+        .map(|r| {
+            let about = r["related"].as_array().into_iter().flatten().map(|p| p["line"].to_string());
+            let about = about.map(|line| format!(" <{line}>")).collect::<String>();
+            let text = |key: &str| r[key].as_str().unwrap_or("").to_string();
+            format!("{} {} {}{about}", r["line"], text("code"), text("message"))
+        })
         .collect()
 }
 
@@ -40,6 +46,122 @@ fn a_group_open_at_the_end_is_said() {
     }
     let found = lint("group", "\\documentclass{article}\n\\begin{document}\nText {open group\n\\end{document}\n");
     assert!(found.iter().any(|f| f.contains("occurred inside a group at level 1")), "{found:#?}");
+}
+
+/// Intuition: e-TeX's log lists every group and conditional open at the end with the line the document was on as it
+/// opened ("simple group (level 1) entered at line 4"), also where a macro or a package holds the opener. A group that is
+/// open because TeX deleted its `}` belongs to that error. Checked with pdfLaTeX's logs.
+/// Bug pinned: only the innermost was said, at its token's place, so a `\begingroup` in a macro body or in latex.ltx was
+/// reported there or not at all, and a widened level hid the outer ones.
+#[test]
+fn each_level_open_at_the_end_stands_where_the_document_opened_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let macros = "\\newcommand\\open{\\begingroup\\bfseries}\n\\newcommand\\when{\\ifnum1=1 }\n";
+    let rows: [(&str, &str, &[u32]); 8] = [
+        ("brace", "A {small\ncat", &[5]),
+        ("two", "A {small\nB {cat", &[5, 6]),
+        ("bgroup", "Text.\nA \\bgroup small", &[6]),
+        ("macro", "A {small\nB \\open cat", &[5, 6]),
+        ("conditional", "Text.\nA \\when cat", &[6]),
+        ("closed", "A {small} cat\n\\when Yes.\\fi", &[]),
+        ("deleted", "A {small $x}$ cat\nText.", &[]),
+        ("environment", "Text.\n\\begin{center}\nText.", &[]),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(name, body, lines)| {
+            let source =
+                format!("\\documentclass{{article}}\n{macros}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+            let found = lint(&format!("open-{name}"), &source);
+            let line = |f: &String| f.split_once(" open-at-end ").and_then(|(l, _)| l.parse::<u32>().ok());
+            let mut at: Vec<u32> = found.iter().filter_map(line).collect();
+            at.sort_unstable();
+            (at != *lines).then(|| format!("{found:#?}"))
+        },
+    );
+}
+
+/// Intuition: one rule for every error: it stands where the document's text TeX was working on stands, and what a
+/// definition or an earlier line has to do with it is a related place. Errors and their causes as pdfLaTeX has them.
+/// Bug pinned: in text a command collects (a frame) the error stood at the frame, at the first command in it or in the
+/// macro's definition, and no place named the cause.
+#[test]
+fn an_error_stands_at_the_text_tex_was_at_and_names_its_cause() {
+    if !crate::support::installed() {
+        return;
+    }
+    let article = |head: &str, body: &str| {
+        format!("\\documentclass{{article}}\n{head}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let frame = |head: &str, body: &str| {
+        let body = format!("\\begin{{frame}}{{Plan}}\n{body}\n\\end{{frame}}");
+        article(head, &body).replace("{article}", "{beamer}")
+    };
+    // the line and code of the finding, words of it, and the line of the cause
+    let rows: [(&str, String, &str, &str, &str); 8] = [
+        (
+            "unit",
+            frame("\\newcommand\\w[1]{\\hspace{#1}}", "Text.\n\nmore \\w{3} text."),
+            "7 raised-error",
+            "Illegal unit",
+            "<2>",
+        ),
+        (
+            "body",
+            frame("\\newcommand\\w{\\hspace{3}}", "Text.\n\nmore \\w{} text."),
+            "7 raised-error",
+            "Illegal unit",
+            "<2>",
+        ),
+        (
+            "mismatch",
+            frame("", "\\begin{block}{Aim}\nText.\n\\end{alertblock}"),
+            "7 environment-mismatch",
+            "alertblock",
+            "<5>",
+        ),
+        (
+            "verbatim",
+            article("\\usepackage{fancyvrb}", "\\begin{Verbatim}\na\nb\nc\n\\end{Verbatim} and run"),
+            "8 raised-error",
+            "Extraneous input",
+            "",
+        ),
+        (
+            "bibtex",
+            article("\\usepackage{biblatex}\\newcommand\\sty{\\bibliographystyle{plain}}", "Text.\n\\sty"),
+            "5 bibtex-command-under-biblatex",
+            "",
+            "<2>",
+        ),
+        (
+            "label",
+            article(
+                "\\newcommand\\fig[1]{\\begin{figure}\\label{#1}\\caption{C}\\end{figure}}",
+                "\\fig{a}\n\\fig{b}\nSee~\\ref{a} and~\\ref{b}.",
+            ),
+            "2 unnumbered-label",
+            "",
+            "<4> <5>",
+        ),
+        ("use", article("\\def\\pair(#1){#1}", "Text.\n\\pair[2]."), "5 raised-error", "doesn't match", "<2>"),
+        ("expl", article("", "Text.\n\\ExplSyntaxOn\nMore."), "5 expl-syntax-left-on", "", ""),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(name, source, at, words, cause)| {
+            let found = lint(&format!("stands-{name}"), source);
+            let right = |f: &&String| f.starts_with(at) && f.contains(words) && f.ends_with(cause);
+            // said once
+            let code = at.split(' ').nth(1).unwrap_or_default();
+            let same = found.iter().filter(|f| f.contains(code) && f.contains(words)).count();
+            (found.iter().filter(right).count() != 1 || same != 1).then(|| format!("{found:#?}"))
+        },
+    );
 }
 
 /// Intuition: `\endinput` ends the main file at its line, so TeX's "no legal \end found" stands

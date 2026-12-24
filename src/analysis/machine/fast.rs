@@ -1374,7 +1374,7 @@ impl Machine<'_> {
         pre: &[Token],
         steps: &mut u64,
     ) -> bool {
-        use crate::analysis::machine::{CondFrame, CondLimit};
+        use crate::analysis::machine::{CondFrame, CondLimit, CondSite};
         // The conditional is read from a list ([`Machine::read`]): one that closes reaches into no file.
         self.last_file = None;
         let output = crate::engine::mode::group::OUTPUT;
@@ -1476,7 +1476,8 @@ impl Machine<'_> {
                         (same, c2, 13, 2)
                     }
                 };
-                let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(kind), many: false };
+                let site = CondSite(self.stood_at(t.span));
+                let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(kind), many: false, site };
                 let by = self.fast_sym(t).filter(|_| lists.record);
                 if holds {
                     *steps += read + 1;
@@ -2494,7 +2495,7 @@ impl Machine<'_> {
     /// `\ifcase` at `t` (tex.web § 509): the number, then the arm it picks among those `\or`
     /// separates, the `\else` arm, or none. Given back whole where the tier cannot read or skip.
     fn fast_case(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
-        use crate::analysis::machine::{CondFrame, CondLimit};
+        use crate::analysis::machine::{CondFrame, CondLimit, CondSite};
         lists.cut(cur);
         *steps += 1;
         let mut taken = lists.taken();
@@ -2511,7 +2512,8 @@ impl Machine<'_> {
         let Some((found, end, passed, _, align)) = skipped else { return self.fast_give_back(lists, t, taken, steps) };
         *steps += passed;
         lists.align += align;
-        let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(17), many: false };
+        let site = CondSite(self.stood_at(t.span));
+        let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(17), many: false, site };
         match found {
             Found::Or => Rc::make_mut(&mut self.conds).push(frame(CondLimit::Or)),
             Found::Else => Rc::make_mut(&mut self.conds).push(frame(CondLimit::Fi)),

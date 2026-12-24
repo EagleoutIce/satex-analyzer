@@ -620,7 +620,8 @@ impl Machine<'_> {
                         }
                         let token = self.one_of(texts, span);
                         let fi = *read.last().expect("read through `\\fi`");
-                        let frame = CondFrame { limit: CondLimit::Fi, dep: false, at: span, kind, many: false };
+                        let site = CondSite(self.stood_at(span));
+                        let frame = CondFrame { limit: CondLimit::Fi, dep: false, at: span, kind, many: false, site };
                         let at = base.min(self.conds.len());
                         Rc::make_mut(&mut self.conds).insert(at, frame);
                         self.unread(fi);
@@ -771,8 +772,8 @@ impl Machine<'_> {
                         Primitive::Fi => open -= 1,
                         _ if open > 0 => {}
                         _ => {
-                            let frame =
-                                CondFrame { limit: CondLimit::Fi, dep: false, at: span, kind: None, many: false };
+                            let (limit, site) = (CondLimit::Fi, CondSite(m.stood_at(span)));
+                            let frame = CondFrame { limit, dep: false, at: span, kind: None, many: false, site };
                             Rc::make_mut(&mut m.conds).push(frame);
                             break;
                         }
@@ -842,7 +843,8 @@ impl Machine<'_> {
                 Rc::make_mut(&mut m.cds).push(dep);
                 m.parted_by.get_or_insert(dep);
             }
-            Rc::make_mut(&mut m.conds).insert(at, CondFrame { limit, dep, at: span, kind, many: false });
+            let site = CondSite(m.stood_at(span));
+            Rc::make_mut(&mut m.conds).insert(at, CondFrame { limit, dep, at: span, kind, many: false, site });
         };
         let compared = self.compared.take();
         let outcome =
@@ -1100,7 +1102,8 @@ impl Machine<'_> {
         if let Some(on) = on {
             crate::push_shared(&mut self.cds, ControlDep { on, taken: n == 0 });
         }
-        Rc::make_mut(&mut self.conds).insert(base, CondFrame { limit, dep: on.is_some(), at: span, kind, many: false });
+        let (dep, site) = (on.is_some(), CondSite(self.stood_at(span)));
+        Rc::make_mut(&mut self.conds).insert(base, CondFrame { limit, dep, at: span, kind, many: false, site });
     }
 
     /// tex.web § 510: an `\else`, `\or` or `\fi` met while its own test is read

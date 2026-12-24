@@ -566,6 +566,7 @@ fn a_skip_met_again_counts_where_it_is_met() {
         span: satex::engine::tex::Span::default(),
         count: 2,
         origin: None,
+        opened: None,
         after,
     };
     facts.diagnostics.push(row("site-forks-widened", 2));

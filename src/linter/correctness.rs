@@ -321,7 +321,8 @@ TeX's `\\end` meets a group or a conditional that never closed.  TeX notes it
 in the log, `(\\end occurred inside a group at level 1)` or `(\\end occurred
 when \\iftrue on line 3 was incomplete)`, and ends the job anyway: it is no
 error, but a `{` or `\\begingroup` without its end, or an `\\if` without its
-`\\fi`, is likely a mistake.  Macro sets that leave a switch open on purpose
+`\\fi`, is likely a mistake.  Each finding stands at the text that opened the
+level, the document's call where a macro opened it.  Macro sets that leave a switch open on purpose
 (WEB's `\\ifon`) get the note too.
 
 Fix by closing the group or the conditional before the end.",
@@ -1035,10 +1036,37 @@ fn utf8_read_as_bytes(report: &mut Report) {
 /// TeX's notes at `\end` (tex.web § 1335), where the document asked for the code that opened the level.
 fn open_at_end(report: &mut Report) {
     let analysis = report.analysis();
-    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == "open-at-end" && exact(d)) {
+    let facts = &analysis.facts;
+    let begun = |at: Span| {
+        let begins = facts.occurrences.iter().filter(move |o| o.kind == OccKind::BeginEnvironment && o.span == at);
+        begins.map(|o| format!("\\begin{{{}}} on input line ", o.key))
+    };
+    let errors: Vec<_> = facts.occurrences.iter().filter(|o| crate::linter::shared::is_error(analysis, o)).collect();
+    // The kernel's own error names an environment whose end is missing, and a `}` that TeX deleted later in the
+    // text is what the group lacks.
+    let told = |at: Span| {
+        begun(at).any(|b| errors.iter().any(|o| o.key.contains(&b) && o.key.contains(" ended by ")))
+            || errors
+                .iter()
+                .any(|o| o.key.starts_with("Extra }, or forgotten") && o.span.file == at.file && o.span > at)
+    };
+    // A runaway that took the rest of the file took what closes the levels around it.
+    let runaway = !facts.job_ended && facts.diagnostics.iter().any(|d| d.code == "runaway-argument");
+    let mut seen = crate::fixed::HashSet::default();
+    for d in facts.diagnostics.iter().filter(|d| d.code == "open-at-end" && exact(d)) {
+        // The levels one command opened are one fault.
+        if !seen.insert(d.span) || told(d.span) || runaway && begun(d.span).next().is_some() {
+            continue;
+        }
         let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), d.span);
         let message = via.map_or_else(|| d.message.clone(), |via| format!("reading {via}: {}", d.message));
-        report.add(span, "", message, None);
+        match runaway {
+            true => {
+                let message = format!("{message}: the unclosed argument may hold what closes it");
+                report.add_as(Severity::Info, span, "", message, None);
+            }
+            false => report.add(span, "", message, None),
+        }
     }
 }
 
@@ -1217,7 +1245,13 @@ fn raised_errors(report: &mut Report) {
         if own.iter().any(|(at, _)| at.file == o.span.file && at.line == o.span.line) {
             continue;
         }
-        let (span, via) = crate::linter::shared::requested_at(analysis, view, o.span);
+        let (mut span, via) = crate::linter::shared::requested_at(analysis, view, o.span);
+        // A file read more than once (beamer writes each fragile frame to the same one): the reading it came from
+        // is the one the document asked for last.
+        let readings = || analysis.facts.loads.iter().filter(|l| l.file == Some(o.span.file)).nth(1);
+        if let Some(last) = o.expanded.filter(|s| via.is_some() && view.document(s.file) && readings().is_some()) {
+            span = report.index().in_body(o).map_or(last, |_| span);
+        }
         // The headline: what follows the first empty line is help.
         let headline = o.key.split("\n\n").next().unwrap_or_default();
         let text = headline.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1231,9 +1265,8 @@ fn raised_errors(report: &mut Report) {
         let pgf = ["Package pgf", "Package tikz"].iter().any(|p| headline.starts_with(p));
         let named = single_quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
         let library = named.as_deref().and_then(|n| crate::linter::shared::providing_library(analysis, n));
-        // Tokens written earlier and run later raise the error where TeX stops: the text's origin is related.
-        let written = o.written.iter().filter(|w| (w.file, w.line) != (span.file, span.line));
-        report.about(written.map(|w| report.at(*w).noted("the text was written here")).collect());
+        let causes = causes(report, o, headline, span);
+        report.about(causes);
         // Raised on one of several paths, or where the mode is unknown: a possible
         // error, reported with less weight, never dropped.
         if !o.certain {
@@ -1265,6 +1298,43 @@ fn raised_errors(report: &mut Report) {
         let fixes = super::repair::repairs(&report.edits(), span, &message);
         report.add_fixes(span, "", message, fixes);
     }
+}
+
+/// Where else the document holds what the error `o` is about, on other lines than `at`, where TeX stopped: the text it
+/// quotes or the group it closes, the macro body that ran, the definition of a macro it names, and a package it names
+/// while loading or at the start.
+fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &str, at: Span) -> Vec<super::Place> {
+    let analysis = report.analysis();
+    let index = report.index();
+    let closes = ["Extra }, or forgotten", " inserted before "].iter().any(|s| headline.contains(s));
+    let written = |at: &Span| match closes && !index.bodies().contains(at) {
+        true => "the open group or formula began here",
+        false => "the text was written here",
+    };
+    let mut places: Vec<(Span, &str)> = o.written.iter().map(|w| (*w, written(w))).collect();
+    places.extend(index.in_body(o).map(|s| (s, "the command stands here")));
+    // `Use of \x doesn't match its definition.`
+    let names =
+        headline.split_whitespace().filter_map(|w| w.trim_matches(['`', '\'', '.', ':', ',']).strip_prefix('\\'));
+    let defined = names.filter_map(|n| analysis.interner.lookup(n)).filter_map(|sym| {
+        let defs = analysis.facts.defs.iter().rev();
+        defs.filter(|d| d.name == sym && d.mac.is_some()).map(|d| d.span).find(|s| index.own(s.file))
+    });
+    places.extend(defined.map(|s| (s, "it is defined here")));
+    let loads = || analysis.facts.loads.iter().filter(|l| l.kind.is_package() && index.own(l.span.file));
+    if index.document_start() == Some(at) || loads().any(|l| l.span == at) {
+        let words: Vec<&str> = headline.split(|c: char| !c.is_alphanumeric() && !"-_".contains(c)).collect();
+        places.extend(
+            loads().filter(|l| words.contains(&l.name.as_str())).map(|l| (l.span, "the package is loaded here")),
+        );
+    }
+    let mut lines = vec![(at.file, at.line)];
+    places.retain(|(s, _)| {
+        let new = !lines.contains(&(s.file, s.line));
+        lines.push((s.file, s.line));
+        new
+    });
+    places.into_iter().map(|(s, note)| report.at(s).noted(note)).collect()
 }
 
 /// The word an error quotes in `'…'`.
@@ -1999,11 +2069,24 @@ fn expl_syntax_left_on(report: &mut Report) {
     if !on {
         return;
     }
+    let analysis = report.analysis();
+    // The call that made `_` a letter last, past those that found it one.
+    let letter = (Letter as u8).to_string();
+    let (mut on, mut is_letter) = (None, false);
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode && o.key == "_") {
+        let was = std::mem::replace(&mut is_letter, o.detail.as_deref() == Some(letter.as_str()));
+        if is_letter && !was {
+            on = Some(o.span);
+        }
+    }
+    let start = Span { file: analysis.main_file, line: 1, col: 1 };
+    let (at, via) = crate::linter::shared::requested_at(analysis, report.text(), on.unwrap_or(start));
+    let via = via.map_or_else(String::new, |via| format!("reading {via}: "));
     report.add_at_end(
         "switched off",
-        Span::default(),
+        at,
         "\\ExplSyntaxOn",
-        "expl3 syntax is still in force at the end of the run".into(),
+        format!("{via}expl3 syntax is still in force at the end of the run"),
         Some("add `\\ExplSyntaxOff`".into()),
     );
 }
@@ -2155,6 +2238,20 @@ pub(super) fn shortened(command: &str) -> String {
     }
 }
 
+/// The `\begin{name}` or `\end{name}` (`command`) whose name the message `o` quotes, in the text of the call it was
+/// raised at: a command that takes its body whole (a frame) runs the `\end` from its own code.
+fn named_at(report: &Report, o: &crate::analysis::facts::Occurrence, command: &str, name: &str) -> Option<Span> {
+    let call = o.call.map_or(o.span, |c| c.1);
+    let head: Vec<char> = format!("\\{command}{{").chars().collect();
+    let whole: Vec<char> = format!("\\{command}{{{name}}}").chars().collect();
+    o.written.iter().filter(|w| w.file == call.file && **w > call).find_map(|w| {
+        let (_, text) = report.edits().text(w.file)?;
+        let from = (w.col as usize).checked_sub(1 + head.len())?;
+        let line = text.columns(w.line);
+        (line.get(from..from + whole.len())? == whole).then_some(Span { col: from as u32 + 1, ..*w })
+    })
+}
+
 /// `\begin{a}` closed by `\end{b}`: chktex warnings 9 (mismatch), 10 (solo close), 15 (solo open), for environments.
 /// Occurrences are matched in source order with a stack, as chktex does for brackets. latex.ltx's `\@checkend` raises
 /// `\begin{x} on input line n ended by \end{y}`. The rule reports the errors the run raised.
@@ -2185,13 +2282,12 @@ fn environment_mismatch(report: &mut Report) {
         )
         .collect();
     // An error inside the environment before its `\end` may have ended it early (TeX's recovery, or over-approximated input), so the mismatch may be its consequence.
+    let begin = |open: &str, end: Span| {
+        let begins = facts.occurrences.iter().filter(|o| o.kind == OccKind::BeginEnvironment && o.key == open);
+        begins.filter(|o| o.span.file == end.file && o.span < end).map(|o| o.span).max()
+    };
     let cascade = |open: &str, end: Span| {
-        let begin = facts
-            .occurrences
-            .iter()
-            .filter(|o| o.kind == OccKind::BeginEnvironment && o.key == open && o.span.file == end.file && o.span < end)
-            .map(|o| o.span)
-            .max()?;
+        let begin = begin(open, end)?;
         errors.iter().filter(|e| begin < **e && **e < end).min().copied()
     };
     // `\@currenvir` starts as `document`, so an `\end` in the preamble is "ended by" a document never begun: it closes nothing, and TeX says `Extra \endgroup`.
@@ -2214,6 +2310,10 @@ fn environment_mismatch(report: &mut Report) {
     };
     for (span, open, found, message, certain, i) in mismatches {
         let message = message.split("\n\n").next().unwrap_or_default().to_string();
+        let end = named_at(report, &facts.occurrences[i], "end", &found).unwrap_or(span);
+        let begin = named_at(report, &facts.occurrences[i], "begin", &open).or_else(|| begin(&open, span));
+        let begin = begin.filter(|b| (b.file, b.line) != (span.file, span.line));
+        report.about(begin.map(|b| report.at(b).noted("begun here")).into_iter().collect());
         // Over-approximated: reported as a consequence to check, never as a certain fault.
         let cause = cascade(&open, span)
             .map(|at| Unsure::After(Rest::Gap, format!("the error at {}", report.place(at))))
@@ -2233,7 +2333,7 @@ fn environment_mismatch(report: &mut Report) {
             continue;
         }
         if !begun(&open, span) {
-            let edits = report.edits().delete_command(span, &found);
+            let edits = report.edits().delete_command(end, &found);
             report.add_fix(
                 span,
                 &found,
@@ -2248,14 +2348,14 @@ fn environment_mismatch(report: &mut Report) {
         let (title, edits) = match begun(&found, span) {
             true => (
                 format!("close `\\begin{{{open}}}` before this line"),
-                report.edits().insert_before(span, &format!("\\end{{{open}}}")),
+                report.edits().insert_before(end, &format!("\\end{{{open}}}")),
             ),
             false => {
                 let title = match closest(&found, std::slice::from_ref(&open)) {
                     Some(_) => format!("did you mean `\\end{{{open}}}`?"),
                     None => format!("write `\\end{{{open}}}`"),
                 };
-                (title, report.edits().replace_argument(span, &found, &open))
+                (title, report.edits().replace_argument(end, &found, &open))
             }
         };
         report.add_fix(span, &found, message, Fix::new(title, Applicability::Unsafe, edits));

@@ -844,8 +844,12 @@ pub struct Diagnostic {
     /// How many times the run raised it: identical diagnostics at one place
     /// are one row.
     pub count: u32,
-    /// The innermost place in the user's files that led here: `span` itself if it is one.
+    /// The innermost place in the user's files that led here: `span` itself if it is one. An error of the engine
+    /// stands where the document was.
     pub origin: Option<Span>,
+    /// Where the group or formula that an error closes began.
+    #[serde(default)]
+    pub opened: Option<Span>,
     /// How many [`Occurrence`]s the run had recorded when it first raised
     /// this: its place in run order among them.
     pub after: usize,
@@ -923,7 +927,7 @@ impl Placed for Load {
 
 impl Placed for Diagnostic {
     fn places(&mut self, f: &mut dyn FnMut(&mut Span)) {
-        std::iter::once(&mut self.span).chain(&mut self.origin).for_each(f);
+        std::iter::once(&mut self.span).chain(&mut self.origin).chain(&mut self.opened).for_each(f);
     }
 }
 

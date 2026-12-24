@@ -30,7 +30,7 @@ const FIRST_NAMES: [&str; 17] = [
 
 /// A finding of the run as a whole, made where no machine is at hand to diagnose it.
 fn finding(severity: Severity, code: &'static str, span: Span, message: String) -> crate::analysis::facts::Diagnostic {
-    crate::analysis::facts::Diagnostic { severity, code, span, message, count: 1, origin: None, after: 0 }
+    crate::analysis::facts::Diagnostic { severity, code, span, message, count: 1, origin: None, opened: None, after: 0 }
 }
 
 impl<'a> Machine<'a> {
@@ -379,6 +379,7 @@ impl<'a> Machine<'a> {
             project_call: None,
             typed_at: None,
             text_site: None,
+            text_depth: 0,
             built_name: None,
             file_calls: Kept::default(),
             written_lines: Vec::new(),

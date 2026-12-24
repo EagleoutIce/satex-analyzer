@@ -210,8 +210,9 @@ struct Mark {
     journal: usize,
     kind: GroupKind,
     after: Vec<Token>,
-    /// Where it was opened, for unbalanced-group errors.
+    /// The token that opened it, for unbalanced-group errors, and where the document stood then.
     opened: Span,
+    site: Span,
     /// The semantic nest saved at entry (tex.web § 216). Shared: a nest is kilobytes.
     nest: Option<Rc<Nest>>,
     /// Grows with every opening.
@@ -2832,9 +2833,14 @@ impl Env {
     }
 
     pub fn push_group(&mut self, kind: GroupKind, opened: Span) {
+        self.push_group_at(kind, opened, opened);
+    }
+
+    /// A group the token `opened` opens where the document stands at `site`.
+    pub fn push_group_at(&mut self, kind: GroupKind, opened: Span, site: Span) {
         self.group_ids += 1;
-        let journal = self.journal.len();
-        self.push_mark(Mark { journal, kind, after: Vec::new(), opened, nest: None, id: self.group_ids, many: false });
+        let (journal, after, id) = (self.journal.len(), Vec::new(), self.group_ids);
+        self.push_mark(Mark { journal, kind, after, opened, site, nest: None, id, many: false });
     }
 
     /// The innermost open group's id, 0 outside every group.
@@ -2912,6 +2918,19 @@ impl Env {
     /// Where each group still open was opened, innermost last.
     pub fn open_group_spans(&self) -> Vec<(GroupKind, Span)> {
         self.marks.iter().map(|mark| (mark.kind, mark.opened)).collect()
+    }
+
+    /// Where the document stood as each open group was opened, innermost last.
+    pub fn open_group_sites(&self) -> impl DoubleEndedIterator<Item = Span> + '_ {
+        self.marks.iter().map(|mark| mark.site)
+    }
+
+    /// Whether the innermost open formula is a display, and where the document stood as it began.
+    pub fn open_math(&self) -> Option<(bool, Span)> {
+        self.marks.iter().rev().find_map(|m| match m.kind {
+            GroupKind::Math { display } => Some((display, m.site)),
+            _ => None,
+        })
     }
 
     pub fn group_kind(&self) -> Option<GroupKind> {
@@ -4261,8 +4280,8 @@ impl PathEnv {
             }
             false => {
                 let journal = marks.get(from).map_or(journal, |m| m.journal);
-                let mark =
-                    Mark { journal, kind, after: after.to_vec(), opened: Span::default(), nest: None, id, many: true };
+                let (after, at) = (after.to_vec(), Span::default());
+                let mark = Mark { journal, kind, after, opened: at, site: at, nest: None, id, many: true };
                 marks.insert(from, mark);
             }
         }

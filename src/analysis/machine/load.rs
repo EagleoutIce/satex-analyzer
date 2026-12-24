@@ -742,26 +742,35 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// tex.web § 1335: TeX notes the groups and conditionals still open where its input `ends`, and goes on: notes, no
+    /// errors. Each past the first `from` groups stands where the document was as it opened, as e-TeX lists them.
+    pub(super) fn note_open(&mut self, ends: &str, from: usize) {
+        // Behind a gap, or in groups and conditionals a cut widened, satex may have left them open.
+        let cut = self.env.many_groups()
+            || self.conds.iter().any(|c| c.many)
+            || self.out.facts.diagnostics.iter().any(|d| d.rest() == Some(crate::analysis::facts::Rest::Gap));
+        let severity = if cut { Severity::Imprecision } else { Severity::Warning };
+        let open: Vec<_> = self.env.open_group_spans().into_iter().zip(self.env.open_group_sites()).collect();
+        for (level, ((kind, opened), site)) in open.into_iter().enumerate().skip(from) {
+            let mut said = format!("({ends} occurred inside a group at level {}", level + 1);
+            if opened != site && self.own_file(opened.file) {
+                said +=
+                    &format!(", opened by {} at {}:{}", opened_by(kind), self.out.short_name(opened.file), opened.line);
+            }
+            self.diagnose(severity, "open-at-end", site, said + ")");
+        }
+        for (opened, site) in self.conds.iter().map(|c| (c.at, c.site.0)).collect::<Vec<_>>() {
+            let file = self.out.short_name(opened.file);
+            let said = format!("({ends} occurred when a conditional begun at {file}:{} was incomplete)", opened.line);
+            self.diagnose(severity, "open-at-end", site, said);
+        }
+    }
+
     /// The engine's `\end`: nothing after it is read, whatever file or token list it stood in (tex.web § 1335).
     pub fn end_job(&mut self) {
         self.job_ended = true;
-        // tex.web § 1335: TeX notes the groups and conditionals still open, at the innermost's opener, and ends
-        // anyway: notes, no errors
-        let open = self.env.open_group_spans();
-        // Behind a gap or in groups a cut left ([`Machine::resync`]), satex may have left them open.
-        let cut = self.env.many_since(0)
-            || self.out.facts.diagnostics.iter().any(|d| d.rest() == Some(crate::analysis::facts::Rest::Gap));
-        let severity = if cut { Severity::Imprecision } else { Severity::Warning };
-        if let Some(&(_, opened)) = open.last() {
-            let said = format!("(\\end occurred inside a group at level {})", open.len());
-            self.diagnose(severity, "open-at-end", opened, said);
-        }
-        if let Some(opened) = self.conds.last().map(|c| c.at) {
-            let file = self.out.short_name(opened.file);
-            let said = format!("(\\end occurred when a conditional begun at {file}:{} was incomplete)", opened.line);
-            self.diagnose(severity, "open-at-end", opened, said);
-            self.drop_conditionals(0);
-        }
+        self.note_open("\\end", 0);
+        self.drop_conditionals(0);
         // `\end{document}` ends the job inside the environment it names.
         if let Some((_, at)) = self.file_call
             && let Some(name) = crate::analysis::observe::current_environment(self).filter(|n| !n.is_empty())

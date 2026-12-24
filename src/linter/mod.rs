@@ -1513,16 +1513,17 @@ fn lint_kept(
                     }
                 };
                 let Some(j) = found else { continue };
-                if !weaker(&j) {
-                    lift.push((i, out[j].get("severity").cloned()));
-                }
+                let severity = out[j].get("severity").filter(|_| !weaker(&j)).cloned();
+                // and the places the error is about, where it names none itself
+                let related = out[j].get("related").filter(|_| !record.contains_key("related")).cloned();
+                lift.push((i, [("severity", severity), ("related", related)]));
                 keep[j] = false;
                 matched[i] = true;
             }
         }
-        for (i, severity) in lift {
-            if let Some(severity) = severity {
-                out[i].insert("severity".into(), severity);
+        for (i, fields) in lift {
+            for (field, value) in fields {
+                value.into_iter().for_each(|v| _ = out[i].insert(field.into(), v));
             }
         }
         let mut at = 0;

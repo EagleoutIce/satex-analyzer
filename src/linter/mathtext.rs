@@ -632,7 +632,7 @@ fn math_still_open(report: &mut Report) {
         if inserted_dollar_before(report, end) {
             return;
         }
-        let opened = opening_dollar(report, end);
+        let opened = d.opened;
         let on = opened.map(|_| format!(" on line {}", end.line)).unwrap_or_default();
         let mut message = format!("math mode was still on where the paragraph ended{on}: {}", d.message);
         let severity = match d.severity {
@@ -682,27 +682,6 @@ fn inserted_dollar_before(report: &Report, end: Span) -> bool {
             && o.key.starts_with("Missing $ inserted")
             && crate::linter::shared::is_error(analysis, o)
     })
-}
-
-/// The `$` that opened the formula still on at `end`. `None` for a formula opened otherwise (`equation`, `\[`).
-fn opening_dollar(report: &Report, end: Span) -> Option<Span> {
-    let view = report.text();
-    let before = |i: &usize| view.span(*i).is_some_and(|s| s.file == end.file && s < end);
-    let last = view.ours().rev().find(before).filter(|i| view.math(*i)).and_then(|i| view.span(i))?;
-    let (_, text) = report.edits().text(last.file)?;
-    for line in (1..=last.line).rev() {
-        let chars = text.columns(line);
-        if line < last.line && chars.iter().all(|c| c.is_whitespace()) {
-            return None;
-        }
-        let upto = if line == last.line { last.col as usize } else { chars.len() };
-        let dollar =
-            |i: &usize| chars[*i] == '$' && chars[..*i].iter().rev().take_while(|c| **c == '\\').count() % 2 == 0;
-        if let Some(i) = (0..upto.min(chars.len())).rev().find(dollar) {
-            return Some(Span::new(last.file, line, i as u32 + 1));
-        }
-    }
-    None
 }
 
 // chktex warning 49: `Expected math mode to be %s here.`

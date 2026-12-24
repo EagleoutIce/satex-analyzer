@@ -360,7 +360,7 @@ fn record(
         .map(|f| format!("{}:{}: {} {}", f.file, f.line, f.code, f.message))
         .collect();
     if !said.is_empty() {
-        return Err(format!("not clean for SaTeX: {}", said.join("; ")));
+        return Err(format!("not clean for SaTeX: {}", said.join(", ")));
     }
     let clean = tex(doc, &dir).ok_or("the engine did not run")?;
     if clean.0 != Tex::Ok {
@@ -654,7 +654,9 @@ pub fn against_marks(text: &str, main: &str, found: &[Found]) -> Vec<String> {
             "may" | "norule" => {}
             "tex" => {
                 let cause = code.split_once('@').and_then(|c| c.1.parse().ok()).unwrap_or(*line);
-                if !own.iter().any(|f| f.severity == "error" && f.line == cause) {
+                // it stands where TeX stops, and may name its cause beside it
+                let names = |f: &Found| f.line == cause || f.related.iter().any(|(p, l)| p == main && *l == cause);
+                if !own.iter().any(|f| f.severity == "error" && names(f)) {
                     out.push(format!("line {cause}: no error for what makes TeX say {words:?}"));
                 }
             }

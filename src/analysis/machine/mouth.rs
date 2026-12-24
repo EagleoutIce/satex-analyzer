@@ -895,6 +895,11 @@ impl<'a> Machine<'a> {
 
     pub(super) fn balance_file(&mut self, file: FileId, depth: usize) {
         let spans = self.env.open_group_spans();
+        // The document's input ran out: what is open is its own, as at `\end`.
+        let ran_out = !self.job_ended && !self.halted && !self.out.exhausted && self.alone.is_none();
+        if file == self.out.main_file && ran_out && spans.len() > depth {
+            self.note_open(&format!("end of {}", self.out.short_name(file)), depth);
+        }
         let mut open = 0;
         while self.env.depth() > depth && self.env.discard_group() {
             open += 1;
@@ -1317,7 +1322,9 @@ impl<'a> Machine<'a> {
         if self.env.depth() + 1 >= crate::engine::exec::GROUP_LEVELS {
             self.group_overflow(span);
         }
-        self.env.push_group(kind, span);
+        // A `{` read from a file stands for itself. Any other opener may be a macro's.
+        let site = if self.last_file == Some(span.file) { span } else { self.stood_at(span) };
+        self.env.push_group_at(kind, span, site);
     }
 
     /// tex.web § 274 `new_save_level`: one group more than the engine has levels for is fatal. The outermost level is 1.
@@ -1412,18 +1419,11 @@ impl<'a> Machine<'a> {
         let Some(kind) = self.env.group_kind() else {
             // tex.web § 1068: a `}` at the bottom level is deleted.
             if closer == GroupKind::Simple {
-                // The brace is the document's command: the error is raised at it.
-                if self.own_file(span.file) {
-                    self.project_site = Some(span);
-                }
                 self.diagnose(Severity::Warning, "too-many-braces", span, "`}` closes no group".into());
             }
             // § 1066 `off_save`: so is an `\endgroup`, "Extra \endgroup". After
             // a cut the group it closes may have opened in the text cut.
             if closer == GroupKind::SemiSimple && !self.after_cut() && !self.approximated {
-                if self.own_file(span.file) {
-                    self.project_site = Some(span);
-                }
                 self.diagnose(Severity::Warning, "mismatched-group", span, "Extra \\endgroup".into());
             }
             return;

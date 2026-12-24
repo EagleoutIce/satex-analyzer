@@ -66,6 +66,8 @@ pub struct Found {
     pub line: u32,
     pub col: u32,
     pub message: String,
+    /// The other places it is about, by path and line.
+    pub related: Vec<(String, u32)>,
 }
 
 /// What a resumed run did. `None` in a fresh run's step.

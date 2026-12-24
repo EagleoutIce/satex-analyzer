@@ -174,7 +174,7 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
             || name == "bibliography" && begin.is_some() && !errors.is_empty() && !loads.iter().any(|l| l.span == span);
         if !matches!(name, "bibliographystyle" | "bibliography")
             || !index.own(span.file)
-            || !(errors.contains(&span) || ignored())
+            || !(errors.contains_key(&span) || ignored())
             || !seen.insert(span)
         {
             continue;
@@ -205,7 +205,10 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
                 )
             }
         };
-        report.add_fix(span, name, message, fix);
+        // Through a macro of the document's it stands at the call, as TeX's error does.
+        let at = errors.get(&span).copied().unwrap_or(span);
+        let related: Vec<Span> = (at != span).then_some(span).into_iter().collect();
+        report.add_fix_related(at, name, message, fix, &related);
     }
 }
 

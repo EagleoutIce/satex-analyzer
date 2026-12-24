@@ -2395,6 +2395,7 @@ impl Machine<'_> {
             project_call: _,
             typed_at: _,
             text_site: _,
+            text_depth: _,
             built_name: _,
             file_calls: _,
             name_token: _,
@@ -4047,7 +4048,8 @@ impl Machine<'_> {
                     i
                 }
                 None => {
-                    let row = Diagnostic { severity, code, message, span, count: *count, origin, after: replayed_from };
+                    let (count, opened, after) = (*count, None, replayed_from);
+                    let row = Diagnostic { severity, code, message, span, count, origin, opened, after };
                     self.push_row(key, row);
                     if !live {
                         self.retract_row();

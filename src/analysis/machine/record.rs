@@ -318,6 +318,12 @@ impl<'a> Machine<'a> {
             severity = Severity::Imprecision;
         }
         self.raise_gap(severity, code);
+        let opened = match code {
+            "mismatched-group" => self.env.open_group_sites().next_back(),
+            // A display stands where it was cut off, a formula in a line where it began.
+            "missing-dollar" => self.env.open_math().filter(|(display, _)| !display).map(|m| m.1),
+            _ => None,
+        };
         match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
             // An engine error on a command satex approximated may not be TeX's: it is satex's gap, cut when it repeats. On a
             // path that approximated since the paths parted, [`Machine::certain_error`] judges it a possible error, not TeX's.
@@ -342,7 +348,7 @@ impl<'a> Machine<'a> {
                 && self.scratch.approximations == self.scratch.approximations_at_command
                 && !self.approximated =>
             {
-                self.tex_error(&capitalized(&message), span);
+                self.tex_error_at(&capitalized(&message), self.raised_at(span), opened.unwrap_or(span));
             }
             // An assumption that is no premise marks its path like a gap.
             None if crate::analysis::facts::approximates(severity, code) => {
@@ -356,11 +362,15 @@ impl<'a> Machine<'a> {
         if severity == Severity::Warning && !self.exact() {
             severity = Severity::Imprecision;
         }
-        // A runaway read its file to where it gave up: the command that started it, in the user's files, is the place.
-        let origin = match code {
-            "runaway-argument" if !self.own_file(span.file) => self.project_site.or_else(|| self.user_origin(span)),
-            _ => self.user_origin(span),
-        };
+        let mut origin = self.user_origin(span);
+        // A runaway read its file to where it gave up: no frame of the user's is left.
+        if code == "runaway-argument" {
+            origin = origin.or(self.project_site);
+        }
+        let engines = |c: &str| ENGINE_ERRORS.contains(&c) || TEX_ERRORS.iter().any(|(e, _)| *e == c);
+        if origin.is_some() && (opened.is_some() || engines(code)) {
+            origin = self.raised(span).or(origin);
+        }
         let key = diag_key(code, span, &message, origin);
         if let Some(i) = self.diag_row(key, severity, &message) {
             self.note_row(i);
@@ -392,7 +402,7 @@ impl<'a> Machine<'a> {
         let n = self.out.facts.diagnostics.len();
         self.log_raise(n);
         let after = self.out.facts.occurrences.len();
-        self.push_row(key, Diagnostic { severity, code, message, span, count: 1, origin, after });
+        self.push_row(key, Diagnostic { severity, code, message, span, count: 1, origin, opened, after });
     }
 
     /// Code was not followed here, met again or not ([`crate::analysis::facts::Facts::skips`]).

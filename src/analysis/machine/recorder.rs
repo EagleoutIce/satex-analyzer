@@ -32,7 +32,7 @@ impl Machine<'_> {
             self.finish_shape();
             self.call_shape = Some(Rc::new((sym, span, String::new(), self.within.len())));
         } else if written && self.after_file_call(span) {
-            self.text_site = Some((sym, span));
+            (self.text_site, self.text_depth) = (Some((sym, span)), self.within.len());
         }
     }
 

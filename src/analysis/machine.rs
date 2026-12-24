@@ -1803,6 +1803,17 @@ pub struct CondFrame {
     pub kind: Option<i8>,
     /// It stands for any number of such conditionals, none too (a widened stack).
     pub many: bool,
+    pub site: CondSite,
+}
+
+/// Where the document stood as a conditional began. It tells no two states apart.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CondSite(pub Span);
+
+impl PartialEq for CondSite {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// tex.web § 305 `scanner_status`: what a scan that meets the end of a file is in the middle of.
@@ -3255,6 +3266,8 @@ pub struct Machine<'a> {
     /// The innermost command of the file call's own text: the last control
     /// sequence run that stands after the call in its file.
     text_site: Option<(Sym, Span)>,
+    /// How many calls were running as it was read ([`Machine::text_command`]).
+    text_depth: usize,
     /// The name `\csname` built last, at the text its name came from: no
     /// command the document wrote there.
     pub(crate) built_name: Option<(Sym, Span)>,

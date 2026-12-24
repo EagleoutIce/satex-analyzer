@@ -930,13 +930,13 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The place an error or message is reported at: the command in the
-    /// document's text that led to it, which may be inside the argument of
-    /// the file call (a frame's body), else that call.
+    /// The place an error or message is reported at, by one rule for every kind: where the document's text TeX
+    /// was working on stands ([`Machine::raised`]). What a definition or an earlier line has to do with it is
+    /// said beside it ([`crate::analysis::facts::Occurrence::written`]).
     /// A token just read from the line of another project file, one the call `\input`s, is where
     /// TeX's `l.` line stands, not the call.
     pub(crate) fn raised_at(&self, span: Span) -> Span {
-        let Some(at) = self.raised() else { return span };
+        let Some(at) = self.raised(span) else { return span };
         let reading = self.input.iter().rev().find_map(|f| match f {
             Frame::File { mouth, .. } => Some(mouth.here()),
             _ => None,
@@ -947,26 +947,51 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// That place, if the document has one yet: text before its first command is its own.
-    pub(super) fn raised(&self) -> Option<Span> {
+    /// That place, if the document has one yet: the erring token `span` if the file call's own text holds it (a
+    /// frame's body), else the command of that text it came from or the text set since, else the call. Text
+    /// before the document's first command is its own.
+    pub(super) fn raised(&self, span: Span) -> Option<Span> {
         let Some((_, call)) = self.file_call else { return self.typed_at };
-        // The latest of: the call, the document command it ran, and the document text it set.
-        [self.project_site, self.typed_at]
-            .into_iter()
-            .flatten()
-            .filter(|s| s.file == call.file && (s.line, s.col) > (call.line, call.col))
-            .max_by_key(|s| (s.line, s.col))
-            .or(Some(call))
+        let text = |s: &Span| self.after_file_call(*s);
+        Some(span).filter(text).or_else(|| {
+            let last = [self.text_command(span), self.typed_at].into_iter().flatten().filter(text);
+            last.max_by_key(|s| (s.line, s.col)).or(Some(call))
+        })
+    }
+
+    /// The command of the file call's own text that code at `span` runs for. The one read last
+    /// ([`Machine::text_site`]) is over once the macro whose argument held it reads on in its own body: then it is
+    /// the innermost such macro the text calls.
+    fn text_command(&self, span: Span) -> Option<Span> {
+        let (_, last) = self.text_site?;
+        let place = |node| self.out.graph.vertex(node).map(|v| v.span);
+        let next = self.within.get(self.text_depth).map_or(Some(span), |&(_, node)| place(node));
+        let around = &self.within[..self.text_depth.min(self.within.len())];
+        let reads_on = |&(sym, _): &(Sym, NodeId)| match self.env.peek(sym.0).map(|b| &b.meaning) {
+            Some(Meaning::Macro(mac)) => mac.replacement_text.iter().any(|t| Some(t.span) == next),
+            _ => false,
+        };
+        match next != Some(last) && around.last().is_some_and(reads_on) {
+            true => around.iter().rev().filter_map(|&(_, node)| place(node)).find(|s| self.after_file_call(*s)),
+            false => Some(last),
+        }
+    }
+
+    /// Where the document stands as code at `span` runs: there if the file call's own text holds it, else at the
+    /// command of that text read last, else at the call.
+    pub(crate) fn stood_at(&self, span: Span) -> Span {
+        if self.after_file_call(span) { span } else { self.own_site(span) }
     }
 
     /// Raises one of the engine's own errors, `text` as TeX prints it, at the
     /// document command that led to it, like `\errmessage`.
     pub(crate) fn tex_error(&mut self, text: &str, span: Span) {
-        self.tex_error_at(text, self.raised_at(span));
+        self.tex_error_at(text, self.raised_at(span), span);
     }
 
-    /// [`Self::tex_error`] at `at` itself: an error of the reader, at the character it read.
-    pub(super) fn tex_error_at(&mut self, text: &str, at: Span) {
+    /// [`Self::tex_error`] at `at` itself: an error of the reader, at the character it read. `cause` is said
+    /// beside it where the document holds it: the erring token in a definition, the opener of a group left open.
+    pub(super) fn tex_error_at(&mut self, text: &str, at: Span, cause: Span) {
         if let Some(watch) = &mut self.probe {
             let certain = self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated;
             watch.raised.push((text.to_string(), certain && !text.contains('\u{2}')));
@@ -976,7 +1001,8 @@ impl<'a> Machine<'a> {
         }
         self.note_raised(text, at);
         // Reported like `\errmessage` errors (`raised-error`).
-        self.occurrence(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at);
+        let written = if self.own_file(cause.file) { Box::from([cause]) } else { Box::default() };
+        self.occurrence_written(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at, written);
         self.count_error(at);
     }
 
@@ -996,7 +1022,7 @@ impl<'a> Machine<'a> {
         let at = self.raised_at(span);
         if self.said_before(OccKind::Message, text, at).is_none() {
             let mut context = self.occurrence_context();
-            context.certain = false;
+            (context.certain, context.written) = (false, Box::from([span]));
             self.occurrence_in(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at, &context);
         }
     }

@@ -1302,9 +1302,6 @@ impl<'a> Machine<'a> {
             self.note_gap_with("open-alignment", by, token.span, Severity::Unsupported, text.into());
             return false;
         }
-        if self.own_file(token.span.file) {
-            self.project_site = Some(token.span);
-        }
         // the primitive's own name: `\par`, not expl3's `\tex_par:D` for it
         let what = match token.tok {
             Tok::Cs(sym) => format!("\\{}", self.name(self.env.identity(sym))),
@@ -1319,7 +1316,7 @@ impl<'a> Machine<'a> {
 
     /// Whether `span` stands after the file call in the call's own file:
     /// part of the text the call reads.
-    pub(super) fn after_file_call(&self, span: Span) -> bool {
+    pub(crate) fn after_file_call(&self, span: Span) -> bool {
         self.file_call.is_some_and(|(_, call)| call.file == span.file && (span.line, span.col) > (call.line, call.col))
     }
 }
