@@ -3,31 +3,48 @@
 //! is wrong with them against the style's data model. The bibliography manager shows the
 //! same findings as badges.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::analysis::machine::Analysis;
-use crate::engine::builtins::OccKind;
-use crate::engine::tex::Span;
+use crate::engine::builtins::{LoadKind, OccKind};
+use crate::engine::tex::{Span, written_join};
 use crate::fixed::HashMap;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Sources, Text};
 use crate::linter::{Category, Place, Ref, Report, Rule, Severity, Source};
-use crate::plugins::bib::{Entry, convert, model::Model};
+use crate::plugins::bib::{self, DATASOURCE, Entry, bibtex_file, convert, model::Model};
 
 /// The calls that name databases: BibTeX's and biblatex's.
 const LOADERS: [&str; 4] = ["bibliography", "addbibresource", "addglobalbib", "addsectionbib"];
 
-/// One database name of a loading call: the call, the name's bytes in its argument, the file.
+/// One database the run named to the bibliography tool, at the document's call that did.
 pub struct Load {
     pub span: Span,
     pub name: String,
     pub path: Option<String>,
-    /// The call's file, its `\`, the argument's braces, and the name's bytes in it.
+    /// biber opens the name as written, BibTeX adds `.bib`.
+    pub biber: bool,
+    /// Where the call's own text spells the name, a macro or a parameter does not.
+    pub spelled: Option<Spelled>,
+}
+
+/// A name's bytes in the braces of a call: the call's file, its `\` to its brace, and the name.
+#[derive(Clone)]
+pub struct Spelled {
     pub file: String,
     pub call: (usize, usize),
     pub item: (usize, usize),
     /// How many names the call gives.
     pub names: usize,
+}
+
+impl Load {
+    /// Whether the tool stops at it: no file has the name, which is known and no address or pattern.
+    pub fn missing(&self) -> bool {
+        let open = |c: char| written_join(c) || matches!(c, '\\' | '#' | '*' | '?');
+        self.path.is_none() && !self.name.contains(open) && !self.name.contains("://")
+    }
 }
 
 /// A `@string` constant: its name, value and line.
@@ -37,11 +54,17 @@ pub struct Constant {
     pub line: u32,
 }
 
-/// A database the run loads: its path, the call that first names it, text, entries and constants.
+/// A database the run loads: the file its text stands in, the call that first names it, text, entries and constants.
 pub struct Db {
     pub path: String,
+    /// The database's own path ([`Load::path`]): `path` is the document for one `filecontents` writes.
+    pub load: String,
     pub at: Span,
     pub text: Rc<Text>,
+    /// The bytes of `text` that are the database.
+    pub part: Range<usize>,
+    /// The author's text: what a package wrote for itself declares keys, and is not judged.
+    pub own: bool,
     pub entries: Vec<Entry>,
     pub constants: Vec<Constant>,
 }
@@ -51,23 +74,19 @@ pub struct Bib {
     pub loads: Vec<Load>,
     pub dbs: Vec<Db>,
     pub model: Model,
-    /// The database names the document gives that name no readable file.
-    pub unread: Vec<String>,
+    /// The keys cited, as the reader compares them, and whether `\nocite{*}` cites all.
+    pub cited: BTreeSet<String>,
+    pub all: bool,
 }
 
 impl Bib {
     pub fn of(analysis: &Analysis, sources: &Sources) -> Bib {
         let (loads, dbs) = databases(analysis, sources);
         let main = analysis.file_name(analysis.main_file).to_string();
-        let model = if dbs.is_empty() { Model::default() } else { crate::plugins::bib::model::of(analysis, &main) };
-        let named = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography);
-        let read = |path: Option<String>| path.is_some_and(|p| dbs.iter().any(|d| d.path == p));
-        let resolved = |name: &str| crate::plugins::bib::resolve(analysis, name).map(|p| p.display().to_string());
-        let mut unread: Vec<String> = (loads.iter().filter(|l| !read(l.path.clone())).map(|l| l.name.clone()))
-            .chain(named.filter(|o| !read(resolved(&o.key))).map(|o| o.key.clone()))
-            .collect();
-        unread.dedup();
-        Bib { loads, dbs, model, unread }
+        let model = if dbs.is_empty() { Model::default() } else { bib::model::of(analysis, &main) };
+        let (keys, all) = cited(analysis, sources);
+        let cited = keys.into_iter().map(|k| model.key(k)).collect();
+        Bib { loads, dbs, model, cited, all }
     }
 
     /// Whether a database entry declares `key`, as the style's reader compares keys. A faulty entry
@@ -76,9 +95,14 @@ impl Bib {
         entry(&self.dbs, &self.model, key).is_some()
     }
 
-    /// A database that was not found: it may declare any key.
-    pub fn gap(&self) -> Option<&str> {
-        self.unread.first().map(String::as_str)
+    /// Whether a citation names `e`.
+    pub fn cites(&self, e: &Entry) -> bool {
+        self.all || self.model.names(e).any(|k| self.cited.contains(&self.model.key(k)))
+    }
+
+    /// The databases that were not read: each may declare any key.
+    pub fn unread(&self) -> impl Iterator<Item = &Load> {
+        self.loads.iter().filter(move |l| !self.dbs.iter().any(|d| Some(&d.load) == l.path.as_ref()))
     }
 
     /// A faulty entry whose break swallowed a later entry's `@`: the reader lost what follows, so a
@@ -94,81 +118,111 @@ impl Bib {
     }
 }
 
-/// The entry `key` names, as the style's reader compares keys: BibTeX folds case.
+/// The entry `key` names, as the style's reader compares keys.
 fn entry<'a>(dbs: &'a [Db], model: &Model, key: &str) -> Option<&'a Entry> {
-    let same = |e: &&Entry| if model.biblatex { e.key == key } else { e.key.eq_ignore_ascii_case(key) };
+    let key = model.key(key);
+    let same = |e: &&Entry| model.names(e).any(|k| k.len() == key.len() && model.key(k) == key);
     dbs.iter().flat_map(|d| &d.entries).find(same)
 }
 
-/// The document's loading calls and the databases they read, each once.
+/// The databases the run named to the bibliography tool, in its order, and what each holds. The run says what is
+/// loaded, a name from a macro too and a rejected call not. The calls' text says where.
 pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>) {
+    let mut calls = calls(analysis, sources);
+    let display = |p: std::path::PathBuf| p.display().to_string();
+    let same = |a: &str, b: &str| bibtex_file(a, "bib") == bibtex_file(b, "bib");
     let mut loads: Vec<Load> = Vec::new();
+    for o in bib::named(analysis) {
+        let path = bib::resolve(analysis, &o.key, o.detail.as_deref()).map(display);
+        // no tool's line names it: a file read under two names is one load
+        if o.detail.is_none() && path.is_some() && loads.iter().any(|l| l.path == path) {
+            continue;
+        }
+        // the first call left that spells the name, else the computing one asked least
+        let item = |c: &Call| c.items.iter().position(|(_, n)| same(n, &o.key));
+        let spells = calls.iter().enumerate().find_map(|(i, c)| Some((i, Some(item(c)?))));
+        let computes = || calls.iter().enumerate().filter(|(_, c)| c.computed).min_by_key(|(_, c)| c.asked);
+        let (mut span, mut spelled) = (o.span, None);
+        if let Some((i, item)) = spells.or_else(|| Some((computes()?.0, None))) {
+            let c = &mut calls[i];
+            (span, c.asked) = (c.span, c.asked + usize::from(item.is_none()));
+            let item = item.map(|k| c.items.remove(k).0);
+            spelled = item.map(|item| Spelled { file: c.file.clone(), call: c.call, item, names: c.names });
+        }
+        let biber = o.detail.as_deref() == Some(DATASOURCE);
+        loads.push(Load { span, name: o.key.clone(), path, biber, spelled });
+    }
+    // a loader that no package read here defines, or that no `\begin{document}` follows, names nothing to a tool:
+    // its text is all there is
+    for c in calls.into_iter().filter(|c| c.undefined || analysis.document_depth.is_none()) {
+        for (item, name) in c.items {
+            let path = bib::resolve(analysis, &name, None).map(display);
+            let spelled = Some(Spelled { file: c.file.clone(), call: c.call, item, names: c.names });
+            loads.push(Load { span: c.span, name, path, biber: false, spelled });
+        }
+    }
+    let mut dbs: Vec<Db> = Vec::new();
+    for l in &loads {
+        let Some(path) = l.path.as_ref().filter(|p| !dbs.iter().any(|d| d.load == **p)) else { continue };
+        let Some(from) = bib::source(analysis, path.as_ref(), |f| sources.get(f)) else { continue };
+        let entries = from.entries();
+        let body = from.text.body();
+        let before = body[..from.part.start].matches('\n').count() as u32;
+        let mut constants = constants(&body[from.part.clone()]);
+        constants.iter_mut().for_each(|c| c.line += before);
+        let bib::Source { path: file, text, part, own } = from;
+        dbs.push(Db { path: file, load: path.clone(), at: l.span, text, part, own, entries, constants });
+    }
+    (loads, dbs)
+}
+
+/// A call of the document that loads databases: its bytes, and the names its text spells, each once taken.
+struct Call {
+    span: Span,
+    file: String,
+    call: (usize, usize),
+    items: Vec<((usize, usize), String)>,
+    names: usize,
+    /// A name comes from a macro or a parameter, and how many loads stand here for it.
+    computed: bool,
+    asked: usize,
+    undefined: bool,
+}
+
+/// The document's own loading calls the run reached, in run order, each once.
+fn calls(analysis: &Analysis, sources: &Sources) -> Vec<Call> {
+    let mut out: Vec<Call> = Vec::new();
     let mut seen = BTreeSet::new();
     for x in &analysis.facts.expansions {
         let name = analysis.interner.name(x.name);
-        if !LOADERS.contains(&name) || !seen.insert(x.span) {
+        let package = |k: LoadKind| matches!(k, LoadKind::Package | LoadKind::Class);
+        if !LOADERS.contains(&name)
+            || analysis.files.get(usize::from(x.span.file)).is_none_or(|f| package(f.kind))
+            || !seen.insert(x.span)
+        {
             continue;
         }
         let file = analysis.file_name(x.span.file).to_string();
-        // the document's own calls, not a package's
-        let kind = analysis.files.get(usize::from(x.span.file)).map(|f| f.kind);
-        if kind.is_none_or(|k| {
-            matches!(k, crate::engine::builtins::LoadKind::Package | crate::engine::builtins::LoadKind::Class)
-        }) {
-            continue;
-        }
         let Some(text) = sources.get(&file) else { continue };
         let Some(at) = text.offset(Pos::new(x.span.line, x.span.col)) else { continue };
-        let Some((open, close)) = argument(text.body(), at + 1 + name.len()) else { continue };
-        let inner = &text.body()[open + 1..close];
-        let parts: Vec<(usize, &str)> = inner
-            .split(',')
-            .scan(open + 1, |at, p| {
-                let here = *at;
-                *at += p.len() + 1;
-                Some((here, p))
-            })
-            .collect();
-        let names = parts.iter().filter(|p| !p.1.trim().is_empty()).count();
-        for (from, part) in parts {
-            let n = part.trim();
-            if n.is_empty() {
-                continue;
+        // a macro's call stands for the loader in its body
+        let written = text.body()[at..].strip_prefix('\\').is_some_and(|t| t.starts_with(name));
+        let Some((open, close)) = argument(text.body(), at + 1 + name.len()).filter(|_| written) else { continue };
+        let mut from = open + 1;
+        let mut items = Vec::new();
+        for part in text.body()[open + 1..close].split(',') {
+            let (n, lead) = (part.trim(), part.len() - part.trim_start().len());
+            if !n.is_empty() {
+                items.push(((from + lead, from + lead + n.len()), n.to_string()));
             }
-            let lead = part.len() - part.trim_start().len();
-            let path = crate::plugins::bib::resolve(analysis, n).map(|p| p.display().to_string());
-            let item = (from + lead, from + lead + n.len());
-            loads.push(Load {
-                span: x.span,
-                name: n.into(),
-                path,
-                file: file.clone(),
-                call: (at, close + 1),
-                item,
-                names,
-            });
+            from += part.len() + 1;
         }
+        let names = items.len();
+        let computed = items.iter().any(|i| i.1.contains(['\\', '#']));
+        let undefined = x.meaning.undefined();
+        out.push(Call { span: x.span, file, call: (at, close + 1), items, names, computed, asked: 0, undefined });
     }
-    loads.sort_by_key(|l| (l.span, l.item));
-    // the databases the run read, also through what the loading calls do not show (a `.bbl`'s `\bibdata`)
-    let mut paths: Vec<(String, Span)> = loads.iter().filter_map(|l| Some((l.path.clone()?, l.span))).collect();
-    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography) {
-        paths.extend(crate::plugins::bib::resolve(analysis, &o.key).map(|p| (p.display().to_string(), o.span)));
-    }
-    let mut dbs: Vec<Db> = Vec::new();
-    for (path, at) in paths {
-        if dbs.iter().any(|d| d.path == path) {
-            continue;
-        }
-        let Some(text) = sources.get(&path) else { continue };
-        let mut entries = crate::plugins::bib::entries(text.body());
-        for e in &mut entries {
-            e.file = path.clone();
-        }
-        let constants = constants(text.body());
-        dbs.push(Db { path, at, text, entries, constants });
-    }
-    (loads, dbs)
+    out
 }
 
 /// The braced argument after optional spaces and `[…]` from byte `at`: its braces' bytes.
@@ -284,11 +338,21 @@ pub fn missing(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
     if set || e.fault.is_some() || (model.custom && (parent.is_some() || model.biblatex)) {
         return Vec::new();
     }
+    // the fields of the `@xdata` it names are its own (biblatex manual, § 3.15.6)
+    let mut parts = vec![e];
+    let mut at = 0;
+    while let Some(part) = parts.get(at).copied().filter(|_| model.biblatex) {
+        at += 1;
+        for data in field(part, "xdata").into_iter().flat_map(|v| v.split(',')) {
+            let data = entry(dbs, model, data.trim());
+            parts.extend(data.filter(|d| !parts.iter().any(|p| std::ptr::eq(*p, *d))));
+        }
+    }
     fn given<'a>(of: &'a Entry, model: &'a Model) -> impl Iterator<Item = &'a str> {
         of.fields.iter().filter(|f| !f.1.trim().is_empty()).map(|f| model.read_as(&f.0))
     }
     let has = |n: &str| {
-        given(e, model).any(|f| f == n)
+        parts.iter().any(|e| given(e, model).any(|f| f == n))
             || parent.is_some_and(|p| match model.biblatex {
                 true => given(p, model).any(|f| model.inherited(&p.kind, &e.kind, f).iter().any(|to| to == n)),
                 false => given(p, model).any(|f| f == n),
@@ -600,7 +664,7 @@ field to the name the style reads.",
 ];
 
 /// The keys cited, and whether `\nocite{*}` cites all.
-pub(crate) fn cited<'a>(analysis: &'a Analysis, sources: &Sources) -> (BTreeSet<&'a str>, bool) {
+fn cited<'a>(analysis: &'a Analysis, sources: &Sources) -> (BTreeSet<&'a str>, bool) {
     let keys: BTreeSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite).map(|o| o.key.as_str()).collect();
     // biblatex hands its `*` to biber alone, in no `\citation` line: the call says it
@@ -613,11 +677,6 @@ pub(crate) fn cited<'a>(analysis: &'a Analysis, sources: &Sources) -> (BTreeSet<
     let nocite = |x: &&crate::analysis::facts::Expansion| analysis.interner.name(x.name) == "nocite";
     let all = keys.contains("*") || analysis.facts.expansions.iter().filter(nocite).any(|x| star(x).is_some());
     (keys, all)
-}
-
-/// Where a finding about a database's entry stands: the call that loads its file.
-fn at_load<'a>(loads: &'a [Load], path: &str) -> Option<&'a Load> {
-    loads.iter().find(|l| l.path.as_deref() == Some(path))
 }
 
 pub(crate) fn file_name(path: &str) -> &str {
@@ -657,28 +716,23 @@ fn duplicate_load(report: &mut Report) {
     for (i, l) in loads.iter().enumerate() {
         let Some(path) = &l.path else { continue };
         let Some(first) = loads[..i].iter().find(|f| f.path.as_ref() == Some(path)) else { continue };
-        let Some(text) = sources.get(&l.file) else { continue };
-        // the name with its comma, else the whole call
-        let body = text.body();
-        let (from, to) = match l.names {
-            1 => (l.call.0, l.call.1),
-            _ if body[..l.item.0].trim_end().ends_with(',') => (body[..l.item.0].trim_end().len() - 1, l.item.1),
-            _ => (l.item.0, l.item.1 + body[l.item.1..].find(',').map_or(0, |c| c + 1)),
-        };
-        let mut edit =
-            Edit { path: l.file.clone(), start: text.pos(from), end: text.pos(to), replacement: String::new() };
-        // a call alone on its line goes with the line
-        let line = text.line(edit.start.line);
-        if l.names == 1 && line.trim() == body[from..to].trim() {
-            (edit.start, edit.end) = (Pos::new(edit.start.line, 1), Pos::new(edit.start.line + 1, 1));
-        }
         let message = format!("`{}` is loaded already at {}", file_name(path), report.place(first.span));
-        report.add_fix(
-            l.span,
-            &l.name,
-            message,
-            Fix::new("drop the second load", Applicability::Safe, Some(vec![edit])),
-        );
+        let edits = l.spelled.as_ref().and_then(|s| Some((s, sources.get(&s.file)?))).map(|(s, text)| {
+            // the name with its comma, else the whole call
+            let body = text.body();
+            let (from, to) = match s.names {
+                1 => s.call,
+                _ if body[..s.item.0].trim_end().ends_with(',') => (body[..s.item.0].trim_end().len() - 1, s.item.1),
+                _ => (s.item.0, s.item.1 + body[s.item.1..].find(',').map_or(0, |c| c + 1)),
+            };
+            let (mut start, mut end) = (text.pos(from), text.pos(to));
+            // a call alone on its line goes with the line
+            if s.names == 1 && text.line(start.line).trim() == body[from..to].trim() {
+                (start, end) = (Pos::new(start.line, 1), Pos::new(start.line + 1, 1));
+            }
+            vec![Edit { path: s.file.clone(), start, end, replacement: String::new() }]
+        });
+        report.add_fix(l.span, &l.name, message, Fix::new("drop the second load", Applicability::Safe, edits));
     }
 }
 
@@ -745,7 +799,8 @@ fn duplicate_work(report: &mut Report) {
     let sources = report.edits().sources;
     let Bib { loads, dbs, .. } = report.bib();
     for (keep, drop, why) in twins(dbs) {
-        let Some(load) = at_load(loads, &drop.file).or_else(|| loads.first()) else { continue };
+        let load = dbs.iter().find(|d| d.path == drop.file).map(|d| d.at);
+        let Some(at) = load.or_else(|| Some(loads.first()?.span)) else { continue };
         let message = format!(
             "`{}` ({}:{}) and `{}` ({}:{}) have {why}",
             keep.key,
@@ -760,7 +815,7 @@ fn duplicate_work(report: &mut Report) {
             Applicability::Unsafe,
             merge(analysis, sources, dbs, keep, drop),
         );
-        report.add_fix(load.span, &format!("{},{}", keep.key, drop.key), message, fix);
+        report.add_fix(at, &format!("{},{}", keep.key, drop.key), message, fix);
     }
 }
 
@@ -789,25 +844,24 @@ pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<Str
 /// names the entry's first citation, else its database's load, as related. Findings at one place are joined.
 pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
     let bib = report.bib();
-    let (keys, every) = cited(report.analysis, report.edits().sources);
     let mut found: Vec<Found> = Vec::new();
-    let mut first = std::collections::BTreeMap::new();
+    let mut first = BTreeMap::new();
     for o in report.analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite) {
-        first.entry(o.key.as_str()).or_insert(o);
+        first.entry(bib.model.key(&o.key)).or_insert(o);
     }
-    for (db, e) in bib.dbs.iter().flat_map(|d| d.entries.iter().map(move |e| (d, e))) {
-        if !(all || every || keys.contains(e.key.as_str())) {
+    for (db, e) in bib.dbs.iter().filter(|d| d.own).flat_map(|d| d.entries.iter().map(move |e| (d, e))) {
+        if !(all || bib.cites(e)) {
             continue;
         }
         let verdicts = check(bib, db, e);
         if verdicts.is_empty() {
             continue;
         }
-        let used = first.get(e.key.as_str()).map(|o| (report.site(o).0, "cited here"));
-        let used = used.or_else(|| at_load(&bib.loads, &e.file).map(|l| (l.span, "loaded here")));
-        let related: Vec<Place> = used.map(|(s, note)| report.at(s).noted(note)).into_iter().collect();
+        let used = bib.model.names(e).find_map(|k| first.get(&bib.model.key(k)));
+        let (at, note) = used.map_or((db.at, "loaded here"), |o| (report.site(o).0, "cited here"));
+        let related = vec![report.at(at).noted(note)];
         // a reader at the file's end gives up on its last line
-        let from = e.fault.map_or(e.span.0, |(at, _)| at.min(db.text.body().trim_end().len()));
+        let from = e.fault.map_or(e.span.0, |(at, _)| at.min(db.text.body()[..db.part.end].trim_end().len()));
         let pos = db.text.pos(from);
         let at = Place::new(&db.path, pos.line, pos.col);
         let editable = report.edits().sources.editable(report.analysis, &db.path);
@@ -876,19 +930,21 @@ fn undefined_string(report: &mut Report) {
 fn uncited_entry(report: &mut Report) {
     let analysis = report.analysis;
     let sources = report.edits().sources;
-    let Bib { loads, dbs, .. } = report.bib();
-    let (keys, all) = cited(analysis, sources);
-    if all || dbs.is_empty() {
+    let bib = report.bib();
+    if bib.all {
         return;
     }
     // a cited entry's `crossref` and `xdata` parents are read with it, and so are theirs: deleting one breaks the child
-    let mut parents: BTreeSet<&str> = BTreeSet::new();
+    let mut parents: BTreeSet<String> = BTreeSet::new();
+    let parent =
+        |e: &Entry, parents: &BTreeSet<String>| bib.model.names(e).any(|k| parents.contains(&bib.model.key(k)));
     loop {
         let before = parents.len();
-        for e in dbs.iter().flat_map(|db| &db.entries) {
-            if keys.contains(e.key.as_str()) || parents.contains(e.key.as_str()) {
+        for e in bib.dbs.iter().flat_map(|db| &db.entries) {
+            if bib.cites(e) || parent(e, &parents) {
                 let named = ["crossref", "xdata"].into_iter().filter_map(|f| field(e, f));
-                parents.extend(named.flat_map(|v| v.split(',')).map(str::trim).filter(|k| !k.is_empty()));
+                let keys = named.flat_map(|v| v.split(',')).map(str::trim).filter(|k| !k.is_empty());
+                parents.extend(keys.map(|k| bib.model.key(k)));
             }
         }
         if parents.len() == before {
@@ -896,10 +952,8 @@ fn uncited_entry(report: &mut Report) {
         }
     }
     // One finding per database: its entries all stand at the one load, where a site keeps one finding.
-    for db in dbs {
-        let Some(load) = at_load(loads, &db.path) else { continue };
-        let uncited: Vec<_> =
-            db.entries.iter().filter(|e| !keys.contains(e.key.as_str()) && !parents.contains(e.key.as_str())).collect();
+    for db in bib.dbs.iter().filter(|d| d.own) {
+        let uncited: Vec<_> = db.entries.iter().filter(|e| !bib.cites(e) && !parent(e, &parents)).collect();
         let Some(first) = uncited.first() else { continue };
         let editable = sources.editable(analysis, &db.path);
         let edits: Option<Vec<Edit>> = (uncited.iter())
@@ -914,13 +968,7 @@ fn uncited_entry(report: &mut Report) {
             1 => (format!("{} is never cited", named[0]), format!("delete `{}`", first.key)),
             n => (format!("{n} entries are never cited: {}", named.join(", ")), format!("delete the {n} entries")),
         };
-        report.add_fix_as(
-            Severity::Info,
-            load.span,
-            &first.key,
-            message,
-            Fix::new(title, Applicability::Unsafe, edits),
-        );
+        report.add_fix_as(Severity::Info, db.at, &first.key, message, Fix::new(title, Applicability::Unsafe, edits));
     }
 }
 
@@ -1208,7 +1256,9 @@ fn ignored(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     // a parent's fields are its children's to inherit
     let names = |k: &str| if model.biblatex { k == e.key } else { k.eq_ignore_ascii_case(&e.key) };
     let parent = bib.dbs.iter().flat_map(|d| &d.entries).any(|x| field(x, "crossref").is_some_and(names));
-    if parent || model.custom || !(model.biblatex || model.bibtex) || !model.types.iter().any(|t| t == kind) {
+    // an `@xdata` holds what the entries naming it read
+    let handed = parent || e.kind == "xdata";
+    if handed || model.custom || !(model.biblatex || model.bibtex) || !model.types.iter().any(|t| t == kind) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -1314,8 +1364,6 @@ fn unknown_type(report: &mut Report) {
 }
 
 fn broken_crossref(report: &mut Report) {
-    let (keys, every) = cited(report.analysis, report.edits().sources);
-    let keys: Vec<String> = keys.into_iter().map(str::to_string).collect();
     judge(report, false, |bib, _, e| {
         let Some(key) = field(e, "crossref") else { return Vec::new() };
         let all = || bib.dbs.iter().flat_map(|d| &d.entries);
@@ -1325,7 +1373,7 @@ fn broken_crossref(report: &mut Report) {
         };
         // BibTeX reads the databases once: a parent it passed uncited is gone when the child names it
         let before = all().position(|x| std::ptr::eq(x, parent)) < all().position(|x| std::ptr::eq(x, e));
-        if before && !bib.model.biblatex && !every && !keys.iter().any(|k| k.eq_ignore_ascii_case(&parent.key)) {
+        if before && !bib.model.biblatex && !bib.cites(parent) {
             let message =
                 format!("inherits from `{}`, which stands before it. BibTeX has passed it by then", parent.key);
             return vec![verdict(Severity::Warning, message, format!("move `{}` below `{}`", parent.key, e.key))];
@@ -1360,8 +1408,11 @@ mod tests {
         let text = Rc::new(Text::new(bib.clone()));
         let dbs = [Db {
             path: "a.bib".into(),
+            load: "a.bib".into(),
             at: Span::default(),
             text,
+            part: 0..bib.len(),
+            own: true,
             entries: crate::plugins::bib::entries(&bib),
             constants: Vec::new(),
         }];

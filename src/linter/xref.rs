@@ -495,17 +495,9 @@ fn hand_written_author(report: &mut Report) {
     let edits = report.edits();
     let command = ["textcite", "citet", "citeauthor"].into_iter().find(|c| analysis.defined(c));
     let Some(command) = command else { return };
-    let mut authors: std::collections::BTreeMap<String, String> = Default::default();
-    let mut read = HashSet::default();
-    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography) {
-        let Some(path) = crate::plugins::bib::resolve(analysis, &o.key) else { continue };
-        if !read.insert(path.clone()) {
-            continue;
-        }
-        let Ok(text) = crate::project::overlay::read_to_string(&path) else { continue };
-        for entry in crate::plugins::bib::entries(&text) {
-            authors.entry(entry.key).or_insert(entry.author);
-        }
+    let mut authors: std::collections::BTreeMap<&str, &str> = Default::default();
+    for entry in crate::plugins::bib::known(analysis) {
+        authors.entry(&entry.key).or_insert(&entry.author);
     }
     // One citation per call: a call citing several keys names no one author. A citation that prints words of the
     // sentence itself (`conventions.ties.naming`, or a command that comes down to one) has its author already.

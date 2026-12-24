@@ -448,7 +448,7 @@ impl Machine<'_> {
             None => {
                 self.ship_pending();
                 self.diagnose(
-                    Severity::Imprecision,
+                    Severity::Assumption,
                     "unknown-token-list",
                     span,
                     "\\output is unknown here, and what it holds was not run".into(),

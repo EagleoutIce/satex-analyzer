@@ -1177,23 +1177,20 @@ impl<'a> Machine<'a> {
         path: &Path,
         unreadable: &mut Vec<PathBuf>,
     ) -> Option<(PathBuf, Option<String>)> {
-        // The keys of `kind`, each once, in first-use order.
-        let distinct = |kind: OccKind| {
-            let mut keys: Vec<&str> = Vec::new();
-            for o in analysis.facts.occurrences.iter().filter(|o| o.kind == kind) {
-                if !keys.contains(&o.key.as_str()) {
-                    keys.push(&o.key);
-                }
+        let cites = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite);
+        let keys: Vec<&str> = cites.map(|o| o.key.as_str()).collect();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for o in crate::plugins::bib::named(analysis) {
+            let Some(file) = crate::plugins::bib::resolve(analysis, &o.key, o.detail.as_deref()) else { continue };
+            if !files.contains(&file) {
+                files.push(file);
             }
-            keys
-        };
-        let (keys, databases) = (distinct(OccKind::Cite), distinct(OccKind::Bibliography));
+        }
         let mut texts: Vec<String> = Vec::new();
-        for file in databases.iter().filter_map(|name| crate::plugins::bib::resolve(analysis, name)) {
-            // An open `.bib` is read as the editor holds it.
-            match crate::project::overlay::read_to_string(&file) {
-                Ok(text) => texts.push(text),
-                Err(_) => unreadable.push(file),
+        for file in files {
+            match crate::plugins::bib::text(analysis, &file) {
+                Some(text) => texts.push(text),
+                None => unreadable.push(file),
             }
         }
         let at = Machine::bbl_path(base, path)?;
@@ -1210,12 +1207,22 @@ impl<'a> Machine<'a> {
             return Some((at, None));
         }
         let model = crate::plugins::bib::model::of(analysis, &path.to_string_lossy());
-        let known = crate::plugins::bib::database(texts.iter().map(String::as_str), &model.macros);
-        let cited: Vec<&crate::plugins::bib::Entry> = if all {
-            known.iter().collect()
-        } else {
-            keys.iter().filter_map(|k| known.iter().find(|e| e.key == *k)).collect()
-        };
+        let (known, preamble) = crate::plugins::bib::database(texts.iter().map(String::as_str), &model.macros);
+        // The entry of each key, the first of a name; `*` cites every entry left.
+        let mut named: HashMap<String, usize> = HashMap::default();
+        // a `@control` hands the style its settings (biblatex, REVTeX), no work
+        for (i, e) in known.iter().enumerate().filter(|(_, e)| e.kind != "control") {
+            model.names(e).for_each(|k| _ = named.entry(model.key(k)).or_insert(i));
+        }
+        let rest: Vec<&str> = if all { known.iter().map(|e| e.key.as_str()).collect() } else { Vec::new() };
+        let mut cited: Vec<crate::plugins::bib::Entry> = Vec::new();
+        let mut taken: HashSet<usize> = HashSet::default();
+        for key in keys.into_iter().chain(rest) {
+            let Some(&i) = named.get(&model.key(key)).filter(|i| taken.insert(**i)) else { continue };
+            // BibTeX writes the key as first cited, biber as the entry spells it
+            let key = if model.biblatex { known[i].key.as_str() } else { key };
+            cited.push(crate::plugins::bib::Entry { key: key.to_string(), ..known[i].clone() });
+        }
         if cited.is_empty() {
             return Some((at, None));
         }
@@ -1245,7 +1252,7 @@ impl<'a> Machine<'a> {
         let number = |key: &str| option(key)?.strip_prefix("<bcf:value>")?.split('<').next()?.parse().ok();
         let sort_names = number("maxsortnames").zip(number("minsortnames"));
         let (dates, prefix, natbib) = (on("labeldateparts"), on("useprefix"), loaded("natbib"));
-        let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model };
+        let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, preamble };
         let text = crate::plugins::bib::virtual_bbl(&cited, &style);
         Some((at, Some(text)))
     }

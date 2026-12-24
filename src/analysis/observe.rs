@@ -8,6 +8,7 @@ use crate::analysis::roles::Ty;
 use crate::engine::builtins::{Cond, OccKind, PdfOp, Primitive};
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token, group_end};
 use crate::engine::value::UNIT;
+use crate::plugins::bib::{BIBDATA, DATASOURCE};
 use std::rc::Rc;
 
 /// TeX read the token at `span` as `ty`: a fact of the user's own files.
@@ -500,10 +501,8 @@ impl OccContext {
     }
 }
 
-/// The element biber reads a database from in the `.bcf`.
-const DATASOURCE: &str = "bcf:datasource";
 /// The `.aux` lines that name the files BibTeX reads: its databases and its style.
-const TOOL_FILES: [&str; 2] = ["bibdata", "bibstyle"];
+const TOOL_FILES: [&str; 2] = [BIBDATA, "bibstyle"];
 
 /// A line a `\write` handed a file: its leading command (empty for text like a
 /// `.bcf`'s XML), its arguments, and the names defined where the file is read back.
@@ -1067,7 +1066,7 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         list.clone_from(&text);
         // A line written onward carries its own keys.
         if document && self::head(m, &group).is_none() {
-            keys.extend(given(&group, span, here));
+            keys.extend(given(m, &group, span, here));
         } else if document {
             carried.extend(extent.iter().flat_map(|(_, source)| carrying(&text, span, source)));
         }
@@ -1150,10 +1149,10 @@ fn own_text(call: Span, text: &str) -> Span {
 
 /// The keys the document gave a written argument: what the write leaves
 /// after full expansion, split at commas (`\citation{a,b}`, cite.sty). A
-/// run with a character from the calling file, no later than it has been
-/// read, is kept whole, so a counter or macro lands in the key it names
-/// (`\label{sec:\thechapter}`). A run only a package wrote is no key.
-fn given(group: &[Token], call: Span, here: Option<Span>) -> Vec<(String, Span)> {
+/// run with a character from the author's files, in the calling one no later
+/// than it has been read, is kept whole, so a counter or macro lands in the key
+/// it names (`\label{sec:\thechapter}`). A run only a package wrote is no key.
+fn given(m: &mut Machine, group: &[Token], call: Span, here: Option<Span>) -> Vec<(String, Span)> {
     let Some(here) = here else { return Vec::new() };
     let mut keys = Vec::new();
     let mut run: Vec<(char, Span)> = Vec::new();
@@ -1174,7 +1173,10 @@ fn given(group: &[Token], call: Span, here: Option<Span>) -> Vec<(String, Span)>
         match token.tok {
             Tok::Chr(c, cat) if !matches!(cat, Catcode::Begin | Catcode::End) => {
                 run.push((c, token.span));
-                ours |= token.span.file == call.file && (token.span.line, token.span.col) <= (here.line, here.col);
+                ours |= match token.span.file == call.file {
+                    true => (token.span.line, token.span.col) <= (here.line, here.col),
+                    false => token.span.line > 0 && m.own_file(token.span.file),
+                };
             }
             _ => flush(&mut run, &mut ours),
         }
@@ -1474,17 +1476,6 @@ pub fn relate(m: &mut Machine) {
         shapes[at].2.get_or_insert_with(|| lines[i].head.clone());
     }
     let declaring: crate::fixed::HashSet<usize> = declared.iter().map(|d| d.2).collect();
-    // A `\documentclass` or `\usepackage` option is that option wherever written again
-    // (babel writes its languages to the `.aux`), never a key. It is recorded at its call,
-    // which may begin lines above it.
-    let options: crate::fixed::HashSet<(crate::engine::tex::FileId, &str)> = m
-        .out
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::PassedOption)
-        .map(|o| (o.span.file, o.key.as_str()))
-        .collect();
     let mut reads_at: crate::fixed::HashMap<Span, Vec<&NameRead>> = crate::fixed::HashMap::default();
     for read in &reads {
         reads_at.entry(read.span).or_default().push(read);
@@ -1501,8 +1492,17 @@ pub fn relate(m: &mut Machine) {
     let citing = |(i, l): &(usize, &WrittenLine)| {
         !declaring.contains(i) && !l.head.is_empty() && !l.copies && !TOOL_FILES.contains(&l.head.as_str())
     };
+    // The heads of lines with a key a package named before the body.
+    let mut package: crate::fixed::HashSet<&str> = crate::fixed::HashSet::default();
     for (i, line) in lines.iter().enumerate().filter(citing) {
         let keys = line.keys();
+        // A key with a name the run knew before the body (`\l@ngerman`) is a package's, written for itself
+        // (babel's language): the `.aux` or `.bbl` read in the body names an entry.
+        let known = |name: Sym| m.out.preamble.as_ref().is_some_and(|start| start.0.is_defined(name));
+        let named_before = |key: &String| {
+            let mut reads = reads_at.get(&line.span).into_iter().flatten();
+            reads.any(|r| known(r.name) && within(m.name(r.name), std::slice::from_ref(key)).is_some())
+        };
         // a name built from unknown text shows no shape of a key
         let reads = reads_at.get(&line.span).into_iter().flatten();
         for read in reads.filter(|r| !m.is_unknown_name(r.name)) {
@@ -1511,16 +1511,25 @@ pub fn relate(m: &mut Machine) {
             if let Some((key, prefix, suffix)) = hit.map(with_blanks) {
                 let at = shape(&mut shapes, &prefix, &suffix);
                 shapes[at].3.get_or_insert_with(|| line.head.clone());
-                let written = line.at(&key).0;
-                let option = options.contains(&(written.file, key.as_str()));
                 // the file the call loads (`\include{k}` writes `\@setckpt{k}`), no citation
                 let loaded = loads_at.get(&line.span).into_iter().flatten().any(|l| file(l, &key));
-                if !option && !loaded && named_at.insert((key.clone(), i)) {
+                if named_before(&key) {
+                    package.insert(&line.head);
+                } else if !loaded && named_at.insert((key.clone(), i)) {
                     named.push((at, key, i));
                 }
             }
         }
     }
+    // A command with such a key whose lines define the names of a shape or only read one (`\babel@aux`, by whether
+    // the language is loaded yet) writes a package's state: no entry and no citation.
+    let state = |at: usize| {
+        let (_, _, declares, cites) = &shapes[at];
+        declares == cites && declares.as_ref().is_some_and(|head| package.contains(head.as_str()))
+    };
+    declared.retain(|d| !state(d.0));
+    named.retain(|n| !state(n.0));
+    let declaring: crate::fixed::HashSet<usize> = declared.iter().map(|d| d.2).collect();
     // Keys document calls declared while they ran: not a name the call
     // read as its own (`\begin{document}` reads `\document`), nor a file
     // it loaded (`\usepackage{x}` defines `\ver@x.sty`) or included, its
@@ -1708,10 +1717,20 @@ pub fn relate(m: &mut Machine) {
         if declaring.contains(&i) || naming.contains(&i) {
             continue;
         }
+        // The databases this line names first: one it names again is read twice.
+        let mut here: Vec<String> = Vec::new();
         for (n, arg) in line.args.iter().enumerate() {
+            // What BibTeX (`\bibdata`) or biber (`bcf:datasource`) reads names databases, found or not.
+            let by = match line.elements.get(n) {
+                Some(element) => element.as_str(),
+                None => line.head.as_str(),
+            };
+            let by = Some(by).filter(|by| [BIBDATA, DATASOURCE].contains(by));
             for name in crate::engine::tex::comma_split(arg) {
-                let name = name.trim().to_string();
-                if name.is_empty() || name.contains(char::is_whitespace) || !tried.insert(name.clone()) {
+                let fresh = tried.insert((by.is_some(), name.clone())) || here.contains(&name);
+                let other =
+                    by.is_none() && (name.contains(char::is_whitespace) || tried.contains(&(true, name.clone())));
+                if !fresh || other {
                     continue;
                 }
                 if line.head == TOOL_FILES[1] {
@@ -1719,22 +1738,21 @@ pub fn relate(m: &mut Machine) {
                     m.occurrence_in(OccKind::BibStyle, name, None, line.span, &line.context);
                     continue;
                 }
-                // What BibTeX (`\bibdata`) or biber (`bcf:datasource`) reads names databases, found or not.
-                let found = crate::plugins::bib::resolve(&m.out, &name);
-                if name.ends_with(".bib")
-                    || line.head == TOOL_FILES[0]
-                    || line.elements.get(n).is_some_and(|e| e == DATASOURCE)
-                    || found.is_some()
-                {
-                    // The build reads it: the bibliography tool's input.
-                    if let Some(path) = &found {
-                        m.note_read_file(path);
+                let found = crate::plugins::bib::resolve(&m.out, &name, by);
+                if name.ends_with(".bib") || by.is_some() || found.is_some() {
+                    // The build reads it: the bibliography tool's input, unless a run of it wrote it.
+                    if let Some(path) = found.filter(|path| crate::plugins::bib::made(&m.out, path).is_none()) {
+                        m.note_read_file(&path);
+                    }
+                    if by.is_some() {
+                        here.push(name.clone());
                     }
                     // Written later, it stands where the document's call gave the name.
                     let given = m.out.facts.occurrences.iter().find(|o| o.kind == OccKind::Key && o.key == name);
                     let at = given.map_or(line.span, |o| o.span);
                     files.insert(name.clone());
-                    m.occurrence_in(OccKind::Bibliography, name, None, at, &line.context);
+                    let by = by.map(str::to_string);
+                    m.occurrence_in(OccKind::Bibliography, name, by, at, &line.context);
                 }
             }
         }

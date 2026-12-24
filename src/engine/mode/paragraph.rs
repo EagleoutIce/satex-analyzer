@@ -63,7 +63,7 @@ impl Machine<'_> {
             }
             Some(_) => {}
             None => self.diagnose(
-                Severity::Imprecision,
+                Severity::Assumption,
                 "unknown-token-list",
                 span,
                 format!("\\{name} is unknown here, and what it holds was not run"),

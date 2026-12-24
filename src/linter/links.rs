@@ -684,8 +684,7 @@ fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     let written: Vec<Written> = written(report);
     let mut probes: Vec<Probe> = written.iter().filter_map(|w| probe(&w.link(), w.doi, cfg)).collect();
     let bib = report.bib();
-    let (keys, all) = bibdb::cited(analysis, report.edits().sources);
-    for e in bib.dbs.iter().flat_map(|d| &d.entries).filter(|e| all || keys.contains(e.key.as_str())) {
+    for e in bib.dbs.iter().flat_map(|d| &d.entries).filter(|e| bib.cites(e)) {
         probes.extend(fields(e, cfg).iter().filter_map(|f| probe(&f.link, f.doi, cfg)));
     }
     probes.sort_by(|a, b| a.url.cmp(&b.url));

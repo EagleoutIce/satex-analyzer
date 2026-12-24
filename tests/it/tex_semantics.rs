@@ -1180,6 +1180,17 @@ fn single_engine_rules() {
     );
 }
 
+/// Intuition: `\the\everypar` of a loop that ran any number of times may hold any code, so a run past it assumed
+/// something. The row was an imprecision, and `satex lint` called the run complete.
+#[test]
+fn an_unknown_token_list_that_runs_is_an_assumption() {
+    let source = r"\count1=\pdfuniformdeviate 1000 \def\r#1{\ifnum#1<\count1 \everypar\expandafter{\the\everypar\csname x#1\endcsname}\expandafter\r\expandafter{\the\numexpr#1+1\relax}\fi}\r{0}\noindent x";
+    let analysis = analyze_plain(source);
+    let rows: Vec<_> =
+        (analysis.facts.diagnostics.iter()).filter(|d| satex::analysis::facts::NOT_RUN.contains(&d.code)).collect();
+    assert!(!rows.is_empty() && rows.iter().all(|d| d.rest().is_some()), "{:?}", analysis.facts.diagnostics);
+}
+
 /// Code a cut or a join did not follow. Each row prints one of the given texts in pdfTeX, by the seed, and satex gives
 /// all of them or a wider text.
 #[test]

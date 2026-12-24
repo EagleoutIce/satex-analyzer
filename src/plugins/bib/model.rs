@@ -67,6 +67,16 @@ pub struct Inherit {
 }
 
 impl Model {
+    /// `key` as the style's reader compares keys: BibTeX folds case, biber does not.
+    pub fn key(&self, key: &str) -> String {
+        if self.biblatex { key.to_string() } else { key.to_ascii_lowercase() }
+    }
+    /// The keys `e` answers to: its own, and with biber its `ids` (biblatex manual § 2.2.3).
+    pub fn names<'a>(&self, e: &'a super::Entry) -> impl Iterator<Item = &'a str> + use<'a> {
+        let ids = super::field(e, &["ids"]).filter(|_| self.biblatex).into_iter();
+        std::iter::once(e.key.as_str())
+            .chain(ids.flat_map(|v| v.split(',')).map(str::trim).filter(move |k| !k.is_empty() && *k != e.key))
+    }
     /// The fields `kind` reads, none for an unknown type.
     pub fn fields_of(&self, kind: &str) -> &[String] {
         self.of_type.iter().find(|t| t.0 == kind).map(|t| t.1.as_slice()).unwrap_or_default()

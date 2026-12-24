@@ -186,7 +186,7 @@ impl Machine<'_> {
 
     fn unknown_inter_char(&mut self, span: Span) {
         self.diagnose(
-            Severity::Imprecision,
+            Severity::Assumption,
             "unknown-token-list",
             span,
             "\\XeTeXinterchartoks is unknown here, and what it holds was not run".into(),

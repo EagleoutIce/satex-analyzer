@@ -866,6 +866,9 @@ pub const SKIPS: &[&str] = &[
     "joined-code-may-define",
 ];
 
+/// Codes of code TeX runs and the run knew none of: with such a row it did not follow all of the document.
+pub const NOT_RUN: [&str; 2] = ["unknown-text-run", "unknown-token-list"];
+
 /// Whether all the run does after a row rests on it: no later finding is certain.
 /// Gaps, and assumptions standing in for state no value carries.
 pub fn rest(severity: Severity, code: &str) -> Option<Rest> {

@@ -2,9 +2,14 @@
 //! finds `refs.bib`, and the keys its entries declare.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
+use crate::engine::builtins::OccKind;
+use crate::text::Text;
 
 pub mod convert;
 pub mod model;
@@ -72,18 +77,78 @@ pub fn bibtex_file(name: &str, ext: &str) -> String {
     }
 }
 
-/// A database as BibTeX finds it: `⟨name⟩.bib` beside the document, or the name as given
-/// when it has the extension (btxdoc, "Using BibTeX"). The project walk is the fallback,
-/// for a database in a subdirectory.
-pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
-    let base = analysis
-        .files
-        .get(usize::from(analysis.main_file))
-        .map(|file| crate::project::paths::dir_of(Path::new(&file.path)))
-        .unwrap_or_default();
-    let file = bibtex_file(name, "bib");
-    let beside = base.join(&file);
-    if crate::project::overlay::is_file(&beside) {
+/// What names a database to its tool: BibTeX's `.aux` line, the element of biber's `.bcf`. The `detail` of an
+/// [`OccKind::Bibliography`].
+pub const BIBDATA: &str = "bibdata";
+pub const DATASOURCE: &str = "bcf:datasource";
+
+/// The file the tool opens for the database `name` that `by` names to it: biber takes the name as
+/// written (biblatex manual § 3.8.1), BibTeX adds `.bib`.
+pub fn opened(name: &str, by: Option<&str>) -> String {
+    if by == Some(DATASOURCE) { name.to_string() } else { bibtex_file(name, "bib") }
+}
+
+/// What a run of the build wrote to `path`, the last one's first (`filecontents` writes only a file not there
+/// yet): `Some(None)` where the text is not known.
+pub(crate) fn made<'a>(analysis: &'a Analysis, path: &Path) -> Option<Option<&'a str>> {
+    let base = crate::project::paths::dir_of(analysis.main_path());
+    let mut runs = std::iter::once(&analysis.written).chain(analysis.written_runs.iter().rev()).flatten();
+    let known = |t: &&str| !t.contains(crate::engine::tex::written_join);
+    runs.find(|(name, _)| base.join(name) == path).map(|(_, text)| text.as_deref().filter(known))
+}
+
+/// The text of the database at `path`: what the build wrote, else the file, an open one as the editor holds it.
+pub fn text(analysis: &Analysis, path: &Path) -> Option<String> {
+    match made(analysis, path) {
+        Some(text) => text.map(str::to_string),
+        None => crate::project::overlay::read_to_string(path).ok(),
+    }
+}
+
+/// Where a database's entries stand: `part` of `text`, the text of the file `path`.
+pub struct Source {
+    pub path: String,
+    pub text: Rc<Text>,
+    pub part: Range<usize>,
+    /// The author's text. A database a package wrote for itself (biblatex's `\jobname-blx.bib`) is not.
+    pub own: bool,
+}
+
+/// Where the database at `path` stands, a file's text given by `get`: in its file, or for one the build
+/// wrote (`filecontents`) in the document lines it was made of. `None` when it cannot be read.
+pub fn source(analysis: &Analysis, path: &Path, get: impl Fn(&str) -> Option<Rc<Text>>) -> Option<Source> {
+    let file = path.display().to_string();
+    let whole = |text: Rc<Text>, own| Source { path: file.clone(), part: 0..text.body().len(), text, own };
+    let Some(made) = made(analysis, path) else { return get(&file).map(|text| whole(text, true)) };
+    let made = made?;
+    let installed = |f: &str| analysis.distribution.roots.iter().any(|root| Path::new(f).starts_with(root));
+    let spelled = analysis.files.iter().map(|f| &f.path).filter(|f| !installed(f)).find_map(|f| {
+        let text = get(f)?;
+        let part = lines_in(text.body(), made)?;
+        Some(Source { path: f.clone(), text, part, own: true })
+    });
+    Some(spelled.unwrap_or_else(|| whole(Rc::new(Text::new(made.to_string())), false)))
+}
+
+/// The bytes of `text` whose lines are those of `made`, without the comment `filecontents` puts first.
+/// TeX drops the spaces at a line's end.
+fn lines_in(text: &str, made: &str) -> Option<Range<usize>> {
+    let head = |l: &&str| l.starts_with("%%") || l.trim().is_empty();
+    let made: Vec<&str> = made.trim_end().lines().skip_while(head).map(str::trim_end).collect();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let same = |w: &[&str]| w.iter().map(|l| l.trim_end()).eq(made.iter().copied());
+    let at = lines.windows(made.len().max(1)).position(same)?;
+    let bytes = |lines: &[&str]| lines.iter().map(|l| l.len() + 1).sum::<usize>();
+    let start = bytes(&lines[..at]);
+    Some(start..start + bytes(&lines[at..at + made.len()]) - 1)
+}
+
+/// A database as its tool finds it, `by` as for [`opened`]: written by the build or beside the document
+/// (btxdoc, "Using BibTeX"). The project walk is the fallback, for a database in a subdirectory.
+pub fn resolve(analysis: &Analysis, name: &str, by: Option<&str>) -> Option<PathBuf> {
+    let file = opened(name, by);
+    let beside = crate::project::paths::dir_of(analysis.main_path()).join(&file);
+    if made(analysis, &beside).is_some() || crate::project::overlay::is_file(&beside) {
         return Some(beside);
     }
     if let found @ Some(_) =
@@ -102,21 +167,44 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
     bibinputs.dirs.iter().map(|dir| dir.join(&file)).find(|path| crate::project::overlay::is_file(path))
 }
 
+/// What names the databases: the lines the bibliography tool reads, else (no such line) files the run mentions.
+pub fn named(analysis: &Analysis) -> Vec<&Occurrence> {
+    let all = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography);
+    let (tool, mentioned): (Vec<_>, Vec<_>) = all.partition(|o| o.detail.is_some());
+    if tool.is_empty() { mentioned } else { tool }
+}
+
 /// The entries of every database the document names, once per analysis.
 pub fn known(analysis: &Analysis) -> &[Entry] {
     analysis.bib.get_or_init(|| {
         let mut seen = std::collections::BTreeSet::new();
-        (analysis.facts.occurrences.iter())
-            .filter(|o| o.kind == crate::engine::builtins::OccKind::Bibliography)
-            .filter_map(|o| resolve(analysis, &o.key))
+        (named(analysis).into_iter())
+            .filter_map(|o| resolve(analysis, &o.key, o.detail.as_deref()))
             .filter(|path| seen.insert(path.clone()))
-            .filter_map(|path| Some((crate::project::overlay::read_to_string(&path).ok()?, path)))
-            .flat_map(|(text, path)| {
-                let file = path.to_string_lossy().into_owned();
-                entries(&text).into_iter().map(move |e| Entry { file: file.clone(), ..e })
+            .filter_map(|path| {
+                let get = |f: &str| crate::project::overlay::read_to_string(Path::new(f)).ok().map(Text::new);
+                source(analysis, &path, |f| get(f).map(Rc::new)).filter(|s| s.own)
             })
+            .flat_map(|s| s.entries())
             .collect()
     })
+}
+
+impl Source {
+    /// Its [`entries`], placed in the whole text.
+    pub fn entries(&self) -> Vec<Entry> {
+        let (text, from) = (self.text.body(), self.part.start);
+        let lines = count_lines(&text[..from]);
+        let mut out = entries(&text[self.part.clone()]);
+        for e in &mut out {
+            e.file.clone_from(&self.path);
+            e.line += lines;
+            e.span = (e.span.0 + from, e.span.1 + from);
+            e.at.iter_mut().for_each(|a| *a = (a.0 + from, a.1 + from, a.2 + from));
+            e.fault = e.fault.map(|(at, expected)| (at + from, expected));
+        }
+        out
+    }
 }
 
 /// The fields whose value names entries: BibTeX's `crossref` (btxdoc § 3.2), and those of type
@@ -133,14 +221,15 @@ pub fn entries(text: &str) -> Vec<Entry> {
 
 /// The databases' entries as the bibliography tool hands them to the style: each value with its
 /// `@string` constants (after the `style`'s own) and `#` concatenation expanded, constants
-/// defined in database order.
-pub fn database<'a>(texts: impl IntoIterator<Item = &'a str>, style: &[(String, String)]) -> Vec<Entry> {
+/// defined in database order. With them their `@preamble`s joined, BibTeX's `preamble$`.
+pub fn database<'a>(texts: impl IntoIterator<Item = &'a str>, style: &[(String, String)]) -> (Vec<Entry>, String) {
     let texts: Vec<&str> = texts.into_iter().collect();
     // Constants built from each other double with every line, so what they expand to is held to this.
     let room = (texts.iter().map(|t| t.len()).sum::<usize>()).saturating_mul(4).max(ROOM);
-    let mut strings = Strings { known: HashMap::new(), room };
+    let mut strings = Strings { known: HashMap::new(), preamble: String::new(), room };
     strings.known.extend(style.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.clone())));
-    texts.into_iter().flat_map(|text| read(text, Some(&mut strings))).collect()
+    let entries = texts.into_iter().flat_map(|text| read(text, Some(&mut strings))).collect();
+    (entries, strings.preamble)
 }
 
 /// `e` with the fields its `crossref` parent in `all` has and it lacks, each under the name
@@ -170,6 +259,7 @@ const ROOM: usize = 4 << 20;
 /// file(s)": case is ignored), and the bytes values may still expand to.
 struct Strings {
     known: HashMap<String, String>,
+    preamble: String,
     room: usize,
 }
 
@@ -219,20 +309,28 @@ fn read(text: &str, mut strings: Option<&mut Strings>) -> Vec<Entry> {
         let close = if open == '(' { ')' } else { '}' };
         let mut scan = Scan { text, at: text.len() - after.len() + 1, close };
         scan.space();
-        if let (Some(strings), "string") = (strings.as_deref_mut(), kind.as_str()) {
-            let name = scan.name().to_ascii_lowercase();
+        if matches!(kind.as_str(), "string" | "preamble") {
+            let name = if kind == "string" { scan.name().to_ascii_lowercase() } else { String::new() };
             scan.space();
-            if scan.eat('=') {
+            if kind == "preamble" || scan.eat('=') {
                 scan.space();
                 let mut e = Entry::default();
                 if scan.value(name.clone(), 0, &mut e).is_ok() {
-                    let value = &e.fields[0].1;
-                    let value = if e.bare.is_empty() { value.clone() } else { expand(value, strings) };
-                    strings.known.insert(name, value);
+                    // an `@` in its text starts no entry
+                    from = scan.at;
+                    if let Some(strings) = strings.as_deref_mut() {
+                        let value = &e.fields[0].1;
+                        let value = if e.bare.is_empty() { value.clone() } else { expand(value, strings) };
+                        match kind.as_str() {
+                            "string" => _ = strings.known.insert(name, value),
+                            _ => strings.preamble.push_str(&value),
+                        }
+                    }
                 }
             }
+            continue;
         }
-        if kind.is_empty() || matches!(kind.as_str(), "string" | "preamble" | "comment") {
+        if kind.is_empty() || kind == "comment" {
             continue;
         }
         let key = scan.take(|c| !c.is_whitespace() && c != ',' && (c != '}' || close == ')'));
@@ -404,6 +502,8 @@ pub struct Style<'a> {
     pub prefix: bool,
     /// The `.bst`'s order and title case; a style not read sorts and changes nothing.
     pub model: model::Model,
+    /// The databases' `@preamble`s: both tools write them before the entries, which use what they define.
+    pub preamble: String,
 }
 
 /// What the bibliography tool would hand the typesetting pass: a `.bbl` of the cited
@@ -418,13 +518,18 @@ pub fn virtual_bbl(entries: &[&Entry], style: &Style) -> String {
             if template != "none" && template.chars().all(|c| "ntydv".contains(c)) {
                 entries.sort_by_cached_key(|e| biber_key(e, template, style));
             }
-            biber_bbl(&entries, list, style.dates)
+            let preamble = match style.preamble.as_str() {
+                "" => String::new(),
+                text => format!("\\preamble{{%\n{text}%\n}}\n\n"),
+            };
+            biber_bbl(&entries, list, style.dates).replacen("\\refsection", &format!("{preamble}\\refsection"), 1)
         }
         None => {
             if style.model.sorts {
                 entries.sort_by_cached_key(|e| bibtex_key(e));
             }
-            bibtex_bbl(&entries, style)
+            let preamble = Some(&style.preamble).filter(|p| !p.is_empty());
+            preamble.map_or_else(String::new, |p| format!("{p}\n")) + &bibtex_bbl(&entries, style)
         }
     }
 }
@@ -468,8 +573,10 @@ fn biber_name_key(e: &Entry, style: &Style) -> Option<String> {
     Some(key)
 }
 
+/// The year as written: it may hold commands (`\noopsort{2001}2003`), so only a `date` is cut.
 fn year_of(e: &Entry) -> String {
-    field(e, &["year", "date"]).map(|y| y.chars().take(4).collect()).unwrap_or_default()
+    let date = || field(e, &["date"]).map(|d| d.chars().take(4).collect());
+    field(e, &["year"]).map(str::to_string).or_else(date).unwrap_or_default()
 }
 
 /// The sort key of `plain.bst`'s `presort`: names, year, the title without a leading article.
@@ -479,7 +586,7 @@ fn bibtex_key(e: &Entry) -> String {
     // no name: the `key` field, else the citation key's first three letters
     let name =
         name_key(e).unwrap_or_else(|| sortify(field(e, &["key"]).unwrap_or(&e.key[..e.key.floor_char_boundary(3)])));
-    format!("{name}    {}    {title}", year_of(e))
+    format!("{name}    {}    {title}", sortify(&year_of(e)))
 }
 
 /// The sort key of biber's `template`: a name sorts by its title when the entry has none.
@@ -723,7 +830,7 @@ fn hash(text: &str) -> String {
 }
 
 /// Fields biber hands over in a form of their own, or not at all.
-const OWN_FORM: [&str; 17] = [
+const OWN_FORM: [&str; 18] = [
     "author",
     "editor",
     "translator",
@@ -741,6 +848,7 @@ const OWN_FORM: [&str; 17] = [
     "keywords",
     "date",
     "month",
+    "ids",
 ];
 
 fn biber_bbl(entries: &[&Entry], list: &str, dates: bool) -> String {
@@ -842,7 +950,13 @@ fn biber_bbl(entries: &[&Entry], list: &str, dates: bool) -> String {
         }
         out.push_str("    \\endentry\n");
     }
-    out.push_str("  \\enddatalist\n\\endrefsection\n\\endinput\n");
+    out.push_str("  \\enddatalist\n");
+    for e in entries {
+        for alias in field(e, &["ids"]).into_iter().flat_map(crate::engine::tex::comma_split) {
+            out.push_str(&format!("  \\keyalias{{{alias}}}{{{}}}\n", e.key));
+        }
+    }
+    out.push_str("\\endrefsection\n\\endinput\n");
     out
 }
 
@@ -970,11 +1084,11 @@ mod tests {
         let a =
             "@string{j = {J.}}\n@string{jj = j # \" Two\"}\n@misc{x, journal = jj # { 3}, note = nosuch, year = 1999}";
         let b = "@string{j = {K.}}\n@misc{y, journal = j}";
-        let db = database([a, b], &[("nosuch".into(), "No such".into())]);
+        let (db, _) = database([a, b], &[("nosuch".into(), "No such".into())]);
         let fields = |i: usize| db[i].fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>();
         assert_eq!(fields(0), ["J. Two 3", "No such", "1999"]);
         assert_eq!(fields(1), ["K."]);
-        assert_eq!(database(["@misc{y, journal = j}"], &[])[0].fields[0].1, "j");
+        assert_eq!(database(["@misc{y, journal = j}"], &[]).0[0].fields[0].1, "j");
         assert_eq!(entries(a)[0].fields[0].1, "jj # { 3}");
     }
 

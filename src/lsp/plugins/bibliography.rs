@@ -43,13 +43,13 @@ impl TypePlugin for Bibliography {
         Some(v)
     }
     fn has_manager(&self, cx: &Cx) -> bool {
-        !crate::linter::bibdb::databases(cx.analysis, &Sources::default()).1.is_empty() || thebibliography(cx).is_some()
+        !databases(cx.analysis, &Sources::default()).1.is_empty() || thebibliography(cx).is_some()
     }
     fn manages(&self) -> Option<&'static str> {
         Some("bibliography")
     }
     fn manage(&self, cx: &Cx) -> Option<Json> {
-        let (loads, dbs) = crate::linter::bibdb::databases(cx.analysis, &Sources::default());
+        let (loads, dbs) = databases(cx.analysis, &Sources::default());
         let list = thebibliography(cx);
         if dbs.is_empty() && list.is_none() {
             return None;
@@ -64,6 +64,13 @@ impl TypePlugin for Bibliography {
         }
         Some(json!({ "title": "Bibliography", "sections": sections }))
     }
+}
+
+/// The databases the manager edits: files of their own, not the lines a document or a package writes one from.
+fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>) {
+    let (loads, mut dbs) = crate::linter::bibdb::databases(analysis, sources);
+    dbs.retain(|d| d.own && d.path == d.load);
+    (loads, dbs)
 }
 
 /// `thebibliography`'s items as records: each edits in place, a new one goes before `\end`.
@@ -206,7 +213,7 @@ fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
         .iter()
         .enumerate()
         .filter(|(i, l)| l.path.is_some() && loads[..*i].iter().any(|f| f.path == l.path))
-        .map(|(_, l)| json!({ "name": l.name, "file": l.file, "line": l.span.line }))
+        .map(|(_, l)| json!({ "name": l.name, "file": cx.analysis.file_name(l.span.file), "line": l.span.line }))
         .collect();
     let style =
         cx.analysis.facts.occurrences.iter().find(|o| o.kind == OccKind::BibStyle).map(|s| format!("{}.bst", s.key));
@@ -527,7 +534,7 @@ fn print(
 /// entry's type, `merge` two entries, edit a `constant`. Edits come back as a WorkspaceEdit.
 pub(in crate::lsp) fn op(analysis: &Analysis, p: &Json) -> Result<Json, String> {
     let sources = Sources::default();
-    let (_, dbs) = crate::linter::bibdb::databases(analysis, &sources);
+    let (_, dbs) = databases(analysis, &sources);
     let file =
         p["file"].as_str().map(String::from).or_else(|| dbs.first().map(|d| d.path.clone())).ok_or("no database")?;
     let main = analysis.file_name(analysis.main_file).to_string();

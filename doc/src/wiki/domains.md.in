@@ -692,7 +692,7 @@ Code no path runs keeps what it may do (`may_run`, `may_run.rs`): pending code a
 - What it would write, typeset or load is not followed.
 - An expansion assigns nothing, so what a cut drops from an `\edef` also runs where the text runs: the unknown token that stands for it leads to the dropped code (`cut_texts`). A token joined with other text loses that link.
 - A name of unknown meaning that runs does the same over the macros a join left it one of.
-- One of no known shape is reported (`unknown-text-run`).
+- One of no known shape is reported (`unknown-text-run`), and so is unknown text that may hold any name and lists none (a token register a loop widened). A token list parameter a join left more texts than paths may part on is reported as `unknown-token-list`. Both are assumptions, and `satex lint` then calls the run incomplete.
 
 - Differing input joins as shared text around one token for either part. Each part must be whole: balanced braces, conditionals closed (`whole`).
 - Only data joins that way. Paths whose pending code differs never join until a common point. Code differs only between passes of one loop.

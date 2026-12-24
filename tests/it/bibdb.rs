@@ -5,16 +5,28 @@ use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
-/// Findings on `refs.bib` = `bib`, read by BibTeX (`plain.bst`) or biber (biblatex).
-/// `body` is the citing text, one `\cite` per line. Empty without a TeX installation.
-fn lint(name: &str, biblatex: bool, body: &str, bib: &str) -> Vec<Record> {
+/// Findings on `source`, `beside` it the files given. Empty without a TeX installation.
+fn folder(name: &str, source: &str, beside: &[(&str, &str)]) -> Vec<Record> {
     if !crate::support::installed() {
         return Vec::new();
     }
-    let dir = crate::support::tmp_root().join(format!("satex-bibdb-{name}-{biblatex}-{}", std::process::id()));
+    let dir = crate::support::tmp_root().join(format!("satex-bibdb-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("doc.tex");
+    std::fs::write(&path, source).unwrap();
+    for (file, text) in beside {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let out = satex::linter::lint(&Machine::analyze(source, Some(&path), &cfg));
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+/// Findings on `refs.bib` = `bib`, read by BibTeX (`plain.bst`) or biber (biblatex).
+/// `body` is the citing text, one `\cite` per line. Empty without a TeX installation.
+fn lint(name: &str, biblatex: bool, body: &str, bib: &str) -> Vec<Record> {
     let source = match biblatex {
         true => format!(
             "\\documentclass{{article}}\n\\usepackage{{biblatex}}\n\\addbibresource{{refs.bib}}\n\\begin{{document}}\n{body}\n\\printbibliography\n\\end{{document}}\n"
@@ -23,13 +35,7 @@ fn lint(name: &str, biblatex: bool, body: &str, bib: &str) -> Vec<Record> {
             "\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\bibliographystyle{{plain}}\n\\bibliography{{refs}}\n\\end{{document}}\n"
         ),
     };
-    std::fs::write(&path, &source).unwrap();
-    std::fs::write(dir.join("refs.bib"), bib).unwrap();
-    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    let analysis = Machine::analyze(&source, Some(&path), &cfg);
-    let out = satex::linter::lint(&analysis);
-    let _ = std::fs::remove_dir_all(&dir);
-    out
+    folder(&format!("{name}-{biblatex}"), &source, &[("refs.bib", bib)])
 }
 
 /// One `\cite` per line: each entry's findings get a site of their own.
@@ -652,4 +658,196 @@ fn said_of(found: &[Record]) -> Vec<String> {
         .filter(|r| r["code"] == "undefined-citation")
         .filter_map(|r| r["message"].as_str().map(str::to_string))
         .collect()
+}
+
+/// The lines and messages of `code`'s findings.
+fn at(found: &[Record], code: &str) -> Vec<(u64, String)> {
+    let of = found.iter().filter(|r| r["code"] == code);
+    of.map(|r| (r["line"].as_u64().unwrap_or_default(), r["message"].as_str().unwrap_or_default().to_string()))
+        .collect()
+}
+
+/// `source` between an article's `\begin{document}` and `\end{document}`, which starts on line 4 after a one-line `preamble`.
+fn article(preamble: &str, body: &str) -> String {
+    format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+}
+
+const OAK: &str = "@misc{oak, title = {On Oaks}}\n";
+
+/// Intuition: the run knows which databases a call names, however the source spells them: by a macro, a
+/// parameter, or a file `filecontents` writes. Each is judged as a literal name is.
+/// Bug: names were read from the call's text, so any of these switched every citation check off.
+#[test]
+fn a_database_not_named_literally_is_judged_like_one_that_is() {
+    if !crate::support::installed() {
+        return;
+    }
+    let by_macro = "\\newcommand\\db{refs}";
+    let by_parameter = "\\newcommand\\books[1]{\\bibliographystyle{plain}\\bibliography{#1}}";
+    let embedded = "\\begin{filecontents}{own.bib}\n@misc{oak, title = {On Oaks}}\n\\end{filecontents}";
+    let style = "\\cite{oak}\n\\cite{elm}\n\\bibliographystyle{plain}\n";
+    for (name, preamble, body, code, line, said) in [
+        ("macro", by_macro, format!("{style}\\bibliography{{\\db}}"), "undefined-citation", 5, "`elm`"),
+        ("parameter", by_parameter, "\\cite{oak}\n\\cite{elm}\n\\books{refs}".into(), "undefined-citation", 5, "`elm`"),
+        ("embedded", embedded, format!("{style}\\bibliography{{own}}"), "undefined-citation", 7, "`elm`"),
+        (
+            "misspelled",
+            "\\newcommand\\db{ref}",
+            format!("{style}\\bibliography{{\\db}}"),
+            "missing-database",
+            7,
+            "`ref.bib`",
+        ),
+        (
+            "twice",
+            by_macro,
+            format!("{style}\\bibliography{{refs,\\db}}"),
+            "duplicate-bibliography-load",
+            7,
+            "refs.bib",
+        ),
+    ] {
+        let found = folder(&format!("named-{name}"), &article(preamble, &body), &[("refs.bib", OAK)]);
+        let told = at(&found, code);
+        assert!(
+            matches!(&told[..], [(l, m)] if *l == line && m.contains(said) && !m.contains("oak")),
+            "{name}: {found:#?}"
+        );
+        // the note a name not known would leave
+        assert!(found.iter().all(|r| r["code"] != code || r["category"] != "precision"), "{name}: {found:#?}");
+        // a database not there may declare every key: that one finding is enough
+        assert_eq!(at(&found, "undefined-citation").len(), usize::from(name != "misspelled"), "{name}: {found:#?}");
+    }
+}
+
+/// Intuition: an entry of a database the document writes with `filecontents` stands in the document, and is
+/// judged there. Bug: the file was looked for on the disk alone, so no field of it was checked.
+#[test]
+fn an_entry_written_by_the_document_is_judged_where_it_stands() {
+    let written = "\\begin{filecontents}[overwrite]{own.bib}\n@article{oak,\n  author = {A. Birch},\n  title = {On Oaks}\n}\n\\end{filecontents}";
+    let body = "\\cite{oak}\n\\bibliographystyle{plain}\n\\bibliography{own}";
+    let found = folder("embedded-field", &article(written, body), &[]);
+    let told = at(&found, "bibliography-entry-missing-field");
+    if crate::support::installed() {
+        assert!(matches!(&told[..], [(3, m)] if m.contains("`oak`") && m.contains("journal")), "{found:#?}");
+    }
+}
+
+/// Intuition: biber opens the name `\addbibresource` gives as it stands (biblatex manual § 3.8.1; biber: "Cannot find
+/// 'more'!"), so `more` is not `more.bib`. Bug: BibTeX's extension was added for it, and nothing was said.
+#[test]
+fn biber_adds_no_extension_to_a_database() {
+    if !crate::support::installed() {
+        return;
+    }
+    let preamble = "\\usepackage{biblatex}\\addbibresource{refs.bib}\\addbibresource{more}";
+    let beside = [("refs.bib", OAK), ("more.bib", "@misc{elm, title = {On Elms}}\n")];
+    let found = folder("biber-extension", &article(preamble, "\\cite{oak}\\printbibliography"), &beside);
+    let told = at(&found, "missing-database");
+    assert!(matches!(&told[..], [(2, m)] if m.contains("`more`")), "{found:#?}");
+}
+
+/// Intuition: in the body biblatex answers `\bibliography` with "Can be used only in preamble" and loads nothing, in a
+/// macro too. Bug: the call in the macro counted as a second load, and the BibTeX command was not named.
+#[test]
+fn a_bibliography_call_biblatex_rejects_loads_nothing() {
+    if !crate::support::installed() {
+        return;
+    }
+    let preamble =
+        "\\usepackage{biblatex}\\addbibresource{refs.bib}\\newcommand\\finish{\\clearpage\\bibliography{refs}}";
+    let found = folder("rejected-load", &article(preamble, "\\cite{oak}\n\n\\finish"), &[("refs.bib", OAK)]);
+    assert!(at(&found, "duplicate-bibliography-load").is_empty(), "{found:#?}");
+    assert_eq!(at(&found, "bibtex-command-under-biblatex").len(), 1, "{found:#?}");
+}
+
+/// Intuition: BibTeX compares keys without case (bibtex.web, `lower_case` before each hash), biber with it. So under
+/// BibTeX a second spelling in the database is a repeated entry, a citation in another case uses the entry, and of two
+/// spellings cited the first stays ("Case mismatch error between cite keys"). Bug: only one comparison folded case.
+#[test]
+fn keys_are_compared_as_the_tool_compares_them() {
+    if !crate::support::installed() {
+        return;
+    }
+    let twice = "@misc{Oak, title = {A}}\n@misc{oak, title = {B}}\n";
+    for (biblatex, repeated) in [(false, 1), (true, 0)] {
+        let found = lint("case-entries", biblatex, "\\cite{Oak}", twice);
+        assert_eq!(at(&found, "duplicate-bibliography-entry").len(), repeated, "{biblatex}: {found:#?}");
+        assert_eq!(at(&found, "uncited-bibliography-entry").len(), 1 - repeated, "{biblatex}: {found:#?}");
+        // `OAK` alone names the entry, in BibTeX's eyes
+        let found = lint("case-cite", biblatex, "\\cite{OAK}", OAK);
+        assert_eq!(at(&found, "undefined-citation").len(), 1 - repeated, "{biblatex}: {found:#?}");
+    }
+    let found = lint("case-mismatch", false, "\\cite{oak}\n\\cite{Oak}", OAK);
+    let told = at(&found, "undefined-citation");
+    assert!(
+        matches!(&told[..], [(4, m)] if m.contains("`Oak`") && m.contains("keeps the spelling `oak`")),
+        "{found:#?}"
+    );
+}
+
+/// Intuition: `plain.bst` writes the year whole and BibTeX the `@preamble` above the entries, so the usual
+/// `\noopsort` works (pdflatex: no error). Bug: the year was cut to `\noo` and the preamble left out.
+#[test]
+fn a_command_in_a_year_and_the_preamble_reach_the_bbl() {
+    let bib = "@preamble{\"\\providecommand{\\noopsort}[1]{}\"}\n@book{oak, author = {A. Birch}, title = {Oaks}, publisher = {P}, year = {\\noopsort{2001}2003}}\n";
+    let found = lint("noopsort", false, "\\cite{oak}\n\\cite{elm}", bib);
+    let raised = found.iter().filter(|r| r["message"].as_str().is_some_and(|m| m.contains("noo")));
+    assert_eq!(raised.count(), 0, "{found:#?}");
+}
+
+/// Intuition: biber takes each of an entry's `ids` for its key (biblatex manual § 2.2.3), BibTeX knows no such field.
+/// Bug: a citation by an alias was undefined, and its entry never cited.
+#[test]
+fn biber_answers_to_the_aliases_of_an_entry() {
+    if !crate::support::installed() {
+        return;
+    }
+    let bib = "@misc{oak, title = {On Oaks}, ids = {quercus, tree}}\n";
+    for (biblatex, lost) in [(true, 0), (false, 1)] {
+        let found = lint("aliases", biblatex, "\\cite{tree}", bib);
+        assert_eq!(at(&found, "undefined-citation").len(), lost, "{biblatex}: {found:#?}");
+        assert_eq!(at(&found, "uncited-bibliography-entry").len(), lost, "{biblatex}: {found:#?}");
+    }
+}
+
+/// Intuition: a key is the author's wherever its text stands, also in a macro of an `\input` file (pdflatex: "Citation
+/// `elm' undefined"). Bug: only characters of the calling file made a citation.
+#[test]
+fn a_key_from_a_macro_of_another_file_is_cited() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\cite{\\tree}\n\\bibliographystyle{plain}\n\\bibliography{refs}";
+    let beside = [("refs.bib", OAK), ("keys.tex", "\\newcommand\\tree{elm}\n")];
+    let found = folder("key-elsewhere", &article("\\input{keys}", body), &beside);
+    let told = at(&found, "undefined-citation");
+    assert!(matches!(&told[..], [(4, m)] if m.contains("`elm`")), "{found:#?}");
+}
+
+/// Intuition: babel writes the languages it loads or meets to the `.aux`, and reads names built from them. No name
+/// it had before the body is a document's key, and what one command only sometimes defines is no label.
+/// Bug: `ngerman` was an undefined citation, `french` a `\bibitem` never cited. A key that equals a class option is cited.
+#[test]
+fn a_language_is_no_key_and_a_key_may_equal_an_option() {
+    if !crate::support::installed() {
+        return;
+    }
+    for (name, source) in [
+        ("main", article("\\usepackage[main=ngerman,english]{babel}", "Wort")),
+        ("input", article("\\input{keys}", "Wort")),
+        ("later", article("\\usepackage[ngerman]{babel}", "\\begin{otherlanguage}{english}a\\end{otherlanguage}")),
+    ] {
+        let found = folder(&format!("language-{name}"), &source, &[("keys.tex", "\\usepackage[ngerman]{babel}\n")]);
+        let text = |r: &Record, field: &str| r.get(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let of_keys = |code: &str| ["citation", "bib", "label", "reference"].iter().any(|k| code.contains(k));
+        let keyed =
+            |r: &&Record| of_keys(&text(r, "code")) && ["ngerman", "english"].contains(&text(r, "name").as_str());
+        let told: Vec<&Record> = found.iter().filter(keyed).collect();
+        assert!(told.is_empty(), "{name}: {told:#?}");
+    }
+    let source =
+        article("\\usepackage[draft]{graphicx}", "\\cite{draft}\n\\bibliographystyle{plain}\n\\bibliography{refs}");
+    let found = folder("option-key", &source, &[("refs.bib", OAK)]);
+    assert!(matches!(&at(&found, "undefined-citation")[..], [(4, m)] if m.contains("`draft`")), "{found:#?}");
 }

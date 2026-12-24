@@ -38,13 +38,17 @@ impl<'a> Machine<'a> {
                     .collect();
                 let texts: Vec<&[Token]> = bodies.iter().map(|b| &b[..]).collect();
                 self.may_run(sym, &[], &texts, span);
-            } else if sym != self.unknown
-                && !self.is_unknown_marker(sym)
-                && self.typed_shape(Token::new(Tok::Cs(sym), span)).is_none()
-                && !self.scratch.summarized.contains(&span)
-            {
-                let message = format!("\\{} of unknown meaning runs here, assumed to change no state", self.name(sym));
-                self.diagnose(Severity::Assumption, "unknown-text-run", span, message);
+            } else if !self.scratch.summarized.contains(&span) {
+                // Text that may hold any name, and lists none, or a name.
+                let what = match self.typed_shape(Token::new(Tok::Cs(sym), span)) {
+                    Some((class, ..)) => class.meets(TextClass::CS).then(|| "unknown text".to_string()),
+                    None => (sym != self.unknown && !self.is_unknown_marker(sym))
+                        .then(|| format!("\\{} of unknown meaning", self.name(sym))),
+                };
+                if let Some(what) = what {
+                    let message = format!("{what} runs here, assumed to change no state");
+                    self.diagnose(Severity::Assumption, "unknown-text-run", span, message);
+                }
             }
         }
         // What ran for an unknown meaning may have given it one.

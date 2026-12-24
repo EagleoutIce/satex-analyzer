@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
-use crate::linter::fix::{Applicability, Fix};
+use crate::linter::fix::{Applicability, Edit, Fix};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::plugins::bib::{DATASOURCE, opened, resolve};
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -22,8 +23,12 @@ Citations are observed rather than listed: a citation command writes its key
 to the `.aux` for the bibliography program (`\\citation{⟨key⟩}`) and reads
 the name the entry defines when the file is read back (`\\b@⟨key⟩`).  Any line
 written so is a citation.  Without any bibliography every citation is
-undefined.  Nothing is reported while a named database cannot be found, or
-while a file of the document was not read.
+undefined.  Nothing is reported while a named database cannot be found, and
+only a note while a file of the document was not read or a database's name or
+text is not known.
+
+BibTeX takes `Knot` and `knot` for one key, stops at the second spelling with
+`Case mismatch error between cite keys` and leaves it undefined.
 
 Fix by adding the entry, or by correcting the key. The quick fix respells a
 key near a declared one's, else adds a stub entry to the first database, to
@@ -62,6 +67,9 @@ else `\\bibliographystyle{plain}` and `\\bibliography` at the end.",
 `\\bibliography` or `\\addbibresource` names a `.bib` file that is neither in the
 project nor in the installation: BibTeX stops with `I couldn't open database
 file`, biber with `Cannot find`, and its citations print `?`.
+
+BibTeX adds `.bib` to the name.  biber opens the name as `\\addbibresource`
+gives it, so `\\addbibresource{refs}` does not find `refs.bib`.
 
 Fix by correcting the name, or by adding the file.",
         references: &[],
@@ -143,8 +151,8 @@ Fix by deleting `\\bibliographystyle` (choose a style with
     },
 ];
 
-/// The document's own calls of `\bibliographystyle` and `\bibliography`
-/// that raised biblatex's error.
+/// The document's own calls of `\bibliographystyle` and `\bibliography` that raised biblatex's error. An error
+/// raised in a macro's body stands at the macro's call: a `\bibliography` there that loaded nothing raised it.
 fn bibtex_command_under_biblatex(report: &mut Report) {
     let analysis = report.analysis();
     if !crate::linter::shared::loaded(analysis, "biblatex") {
@@ -153,13 +161,17 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
     let index = report.index();
     let edits = report.edits();
     let begin = crate::linter::shared::document_start(analysis);
+    let loads = &report.bib().loads;
     let mut seen = BTreeSet::new();
     for expansion in &analysis.facts.expansions {
         let name = analysis.interner.name(expansion.name);
         let span = expansion.span;
+        let errors = index.error_spans();
+        let ignored =
+            || name == "bibliography" && begin.is_some() && !errors.is_empty() && !loads.iter().any(|l| l.span == span);
         if !matches!(name, "bibliographystyle" | "bibliography")
             || !index.own(span.file)
-            || !index.error_spans().contains(&span)
+            || !(errors.contains(&span) || ignored())
             || !seen.insert(span)
         {
             continue;
@@ -172,8 +184,11 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
             _ => {
                 let mut changes = edits.replace_call(span, |_| "\\printbibliography".into());
                 let bases = edits.load_request(span).map(|(_, names)| names).unwrap_or_default();
-                for base in &bases {
-                    let line = format!("\\addbibresource{{{}.bib}}", base.trim_end_matches(".bib"));
+                for file in bases.iter().map(|base| opened(base, None)) {
+                    if loads.iter().any(|l| l.name == file) {
+                        continue;
+                    }
+                    let line = format!("\\addbibresource{{{file}}}");
                     let added = begin.and_then(|b| edits.insert_before(b, &line));
                     changes = changes.zip(added).map(|(mut c, a)| {
                         c.extend(a);
@@ -209,8 +224,11 @@ fn undefined_citation(report: &mut Report) {
         (analysis.facts.occurrences.iter()).filter(|o| o.kind == OccKind::BibItem).map(|o| o.key.as_str()).collect();
     // Every unknown key of one call, in one finding at that call.
     let mut missing: BTreeMap<Span, (Option<String>, Vec<String>)> = BTreeMap::new();
+    // BibTeX keeps the spelling it meets first and drops the others of the key
+    let mut spelled: BTreeMap<String, &str> = BTreeMap::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite && o.key != EVERY_ENTRY) {
-        if items.contains(o.key.as_str()) || bib.declares(&o.key) {
+        let kept = *spelled.entry(bib.model.key(&o.key)).or_insert(&o.key);
+        if items.contains(o.key.as_str()) || kept == o.key && bib.declares(&o.key) {
             continue;
         }
         let (span, via) = report.site(o);
@@ -219,11 +237,15 @@ fn undefined_citation(report: &mut Report) {
             keys.push(o.key.clone());
         }
     }
-    // a database not read whole may declare them: no claim; a part the run or the reader did not read: a note
-    if bib.gap().is_some() {
+    // `missing-database` says why; what else was not read whole may declare them: a note
+    if bib.loads.iter().any(|l| l.missing()) {
         return;
     }
-    let gap = (report.unread("declared").into_iter())
+    let unread = bib.unread().next().map(|l| match l.name.contains(crate::engine::tex::written_join) {
+        true => " (the run does not know the name of a database: it may be declared there)".to_string(),
+        false => format!(" (database `{}` was not read: it may be declared there)", l.name),
+    });
+    let gap = (report.unread("declared").into_iter().chain(unread))
         .chain(
             bib.lost()
                 .map(|p| format!(" (a broken entry in `{p}` swallows what follows it: it may be declared there)")),
@@ -241,21 +263,32 @@ fn undefined_citation(report: &mut Report) {
         let quoted = |k: &String| format!("`{k}`{}", crate::linter::correctness::blank_in(k));
         let named = keys.iter().map(quoted).collect::<Vec<_>>().join(", ");
         let (entry, key) = if keys.len() > 1 { ("entries", "keys") } else { ("an entry", "key") };
-        let message = format!("no bibliography entry declares {named}{}", via.unwrap_or_default());
+        let other = |k: &String| spelled.get(&bib.model.key(k)).filter(|kept| *kept != k && bib.declares(k));
+        let recased = keys.iter().any(|k| other(k).is_some());
+        let case = keys.iter().find_map(other).map(|k| format!(": BibTeX keeps the spelling `{k}`, cited first"));
+        let notes = case.unwrap_or_default() + &via.unwrap_or_default();
+        let message = format!("no bibliography entry declares {named}{notes}");
         if let Some(note) = &gap {
             report.add_imprecision(span, &keys.join(","), format!("{message}{note}"));
             continue;
         }
-        let advice = format!("add {entry} {named}, or correct the {key}");
-        // no entry's key has a blank
-        let fits = keys.iter().all(|k| k.trim() == k);
+        let advice = match keys.iter().find_map(other) {
+            Some(kept) => format!("cite it as `{kept}` everywhere"),
+            None => format!("add {entry} {named}, or correct the {key}"),
+        };
+        // no entry's key has a blank, and the kept spelling has its entry
+        let fits = !recased && keys.iter().all(|k| k.trim() == k);
         let stub = first.filter(|db| fits && sources.editable(analysis, &db.path)).map(|db| {
             let stubs: String = keys.iter().map(|k| format!("\n@misc{{{k},\n  title = {{TODO}}\n}}\n")).collect();
-            vec![crate::linter::fix::append(db.path.clone(), &db.text, &stubs)]
+            vec![match db.part.end == db.text.body().len() {
+                true => crate::linter::fix::append(db.path.clone(), &db.text, &stubs),
+                false => crate::linter::bibdb::put(db, db.part.end, db.part.end, stubs.trim_end()),
+            }]
         });
         // every key a typo of a declared one: the respelled keys first, the stubs the other way
+        let near = |k: &String| other(k).map_or_else(|| declared.clone(), |kept| vec![kept.to_string()]);
         let respelled: Option<Vec<Fix>> =
-            keys.iter().map(|k| crate::linter::correctness::respell_fix(report, span, k, &declared)).collect();
+            keys.iter().map(|k| crate::linter::correctness::respell_fix(report, span, k, &near(k))).collect();
         let respelled = respelled.map(|fixes| {
             let description = fixes.iter().map(|f| f.description.as_str()).collect::<Vec<_>>().join(" ");
             let edits = fixes.into_iter().flat_map(|f| f.edits).collect();
@@ -316,15 +349,22 @@ fn missing_bibliography(report: &mut Report) {
 
 fn missing_database(report: &mut Report) {
     let analysis = report.analysis;
-    let missing: Vec<(Span, String)> = (report.bib().loads.iter())
-        // A name the document computes, or a file its own run writes, may well be there.
-        .filter(|l| l.path.is_none() && !l.name.contains(['\\', '#']))
-        .map(|l| (l.span, format!("{}.bib", l.name.trim_end_matches(".bib"))))
-        .filter(|(_, file)| !analysis.facts.written_files.iter().any(|w| w.ends_with(file.as_str())))
-        .collect();
-    for (span, file) in missing {
+    for l in report.bib().loads.iter().filter(|l| l.missing()) {
+        let file = opened(&l.name, l.biber.then_some(DATASOURCE));
         let message = format!("database `{file}` is not found: the bibliography program stops at it");
-        report.add(span, &file, message, Some("correct the name or add the file".to_string()));
+        // `\addbibresource{refs}`, where `refs.bib` is there
+        let whole = opened(&l.name, None);
+        let fix = match l.biber && resolve(analysis, &whole, None).is_some() {
+            true => {
+                let edits = l.spelled.as_ref().and_then(|s| {
+                    let at = report.edits().sources.get(&s.file)?.pos(s.item.1);
+                    Some(vec![Edit { path: s.file.clone(), start: at, end: at, replacement: ".bib".into() }])
+                });
+                Fix::new(format!("write `{whole}`: biber adds no extension"), Applicability::Unsafe, edits)
+            }
+            false => Fix::new("correct the name or add the file", Applicability::Unsafe, None),
+        };
+        report.add_fix(l.span, &file, message, fix);
     }
 }
 
@@ -366,16 +406,20 @@ fn duplicate_bibliography_entry(report: &mut Report) {
             }
         }
     }
-    let mut entries: BTreeMap<&str, String> = BTreeMap::new();
-    for db in &report.bib().dbs {
-        let file = std::path::Path::new(&db.path).file_name().map_or(db.path.clone(), |f| f.to_string_lossy().into());
+    // the tool compares keys its own way: BibTeX folds case, biber counts the aliases
+    let mut entries: BTreeMap<String, String> = BTreeMap::new();
+    let bib = report.bib();
+    for db in &bib.dbs {
+        let file = crate::linter::bibdb::file_name(&db.path);
         for e in &db.entries {
             let here = format!("{file}:{}", e.line);
-            match entries.get(e.key.as_str()) {
-                None => _ = entries.insert(&e.key, here),
-                Some(earlier) => {
-                    let message = format!("`{}` at {here} is already declared at {earlier}", e.key);
-                    report.add(db.at, &e.key, message, Some("rename or delete one of the two entries".into()));
+            for key in bib.model.names(e) {
+                match entries.get(&bib.model.key(key)) {
+                    None => _ = entries.insert(bib.model.key(key), here.clone()),
+                    Some(earlier) => {
+                        let message = format!("`{key}` at {here} is already declared at {earlier}");
+                        report.add(db.at, key, message, Some("rename or delete one of the two entries".into()));
+                    }
                 }
             }
         }

@@ -1335,7 +1335,7 @@ fn file_target(analysis: &Analysis, doc: &Text, pos: Pos) -> Option<GotoDefiniti
         names.into_iter().map(move |n| d.join(n))
     });
     let found = beside
-        .chain(crate::plugins::bib::resolve(analysis, &name).filter(|_| exts.iter().any(|e| e == "bib")))
+        .chain(crate::plugins::bib::resolve(analysis, &name, None).filter(|_| exts.iter().any(|e| e == "bib")))
         .find(|p| p.is_file())?;
     let uri = path_uri(&found.to_string_lossy());
     Some(GotoDefinitionResponse::Array(vec![Location { uri, range: Range::default() }]))
