@@ -527,7 +527,7 @@ pub fn roles(analysis: &Analysis, cmd: &str) -> Vec<Role> {
 
 /// [`roles`] for a command the run never saw name anything: what one probe
 /// call shows, once per command and analysis, for the argument at the cursor
-/// only (never lists, see [`roles_many`]).
+/// only (never lists, see [`roles`]).
 pub fn roles_probed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     let names = |r: &Role| match r.kind {
         RoleKind::Occ(_) | RoleKind::Load(_) => true,
@@ -559,16 +559,6 @@ fn join_at(types: &mut Vec<(usize, Ty)>, arg: usize, ty: Ty) {
         Some((_, t)) => *t = t.join(ty),
         None => types.push((arg, ty)),
     }
-}
-
-/// The roles of each of `cmds`, the run's typed tokens read once.
-pub fn roles_many(analysis: &Analysis, cmds: &[&str]) -> Vec<Vec<Role>> {
-    let typed = &sources(analysis).typed;
-    let of = |cmd: &&str| {
-        crate::util::progress::pause();
-        roles_typed(analysis, typed, cmd)
-    };
-    cmds.iter().map(of).collect()
 }
 
 fn roles_typed(analysis: &Analysis, typed: &Typed, cmd: &str) -> Vec<Role> {

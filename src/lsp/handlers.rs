@@ -3272,26 +3272,29 @@ fn command_items(
     let shown = analysis.settings.conventions.completion.shown;
     let more = items.len() > shown;
     items.truncate(shown);
-    // the usage line of the shown ones, its arguments named, else the bare shape: only these get a full row
-    let mut items: Vec<CompletionItem> = (items.into_iter())
-        .map(|(mut item, row)| {
-            crate::util::progress::pause();
-            let full = row.full(analysis);
-            let effective = full.get("usage").or_else(|| full.get("effective")).and_then(Json::as_str).unwrap_or("");
-            let by = written_by(analysis, &full).unwrap_or_else(|| item.detail.take().unwrap_or_default());
-            item.detail = Some(format!("{effective}  ({by})"));
-            if let (Some(doc), Some(data)) = (full.get("doc"), item.data.as_mut()) {
-                data["doc"] = doc.clone();
-            }
-            item
-        })
-        .collect();
-    let all = {
-        let names: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        crate::analysis::roles::roles_many(analysis, &names)
-    };
     let probes = analysis.settings.conventions.completion.signatures;
-    for (i, (item, roles)) in items.iter_mut().zip(all).enumerate() {
+    // The usage line of the shown ones, its arguments named, else the bare shape: only these get a full row, the best
+    // first. Once the answer is due the rest stay as the run has them, and the list says so.
+    let mut left = false;
+    let mut out: Vec<CompletionItem> = Vec::with_capacity(items.len());
+    for (i, (mut item, row)) in items.into_iter().enumerate() {
+        crate::util::progress::pause();
+        left = left || crate::util::progress::late();
+        if left {
+            item.detail = item.detail.take().map(|package| format!("  ({package})"));
+            out.push(item);
+            continue;
+        }
+        out.push(item);
+        let Some(item) = out.last_mut() else { continue };
+        let full = row.full(analysis);
+        let effective = full.get("usage").or_else(|| full.get("effective")).and_then(Json::as_str).unwrap_or("");
+        let by = written_by(analysis, &full).unwrap_or_else(|| item.detail.take().unwrap_or_default());
+        item.detail = Some(format!("{effective}  ({by})"));
+        if let (Some(doc), Some(data)) = (full.get("doc"), item.data.as_mut()) {
+            data["doc"] = doc.clone();
+        }
+        let roles = crate::analysis::roles::roles(analysis, &item.label);
         item.detail = item.detail.take().map(|d| typed_usage(&d, &roles));
         // what a call reads: the best few probed where they can be called, the rest from what the run knows
         let Some(sym) = analysis.interner.lookup(&item.label) else { continue };
@@ -3338,8 +3341,8 @@ fn command_items(
             });
         }
     }
-    extend_new(&mut items, signature);
-    (items, more)
+    extend_new(&mut out, signature);
+    (out, more || left)
 }
 
 /// The names that hold `typed` which the run did not define and the installation's index of what each package defines

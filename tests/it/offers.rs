@@ -46,6 +46,25 @@ fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str)
     }
 }
 
+/// Intuition: a list is worth its best names soon more than each of them whole. One that is due at once has every name
+/// of the whole list, as the run has it, and says that it is not all, so the next key asks again. Bug pinned: each key
+/// of a word typed fast waited for the usage lines of 300 names, one list behind the other, up to 0.6 s.
+#[test]
+fn a_list_due_at_once_loses_no_name() {
+    if !support::installed() {
+        return;
+    }
+    let (analysis, path, text) = run("koma");
+    let soon = std::time::Instant::now();
+    let (bare, more) = satex::util::progress::due(soon, || offers(&analysis, &path, &text, "\\textb", ""));
+    let (whole, _) = offers(&analysis, &path, &text, "\\textb", "");
+    let names = |items: &[CompletionItem]| items.iter().map(|i| i.label.clone()).collect::<Vec<_>>();
+    assert!(more && names(&bare).contains(&"textbf".to_string()), "{more} {:?}", names(&bare));
+    assert_eq!(names(&bare), names(&whole));
+    let shaped = |items: &[CompletionItem]| items.iter().filter(|i| i.label_details.is_some()).count();
+    assert!(shaped(&bare) == 0 && shaped(&whole) > 0, "the shapes are what takes time");
+}
+
 /// What accepting `item` writes.
 fn written(item: &CompletionItem) -> String {
     let edit = item.text_edit.as_ref().map(|e| match e {

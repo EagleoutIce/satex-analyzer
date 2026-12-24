@@ -767,6 +767,20 @@ thread_local! {
     static WHY: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    static DUE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f`, whose best parts are wanted by `due`: it leaves out what it can do without from then on ([`late`]).
+pub fn due<T>(due: std::time::Instant, f: impl FnOnce() -> T) -> T {
+    crate::util::slot::within(&DUE, Some(due), f).0
+}
+
+/// Whether the time [`due`] gives is over.
+pub fn late() -> bool {
+    DUE.get().is_some_and(|due| due <= std::time::Instant::now())
+}
+
 /// What runs between two commands of a document's run on this thread.
 pub type Pause = Box<dyn FnMut()>;
 

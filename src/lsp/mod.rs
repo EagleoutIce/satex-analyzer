@@ -853,7 +853,7 @@ fn dispatch(engine_tx: &mut Asker<'_>, method: &str, params: Json) -> Result<Jso
         // Typesetting plugins (`crate::plugins::typeset`), from the last finished run; never waits for a run.
         "satex/hyphenate" | "satex/break" | "satex/mathwidths" | "satex/commandText" | "satex/fontAt" => {
             let p: DocParams = params_of(params.clone())?;
-            let method = req.method.clone();
+            let method = method.to_string();
             Ok(ask(engine_tx, |reply| EngineMsg::Typesetting(p.doc.uri, method, params, reply))?)
         }
         // Written files (`null` where not known) and the caches the last analysis reused or rebuilt.
@@ -2738,13 +2738,13 @@ impl Engine {
     }
 
     fn serve(&mut self, msg: EngineMsg) {
-        let now = std::time::Instant::now();
-        self.heard = Some(now);
-        let msg = match msg {
-            EngineMsg::Until(until, _) if until <= now => return,
-            EngineMsg::Until(_, msg) => *msg,
-            msg => msg,
-        };
+        self.heard = Some(std::time::Instant::now());
+        if let EngineMsg::Until(until, msg) = msg {
+            if let Some(due) = due(until) {
+                crate::util::progress::due(due, || self.serve(*msg));
+            }
+            return;
+        }
         if let EngineMsg::CodeAction(uri, at, _)
         | EngineMsg::Highlight(uri, at, _)
         | EngineMsg::Completion(uri, at, ..)
@@ -3024,6 +3024,13 @@ fn path_of(docs: &HashMap<Uri, Doc>, uri: &Uri) -> String {
     docs.get(uri).map(|d| d.path.display().to_string()).unwrap_or_default()
 }
 
+/// When what an answer can do without ends ([`crate::util::progress::late`]) for an asker that waits until `until`: a
+/// quarter of the time left, as others wait behind it. `None` once that is over.
+fn due(until: std::time::Instant) -> Option<std::time::Instant> {
+    let now = std::time::Instant::now();
+    Some(now + until.checked_duration_since(now).filter(|left| !left.is_zero())? / 4)
+}
+
 /// [`EngineMsg::PrepareRename`]'s answer from the run there is.
 fn prepared(docs: &HashMap<Uri, Doc>, uri: &Uri, pos: Position) -> Option<lsp_types::PrepareRenameResponse> {
     let path = path_of(docs, uri);
@@ -3034,9 +3041,9 @@ fn prepared(docs: &HashMap<Uri, Doc>, uri: &Uri, pos: Position) -> Option<lsp_ty
 fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, msg: EngineMsg) -> Option<EngineMsg> {
     match msg {
         // an asker that has gone on hears nothing: what only reads is not made for it
-        EngineMsg::Until(until, _) if until <= std::time::Instant::now() => {}
         EngineMsg::Until(until, msg) => {
-            return answer(docs, hovers, blank, *msg).map(|msg| EngineMsg::Until(until, Box::new(msg)));
+            let left = crate::util::progress::due(due(until)?, || answer(docs, hovers, blank, *msg));
+            return left.map(|msg| EngineMsg::Until(until, Box::new(msg)));
         }
         // its key may lie with the place, so only of the text the run read
         EngineMsg::PrepareRename(uri, pos, reply)
