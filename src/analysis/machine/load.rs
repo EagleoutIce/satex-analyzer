@@ -118,10 +118,7 @@ impl<'a> Machine<'a> {
         let search = format!("{directory}{name}");
         // The load stands at the call from a file whose text names it. A file opened by another
         // call's code stands at the `\input` that opened it.
-        let span = match self.file_call {
-            Some((sym, call)) if self.call_names_file(sym, call, name) => call,
-            _ => self.line_naming_file(name).unwrap_or(span),
-        };
+        let span = self.naming_place(name).unwrap_or(span);
         let follow = match kind {
             _ if self.building_kernel => true,
             LoadKind::Package | LoadKind::Inherited => self.cfg.load.packages,
@@ -178,19 +175,14 @@ impl<'a> Machine<'a> {
             (_, found) => found,
         };
         // Check if a case mismatch was detected when the resolve failed.
-        if resolved.is_none()
-            && status == LoadStatus::NotFound
-            && let Some(found_name) = self.resolver.case_mismatch(&search, kind, &self.base)
-        {
-            let on_disk = self.intern(&found_name);
-            status = LoadStatus::CaseMismatch { on_disk };
-        }
-        // A file opened for writing in this run is there to read, which satex (writing nothing) lacks.
-        if resolved.is_none()
-            && status == LoadStatus::NotFound
-            && self.engine_int(&format!("written.{name}")) == Some(1)
-        {
-            status = LoadStatus::NotFollowed;
+        if resolved.is_none() && status == LoadStatus::NotFound {
+            if let Some(found_name) = self.resolver.case_mismatch(&search, kind, &self.base) {
+                let on_disk = self.intern(&found_name);
+                status = LoadStatus::CaseMismatch { on_disk };
+            } else if self.engine_int(&format!("written.{name}")) == Some(1) {
+                // Opened for writing in this run: there to read, which satex (writing nothing) lacks.
+                status = LoadStatus::NotFollowed;
+            }
         }
 
         // A file a batch run makes of the project's sources is read as that run wrote it.
@@ -230,7 +222,7 @@ impl<'a> Machine<'a> {
         if source.is_some() {
             status = LoadStatus::Read;
         }
-        self.note_unresolved(name, kind, status, None, span);
+        self.note_unresolved(name, kind, status, span);
         if kind.is_package() {
             Rc::make_mut(&mut self.loaded).push(name.to_string());
             for option in &options {
@@ -403,14 +395,7 @@ impl<'a> Machine<'a> {
 
     /// A `\documentclass`, `\usepackage` or `\RequirePackage` whose file was not found. Its
     /// definitions are missing, so the run records the gap instead of assuming it defined nothing.
-    pub(super) fn note_unresolved(
-        &mut self,
-        name: &str,
-        kind: LoadKind,
-        status: LoadStatus,
-        _on_disk: Option<&str>,
-        span: Span,
-    ) {
+    pub(super) fn note_unresolved(&mut self, name: &str, kind: LoadKind, status: LoadStatus, span: Span) {
         if !kind.is_package() {
             return;
         }
@@ -475,12 +460,7 @@ impl<'a> Machine<'a> {
         kind: LoadKind,
         options: Vec<String>,
     ) -> (String, String, LoadKind, Vec<String>) {
-        let text = |cs: &str| -> Option<String> {
-            let sym = self.out.interner.lookup(cs)?;
-            let binding = self.env.slot(sym)?;
-            let m = binding.meaning.as_macro()?;
-            Some(crate::engine::source::as_written(&self.text_of(&m.replacement_text)).into_owned())
-        };
+        let text = |cs: &str| Some(crate::engine::source::as_written(&self.macro_text(cs)?).into_owned());
         let file = name.trim_matches('"');
         let plain = || (file.to_string(), String::new(), kind, options.clone());
         let (Some(current), Some(ext)) = (text("@currname"), text("@currext")) else {
@@ -491,13 +471,7 @@ impl<'a> Machine<'a> {
         if current.is_empty() || leaf != format!("{current}.{ext}") {
             return plain();
         }
-        let kind = if text("@clsextension").as_deref() == Some(ext.as_str()) {
-            LoadKind::Class
-        } else if text("@pkgextension").as_deref() == Some(ext.as_str()) {
-            LoadKind::Package
-        } else {
-            return plain();
-        };
+        let Some(kind) = kind_of_extension(&ext, text) else { return plain() };
         let directory = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -506,6 +480,20 @@ impl<'a> Machine<'a> {
             .map(|list| crate::engine::tex::comma_split(&list))
             .unwrap_or_default();
         (current, directory, kind, options)
+    }
+
+    /// The replacement text of the macro `cs`.
+    fn macro_text(&self, cs: &str) -> Option<String> {
+        let binding = self.env.slot(self.out.interner.lookup(cs)?)?;
+        Some(self.text_of(&binding.meaning.as_macro()?.replacement_text))
+    }
+
+    /// The call or line that names the file `name`.
+    fn naming_place(&self, name: &str) -> Option<Span> {
+        match self.file_call {
+            Some((sym, call)) if self.call_names_file(sym, call, name) => Some(call),
+            _ => self.line_naming_file(name),
+        }
     }
 
     /// Whether the call `sym` at `call` names the file `name`, in its source text or in the body
@@ -586,12 +574,9 @@ impl<'a> Machine<'a> {
         let is = |args: &[Token], name: &str| matches!(args, [t] if t.cs().is_some_and(|s| self.out.interner.name(s) == name));
         match self.name(sym) {
             "@ifl@aded" if arguments.len() == 2 && is(&arguments[0], "@currext") => {
-                let text = |m: &Self, cs: &str| {
-                    let sym = m.out.interner.lookup(cs)?;
-                    let macro_ = m.env.slot(sym)?.meaning.as_macro()?;
-                    Some(m.text_of(&macro_.replacement_text))
+                let (Some(current), Some(ext)) = (self.macro_text("@currname"), self.macro_text("@currext")) else {
+                    return;
                 };
-                let (Some(current), Some(ext)) = (text(self, "@currname"), text(self, "@currext")) else { return };
                 // An older kernel (TeX Live 2019) passes the name itself.
                 if !is(&arguments[1], "@currname") && self.text_of(&arguments[1]) != current {
                     return;
@@ -603,19 +588,9 @@ impl<'a> Machine<'a> {
                 if !loaded {
                     return;
                 }
-                let kind = if text(self, "@clsextension").as_deref() == Some(ext.as_str()) {
-                    LoadKind::Class
-                } else if text(self, "@pkgextension").as_deref() == Some(ext.as_str()) {
-                    LoadKind::Package
-                } else {
-                    return;
-                };
+                let Some(kind) = kind_of_extension(&ext, |cs| self.macro_text(cs)) else { return };
                 // Only a request made by file text counts: a hook's or package's request has no place in the document.
-                let span = match self.file_call {
-                    Some((sym, call)) if self.call_names_file(sym, call, &current) => Some(call),
-                    _ => self.line_naming_file(&current),
-                };
-                let Some(span) = span else { return };
+                let Some(span) = self.naming_place(&current) else { return };
                 let by = self.package();
                 self.out.facts.loads.push(Load {
                     name: current,
@@ -748,5 +723,16 @@ impl<'a> Machine<'a> {
         while !self.input.is_empty() {
             self.pop_frame();
         }
+    }
+}
+
+/// What a file with extension `ext` is loaded as, by the kernel's `text` of its two extensions.
+fn kind_of_extension(ext: &str, text: impl Fn(&str) -> Option<String>) -> Option<LoadKind> {
+    if text("@clsextension").as_deref() == Some(ext) {
+        Some(LoadKind::Class)
+    } else if text("@pkgextension").as_deref() == Some(ext) {
+        Some(LoadKind::Package)
+    } else {
+        None
     }
 }

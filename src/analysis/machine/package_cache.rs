@@ -1373,6 +1373,28 @@ pub(super) struct Suspended {
     started: std::time::Instant,
 }
 
+impl Suspended {
+    /// `rec`'s load, no node stored for it yet.
+    fn of(rec: &Recorder) -> Self {
+        Suspended {
+            file: rec.file,
+            frame: rec.frame,
+            name: rec.name.clone(),
+            kind: rec.kind,
+            cache: rec.cache.clone(),
+            site: rec.site,
+            root: rec.root.clone(),
+            rest: rec.rest.clone(),
+            parent: None,
+            parent_id: None,
+            started: rec.started,
+        }
+    }
+}
+
+/// Starts the listed state of a load whose cache did not fit.
+const STALE: &str = "stale: ";
+
 /// What a cache holds: a class by its file name (`article.cls`), so a listing
 /// tells it from a package.
 fn held(name: &str, kind: LoadKind) -> String {
@@ -1452,6 +1474,19 @@ fn moved_keys<V>(change: Vec<(Span, Option<V>)>, at: impl Fn(Span) -> Span) -> V
 
 fn span_out(span: Span, site: Span) -> Span {
     if span == site { Span::new(LOAD_SITE, 0, 0) } else { span }
+}
+
+/// The symbols standing for `node`'s name numbers themselves.
+fn own_syms(node: &Node) -> Vec<Sym> {
+    (0..node.names.len() as u32).map(Sym).collect()
+}
+
+/// A register's index where this run allocates: moved as far as its allocation counter is.
+fn renumbered(known: &[((RegKind, u16), u8)], shift: &HashMap<u8, i64>, kind: RegKind, index: i64) -> i64 {
+    match origin_of(known, kind, index) {
+        Some(counter) => index + shift.get(&counter).copied().unwrap_or(0),
+        None => index,
+    }
 }
 
 fn span_in(span: Span, site: Span) -> Span {
@@ -2590,28 +2625,15 @@ impl Machine<'_> {
     /// Every run reads the lines between.
     fn suspend_recording(&mut self) {
         let Some(rec) = self.package_capture.as_ref() else { return };
-        let (file, frame, name, kind) = (rec.file, rec.frame, rec.name.clone(), rec.kind);
-        let (cache, site, root, rest, started) =
-            (rec.cache.clone(), rec.site, rec.root.clone(), rec.rest.clone(), rec.started);
+        let load = Suspended::of(rec);
+        let file = load.file;
         let stored = self.finish_recording(true);
         // A load still live ends here; after a nested load on its line it already has.
         if self.cacheable_load == Some(file) {
             self.end_cacheable_load();
         }
         if let Some((parent, parent_id)) = stored {
-            self.suspended.push(Suspended {
-                file,
-                frame,
-                name,
-                kind,
-                cache,
-                site,
-                root,
-                rest,
-                parent,
-                parent_id,
-                started,
-            });
+            self.suspended.push(Suspended { parent, parent_id, ..load });
         }
     }
 
@@ -2755,6 +2777,11 @@ impl Machine<'_> {
         let end = self.replay_chain(load, resume, lines);
         self.env.watch_quiet(quiet);
         end
+    }
+
+    /// Whether this run already said that `name`'s `cache` was stale.
+    fn stale_noted(&self, name: &str, cache: &str) -> bool {
+        self.out.package_caches.iter().any(|(n, c, s)| n == name && c == cache && s.starts_with(STALE))
     }
 
     fn replay_chain(&mut self, load: Suspended, resume: Option<u32>, lines: u64) -> Option<(LineMark, bool)> {
@@ -2959,12 +2986,7 @@ impl Machine<'_> {
             }
             // A tail served after this run found the load stale is no reuse of it: the
             // report keeps why it was read again.
-            let stale = resume.is_some()
-                && self
-                    .out
-                    .package_caches
-                    .iter()
-                    .any(|(n, c, s)| n == name && *c == cache_text && s.starts_with("stale: "));
+            let stale = resume.is_some() && self.stale_noted(name, &cache_text);
             if !stale {
                 self.out.package_caches.push((name.to_string(), cache_text, "cached".into()));
             }
@@ -3005,13 +3027,8 @@ impl Machine<'_> {
                 );
             }
             // Once a run: the load is stale from its first misfit on, what it stores after says the rest.
-            let known = self
-                .out
-                .package_caches
-                .iter()
-                .any(|(n, c, s)| n == name && *c == cache_text && s.starts_with("stale: "));
-            if !known {
-                self.out.package_caches.push((name.to_string(), cache_text.clone(), format!("stale: {why}")));
+            if !self.stale_noted(name, &cache_text) {
+                self.out.package_caches.push((name.to_string(), cache_text.clone(), format!("{STALE}{why}")));
             }
         }
         if !self.cfg.cache.index.auto && !self.cfg.cache.index.building {
@@ -3108,13 +3125,7 @@ impl Machine<'_> {
                 return Err(format!("lookup changed: {looked}"));
             }
         }
-        // Decoded with segment's name numbers (may not exist here; looked up, not interned).
-        let local: Vec<Sym> = (0..node.names.len() as u32).map(Sym).collect();
-        let files = self.lookup_files(&node.paths);
-        let (decoded, _) = codec::with(Mode::Decode { syms: local, files, moved: Relocated::default() }, || {
-            postcard::from_bytes::<Reads>(&node.reads)
-        });
-        let reads = decoded.map_err(|e| format!("cannot decode it: {e}"))?;
+        let reads = self.decode_reads(node).map_err(|e| format!("cannot decode it: {e}"))?;
         let here = |sym: Sym| node.names.get(sym.0 as usize).and_then(|n| self.out.interner.lookup(n));
         for (code, sym) in &reads.gaps {
             let sym = here(*sym);
@@ -3189,12 +3200,9 @@ impl Machine<'_> {
         for (looked, kind, _) in &node.lookups {
             let _ = self.resolver.resolve(looked, *kind, base);
         }
-        let local: Vec<Sym> = (0..node.names.len() as u32).map(Sym).collect();
-        let files = self.lookup_files(&node.paths);
-        let (decoded, _) = codec::with(Mode::Decode { syms: local, files, moved: Relocated::default() }, || {
-            postcard::from_bytes::<Reads>(&node.reads)
-        });
-        let Ok(reads) = decoded else { return self.spoil_recording("a nested segment cannot be decoded") };
+        let Ok(reads) = self.decode_reads(node) else {
+            return self.spoil_recording("a nested segment cannot be decoded");
+        };
         // A name the served segment reads first is made here, as its replay makes it: a read of
         // a name no run had yet keys on it being undefined. A segment whose names cannot be made
         // is not served.
@@ -3260,6 +3268,14 @@ impl Machine<'_> {
         }
     }
 
+    /// A segment's reads, under its own name numbers: the names may not exist here, so they are
+    /// looked up where used, not interned.
+    fn decode_reads(&self, node: &Node) -> Result<Reads, postcard::Error> {
+        let mode =
+            Mode::Decode { syms: own_syms(node), files: self.lookup_files(&node.paths), moved: Relocated::default() };
+        codec::with(mode, || postcard::from_bytes::<Reads>(&node.reads)).0
+    }
+
     /// This run's file numbers for a segment's paths (unregistered).
     fn lookup_files(&self, paths: &[String]) -> Vec<FileId> {
         let roots = self.cache_roots();
@@ -3298,8 +3314,7 @@ impl Machine<'_> {
         origins: &[((RegKind, u16), u8)],
     ) -> Result<(EffectHead, HashMap<u8, i64>, Vec<((RegKind, u16), u8)>, Vec<Sym>), (&'static str, bool)> {
         // Read with segment's numbers (for allocations and name order).
-        let local: Vec<Sym> = (0..node.names.len() as u32).map(Sym).collect();
-        let mode = Mode::Decode { syms: local, files: self.lookup_files(&node.paths), moved: moved.clone() };
+        let mode = Mode::Decode { syms: own_syms(node), files: self.lookup_files(&node.paths), moved: moved.clone() };
         let (provisional, _) = codec::with(mode, || {
             postcard::from_bytes::<Sections>(&node.effect)
                 .and_then(|s| postcard::take_from_bytes::<EffectHead>(&s.rest).map(|(head, _)| head))
@@ -3317,12 +3332,7 @@ impl Machine<'_> {
         }
         let mut known = origins.to_vec();
         known.extend(provisional.origins.iter().copied());
-        let relocate = |kind: RegKind, index: i64| -> i64 {
-            match origin_of(&known, kind, index) {
-                Some(counter) => index + shift.get(&counter).copied().unwrap_or(0),
-                None => index,
-            }
-        };
+        let relocate = |kind: RegKind, index: i64| renumbered(&known, &shift, kind, index);
         let names: Vec<Cow<str>> = node
             .names
             .iter()
@@ -3359,12 +3369,7 @@ impl Machine<'_> {
         ambs: &mut HashMap<Sym, Amb>,
     ) -> Result<Vec<(Sym, u8)>, (&'static str, bool)> {
         let (provisional, shift, known, syms) = self.segment_syms(node, moved, before, origins)?;
-        let relocate = |kind: RegKind, index: i64| -> i64 {
-            match origin_of(&known, kind, index) {
-                Some(counter) => index + shift.get(&counter).copied().unwrap_or(0),
-                None => index,
-            }
-        };
+        let relocate = |kind: RegKind, index: i64| renumbered(&known, &shift, kind, index);
         let roots = self.cache_roots();
         for (path, kind, _) in &provisional.files {
             self.register_file(roots.decode(path), *kind);
@@ -3485,8 +3490,7 @@ impl Machine<'_> {
         let mut ids: Vec<Option<NodeId>> = vec![None; st.vertices.len()];
         let reached: HashSet<u32> = st.reached.iter().map(|(i, _)| *i).collect();
         for (i, reader) in &st.reached {
-            let reader =
-                reader.and_then(|r| self.resolve_vertex(&st, &mut ids, &reached, before, site, r, 0).first().copied());
+            let reader = reader.and_then(|r| self.resolve_one(&st, &mut ids, &reached, before, site, r));
             let charged = self.out.graph.reader;
             self.out.graph.set_reader(reader);
             self.resolve_vertex(&st, &mut ids, &reached, before, site, VRef::Table(*i), 0);
@@ -3535,8 +3539,7 @@ impl Machine<'_> {
             }
             if kind.intersects(EdgeKind::READS) {
                 let reader = reader.and_then(|r| {
-                    made(&ids, &r)
-                        .or_else(|| self.resolve_vertex(&st, &mut ids, &reached, before, site, r, 0).first().copied())
+                    made(&ids, &r).or_else(|| self.resolve_one(&st, &mut ids, &reached, before, site, r))
                 });
                 let charged = self.out.graph.reader;
                 self.out.graph.set_reader(reader);
@@ -3645,28 +3648,19 @@ impl Machine<'_> {
         // Facts in order made.
         for (d, text) in st.definitions.iter().zip(def_texts) {
             let mac = match (d.splice, &d.mac, origs.get(&d.name)) {
-                _ if text.is_some() => d.mac.as_ref().map(|mac| {
-                    let mut mac = (**mac).clone();
-                    mac.replacement_text = text.clone().unwrap_or_default().into();
-                    Rc::new(mac)
-                }),
+                _ if text.is_some() => d.mac.as_ref().and_then(|mac| with_body(mac, |_| text.clone())),
                 (Some(at), Some(mac), Some(orig)) => {
-                    let mut mac = (**mac).clone();
-                    let text = splice_in(&mac.replacement_text, at as usize, orig);
-                    mac.replacement_text = text.ok_or(("a copied text differs", true))?.into();
-                    Some(Rc::new(mac))
+                    let text = with_body(mac, |text| splice_in(text, at as usize, orig));
+                    Some(text.ok_or(("a copied text differs", true))?)
                 }
                 (None, Some(mac), _) if d.edit.is_some() => {
                     let differs = ("an edited text differs", true);
                     let (edit, base) = d.edit.zip(bases.get(&d.name)).ok_or(differs)?;
-                    let mut mac = (**mac).clone();
-                    mac.replacement_text = edit_in(edit, &mac.replacement_text, base).ok_or(differs)?.into();
-                    Some(Rc::new(mac))
+                    Some(with_body(mac, |text| edit_in(edit, text, base)).ok_or(differs)?)
                 }
                 _ => d.mac.clone(),
             };
-            let Some(node_id) = self.resolve_vertex(&st, &mut ids, &reached, before, site, d.node, 0).first().copied()
-            else {
+            let Some(node_id) = self.resolve_one(&st, &mut ids, &reached, before, site, d.node) else {
                 continue;
             };
             let (span, key) = (span_in(d.span, site), span_in(d.key, site));
@@ -3743,9 +3737,7 @@ impl Machine<'_> {
             let meaning = match f.meaning {
                 (0, _) => MeaningKind::Primitive,
                 (1, Some(n)) => self
-                    .resolve_vertex(&st, &mut ids, &reached, before, site, n, 0)
-                    .first()
-                    .copied()
+                    .resolve_one(&st, &mut ids, &reached, before, site, n)
                     .map_or(MeaningKind::Unknown, MeaningKind::Macro),
                 (2, _) => MeaningKind::Register,
                 (3, _) => MeaningKind::Char,
@@ -3754,8 +3746,7 @@ impl Machine<'_> {
                 (7, _) => MeaningKind::UndefinedOnArm,
                 _ => MeaningKind::Unknown,
             };
-            let node_id =
-                f.node.and_then(|n| self.resolve_vertex(&st, &mut ids, &reached, before, site, n, 0).first().copied());
+            let node_id = f.node.and_then(|n| self.resolve_one(&st, &mut ids, &reached, before, site, n));
             let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &f.cds);
             let fact = self.out.facts.expansions.len();
             self.out.facts.expansions.push(Expansion {
@@ -3814,8 +3805,7 @@ impl Machine<'_> {
         // a replayed diagnostic counts as raised before the load's occurrences.
         let replayed_from = self.out.facts.occurrences.len();
         for o in &st.occurrences {
-            let Some(node_id) = self.resolve_vertex(&st, &mut ids, &reached, before, site, o.node, 0).first().copied()
-            else {
+            let Some(node_id) = self.resolve_one(&st, &mut ids, &reached, before, site, o.node) else {
                 continue;
             };
             self.out.facts.occurrences.push(Occurrence {
@@ -3921,9 +3911,8 @@ impl Machine<'_> {
             crate::analysis::observe::read_name(self, &name);
         }
         if let Some((mut left, refs)) = st.left.take() {
-            let nodes: Vec<Option<NodeId>> = (refs.iter())
-                .map(|r| self.resolve_vertex(&st, &mut ids, &reached, before, site, *r, 0).first().copied())
-                .collect();
+            let nodes: Vec<Option<NodeId>> =
+                (refs.iter()).map(|r| self.resolve_one(&st, &mut ids, &reached, before, site, *r)).collect();
             left.map_nodes(|i| nodes.get(i.index()).copied().flatten());
             left.give(self);
         }
@@ -3987,8 +3976,7 @@ impl Machine<'_> {
         self.last_file = s.last_file.map(|span| span.file);
         self.file_call = s.file_call.map(|(sym, span)| (sym, span_in(span, site)));
         let reader = match &s.reader_vertex {
-            Some(r) => made(&ids, r)
-                .or_else(|| self.resolve_vertex(&st, &mut ids, &reached, before, site, *r, 0).first().copied()),
+            Some(r) => made(&ids, r).or_else(|| self.resolve_one(&st, &mut ids, &reached, before, site, *r)),
             None => before.reader.filter(|_| s.reader),
         };
         self.out.graph.set_reader(reader);
@@ -4057,6 +4045,20 @@ impl Machine<'_> {
         if let Some((at, n)) = names.1 {
             self.digits_made = (start.wrapping_add(at), n);
         }
+    }
+
+    /// The first vertex `r` stands for here ([`Machine::resolve_vertex`]).
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_one(
+        &mut self,
+        st: &Effect,
+        ids: &mut [Option<NodeId>],
+        reached: &HashSet<u32>,
+        before: &Before,
+        site: Span,
+        r: VRef,
+    ) -> Option<NodeId> {
+        self.resolve_vertex(st, ids, reached, before, site, r, 0).first().copied()
     }
 
     /// Vertices a reference stands for: table entry (found/made) or pre-load definitions.
@@ -4659,11 +4661,7 @@ impl Machine<'_> {
         if rec.chain.is_empty() {
             // As a tail served after this run found the load stale: no reuse of it.
             let cache = rec.cache.display().to_string();
-            let stale = self
-                .out
-                .package_caches
-                .iter()
-                .any(|(n, c, s)| *n == rec.name && *c == cache && s.starts_with("stale: "));
+            let stale = self.stale_noted(&rec.name, &cache);
             if rec.served > 0 && !stale && !again {
                 let state = format!("{} {PARTLY}", rec.served * 100 / (rec.served + total).max(1));
                 self.out.package_caches.push((rec.name.clone(), rec.cache.display().to_string(), state));
@@ -4755,10 +4753,8 @@ impl Machine<'_> {
             served => {
                 // Replay entry says why it stopped.
                 let why = match self.out.package_caches.last() {
-                    Some((name, cache, why))
-                        if *name == rec.name && *cache == cache_text && why.starts_with("stale: ") =>
-                    {
-                        let why = format!(" ({})", why.trim_start_matches("stale: "));
+                    Some((name, cache, why)) if *name == rec.name && *cache == cache_text && why.starts_with(STALE) => {
+                        let why = format!(" ({})", why.trim_start_matches(STALE));
                         self.out.package_caches.pop();
                         why
                     }
@@ -4907,6 +4903,16 @@ impl Machine<'_> {
         // (tex.web § 283), which one write cannot.
         let depth = rec.rest.depth;
         let local = |sym: Sym, b: &Binding| if depth > 0 { self.env.level_of(sym.0) != 0 } else { !b.global };
+        // A text grown or edited where it stood: only the change is stored.
+        let edited_text = |mac: &MacroDef, name: Sym, below: Option<&[Token]>| {
+            if let Some(base) = below {
+                return Some((with_body(mac, |t| Some(pushed(t, base)?.into()))?, PUSHED));
+            }
+            let base = seg_binding(name)?.meaning.as_macro()?.replacement_text.rc();
+            let (head, tail) = edit_of(&mac.replacement_text, &base)?;
+            let middle = with_body(mac, |t| Some(t[head..t.len() - tail].iter().copied().collect()))?;
+            Some((middle, (head as u32, tail as u32, self.text_digest(&base))))
+        };
         let bindings: Vec<(Sym, Option<CachedBinding>, u8)> = dirty
             .iter()
             .filter(|(sym, bits)| *bits != 0 && !moved_syms.contains(sym))
@@ -4923,15 +4929,9 @@ impl Machine<'_> {
                 if spliced.is_none() && below.is_none() && self.env.carries(*sym) {
                     whole.borrow_mut().push(*sym);
                 }
-                // A text grown or edited where it stood: only the change is stored.
                 let edited = self.env.slot(*sym).filter(|_| spliced.is_none() && amb.is_none()).and_then(|b| {
-                    if let Some(base) = below {
-                        return Some((with_text(&b.meaning, |t| Some(pushed(t, base)?.into()))?, PUSHED));
-                    }
-                    let base = seg_binding(*sym)?.meaning.as_macro()?.replacement_text.rc();
-                    let (head, tail) = edit_of(&b.meaning.as_macro()?.replacement_text, &base)?;
-                    let middle = with_text(&b.meaning, |t| Some(t[head..t.len() - tail].iter().copied().collect()))?;
-                    Some((middle, (head as u32, tail as u32, self.text_digest(&base))))
+                    let (mac, edit) = edited_text(b.meaning.as_macro()?, *sym, below.map(|b| &b[..]))?;
+                    Some((Meaning::Macro(mac), edit))
                 });
                 let b = self.env.slot(*sym).map(|b| CachedBinding {
                     splice: spliced.as_ref().map(|(_, at)| *at),
@@ -4982,28 +4982,17 @@ impl Machine<'_> {
                     rec.log.def_splices.get(&(m.definitions + i)).filter(|_| holes.is_empty() && below.is_none());
                 let spliced = splice.and_then(|&(at, len)| {
                     let orig = seg_text(d.name)?;
-                    let mac = d.mac.as_ref()?;
-                    let text = cut(&mac.replacement_text, at, len, &orig)?;
-                    let mut mac = (**mac).clone();
-                    mac.replacement_text = text.into();
-                    Some((Rc::new(mac), at as u32))
+                    let mac = with_body(d.mac.as_ref()?, |text| cut(text, at, len, &orig))?;
+                    Some((mac, at as u32))
                 });
                 if spliced.is_none() && splice.is_some() {
                     whole.borrow_mut().push(d.name);
                 }
-                let edited = d.mac.as_ref().filter(|_| spliced.is_none() && holes.is_empty()).and_then(|mac| {
-                    if let Some(base) = below {
-                        let mut mac = (**mac).clone();
-                        mac.replacement_text = pushed(&mac.replacement_text, base)?.iter().copied().collect();
-                        return Some((Rc::new(mac), PUSHED));
-                    }
-                    let base = seg_binding(d.name)?.meaning.as_macro()?.replacement_text.rc();
-                    let (head, tail) = edit_of(&mac.replacement_text, &base)?;
-                    let mut mac = (**mac).clone();
-                    let text = &mac.replacement_text;
-                    mac.replacement_text = text[head..text.len() - tail].iter().copied().collect();
-                    Some((Rc::new(mac), (head as u32, tail as u32, self.text_digest(&base))))
-                });
+                let edited = d
+                    .mac
+                    .as_ref()
+                    .filter(|_| spliced.is_none() && holes.is_empty())
+                    .and_then(|mac| edited_text(mac, d.name, below.map(|b| &b[..])));
                 (d, relative, spliced, edited, holes)
             })
             .map(|(d, relative, spliced, edited, holes)| CachedDefinition {
@@ -5614,10 +5603,14 @@ fn print(
 
 /// `meaning` with its replacement text changed by `f`.
 fn with_text(meaning: &Meaning, f: impl FnOnce(&[Token]) -> Option<Rc<[Token]>>) -> Option<Meaning> {
-    let m = meaning.as_macro()?;
-    let mut m = (**m).clone();
-    m.replacement_text = f(&m.replacement_text)?.into();
-    Some(Meaning::Macro(Rc::new(m)))
+    with_body(meaning.as_macro()?, f).map(Meaning::Macro)
+}
+
+/// `mac` with its replacement text changed by `f`.
+fn with_body(mac: &MacroDef, f: impl FnOnce(&[Token]) -> Option<Rc<[Token]>>) -> Option<Rc<MacroDef>> {
+    let mut mac = mac.clone();
+    mac.replacement_text = f(&mac.replacement_text)?.into();
+    Some(Rc::new(mac))
 }
 
 /// The fields a load set or cleared, as `(field, text, source)`; an empty text clears the field.
@@ -5845,6 +5838,14 @@ mod tests {
         crate::project::paths::which("kpsewhich").is_ok()
     }
 
+    fn test_config(cache: &Path) -> Config {
+        Config {
+            cache: crate::project::config::Cache { dir: Some(cache.into()), document: false, ..Default::default() },
+            limits: unclocked(),
+            ..Config::default()
+        }
+    }
+
     /// One kernel cache for every test here, as `tests/it/package_cache.rs` does.
     fn kernel() -> &'static Path {
         static KERNEL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -5852,12 +5853,7 @@ mod tests {
             // The integration tests' kernel cache: kept across runs, keyed by the interpreter's digest.
             let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/scratch/test-kernel");
             std::fs::create_dir_all(&dir).expect("the shared kernel directory");
-            let cfg = Config {
-                cache: crate::project::config::Cache { dir: Some(dir.clone()), document: false, ..Default::default() },
-                limits: unclocked(),
-                ..Config::default()
-            };
-            Machine::analyze("\\relax\n", Some(&dir.join("kernel.tex")), &cfg);
+            Machine::analyze("\\relax\n", Some(&dir.join("kernel.tex")), &test_config(&dir));
             dir
         })
     }
@@ -5888,11 +5884,7 @@ mod tests {
     }
 
     fn analyze_in(dir: &Path, cache: &Path, source: &str) -> Analysis {
-        let cfg = Config {
-            cache: crate::project::config::Cache { dir: Some(cache.into()), document: false, ..Default::default() },
-            limits: unclocked(),
-            ..Config::default()
-        };
+        let cfg = test_config(cache);
         let path = dir.join("doc.tex");
         std::fs::write(&path, source).expect("doc.tex");
         Machine::analyze(source, Some(&path), &cfg)

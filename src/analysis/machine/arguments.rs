@@ -3,28 +3,20 @@
 use super::*;
 
 impl<'a> Machine<'a> {
-    pub(crate) fn read_arguments(&mut self, sym: Sym, m: &MacroDef) -> Vec<Vec<Token>> {
-        let outer = std::mem::replace(&mut self.long_argument, m.long);
+    /// `read` as the argument scan of a call of `sym`, its last argument ending in unknown text
+    /// where the scan was cut. Returns with it the runaway the scan interrupted.
+    #[inline]
+    fn scan_arguments(
+        &mut self,
+        sym: Sym,
+        long: bool,
+        read: impl FnOnce(&mut Self) -> Vec<Vec<Token>>,
+    ) -> (Vec<Vec<Token>>, Runaway) {
+        let outer = std::mem::replace(&mut self.long_argument, long);
         let interrupted = std::mem::take(&mut self.runaway);
         let scanner = std::mem::replace(&mut self.scanner, Scanner::Matching(sym));
         let id = self.scan_begin();
-        let mut arguments = match &m.arg_spec {
-            Some(spec) => self.read_signature(spec),
-            None => {
-                let mask = self.rejoined_params(m);
-                let outer = std::mem::replace(&mut self.scratch.rejoined, (mask, false));
-                // Ambient characters are moved into the arguments, compared only with literals.
-                let lits = m.parameter_text.items.iter().filter_map(|i| match i {
-                    ParamItem::Lit(t) => Some(t),
-                    _ => None,
-                });
-                let moving = self.moving.replace(super::delimited::cat_bits(lits));
-                let arguments = self.match_parameter_text(&m.parameter_text);
-                self.moving = moving;
-                self.scratch.rejoined = outer;
-                arguments
-            }
-        };
+        let mut arguments = read(self);
         if self.scan_end(id) {
             let unknown = self.unknown_text(Unk::Any, self.position_span());
             if let Some(last) = arguments.last_mut() {
@@ -33,6 +25,27 @@ impl<'a> Machine<'a> {
         }
         self.scanner = scanner;
         self.long_argument = outer;
+        (arguments, interrupted)
+    }
+
+    pub(crate) fn read_arguments(&mut self, sym: Sym, m: &MacroDef) -> Vec<Vec<Token>> {
+        let (arguments, interrupted) = self.scan_arguments(sym, m.long, |it| match &m.arg_spec {
+            Some(spec) => it.read_signature(spec),
+            None => {
+                let mask = it.rejoined_params(m);
+                let outer = std::mem::replace(&mut it.scratch.rejoined, (mask, false));
+                // Ambient characters are moved into the arguments, compared only with literals.
+                let lits = m.parameter_text.items.iter().filter_map(|i| match i {
+                    ParamItem::Lit(t) => Some(t),
+                    _ => None,
+                });
+                let moving = it.moving.replace(super::delimited::cat_bits(lits));
+                let arguments = it.match_parameter_text(&m.parameter_text);
+                it.moving = moving;
+                it.scratch.rejoined = outer;
+                arguments
+            }
+        });
         // tex.web § 362: the file is closed before the call it ended is dropped, so a scan around
         // the call reads on below it.
         if self.runaway == Runaway::FileEnded
@@ -57,25 +70,16 @@ impl<'a> Machine<'a> {
     /// ending first ends the scan there, a runaway, and the call is
     /// dropped. `None` then, said as TeX says it.
     pub(crate) fn read_call_arguments(&mut self, sym: Sym, n: usize, span: Span) -> Option<Vec<Vec<Token>>> {
-        let outer = std::mem::replace(&mut self.long_argument, true);
-        let interrupted = std::mem::take(&mut self.runaway);
-        let scanner = std::mem::replace(&mut self.scanner, Scanner::Matching(sym));
-        let id = self.scan_begin();
-        let mut arguments: Vec<Vec<Token>> = Vec::with_capacity(n);
-        for _ in 0..n {
-            if self.runaway != Runaway::No {
-                break;
+        let (arguments, interrupted) = self.scan_arguments(sym, true, |m| {
+            let mut arguments: Vec<Vec<Token>> = Vec::with_capacity(n);
+            for _ in 0..n {
+                if m.runaway != Runaway::No {
+                    break;
+                }
+                arguments.push(m.read_undelimited());
             }
-            arguments.push(self.read_undelimited());
-        }
-        if self.scan_end(id) {
-            let unknown = self.unknown_text(Unk::Any, self.position_span());
-            if let Some(last) = arguments.last_mut() {
-                last.push(unknown);
-            }
-        }
-        self.scanner = scanner;
-        self.long_argument = outer;
+            arguments
+        });
         let runaway = std::mem::replace(&mut self.runaway, interrupted);
         if runaway == Runaway::No {
             return Some(arguments);
@@ -283,6 +287,23 @@ impl<'a> Machine<'a> {
         read
     }
 
+    /// A path per arm, `split` naming the fork and `refined` taking the arm's part.
+    fn split_arms(
+        &mut self,
+        split: Sym,
+        refined: Sym,
+        span: Span,
+        arms: &[(crate::engine::value::Num, Vec<Token>)],
+    ) -> bool {
+        self.split(split, span, arms.len(), |m, arm| {
+            let (part, text) = &arms[arm];
+            let value = crate::engine::value::Value::from_num(crate::engine::value::Quantity::Int, *part);
+            let live = m.refine_value(refined, value);
+            m.unread_all(text);
+            live
+        })
+    }
+
     pub(super) fn read_argument(&mut self) -> Vec<Token> {
         match self.next_non_space() {
             None => {
@@ -323,14 +344,7 @@ impl<'a> Machine<'a> {
                             self.unread_all(&text);
                             return self.read_undelimited();
                         }
-                        if self.split(sym, t.span, arms.len(), |m, arm| {
-                            let (part, text) = &arms[arm];
-                            let value =
-                                crate::engine::value::Value::from_num(crate::engine::value::Quantity::Int, *part);
-                            let live = m.refine_value(whole, value);
-                            m.unread_all(text);
-                            live
-                        }) {
+                        if self.split_arms(sym, whole, t.span, &arms) {
                             return self.read_undelimited();
                         }
                         self.longest_digits(t);
@@ -498,13 +512,7 @@ impl<'a> Machine<'a> {
             self.unread_all(text);
             return true;
         }
-        if self.split(sym, t.span, arms.len(), |m, arm| {
-            let (part, text) = &arms[arm];
-            let live =
-                m.refine_value(sym, crate::engine::value::Value::from_num(crate::engine::value::Quantity::Int, *part));
-            m.unread_all(text);
-            live
-        }) {
+        if self.split_arms(sym, sym, t.span, &arms) {
             return true;
         }
         match arms.last() {
@@ -839,12 +847,20 @@ impl<'a> Machine<'a> {
     /// The token lists waiting to be read above the nearest file, in
     /// reading order: what a scan sees without opening a file.
     pub(super) fn pending_lists(&self) -> Vec<Token> {
-        Self::pending_in(&self.input)
+        let mut rest = Vec::new();
+        for frame in self.input.iter().rev() {
+            match frame {
+                Frame::Tokens { toks, pos, .. } => rest.extend_from_slice(&toks[*pos..]),
+                Frame::Returned(tokens) => rest.extend(tokens.iter().rev().copied()),
+                _ => break,
+            }
+        }
+        rest
     }
 
     /// What a loop pass has left to read, ordered: first the lines its
     /// streams have left (a pass that reads a line of a known file is one
-    /// of finitely many), then [`Machine::input_bound`], each `u32::MAX`
+    /// of finitely many), then [`Machine::levels_bound`], each `u32::MAX`
     /// where unbounded. A pass that begins with less ends by construction.
     /// Only a change of the stream half between passes reads the streams
     /// ([`Machine::compare_bounds`]): its value alone keys no package cache.
@@ -858,7 +874,7 @@ impl<'a> Machine<'a> {
             };
             streams.values().map(|t| t.iter().map(left).max().unwrap_or(0)).sum::<usize>()
         });
-        let tokens = self.input_bound(input);
+        let tokens = self.levels_bound(input, false);
         let lines = lines.map(|n| u32::try_from(n).unwrap_or(u32::MAX - 1));
         u64::from(lines.unwrap_or(u32::MAX)) << 32 | u64::from(tokens.unwrap_or(u32::MAX))
     }
@@ -872,13 +888,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The most tokens `input`'s token lists may hold, typed text by its
-    /// bound; `None` when none of it is bounded.
-    pub(crate) fn input_bound(&self, input: &Input) -> Option<u32> {
-        self.levels_bound(input, false)
-    }
-
-    /// [`Machine::input_bound`], without a summary's continuation when `past_summaries`: the
+    /// The most tokens `input`'s token lists may hold, typed text by its bound; `None` when none
+    /// of it is bounded. `past_summaries` leaves out a summary's continuation: the
     /// unknown text a summarized loop left ([`Machine::read_unknown`] at its span).
     pub(crate) fn levels_bound(&self, input: &Input, past_summaries: bool) -> Option<u32> {
         let lists = input.iter().rev().map_while(|frame| match frame {
@@ -919,18 +930,6 @@ impl<'a> Machine<'a> {
             (sum, bounded) = (sum.saturating_add(n), true);
         }
         Some((sum, bounded))
-    }
-
-    pub(super) fn pending_in(input: &Input) -> Vec<Token> {
-        let mut rest = Vec::new();
-        for frame in input.iter().rev() {
-            match frame {
-                Frame::Tokens { toks, pos, .. } => rest.extend_from_slice(&toks[*pos..]),
-                Frame::Returned(tokens) => rest.extend(tokens.iter().rev().copied()),
-                _ => break,
-            }
-        }
-        rest
     }
 
     /// Where `delimiter` starts in `text` at level 0, or `None` if a `}` at level 0

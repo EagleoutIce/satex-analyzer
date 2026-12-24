@@ -238,10 +238,7 @@ impl<'a> Machine<'a> {
             if self.call_rec_ends() {
                 return None;
             }
-            let Some(Frame::Tokens { toks, pos, .. }) = self.input.last_mut() else { return None };
-            let t = *toks.get(*pos)?;
-            *pos += 1;
-            self.last_file = None;
+            let t = self.take_list_token()?;
             return Some(self.counted_read(t));
         }
         let again = match self.input.last() {
@@ -250,12 +247,7 @@ impl<'a> Machine<'a> {
             _ => false,
         };
         let t = match self.input.last_mut()? {
-            Frame::Tokens { toks, pos, .. } => {
-                let t = *toks.get(*pos)?;
-                *pos += 1;
-                self.last_file = None;
-                t
-            }
+            Frame::Tokens { .. } => self.take_list_token()?,
             // A token given back, mostly by a scan that expands it next.
             Frame::Returned(_) if !timed => self.pop_returned()?,
             _ => return None,
@@ -264,6 +256,16 @@ impl<'a> Machine<'a> {
             return Some(self.uncounted_read(t));
         }
         Some(self.counted_read(t))
+    }
+
+    /// The next token of the list on top.
+    #[inline]
+    fn take_list_token(&mut self) -> Option<Token> {
+        let Some(Frame::Tokens { toks, pos, .. }) = self.input.last_mut() else { return None };
+        let t = *toks.get(*pos)?;
+        *pos += 1;
+        self.last_file = None;
+        Some(t)
     }
 
     #[inline]

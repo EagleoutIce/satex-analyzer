@@ -288,6 +288,13 @@ pub(super) struct Paths {
     input_ends: Vec<Config>,
 }
 
+impl Paths {
+    /// The paths waiting for the running one.
+    fn waiting(&self) -> impl Iterator<Item = &Config> {
+        self.parked.iter().chain(&self.arrived).chain(&self.done)
+    }
+}
+
 /// A dropped path with its error and place, and the diagnostic counts its
 /// command made (rolled back when dropped, restored if it continues).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -578,12 +585,7 @@ impl Machine<'_> {
             }
             let finished = ended || self.halted || done(self);
             // Once no path compiles, dropped paths continue now and catch up to join.
-            if (finished || paths.failed)
-                && !paths.shelved.is_empty()
-                && paths.parked.is_empty()
-                && paths.arrived.is_empty()
-                && paths.done.is_empty()
-            {
+            if (finished || paths.failed) && !paths.shelved.is_empty() && paths.waiting().next().is_none() {
                 self.settle(&mut paths, ended);
             }
             self.lone = paths.fork.is_none();
@@ -626,8 +628,7 @@ impl Machine<'_> {
             let live = match next {
                 Some(Next::One) if self.at_join.is_some() && paths.top && paths.fork.is_some() => {
                     paths.at_output |= self.at_join.take() == Some(JoinAt::Output);
-                    let env = self.env.path(paths.fork.as_ref().expect("checked"));
-                    paths.arrived.push(Config::new(self.save_path(), env, false));
+                    paths.arrived.push(self.save_config(paths.fork.as_ref().expect("checked"), false));
                     false
                 }
                 Some(Next::One) => {
@@ -675,7 +676,7 @@ impl Machine<'_> {
                     self.parted |= ended || self.halted;
                     if ended && paths.top && self.fate == Fate::Open {
                         let fork = paths.fork.as_ref().expect("checked above");
-                        let end = Config::new(self.save_path(), self.env.path(fork), true);
+                        let end = self.save_config(fork, true);
                         match self.job_ended {
                             true => paths.job_ends.push(end),
                             false => paths.input_ends.push(end),
@@ -689,8 +690,7 @@ impl Machine<'_> {
                             (paths.parked, paths.arrived, paths.done) = Default::default();
                         }
                         let fork = paths.fork.as_ref().expect("checked above");
-                        let env = self.env.path(fork);
-                        paths.done.push(Config::new(self.save_path(), env, ended));
+                        paths.done.push(self.save_config(fork, ended));
                     }
                     false
                 }
@@ -712,8 +712,7 @@ impl Machine<'_> {
             }
             if let Some(i) = self.behind(&paths, live) {
                 if live {
-                    let env = self.env.path(&fork);
-                    let config = Config::new(self.save_path(), env, ended);
+                    let config = self.save_config(&fork, ended);
                     // An ended path waits for the end of the run and joins there.
                     match (ended && paths.top && self.fate == Fate::Open, self.job_ended) {
                         (true, true) => paths.job_ends.push(config),
@@ -803,7 +802,7 @@ impl Machine<'_> {
                 self.resume_config(&fork, joined);
             }
             // Ended paths wait for the end of the run, so their fork stays.
-            if paths.parked.is_empty() && paths.done.is_empty() && paths.arrived.is_empty() {
+            if paths.waiting().next().is_none() {
                 self.settle_closed(&mut paths);
             }
             let idle = paths.parked.is_empty()
@@ -841,6 +840,11 @@ impl Machine<'_> {
         self.enclosing_unknown_arm = enclosing;
     }
 
+    /// The running path as it stands, over `fork`.
+    fn save_config(&mut self, fork: &Fork, ended: bool) -> Config {
+        Config::new(self.save_path(), self.env.path(fork), ended)
+    }
+
     /// The run ends in the join of all paths that ended as the last one did (by `\end`, or by running out of input), never
     /// in one of them alone. A last path that ran out of input without `\end` while others ran `\end` is a fatal error
     /// ("*** (job aborted, no legal \end found)", tex.web § 360). A document that compiles takes no such path.
@@ -856,7 +860,7 @@ impl Machine<'_> {
             (false, false) => inputs,
         };
         if !aborted {
-            ends.push(Config::new(self.save_path(), self.env.path(fork), true));
+            ends.push(self.save_config(fork, true));
         }
         if ends.len() < 2 {
             return;
@@ -905,23 +909,26 @@ impl Machine<'_> {
         self.resync_now();
     }
 
+    fn report_shelved(&mut self, shelved: Vec<Shelved>) {
+        for s in shelved {
+            self.retract(&s.rows);
+            self.report_dropped(&s.error, s.at);
+        }
+    }
+
     /// Called when no other path waits. If the running path failed with a certain error and nothing compiles, the
     /// dropped paths continue with their errors kept. Otherwise they were not runs of the document, and their errors
     /// are reported as drops.
     fn settle(&mut self, paths: &mut Paths, ended: bool) {
         let shelved = std::mem::take(&mut paths.shelved);
         if !paths.failed {
-            for s in shelved {
-                self.retract(&s.rows);
-                self.report_dropped(&s.error, s.at);
-            }
+            self.report_shelved(shelved);
             return;
         }
         self.keep_errors = true;
         let fork = paths.fork.clone().expect("shelved paths keep the fork");
         if ended && !self.halted {
-            let env = self.env.path(&fork);
-            paths.parked.push(Config::new(self.save_path(), env, true));
+            paths.parked.push(self.save_config(&fork, true));
         }
         for s in shelved {
             for (i, delta) in s.counts {
@@ -1100,11 +1107,16 @@ impl Machine<'_> {
             }
         }
         self.choices.clear();
-        Some(match (self.fate != Fate::Open, going) {
+        Some(self.outcome(going))
+    }
+
+    /// How a command that did not branch ends.
+    fn outcome(&self, going: bool) -> Next {
+        match (self.fate != Fate::Open, going) {
             (true, _) => Next::None,
             (false, true) => Next::One,
             (false, false) => Next::Ended,
-        })
+        }
     }
 
     fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {
@@ -1220,11 +1232,7 @@ impl Machine<'_> {
                 }
                 self.env.unfork(fork);
                 self.spare_start.0.push(start);
-                return match (self.fate != Fate::Open, going) {
-                    (true, _) => Next::None,
-                    (false, true) => Next::One,
-                    (false, false) => Next::Ended,
-                };
+                return self.outcome(going);
             }
             if paths.fork.is_none() {
                 self.env.part(&mut fork);
@@ -1301,7 +1309,7 @@ impl Machine<'_> {
 
     /// Whether another path is exact (approximated nothing since the fork).
     fn exact_other(paths: &Paths, outcomes: &[Config]) -> bool {
-        let mut others = paths.parked.iter().chain(&paths.arrived).chain(&paths.done).chain(outcomes);
+        let mut others = paths.waiting().chain(outcomes);
         others.any(|c| !c.state.approximated)
     }
 
@@ -1406,8 +1414,7 @@ impl Machine<'_> {
                 return Next::Many(outcomes);
             }
             let entry = paths.stopped[l].depth;
-            let exits =
-                paths.parked.iter().chain(&paths.arrived).chain(&paths.done).any(|p| p.state.summary_of.contains(&id));
+            let exits = paths.waiting().any(|p| p.state.summary_of.contains(&id));
             paths.stopped[l].passes += 1;
             // Unwind to the entry, never below: callers' frames hold their closers (`\fi`, `\endgroup`) and the code
             // after the loop.
@@ -1425,7 +1432,7 @@ impl Machine<'_> {
                 // `widen_after` meetings this path is the continuation itself, so it is widened and cut
                 // ([`Machine::end_covered`]).
                 if exits || paths.stopped[l].passes > widen_after {
-                    let here = Config::new(self.save_path(), self.env.path(&fork), false);
+                    let here = self.save_config(&fork, false);
                     return self.end_covered(paths, &fork, l, here, span, depth);
                 }
                 return Next::Many(outcomes);
@@ -1702,7 +1709,7 @@ impl Machine<'_> {
                 self.scratch.summarized.insert(span);
                 self.read_unknown(span);
                 // Every path cut here joins one widened summary, so the cuts reach a fixpoint.
-                let cut = Config::new(self.save_path(), self.env.path(&fork), false);
+                let cut = self.save_config(&fork, false);
                 let typed = crate::engine::env::typed!(self, syms);
                 let met = paths
                     .cut
@@ -1946,7 +1953,7 @@ impl Machine<'_> {
         let syms = self.typed_syms();
         self.env.widen(&written, Some((&began, fork)), &crate::engine::env::typed!(self, syms));
         self.mint();
-        let here = Config::new(self.save_path(), self.env.path(fork), false);
+        let here = self.save_config(fork, false);
         let env = here.env.clone();
         self.cut_loop(paths, fork, here, env, id, depth, span, by, cut)
     }
@@ -1981,8 +1988,7 @@ impl Machine<'_> {
         // No waiting path continued past the summary (it ended, or they are other arms). So this pass is the only
         // continuation: it is cut, widened, and continues with an unknown token.
         let id = paths.stopped[l].id;
-        let carried =
-            paths.parked.iter().chain(&paths.arrived).chain(&paths.done).any(|p| p.state.summary_of.contains(&id));
+        let carried = paths.waiting().any(|p| p.state.summary_of.contains(&id));
         if !carried {
             let mut entry = paths.stopped[l].depth;
             // Met again at a head cut since source was last read, with the same text left: the cuts left the text that
@@ -2015,17 +2021,11 @@ impl Machine<'_> {
             self.resume_config(fork, here);
             self.env.widen(&written, Some((&summary, fork)), &crate::engine::env::typed!(self, syms));
             self.mint();
-            let here = Config::new(self.save_path(), self.env.path(fork), false);
+            let here = self.save_config(fork, false);
             let env = here.env.clone();
             return self.cut_loop(paths, fork, here, env, id, entry, span, id.1, true);
         }
-        for i in 0..paths.parked.len() + paths.arrived.len() + paths.done.len() {
-            let (n, m) = (paths.parked.len(), paths.arrived.len());
-            let c = match i {
-                i if i < n => &paths.parked[i],
-                i if i < n + m => &paths.arrived[i - n],
-                i => &paths.done[i - n - m],
-            };
+        for c in paths.parked.iter_mut().chain(&mut paths.arrived).chain(&mut paths.done) {
             let ended = c.ended;
             let carries = c.state.summary_of.contains(&id) && c.key.groups.len() <= here.key.groups.len();
             self.resume_config(fork, c.clone_config());
@@ -2042,12 +2042,7 @@ impl Machine<'_> {
             self.env.widen(&data, Some((&summary, fork)), &crate::engine::env::typed!(self, syms));
             self.mint();
             self.wild.union(&here.state.wild);
-            let c = Config::new(self.save_path(), self.env.path(fork), ended);
-            match i {
-                i if i < n => paths.parked[i] = c,
-                i if i < n + m => paths.arrived[i - n] = c,
-                i => paths.done[i - n - m] = c,
-            }
+            *c = self.save_config(fork, ended);
         }
         self.resume_config(fork, here);
         Next::None
@@ -2126,7 +2121,7 @@ impl Machine<'_> {
             return false;
         }
         let entry = paths.stopped[l].entry.clone();
-        let summary = Config::new(self.save_path(), self.env.path(fork), false);
+        let summary = self.save_config(fork, false);
         // What the passes wrote: as the summary widens ([`Machine::summarize`]).
         let written = summary.env.differing_over(&entry, |s| Some(self.env.at_fork(fork, s)), &self.env.walked);
         let unknown = self.unknown_text(Unk::Any, span);
@@ -2142,7 +2137,7 @@ impl Machine<'_> {
             if !self.scratch.summary_of.contains(&id) {
                 Rc::make_mut(&mut self.scratch.summary_of).push(id);
             }
-            paths.done[i] = Config::new(self.save_path(), self.env.path(fork), false);
+            paths.done[i] = self.save_config(fork, false);
         }
         self.resume_config(fork, summary);
         true
@@ -2337,10 +2332,7 @@ impl Machine<'_> {
         let (gone, kept): (Vec<Shelved>, Vec<Shelved>) =
             std::mem::take(&mut paths.shelved).into_iter().partition(closed);
         paths.shelved = kept;
-        for s in gone {
-            self.retract(&s.rows);
-            self.report_dropped(&s.error, s.at);
-        }
+        self.report_shelved(gone);
     }
 
     /// `analysis.assume_compiles`: a path that raised a certain error was dropped.
@@ -2515,7 +2507,7 @@ impl Machine<'_> {
             .iter()
             .any(|p| p.key.progress == progress && p.key.conds.len() == conds && p.key.groups.len() == groups)
         {
-            let live = Config::new(self.save_path(), self.env.path(fork), false);
+            let live = self.save_config(fork, false);
             if partner(&paths.parked, &live, &|a, b| self.digits_apart(a, b)).is_some() {
                 let joined = self.absorb(paths, fork, live, true);
                 self.resume_config(fork, joined);
@@ -2552,7 +2544,7 @@ impl Machine<'_> {
         let span = self.position_span();
         if self.own_file(span.file) || !self.assumes("assume_packages_close_groups", |a| a.assume_packages_close_groups)
         {
-            let live = Config::new(self.save_path(), self.env.path(fork), false);
+            let live = self.save_config(fork, false);
             if let Some((parked, live)) = self.widen_stacks(fork, &paths.parked[i], &live) {
                 paths.parked[i] = parked;
                 self.resume_config(fork, live);
@@ -2563,8 +2555,7 @@ impl Machine<'_> {
         if paths.parked[i].key.groups.len() > here.len() {
             // The waiting path is the deeper one, so it continues from here.
             let other = paths.parked.swap_remove(i);
-            let env = self.env.path(fork);
-            paths.parked.push(Config::new(self.save_path(), env, false));
+            paths.parked.push(self.save_config(fork, false));
             self.resume_config(fork, other);
         }
         while self.env.depth() > keep {
@@ -3223,18 +3214,9 @@ impl Machine<'_> {
             self.intern(&format!("{UNKNOWN_NAME}{ONE_OF}*{:x}{class}", text_hash(text, |s| self.name(s).to_owned())));
         let token = Token::new(Tok::Cs(sym), span);
         if self.env.slot(sym).is_none() {
-            let def = |replacement_text: Rc<[Token]>| {
-                Meaning::Macro(Rc::new(MacroDef {
-                    parameter_text: Default::default(),
-                    arg_spec: None,
-                    replacement_text: replacement_text.into(),
-                    long: false,
-                    outer: false,
-                    protected: false,
-                }))
-            };
             let mut binding = Binding::builtin(Meaning::Unknown);
-            binding.may = Some(vec![def(Rc::from(Vec::new())), def(Rc::from([text, &[token]].concat()))].into());
+            let texts = [Vec::new(), [text, &[token]].concat()];
+            binding.may = Some(texts.map(|t| text_meaning(t.into())).into_iter().collect::<Vec<_>>().into());
             self.env.constant(sym, binding);
         }
         token

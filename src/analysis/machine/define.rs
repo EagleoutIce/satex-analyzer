@@ -592,16 +592,9 @@ impl<'a> Machine<'a> {
         m.out.document_depth = analysis.document_depth;
         (m.env, m.out.graph) = (env, analysis.graph.beside());
         *m.catcodes = catcodes;
-        m.dont_expand = m.out.interner.intern("\u{2}notexpanded:");
-        m.end_template = m.out.interner.intern(END_TEMPLATE);
-        m.unknown = m.out.interner.intern(crate::engine::tex::UNKNOWN_CS);
-        m.unknown_digits = m.out.interner.intern("\u{2}unknown digits:");
-        m.unknown_more = m.out.interner.intern("\u{2}unknown more digits:");
         m.typed_syms = analysis.interner.typed.clone();
         m.typed_syms();
         m.kind_constants = Default::default();
-        m.pseudo_file = m.out.interner.intern("\u{2}pseudo file:");
-        m.output_sym = m.out.interner.intern("output");
         m.sync_par();
         m.halted = false;
         m.rebase_steps(0);

@@ -27,6 +27,11 @@ const FIRST_NAMES: [&str; 17] = [
     "output",
 ];
 
+/// A finding of the run as a whole, made where no machine is at hand to diagnose it.
+fn finding(severity: Severity, code: &'static str, span: Span, message: String) -> crate::analysis::facts::Diagnostic {
+    crate::analysis::facts::Diagnostic { severity, code, span, message, count: 1, origin: None, after: 0 }
+}
+
 impl<'a> Machine<'a> {
     /// The names and meanings `engine` starts INITEX with.
     fn initex(cfg: &Config, engine: crate::project::config::Engine) -> (Interner, Env) {
@@ -569,15 +574,12 @@ impl<'a> Machine<'a> {
                 names.len() - left,
                 names.len()
             );
-            second.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
-                severity: Severity::Assumption,
-                code: "expected-load",
+            second.facts.diagnostics.push(finding(
+                Severity::Assumption,
+                "expected-load",
+                Span { file: second.main_file, line: 1, col: 1 },
                 message,
-                span: Span { file: second.main_file, line: 1, col: 1 },
-                count: 1,
-                origin: None,
-                after: 0,
-            });
+            ));
             return (second, later);
         }
         (first, later)
@@ -731,18 +733,15 @@ impl<'a> Machine<'a> {
                 if cfg.limits.seconds > 0 && earlier.limits.iter().any(|hit| hit.key == "seconds") {
                     earlier.build_pending = Some(Box::new(Machine::pending(run - 1, &mut placed, &widened, &written)));
                 }
-                earlier.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
-                    severity: Severity::Imprecision,
-                    code: "budget-exhausted",
-                    message: format!(
+                earlier.facts.diagnostics.push(finding(
+                    Severity::Imprecision,
+                    "budget-exhausted",
+                    Span::default(),
+                    format!(
                         "build run {run} stopped at a budget. This report is of run {} of the build, which read an older state of the build's files",
                         run - 1
                     ),
-                    span: Span::default(),
-                    count: 1,
-                    origin: None,
-                    after: 0,
-                });
+                ));
                 break earlier;
             }
             // the run started with the earlier runs' caching ([`Checkpoints::build_caching`])
@@ -899,15 +898,12 @@ impl<'a> Machine<'a> {
             });
             if let Some((at, ..)) = worse {
                 let name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                analysis.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
-                    severity: Severity::Imprecision,
-                    code: "build-unsettled",
-                    message: format!("build run {run} wrote lines of {name} it did not know: the build ends at this run, which read the files of the run before"),
-                    span: Span::default(),
-                    count: 1,
-                    origin: None,
-                    after: 0,
-                });
+                analysis.facts.diagnostics.push(finding(
+                    Severity::Imprecision,
+                    "build-unsettled",
+                    Span::default(),
+                    format!("build run {run} wrote lines of {name} it did not know: the build ends at this run, which read the files of the run before"),
+                ));
                 break analysis;
             }
             // A rerun of the files this run read may rejoin its states ([`Machine::rejoin`]),
@@ -993,15 +989,12 @@ impl<'a> Machine<'a> {
         let mut unreadable = Vec::new();
         let made = [Machine::virtual_bbl(analysis, base, path, &mut unreadable), Machine::virtual_ind(analysis, path)];
         for file in unreadable {
-            analysis.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
-                severity: Severity::Warning,
-                code: "bib-unreadable",
-                message: format!("cannot read {}: the citations from it are not known", file.display()),
-                span: Span::default(),
-                count: 1,
-                origin: None,
-                after: 0,
-            });
+            analysis.facts.diagnostics.push(finding(
+                Severity::Warning,
+                "bib-unreadable",
+                Span::default(),
+                format!("cannot read {}: the citations from it are not known", file.display()),
+            ));
         }
         for (at, text) in made.into_iter().flatten() {
             match (text, at.file_name()) {
@@ -1133,11 +1126,13 @@ impl<'a> Machine<'a> {
             }
         }
         let at = Machine::bbl_path(base, path)?;
+        // The `.bbl` as any text, unless an editor holds it.
+        let any_text = |at: PathBuf| {
+            let text = || format!("{}\n", crate::engine::tex::UNKNOWN_ANY);
+            (!crate::project::overlay::holds(&at)).then(|| (at, Some(text())))
+        };
         if !unreadable.is_empty() && !keys.is_empty() {
-            if crate::project::overlay::holds(&at) {
-                return None;
-            }
-            return Some((at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
+            return any_text(at);
         }
         let all = keys.contains(&"*");
         if texts.is_empty() || keys.is_empty() {
@@ -1173,12 +1168,7 @@ impl<'a> Machine<'a> {
         let list =
             loaded("biblatex").then(|| control.as_deref().map_or_else(|| crate::plugins::bib::bcf_datalist(bcf), Some));
         // A list not known: the last `.bbl` stays, or with none the file is any text.
-        let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else {
-            if crate::project::overlay::holds(&at) {
-                return None;
-            }
-            return Some((at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
-        };
+        let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else { return any_text(at) };
         let option = |key: &str| bcf?.split(&format!("<bcf:key>{key}</bcf:key>")).nth(1).map(str::trim_start);
         let on = |key: &str| option(key).is_some_and(|v| v.starts_with("<bcf:value>1<"));
         let number = |key: &str| option(key)?.strip_prefix("<bcf:value>")?.split('<').next()?.parse().ok();
@@ -1244,8 +1234,8 @@ impl<'a> Machine<'a> {
         let mut entries: Vec<(Vec<String>, Vec<String>, String)> = Vec::new();
         // `doc` writes its entries for makeindex's `gind.ist`, any other class for the default style.
         let marks = match analysis.files.iter().any(|f| f.path.ends_with("/doc.sty")) {
-            true => IndexMarks { actual: '=', quote: '!', level: '>', encap: '|' },
-            false => IndexMarks { actual: '@', quote: '"', level: '!', encap: '|' },
+            true => IndexMarks::GIND,
+            false => IndexMarks::DEFAULT,
         };
         for line in idx.lines() {
             let Some(rest) = line.trim().strip_prefix("\\indexentry{") else { continue };
@@ -1773,23 +1763,26 @@ struct IndexMarks {
     encap: char,
 }
 
+impl IndexMarks {
+    const GIND: Self = Self { actual: '=', quote: '!', level: '>', encap: '|' };
+    const DEFAULT: Self = Self { actual: '@', quote: '"', level: '!', encap: '|' };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const GIND: IndexMarks = IndexMarks { actual: '=', quote: '!', level: '>', encap: '|' };
-    const DEFAULT: IndexMarks = IndexMarks { actual: '@', quote: '"', level: '!', encap: '|' };
 
     /// The `.idx` of `doc` is written for `gind.ist`: `=` shows another text than the sort key, `!` quotes the next
     /// character and `>` opens a sublevel. Read with the default style, makeindex's `!` split an entry like
     /// `\verb*&!\x&` into levels and the `.ind` the run read back was garbage (a `&` outside any table).
     #[test]
     fn a_doc_index_entry_splits_by_the_gind_style() {
-        let (keys, shown, format) = Machine::index_entry(r"environments>save=\ttfamily save|hdpindex{usage}", GIND);
+        let (keys, shown, format) =
+            Machine::index_entry(r"environments>save=\ttfamily save|hdpindex{usage}", IndexMarks::GIND);
         assert_eq!(keys, ["environments", "save"]);
         assert_eq!(shown, ["environments", r"\ttfamily save"]);
         assert_eq!(format.as_deref(), Some("hdpindex{usage}"));
-        let (keys, shown, _) = Machine::index_entry(r"x=\verb*&!\x&", GIND);
+        let (keys, shown, _) = Machine::index_entry(r"x=\verb*&!\x&", IndexMarks::GIND);
         assert_eq!(
             (keys.as_slice(), shown.as_slice()),
             (["x".to_string()].as_slice(), [r"\verb*&\x&".to_string()].as_slice())
@@ -1799,7 +1792,7 @@ mod tests {
     /// Without `doc`, makeindex's default style holds: `@` shows another text, `"` quotes and `!` opens a sublevel.
     #[test]
     fn a_default_index_entry_splits_by_the_default_style() {
-        let (keys, shown, format) = Machine::index_entry(r#"b@\emph{B}!c"!d"#, DEFAULT);
+        let (keys, shown, format) = Machine::index_entry(r#"b@\emph{B}!c"!d"#, IndexMarks::DEFAULT);
         assert_eq!(keys, ["b", "c!d"]);
         assert_eq!(shown, [r"\emph{B}", "c!d"]);
         assert_eq!(format, None);

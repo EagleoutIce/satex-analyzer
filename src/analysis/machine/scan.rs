@@ -8,13 +8,23 @@ impl<'a> Machine<'a> {
         if toks.is_empty() {
             return;
         }
+        self.within_boundary(toks, |m, base| {
+            m.drive(Unit::Command, |m| m.input.len() <= base);
+        });
+    }
+
+    /// `f` with `toks` to read above a boundary, `base` being the input's depth then. What `f`
+    /// leaves of them is dropped.
+    #[inline]
+    fn within_boundary<R>(&mut self, toks: Rc<[Token]>, f: impl FnOnce(&mut Self, usize) -> R) -> R {
         self.input.push(Frame::Boundary);
         let base = self.input.len();
         self.push_tokens(toks);
-        self.drive(Unit::Command, |m| m.input.len() <= base);
+        let out = f(self, base);
         while self.input.len() >= base {
             self.pop_frame();
         }
+        out
     }
 
     /// Whether the command adds nothing to a math list, so a script after it is still the next atom:
@@ -364,28 +374,24 @@ impl<'a> Machine<'a> {
         let at = toks[0].span;
         self.edef_depth += 1;
         let depth = self.edef_depth;
-        self.input.push(Frame::Boundary);
-        let base = self.input.len();
-        self.push_tokens(toks);
-        let out = self.reread_braced(|m| match m.cfg.arm_joins {
-            true => m.scan_as_paths(Unit::Expand),
-            false => {
-                let mut out = Vec::new();
-                while let Some(token) = m.read(false) {
-                    if !m.expand_into(token, &mut out) {
-                        break;
+        let out = self.within_boundary(toks, |m, _| {
+            m.reread_braced(|m| match m.cfg.arm_joins {
+                true => m.scan_as_paths(Unit::Expand),
+                false => {
+                    let mut out = Vec::new();
+                    while let Some(token) = m.read(false) {
+                        if !m.expand_into(token, &mut out) {
+                            break;
+                        }
+                        if m.text_full(out.len()) {
+                            out = vec![m.unknown_text(Unk::Any, at)];
+                            break;
+                        }
                     }
-                    if m.text_full(out.len()) {
-                        out = vec![m.unknown_text(Unk::Any, at)];
-                        break;
-                    }
+                    out
                 }
-                out
-            }
+            })
         });
-        while self.input.len() >= base {
-            self.pop_frame();
-        }
         self.edef_depth -= 1;
         if self.ran_into_gap(gaps, depth) {
             return vec![self.unknown_text(Unk::Any, at)];
@@ -876,23 +882,20 @@ impl<'a> Machine<'a> {
         let Some(at) = text.first().map(|t| t.span) else { return Vec::new() };
         let gaps = (self.gaps_raised, self.scratch.lists_ended);
         let outer = std::mem::replace(&mut self.scratch.member, true);
-        self.input.push(Frame::Boundary);
-        let base = self.input.len();
-        self.push_tokens(text);
-        let mut out = Vec::new();
-        while self.input.len() >= base {
-            let Some(token) = self.read(false) else { break };
-            if !self.expand_into(token, &mut out) {
-                break;
+        let out = self.within_boundary(text, |m, base| {
+            let mut out = Vec::new();
+            while m.input.len() >= base {
+                let Some(token) = m.read(false) else { break };
+                if !m.expand_into(token, &mut out) {
+                    break;
+                }
+                if m.text_full(out.len()) {
+                    out = vec![m.unknown_text(Unk::Any, at)];
+                    break;
+                }
             }
-            if self.text_full(out.len()) {
-                out = vec![self.unknown_text(Unk::Any, at)];
-                break;
-            }
-        }
-        while self.input.len() >= base {
-            self.pop_frame();
-        }
+            out
+        });
         self.scratch.member = outer;
         if (self.gaps_raised, self.scratch.lists_ended) != gaps {
             return vec![self.unknown_text(Unk::Any, at)];

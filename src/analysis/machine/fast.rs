@@ -1760,15 +1760,32 @@ impl Machine<'_> {
             TextOf::Detokenize => return self.fast_detokenize(lists, t, cur, pre, steps),
             _ => {}
         }
+        self.fast_replace(lists, t, cur, pre, steps, |m, lists, steps, taken| {
+            let n = m.fast_int(lists, steps, taken)?;
+            let text = if k == TextOf::Roman { crate::engine::exec::roman(n) } else { n.to_string() };
+            Some(m.text_tokens(&text, t.span))
+        })
+    }
+
+    /// Replaces `t` and what `read` reads after it with the tokens it makes; `None` gives it all back.
+    #[inline]
+    fn fast_replace(
+        &mut self,
+        lists: &mut Lists,
+        t: Token,
+        cur: Cur,
+        pre: &[Token],
+        steps: &mut u64,
+        read: impl FnOnce(&mut Self, &mut Lists, &mut u64, &mut Taken) -> Option<Vec<Token>>,
+    ) -> bool {
         lists.cut(cur);
         *steps += 1;
         let mut taken = lists.taken();
-        let Some(n) = self.fast_int(lists, steps, &mut taken) else {
+        let Some(made) = read(self, lists, steps, &mut taken) else {
             return self.fast_give_back(lists, t, taken, steps);
         };
-        let text = if k == TextOf::Roman { crate::engine::exec::roman(n) } else { n.to_string() };
         lists.recycle(taken.toks);
-        lists.push_made(pre, &self.text_tokens(&text, t.span));
+        lists.push_made(pre, &made);
         true
     }
 
@@ -1800,20 +1817,15 @@ impl Machine<'_> {
 
     /// `\detokenize` at `t` (tex.web § 1370): the characters of a braced text.
     fn fast_detokenize(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
-        lists.cut(cur);
-        *steps += 1;
-        let mut taken = lists.taken();
-        let Some((body, close)) = self.fast_general_text(lists, steps, &mut taken) else {
-            return self.fast_give_back(lists, t, taken, steps);
-        };
-        let Some(tokens) = self.detokenized(&body, t.span) else {
-            taken.toks.extend(body);
-            taken.toks.push(close);
-            return self.fast_give_back(lists, t, taken, steps);
-        };
-        lists.recycle(taken.toks);
-        lists.push_made(pre, &tokens);
-        true
+        self.fast_replace(lists, t, cur, pre, steps, |m, lists, steps, taken| {
+            let (body, close) = m.fast_general_text(lists, steps, taken)?;
+            let tokens = m.detokenized(&body, t.span);
+            if tokens.is_none() {
+                taken.toks.extend(body);
+                taken.toks.push(close);
+            }
+            tokens
+        })
     }
 
     /// A ⟨general text⟩: after filler read with expansion (tex.web § 403), the braced text, which
@@ -2034,15 +2046,11 @@ impl Machine<'_> {
         false
     }
 
-    fn fast_space(&self, t: Token) -> bool {
-        self.is_spacer(t)
-    }
-
     /// The next token [`Machine::fast_read`] gives that is no space.
     fn fast_nonspace(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<Token> {
         loop {
             match self.fast_read(lists, steps, taken)? {
-                t if self.fast_space(t) => continue,
+                t if self.is_spacer(t) => continue,
                 t => return Some(t),
             }
         }
@@ -2133,7 +2141,7 @@ impl Machine<'_> {
         let mut negative = false;
         let t = loop {
             match self.fast_read(lists, steps, taken)? {
-                t if self.fast_space(t) => continue,
+                t if self.is_spacer(t) => continue,
                 Token { tok: Tok::Chr('+', Catcode::Other), .. } => continue,
                 Token { tok: Tok::Chr('-', Catcode::Other), .. } => negative = !negative,
                 t => break t,
@@ -2167,7 +2175,7 @@ impl Machine<'_> {
                         n = Some(m);
                     }
                     // § 443: one space after the digits is theirs; no digit at all is "Missing number".
-                    None if n.is_some() && self.fast_space(x) => break,
+                    None if n.is_some() && self.is_spacer(x) => break,
                     None if n.is_some() => {
                         self.fast_unread(lists, x, taken);
                         break;
@@ -2190,7 +2198,7 @@ impl Machine<'_> {
                             }
                         }
                         // § 443: one space after the digits is theirs.
-                        x if self.fast_space(x) => break,
+                        x if self.is_spacer(x) => break,
                         x => {
                             self.fast_unread(lists, x, taken);
                             break;
@@ -2220,7 +2228,7 @@ impl Machine<'_> {
                 *steps += 1;
                 taken.toks.push(c);
                 match self.fast_read(lists, steps, taken)? {
-                    x if self.fast_space(x) => {}
+                    x if self.is_spacer(x) => {}
                     x => self.fast_unread(lists, x, taken),
                 }
                 i64::from(u32::from(code))
@@ -2335,7 +2343,7 @@ impl Machine<'_> {
         loop {
             let t = self.fast_read(lists, steps, taken)?;
             match t.tok {
-                _ if self.fast_space(t) => {}
+                _ if self.is_spacer(t) => {}
                 Tok::Chr('-', Catcode::Other) => (negative, signed) = (!negative, true),
                 Tok::Chr('+', Catcode::Other) => signed = true,
                 // e-TeX: a sign belongs to a number, so `-(` is "Missing number", the full machine's.
@@ -2359,14 +2367,7 @@ impl Machine<'_> {
     /// `\the` at `t` (tex.web § 465): the digits of a count register, a `\chardef` constant or
     /// `\numexpr`, or a token register's tokens. Anything else is the full machine's.
     fn fast_the(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
-        lists.cut(cur);
-        *steps += 1;
-        let mut taken = lists.taken();
-        let made = self.fast_the_text(lists, t, steps, &mut taken);
-        let Some(made) = made else { return self.fast_give_back(lists, t, taken, steps) };
-        lists.recycle(taken.toks);
-        lists.push_made(pre, &made);
-        true
+        self.fast_replace(lists, t, cur, pre, steps, |m, lists, steps, taken| m.fast_the_text(lists, t, steps, taken))
     }
 
     /// Whether [`Machine::fast_the_text`] may print the quantity `t` names: a register's value is known.
