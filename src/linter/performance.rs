@@ -558,12 +558,21 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
         |name: Sym| *asks.entry(name).or_insert_with(|| crate::linter::shared::requests_packages(analysis, name));
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
+    // where each error stands, by the command that raised it: a document macro's body may hold the request
+    let errors = analysis.facts.occurrences.iter().filter(|o| crate::linter::shared::is_error(analysis, o));
+    let mut raised: BTreeMap<Span, Span> = BTreeMap::new();
+    for o in errors {
+        for by in std::iter::once(o.span).chain(o.expanded) {
+            raised.entry(by).or_insert(o.span);
+        }
+    }
     for expansion in &analysis.facts.expansions {
         let span = expansion.span;
-        if span.file != begin.file || span.before(begin.line, begin.col) || !seen.insert((span.line, span.col)) {
+        let Some(&at) = raised.get(&span) else { continue };
+        if at.file != begin.file || at.before(begin.line, begin.col) || !seen.insert(at) {
             continue;
         }
-        if index.load_spans().contains(&span) || !index.error_spans().contains(&span) || !requests(expansion.name) {
+        if index.load_spans().contains(&span) || !requests(expansion.name) {
             continue;
         }
         let Some((options, names)) = edits.load_request(span) else { continue };
@@ -572,7 +581,7 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
                 name,
                 kind: crate::engine::builtins::LoadKind::Package,
                 options: options.clone(),
-                span,
+                span: at,
                 by: Some(expansion.name),
                 file: None,
                 path: None,

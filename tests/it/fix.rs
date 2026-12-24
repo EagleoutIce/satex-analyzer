@@ -478,6 +478,8 @@ pub(crate) fn lint_codes(name: &str, source: &str, code: &str) -> (Vec<Record>, 
 }
 
 fix_cases! {
+    /// ltcmd's `\\RenewDocumentCommand` leaves an unknown name undefined, so the fix changes the page and needs a review.
+    renewing_an_unknown_document_command_becomes_new("not-defined-ltcmd", "\\documentclass{article}\n\\RenewDocumentCommand{\\foo}{m}{#1}\n\\begin{document}\nx\n\\end{document}\n", "not-defined", true, "\\documentclass{article}\n\\NewDocumentCommand{\\foo}{m}{#1}\n\\begin{document}\nx\n\\end{document}\n");
     stray_space_fires_and_is_fixed_by_appending_percent("stray-space", "\\documentclass{article}\n\\def\\x{a\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n", "stray-space", true, "\\documentclass{article}\n\\def\\x{a%\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n");
     /// A body whose `}` starts the next line gets it moved up, with trailing blanks.
     stray_space_before_a_closing_brace_moves_the_brace_up("stray-brace", "\\documentclass{article}\n\\def\\x{\\textbf{b}  \n  }\n\\begin{document}\n\\x z\n\\end{document}\n", "stray-space", true, "\\documentclass{article}\n\\def\\x{\\textbf{b}}\n\\begin{document}\n\\x z\n\\end{document}\n");
@@ -1167,6 +1169,47 @@ fn a_misspelled_end_gets_its_name_back() {
     assert!(records.iter().all(|r| !r.contains_key("edits")), "{records:?}");
 }
 
+/// Intuition: a rule that knows the fix takes TeX's error over, so one fault is one finding, wherever the call stands
+/// that raised it: in a macro's body, at the end of a beamer frame, or before the place TeX stops. Each error line
+/// is pdflatex's. Pins: ltcmd's quoted `'\\x'`, a request inside a macro and a color in a frame stayed a bare `raised-error`,
+/// and a color in an article was reported twice.
+#[test]
+fn a_specific_rule_takes_over_the_error_it_explains() {
+    if !installed() {
+        return;
+    }
+    let doc = |class: &str, preamble: &str, body: &str| {
+        format!("\\documentclass{{{class}}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let frame = |body: &str| format!("\\begin{{frame}}{{T}}\n{body}\n\\end{{frame}}");
+    for (name, source, line, code) in [
+        (
+            "ltcmd-new",
+            doc("article", "\\NewDocumentCommand{\\ix}{m}{a#1}\\NewDocumentCommand{\\ix}{m}{b#1}", "\\ix{x}"),
+            2,
+            "already-defined",
+        ),
+        ("ltcmd-renew", doc("article", "\\RenewDocumentCommand{\\place}{m}{#1}", "x"), 2, "not-defined"),
+        (
+            "macro-load",
+            doc("article", "\\newcommand\\need{\\usepackage{booktabs}}", "\\need"),
+            4,
+            "package-after-preamble",
+        ),
+        ("color", doc("article", "\\usepackage{xcolor}", "A \\textcolor{soil}{b}."), 4, "undefined-color"),
+        ("frame-color", doc("beamer", "", &frame("A \\textcolor{soil}{b}.")), 5, "undefined-color"),
+        ("stored-color", doc("beamer", "\\setbeamercolor{frametitle}{fg=soil}", &frame("A")), 2, "undefined-color"),
+    ] {
+        let dir = project(&format!("over-{name}"), &[("doc.tex", source.as_str())]);
+        let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+        let found = satex::linter::lint(&Machine::analyze(&source, Some(&dir.join("doc.tex")), &cfg));
+        let errors = found.iter().filter(|r| r["severity"] == "error");
+        let errors: Vec<_> = errors.map(|r| (r["line"].as_u64(), r["code"].as_str())).collect();
+        assert_eq!(errors, [(Some(line), Some(code))], "{name}: {found:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// `\\include` goes on without a missing file, so a chapter is gone and nothing stops. The kernel's `No file x.tex.`
 /// is a finding. Pins "no findings" on it. A first run's `.aux` is none.
 #[test]
@@ -1345,6 +1388,29 @@ fn an_unknown_renewed_environment_is_not_suggested_for_itself() {
     }
     let found = told("renew-env", "\\renewenvironment{nope}{(}{)}\n", "x", "undefined-environment");
     assert!(!found.is_empty() && found.iter().all(|(_, r)| !r.contains("did you mean `nope`")), "{found:?}");
+}
+
+/// Intuition: in `\\footnote{up by 12% over 2019.}` the comment takes the `}`, so TeX looks for the argument's end up to
+/// the end of the file (pdflatex: "File ended while scanning use of \\@footnotetext") and sets nothing. The `%` is the
+/// cause and is named beside the runaway. Pins: only a digit the run had set was looked at. A comment in a call that
+/// closes, or one of another paragraph, is meant.
+#[test]
+fn a_percent_that_takes_an_arguments_brace_is_named() {
+    if !installed() {
+        return;
+    }
+    for (name, body, lines) in [
+        ("foot", "Text.\\footnote{Up by 12% over 2019.}\nMore.", vec![3]),
+        ("next", "\\emph{rise by\nsome 12% over 2019} there.", vec![4]),
+        ("closed", "\\penalty 100% note}\n\\emph{a}", vec![]),
+        ("apart", "\\footnote{a\n\n\\penalty 100% b}", vec![]),
+    ] {
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let (records, dir) = lint_codes(&format!("percent-{name}"), &source, "unescaped-percent");
+        let _ = std::fs::remove_dir_all(dir);
+        let found: Vec<_> = records.iter().filter_map(|r| r["line"].as_u64()).collect();
+        assert_eq!(found, lines, "{name}: {records:?}");
+    }
 }
 
 /// Declaring a variable and then setting it is how expl3 works, whatever its empty value is.

@@ -419,9 +419,10 @@ name begins with `if`), or by declaring the argument it lacks.",
 `\\renewcommand` requires an existing definition and raises
 `Undefined control sequence`.
 
-Fix with `\\newcommand`, or load the package that was supposed to define it.",
+Fix with `\\newcommand`, or load the package that was supposed to define it.
+`\\RenewDocumentCommand` leaves the name undefined, so its fix needs a review.",
         references: &[Ref { source: Source::Source2e, at: "ltdefns.dtx" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Safe, Applicability::Unsafe],
         engines: &[],
         run: not_defined,
     },
@@ -1479,9 +1480,7 @@ fn new_redefines(report: &mut Report) {
 }
 
 fn already_defined(report: &mut Report) {
-    let refused = kernel_errors(report, |text| {
-        between(&text[text.find("Command \\")?..], "Command ", " already defined").map(str::to_string)
-    });
+    let refused = kernel_errors(report, |text| command_said(text, " already defined"));
     let analysis = report.analysis();
     // A name built from unknown text says nothing about the document.
     let kernel = refused.into_iter().filter(|(_, name, _)| !name.contains('\u{2}'));
@@ -1516,8 +1515,8 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
             .max_by_key(|d| d.node)
     });
     let Some(before) = before else {
-        let edits = renamed(report, span, "new", "renew");
-        return (message, Fix::new(format!("use `\\renewcommand{{{name}}}` instead"), Applicability::Unsafe, edits));
+        let (command, edits) = renamed(report, span, "new", "renew");
+        return (message, Fix::new(format!("use `{command}{{{name}}}` instead"), Applicability::Unsafe, edits));
     };
     let file = analysis.files.get(before.span.file as usize).map_or("?", |f| f.short.as_str());
     let place = format!("{file}:{}", before.span.line);
@@ -1532,17 +1531,13 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
         usize::from(m.arity()) == arity && bare(&old) == bare(&body)
     });
     if same {
-        let edits = renamed(report, span, "new", "provide");
+        let (command, edits) = renamed(report, span, "new", "provide");
         return (
             message,
-            Fix::new(
-                format!("the definition is the same: use `\\providecommand{{{name}}}`"),
-                Applicability::Safe,
-                edits,
-            ),
+            Fix::new(format!("the definition is the same: use `{command}{{{name}}}`"), Applicability::Safe, edits),
         );
     }
-    let edits = renamed(report, span, "new", "renew");
+    let (command, edits) = renamed(report, span, "new", "renew");
     // The fix is the one action; the other way out (another name) and its cost go in the message.
     let message = match &owner {
         Some(package) => {
@@ -1550,7 +1545,7 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
         }
         None => format!("{message}. Pick another name, or renew it if the redefinition is intended"),
     };
-    (message, Fix::new(format!("use `\\renewcommand{{{name}}}`"), Applicability::Unsafe, edits))
+    (message, Fix::new(format!("use `{command}{{{name}}}`"), Applicability::Unsafe, edits))
 }
 
 /// The arity and body text a `\newcommand{name}[n][default]{body}` at `span` gives.
@@ -1572,29 +1567,49 @@ fn new_definition(report: &Report, span: Span) -> Option<(usize, String)> {
     Some((arity, text.slice(body.inner_start, body.inner_end)?.to_string()))
 }
 
-/// The defining command at `span` with its `from` prefix turned into `to`.
-fn renamed(report: &Report, span: Span, from: &str, to: &str) -> Option<Vec<crate::linter::fix::Edit>> {
+/// The defining command at `span` with its `from` prefix turned into `to`: `\newcommand` where it has no such
+/// counterpart, and the edit where it has one.
+fn renamed(report: &Report, span: Span, from: &str, to: &str) -> (String, Option<Vec<crate::linter::fix::Edit>>) {
     let edits = report.edits();
-    edits.rename_command(span, |name| edits.counterpart(name, from, to))
+    let edits = edits.rename_command(span, |name| edits.counterpart(name, from, to));
+    let command = edits.as_ref().and_then(|e| e.first()).map(|e| e.replacement.clone());
+    (command.unwrap_or_else(|| format!("\\{to}command")), edits)
+}
+
+/// The command an error names before `says`: `Command \x undefined` (ltdefns), `Command '\x' undefined` (ltcmd).
+fn command_said(text: &str, says: &str) -> Option<String> {
+    text.match_indices("Command ").find_map(|(at, open)| {
+        let name = &text[at + open.len()..];
+        let name = &name[..name.find(says)?];
+        let name = name.strip_prefix('\'').and_then(|n| n.strip_suffix('\'')).unwrap_or(name);
+        name.starts_with('\\').then(|| name.to_string())
+    })
 }
 
 /// The kernel's `\renew@command` of an unknown name: `Command \⟨name⟩
 /// undefined`.  It defines the name all the same (ltdefns).
 fn not_defined(report: &mut Report) {
-    let missing = kernel_errors(report, |text| {
-        between(&text[text.find("Command \\")?..], "Command ", " undefined").map(str::to_string)
-    });
+    let missing = kernel_errors(report, |text| command_said(text, " undefined"));
     for (span, name, doubt) in missing {
         if let Some(cause) = doubt {
             report.add_doubted(span, &name, format!("{name} is not defined here"), &cause);
             continue;
         }
-        let edits = renamed(report, span, "renew", "new");
+        let (command, edits) = renamed(report, span, "renew", "new");
+        // `\renewcommand` defines the name all the same, `\RenewDocumentCommand` does not: there the page changes
+        let sym = report.analysis.interner.lookup(name.trim_start_matches('\\'));
+        let made = report
+            .analysis
+            .facts
+            .defs
+            .iter()
+            .any(|d| Some(d.name) == sym && (d.span.file, d.span.line) == (span.file, span.line));
+        let applicability = if made { Applicability::Safe } else { Applicability::Unsafe };
         report.add_fix(
             span,
             &name,
             format!("{name} is not defined here"),
-            Fix::new(format!("use `\\newcommand{{{name}}}` instead"), Applicability::Safe, edits),
+            Fix::new(format!("use `{command}{{{name}}}` instead"), applicability, edits),
         );
     }
 }

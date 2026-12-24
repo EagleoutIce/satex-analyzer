@@ -114,9 +114,10 @@ The rule reports a comment that is one or two letters away from a known head
 rose by 50` and drops the rest of the line without a word from TeX.
 
 The rule reports a `%` right after a digit the run set as text, with more on
-the line after it.  A `%` after a command, a brace or a space, at the start
-of a line, or after a number TeX read as a value (`\\penalty 100% note`) is
-a comment as meant.
+the line after it, or one that takes the `}` of an argument TeX then never
+finds the end of (`\\footnote{up by 12% over 2019.}`).  A `%` after a command,
+a brace or a space, at the start of a line, or after a number TeX read as a
+value (`\\penalty 100% note`) is a comment as meant.
 
 Fix by writing `\\%`.",
         references: &[Ref { source: Source::TeXbook, at: "chapter 7" }],
@@ -512,6 +513,21 @@ fn opens_a_word(line: &str, col: u32) -> bool {
 
 // ---- a percent sign meant as text ------------------------------------------
 
+/// Whether `text` holds a `}` that closes a group opened before it.
+fn closes_more(text: &str) -> bool {
+    let (mut depth, mut escaped) = (0i32, false);
+    text.chars().any(|c| {
+        match c {
+            _ if escaped => {}
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        escaped = c == '\\' && !escaped;
+        depth < 0
+    })
+}
+
 fn unescaped_percent(report: &mut Report) {
     let files = files(report.analysis, report.edits().sources);
     // `50% of`: a digit right before the comment, text after it
@@ -531,8 +547,29 @@ fn unescaped_percent(report: &mut Report) {
     }
     let view = report.text();
     let lines = by_line(view);
+    // A `%` that takes the `}` of an argument leaves the argument open: TeX sets nothing of it and stops at the end of
+    // the file or paragraph. It stands behind the call, in its paragraph.
+    let open: Vec<Span> = (report.analysis.facts.diagnostics.iter())
+        .filter(|d| d.code == "runaway-argument")
+        .map(|d| d.origin.unwrap_or(d.span))
+        .collect();
+    let swallowed = |file: FileId, line: u32, col: u32, lost: &str| {
+        let text = files.iter().find(|f| f.id == file).map(|f| f.text.body());
+        let between = |from: u32| {
+            let lines = text.into_iter().flat_map(str::lines);
+            lines.skip(from as usize - 1).take((line - from) as usize + 1).all(|l| !l.trim().is_empty())
+        };
+        closes_more(lost)
+            && open
+                .iter()
+                .any(|at| at.file == file && at.line > 0 && (at.line, at.col) < (line, col) && between(at.line))
+    };
     let mut findings = Vec::new();
     for (file, line, col, lost) in candidates {
+        if swallowed(file, line, col, &lost) {
+            findings.push((Span { file, line, col }, lost));
+            continue;
+        }
         let Some(set) = lines.get(&(file, line)) else { continue };
         let at = |c: u32| set.iter().find(|(col, _)| *col == c).map(|(_, i)| *i);
         // The run set the digit as text and read the `%` as a comment, not as a character.
@@ -547,7 +584,10 @@ fn unescaped_percent(report: &mut Report) {
         report.add_fix(
             span,
             "%",
-            format!("`%` starts a comment, so the run drops `{lost}`"),
+            match closes_more(&lost) {
+                true => format!("`%` starts a comment, so the run drops `{lost}` and a closing `}}` with it"),
+                false => format!("`%` starts a comment, so the run drops `{lost}`"),
+            },
             Fix::new("write `\\%`", Applicability::Unsafe, edits),
         );
     }

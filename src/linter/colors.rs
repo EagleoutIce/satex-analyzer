@@ -177,23 +177,34 @@ fn undefined_color(report: &mut Report) {
         return;
     }
     // xcolor looks a whole expression (`green!50!blue`) up as a name first: only a lookup that errored
-    // at that call shows a color that does not exist.
+    // in that call shows a color that does not exist, and the error must name it.
     let raised: Vec<_> =
         (analysis.facts.occurrences.iter()).filter(|o| crate::linter::shared::is_error(analysis, o)).collect();
-    // Another error on the line says nothing about this color: the error must name it.
-    let failed = |at: &crate::engine::tex::Span, name: &str| {
-        raised.iter().any(|e| (e.span.file, e.span.line) == (at.file, at.line) && e.key.contains(name))
+    let failed = |use_: &crate::analysis::facts::ColorUse| {
+        let line = |s: crate::engine::tex::Span| (s.file, s.line);
+        let used = [Some(use_.span), use_.call].map(|s| s.map(line));
+        raised.iter().find(|e| {
+            // a frame's body runs at its end: the error stands at one of its calls, the lookup at another
+            let calls = [Some(e.span), e.expanded, e.site.map(|c| c.1), e.call.map(|c| c.1)];
+            e.key.contains(&format!("`{}'", use_.name))
+                && calls.iter().flatten().any(|s| used.contains(&Some(line(*s))))
+        })
     };
     for use_ in &analysis.facts.color_uses {
         // A `\ifx`/`\@ifundefinedcolor`-style test asks whether the color exists. Only reading or
         // aliasing it assumes that it does.
-        if use_.defined || matches!(use_.role, CsnameRole::Test) || !failed(&use_.span, &use_.name) {
+        if use_.defined || matches!(use_.role, CsnameRole::Test) {
             continue;
         }
+        let Some(error) = failed(use_) else { continue };
+        // where the name was written, if the call that fails only stored it (`\setbeamercolor`)
+        let elsewhere = |w: &&crate::engine::tex::Span| (w.file, w.line) != (error.span.file, error.span.line);
+        let written = error.written.iter().find(elsewhere);
+        report.about(written.map(|_| report.at(error.span).noted("TeX stops here")).into_iter().collect());
         let severity = if use_.certain { Severity::Error } else { Severity::Warning };
         report.add_as(
             severity,
-            use_.span,
+            *written.unwrap_or(&error.span),
             &use_.name,
             format!("color `{}` is used but never defined", use_.name),
             None,

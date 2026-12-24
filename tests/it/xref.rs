@@ -493,6 +493,7 @@ fn a_label_that_records_the_number_of_another_thing() {
         ("!in a theorem", "\\begin{lem}\\label{x}T\\begin{center}y\\end{center}\\end{lem}", "Lemma~\\ref{x}", ""),
         ("after a footnote", "Text\\footnote{F}\\label{x}.", "note~\\ref{x}", "of the footnote"),
         ("a stepped counter", "\\trial\\label{x}", "trial~\\ref{x}", "of the trial"),
+        ("!a counter set", "\\setcounter{trial}{4}\\label{x}\\thetrial", "part~\\ref{x}", ""),
         ("a group", "{\\refstepcounter{trial}Trial \\thetrial.}\\label{x}", "trial~\\ref{x}", "of the trial"),
         ("!the same group", "\\refstepcounter{trial}Trial \\thetrial.\\label{x}", "trial~\\ref{x}", ""),
         ("an item", "\\begin{itemize}\\item T\\label{x}\\end{itemize}", "tip~\\ref{x}", "of its `\\item`"),
@@ -528,6 +529,17 @@ fn a_label_that_records_the_number_of_another_thing() {
             }
         }
     }
+}
+
+/// Intuition: beamer reads a frame as an argument, so what its figure steps stands at the frame's `\begin`, right
+/// before the frame's own label. Doubt pinned: that label is no label "after the figure".
+#[test]
+fn a_label_that_opens_a_frame_stands_after_nothing() {
+    let body = "\\begin{document}\n\\section{A}\n\\begin{frame}{T}\\label{x}\n\\begin{figure}\\caption{C}\\label{y}\\end{figure}\n\
+                See~\\ref{x} and~\\ref{y}.\n\\end{frame}\n\\end{document}\n";
+    let found = records_in("beamer", "frame-label", body, "", "unnumbered-label");
+    let said: Vec<&str> = found.iter().filter_map(|r| r["message"].as_str()).collect();
+    assert!(said.is_empty(), "{said:#?}");
 }
 
 /// Intuition: the caption package puts a command in the place of the number until `\caption` runs, so `\ref` prints

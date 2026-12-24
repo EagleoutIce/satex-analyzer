@@ -4,10 +4,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::analysis::facts::Occurrence;
-use crate::analysis::graph::{EdgeKind, VertexTag};
+use crate::analysis::graph::VertexTag;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
-use crate::engine::env::NodeId;
 use crate::engine::mode::Modes;
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Tok};
 use crate::fixed::{HashMap, HashSet};
@@ -114,27 +113,25 @@ pub(crate) fn misplaced(report: &Report) -> Rc<BTreeMap<String, Misplaced>> {
 /// Where a call of the document steps a counter whose number some text shows (`\the⟨counter⟩` ran): the first
 /// counter it steps, which numbers it (the others it resets). The graph has each step at that call.
 fn steps(report: &Report) -> BTreeMap<Span, String> {
-    let (analysis, graph) = (report.analysis(), &report.analysis().graph);
+    let analysis = report.analysis();
     let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as u16)).collect();
     let mut out: BTreeMap<Span, String> = BTreeMap::new();
-    for (i, v) in graph.vertices.iter().enumerate() {
+    // `\setcounter` numbers nothing.
+    let setcounter = analysis.interner.lookup("setcounter");
+    let set = analysis.facts.expansions.iter().filter(|e| Some(e.name) == setcounter).map(|e| e.span);
+    let set: HashSet<Span> = set.collect();
+    for v in analysis.graph.vertices.iter() {
         if v.tag != VertexTag::VariableDefinition || !own.get(usize::from(v.span.file)).is_some_and(|own| *own) {
             continue;
         }
         let Some(counter) = analysis.interner.name(v.name).strip_prefix("c@") else { continue };
         // `\count0` to `\count9` number the page (tex.web § 1), which the output routine steps wherever it runs.
         let page = matches!(analysis.env.meaning(v.name), Meaning::Register(RegKind::Count, 0..=9));
-        // A step reads the old value, `\setcounter` does not.
-        let step = || {
-            graph.outgoing(NodeId(i as u32)).iter().any(|(to, kind)| {
-                kind.intersects(EdgeKind::READS) && graph.vertex(*to).is_some_and(|old| old.name == v.name)
-            })
-        };
         let shown = || {
             let printer = analysis.interner.lookup(&format!("the{counter}"));
             printer.is_some_and(|sym| report.index().expanded().contains(sym))
         };
-        if !page && !out.contains_key(&v.span) && shown() && step() {
+        if !page && !out.contains_key(&v.span) && !set.contains(&v.span) && shown() {
             out.insert(v.span, counter.to_string());
         }
     }
@@ -283,6 +280,10 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
             }
         }
         let (&before, by) = steps.range(..at).next_back().filter(|s| s.0.file == at.file)?;
+        // What an environment read as an argument steps (a `frame`'s figure) stands at its `\begin`.
+        if holding(at).any(|e| e.0 == before) {
+            return None;
+        }
         // The outermost environment that ended between that step and the label.
         let ended = holding(before).find(|e| e.1 < at);
         let (from, help) = match ended {

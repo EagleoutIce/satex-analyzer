@@ -1460,7 +1460,11 @@ fn lint_kept(
             m.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string()
         };
         let line = |r: &Record| r.get("line").and_then(|v| v.as_u64());
-        let lines: crate::fixed::HashSet<_> = raised.iter().map(|i| line(&out[*i])).collect();
+        // where the text of an error was written, if TeX stops elsewhere
+        let written = |r: &Record| r.get("related").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let origins = raised.iter().flat_map(|i| written(&out[*i]));
+        let origins: Vec<_> = origins.filter_map(|p| Some(p.as_object()?.get("line")?.as_u64())).collect();
+        let lines: crate::fixed::HashSet<_> = raised.iter().map(|i| line(&out[*i])).chain(origins).collect();
         let mut order: Vec<usize> = raised.iter().copied().collect();
         order.sort_unstable();
         let mut keep = vec![true; out.len()];
@@ -1484,11 +1488,22 @@ fn lint_kept(
                 let (at, said) = (place(record), text(record));
                 let open = |j: &usize| keep[*j] && place(&out[*j]) == at;
                 let weaker = |j: &usize| rank(&out[*j]) <= rank(record);
-                let name = record.get("name").and_then(|v| v.as_str()).filter(|n| n.starts_with('\\'));
-                let names = |j: &usize| name.is_some_and(|n| text(&out[*j]).split_whitespace().any(|w| w == n));
+                let name = record.get("name").and_then(|v| v.as_str()).filter(|n| !n.is_empty());
+                // a command stands bare or quoted (`Command '\x'`), any other name quoted (`` Undefined color `x' ``)
+                let word = |w: &str, n: &str| {
+                    let quoted = w.starts_with(['`', '\'']) && w.trim_matches(['`', '\'', '.', ',']) == n;
+                    quoted || n.starts_with('\\') && w == n
+                };
+                let names = |j: &usize| name.is_some_and(|n| text(&out[*j]).split_whitespace().any(|w| word(w, n)));
+                let from = |j: &usize| {
+                    let here = |p: &serde_json::Value| {
+                        p.get("path").and_then(|v| v.as_str()) == at.0 && p.get("line").and_then(|v| v.as_u64()) == at.1
+                    };
+                    open(j) || keep[*j] && written(&out[*j]).iter().any(here)
+                };
                 let quoted = order.iter().copied().filter(open).find(|j| said.contains(text(&out[*j]).as_str()));
                 let found = match sure {
-                    true => quoted.or_else(|| order.iter().copied().filter(open).find(names).filter(weaker)),
+                    true => quoted.or_else(|| order.iter().copied().filter(from).find(names).filter(weaker)),
                     false => {
                         let mut there = order.iter().copied().filter(open);
                         there.next().filter(|_| there.next().is_none()).filter(weaker)
