@@ -27,7 +27,7 @@ impl Machine<'_> {
             // tex.web § 509 reads the number under the conditional: `\currentiflevel` counts it.
             let depth = crate::engine::commands::enter(&crate::engine::commands::TESTING);
             let selector = self.scan_number();
-            crate::engine::commands::leave(&crate::engine::commands::TESTING, depth);
+            drop(depth);
             let from = self.abs_from.take();
             // An unknown selector whose interval lies in one case range decides
             // it: all negative (`\else`, as -1 selects it) or one value.
@@ -1456,7 +1456,7 @@ impl Machine<'_> {
     pub fn eval_condition(&mut self, cond: Cond, operands: &mut smallvec::SmallVec<[Sym; 4]>) -> Option<bool> {
         let depth = crate::engine::commands::enter(&crate::engine::commands::TESTING);
         let result = self.eval_test(cond, operands);
-        crate::engine::commands::leave(&crate::engine::commands::TESTING, depth);
+        drop(depth);
         result
     }
 }

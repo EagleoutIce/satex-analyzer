@@ -582,9 +582,7 @@ impl<'a> Machine<'a> {
             (State::Preamble | State::Start, ..) => return None,
             (State::End | State::Inside, ..) => (analysis.env.snapshot(), analysis.catcodes.clone()),
         };
-        if let Ok(mut made) = analysis.sandboxes.lock() {
-            *made += 1;
-        }
+        *crate::util::lock(&analysis.sandboxes) += 1;
         let mut m = Machine::new(cfg, PathBuf::new());
         if let Some(started) = crate::analysis::probe::run_started() {
             m.started = started;

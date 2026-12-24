@@ -14,6 +14,7 @@ use super::interface::stem;
 use crate::analysis::facts::{LineEnd, Load, LoadStatus, Rule};
 use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::Analysis;
+use crate::analysis::probe::{is_if_setter, is_key};
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::commands::UNKNOWN_FONT;
 use crate::engine::env::NodeId;
@@ -5626,11 +5627,12 @@ pub fn call_items(
     use crate::engine::tex::ArgType as A;
     let probed = match probe {
         true => crate::analysis::probe::probe_inside(analysis, sym),
-        false => analysis.probes.lock().ok().and_then(|known| {
+        false => {
             use crate::analysis::probe::{EARLIER, State};
+            let known = crate::util::lock(&analysis.probes);
             let at = |state| known.get(&(sym, state)).and_then(|k| k.found.clone()).filter(|p| !p.refused());
             std::iter::once(State::End).chain(EARLIER).find_map(at)
-        }),
+        }
     };
     let probed = crate::analysis::probe::found_inside(analysis, sym).or(probed);
     // a primitive's probe counts only where it read some (`\def`, `\count0=` are no arguments)
@@ -8306,20 +8308,6 @@ fn key_dispatch(name: &str) -> Option<KeyDialect<'_>> {
     }
 }
 
-/// Whether a name starting with `prefix` stores a key: pgfkeys' `pgfk@⟨path⟩`, l3keys' `key code > `, or a keyval
-/// store's `⟨store⟩⟨family⟩@` with keys in it ([`key_store`]).
-pub(crate) fn key_stored(analysis: &Analysis, prefix: &str) -> bool {
-    if prefix.starts_with("pgfk@") || prefix.starts_with("key code > ") {
-        return true;
-    }
-    let store = prefix.split_inclusive('@').next().unwrap_or_default();
-    let setter = if store == "KV@" { "setkeys".to_string() } else { format!("{store}setkeys") };
-    prefix.len() > store.len()
-        && prefix.ends_with('@')
-        && analysis.interner.lookup(&setter).is_some_and(|s| analysis.env.is_defined(s))
-        && !keyval_keys(analysis, prefix).is_empty()
-}
-
 enum KeyDialect<'a> {
     Pgf,
     Keyval(&'a str),
@@ -8705,6 +8693,13 @@ fn keyval_rows<'a>(analysis: &'a Analysis, index: &KeyIndex<'a>, store: &str, fa
         .collect()
 }
 
+/// The field of a finding a project or document switched off.
+pub const SUPPRESSED: &str = "suppressed";
+
+pub fn suppressed(record: &Record) -> bool {
+    record.contains_key(SUPPRESSED)
+}
+
 /// The keys a keyval-style family holds: every macro defined as
 /// `⟨store⟩⟨key⟩` (keyval's `\define@key` convention, which xkeyval,
 /// kvoptions and private copies share), with the default its
@@ -8720,7 +8715,7 @@ pub fn keyval_keys<'a>(
         let Some(mac) = def.mac.as_ref().filter(|_| !key.is_empty()) else { continue };
         if let Some(base) = key.strip_suffix("@default") {
             defaults.insert(base, stored_default(analysis, &format!("{store}{base}"), &mac.replacement_text));
-        } else if !key.contains('@') && !is_if_setter(analysis, store, key) {
+        } else if is_key(analysis, store, key) {
             keys.insert(key, def);
         }
     }
@@ -8754,17 +8749,6 @@ fn declared_at(analysis: &Analysis, sym: Sym, engine: &str) -> Option<Span> {
     let tokens = text.iter().flat_map(|t| t.iter()).map(|t| t.span);
     let mut sites = tokens.chain(std::iter::once(def.span)).filter(|s| *s != Span::default());
     Some(sites.find(|s| Some(s.file) != home).unwrap_or(def.span))
-}
-
-/// Whether `⟨store⟩⟨name⟩` is the `true` or `false` setter `\newif` made for the switch
-/// `\if⟨store⟩⟨stem⟩`, not a key: xkeyval's `\define@boolkey` makes `\ifKV@fam@key` beside
-/// `\KV@fam@key`, pgfkeys' `.is if` the same under `\pgfk@`.
-fn is_if_setter(analysis: &Analysis, store: &str, name: &str) -> bool {
-    ["true", "false"].iter().any(|suffix| {
-        name.strip_suffix(suffix).is_some_and(|stem| {
-            analysis.interner.lookup(&format!("if{store}{stem}")).is_some_and(|s| analysis.env.is_defined(s))
-        })
-    })
 }
 
 /// Where a control sequence built by a library's own code was asked for: the

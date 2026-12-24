@@ -94,13 +94,10 @@ thread_local! {
     pub static TESTING: Cell<usize> = const { Cell::new(0) };
 }
 
-/// One more level of a nesting depth: [`IN_CSNAME`] or [`TESTING`]. [`leave`] restores the depth it returns.
-pub fn enter(depth: &'static std::thread::LocalKey<Cell<usize>>) -> usize {
-    depth.with(|d| d.replace(d.get() + 1))
-}
-
-pub fn leave(depth: &'static std::thread::LocalKey<Cell<usize>>, to: usize) {
-    depth.with(|d| d.set(to));
+/// One more level of a nesting depth, [`IN_CSNAME`] or [`TESTING`], until the result is dropped.
+#[inline]
+pub(crate) fn enter(depth: &'static std::thread::LocalKey<Cell<usize>>) -> impl Sized {
+    crate::util::slot::Held::new(depth, depth.get() + 1)
 }
 
 /// The engine keys `\pdfmatch` leaves for `\pdflastmatch`: the groups

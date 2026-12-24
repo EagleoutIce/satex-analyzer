@@ -67,9 +67,7 @@ pub mod codec {
 
     /// Run `f` with `mode` in force and hand the mode back with its result.
     pub fn with<R>(mode: Mode, f: impl FnOnce() -> R) -> (R, Mode) {
-        let previous = MODE.with(|m| m.borrow_mut().replace(mode));
-        let result = f();
-        let mode = MODE.with(|m| std::mem::replace(&mut *m.borrow_mut(), previous));
+        let (result, mode) = crate::util::slot::within(&MODE, Some(mode), f);
         (result, mode.expect("the codec mode is still in force"))
     }
 

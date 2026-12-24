@@ -2482,7 +2482,7 @@ impl Machine<'_> {
                 _ => break false,
             }
         };
-        crate::engine::commands::leave(&crate::engine::commands::IN_CSNAME, depth);
+        drop(depth);
         // The full machine reads a name with unknown text once per spelling: it counts the calls as they stand.
         if !ended && let Some((mark, conds, read, len, again)) = before {
             lists.rewind(mark);

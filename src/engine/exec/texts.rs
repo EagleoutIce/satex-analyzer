@@ -983,7 +983,7 @@ impl Machine<'_> {
     pub(super) fn scan_csname_at(&mut self, span: Span, keep_spelled: bool) -> CsnameScan {
         let depth = crate::engine::commands::enter(&crate::engine::commands::IN_CSNAME);
         let found = self.scan_csname_chars(span, keep_spelled);
-        crate::engine::commands::leave(&crate::engine::commands::IN_CSNAME, depth);
+        drop(depth);
         found
     }
 

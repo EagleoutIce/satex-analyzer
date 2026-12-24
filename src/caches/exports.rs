@@ -613,7 +613,7 @@ pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
     let mut by: Vec<String> = definers.iter().map(|d| d.to_string()).collect();
     by.sort_unstable();
     crate::project::overlay::noted(file);
-    let Ok(mut read) = READ.lock() else { return false };
+    let mut read = crate::util::lock(&READ);
     let names = read
         .get_or_insert_with(HashMap::default)
         .entry((crate::project::overlay::fingerprint(file), by))

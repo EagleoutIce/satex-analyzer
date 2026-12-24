@@ -440,7 +440,7 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         .or_else(|| cli_file.map(Path::to_path_buf))
         .ok_or("the request names no `file`, and none was given with -f")?;
     let mut source = crate::project::overlay::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut restore = None;
+    let mut injected = None;
     // `"inject": {"text", "at": "LINE[:COL]"}`: the text read there as if it
     // stood in the main file, as `--inject` does; the trace covers just it.
     if let Some(inject) = body.get("inject") {
@@ -448,8 +448,9 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         let at = inject.get("at").and_then(Json::as_str).ok_or("`inject` has no `at`")?;
         let (line, col) = super::parse_position(at, 0)?;
         let (with, to) = super::inject_text(&source, line, col, text)?;
-        restore = Some(std::mem::replace(&mut source, with.clone()));
-        crate::project::overlay::set(&file, with);
+        // The file reads as before for whatever runs next in this process.
+        injected = Some(crate::project::overlay::placed([(file.as_path(), with.clone())]));
+        source = with;
         cfg.trace_lines = Some((line, to.0));
         (cfg.trace_col, cfg.trace_end_col) = (col.max(1), to.1);
     }
@@ -458,10 +459,7 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         cfg.record_arguments = true;
     }
     let analysis = Machine::analyze(&source, Some(&file), &cfg);
-    // The file reads as before for whatever runs next in this process.
-    if let Some(original) = restore {
-        crate::project::overlay::set(&file, original);
-    }
+    drop(injected);
     Ok(queries.iter().map(|entry| answer(&analysis, &source, entry)).collect())
 }
 

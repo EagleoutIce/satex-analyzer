@@ -1,6 +1,7 @@
 //! Running a document: setup, build passes, begin and conclude.
 
 use super::*;
+use crate::util::slot::Held;
 
 /// The names a machine holds, the first after the empty one whatever the engine. No file can
 /// spell the odd ones with the catcodes a run starts with.
@@ -481,7 +482,7 @@ impl<'a> Machine<'a> {
         let Err(bug) = crate::util::guard::caught(|| self.run()) else { return };
         self.out.exhausted = true;
         let span = self.position_span();
-        self.diagnose(Severity::Unsupported, "internal-error", span, bug.message("here"));
+        self.diagnose(Severity::Unsupported, BUG, span, bug.message("here"));
     }
 
     /// [`Machine::analyze_expecting`], or what the document cache
@@ -527,12 +528,12 @@ impl<'a> Machine<'a> {
                 };
                 checkpoints.pending = pending;
                 let analysis = Machine::build(&mut checkpoints, source, path, cfg, false);
-                if disk && analysis.tex_steps() >= cfg.limits.checkpoint_disk_steps {
+                if disk && !analysis.crashed() && analysis.tex_steps() >= cfg.limits.checkpoint_disk_steps {
                     later = Some(Deferred { checkpoints, path: path.to_path_buf() });
                 }
                 analysis
             }
-            None => Machine::analyze_once(source, path, cfg),
+            None => Machine::without_what_crashed(|| Machine::analyze_once(source, path, cfg)),
         };
         let own = matches!(
             crate::project::config::Profile::of_name(path),
@@ -602,10 +603,45 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// `run`, and once more where it hit a bug with packages served from their caches: those are read live then and
+    /// stored anew ([`package_cache::LIVE`]). What was kept may be what is wrong, and a document read to its end says
+    /// more than one read up to the bug. A run served nothing hits the same bug again, so it is not repeated.
+    fn without_what_crashed(mut run: impl FnMut() -> Analysis) -> Analysis {
+        let (analysis, served) = crate::util::slot::within(&package_cache::SERVED, false, &mut run);
+        if !served || !analysis.crashed() || crate::analysis::probe::unwanted() {
+            return analysis;
+        }
+        crate::util::progress::message(format_args!(
+            "satex: a run on cached packages hit a bug, so it runs once more without them. Please report it: {}",
+            analysis.facts.diagnostics.iter().find(|d| d.code == BUG).map_or("", |d| d.message.as_str())
+        ));
+        crate::util::slot::within(&package_cache::LIVE, true, run).0
+    }
+
+    /// [`Machine::build_from`], once more from nothing kept where a bug ended it ([`Machine::without_what_crashed`]).
+    pub fn build(
+        checkpoints: &mut checkpoint::Checkpoints<'a>,
+        source: &str,
+        path: &Path,
+        cfg: &'a Config,
+        keep: bool,
+    ) -> Analysis {
+        Machine::without_what_crashed(|| {
+            if checkpoints.kept_any() {
+                package_cache::SERVED.set(true);
+            }
+            let analysis = Machine::build_from(checkpoints, source, path, cfg, keep);
+            if analysis.crashed() {
+                checkpoints.forget();
+            }
+            analysis
+        })
+    }
+
     /// [`Machine::analyze_build`] from `checkpoints`. With `keep`, they hold the build's
     /// files for the next build of an edit (the language server's). The overlay has
     /// them only while the build runs, else another run would read them as project files.
-    pub fn build(
+    fn build_from(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
         path: &Path,
@@ -614,9 +650,7 @@ impl<'a> Machine<'a> {
     ) -> Analysis {
         let runs = u32::from(cfg.limits.build_runs).max(1);
         let base = Machine::base_of(Some(path));
-        let mut placed: Vec<PathBuf> = Vec::new();
-        // what stood for such a file before the build (an edit of `--fix`)
-        let mut given: Vec<(PathBuf, String)> = Vec::new();
+        let mut files = BuildOverlay::default();
         let mut widened: HashSet<PathBuf> = HashSet::default();
         // Each file's texts the runs wrote, to tell a cycle from growth.
         let mut written: HashMap<PathBuf, HashSet<String>> = HashMap::default();
@@ -652,12 +686,12 @@ impl<'a> Machine<'a> {
                 before = BuildPending { files: pending.files.clone(), runs: pending.runs, ..Default::default() };
             }
             for (at, text) in pending.files {
-                given.extend(crate::project::overlay::text(&at).map(|t| (at.clone(), t)));
+                files.given.extend(crate::project::overlay::text(&at).map(|t| (at.clone(), t)));
                 crate::project::overlay::set(&at, text);
-                placed.push(at);
+                files.placed.push(at);
             }
             if pending.run == 0 {
-                left = placed.clone();
+                left = files.placed.clone();
                 leftovers = !left.is_empty();
             }
             widened = pending.widened.into_iter().collect();
@@ -665,8 +699,7 @@ impl<'a> Machine<'a> {
             history = earlier.as_ref().map(|e| e.written_runs.clone()).unwrap_or_default();
             complete = earlier.and_then(|e| Report::keep(*e, cfg.verbose >= 2));
         }
-        let was = IN_BUILD.replace(true);
-        let choices = LINE_CHOICES.replace(cfg.limits.line_choices.into());
+        let in_build = (Held::new(&IN_BUILD, true), Held::new(&LINE_CHOICES, cfg.limits.line_choices.into()));
         let first = run;
         // What keeping the last run for the report took ([`Report`]), said with the next run.
         let mut kept_in = std::time::Duration::ZERO;
@@ -680,15 +713,14 @@ impl<'a> Machine<'a> {
             // Each build file as it was before this run, where the build changes it after
             // ([`Report::Files`]): a `.bbl` the run makes itself was not there.
             let mut undo: Vec<(PathBuf, Option<String>)> = early.iter().map(|at| ((*at).clone(), None)).collect();
-            CUT_NOW.set(RUN_CUT.get() == run);
-            let mut analysis = checkpoints.analyze(source, path);
-            CUT_NOW.set(false);
+            let (mut analysis, _) =
+                crate::util::slot::within(&CUT_NOW, RUN_CUT.get() == run, || checkpoints.analyze(source, path));
             laps.lap("run");
             analysis.build_runs = run;
             // A `.bbl` the run made when it looked for one ([`Machine::early_tool_file`]) is
             // the build's. One the run did not read is gone, so the one made below counts as new.
             if let Some(at) = early.filter(|at| crate::project::overlay::holds(at)) {
-                placed.push(at.clone());
+                files.placed.push(at.clone());
                 if !analysis.files.iter().any(|f| Path::new(&f.path).components().eq(at.components())) {
                     crate::project::overlay::remove(at);
                 }
@@ -706,6 +738,9 @@ impl<'a> Machine<'a> {
             // A budget stopped it: no other run, and the last one that ran
             // to its end says more than this one.
             if analysis.exhausted {
+                let bugs: Vec<Diagnostic> = (analysis.facts.diagnostics.iter().filter(|d| d.code == BUG))
+                    .map(|d| Diagnostic { span: Span::default(), origin: None, ..d.clone() })
+                    .collect();
                 // A hit's place names a file of this run's table: kept by path.
                 let hits = |a: &mut Analysis| -> Vec<(LimitHit, Option<String>)> {
                     let hits = std::mem::take(&mut a.limits);
@@ -739,14 +774,17 @@ impl<'a> Machine<'a> {
                 // Time cut the run, not the build: a later process starts this run again
                 // from the files it read, with its own time.
                 if cfg.limits.seconds > 0 && earlier.limits.iter().any(|hit| hit.key == "seconds") {
-                    earlier.build_pending = Some(Box::new(Machine::pending(run - 1, &mut placed, &widened, &written)));
+                    earlier.build_pending =
+                        Some(Box::new(Machine::pending(run - 1, &mut files.placed, &widened, &written)));
                 }
+                let why = if bugs.is_empty() { "a budget" } else { "a bug of satex" };
+                earlier.facts.diagnostics.extend(bugs);
                 earlier.facts.diagnostics.push(finding(
                     Severity::Imprecision,
                     "budget-exhausted",
                     Span::default(),
                     format!(
-                        "build run {run} stopped at a budget. This report is of run {} of the build, which read an older state of the build's files",
+                        "build run {run} stopped at {why}. This report is of run {} of the build, which read an older state of the build's files",
                         run - 1
                     ),
                 ));
@@ -929,15 +967,15 @@ impl<'a> Machine<'a> {
             crate::util::progress::again(&names.map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>());
             for (at, text, _) in changed {
                 let was = crate::project::overlay::text(&at);
-                if !placed.contains(&at) {
-                    given.extend(was.clone().map(|t| (at.clone(), t)));
+                if !files.placed.contains(&at) {
+                    files.given.extend(was.clone().map(|t| (at.clone(), t)));
                 }
                 undo.push((at.clone(), was));
                 match text {
                     Some(text) => crate::project::overlay::set(&at, text),
                     None => crate::project::overlay::remove(&at),
                 }
-                placed.push(at);
+                files.placed.push(at);
             }
             // No time for a run as long as the last (or none left for one that may rejoin): the
             // build stops between two runs, and a later process goes on from its files.
@@ -949,7 +987,7 @@ impl<'a> Machine<'a> {
                     at: Span::default(),
                     count: 1,
                 });
-                analysis.build_pending = Some(Box::new(Machine::pending(run, &mut placed, &widened, &written)));
+                analysis.build_pending = Some(Box::new(Machine::pending(run, &mut files.placed, &widened, &written)));
                 break analysis;
             }
             if let Some(hear) = &checkpoints.between_runs {
@@ -967,13 +1005,12 @@ impl<'a> Machine<'a> {
             kept_in = clock.elapsed();
             checkpoints.meet = false;
         };
-        IN_BUILD.set(was);
-        LINE_CHOICES.set(choices);
+        drop(in_build);
         checkpoints.meet = true;
         checkpoints.memo_carry = None;
         crate::util::progress::set_run(1, 1);
         if !analysis.stopped() {
-            analysis.build_files = Machine::build_files(&mut placed);
+            analysis.build_files = Machine::build_files(&mut files.placed);
         }
         // A build whose runs wrote the last one's files as they found them, not joined into them,
         // is at that one's fixpoint: the runs that led there, a cycle among them, stand for its own.
@@ -984,15 +1021,14 @@ impl<'a> Machine<'a> {
             history = before.runs;
         }
         if keep {
-            let files = Machine::build_files(&mut placed);
-            let made = (None, BuildPending { files, runs: history.clone(), ..Default::default() });
+            let kept = Machine::build_files(&mut files.placed);
+            let made = (None, BuildPending { files: kept, runs: history.clone(), ..Default::default() });
             checkpoints.pending = Some(match analysis.exhausted && crate::analysis::probe::unwanted() {
                 true => last.unwrap_or(made),
                 false => made,
             });
         }
-        placed.iter().for_each(|p| crate::project::overlay::remove(p));
-        given.into_iter().for_each(|(at, text)| crate::project::overlay::set(&at, text));
+        drop(files);
         // the user's dependency file, not the one depp wrote during the build
         analysis.plugins.depp = crate::plugins::depp::Depp::read(&analysis);
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
@@ -1738,6 +1774,22 @@ impl<'a> Machine<'a> {
             }
         }
         out
+    }
+}
+
+/// The build's files in the overlay, taken out again when the build ends, however it does: another run would read
+/// them as the project's.
+#[derive(Default)]
+struct BuildOverlay {
+    placed: Vec<PathBuf>,
+    /// What stood for such a file before the build (an edit of `--fix`).
+    given: Vec<(PathBuf, String)>,
+}
+
+impl Drop for BuildOverlay {
+    fn drop(&mut self) {
+        self.placed.iter().for_each(|p| crate::project::overlay::remove(p));
+        self.given.drain(..).for_each(|(at, text)| crate::project::overlay::set(&at, text));
     }
 }
 

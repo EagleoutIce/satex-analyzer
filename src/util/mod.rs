@@ -1,5 +1,6 @@
 #[macro_use]
 pub(crate) mod names;
+pub(crate) mod building;
 pub mod color;
 pub mod digest;
 pub mod equiv;
@@ -9,6 +10,7 @@ pub(crate) mod markdown;
 pub(crate) mod nearest;
 pub mod process;
 pub mod progress;
+pub(crate) mod slot;
 pub(crate) mod stamp;
 pub mod timing;
 pub mod url;

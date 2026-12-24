@@ -98,7 +98,9 @@ impl std::io::Write for Packer {
 /// What [`Packer`] wrote as `bytes`.
 fn unpack(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let (sizes, mut rest): (Vec<(u64, u64)>, _) = postcard::take_from_bytes(bytes)?;
-    let total = sizes.iter().try_fold(0usize, |sum, s| sum.checked_add(usize::try_from(s.0).ok()?));
+    // no more memory than its blocks can hold is taken on a file's word
+    let size = |s: &(u64, u64)| usize::try_from(s.0).ok().filter(|&size| size <= BLOCK);
+    let total = sizes.iter().try_fold(0usize, |sum, s| sum.checked_add(size(s)?));
     let mut raw = vec![0; total.ok_or("sizes")?];
     let mut left = &mut raw[..];
     let mut blocks = Vec::new();
@@ -344,7 +346,8 @@ impl<'a> Checkpoints<'a> {
         let clock = std::time::Instant::now();
         let Ok(bytes) = std::fs::read(&file) else { return checkpoints };
         let read = (|| -> Result<Stored<'a>, Failure> {
-            let (label, rest): (Label, _) = postcard::take_from_bytes(&bytes)?;
+            let bytes = crate::caches::unsealed(&file, &bytes)?;
+            let (label, rest): (Label, _) = postcard::take_from_bytes(bytes)?;
             if label.version != VERSION {
                 return Err("another encoding".into());
             }
@@ -421,22 +424,13 @@ impl<'a> Checkpoints<'a> {
         let stored =
             (&self.setup, &self.source, self.every, self.steps, &self.used, &self.texts, &self.log, &list, &end);
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
-        let mut temporary = None;
-        let written = (|| -> Result<(), Failure> {
-            crate::util::private_dir(&dir)?;
-            let (path, out) = crate::util::fresh_beside(&file)?;
-            let temporary = temporary.insert(path);
-            let mut out = std::io::BufWriter::new(out);
-            postcard::to_io(&label, &mut out)?;
+        let written = crate::caches::store(&file, |out| {
+            postcard::to_io(&label, &mut *out)?;
             let mut packer = std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK, self.cfg.limits.workers(8)));
             crate::fixed::shared::with_states(|| postcard::to_io(&stored, &mut packer))?;
-            packer.into_inner().map_err(|e| e.into_error())?.finish(&mut out)?;
-            std::io::Write::flush(&mut out)?;
-            std::fs::rename(temporary, &file)?;
-            Ok(())
-        })();
+            packer.into_inner().map_err(|e| e.into_error())?.finish(out)
+        });
         if let Err(e) = written {
-            let _ = temporary.map(std::fs::remove_file);
             crate::util::progress::note!("satex: the checkpoints were not written: {e}");
             return;
         }

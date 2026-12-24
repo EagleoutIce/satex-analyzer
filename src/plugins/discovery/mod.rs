@@ -38,12 +38,12 @@ static WORKSPACE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::ne
 
 /// The folders an editor opened: its workspace, searched for roots as `satex lint` searches the current directory.
 pub fn set_workspace(folders: Vec<PathBuf>) {
-    *WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+    *crate::util::lock(&WORKSPACE) = folders;
 }
 
 /// The folders whose documents are the workspace's roots: the editor's, else the current directory.
 pub fn workspace() -> Vec<PathBuf> {
-    let set = WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let set = crate::util::lock(&WORKSPACE).clone();
     if set.is_empty() { std::env::current_dir().into_iter().collect() } else { set }
 }
 
@@ -223,14 +223,13 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
                     if let Ok(entry) = entry
                         && entry.file_type().is_some_and(|kind| kind.is_file())
                         && let Some(found) = classify(entry.path())
-                        && let Ok(mut collected) = collected.lock()
                     {
-                        collected.push(found);
+                        crate::util::lock(&collected).push(found);
                     }
                     ignore::WalkState::Continue
                 })
             });
-            collected.into_inner().unwrap_or_default()
+            std::mem::take(&mut *crate::util::lock(&collected))
         }
         false => builder
             .build()

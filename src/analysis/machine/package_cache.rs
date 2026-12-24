@@ -224,6 +224,14 @@ pub(super) type Rewrite = Box<dyn Fn(&Path) + Send>;
 #[cfg(test)]
 pub(super) type Decided = (String, Option<u32>, Option<usize>, usize);
 
+thread_local! {
+    /// Whether loads are read live and stored anew: what the caches held crashed a run
+    /// ([`Machine::without_what_crashed`]).
+    pub(super) static LIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a run took a load from its cache since this was last cleared.
+    pub(super) static SERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test's chance to rewrite the cache file between the read that chose a segment
@@ -1484,9 +1492,10 @@ pub struct TreeSize {
     pub sections: [usize; 5],
 }
 
-/// The variants a cache file holds; `None` if it does not decode.
-pub fn tree_sizes(bytes: &[u8]) -> Option<Vec<TreeSize>> {
-    let file: CacheFile = postcard::from_bytes(bytes).ok()?;
+/// The variants the cache file at `path` holds; `None` if it is damaged.
+pub fn tree_sizes(path: &Path) -> Option<Vec<TreeSize>> {
+    let bytes = std::fs::read(path).ok()?;
+    let file: CacheFile = postcard::from_bytes(crate::caches::unsealed(path, &bytes).ok()?).ok()?;
     Some(
         file.trees
             .iter()
@@ -2962,7 +2971,10 @@ impl Machine<'_> {
         let mut origins: Vec<((RegKind, u16), u8)> = Vec::new();
         let mut carried: Vec<Sym> = Vec::new();
         let mut ambs: HashMap<Sym, Amb> = HashMap::default();
-        let replaying = !self.cfg.cache.rebuild && !self.cfg.cache.index.refresh;
+        let replaying = !self.cfg.cache.rebuild && !self.cfg.cache.index.refresh && !LIVE.get();
+        if LIVE.get() && parent.is_none() && resume.is_none() {
+            let _ = std::fs::remove_file(&cache);
+        }
         let bytes = replaying.then(|| std::fs::read(&cache).ok()).flatten();
         match bytes.as_deref().map(|bytes| decode(&cache, bytes)) {
             None | Some(Err(None)) => {}
@@ -2983,6 +2995,7 @@ impl Machine<'_> {
                     });
                 }
                 Some(t) => {
+                    SERVED.set(true);
                     let tree = &file.trees[t];
                     let mut children: HashMap<Option<u32>, Vec<u32>> = HashMap::default();
                     let mut resuming: HashMap<u32, Vec<u32>> = HashMap::default();
@@ -4890,15 +4903,16 @@ impl Machine<'_> {
             file.trees.truncate(1);
         }
         // Streamed: the file is held as read, plus the chain, not a third copy.
-        let (temporary, out) = crate::util::fresh_beside(&rec.cache).ok()?;
-        let mut out = std::io::BufWriter::new(out);
-        let written = postcard::to_io(&file, &mut out).is_ok() && std::io::Write::flush(&mut out).is_ok();
-        drop(out);
+        let mut full = false;
+        let stored = crate::caches::store(&rec.cache, |out| {
+            postcard::to_io(&file, out)?;
+            // The background builder stores nothing past `limits.cache_size`.
+            full = self.cfg.cache.index.background && crate::caches::format::full(&self.cfg, dir);
+            if full { Err("full".into()) } else { Ok(()) }
+        });
         drop(file);
         drop(bytes);
-        // The background builder stores nothing past `limits.cache_size`.
-        if written && self.cfg.cache.index.background && crate::caches::format::full(&self.cfg, dir) {
-            let _ = std::fs::remove_file(&temporary);
+        if full {
             self.out.package_caches.push((
                 rec.name.clone(),
                 rec.cache.display().to_string(),
@@ -4906,11 +4920,7 @@ impl Machine<'_> {
             ));
             return None;
         }
-        let stored = written && std::fs::rename(&temporary, &rec.cache).is_ok();
-        if !stored {
-            let _ = std::fs::remove_file(&temporary);
-            return None;
-        }
+        stored.ok()?;
         // This run's later build runs read it: in use from here on.
         crate::caches::format::touch(&rec.cache);
         // Request lines alone are no read of the package.
@@ -5667,6 +5677,7 @@ fn decode<'a>(file: &Path, bytes: &'a [u8]) -> Result<CacheFile<'a>, Option<Stri
     if bytes.is_empty() {
         return Err(None);
     }
+    let bytes = crate::caches::unsealed(file, bytes).map_err(Some)?;
     let cached: CacheFile = postcard::from_bytes(bytes).map_err(|e| Some(format!("cannot decode it: {e}")))?;
     crate::caches::format::touch(file);
     Ok(cached)
@@ -6127,7 +6138,7 @@ mod tests {
     /// Rewrite cache as a second process would: insert `bogus` trees, optionally keep existing.
     fn sabotage(path: &Path, bogus: usize, keep: bool) {
         let Ok(bytes) = std::fs::read(path) else { return };
-        let Ok(mut file) = postcard::from_bytes::<CacheFile>(&bytes) else { return };
+        let Ok(mut file) = decode(path, &bytes) else { return };
         if !keep {
             file.trees.clear();
         }
@@ -6135,9 +6146,7 @@ mod tests {
             file.trees.insert(0, tree(&format!("bogus{i}"), vec![node(9)]));
         }
         file.trees.truncate(MAX_TREES);
-        if let Ok(bytes) = postcard::to_allocvec(&file) {
-            let _ = std::fs::write(path, bytes);
-        }
+        crate::caches::keep(path, &file);
     }
 
     /// Facts a run learned (for comparing sabotaged cache vs. direct read).
@@ -6183,7 +6192,7 @@ mod tests {
 
         // Bogus trees keep their original node; nothing unread was written.
         let bytes = std::fs::read(&target_file).expect("the cache is readable");
-        let file: CacheFile = postcard::from_bytes(&bytes).expect("the cache decodes");
+        let file = decode(&target_file, &bytes).expect("the cache decodes");
         for (i, t) in file.trees.iter().enumerate() {
             if t.root.first().is_some_and(|(root, _)| root.starts_with("bogus")) {
                 assert_eq!(t.nodes.len(), 1, "tree {i} was grafted into: {:?}", t.root);
@@ -6249,7 +6258,7 @@ mod tests {
         let first = analyze(&dir, PLAIN);
         let path = cache_of(&first, "guard").expect("a cache for guard");
         let bytes = std::fs::read(&path).expect("the cache");
-        let mut file: CacheFile = postcard::from_bytes(&bytes).expect("the cache decodes");
+        let mut file = decode(&path, &bytes).expect("the cache decodes");
         // Each first segment moves to the end; a copy that cannot be decoded takes its place.
         for tree in &mut file.trees {
             let firsts: Vec<usize> = (0..tree.nodes.len()).filter(|&i| tree.nodes[i].parent.is_none()).collect();
@@ -6265,7 +6274,7 @@ mod tests {
                 tree.nodes.push(good);
             }
         }
-        std::fs::write(&path, postcard::to_allocvec(&file).expect("encodes")).expect("written");
+        assert!(crate::caches::keep(&path, &file), "written");
         for _ in 0..2 {
             let run = analyze(&dir, PLAIN);
             assert_eq!(state_of(&run, "guard").as_deref(), Some("cached"), "{:?}", run.package_caches);
@@ -6302,7 +6311,7 @@ mod tests {
         drop(_hooked);
         assert_eq!(state_of(&second, "guard").as_deref(), Some("stored"), "{:?}", second.package_caches);
         let stored = std::fs::read(&path).expect("the cache");
-        let file: CacheFile = postcard::from_bytes(&stored).expect("the cache decodes");
+        let file = decode(&path, &stored).expect("the cache decodes");
         let firsts = file.trees[0].nodes.iter().filter(|n| n.parent.is_none()).count();
         assert_eq!((file.trees.len(), firsts), (1, 2), "one tree with a chain of each run");
         for (doc, direct) in [PLAIN, FLAGGED].iter().zip(direct) {

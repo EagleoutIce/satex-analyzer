@@ -975,7 +975,7 @@ fn run_on(
         Box::new(move |prefix| {
             let found: Vec<_> =
                 satex::linter::lint_prefix(&prefix).into_iter().filter(satex::linter::decided).collect();
-            let Ok(mut shown) = shown.lock() else { return };
+            let mut shown = satex::util::lock(&shown);
             let before = shown.len();
             if !streams || satex::linter::early::add(&mut shown, found) == 0 {
                 return;
@@ -1187,7 +1187,7 @@ fn run_on(
     // never contradicted silently: what showed while the run went on and its end does not make
     let unchecked = if let Output::Lint(records) = &output { render::unchecked(records) } else { 0 };
     if let Output::Lint(records) = &output {
-        let streamed = shown.lock().map(|s| s[early.len()..].to_vec()).unwrap_or_default();
+        let streamed = satex::util::lock(&shown)[early.len()..].to_vec();
         let back = satex::linter::early::taken_back(&streamed, records, &analysis);
         if !back.is_empty() {
             let places: Vec<String> =

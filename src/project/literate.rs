@@ -70,10 +70,7 @@ thread_local! {
 
 /// `run`, a batch run.
 pub(crate) fn unpacking<T>(run: impl FnOnce() -> T) -> T {
-    let nested = UNPACKING.replace(true);
-    let ran = run();
-    UNPACKING.set(nested);
-    ran
+    crate::util::slot::within(&UNPACKING, true, run).0
 }
 
 pub type Products = BTreeMap<String, Arc<Product>>;

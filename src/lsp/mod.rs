@@ -189,8 +189,8 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
         // Also hovers citing a mined name, e.g. aliases ("of `\\xspace`").
         let names_one =
             |m: &Option<String>| m.as_ref().is_some_and(|m| names.iter().any(|n| m.contains(&format!("`\\{n}`"))));
-        if let Some(Ok(mut hovers)) = weak.upgrade().as_ref().map(|h| h.lock()) {
-            hovers.retain(|(_, n), m| !names.contains(n) && !names_one(m));
+        if let Some(hovers) = weak.upgrade() {
+            crate::util::lock(&hovers).retain(|(_, n), m| !names.contains(n) && !names_one(m));
         }
     }));
     crate::plugins::discovery::set_workspace(named.clone());
@@ -605,8 +605,7 @@ fn hover_store(cfg: &Config, analysis: &Analysis, own: &Path) -> Option<std::pat
         let meta = std::fs::metadata(name).ok();
         hash.put(&(name, meta.as_ref().map(|m| m.len()), meta.and_then(|m| m.modified().ok())));
     }
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join(format!("hovers-{:016x}.json", hash.0)))
+    Some(dir.join(format!("hovers-{:016x}.postcard", hash.0)))
 }
 
 /// A hover answered from what the engine kept, without waiting for it.
@@ -623,7 +622,7 @@ fn kept_hover(req: &Request, texts: &HashMap<Uri, String>, hovers: &Hovers) -> O
     if crate::knowledge::primitives::positional(&name) {
         return None;
     }
-    let kept = hovers.lock().ok()?.get(&(uri, name))?.clone();
+    let kept = crate::util::lock(hovers).get(&(uri, name))?.clone();
     Some(serde_json::to_value(kept.map(handlers::markdown_hover)).unwrap_or(Json::Null))
 }
 
@@ -1636,15 +1635,14 @@ impl Engine {
         let versions = self.versions();
         let (queue, had, newer) = (self.deferred.clone(), self.deferred.borrow().len(), self.newer_text());
         let waits = move || queue.borrow().len() > had || newer();
-        if let Some(old) = &read {
-            crate::project::overlay::set(&path, old.clone());
-        }
+        let read = read.map(|old| {
+            crate::project::overlay::set(&path, new);
+            crate::project::overlay::placed([(path.as_path(), old)])
+        });
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
             self.publish_lint(&analysis, &path, &versions, shift);
         });
-        if read.is_some() {
-            crate::project::overlay::set(&path, new);
-        }
+        drop(read);
         if done.is_none() {
             self.searches.push((path, analysis));
         }
@@ -1783,9 +1781,10 @@ impl Engine {
         self.runs.values_mut().filter(|r| Rc::ptr_eq(&r.analysis, &analysis)).for_each(|r| r.texts = 0);
         // The rules read the text the run's positions are of, then everything the new one.
         let read = if how == Reuse::Fresh { &new } else { &old };
-        crate::project::overlay::set(&path, read.clone());
-        self.publish_run(&analysis, &path, &versions, (how != Reuse::Fresh).then_some(shift));
         crate::project::overlay::set(&path, new.clone());
+        let read = crate::project::overlay::placed([(path.as_path(), read.clone())]);
+        self.publish_run(&analysis, &path, &versions, (how != Reuse::Fresh).then_some(shift));
+        drop(read);
         if let Some(doc) = self.docs.get_mut(uri) {
             match how {
                 Reuse::Fresh => (doc.analyzed, doc.shift) = (Some(new), None),
@@ -2285,14 +2284,13 @@ impl Engine {
                 docs.request(file);
             }
         }
-        let Ok(mut hovers) = self.hovers.lock() else { return };
+        let mut hovers = crate::util::lock(&self.hovers);
         // A called name's hover says what the run's calls showed of it: it stands where the calls do.
         let carried = std::mem::take(&mut self.carried);
         hovers.retain(|(u, n), _| u != uri || same && !own.contains(n) && (carried || !called.contains(n)));
         // What an earlier session kept for these same loads.
         if !same && let Some(path) = &store {
-            let kept: HashMap<String, Option<String>> =
-                std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let kept: HashMap<String, Option<String>> = crate::caches::kept(path).unwrap_or_default();
             // A name a manual mined since documents may have been kept without it.
             for (name, markdown) in kept.into_iter().filter(|(name, markdown)| {
                 let none = markdown.as_ref().is_some_and(|m| m.contains(crate::queries::said::NONE));
@@ -2317,16 +2315,14 @@ impl Engine {
     /// Writes `uri`'s hovers of kernel and package names where the next session reads them.
     fn store_hovers(&self, uri: &Uri) {
         let Some((path, own)) = self.stores.get(uri) else { return };
-        let Ok(hovers) = self.hovers.lock() else { return };
+        let hovers = crate::util::lock(&self.hovers);
         let kept: std::collections::BTreeMap<&String, &Option<String>> = (hovers.iter())
             .filter(|((u, n), _)| u == uri && !own.contains(n))
             // one that found no documentation may find it once a manual is mined: not kept for later
             .filter(|(_, m)| !m.as_ref().is_some_and(|m| m.contains(crate::queries::said::NONE)))
             .map(|((_, n), m)| (n, m))
             .collect();
-        if let Ok(bytes) = serde_json::to_vec(&kept) {
-            let _ = crate::util::write_atomic(path, &bytes);
-        }
+        crate::caches::keep(path, &kept);
     }
 
     /// How long queued hovers wait: until the editor is quiet for the typing pause. One in progress stops only at its
@@ -2426,10 +2422,8 @@ impl Engine {
             self.prefill.push_front((uri, name));
             return;
         };
-        if let Some(markdown) = markdown
-            && let Ok(mut hovers) = self.hovers.lock()
-        {
-            hovers.insert((uri.clone(), name), markdown);
+        if let Some(markdown) = markdown {
+            crate::util::lock(&self.hovers).insert((uri.clone(), name), markdown);
         }
         if last {
             self.store_hovers(&uri);
@@ -2581,9 +2575,7 @@ impl Engine {
                 self.preambles.remove(&uri);
                 self.preamble_texts.remove(&uri);
                 self.prefill.retain(|(u, _)| u != &uri);
-                if let Ok(mut hovers) = self.hovers.lock() {
-                    hovers.retain(|(u, _), _| u != &uri);
-                }
+                crate::util::lock(&self.hovers).retain(|(u, _), _| u != &uri);
                 // A closed buffer is read from disk again: discarded unsaved text changes what other documents' runs
                 // read.
                 if let Some(path) = closed {
@@ -2798,13 +2790,11 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                 // A control sequence's hover is kept for next time, and placed where asked.
                 if let Some((name, true)) = handlers::word_at(text.line(at.line), at.col) {
                     let key = (uri.clone(), name.clone());
-                    let kept = hovers.lock().ok().and_then(|h| h.get(&key).cloned());
+                    let kept = crate::util::lock(hovers).get(&key).cloned();
                     let markdown = kept.unwrap_or_else(|| {
                         let markdown =
                             crate::util::progress::because("hover", || handlers::command_markdown(analysis, &name));
-                        if let Ok(mut hovers) = hovers.lock() {
-                            hovers.insert(key, markdown.clone());
-                        }
+                        crate::util::lock(hovers).insert(key, markdown.clone());
                         markdown
                     });
                     // what a type plugin adds for the name's type (a length register's value in every unit)
@@ -2896,7 +2886,8 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                     });
                 }
                 let key = (uri.clone(), name.clone());
-                hovers.lock().ok().and_then(|h| h.get(&key).cloned()).or_else(|| {
+                let kept = crate::util::lock(hovers).get(&key).cloned();
+                kept.or_else(|| {
                     with_doc(docs, &uri, |analysis, _| {
                         crate::util::progress::because("completion docs", || {
                             handlers::command_markdown(analysis, &name)
@@ -3355,7 +3346,7 @@ fn carry_probes(old: &Analysis, new: &Analysis) {
     let own: HashSet<&str> =
         new.facts.defs.iter().filter(|d| d.package.is_none()).map(|d| new.interner.name(d.name)).collect();
     let Some(standing) = crate::analysis::probe::Standing::between(old, new) else { return };
-    let (Ok(from), Ok(mut to)) = (old.probes.lock(), new.probes.lock()) else { return };
+    let (from, mut to) = (crate::util::lock(&old.probes), crate::util::lock(&new.probes));
     for (&(sym, at), probed) in from.iter() {
         let name = old.interner.name(sym);
         if crate::analysis::probe::EARLIER.contains(&at)

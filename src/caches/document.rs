@@ -14,6 +14,7 @@ use crate::caches::distribution::Installation;
 use crate::caches::format::{self, Digest};
 use crate::project::config::{Clock, Config};
 use crate::project::overlay::Read;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
@@ -58,15 +59,44 @@ pub fn stored(dir: &Path) -> Vec<Stored> {
 /// Whether the file at `path` decodes as a stored run of this version: head and analysis.
 pub fn decodes(path: &Path) -> bool {
     let Ok(bytes) = std::fs::read(path) else { return false };
-    let Ok((label, _, rest)) = split_head(&bytes) else { return false };
-    label.version == VERSION && crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(rest)).is_ok()
+    let Ok((label, _, at)) = split_head(path, &bytes) else { return false };
+    label.version == VERSION
+        && whole_body(&bytes[at..])
+            .is_ok_and(|(body, _)| crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(body)).is_ok())
 }
 
-/// A stored run's label and head, and the analysis still encoded behind them.
-fn split_head(bytes: &[u8]) -> Result<(Label, Head, &[u8]), postcard::Error> {
-    let (label, rest) = postcard::take_from_bytes(bytes)?;
-    let (head, rest) = postcard::take_from_bytes(rest)?;
-    Ok((label, head, rest))
+/// The bytes of a digest.
+const SEAL: usize = size_of::<u64>();
+
+/// The label and head of the run stored at `file`, and where the analysis starts behind their seal
+/// ([`super::seal`]): they are read alone where the run is not served, and their texts go into the next build.
+fn split_head(file: &Path, bytes: &[u8]) -> Result<(Label, Head, usize), String> {
+    let said = |e: postcard::Error| e.to_string();
+    let (label, rest) = postcard::take_from_bytes(bytes).map_err(said)?;
+    let (head, rest) = postcard::take_from_bytes(rest).map_err(said)?;
+    let end = bytes.len() - rest.len();
+    match rest.first_chunk::<SEAL>() {
+        Some(seal) if super::seal(file, &bytes[..end]) == u64::from_le_bytes(*seal) => Ok((label, head, end + SEAL)),
+        _ => Err("the cache is damaged".into()),
+    }
+}
+
+/// `label` and `head` as they are stored in `file`, sealed.
+fn encode_head(file: &Path, label: &Label, head: &Head) -> Result<Vec<u8>, postcard::Error> {
+    let mut bytes = postcard::to_allocvec(label)?;
+    bytes.extend_from_slice(&postcard::to_allocvec(head)?);
+    bytes.extend(super::seal(file, &bytes).to_le_bytes());
+    Ok(bytes)
+}
+
+/// The encoded analysis in `bytes` and its digest, which stands behind it.
+fn whole_body(bytes: &[u8]) -> Result<(&[u8], u64), String> {
+    let (body, seal) = bytes.split_last_chunk::<SEAL>().ok_or("the cache is cut short")?;
+    let digest = format::digest(body);
+    match digest == u64::from_le_bytes(*seal) {
+        true => Ok((body, digest)),
+        false => Err("the cache is damaged".into()),
+    }
 }
 
 fn own_name(name: &str) -> bool {
@@ -431,19 +461,18 @@ fn serve(
     // The head first: a text that changed is refused without reading the analysis behind it.
     let mut stored = std::fs::File::open(file).map_err(|_| none("none stored".into()))?;
     let mut bytes = Vec::new();
-    stored.by_ref().take(HEAD_READ).read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
-    let parse = |bytes: &[u8]| split_head(bytes).map(|(_, head, rest)| (head, bytes.len() - rest.len()));
-    let (head, at) = match parse(&bytes) {
-        Err(_) if bytes.len() as u64 == HEAD_READ => {
-            stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
-            parse(&bytes).map_err(|e| none(e.to_string()))?
-        }
-        read => read.map_err(|e| none(e.to_string()))?,
-    };
-    let (label, _): (Label, _) = postcard::take_from_bytes(&bytes).map_err(|e| none(e.to_string()))?;
-    if label.version != VERSION {
+    (&mut stored).take(HEAD_READ).read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
+    let version = postcard::take_from_bytes::<Label>(&bytes).map(|(label, _)| label.version);
+    if version.map_err(|e| none(e.to_string()))? != VERSION {
         return Err(none("stored by another version".into()));
     }
+    let (label, head, at) = match split_head(file, &bytes) {
+        Err(_) if bytes.len() as u64 == HEAD_READ => {
+            stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
+            split_head(file, &bytes).map_err(none)?
+        }
+        read => read.map_err(none)?,
+    };
     let installed = head.installation.stands();
     let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
     let changed = head.text != text || !stale.is_empty();
@@ -464,10 +493,11 @@ fn serve(
         return Err(Box::new((why, left(head))));
     }
     stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
+    let (body, digest) = whole_body(&bytes[at..]).map_err(none)?;
     let pending = head.pending.clone();
     let phases = head.phases.clone();
     let mut analysis: Analysis =
-        crate::fixed::shared::with(|| postcard::from_bytes(&bytes[at..])).map_err(|e| none(e.to_string()))?;
+        crate::fixed::shared::with(|| postcard::from_bytes(body)).map_err(|e| none(e.to_string()))?;
     if let Some(edits) = edited {
         let fresh = |(path, old, new, _): &(String, String, String, u64)| {
             JUDGE.get().is_some_and(|judge| judge(&analysis, Path::new(path), old, new))
@@ -479,13 +509,13 @@ fn serve(
             let names: Vec<&str> = edits.iter().map(|(p, ..)| p.as_str()).collect();
             crate::util::progress::note!("satex: only comments changed ({}): the stored run stands", names.join(", "));
         }
-        renew(file, label, head, text, edits, &bytes[at..]);
+        renew(file, &label, head, text, edits, &bytes[at..]);
     }
     if cfg.timings {
         analysis.timings.restore(phases);
         crate::util::progress::note!("satex: the phases are those of the stored run, `cache.document: false` measures");
     }
-    analysis.stored = Some(format::digest(&bytes[at..]));
+    analysis.stored = Some(digest);
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
     (analysis.settings.source, analysis.settings.user) = (cfg.source.clone(), cfg.user.clone());
@@ -538,7 +568,14 @@ fn inside_comment(old: &str, new: &str) -> bool {
 
 /// The stored file again, with the texts as they are now and the reads that held for them: the
 /// next edit is judged against this one, not the first.
-fn renew(file: &Path, label: Label, mut head: Head, text: u64, edits: Vec<(String, String, String, u64)>, rest: &[u8]) {
+fn renew(
+    file: &Path,
+    label: &Label,
+    mut head: Head,
+    text: u64,
+    edits: Vec<(String, String, String, u64)>,
+    rest: &[u8],
+) {
     for (path, _, new, print) in edits {
         // The main text's hash stays where the caller's text is not the one judged.
         let mut hash = Digest::new();
@@ -554,10 +591,10 @@ fn renew(file: &Path, label: Label, mut head: Head, text: u64, edits: Vec<(Strin
             read.print = print;
         }
     }
-    let (Ok(mut bytes), Ok(head)) = (postcard::to_allocvec(&label), postcard::to_allocvec(&head)) else { return };
-    bytes.extend_from_slice(&head);
-    bytes.extend_from_slice(rest);
-    let _ = crate::util::write_atomic(file, &bytes);
+    let _ = super::place(file, |out| {
+        out.write_all(&encode_head(file, label, &head)?)?;
+        Ok(out.write_all(rest)?)
+    });
 }
 
 /// The project's files the run read, with their texts: what a later edit is told from. A file
@@ -640,6 +677,8 @@ impl Recording {
         if analysis.stopped() && pending.is_none() && analysis.caches_built() > 0
             // What a run reads past a stack cut depends on the build's frames, not on its key.
             || analysis.limits.iter().any(|l| l.key == "memory" || l.key == "stack")
+            // What a bug ended is no answer to serve again: the cause may be gone, and a report needs the run.
+            || analysis.crashed()
         {
             return;
         }
@@ -659,14 +698,16 @@ impl Recording {
         let label = Label { version: VERSION, document: self.document.clone() };
         crate::util::progress::phase("storing the run");
         let encoded = (|| -> Result<(Vec<u8>, Analysis), postcard::Error> {
-            let mut bytes = postcard::to_allocvec(&label)?;
-            bytes.extend_from_slice(&postcard::to_allocvec(&head)?);
+            let bytes = encode_head(&self.file, &label, &head)?;
             // The body is encoded in place: one encoded copy beside the analysis, not two.
             let start = bytes.len();
-            let bytes = crate::fixed::shared::with(|| postcard::to_extend(&*analysis, bytes))?;
+            let mut bytes = crate::fixed::shared::with(|| postcard::to_extend(&*analysis, bytes))?;
             // The report reads the copy, as a served run does: tables by hash keep one order.
             let mut copy = crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(&bytes[start..]))?;
-            copy.stored = Some(format::digest(&bytes[start..]));
+            let digest = format::digest(&bytes[start..]);
+            bytes.reserve_exact(SEAL);
+            bytes.extend(digest.to_le_bytes());
+            copy.stored = Some(digest);
             Ok((bytes, copy))
         })();
         let (bytes, mut copy) = match encoded {
@@ -678,8 +719,7 @@ impl Recording {
             }
         };
         if let Some(dir) = self.file.parent()
-            && crate::util::private_dir(dir).is_ok()
-            && crate::util::write_atomic(&self.file, &bytes).is_ok()
+            && super::place(&self.file, |out| Ok(out.write_all(&bytes)?)).is_ok()
         {
             // Files named by the settings too (before one file per document) are never read again.
             let legacy = |name: &str| own_name(name) && name.len() == "document-.postcard".len() + HASH_DIGITS;
@@ -762,11 +802,10 @@ mod tests {
         // the save after the judgement
         std::fs::write(&part, saved).expect("part");
         let stored = d.join("stored.postcard");
-        renew(&stored, Label { version: VERSION, document: None }, head, 7, edits, b"rest");
+        renew(&stored, &Label { version: VERSION, document: None }, head, 7, edits, b"rest");
         let bytes = std::fs::read(&stored).expect("stored");
-        let (_, rest): (Label, _) = postcard::take_from_bytes(&bytes).expect("label");
-        let (head, rest): (Head, _) = postcard::take_from_bytes(rest).expect("head");
-        assert_eq!(rest, b"rest");
+        let (_, head, at) = split_head(&stored, &bytes).expect("a sealed head");
+        assert_eq!(&bytes[at..], b"rest");
         assert_eq!(head.texts[0].1, judged);
         assert!(!head.reads[0].holds(), "the stored run holds for a text nobody judged");
         let _ = std::fs::remove_dir_all(&d);

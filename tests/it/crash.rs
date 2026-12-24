@@ -203,16 +203,19 @@ $$\left(\frac{a}{b}\right)\eqno(1)$$ \vskip 1pt plus 1fil \penalty-10000",
 \newcommand\w[2][o]{#1#2}\w[\w{x}]{\textbf{y}}\begin{center}\w{z}\end{center}",
 ];
 
-/// Runs `sources` in order on a 2 MiB thread, failing on the first internal error. An overflowing stack
-/// ends the test binary: the source it ran is in [`last`].
+/// Runs `sources` in order on a 2 MiB thread, each as a user's file is: under its path, so what the run asks the disk
+/// is logged, on a cache of the test's own. Fails on an internal error. An overflowing stack ends the test binary: the
+/// source it ran is in [`last`]. Bug pinned: without a path no run kept a log, so no test here met a question asked
+/// while the log was held, which ended every document with a missing `\input`.
 fn runs_in_process(name: &str, cfg: Config, sources: Vec<(String, String)>) {
     let (path, name) = (last(name), name.to_string());
+    let cfg = crate::support::alone(cfg);
     let run = move || {
         let mut died = Vec::new();
         for (label, source) in sources {
             std::fs::write(&path, &source).expect("the source being run is kept");
             let start = Instant::now();
-            let analysis = Machine::analyze(&source, None, &cfg);
+            let analysis = Machine::analyze(&source, Some(&path), &cfg);
             if start.elapsed() > SLOW {
                 eprintln!("crash::{name} {label}: {:.1?}", start.elapsed());
             }
@@ -372,7 +375,7 @@ fn a_run_reports_the_same_under_any_ulimit() {
 }
 
 /// What a child process must not say: each is a crash satex did not contain.
-const DEATHS: [&str; 5] =
+pub(crate) const DEATHS: [&str; 5] =
     ["panicked at", "has overflowed its stack", "memory allocation of", "internal-error", "satex hit a bug"];
 
 /// [`child`] on a 2 MiB stack: its stdout.
@@ -651,3 +654,141 @@ fn benchmarks_survive(k: usize) {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 parts!(the_benchmark_documents_survive_lint => benchmarks_survive);
+
+/// The ways a document asks for a file, `%` being its name without an ending, and that ending.
+const ASKS: [(&str, &str); 14] = [
+    ("\\input{%}", "tex"),
+    ("\\include{%}", "tex"),
+    ("\\InputIfFileExists{%.tex}{}{}", "tex"),
+    ("\\IfFileExists{%.tex}{yes}{no}", "tex"),
+    ("\\openin5=%.tex \\ifeof5\\else\\read5 to\\x\\fi\\closein5", "tex"),
+    ("\\verbatiminput{%.tex}", "tex"),
+    ("\\lstinputlisting{%.tex}", "tex"),
+    ("\\includegraphics{%}", "png"),
+    ("\\includegraphics{%.jpg}", "jpg"),
+    ("\\includegraphics{%.pdf}", "pdf"),
+    ("\\font\\y=% \\y x", "tfm"),
+    ("\\bibliographystyle{%}", "bst"),
+    ("\\bibliography{%}", "bib"),
+    ("\\pdfximage{%.pdf}", "pdf"),
+];
+
+/// What stands where the document asks for a file: put there under its path, for its ending.
+type State = (&'static str, fn(&Path, &str));
+
+/// The first bytes of a sound file with the ending `ext`, before anything it counts on.
+fn beginning(ext: &str) -> Vec<u8> {
+    match ext {
+        "png" => b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\xff\xff".to_vec(),
+        "jpg" => b"\xff\xd8\xff\xe0\xff\xffJFIF\0\xff\xc0\0\x03".to_vec(),
+        "pdf" => b"%PDF-1.5\n1 0 obj<</Type/Pages/MediaBox[0 0 1".to_vec(),
+        "tfm" => vec![0xff; 30],
+        "bib" => b"@string{a = \"b\" # @article{\xc3, author = {X and {".to_vec(),
+        "bst" => b"ENTRY { a } {} { FUNCTION {".to_vec(),
+        _ => b"\\iffalse \\def\\a#1{ $ \\begin{x} ^^".to_vec(),
+    }
+}
+
+const STATES: [State; 6] = [
+    ("missing", |_, _| {}),
+    ("in another case", |at, ext| {
+        let name = at.file_name().expect("a name").to_string_lossy().to_uppercase();
+        std::fs::write(at.with_file_name(name), beginning(ext)).expect("a file");
+    }),
+    ("a folder", |at, _| std::fs::create_dir_all(at).expect("a folder")),
+    ("empty", |at, _| std::fs::write(at, b"").expect("a file")),
+    ("no text", |at, _| std::fs::write(at, [0xc3, 0x28, 0, 0xff, 0xfe, b'\\', 0xf0, 0x9f]).expect("a file")),
+    ("cut short", |at, ext| std::fs::write(at, beginning(ext)).expect("a file")),
+];
+
+/// Intuition: a document names files that are not there, or not what they say they are, whenever its author adds a
+/// chapter, renames a picture or copies half a project. Each way of asking for a file meets each such file, as users
+/// run satex: on a cache, cold and then warm with the same report, and in an editor through edits. Bug pinned: the
+/// question whether a missing `\input` stands there in another case was asked while the run's log was held, so every
+/// such document ended in "satex hit a bug".
+fn unfound_files_survive(k: usize) {
+    if !installed() {
+        return;
+    }
+    let mut failed = Vec::new();
+    for (state, make) in crate::part(STATES.into_iter(), k) {
+        let tag = format!("crash-files-{}", state.replace(' ', "-"));
+        let dir = folder(&tag, None);
+        let mut body = String::new();
+        for (i, (ask, ext)) in ASKS.iter().enumerate() {
+            let name = format!("part{i}");
+            make(&dir.join(format!("{name}.{ext}")), ext);
+            body += &format!("Text {i}. {}\n\n", ask.replace('%', &name));
+        }
+        let text = format!(
+            "\\documentclass{{article}}\n\\usepackage{{graphicx,verbatim,listings}}\n\\begin{{document}}\n{body}\\end{{document}}\n"
+        );
+        failed.extend(warm(&dir, &text, &[]).err().map(|why| format!("{state}, the preamble: {why}")));
+        std::fs::write(dir.join("main.tex"), &text).expect("the document");
+        let args = ["lint", "-f", "main.tex", "--format", "json", "--set", CHILD_SECONDS, "--set", "clock=2026-01-01"];
+        match (survives(&dir, &args, ""), survives(&dir, &args, "")) {
+            (Ok(cold), Ok(warm)) if cold == warm => {}
+            (Ok(_), Ok(_)) => failed.push(format!("{state}: the second run reports otherwise")),
+            (cold, warm) => {
+                failed.extend([cold.err(), warm.err()].into_iter().flatten().map(|w| format!("{state}: {w}")))
+            }
+        }
+        // a line before the first question, one between two, and one name that is no longer asked for
+        let edits = [
+            text.replacen("Text 0", "More text. Text 0", 1),
+            text.replacen("Text 7", "Some $x$ more. Text 7", 1),
+            text.replacen("part0", "elsewhere", 1),
+        ];
+        failed.extend(session(&dir, &text, &edits).err().map(|why| format!("{state}, a session: {why}")));
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+parts!(files_that_are_not_what_they_are_asked_for_survive => unfound_files_survive);
+
+/// Intuition: what a cache holds may be what is wrong, so a run on it that hits a bug goes once more without it, and a
+/// run a bug ended is an answer to no later question. Bugs pinned: a run that crashed was stored and served again until
+/// the document changed, and what crashed it stayed in use.
+#[test]
+fn a_bug_met_on_a_cache_is_tried_without_it_and_never_stored() {
+    use satex::analysis::machine::{Analysis, BUGS, RUN_CUT_AFTER};
+    if !installed() {
+        return;
+    }
+    let dir = folder("crash-retried", None);
+    let mut cfg = config();
+    (cfg.cache.dir, cfg.limits.build_runs) = (Some(dir.join("cache")), 1);
+    crate::support::seed_kernel(&cfg);
+    let at = dir.join("main.tex");
+    // each text its own: the stored run of the one before does not answer
+    let run = |mark: &str, lines: usize| {
+        let body = "\\loop\\advance\\count255 1 \\ifnum\\count255<9 \\repeat\\count255 0 x\\par\n".repeat(lines);
+        let source =
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n{mark}\n{body}\\ref{{none}}\\end{{document}}\n");
+        std::fs::write(&at, &source).expect("the document");
+        Machine::analyze(&source, Some(&at), &cfg)
+    };
+    let of_document = |a: &Analysis| -> Vec<String> {
+        a.package_caches.iter().filter(|(name, ..)| name == "document").map(|(.., state)| state.clone()).collect()
+    };
+    let said =
+        |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code.to_string(), d.message.clone())).collect::<Vec<_>>();
+    const LINES: usize = 60;
+    let (sound, empty) = (run("one", LINES), run("one", 0));
+    assert!(!sound.crashed());
+    // past the class, which is served from its cache, and well before the end
+    RUN_CUT_AFTER.set(sound.steps - (sound.steps - empty.steps) / 2);
+    BUGS.set(1);
+    let again = run("two", LINES);
+    assert_eq!(BUGS.get(), 0, "the first run met the bug");
+    assert_eq!((again.crashed(), said(&again)), (false, said(&sound)), "the run without the caches stands");
+    BUGS.set(2);
+    let lost = run("three", LINES);
+    BUGS.set(0);
+    RUN_CUT_AFTER.set(0);
+    assert!(lost.crashed(), "both runs met it");
+    let after = run("three", LINES);
+    assert!(!after.crashed(), "a run anew, not the lost one");
+    let states = of_document(&after);
+    assert!(states.iter().any(|s| s == "stored") && !states.iter().any(|s| s == "cached"), "{states:?}");
+    assert!(of_document(&run("three", LINES)).iter().any(|s| s == "cached"), "which is served");
+}

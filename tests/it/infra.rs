@@ -129,7 +129,9 @@ fn a_file_name_commands_no_runner() {
     };
     let direct = crate::support::satex().args(["lint", "--format", "github"]).current_dir(&dir).output().unwrap();
     assert_eq!(commands(&direct.stderr), 0, "{}", said(&direct));
-    tool(&dir, "satex", &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_satex")));
+    let user = crate::support::user_config();
+    let run = format!("XDG_CONFIG_HOME='{}' exec '{}' \"$@\"", user.display(), env!("CARGO_BIN_EXE_satex"));
+    tool(&dir, "satex", &run);
     let cache = crate::support::test_cache();
     for format in ["github", "text"] {
         let env = [("SATEX_CACHE", cache.to_str().unwrap()), ("SATEX_NO_SETUP", "1"), ("INPUT_FORMAT", format)];

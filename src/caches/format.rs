@@ -646,31 +646,27 @@ impl StoreLock {
     }
 }
 
-/// The build locks this process holds.
-static HELD: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
-
 /// A held [`build_lock`]: released on drop or process death.
 pub(crate) struct BuildLock(#[allow(dead_code)] std::fs::File, PathBuf);
 
 impl Drop for BuildLock {
     fn drop(&mut self) {
-        crate::util::lock(&HELD).remove(&self.1);
+        crate::util::lock(&crate::util::building::HELD).remove(&self.1);
     }
 }
 
 /// Held while this process builds `target`; others missing it wait, then read what this one stored.
 /// `None` where the file system has no locks, or this process already holds it: a second open would wait on itself forever.
 ///
-/// The wait ends `wait` after the last sign of life of the build ([`still_building`]), and the run builds itself. No step
+/// The wait ends `wait` after the last sign of life of the build ([`crate::util::building::still_building`]), and the run builds itself. No step
 /// budget sees a wait, so one for a hung build could last forever.
 pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<BuildLock> {
     let path = target.with_extension("building.lock");
-    if !crate::util::lock(&HELD).insert(path.clone()) {
+    if !crate::util::lock(&crate::util::building::HELD).insert(path.clone()) {
         return None;
     }
     let Ok(file) = crate::util::open_rw(&path, true) else {
-        crate::util::lock(&HELD).remove(&path);
+        crate::util::lock(&crate::util::building::HELD).remove(&path);
         return None;
     };
     let lock = BuildLock(file, path);
@@ -682,21 +678,6 @@ pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<Bui
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             done => return done.ok().map(|()| lock),
-        }
-    }
-}
-
-/// A build goes on: the runs waiting for it see its lock file touched, once a second at most.
-pub(crate) fn still_building() {
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    let mut last = crate::util::lock(&LAST);
-    if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1)) {
-        return;
-    }
-    *last = Some(std::time::Instant::now());
-    for path in crate::util::lock(&HELD).iter() {
-        if let Ok(file) = crate::util::open_rw(path, false) {
-            let _ = file.set_modified(std::time::SystemTime::now());
         }
     }
 }
@@ -836,19 +817,9 @@ pub fn package_caches(directory: &Path) -> (usize, u64) {
     tally(cache_entries(directory).filter(|(n, ..)| n.starts_with("package-") && n.ends_with(".postcard")))
 }
 
-/// Whether `bytes` decode as a kernel cache, the texts' digest included.
-pub fn decodes(bytes: &[u8]) -> bool {
-    unsealed(bytes).is_ok_and(|b| postcard::from_bytes::<Format>(b).is_ok())
-}
-
-/// A kernel cache's contents without the digest at its end. A flipped bit may still decode, to numbers that lead
-/// out of their tables.
-fn unsealed(bytes: &[u8]) -> Result<&[u8], String> {
-    let (bytes, digest) = bytes.split_last_chunk::<8>().ok_or("the cache is cut short")?;
-    match bytes_hash(bytes) == u64::from_le_bytes(*digest) {
-        true => Ok(bytes),
-        false => Err("the cache is damaged".into()),
-    }
+/// Whether `bytes`, read from `file`, decode as a kernel cache, the texts' digest included.
+pub fn decodes(file: &Path, bytes: &[u8]) -> bool {
+    super::unsealed(file, bytes).is_ok_and(|b| postcard::from_bytes::<Format>(b).is_ok())
 }
 
 /// Clear satex caches to re-index on next run.
@@ -955,8 +926,8 @@ impl Format {
             std::io::ErrorKind::NotFound => miss_reason(dir, &path),
             _ => format!("{}: {e}", path.display()),
         })?;
-        let mut format: Format =
-            postcard::from_bytes(unsealed(&bytes)?).map_err(|e| format!("cannot decode the cache: {e}"))?;
+        let mut format: Format = postcard::from_bytes(super::unsealed(&path, &bytes)?)
+            .map_err(|e| format!("cannot decode the cache: {e}"))?;
         for ((file, _), hash) in format.files.iter_mut().zip(&format.hashes) {
             *file = roots.decode(file);
             if content_hash(Path::new(file)) != *hash {
@@ -985,12 +956,10 @@ impl Format {
             return Ok(());
         }
         crate::util::private_dir(dir)?;
-        let mut bytes = postcard::to_allocvec(self).map_err(|e| std::io::Error::other(e.to_string()))?;
-        bytes.extend(bytes_hash(&bytes).to_le_bytes());
         save_hashes(dir);
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };
-        crate::util::write_atomic(&target, &bytes)?;
+        super::store(&target, |out| Ok(postcard::to_io(self, out).map(drop)?)).map_err(std::io::Error::other)?;
         prune_family(dir, &family(source, engine), cache_key(), keep);
         Ok(())
     }

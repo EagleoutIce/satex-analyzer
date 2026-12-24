@@ -879,7 +879,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
                     let tx = tx.clone();
                     let queue = &queue;
                     s.spawn(move || {
-                        while let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
+                        for job in std::iter::from_fn(|| crate::util::lock(queue).pop_front()) {
                             if tx.send(run(job)).is_err() {
                                 break;
                             }

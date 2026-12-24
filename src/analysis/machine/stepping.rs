@@ -527,6 +527,10 @@ impl<'a> Machine<'a> {
             self.limit_reached("vertices", at.unwrap_or_default());
         }
         crate::util::beat();
+        if BUGS.get() > 0 && !self.reading_format() && self.out.steps >= RUN_CUT_AFTER.get() {
+            BUGS.set(BUGS.get() - 1);
+            panic!("planted by a test");
+        }
         let facts = &self.out.facts;
         let used = facts.defs.len() + facts.expansions.len() + facts.occurrences.len();
         let max_steps = self.budget.unwrap_or(self.cfg.limits.steps);

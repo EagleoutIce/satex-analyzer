@@ -7,6 +7,7 @@
 //! A reader shows it as provisional until the run's end replaces it.
 
 use super::{Analysis, LimitHit, Machine};
+use crate::util::slot::Held;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -38,7 +39,7 @@ pub fn streaming<T>(then: Stream, f: impl FnOnce() -> T) -> T {
 
 /// A run handing on prefixes: its main file and text, when the next is due, the last prefix's line,
 /// the step the clock was last read at before it was due, the step the run began or resumed at, and the lines
-/// edited since the last run.
+/// edited since the last run, and [`ARMED`] for as long as it hands them on.
 pub(super) struct Streaming(
     crate::engine::tex::FileId,
     Rc<str>,
@@ -47,6 +48,8 @@ pub(super) struct Streaming(
     u64,
     u64,
     Option<Edited>,
+    // held, not read
+    #[allow(dead_code)] Held<bool, std::thread::LocalKey<std::cell::Cell<bool>>>,
 );
 
 /// The file edited since the last run, its first and last changed line.
@@ -72,11 +75,14 @@ impl Analysis {
 impl Machine<'_> {
     /// The document's run begins, after the edit `edited`: its prefixes go to who asked for them ([`streaming`]).
     pub(super) fn stream(&mut self, id: crate::engine::tex::FileId, source: &str, edited: Option<Edited>) {
-        let on = self.cfg.stream.enabled && STREAM.with_borrow(Option::is_some) && !ARMED.replace(true);
+        let on = self.cfg.stream.enabled && STREAM.with_borrow(Option::is_some) && !ARMED.get();
         let due = Instant::now() + Duration::from_millis(self.cfg.stream.after_ms);
         let looked = self.out.steps.wrapping_sub(super::CHECK_INTERVAL);
-        self.checkpoints.stream =
-            on.then(|| Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, self.out.steps, edited)));
+        let steps = self.out.steps;
+        self.checkpoints.stream = on.then(|| {
+            let armed = Held::new(&ARMED, true);
+            Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, steps, edited, armed))
+        });
     }
 
     /// TeX's error at `at`. On an edited line it is what the edit's author waits for: a prefix is due once
@@ -97,9 +103,7 @@ impl Machine<'_> {
 
     /// The run [`Machine::stream`] armed is over.
     pub(super) fn stream_end(&mut self) {
-        if self.checkpoints.stream.take().is_some() {
-            ARMED.set(false);
-        }
+        self.checkpoints.stream = None;
     }
 
     /// Whether a prefix is due: its time has come, and the run reads another line of a project file than

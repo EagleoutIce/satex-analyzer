@@ -898,13 +898,9 @@ const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-lab
 /// and command line are the user's word, and what they switch off is gone. So is what a folder the user trusts
 /// switches off ([`crate::project::trust::trusted`]). One any other document or project switched off stays among
 /// the findings with this field: no document hides what it does. `settings`: see [`kept_out`].
-pub const SUPPRESSED: &str = "suppressed";
+pub use crate::queries::query::{SUPPRESSED, suppressed};
 /// The [`SUPPRESSED`] of [`kept_out`].
 pub const SETTINGS: &str = "settings";
-
-pub fn suppressed(record: &Record) -> bool {
-    record.contains_key(SUPPRESSED)
-}
 
 fn is_security(record: &Record) -> bool {
     record.get("category").and_then(|v| v.as_str()) == Some(Category::Security.as_str())

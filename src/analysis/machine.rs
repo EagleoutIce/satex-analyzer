@@ -200,6 +200,9 @@ thread_local! {
     /// For tests: [`RUN_CUT`]'s run goes on until it took this many steps.
     #[doc(hidden)]
     pub static RUN_CUT_AFTER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// For tests: so many runs hit a bug of satex once they took [`RUN_CUT_AFTER`] steps.
+    #[doc(hidden)]
+    pub static BUGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// Whether the run on this thread is the one [`RUN_CUT`] names.
     static CUT_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -370,10 +373,7 @@ thread_local! {
 
 /// `f`, whose runs on this thread count their work per source line.
 pub fn counting<T>(f: impl FnOnce() -> T) -> T {
-    let was = COUNTING.replace(true);
-    let out = f();
-    COUNTING.set(was);
-    out
+    crate::util::slot::within(&COUNTING, true, f).0
 }
 
 /// Whether a run started here counts its work per source line.
@@ -796,6 +796,9 @@ const PAUSE_MASK: u64 = (1 << 10) - 1;
 /// Collection sizes change slowly: checking them on every token would cost more than it saves.
 const CHECK_INTERVAL: u64 = 256;
 
+/// The finding that names a bug of satex.
+const BUG: &str = "internal-error";
+
 /// How many tokens of an input list a call's shape hashes: an identity
 /// key, not a limit on what runs.
 const SHAPE_TOKENS: usize = 64;
@@ -984,6 +987,12 @@ impl Analysis {
     /// left the build's passes unsettled.
     pub fn stopped(&self) -> bool {
         self.exhausted || self.limits.iter().any(|l| matches!(l.key, "seconds" | "memory"))
+    }
+
+    /// Whether a bug of satex ended the run ([`Machine::run_guarded`]): nothing is kept of it, no later run goes on
+    /// from it.
+    pub fn crashed(&self) -> bool {
+        self.facts.diagnostics.iter().any(|d| d.code == BUG)
     }
 
     /// Whether `\includeonly` selects parts (`\if@partsw` is not `\iffalse`).

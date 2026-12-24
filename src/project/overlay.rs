@@ -5,6 +5,7 @@
 use crate::caches::format::content_hash;
 use crate::fixed::HashMap;
 use crate::util::digest::bytes_hash;
+use crate::util::slot::Held;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -131,6 +132,11 @@ pub fn log(on: bool) -> Vec<Read> {
     LOG.with_borrow_mut(|log| std::mem::replace(log, on.then(Vec::new))).unwrap_or_default()
 }
 
+/// The log ([`log`]) is one run's while the result lives, and the one around it goes on after, however the run ends.
+pub(crate) fn own_log() -> impl Sized {
+    Held::new(&LOG, Some(Vec::new()))
+}
+
 /// Starts logging the reads of files outside the overlay on this thread,
 /// unless it is on already: whether it started.
 pub fn record() -> bool {
@@ -197,11 +203,8 @@ pub fn recorded() -> Vec<Read> {
 
 /// `f`, whose reads no log keeps: work beside a run, which what the run depends on leaves out.
 pub fn aside<T>(f: impl FnOnce() -> T) -> T {
-    let logs = (LOG.take(), OUTSIDE.take());
-    let out = f();
-    LOG.set(logs.0);
-    OUTSIDE.set(logs.1);
-    out
+    let _logs = (Held::new(&LOG, None), Held::new(&OUTSIDE, None));
+    f()
 }
 
 /// `f`, and what it read or looked for, the overlay's files included: what an answer it gives stands on. A log
@@ -569,6 +572,31 @@ pub fn remove(path: &Path) {
     FILES.with(|files| files.borrow_mut().remove(&key(path)));
 }
 
+/// Files that stand in the overlay while it lives, however the work they are for ends, and what stood there before.
+pub(crate) struct Placed(Vec<(PathBuf, Option<String>)>);
+
+/// Puts each text at its path until the result is dropped.
+pub(crate) fn placed<'a>(files: impl IntoIterator<Item = (&'a Path, String)>) -> Placed {
+    let mut out = Placed(Vec::new());
+    for (at, new) in files {
+        out.0.push((at.to_path_buf(), text(at)));
+        set(at, new);
+    }
+    out
+}
+
+impl Drop for Placed {
+    fn drop(&mut self) {
+        // the last first: a path put twice gets back what stood before both
+        for (at, was) in self.0.drain(..).rev() {
+            match was {
+                Some(text) => set(&at, text),
+                None => remove(&at),
+            }
+        }
+    }
+}
+
 /// `path`'s [`key`] where the overlay may hold it. A key keeps the file's own name, so most reads
 /// are told apart without resolving the directory, which costs a system call per component (in the
 /// browser a walk of the file system at every file a resumed run checks).
@@ -597,10 +625,7 @@ pub(crate) fn files() -> HashMap<PathBuf, String> {
 
 /// `f` with `files` as the overlay ([`files`]).
 pub(crate) fn with_files<T>(files: HashMap<PathBuf, String>, f: impl FnOnce() -> T) -> T {
-    let own = FILES.replace(files);
-    let out = f();
-    FILES.set(own);
-    out
+    crate::util::slot::within(&FILES, files, f).0
 }
 
 pub fn clear() {

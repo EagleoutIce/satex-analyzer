@@ -36,10 +36,7 @@ pub fn set_encoding(encoding: Encoding) {
 
 /// Run `f` under `encoding` and put the old one back.
 pub fn with<R>(encoding: Encoding, f: impl FnOnce() -> R) -> R {
-    let previous = ENCODING.with(|cell| cell.replace(encoding));
-    let result = f();
-    ENCODING.with(|cell| cell.set(previous));
-    result
+    crate::util::slot::within(&ENCODING, encoding, f).0
 }
 
 /// What XeTeX reads a byte no UTF-8 character starts with as.

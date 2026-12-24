@@ -194,7 +194,7 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
     }
     let mut rows = Vec::new();
     for (package, path, bytes) in &files {
-        let trees = std::fs::read(path).ok().and_then(|b| crate::analysis::machine::tree_sizes(&b)).unwrap_or_default();
+        let trees = crate::analysis::machine::tree_sizes(path).unwrap_or_default();
         if json {
             rows.push(serde_json::json!({
                 "package": package, "file": path.display().to_string(), "bytes": bytes,
@@ -334,23 +334,22 @@ pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &m
     Ok(())
 }
 
-/// `satex cache verify`: decode every kernel, package and document cache of this build, and remove
-/// the broken ones. Other builds' caches are counted, not read.
+/// `satex cache verify`: read every cache of this build, and remove the
+/// damaged ones. Other builds' caches are counted, not read.
 pub fn verify(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
     use crate::caches::{document, format};
     let directory = dir_of(cfg)?;
     let (mut sound, mut foreign, mut broken) = (0usize, 0usize, Vec::new());
     for (name, path, _) in format::cache_entries(&directory).filter(|(n, ..)| n.ends_with(".postcard")) {
-        let read = || std::fs::read(&path).unwrap_or_default();
         let whole = match () {
             _ if name.starts_with("document-") => document::decodes(&path),
-            _ if !name.starts_with("format-") && !name.starts_with("package-") => continue,
+            _ if !name.starts_with("format-") && !name.starts_with("package-") => crate::caches::whole(&path),
             _ if !format::is_current_cache(&name) => {
                 foreign += 1;
                 continue;
             }
-            _ if name.starts_with("format-") => format::decodes(&read()),
-            _ => crate::analysis::machine::tree_sizes(&read()).is_some(),
+            _ if name.starts_with("format-") => std::fs::read(&path).is_ok_and(|b| format::decodes(&path, &b)),
+            _ => crate::analysis::machine::tree_sizes(&path).is_some(),
         };
         match whole {
             true => sound += 1,
@@ -368,7 +367,7 @@ pub fn verify(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), Stri
         let _ = writeln!(out, "{value}");
     } else {
         for name in &broken {
-            let _ = writeln!(out, "{} {name}: does not decode", render::label("removed"));
+            let _ = writeln!(out, "{} {name}: damaged", render::label("removed"));
         }
         let _ = writeln!(
             out,

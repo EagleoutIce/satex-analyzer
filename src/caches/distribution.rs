@@ -46,6 +46,13 @@ pub struct Distribution {
     pub(crate) installation: Installation,
 }
 
+impl Distribution {
+    /// Where the installation's `tex` tree has the file `name`.
+    pub fn tex_file(&self, name: &str) -> Option<PathBuf> {
+        tex_file(&self.roots, name)
+    }
+}
+
 /// The installation print: how the trees were asked for, and what each was indexed from. A name the trees do
 /// not have is answered by their index, so no file's read shows that a package came. Whatever outlives its run
 /// (a stored run, a kept verdict, a checkpoint) holds the print its run began with and stands while that does.
@@ -217,9 +224,8 @@ pub fn discover(request: &Request) -> Trees {
     let cache = request.cache_dir();
     let (roots, discovery) = roots_for(request, cache.as_deref());
     // A process outlives its trees' files: what it kept is checked once per run, here.
-    if let Ok(mut entries) = cache_entries().lock() {
-        entries.retain(|(known, index)| known != &roots || index.stamps.iter().all(TreeStamp::stands));
-    }
+    crate::util::lock(cache_entries())
+        .retain(|(known, index)| known != &roots || index.stamps.iter().all(TreeStamp::stands));
     let (index, index_cached) = index_for(&roots, cache.as_deref());
     let index_cache = cache.as_deref().map(|dir| index_cache_file(dir, &roots));
     let distribution = Distribution {
@@ -526,10 +532,9 @@ fn write_cached_index(dir: &Path, roots: &[PathBuf], files: Files) -> Files {
 /// One process usually analyzes against one installation, so the last index is kept rather than rebuilt per run.
 /// A cache file keeps it between runs: indexing a full TeX Live costs far more than reading it back.
 fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
-    if let Ok(entries) = cache_entries().lock()
-        && let Some((_, index)) = entries.iter().find(|(known, _)| known == roots)
-    {
-        return (index.clone(), true);
+    let held = crate::util::lock(cache_entries()).iter().find(|(known, _)| known == roots).map(|(_, i)| i.clone());
+    if let Some(index) = held {
+        return (index, true);
     }
     if let Some(dir) = cache
         && let Some(index) = read_cached_index(dir, roots)
@@ -595,7 +600,8 @@ fn cache_entries() -> &'static Mutex<Cached> {
 const REMEMBERED: usize = 4;
 
 fn remember(cache: &Mutex<Cached>, roots: &[PathBuf], index: &Index) {
-    if let Ok(mut entries) = cache.lock() {
+    {
+        let mut entries = crate::util::lock(cache);
         entries.push((roots.to_vec(), index.clone()));
         if entries.len() > REMEMBERED {
             entries.remove(0);

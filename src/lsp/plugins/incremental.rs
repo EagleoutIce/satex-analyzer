@@ -268,12 +268,10 @@ static COUNTS: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 pub(in crate::lsp) fn count(name: &'static str) {
-    if let Ok(mut counts) = COUNTS.lock() {
-        *counts.entry(name).or_default() += 1;
-    }
+    *crate::util::lock(&COUNTS).entry(name).or_default() += 1;
 }
 
 /// `reused <plugin> <times>` lines.
 pub(in crate::lsp) fn counts() -> Vec<String> {
-    COUNTS.lock().map(|c| c.iter().map(|(n, k)| format!("reused {n} {k}")).collect()).unwrap_or_default()
+    crate::util::lock(&COUNTS).iter().map(|(n, k)| format!("reused {n} {k}")).collect()
 }

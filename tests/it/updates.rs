@@ -171,6 +171,7 @@ fn a_record_cannot_choose_where_its_archive_comes_from() {
         );
         std::fs::write(dir.join("ctan/demo.json"), record).unwrap();
         std::fs::create_dir_all(dir.join("base")).unwrap();
+        cfg.updates.changes = true;
         cfg.updates.archives = vec![format!("{}{{path}}", satex::util::url::file_url(&dir.join(base)))];
         let row = demo(&dir, &cfg);
         assert!(field(&row, "note").contains("no archive of the release"), "{tag}: {row:?}");

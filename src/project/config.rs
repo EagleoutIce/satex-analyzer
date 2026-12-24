@@ -4105,9 +4105,8 @@ pub(crate) fn warn(notice: String) {
 
 /// What `f` gives and every notice [`warn`] got meanwhile, also one said before.
 pub(crate) fn warned<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
-    let outer = WARNED.replace(Some(Vec::new()));
-    let out = f();
-    (out, WARNED.replace(outer).unwrap_or_default())
+    let (out, said) = crate::util::slot::within(&WARNED, Some(Vec::new()), f);
+    (out, said.unwrap_or_default())
 }
 
 thread_local! {
@@ -4147,9 +4146,7 @@ pub(crate) fn user_size<S: serde::Serializer>(size: &bytesize::ByteSize, seriali
 pub fn user_keys() -> &'static [String] {
     static KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| {
-        MARKING.set(true);
-        let keys = keys();
-        MARKING.set(false);
+        let (keys, _) = crate::util::slot::within(&MARKING, true, keys);
         keys.into_iter().filter(|(_, v)| v == USER_ONLY).map(|(key, _)| key).collect()
     })
 }

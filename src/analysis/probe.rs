@@ -395,7 +395,7 @@ fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
     if matches!(analysis.env.meaning(sym).prim(), Some(crate::engine::builtins::Primitive::If(_))) {
         return Some(None);
     }
-    Some(analysis.probes.lock().ok()?.get(&(sym, at))?.found.clone())
+    Some(crate::util::lock(&analysis.probes).get(&(sym, at))?.found.clone())
 }
 
 /// What `sym` takes at state `at`, computed once per name and view.
@@ -494,7 +494,7 @@ pub(crate) struct Standing(std::cell::RefCell<crate::fixed::HashMap<(std::path::
 
 impl Standing {
     pub(crate) fn between(old: &Analysis, new: &Analysis) -> Option<Standing> {
-        let any = old.probes.lock().is_ok_and(|p| !p.is_empty()) || old.faults.lock().is_ok_and(|f| !f.is_empty());
+        let any = !crate::util::lock(&old.probes).is_empty() || !crate::util::lock(&old.faults).is_empty();
         let same = || {
             old.distribution.installation == new.distribution.installation
                 && old.settings.analysis_key() == new.settings.analysis_key()
@@ -509,12 +509,14 @@ impl Standing {
 
     /// Hands `new` the answers of `old` that `bound` takes too: by state, and what they read.
     fn hand(&self, old: &Analysis, new: &Analysis, bound: impl Fn(State, Option<&Reads>) -> bool) {
-        if let (Ok(from), Ok(mut to)) = (old.probes.lock(), new.probes.lock()) {
+        {
+            let (from, mut to) = (crate::util::lock(&old.probes), crate::util::lock(&new.probes));
             for (key, kept) in from.iter().filter(|((_, at), k)| bound(*at, k.reads.as_ref()) && self.holds(k)) {
                 to.entry(*key).or_insert_with(|| kept.clone());
             }
         }
-        if let (Ok(from), Ok(mut to)) = (old.faults.lock(), new.faults.lock()) {
+        {
+            let (from, mut to) = (crate::util::lock(&old.faults), crate::util::lock(&new.faults));
             for (sym, kept) in from.iter().filter(|(_, k)| bound(State::End, k.reads.as_ref()) && self.holds(k)) {
                 to.entry(*sym).or_insert_with(|| kept.clone());
             }
@@ -536,10 +538,8 @@ fn remember<K: std::hash::Hash + Eq, V, S: std::hash::BuildHasher>(
     key: K,
     found: V,
 ) {
-    if whole(cfg)
-        && let Ok(mut cache) = cache.lock()
-    {
-        cache.insert(key, found);
+    if whole(cfg) {
+        crate::util::lock(cache).insert(key, found);
     }
 }
 
@@ -652,7 +652,7 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
     use crate::analysis::roles::{KeyKind, RoleKind, Ty};
     use crate::engine::builtins::LoadKind;
     let name = analysis.interner.name(sym).to_string();
-    if let Some(found) = analysis.probed_roles.lock().ok().and_then(|c| c.get(&name).cloned()) {
+    if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name).cloned() {
         return found;
     }
     let cfg = sandbox_config(&analysis.settings);
@@ -688,7 +688,7 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
 
 /// Whether a call of `sym` looks an argument's text up as a key: one probe call with a marker there, after `groups`
 /// (the call's arguments before it), and whether the code formed a key store's name of it
-/// ([`crate::queries::query::key_stored`]). True where the run cannot say (no meaning, no budget).
+/// ([`key_stored`]). True where the run cannot say (no meaning, no budget).
 pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bool {
     use crate::analysis::roles::{KeyKind, Role, RoleKind, Ty};
     const MARKER: &str = "satexprobekey";
@@ -698,7 +698,7 @@ pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bo
     let close = if open == '[' { ']' } else { '}' };
     let text = format!("{groups}{open}{MARKER}{close}{}", "{x}".repeat(TAIL));
     let name = format!("{}{text}", analysis.interner.name(sym));
-    if let Some(found) = analysis.probed_roles.lock().ok().and_then(|c| c.get(&name).cloned()) {
+    if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name).cloned() {
         return !found.is_empty();
     }
     let cfg = sandbox_config(&analysis.settings);
@@ -707,7 +707,7 @@ pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bo
     let names = &machine.out.interner;
     let store = (analysis.interner.len() as u32..names.len() as u32).find_map(|i| {
         let (prefix, suffix) = names.name(Sym(i)).split_once(MARKER)?;
-        crate::queries::query::key_stored(analysis, prefix).then(|| (prefix.to_string(), suffix.to_string()))
+        key_stored(analysis, prefix).then(|| (prefix.to_string(), suffix.to_string()))
     });
     let kind = RoleKind::Type(Ty::Key(KeyKind::Option));
     let found: Vec<Role> = store.map(|(prefix, suffix)| Role { arg: 0, kind, prefix, suffix }).into_iter().collect();
@@ -824,7 +824,7 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
 /// (a `\def`'s parameter text) gives none: no guess.
 pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
     let cfg = sandbox_config(&analysis.settings);
-    let kept = |sym| Some(analysis.faults.lock().ok()?.get(&sym)?.found.clone());
+    let kept = |sym| Some(crate::util::lock(&analysis.faults).get(&sym)?.found.clone());
     let base = Base::of(&cfg, analysis, State::End);
     // the document's body, where each call starts, and what getting there read
     let body = std::cell::LazyCell::new(|| {
@@ -881,7 +881,7 @@ fn call_fault(
     let shape = shape.ok_or(("what it takes could not be found", false))?;
     let watch = call(&shape.spec.items).ok_or(("an argument it takes has no unknown spelling", false))?;
     // the shape's own reads: it may have been known before
-    if let Some(kept) = base.analysis.probes.lock().ok().as_ref().and_then(|p| p.get(&(sym, base.at)))
+    if let Some(kept) = crate::util::lock(&base.analysis.probes).get(&(sym, base.at))
         && let Some(read) = &kept.reads
     {
         reads.join(read);
@@ -979,10 +979,8 @@ pub fn unchecked(gap: Unchecked) {
 
 /// `f`, and what it left unchecked ([`unchecked`]).
 pub fn collecting<T>(f: impl FnOnce() -> T) -> (T, Vec<Unchecked>) {
-    let outer = UNCHECKED.replace(Some(Vec::new()));
-    let out = f();
-    let gaps = UNCHECKED.replace(outer).unwrap_or_default();
-    (out, gaps)
+    let (out, gaps) = crate::util::slot::within(&UNCHECKED, Some(Vec::new()), f);
+    (out, gaps.unwrap_or_default())
 }
 
 /// Whether the clock left something unchecked since the last ask.
@@ -993,7 +991,7 @@ pub fn clocked() -> bool {
 /// What calling `sym` alone raises outside any environment (`None`), and inside each [`candidate_environments`]
 /// worth trying: the run's own kernel code, not a guess. Cached per name.
 pub fn probe_contexts(analysis: &Analysis, sym: Sym) -> Vec<(Option<Sym>, Option<String>)> {
-    if let Some(found) = analysis.context_probes.lock().ok().and_then(|p| p.get(&sym).cloned()) {
+    if let Some(found) = crate::util::lock(&analysis.context_probes).get(&sym).cloned() {
         return found;
     }
     let spent = Spent::of(&analysis.settings);
@@ -1554,6 +1552,38 @@ fn default(given: &Watch, plain: &Watch, at: usize) -> Option<String> {
     let text = left_out.text.as_deref()?;
     let marker = matches!(text.trim(), r"\NoValue" | r"\c_novalue_tl");
     (left_out.positions.is_empty() && !text.trim().is_empty() && !marker).then(|| text.trim_end().to_string())
+}
+
+/// Whether a name starting with `prefix` stores a key: pgfkeys' `pgfk@⟨path⟩`, l3keys' `key code > `, or a keyval
+/// store's `⟨store⟩⟨family⟩@` with keys in it.
+pub(crate) fn key_stored(analysis: &Analysis, prefix: &str) -> bool {
+    if prefix.starts_with("pgfk@") || prefix.starts_with("key code > ") {
+        return true;
+    }
+    let store = prefix.split_inclusive('@').next().unwrap_or_default();
+    let setter = if store == "KV@" { "setkeys".to_string() } else { format!("{store}setkeys") };
+    prefix.len() > store.len()
+        && prefix.ends_with('@')
+        && analysis.interner.lookup(&setter).is_some_and(|s| analysis.env.is_defined(s))
+        && analysis.facts.defs.iter().filter(|def| def.mac.is_some()).any(|def| {
+            analysis.interner.name(def.name).strip_prefix(prefix).is_some_and(|key| is_key(analysis, prefix, key))
+        })
+}
+
+/// Whether `key`, the rest of a name after its keyval `store`, is a key and no helper of one.
+pub(crate) fn is_key(analysis: &Analysis, store: &str, key: &str) -> bool {
+    !key.is_empty() && !key.contains('@') && !is_if_setter(analysis, store, key)
+}
+
+/// Whether `⟨store⟩⟨name⟩` is the `true` or `false` setter `\newif` made for the switch
+/// `\if⟨store⟩⟨stem⟩`, not a key: xkeyval's `\define@boolkey` makes `\ifKV@fam@key` beside
+/// `\KV@fam@key`, pgfkeys' `.is if` the same under `\pgfk@`.
+pub(crate) fn is_if_setter(analysis: &Analysis, store: &str, name: &str) -> bool {
+    ["true", "false"].iter().any(|suffix| {
+        name.strip_suffix(suffix).is_some_and(|stem| {
+            analysis.interner.lookup(&format!("if{store}{stem}")).is_some_and(|s| analysis.env.is_defined(s))
+        })
+    })
 }
 
 #[cfg(test)]

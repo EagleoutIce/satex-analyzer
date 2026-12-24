@@ -500,7 +500,7 @@ impl<'a> Machine<'a> {
 
     #[cold]
     fn progress_due(&mut self, steps: u64) {
-        crate::caches::format::still_building();
+        crate::util::building::still_building();
         // Progress shows regardless of `--verbose`: of the one-time caching
         // work, or else of the document. A written line replayed for what
         // it names is no part of that.

@@ -44,7 +44,7 @@ fn declared(path: &std::path::Path) -> Declared {
     static READ: Mutex<BTreeMap<u64, Declared>> = Mutex::new(BTreeMap::new());
     crate::project::overlay::noted(path);
     let print = crate::project::overlay::fingerprint(path);
-    if let Some(found) = READ.lock().ok().and_then(|r| r.get(&print).cloned()) {
+    if let Some(found) = crate::util::lock(&READ).get(&print).cloned() {
         return found;
     }
     let text = crate::project::overlay::read_to_string(path).unwrap_or_default();
@@ -65,9 +65,7 @@ fn declared(path: &std::path::Path) -> Declared {
             out.push((dialect, name.trim().to_string()));
         }
     }
-    if let Ok(mut r) = READ.lock() {
-        r.insert(print, out.clone());
-    }
+    crate::util::lock(&READ).insert(print, out.clone());
     out
 }
 

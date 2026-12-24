@@ -226,7 +226,7 @@ fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
     type Known = (u64, Option<Arc<Catalogue>>);
     static READ: Mutex<Option<HashMap<PathBuf, Known>>> = Mutex::new(None);
     let print = crate::project::overlay::fingerprint(&base.join("tlpkg/texlive.tlpdb"));
-    let mut read = READ.lock().ok()?;
+    let mut read = crate::util::lock(&READ);
     let read = read.get_or_insert_with(HashMap::new);
     if let Some((_, known)) = read.get(base).filter(|(then, _)| *then == print) {
         return known.clone();
@@ -292,9 +292,7 @@ impl Index {
 
     /// Calls `f` with the names of each package once it is mined.
     pub fn subscribe(&self, f: Subscriber) {
-        if let Ok(mut s) = self.subscribers.lock() {
-            s.push(f);
-        }
+        crate::util::lock(&self.subscribers).push(f);
     }
 
     pub fn request(self: &Arc<Self>, file: &Path) {
@@ -320,7 +318,7 @@ impl Index {
             return self.start(dirs, true)?.get(name).cloned();
         }
         {
-            let mut state = self.state.lock().ok()?;
+            let mut state = crate::util::lock(&self.state);
             match state.slots.get(&dirs) {
                 Some(slot) => return slot.as_ref()?.get(name).cloned(),
                 None => state.slots.insert(dirs.clone(), None),
@@ -331,17 +329,17 @@ impl Index {
 
     /// Whether someone asks again once a package is mined: a lookup then need not wait.
     pub fn listened(&self) -> bool {
-        self.subscribers.lock().is_ok_and(|s| !s.is_empty())
+        !crate::util::lock(&self.subscribers).is_empty()
     }
 
     /// The documented sources of `file`'s package, found once per directory.
     pub fn dirs(&self, file: &Path) -> Option<Dirs> {
-        let mut state = self.state.lock().ok()?;
+        let mut state = crate::util::lock(&self.state);
         state.dirs.entry(file.parent()?.to_path_buf()).or_insert_with(|| Dirs::of(&self.config, file)).clone()
     }
 
     pub fn knows(&self, name: &str) -> bool {
-        let Ok(state) = self.state.lock() else { return false };
+        let state = crate::util::lock(&self.state);
         state.slots.values().flatten().any(|e| e.contains_key(name))
     }
 
@@ -349,7 +347,7 @@ impl Index {
     /// thread starts (the browser) a lookup (`inline`) mines them at once.
     fn start(self: &Arc<Self>, dirs: Dirs, inline: bool) -> Option<Entries> {
         {
-            let mut state = self.state.lock().ok()?;
+            let mut state = crate::util::lock(&self.state);
             if let Some(slot) = state.slots.get(&dirs) {
                 return slot.clone();
             }
@@ -364,7 +362,7 @@ impl Index {
         if std::thread::Builder::new().name("satex-docs".into()).spawn(move || me.work()).is_ok() {
             return None;
         }
-        let mut state = self.state.lock().ok()?;
+        let mut state = crate::util::lock(&self.state);
         state.working = false;
         state.queue.retain(|d| *d != dirs);
         state.slots.remove(&dirs);
@@ -374,13 +372,11 @@ impl Index {
 
     fn work(&self) {
         loop {
-            let next = match self.state.lock() {
-                Ok(mut state) => {
-                    let next = state.queue.pop_front();
-                    state.working = next.is_some();
-                    next
-                }
-                Err(_) => None,
+            let next = {
+                let mut state = crate::util::lock(&self.state);
+                let next = state.queue.pop_front();
+                state.working = next.is_some();
+                next
             };
             let Some(dirs) = next else { return };
             self.fill(dirs);
@@ -389,11 +385,10 @@ impl Index {
 
     fn fill(&self, dirs: Dirs) -> Entries {
         let entries = Arc::new(mine(self.plugins, &self.config, &dirs));
-        if let Ok(mut state) = self.state.lock() {
-            state.slots.insert(dirs, Some(entries.clone()));
-        }
+        crate::util::lock(&self.state).slots.insert(dirs, Some(entries.clone()));
         let names: Vec<String> = entries.keys().cloned().collect();
-        if let Ok(subscribers) = self.subscribers.lock() {
+        {
+            let subscribers = crate::util::lock(&self.subscribers);
             for f in subscribers.iter() {
                 f(&names);
             }

@@ -50,6 +50,7 @@ mod cache_background;
 mod cache_ci;
 mod cache_cli;
 mod cache_concurrency;
+mod cache_faults;
 mod cache_semantics;
 mod chktex;
 mod classes;

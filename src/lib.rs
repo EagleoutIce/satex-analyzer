@@ -793,9 +793,8 @@ pub mod fixed {
 
         /// `f` with `table`, and the table after it.
         fn within<R>(table: Table, f: impl FnOnce() -> R) -> (R, Table) {
-            let outer = TABLE.with_borrow_mut(|t| t.replace(table));
-            let result = f();
-            (result, TABLE.with_borrow_mut(|t| std::mem::replace(t, outer)).unwrap_or_default())
+            let (result, table) = crate::util::slot::within(&TABLE, Some(table), f);
+            (result, table.unwrap_or_default())
         }
 
         /// `f` with a table of its own.

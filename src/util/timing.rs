@@ -188,29 +188,24 @@ impl Timings {
 
     /// A lint rule ran over this analysis in `elapsed`, finding `found`.
     pub fn rule(&self, code: &'static str, elapsed: Duration, found: usize) {
-        if let Ok(mut rules) = self.rules.lock() {
-            rules.insert(code, (elapsed, found));
-        }
+        crate::util::lock(&self.rules).insert(code, (elapsed, found));
     }
 
     /// `what`, read off the whole run for the rules (the tables, a command's kin), was made once more.
     pub fn made(&self, what: &'static str) {
-        if let Ok(mut made) = self.made.lock() {
-            *made.entry(what).or_default() += 1;
-        }
+        *crate::util::lock(&self.made).entry(what).or_default() += 1;
     }
 
     /// How often each derivation was made, by name.
     pub fn makes(&self) -> Vec<(&'static str, usize)> {
-        let mut out: Vec<_> = self.made.lock().map(|m| m.iter().map(|(w, n)| (*w, *n)).collect()).unwrap_or_default();
+        let mut out: Vec<_> = crate::util::lock(&self.made).iter().map(|(w, n)| (*w, *n)).collect();
         out.sort_unstable();
         out
     }
 
     /// The rules' last runs, slowest first.
     pub fn rules(&self) -> Vec<(&'static str, Duration, usize)> {
-        let mut out: Vec<_> =
-            self.rules.lock().map(|r| r.iter().map(|(c, (t, n))| (*c, *t, *n)).collect()).unwrap_or_default();
+        let mut out: Vec<_> = crate::util::lock(&self.rules).iter().map(|(c, (t, n))| (*c, *t, *n)).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         out
     }
@@ -235,9 +230,7 @@ impl Timings {
 
     /// Time a phase that runs after the analysis: the linter, the fixes.
     pub fn record(&self, phase: Phase, elapsed: Duration) {
-        if let Ok(mut after) = self.after.lock() {
-            after.push((phase, elapsed));
-        }
+        crate::util::lock(&self.after).push((phase, elapsed));
     }
 
     /// Run `work`, timing it as `phase`.
@@ -250,7 +243,8 @@ impl Timings {
 
     pub fn phases(&self) -> Vec<(Phase, Duration)> {
         let mut out = self.phases.clone();
-        if let Ok(after) = self.after.lock() {
+        {
+            let after = crate::util::lock(&self.after);
             out.extend(after.iter().copied());
         }
         out

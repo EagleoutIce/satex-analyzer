@@ -195,20 +195,13 @@ fn now() -> i64 {
 }
 
 fn cache_file(dir: &Path) -> PathBuf {
-    dir.join("links.json")
+    dir.join("links.postcard")
 }
 
 /// Answers kept in `dir`. Unreachable ones are asked again in a new process.
 fn load(dir: Option<&Path>) -> HashMap<String, Kept> {
-    let read = dir.and_then(|d| std::fs::read(cache_file(d)).ok());
-    let all: HashMap<String, Kept> = read.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let all: HashMap<String, Kept> = dir.and_then(|d| crate::caches::kept(&cache_file(d))).unwrap_or_default();
     all.into_iter().filter(|(_, (a, _))| !matches!(a, Answer::Unreachable(_))).collect()
-}
-
-/// Writes the answers to `dir`. A cache that cannot be written only means asking again.
-fn save(dir: &Path, known: &HashMap<String, Kept>) {
-    let Ok(text) = serde_json::to_vec(known) else { return };
-    let _ = crate::util::write_atomic(&cache_file(dir), &text);
 }
 
 /// Answers to `probes` known now or within `wait`. Others are asked on for a later call.
@@ -263,13 +256,15 @@ fn work() {
         state.hosts.insert(h, at + net.host_interval);
         drop(guard);
         std::thread::sleep(at.saturating_duration_since(Instant::now()));
-        let answer = ask(&probe, &net);
+        // a bug leaves the link unanswered, not asked for ever
+        let answer = crate::util::guard::caught(|| ask(&probe, &net));
+        let answer = answer.unwrap_or_else(|bug| Answer::Unreachable(bug.message("here")));
         let mut guard = crate::util::lock(&STATE);
         let state = guard.get_or_insert_default();
         let known = state.known.entry(net.dir.clone()).or_default();
         known.insert(probe.key(), (answer, now()));
         if let Some(dir) = &net.dir {
-            save(dir, known);
+            crate::caches::keep(&cache_file(dir), known);
         }
         state.asked.remove(&(net.dir.clone(), probe.key()));
         DONE.notify_all();

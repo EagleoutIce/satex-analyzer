@@ -62,7 +62,7 @@ impl Format {
         let mut records = if self == Format::Lsp { records } else { render::shown(records) };
         // these two have a place for a finding the document switched off, the others would show it as one that stands
         if !matches!(self, Format::Json | Format::Sarif) {
-            records.retain(|r| !crate::linter::suppressed(r));
+            records.retain(|r| !crate::queries::query::suppressed(r));
         }
         let records = records.as_slice();
         match self {

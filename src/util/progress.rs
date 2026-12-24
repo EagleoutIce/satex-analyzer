@@ -982,7 +982,7 @@ pub fn findings(line: Option<&str>, listing: std::sync::Arc<std::sync::Mutex<Str
         return None;
     }
     let keys = super::keys::listen(move |key| {
-        let listing = listing.lock().map(|l| paint(l.trim_end())).unwrap_or_default();
+        let listing = paint(lock(&listing).trim_end());
         if key.eq_ignore_ascii_case(&b'l') && !listing.is_empty() {
             message(format_args!("{listing}"));
         }

@@ -1226,7 +1226,7 @@ pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::cache
         std::sync::Mutex::new(None);
     let roots = &analysis.distribution.roots;
     let id = crate::caches::distribution::index_id(roots);
-    let mut held = INDEX.lock().ok()?;
+    let mut held = crate::util::lock(&INDEX);
     if let Some((_, exports)) = held.as_ref().filter(|(held, _)| *held == id) {
         return Some(exports.clone());
     }

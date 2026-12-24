@@ -1674,25 +1674,6 @@ pub struct Checkpoints<'a> {
     pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
 }
 
-/// The overlay's entry for `path`, as it was.
-fn put_back(path: &Path, was: Option<String>) {
-    match was {
-        Some(text) => crate::project::overlay::set(path, text),
-        None => crate::project::overlay::remove(path),
-    }
-}
-
-/// Build files in the overlay for as long as it lives.
-struct Placed(Vec<(PathBuf, Option<String>)>);
-
-impl Drop for Placed {
-    fn drop(&mut self) {
-        for (at, was) in self.0.drain(..) {
-            put_back(&at, was);
-        }
-    }
-}
-
 impl<'a> Checkpoints<'a> {
     /// The settings the runs are made under.
     pub fn cfg(&self) -> &'a Config {
@@ -1700,17 +1681,21 @@ impl<'a> Checkpoints<'a> {
     }
 
     /// The last build's files put where its runs read them.
-    fn placed_files(&self) -> Placed {
+    fn placed_files(&self) -> crate::project::overlay::Placed {
         let files = self.pending.iter().flat_map(|(_, build)| &build.files);
-        Placed(
-            files
-                .map(|(at, text)| {
-                    let was = crate::project::overlay::text(at);
-                    crate::project::overlay::set(at, text.clone());
-                    (at.clone(), was)
-                })
-                .collect(),
-        )
+        crate::project::overlay::placed(files.map(|(at, text)| (at.as_path(), text.clone())))
+    }
+
+    /// Whether the next run may go on from something an earlier one kept.
+    pub(super) fn kept_any(&self) -> bool {
+        !self.list.is_empty() || self.end.is_some() || self.pending.is_some()
+    }
+
+    /// Drops all an earlier run kept: the next one starts from nothing.
+    pub(super) fn forget(&mut self) {
+        (self.setup, self.list, self.log, self.end) = (None, Vec::new(), Vec::new(), None);
+        (self.pending, self.memo_carry, self.buried) = (None, None, None);
+        self.meet = true;
     }
 
     /// Drops what the last run kept of the one before it ([`Checkpoints::defer_drops`]).
@@ -1730,7 +1715,7 @@ impl<'a> Checkpoints<'a> {
             // Its kernel is no lookup of the resolver's, and what a run reads of the trees themselves goes by the roots.
             let kernel = m.out.format.as_ref().map(|f| PathBuf::from(&f.source)).is_none_or(|kernel| {
                 let name = kernel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-                crate::caches::distribution::tex_file(&trees.roots, name).is_none_or(|now| now == kernel)
+                trees.tex_file(name).is_none_or(|now| now == kernel)
             });
             let same = kernel && m.out.distribution.roots == trees.roots && m.resolver.renew(&mut now, &m.base);
             m.out.distribution = trees;
@@ -1912,7 +1897,7 @@ impl<'a> Checkpoints<'a> {
         // The first changed line of the document is the best guess for the edit.
         let was = std::mem::replace(&mut self.source, source.to_string());
         let changed = first_changed_line(&was, source);
-        crate::project::overlay::log(true);
+        let own_log = crate::project::overlay::own_log();
         let (mut m, id) = match resumed {
             Some(resumed) => resumed,
             None => {
@@ -1920,7 +1905,7 @@ impl<'a> Checkpoints<'a> {
                 let (m, id) = Machine::begin(source, path, self.cfg);
                 // A literate source is read through docstrip's view.
                 if m.out.literate.is_some() {
-                    crate::project::overlay::log(false);
+                    drop(own_log);
                     let mut m = m;
                     m.run_guarded();
                     return m.conclude(id, source);
@@ -2238,20 +2223,11 @@ impl<'a> Checkpoints<'a> {
         let clock = std::time::Instant::now();
         // The edited file as the last run read it, for the files the checkpoint has open (it may hold an
         // older text, alike up to where it stands) and those read later.
-        let now = change.path.as_ref().map(|p| (p, crate::project::overlay::text(p)));
-        if let Some((p, _)) = &now {
-            crate::project::overlay::set(p, change.was.to_string());
-        }
-        let restore = || {
-            if let Some((p, text)) = &now {
-                put_back(p, text.clone());
-            }
-        };
+        let before = crate::project::overlay::placed(change.path.iter().map(|p| (p.as_path(), change.was.to_string())));
         let (mut input, mut drive) = (last.machine.input.clone(), last.drive.clone());
         let source = if change.path.is_none() { &*change.was } else { self.source.as_str() };
         let read = &self.log[..last.reads.min(self.log.len())];
         if reread(&last.machine.out, &mut input, &mut drive, read, source, &mut HashMap::default()).is_err() {
-            restore();
             return false;
         }
         let mut m = Machine::clone(&last.machine);
@@ -2262,7 +2238,7 @@ impl<'a> Checkpoints<'a> {
         m.started = self.build_started.unwrap_or_else(std::time::Instant::now);
         m.out.caching = self.build_caching;
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
-        crate::project::overlay::log(true);
+        let own_log = crate::project::overlay::own_log();
         let from = m.out.steps;
         m.checkpoints.on = Some(Box::new(Taking {
             log: self.log.clone(),
@@ -2272,8 +2248,7 @@ impl<'a> Checkpoints<'a> {
             ..Taking::new(&m, self.every, self.least, Rc::from(source))
         }));
         m.run_guarded();
-        crate::project::overlay::log(false);
-        restore();
+        drop((own_log, before));
         let Some(taking) = m.checkpoints.on.take() else { return false };
         self.placed = m.out.steps - from;
         if self.cfg.verbose >= 2 {
@@ -2333,14 +2308,9 @@ impl<'a> Checkpoints<'a> {
         lines[at] = &edited;
         let edited = lines.join("\n");
         let (log, was_resumed) = (self.log.clone(), self.resumed.take());
-        let held = path.as_ref().map(|p| (p, crate::project::overlay::text(p)));
-        if let Some((p, _)) = &held {
-            crate::project::overlay::set(p, edited.clone());
-        }
+        let held = crate::project::overlay::placed(path.iter().map(|p| (p.as_path(), edited.clone())));
         let (resumed, _, mut old) = self.resume(if path.is_none() { &edited } else { source });
-        if let Some((p, text)) = &held {
-            put_back(p, text.clone());
-        }
+        drop(held);
         let change = Change { path, was, lo: at as u32 + 1, hi: (at as u32 + 1, at as u32 + 1) };
         // The time limit is the build's: this run is none of it.
         (self.build_started, self.build_caching) = (None, std::time::Duration::ZERO);

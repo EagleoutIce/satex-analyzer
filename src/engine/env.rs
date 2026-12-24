@@ -48,10 +48,8 @@ impl serde::Serialize for NodeId {
 /// `write` with every [`NodeId`] renumbered by `map`. A vertex `map` gives `u32::MAX` is written
 /// as [`NodeId::FOREIGN`]. `None` if `write` met a vertex `map` does not hold.
 pub(crate) fn renumbered<T>(map: Vec<u32>, write: impl FnOnce() -> T) -> Option<T> {
-    RENUMBER.set(Some((map, false)));
-    let out = write();
-    let lost = RENUMBER.take().is_none_or(|(_, lost)| lost);
-    (!lost).then_some(out)
+    let (out, last) = crate::util::slot::within(&RENUMBER, Some((map, false)), write);
+    last.is_some_and(|(_, lost)| !lost).then_some(out)
 }
 
 impl NodeId {

@@ -422,7 +422,7 @@ pub fn math_font_sample(analysis: &Analysis, name: &str) -> Option<String> {
 /// The sprite `key` of the sheet. One the sheet lacks is drawn in the
 /// background, with every other the run wants, for a later ask.
 fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
-    let mut sheet = SHEET.lock().ok()?;
+    let mut sheet = crate::util::lock(&SHEET);
     load(&mut sheet, analysis);
     match sheet.svgs.get(key) {
         Some(svg) if !svg.is_empty() => Some(svg.clone()),
@@ -440,10 +440,10 @@ fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
                 plan.names.retain(|w| !sheet.svgs.contains_key(w));
                 let path = sheet.loaded.clone().flatten();
                 std::thread::spawn(move || {
-                    let svgs = render(&plan, path.as_deref());
-                    if let Ok(mut sheet) = SHEET.lock()
-                        && sheet.loaded.as_ref() == Some(&path)
-                    {
+                    // however it ends, the next one asked for starts another
+                    let svgs = crate::util::guard::caught(|| render(&plan, path.as_deref())).ok().flatten();
+                    let mut sheet = crate::util::lock(&SHEET);
+                    if sheet.loaded.as_ref() == Some(&path) {
                         sheet.busy = false;
                         sheet.failed = svgs.is_none();
                         sheet.svgs.extend(svgs.unwrap_or_default());
@@ -569,7 +569,7 @@ pub fn libraries(analysis: &Analysis) -> Vec<String> {
 /// `previews` query gives and the site ships for the playground.
 pub fn sheet(analysis: &Analysis) -> BTreeMap<String, String> {
     let mut plan = wanted(analysis);
-    let Ok(mut sheet) = SHEET.lock() else { return BTreeMap::new() };
+    let mut sheet = crate::util::lock(&SHEET);
     load(&mut sheet, analysis);
     let wanted = plan.names.clone();
     plan.names.retain(|w| !sheet.svgs.contains_key(w));
