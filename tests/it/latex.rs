@@ -7897,3 +7897,24 @@ Text.
     );
     assert_eq!(raised(&analysis), Vec::<String>::new());
 }
+
+/// expl3 ends a program's output with `:` as a letter and `:` as other. No text read under one set of category codes
+/// holds both, so the output never ends the read early. Bug pinned: satex followed an end inside the output, and
+/// `\usepackage{depp}` ran into every limit (10 minutes for a five-line document).
+#[test]
+fn a_programs_output_cannot_hold_the_marker_expl3_ends_it_with() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\ExplSyntaxOn
+\sys_get_shell:nnN { kpsewhich ~ article.cls } { } \l_tmpa_tl
+\ExplSyntaxOff
+\begin{document}
+Text.
+\end{document}",
+    );
+    let of = |code: &str| analysis.facts.diagnostics.iter().filter(|d| d.code == code).count();
+    assert_eq!((of("argument-ends-in-unknown"), of("undecided-condition")), (0, 0));
+}

@@ -109,6 +109,7 @@ impl<'a> Machine<'a> {
             strip_braces(std::mem::take(out))
         };
         let exact = !delimiter.is_empty() && vague.iter().all(Option::is_none);
+        let split_codes = has_split_codes(delimiter);
         loop {
             if mark.is_none() {
                 mark = self.source_mark(out.len());
@@ -224,7 +225,9 @@ impl<'a> Machine<'a> {
                 }
                 _ => None,
             };
+            let apart = split_codes && t.tok == Tok::Cs(self.unknown) && self.last_file == Some(t.span.file);
             let unknown_text = short.is_none()
+                && !apart
                 && !digits_pass
                 && (self.is_unknown_text(t, first) || (t.cs().is_some() && self.may_hold(t, first) == Some(true)))
                 && (depth == 0 || self.may_hold(t, &[]) != Some(false));
@@ -1318,6 +1321,17 @@ fn lits_from(items: &[ParamItem], from: usize) -> impl Iterator<Item = &Tok> {
 /// Read per macro call, so it takes the literals as they stand, not a list.
 pub(super) fn cat_bits<'t>(toks: impl IntoIterator<Item = &'t Tok>) -> u32 {
     toks.into_iter().fold(0, |m, t| if let Tok::Chr(_, cat) = t { m | 1 << *cat as u32 } else { m })
+}
+
+/// Whether one character stands in `delimiter` under two category codes, as `:` in expl3's `\c__sys_marker_tl`.
+/// No codes change while an argument is read, so no text of a file holds such a delimiter (tex.web § 343).
+fn has_split_codes(delimiter: &[Tok]) -> bool {
+    let codes = |i: usize| match delimiter[i] {
+        Tok::Chr(c, cat) => Some((c, cat)),
+        _ => None,
+    };
+    (1..delimiter.len())
+        .any(|i| codes(i).is_some_and(|(c, cat)| (0..i).any(|j| codes(j).is_some_and(|(d, was)| c == d && cat != was))))
 }
 
 /// `out` from `at` on, taken off: a delimiter's tokens mostly, held inline.
