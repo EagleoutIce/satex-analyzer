@@ -269,8 +269,8 @@ impl<'a> Machine<'a> {
         class: impl Fn(&Self, &Meaning) -> Option<bool>,
     ) -> bool {
         // A name with its own meaning may otherwise be undefined: it reads that
-        // meaning ([`crate::engine::env`]'s one-sided join), unless `\ifx` or
-        // `\ifdefined` tells them apart.
+        // meaning ([`crate::engine::env`]'s one-sided join), unless `\ifx`,
+        // `\ifdefined` or `\meaning` tells them apart.
         let Some((own, may)) =
             self.env.slot(sym).and_then(|b| Some((!matches!(b.meaning, Meaning::Unknown), b.may.clone()?)))
         else {
@@ -299,6 +299,20 @@ impl<'a> Machine<'a> {
                 m.note_took(sym, Narrowed::Texts(classes[arm].1.clone().into()));
                 true
             })
+    }
+
+    /// Whether `sym` has one meaning and may otherwise be undefined ([`crate::engine::env`]'s one-sided join).
+    pub(crate) fn maybe_undefined(&self, sym: Sym) -> bool {
+        self.env.slot(sym).is_some_and(|b| {
+            !matches!(b.meaning, Meaning::Unknown)
+                && b.may.as_deref().is_some_and(|may| may.contains(&Meaning::Undefined))
+        })
+    }
+
+    /// A path where the [`Machine::maybe_undefined`] `sym` is undefined and one where it is not, for a reader that
+    /// tells them apart (`\meaning`).
+    pub(crate) fn split_defined(&mut self, sym: Sym, span: Span) -> bool {
+        self.maybe_undefined(sym) && self.split_meaning_by(sym, span, |_, m| Some(*m == Meaning::Undefined))
     }
 
     /// A name built from partly unknown text (`\\csname h⟨digits⟩\\endcsname`)

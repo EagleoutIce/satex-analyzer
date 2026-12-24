@@ -42,7 +42,14 @@ fn triggers() -> Vec<(&'static str, Files)> {
     ];
     let clash = "@article{a, author={A. Uthor}, title={T}, journal={J}, journaltitle={J}, year={2001}}\n";
     let tikz = "\\tikz\\draw[-Stealth] (0,0) -- (1,0);";
-    let acm = "\\DocumentMetadata{lang=en,tagging=on}\n\\documentclass[manuscript]{acmart}\n\\begin{document}\n\\title{T}\n\\author{A}\n\\affiliation{\\institution{I}\\country{C}}\n\\maketitle\nText about ducks.\n\\begin{figure}\n\\includegraphics{example-image-a}\n\\caption{Ducks}\n\\Description{A duck.}\n\\end{figure}\n\\end{document}\n";
+    // acmart's `\Description`, without the rest of acmart
+    let described = vec![
+        (
+            "doc.tex",
+            "\\DocumentMetadata{lang=en,tagging=on}\n\\documentclass{describing}\n\\begin{document}\nText about ducks.\n\\begin{figure}\n\\includegraphics{example-image-a}\n\\caption{Ducks}\n\\Description{A duck.}\n\\end{figure}\n\\end{document}\n".to_string(),
+        ),
+        ("describing.cls", include_str!("../fixtures/documents/acmart_description/describing.cls").to_string()),
+    ];
     let duck = "Text about ducks.\n\n\\includegraphics[alt={A duck}]{example-image-a}";
     vec![
         ("duplicate-bibliography-load", twice),
@@ -89,7 +96,7 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ("dead-definition", doc(article("\\def\\a{one}\n\\def\\a{two}\n", "\\a"))),
         ("stray-space", doc(article("\\newcommand{\\spc}{\n  word}\n", "A \\spc\\ B"))),
         ("long-without-arguments", doc(article("\\long\\def\\a{one}\n", "\\a"))),
-        ("graphics-without-alt", doc(acm)),
+        ("graphic-without-alt", described),
         ("pdfua-without-title", tagged("lang=en,pdfstandard=ua-2,tagging=on", duck)),
         ("tagging-without-language", tagged("tagging=on", duck)),
         ("tagging-testphase", tagged("lang=en,testphase=phase-III", "x")),

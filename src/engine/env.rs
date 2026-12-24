@@ -3658,10 +3658,10 @@ impl Env {
     }
 
     /// Gives `sym` a meaning determined by its name, the same on every path
-    /// and never undone by a rewind.
+    /// and never undone by a rewind. No change of state: a loop that draws a random number each round, and so
+    /// names a new one, still meets the state it was in.
     pub fn constant(&mut self, sym: Sym, binding: Binding) {
         self.memo_odd();
-        self.effective += 1;
         self.grow(sym);
         let i = sym.0 as usize;
         self.unpair(i);

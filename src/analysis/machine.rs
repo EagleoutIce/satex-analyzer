@@ -2478,6 +2478,9 @@ impl Numbered {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
+    /// The calls a learned cut ended while they read their arguments ([`Machine::may_run_call`]).
+    #[serde(skip)]
+    pub(crate) cut_calls: Vec<Token>,
     /// A box register's slots while `\setbox` writes them, each written once at the end.
     #[serde(skip)]
     pub(crate) box_stage: Option<Box<crate::engine::mode::BoxStage>>,
@@ -2557,6 +2560,8 @@ pub(crate) struct Scratch {
     /// Where the source stood as a drive's paths last became one, and the steps by then
     /// ([`Machine::paths_met`]).
     pub(crate) met: (u64, u64),
+    /// The loops met since then, for telling those that get somewhere from those that go round.
+    pub(crate) followed: HashMap<LoopId, explore::Followed>,
     /// The loops whose summary this path continues: never dropped as their re-entry.
     pub(crate) summary_of: Rc<Vec<LoopId>>,
     /// Per loop, what this path's last pass began with ([`Machine::pass_bound`]) and its lineage

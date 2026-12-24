@@ -6,7 +6,7 @@
 \newlength\len
 \def\open{\begingroup}
 \def\close{\endgroup}
-\def\rec{\open\setlength\len{(\len+1pt)*2}%
+\def\rec{\open\setlength\len{(\len+1pt)*1}%
   \global\advance\count255 1 \ifnum\count255<1000 \rec\fi\close}
 \begingroup
 \global\count255=0 \rec

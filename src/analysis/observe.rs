@@ -837,11 +837,12 @@ pub fn current_environment(m: &mut Machine) -> Option<Rc<str>> {
 }
 
 /// `\begin{x}` sets `\@currenvir` to `x` in the group it opens (latex.ltx):
-/// a new value there is an environment beginning. `\begin{document}`
+/// a new value there is an environment beginning, and so is the same one where the group
+/// had none yet (`fresh`, [`environment_set`]): a list in a list. `\begin{document}`
 /// starts the document.
-pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, span: Span) {
+pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, fresh: bool, span: Span) {
     let Some(name) = current_environment(m).filter(|n| !n.is_empty()) else { return };
-    if outer.as_deref() == Some(&*name) && &*name != "document" {
+    if outer.as_deref() == Some(&*name) && !fresh && &*name != "document" {
         return;
     }
     if m.reading_format() {
@@ -869,11 +870,20 @@ pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, span: Span) {
     }
 }
 
-/// A group closed: when `\@currenvir` differs outside it, the group was an
+/// Whether the innermost group is a `\begingroup` that set `\@currenvir` itself, as `\begin`'s does. Asked after
+/// [`current_environment`], which knows the name.
+pub fn environment_set(m: &Machine) -> bool {
+    m.env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple)
+        && m.currenvir.0.is_some_and(|s| m.env.level_of(s.0) as usize == m.env.depth())
+}
+
+/// A group closed: when it `set` `\@currenvir` ([`environment_set`]), or that differs outside it, the group was an
 /// environment's, and the environment ended here.
-pub fn environment_closed(m: &mut Machine, inner: Option<Rc<str>>, span: Span) {
+pub fn environment_closed(m: &mut Machine, inner: Option<Rc<str>>, set: bool, span: Span) {
     let Some(inner) = inner.filter(|name| !name.is_empty()) else { return };
-    if current_environment(m).is_some_and(|now| Rc::ptr_eq(&now, &inner) || now == inner) {
+    // the kernel names `document` before any `\begin`
+    let own = set && &*inner != "document";
+    if !own && current_environment(m).is_some_and(|now| Rc::ptr_eq(&now, &inner) || now == inner) {
         return;
     }
     let inner = inner.to_string();

@@ -999,3 +999,24 @@ fn a_switch_a_recursion_sets_after_some_rounds_is_tested_again_rightly() {
         assert_eq!(found("rec-nested", count, "", "\\ifgo \\ifgo [\\the\\n]\\else stop\\fi"), 1, "{count}");
     }
 }
+
+/// Intuition: an environment begins with each `\begin`, also right inside one of its own name, and a group that only
+/// sets the name again begins none. Bug pinned: the kernel's name for the environment did not change there, so a list
+/// in a list was no fact of the run, and the fix that turns the outer one into an `enumerate` was called safe.
+#[test]
+fn an_environment_inside_one_of_its_name_is_seen() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\makeatletter\n\
+        \\newcommand\\again{\\setbox0\\hbox\\bgroup\\edef\\@currenvir{\\@currenvir}\\egroup}\n\\makeatother\n\\begin{document}\n\
+        \\begin{itemize}\n\\item \\again\n\\begin{itemize}\n\\item \\begingroup x\\endgroup\n\\end{itemize}\n\\end{itemize}\n\
+        \\end{document}\n";
+    let analysis = analyze_in("nested-same", source, &[]);
+    let lines = |kind| {
+        let of = keys(&analysis, kind).into_iter().filter(|(key, _)| key == "itemize");
+        of.map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(OccKind::BeginEnvironment), [6, 8]);
+    assert_eq!(lines(OccKind::EndEnvironment), [10, 11]);
+}

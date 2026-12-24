@@ -2226,7 +2226,9 @@ impl Machine<'_> {
         self.guard_seen.cut = false;
         let span = self.position_span();
         Rc::make_mut(&mut self.call_recs).truncate(at);
-        let mut dropped = Vec::new();
+        // The token a pending `\afterassignment` holds comes with the assignment dropped.
+        let mut dropped = std::mem::take(&mut self.scratch.cut_calls);
+        dropped.extend(self.after_assignment.take());
         while self.input.len() > rec.base {
             self.drop_list(&mut dropped);
         }

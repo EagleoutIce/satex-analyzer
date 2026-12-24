@@ -63,7 +63,11 @@ impl<'a> Machine<'a> {
         }
 
         let certain = self.def_certain(mac.as_deref());
-        let environment = (&*spelled == "@currenvir").then(|| crate::analysis::observe::current_environment(self));
+        let environment = (&*spelled == "@currenvir").then(|| {
+            let outer = crate::analysis::observe::current_environment(self);
+            let group = self.env.group_kind() == Some(GroupKind::SemiSimple);
+            (outer, group && !crate::analysis::observe::environment_set(self))
+        });
         // One of several names was defined: each may now mean it, as may each name typed text lists.
         let token = Token::new(Tok::Cs(name), span);
         let typed = self.typed_shape(token).map(|(_, _, cs)| cs).unwrap_or_default();
@@ -163,8 +167,8 @@ impl<'a> Machine<'a> {
             binding.defs = self.def_sites(name, node);
             self.env.set(name, binding, global);
         }
-        if let Some(outer) = environment {
-            crate::analysis::observe::environment_opened(self, outer, span);
+        if let Some((outer, fresh)) = environment {
+            crate::analysis::observe::environment_opened(self, outer, fresh, span);
         }
         // A global definition made while expanding outlives the expansion: that is the effect to track.
         if let (true, Some(caller)) = (global, within) {

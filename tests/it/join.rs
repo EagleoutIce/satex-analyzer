@@ -1909,6 +1909,12 @@ fn a_value_joined_from_two_arms_is_read_as_either() {
         ),
         row("table in force", LuaTeX, "\\savecatcodetable5 < \\catcodetable5 \\fi\\edef\\v{\\the\\catcodetable}"),
         row(
+            "table in force in a register",
+            LuaTeX,
+            "\\savecatcodetable5 < \\catcodetable5 \\fi\\count1=\\catcodetable \\edef\\v{\\the\\count1}",
+        ),
+        row("meaning of a name one arm defines", PdfTeX, "< \\def\\a{x}\\fi\\edef\\v{\\meaning\\a}"),
+        row(
             "saved category",
             LuaTeX,
             "< \\catcode`\\|=13 \\fi\\savecatcodetable5 \\catcode`\\|=12 \\catcodetable5 \\edef\\v{\\the\\catcode`\\|}",
@@ -2079,7 +2085,8 @@ fn a_call_is_answered_only_where_it_reads_the_same() {
     ];
     let sources = rows.map(|(_, reads, then)| {
         let before = r"\catcode`\~=13 < \def\u{a}\else\def\u{b}\fi\def\x{\h{\u}}";
-        format!(r"\def\h#1{{\xdef\r{{#1{reads}}}}}{before}\x\x\x\x {then}\edef\v{{\r}}")
+        // compared as printed: `\r` holds letters, the asked answer characters of category 12
+        format!(r"\def\h#1{{\xdef\r{{#1{reads}}}}}{before}\x\x\x\x {then}\edef\v{{\detokenize\expandafter{{\r}}}}")
     });
     let rows: Vec<_> =
         (rows.iter().zip(&sources)).map(|(r, source)| OneArm { what: r.0, engine: Engine::PdfTeX, source }).collect();
@@ -2130,6 +2137,46 @@ fn a_loop_its_undecided_test_does_not_end_is_followed_to_its_end() {
         }
         // the questions after the loop part four times at most
         assert!(analysis.forks <= FORKS + 8, "{} forks: {source}", analysis.forks);
+    }
+}
+
+/// Intuition: passes are followed one by one only while they get somewhere. A round that leaves every known value and
+/// the text to read as they were repeats forever, whatever its unknown text is, so the loop is summarized after a few
+/// rounds, far below `limits.loop_steps`. A loop whose count goes on is still followed to its end.
+#[test]
+fn a_loop_that_goes_round_is_summarized_early() {
+    /// Steps of the few rounds that show it, with room; a followed loop runs to the shipped 4000000.
+    const FEW: u64 = 5_000;
+    let cfg = Config { arm_joins: true, ..crate::support::bare() };
+    let flip = r"\ifnum\pdfuniformdeviate2=0 \def\b{x}\else\def\b{y}\fi";
+    let rounds = [
+        // the arms write the same names each time; so does the rest of the body; two bodies take turns
+        format!(r"\def\a{{{flip}\a}}"),
+        format!(r"\def\a{{{flip}\edef\c{{\the\count1}}\count2=7 \count2=8 \a}}"),
+        format!(r"\def\a{{{flip}\c}}\def\c{{{flip}\a}}"),
+        // an arm counts: the passes differ until the choice is out of forks and the count is unknown
+        r"\def\a{\ifnum\pdfuniformdeviate2=0 \advance\count2 1 \else\def\b{x}\fi\a}".to_string(),
+    ];
+    for source in rounds {
+        let source = format!("{PRELUDE}\\count1=\\pdfuniformdeviate 100000\n{source}\n\\a\n\\def\\after{{}}\n");
+        let analysis = Machine::analyze(&source, None, &cfg);
+        assert!(analysis.steps < FEW, "{} steps: {source}", analysis.steps);
+        assert!(crate::support::definition(&analysis, "after").is_some(), "the run reads on: {source}");
+    }
+    // Known text that shrinks, a count, and a count in the text alone: each gets somewhere.
+    let known = [
+        format!(r"\def\a#1{{\ifx#1.\else{flip}\def\n{{#1}}\expandafter\a\fi}}\def\l{{\a 1111111111112.}}\l"),
+        format!(
+            r"\count1=0 \def\a{{{flip}\advance\count1 1 \edef\n{{\the\count1}}\ifnum\count1<12 \expandafter\a\fi}}\a"
+        ),
+        format!(
+            r"\def\a#1{{{flip}\ifnum#1<12 \expandafter\a\expandafter{{\number\numexpr#1+1\expandafter}}\else\def\n{{#1}}\fi}}\a{{1}}"
+        ),
+    ];
+    for (source, last) in known.iter().zip(["2", "12", "12"]) {
+        let analysis = analyze(source);
+        assert_eq!(last_body(&analysis, "n"), last, "{source}");
+        assert!(with_code(&analysis, "recursion-widened").is_empty(), "{source}");
     }
 }
 

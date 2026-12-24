@@ -1672,6 +1672,8 @@ pub struct Checkpoints<'a> {
     pub(super) least: u64,
     /// The last build run's kept effects, for its rerun ([`super::calls::MemoCarry`]).
     pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
+    /// The names of a run made without these states, which the next run numbers alike ([`Machine::analyze_after`]).
+    pub(super) names: Option<crate::engine::tex::Interner>,
 }
 
 impl<'a> Checkpoints<'a> {
@@ -1800,6 +1802,7 @@ impl<'a> Checkpoints<'a> {
             meet: true,
             least: 0,
             memo_carry: None,
+            names: None,
         }
     }
 
@@ -1926,8 +1929,16 @@ impl<'a> Checkpoints<'a> {
         // nothing, and numbers as a run from the start does.
         let carry = self.memo_carry.take().filter(|_| !self.meet);
         let like_last = change.is_some() || !self.meet;
+        let last = self.end.as_ref().filter(|_| like_last);
+        // Names also where the run starts over, as every one of a package alone does: what is known of the last run's
+        // names is handed on by their numbers.
+        let names = self.names.take();
+        let mut names = names.iter().chain(last.map(|end| &end.out.interner));
+        if let Some(names) = names.find(|names| names.holds(&m.out.interner)) {
+            m.out.interner = names.clone();
+        }
         let mut alike = false;
-        if let Some(end) = self.end.as_ref().filter(|_| self.resumed.is_some() && like_last) {
+        if let Some(end) = last.filter(|_| self.resumed.is_some()) {
             let lists = m.kp.grown(&end.kp, self.cfg.limits.list_items);
             match lists {
                 Some(lists) => m.kp = lists,
@@ -1939,11 +1950,7 @@ impl<'a> Checkpoints<'a> {
                 ),
                 None => {}
             }
-            let names = end.out.interner.holds(&m.out.interner);
-            if names {
-                m.out.interner = end.out.interner.clone();
-            }
-            alike = names && m.kp.holds(&end.kp);
+            alike = m.out.interner.holds(&end.out.interner) && m.kp.holds(&end.kp);
         }
         // Whether this run numbers the last run's vertices as it did ([`crate::analysis::graph::DependencyGraph::seed`]).
         let mut numbered_alike = false;

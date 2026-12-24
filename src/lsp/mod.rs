@@ -2118,7 +2118,10 @@ impl Engine {
                         *hooks = std::mem::take(&mut checkpoints.hooks);
                         analysis
                     }
-                    false => Machine::analyze(&source, Some(root), cfg),
+                    false => {
+                        let last = engine.runs.get(&key).map(|r| &r.analysis.interner);
+                        Machine::analyze_after(&source, Some(root), cfg, last)
+                    }
                 }
             })
         });

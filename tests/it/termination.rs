@@ -818,7 +818,8 @@ mod line_guard {
             assert!(!a.exhausted, "{codes:?}");
             if alone {
                 assert!(codes.contains(&"line-budget-cut") && codes.contains(&"stalled-line-skipped"), "{codes:?}");
-                assert!(!defined("Lost"), "{codes:?}");
+                // Dropped, not run: it may be defined, no more.
+                assert!(!crate::support::defined(&a, "Lost"), "{codes:?}");
             }
         }
     }
@@ -1366,19 +1367,20 @@ Some text with microtype protrusion and expansion.
 }
 
 /// The names expanded as undefined on an exact path, and where each cut fell, when the
-/// look-ahead document runs with `budget` steps a line.
-fn look_ahead_cut(budget: u64) -> (Vec<String>, Vec<(u32, u32)>) {
+/// look-ahead document, with `\h{V}` `calls` times, runs with [`JOB_BUDGET`] steps a line.
+fn look_ahead_cut(calls: usize) -> (Vec<String>, Vec<(u32, u32)>) {
     let mut cfg = Config {
         load: satex::project::config::Load { packages: false, classes: false, ..Default::default() },
         ..crate::support::config()
     };
-    cfg.limits.line_steps = budget;
-    let analysis = Machine::analyze(
-        "\\makeatletter\\def\\h{\\@ifstar\\hh\\hh}\\def\\hh#1{\\@ifnextchar[\\relax\\relax}\\makeatother\n\
-         \\h*{T}\\h{U}\\h{V} x \\newcommand\\foo{x}\\foo\n",
-        None,
-        &cfg,
-    );
+    cfg.limits.line_steps = JOB_BUDGET;
+    let looks: &str = &"\\h{V}".repeat(calls);
+    let source = [
+        "\\makeatletter\\def\\h{\\@ifstar\\hh\\hh}\\def\\hh#1{\\@ifnextchar[\\relax\\relax}\\makeatother\n\\h*{T}\\h{U}",
+        looks,
+        " x \\newcommand\\foo{x}\\foo\n",
+    ];
+    let analysis = Machine::analyze(&source.concat(), None, &cfg);
     let never = analysis
         .facts
         .expansions
@@ -1399,18 +1401,22 @@ fn look_ahead_cut(budget: u64) -> (Vec<String>, Vec<(u32, u32)>) {
 /// The look-ahead line of [`look_ahead_cut`].
 const LOOK_AHEAD_LINE: u32 = 2;
 
-/// A budget whose cut on the look-ahead line falls in `\h{V}`'s look-ahead.
-const LOOK_AHEAD_BUDGET: u64 = 200;
+/// More steps than the start of the job takes on line 1: cut there, what the kernel's own start may set (any category
+/// of any character) leaves nothing to look at behind it.
+const JOB_BUDGET: u64 = 6_000;
 
-/// A budget whose cut on the look-ahead line falls where the paragraph starts, at `x`.
-const PARAGRAPH_BUDGET: u64 = 300;
+/// Calls whose look-aheads alone pass the budget, so its cut falls in one of them.
+const LOOK_AHEAD_CALLS: usize = 400;
+
+/// Calls so few that the cut falls where the paragraph starts, at `x`.
+const PARAGRAPH_CALLS: usize = 1;
 
 /// Intuition: a line-budget cut that drops no list (the lists left call the document's text: a
 /// `\@ifstar`/`\@ifnextchar` look-ahead) widens only what was written since that text, never every
 /// name. `\newcommand` stays the kernel's, so `\foo` is defined after the cut. Pins a cut that widened every name.
 #[test]
 fn cut_after_a_look_ahead_keeps_earlier_definitions() {
-    let (never, cuts) = look_ahead_cut(LOOK_AHEAD_BUDGET);
+    let (never, cuts) = look_ahead_cut(LOOK_AHEAD_CALLS);
     assert!(cuts.iter().any(|&(line, _)| line == LOOK_AHEAD_LINE), "no cut in the look-ahead: {cuts:?}");
     assert!(never.is_empty(), "undefined on an exact path: {never:?}");
 }
@@ -1420,7 +1426,7 @@ fn cut_after_a_look_ahead_keeps_earlier_definitions() {
 /// or the path is marked approximated. Pins `\foo` expanded as undefined on an exact path after such a cut (a false error).
 #[test]
 fn a_cut_where_a_paragraph_starts_keeps_later_definitions() {
-    let (never, cuts) = look_ahead_cut(PARAGRAPH_BUDGET);
+    let (never, cuts) = look_ahead_cut(PARAGRAPH_CALLS);
     assert!(cuts.iter().any(|&(line, _)| line == LOOK_AHEAD_LINE), "no cut on the line: {cuts:?}");
     assert!(never.is_empty(), "undefined on an exact path: {never:?} (cuts {cuts:?})");
 }

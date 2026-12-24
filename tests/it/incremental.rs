@@ -3993,7 +3993,8 @@ fn a_run_stopped_for_a_newer_key_leaves_the_last_finished_one() {
 /// Intuition: what a package's commands take, and what calling them raises, is read from bindings: after an edit it
 /// stands for every command whose own bindings stand, and the others are asked again. The rules then find what they
 /// find of a fresh run, whether the edit changes a body, breaks a command another one calls, mends it, or adds a name.
-/// Bug pinned: every key in a package probed all its commands again (10 s for 200 commands).
+/// Bugs pinned: every key in a package probed all its commands again (10 s for 200 commands), and after the first fix
+/// one still did that brought a new name, or took one: the run numbered its names apart from the last one.
 #[test]
 fn an_edited_package_probes_only_what_the_edit_reaches() {
     if !installed() {
@@ -4020,6 +4021,8 @@ fn an_edited_package_probes_only_what_the_edit_reaches() {
     let main = dir.join("edited.sty");
     let mut cfg = crate::support::config();
     cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
+    // each run is made, none served from an earlier row's
+    cfg.cache.document = false;
     let errors = |a: &Analysis| {
         let of =
             |r: &satex::queries::query::Record| (r["code"] == "package-call-error").then(|| r["message"].to_string());
@@ -4029,13 +4032,17 @@ fn an_edited_package_probes_only_what_the_edit_reaches() {
     for (from, to, reached) in edits {
         let edited = text.replacen(from, to, 1);
         // there, and back
-        for (first, second) in [(&text, &edited), (&edited, &text)] {
+        for (first, second, back) in [(&text, &edited, false), (&edited, &text, true)] {
             let mut checkpoints = Checkpoints::new(&cfg);
             std::fs::write(&main, first).unwrap();
             let old = checkpoints.analyze(first, &main);
             errors(&old);
             std::fs::write(&main, second).unwrap();
-            let new = checkpoints.analyze(second, &main);
+            // on from the last run's states, and as the language server runs a package, by its names alone
+            let new = match back {
+                false => checkpoints.analyze(second, &main),
+                true => Machine::analyze_after(second, Some(&main), &cfg, Some(&old.interner)),
+            };
             satex::analysis::probe::carry_ends(&old, &new);
             let kept: Vec<String> =
                 new.faults.lock().unwrap().keys().map(|s| new.interner.name(*s).to_string()).collect();

@@ -157,6 +157,20 @@ fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
         ("switch", "\\let\\ifd\\iftrue", "\\let\\ifd\\iffalse", "\\ifd T\\else F\\fi", "T"),
         ("with a parameter", "\\def\\nxt#1{A}", "\\def\\nxt##1{B}", "\\nxt x", "A"),
         ("fresh name", "", "\\gdef\\late{}", "\\ifx\\late\\nolate U\\else D\\fi", "U"),
+        (
+            "a copy called behind its group",
+            "\\def\\flag{0}\\def\\set{\\def\\flag{1}}",
+            "\\begingroup\\global\\let\\nxt\\set\\endgroup\\nxt",
+            "\\flag",
+            "0",
+        ),
+        (
+            "behind a copy that closes",
+            "\\def\\flag{0}\\def\\close{\\endgroup}",
+            "\\begingroup\\let\\nxt\\close\\nxt\\def\\flag{1}",
+            "\\flag",
+            "0",
+        ),
         ("the last", "\\toks1={a}", "\\undefinedafter\\toks1={b}", "\\the\\toks1", "a"),
         // In text that runs, a definer before `\noexpand` defines it (feynmf: `\let\noexpand\relax`).
         ("a primitive", "\\def\\f{F}", "\\let\\noexpand\\relax", "\\noexpand\\f", "\\f"),
@@ -177,15 +191,30 @@ fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
 
 /// Text a cut drops does not run as a whole, so what it puts back or only names keeps its meaning. `\let\x\nothing`
 /// in it made `\nothing` "may be defined": in expl3 that is `\tex_undefined:D`, and every existence test after it
-/// went both ways.
+/// went both ways. A `\let` to a macro was taken as
+/// its call: pgfmath binds what closes its group to `\pgfmath@parse@next`, and all its scratch names were taken as set
+/// behind the group, so later parses ran on unknown text. A name behind a call counted as its target where the call
+/// reached a `\futurelet` and a `\def#1` at any depth. Every l3fp macro does over its error messages, so after an
+/// `\fp_eval:n` cut short `\use_i:nn` and others were unknown, and the end of the document made 1500 forks for 97.
 #[test]
 fn a_cut_line_keeps_what_its_rest_leaves_alone() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
+    let far = "\\def\\flag{0}\\def\\wa{\\wb}\\def\\wb{\\wc}\\def\\wc{\\wx}\\def\\wx{\\we}\
+         \\def\\we{\\futurelet\\seen\\wf}\\def\\wf{\\wg\\made}\\def\\wg#1{\\def#1{}}";
     let rows = [
         ("source of a \\let", "", "\\let\\x\\nothing", "\\ifx\\nothing\\nolate U\\else D\\fi", "U"),
         ("compared name", "", "\\ifx\\nothing\\x\\fi", "\\ifx\\nothing\\nolate U\\else D\\fi", "U"),
-        ("set in a group", "\\count3=5 ", "{\\count3=7 }", "\\the\\count3", "5"),
+        // Not in braces: behind the `\fi` of `\go` they may be an argument.
+        ("set in a group", "\\count3=5 ", "\\begingroup\\count3=7 \\endgroup", "\\the\\count3", "5"),
+        (
+            "before a copy that closes",
+            "\\def\\flag{0}\\def\\close{\\endgroup}",
+            "\\begingroup\\ifnum\\M>5 \\let\\nxt\\close\\else\\let\\nxt\\close\\fi\\def\\flag{1}\\nxt",
+            "\\flag",
+            "0",
+        ),
         ("another name", "\\def\\flag{0}", "\\def\\other{1}", "\\flag", "0"),
+        ("behind a call that looks far down", far, "\\wa\\flag", "\\flag", "0"),
     ];
     crate::support::table(
         &rows,
@@ -245,12 +274,18 @@ fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
 fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
     let head = "\\def\\mydef#1#2{\\def#1{#2}}\\def\\mylet#1#2{\\let#1#2}\\def\\setc#1#2{#1=#2 }\
          \\long\\def\\look#1{\\def\\then{#1}\\futurelet\\next\\looked}\\def\\looked{\\then}\
-         \\def\\star{\\look\\give}\\def\\give#1{\\def#1}";
+         \\def\\star{\\look\\give}\\def\\give#1{\\def#1}\
+         \\def\\far{\\farb\\give}\\def\\farb#1{\\farc{#1}}\\def\\farc#1{\\look{#1}}\
+         \\def\\run{\\nxt}\\def\\sets{\\def\\f{1}}";
     let rows = [
         ("definer", "\\def\\f{0}", "\\mydef\\f{1}", "\\f", "0"),
         ("\\let", "\\def\\f{0}", "\\mylet\\f\\relax", "\\ifx\\f\\relax R\\else N\\fi", "N"),
         ("register", "\\count1=0 \\countdef\\c=1 ", "\\setc\\c{7}", "\\the\\c", "0"),
         ("target behind a look-ahead", "\\def\\f{0}", "\\star\\f{1}", "\\f", "0"),
+        // As deep as `\renewcommand`'s.
+        ("target behind a look three macros down", "\\def\\f{0}", "\\far\\f{1}", "\\f", "0"),
+        // The body of `\run` is read before the second `\let` and after it.
+        ("a call bound anew", "\\def\\f{0}", "\\let\\nxt\\relax\\run\\let\\nxt\\sets\\run", "\\f", "0"),
         ("two \\expandafter", "\\def\\f{0}", "\\expandafter\\def\\expandafter\\f\\expandafter{\\f1}", "\\f", "0"),
         ("box size", "\\setbox3\\hbox{}", "\\wd3=5pt ", "\\the\\wd3", "0.0pt"),
         ("box", "\\setbox3\\hbox{}", "\\setbox3\\hbox{\\kern3pt}", "\\the\\wd3", "0.0pt"),
@@ -267,13 +302,21 @@ fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
         },
     );
     let gap =
-        |arm: &str| {
-            let analysis = cut(&format!("\\ifnum\\pdfuniformdeviate2=0 {arm}\\fi\n"), |l| l.choices = 0);
+        |head: &str, arm: &str| {
+            let analysis = cut(&format!("{head}\\ifnum\\pdfuniformdeviate2=0 {arm}\\fi\n"), |l| l.choices = 0);
             analysis.facts.diagnostics.iter().any(|d| {
                 d.code == "joined-code-may-define" && d.severity == satex::analysis::facts::Severity::Unsupported
             })
         };
-    assert!(gap("\\errmessage{no}") && gap("\\undefinedinarm") && !gap("\\def\\f{0}"));
+    let takes = "\\def\\a#1#2{\\def\\b{#1}}";
+    for (head, arm) in [("", "\\errmessage{no}"), ("", "\\undefinedinarm"), (takes, "\\a{x}y\\undefinedinarm")] {
+        assert!(gap(head, arm), "{arm} raises an error");
+    }
+    // Data a call reads runs nothing: pgfmath's `\pgfmath@@@` made every parse of an unknown number a gap.
+    let marked = "\\def\\a{\\b}\\def\\b#1\\mark{}";
+    for (head, arm) in [("", "\\def\\f{\\late}"), ("", marked), (takes, "\\a{x}\\late"), (marked, "\\a x\\mark")] {
+        assert!(!gap(head, arm), "{arm} may raise nothing");
+    }
 }
 
 /// expl3's `\tl_analysis` walks unknown text up to a mark, each round reading on or ending. Cut at its bound, the walk

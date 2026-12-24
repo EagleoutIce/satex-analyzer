@@ -284,7 +284,7 @@ impl Machine<'_> {
     /// A scan met a name whose meanings no path tells apart ([`Machine::split_meaning`] refused), and ends before it.
     /// A value scan answers unknown. Other scans have no such answer, so the run says what it did.
     #[cold]
-    fn unexpanded(&mut self, sym: Sym, span: Span) {
+    pub(crate) fn unexpanded(&mut self, sym: Sym, span: Span) {
         self.approximated = true;
         if self.scanning == 0 && self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
             let name = self.out.interner.cs(sym).to_string();
@@ -428,7 +428,11 @@ impl Machine<'_> {
             Meaning::Register(kind, _) => Some(level(*kind)),
             Meaning::Primitive(p) => match p {
                 Primitive::Register(kind) | Primitive::Expr(kind) => Some(level(*kind)),
-                Primitive::IntegerParameter | Primitive::CatcodeAssign | Primitive::CharCode(_) => Some(RegKind::Count),
+                // LuaTeX manual, "Catcode tables": `\catcodetable` is an integer parameter too.
+                Primitive::IntegerParameter
+                | Primitive::CatcodeAssign
+                | Primitive::CharCode(_)
+                | Primitive::Lua(crate::engine::builtins::LuaOp::SelectCatcodes) => Some(RegKind::Count),
                 Primitive::DimenParameter => Some(RegKind::Dimen),
                 // LuaTeX: a style command is the number of its style.
                 Primitive::Mode(crate::engine::builtins::ModeCmd::MathStyle(_)) => {
@@ -521,6 +525,7 @@ impl Machine<'_> {
                                     | Primitive::LastItem(_)
                                     | Primitive::IntegerParameter
                                     | Primitive::DimenParameter
+                                    | Primitive::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)
                                     | Primitive::Expr(_)
                                     | Primitive::Special(crate::engine::builtins::Special::BoxDimen)
                             )

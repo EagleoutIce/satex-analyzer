@@ -564,13 +564,13 @@ impl<'a> Machine<'a> {
 
     /// Drops every token list being read, down to the file, closes what their text opened
     /// ([`Machine::close_since`]) and joins what the text may do ([`Machine::may_run_dropped`]). Their closers go
-    /// too, else the file's next `}` or `\fi` would close one of their levels (tex.web § 336). `own` stops at the first list holding the document's text. `called` stops
-    /// at the first list entered before the document's text was last read: a caller such as `\include`
-    /// continues. Without `whole`, a library list holding tokens placed beside the document's text stops it too.
+    /// too, else the file's next `}` or `\fi` would close one of their levels (tex.web § 336). `own` stops at the first
+    /// list holding the document's text. `called` stops at the first list entered before the document's text was last
+    /// read: a caller such as `\include` continues. Without `whole`, a library list holding tokens placed beside the document's text stops it too.
     /// The list the cut command reads from always goes, as its rest is mid-command. Returns the groups and
     /// conditionals closed.
     pub(super) fn give_up_lists(&mut self, own: bool, called: bool, whole: bool) -> (usize, usize) {
-        let (mut at, mut dropped) = (None, Vec::new());
+        let (mut at, mut dropped) = (None, std::mem::take(&mut self.scratch.cut_calls));
         // The list the cut command read from is cut mid-command, so it always goes.
         let mut reading = true;
         loop {
@@ -611,6 +611,7 @@ impl<'a> Machine<'a> {
         // document's last token unfinished, so only their writes become unknown.
         let Some(at) = at else {
             self.widen_since(self.doc_mark);
+            self.may_run_dropped(&dropped, 0, &[], self.position_span());
             return (0, 0);
         };
         // A cut leaves the groups its region opened open (`resync`).

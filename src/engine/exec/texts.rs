@@ -163,7 +163,9 @@ impl Machine<'_> {
                 // (tex.web § 372).
                 if kind == TextOf::Meaning
                     && let Some(sym) = token.cs()
-                    && (self.split_meaning(sym, token.span) || self.split_family(sym, token.span))
+                    && (self.split_meaning(sym, token.span)
+                        || self.split_defined(sym, token.span)
+                        || self.split_family(sym, token.span))
                 {
                     self.unread(token);
                     return self.produce_text(kind, by, span);
@@ -182,10 +184,11 @@ impl Machine<'_> {
                             || self.is_unknown_digits(sym)
                             || (kind != TextOf::Meaning && self.is_unknown_name(sym))
                             || (kind == TextOf::Meaning
-                                && matches!(
-                                    self.env.meaning(sym),
-                                    Meaning::Unknown | Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, _)
-                                ))
+                                && (self.maybe_undefined(sym)
+                                    || matches!(
+                                        self.env.meaning(sym),
+                                        Meaning::Unknown | Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, _)
+                                    )))
                     }
                     Tok::Chr(c, Catcode::Active) if kind == TextOf::Meaning => {
                         let sym = self.active_sym(c);

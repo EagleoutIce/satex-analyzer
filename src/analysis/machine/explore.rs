@@ -207,6 +207,35 @@ struct Loop {
     made: Option<usize>,
 }
 
+/// A loop whose passes are followed one by one ([`Machine::paths_met`]).
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Followed {
+    /// How often all paths were one again after the loop was met, or its choice was refused.
+    meets: u32,
+    /// A round left the state it began in, but for unknown text: later rounds count as passes.
+    idle: bool,
+    /// Its choice got `limits.site_forks` afresh, once, for the summary ([`Machine::forks_to_summarize`]).
+    renewed: bool,
+    round: Option<Round>,
+}
+
+/// Where a round of a [`Followed`] loop began.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Round {
+    places: Vec<Place>,
+    /// The depth in conditionals and groups.
+    nest: (usize, usize),
+    /// [`crate::engine::env::Env::assignments`] then.
+    at: u64,
+    /// The changes no slot holds ([`crate::engine::env::Env::effective`]).
+    other: u64,
+    streams: Streams,
+    /// The list being built: `\lastbox` and `\unskip` take from its end, and no slot tells.
+    natural: Option<crate::engine::mode::Natural>,
+    /// What the round before wrote, sorted by name.
+    written: Option<Vec<(Sym, Option<crate::engine::env::Binding>)>>,
+}
+
 /// One input level, by identity. A bare address is no identity: freed addresses are reused.
 /// The list is held, so its address stays unique.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -400,7 +429,7 @@ impl Machine<'_> {
             return None;
         }
         // Replays count toward the site's work. Only new choices are refused, so a replay follows its run.
-        if !needed && self.hot_site(span) && !scripted {
+        if !needed && self.hot_site(span) && !scripted && !self.forks_to_summarize(by, span) {
             return None;
         }
         let arm = self.script.get(i).map_or(0, |s| s.0);
@@ -845,22 +874,171 @@ impl Machine<'_> {
     /// whether another pass comes (`\foreach` around an undecided `\if`), and that pass is a call
     /// of its own. Such passes start from the exact join of the last one, where a summary leaves
     /// the rest to run on unknown text: pgf parted 30 times as many paths on it as in 6 passes.
-    /// Past `limits.loop_steps` steps with no source read, they count as passes.
+    /// Only while they get somewhere: once a round changed nothing but unknown text ([`Machine::goes_round`]),
+    /// or past `limits.loop_steps` steps with no source read, they count as passes.
     fn paths_met(&mut self, paths: &mut Paths) {
-        if self.source_progress > self.scratch.met.0 {
-            self.scratch.met = (self.source_progress, self.out.steps);
-        }
-        if self.out.steps.saturating_sub(self.scratch.met.1) >= self.limits.loop_steps {
+        if self.passes_spent() {
             return;
         }
-        for l in paths.loops.drain(..).chain(paths.stopped.drain(..)) {
-            self.scratch.loop_copies.remove(&l.id);
-            self.scratch.loop_summaries.remove(&l.id);
-            // A later summary would else be taken for one this path already carries.
-            if self.scratch.summary_of.contains(&l.id) {
-                Rc::make_mut(&mut self.scratch.summary_of).retain(|&id| id != l.id);
+        let mut followed = std::mem::take(&mut self.scratch.followed);
+        let (mut met, mut idle): (Vec<LoopId>, Vec<LoopId>) = Default::default();
+        for id in paths.loops.iter().chain(&paths.stopped).map(|l| l.id) {
+            if met.contains(&id) {
+                continue;
+            }
+            met.push(id);
+            if self.goes_round(followed.entry(id).or_default()) {
+                idle.push(id);
             }
         }
+        self.scratch.followed = followed;
+        for id in met.into_iter().filter(|id| !idle.contains(id)) {
+            self.scratch.loop_copies.remove(&id);
+            self.scratch.loop_summaries.remove(&id);
+            // A later summary would else be taken for one this path already carries.
+            if self.scratch.summary_of.contains(&id) {
+                Rc::make_mut(&mut self.scratch.summary_of).retain(|&s| s != id);
+            }
+        }
+        paths.loops.retain(|l| idle.contains(&l.id));
+        paths.stopped.retain(|l| idle.contains(&l.id));
+    }
+
+    /// Whether passes were followed for `limits.loop_steps` steps since source was last read.
+    fn passes_spent(&mut self) -> bool {
+        if self.source_progress > self.scratch.met.0 {
+            self.scratch.met = (self.source_progress, self.out.steps);
+            self.scratch.followed.clear();
+        }
+        self.out.steps.saturating_sub(self.scratch.met.1) >= self.limits.loop_steps
+    }
+
+    /// Whether the choice by `by` at `span`, out of `limits.site_forks`, forks again so that its loop is summarized.
+    /// A refused choice parts no path, so no loop head stands there and nothing else ends a loop around it. Once the
+    /// loop goes round or its steps are spent, the site gets its forks afresh, one time while no source is read.
+    fn forks_to_summarize(&mut self, by: Sym, span: Span) -> bool {
+        if self.scanning > 0 || !self.choices.is_empty() {
+            return false;
+        }
+        let (spent, id) = (self.passes_spent(), (span, by, self.source_progress));
+        let mut f = self.scratch.followed.remove(&id).unwrap_or_default();
+        let forks = !f.renewed && (spent || self.goes_round(&mut f));
+        if forks {
+            (f.idle, f.renewed) = (true, true);
+            let key = (self.guard_key(self.position_span()), span);
+            self.guard.forks.remove(&key);
+        }
+        self.scratch.followed.insert(id, f);
+        forks
+    }
+
+    /// Whether loop `f`, met again, came back to a state it was in before but for unknown text: the same text to
+    /// read, and every name written since holds what the round before left it with. Known values alone decide how
+    /// it goes on, so it never ends by itself (tex.web § 366). A wrong yes costs precision only: the loop is
+    /// summarized. The first round is noted at the second meeting, later ones at each power of two, so a loop that
+    /// does get somewhere pays for a logarithm of its passes.
+    fn goes_round(&self, f: &mut Followed) -> bool {
+        if f.idle {
+            return true;
+        }
+        f.meets = f.meets.saturating_add(1);
+        let noted = f.meets >= 2 && f.meets.is_power_of_two();
+        if f.round.is_none() && !noted {
+            return false;
+        }
+        let places: Vec<Place> = self.input.iter().filter_map(place).collect();
+        let nest = (self.conds.len(), self.env.depth());
+        let (at, other) = (self.env.assignments, self.env.effective - self.env.slot_changes);
+        let natural = *self.natural.peek();
+        let end = |n: Option<crate::engine::mode::Natural>| n.map(|n| (n.tail, n.below, n.held));
+        let back = f.round.take_if(|r| {
+            r.nest == nest
+                && r.places.len() == places.len()
+                && r.places.iter().zip(&places).rev().all(|(a, b)| self.one_place(a, b))
+        });
+        if let Some(mut r) = back
+            && r.other == other
+            && end(r.natural) == end(natural)
+            && same_streams(&r.streams, &self.streams)
+            && let Some(names) = self.env.written_since(r.at)
+        {
+            let now: Vec<_> = names.into_iter().map(|s| (s, self.env.peek(s.0).cloned())).collect();
+            match r.written.take() {
+                None => f.round = Some(Round { at, written: Some(now), ..r }),
+                Some(then) => {
+                    f.idle = now.iter().all(|(s, b)| {
+                        then.binary_search_by_key(&s.0, |t| t.0.0).is_ok_and(|i| match (&then[i].1, b) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => self.one_binding(a, b),
+                            _ => false,
+                        })
+                    });
+                    if f.idle {
+                        // The cut hangs on all of this: a record of the run notes it as read.
+                        now.iter().for_each(|(s, _)| _ = self.env.slot(*s));
+                        let _ = &*self.natural;
+                        self.use_streams();
+                    }
+                }
+            }
+        }
+        if noted && !f.idle {
+            let streams = self.streams.clone();
+            f.round = Some(Round { places, nest, at, other, streams, natural, written: None });
+        }
+        f.idle
+    }
+
+    /// Whether two places read the same text but for the serials of unknown text.
+    fn one_place(&self, a: &Place, b: &Place) -> bool {
+        a == b || place_text(a).zip(place_text(b)).is_some_and(|(p, q)| self.same_round(p, q))
+    }
+
+    /// [`Machine::one_place`] of two texts.
+    fn same_round(&self, a: &[Token], b: &[Token]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(x, y)| {
+                x.tok == y.tok || self.serial_free(x.tok).is_some_and(|w| self.serial_free(y.tok) == Some(w))
+            })
+    }
+
+    /// The name of a rest or of typed digits without its serial. Digits keep their range: a count that grows is
+    /// no round.
+    fn serial_free(&self, tok: Tok) -> Option<u64> {
+        use std::hash::BuildHasher;
+        self.rest_word(tok).or_else(|| {
+            let Tok::Cs(sym) = tok else { return None };
+            if !self.out.interner.own(sym) {
+                return None;
+            }
+            let range = self.name(sym).strip_prefix(crate::engine::scan::TYPED_DIGITS)?.split(['#', '@']).next()?;
+            Some(crate::engine::tex::NameHash.hash_one(range))
+        })
+    }
+
+    /// Whether a name holds the same in both but for the serials of unknown text.
+    fn one_binding(&self, a: &crate::engine::env::Binding, b: &crate::engine::env::Binding) -> bool {
+        let meaning = |a: &Meaning, b: &Meaning| match (a, b) {
+            (Meaning::Macro(p), Meaning::Macro(q)) => {
+                Rc::ptr_eq(p, q)
+                    || p == q
+                    || p.plain() && q.plain() && self.same_round(&p.replacement_text, &q.replacement_text)
+            }
+            _ => a == b,
+        };
+        let value = match (&a.value, &b.value) {
+            (Value::Unknown, Value::Unknown) => true,
+            // What the number is made of is new in each round, its range is not.
+            (Value::Num { quantity: p, num: m, .. }, Value::Num { quantity: q, num: n, .. }) => p == q && m == n,
+            (Value::Toks(p), Value::Toks(q)) => self.same_round(p, q),
+            (p, q) => p == q,
+        };
+        let may = match (&a.may, &b.may) {
+            (None, None) => true,
+            (Some(p), Some(q)) => p.len() == q.len() && p.iter().zip(q.iter()).all(|(p, q)| meaning(p, q)),
+            _ => false,
+        };
+        a.certain == b.certain && value && meaning(&a.meaning, &b.meaning) && may
     }
 
     /// The running path as it stands, over `fork`.

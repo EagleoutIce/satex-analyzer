@@ -798,8 +798,7 @@ will look undefined",
         let class = self.cfg.load.alone.clone();
         let name = named.file_stem().filter(|_| kind.is_package() || kind == LoadKind::Class)?.to_str()?.to_string();
         let found = self.resolver.resolve(&name, kind, &self.base.clone()).filter(|_| !class.is_empty())?;
-        let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-        if !same(&found, path) {
+        if !crate::project::paths::same_file(&found, path) {
             return None;
         }
         let mut text = self.expected(kind);

@@ -529,12 +529,13 @@ impl<'a> Machine<'a> {
                         continue;
                     }
                     if let Some(t) = next {
-                        // A character that may be structural: a path for each
-                        // category, on which it has that one, reads it again.
+                        // A character that may be structural, or a letter that may carry a name on: a path for
+                        // each category, on which it has that one, reads it again.
                         if let Some(c) = mouth.undecided.take() {
                             let cats = catcodes.cats(c);
                             let plain = (1 << Catcode::Letter as u8) | (1 << Catcode::Other as u8);
-                            if cats & !plain != 0
+                            let in_name = mouth.last_unknown.is_none();
+                            if (in_name || cats & !plain != 0)
                                 && let Some(before) = before.take()
                             {
                                 let after = std::mem::replace(mouth, Rc::unwrap_or_clone(before));
@@ -1405,6 +1406,7 @@ impl<'a> Machine<'a> {
         // tex.web § 800 `fin_align`: the entry group goes first.
         self.close_entry();
         let inner = crate::analysis::observe::current_environment(self);
+        let set = crate::analysis::observe::environment_set(self);
         let nest = self.env.nest();
         if nest.is_some_and(|n| n.level && self.par_ends_group(n, token)) {
             return;
@@ -1425,7 +1427,7 @@ impl<'a> Machine<'a> {
             self.group_closed(nest, span);
         }
         if closer == GroupKind::SemiSimple {
-            crate::analysis::observe::environment_closed(self, inner, span);
+            crate::analysis::observe::environment_closed(self, inner, set, span);
         }
         if !self.call_recs.is_empty() {
             self.note_group_closed(level, token, plain);

@@ -725,8 +725,13 @@ fn a_package_installed_while_the_server_runs_is_found() {
     while !said(&mut server).contains("zzmark") {}
     std::fs::create_dir_all(tree.join("own")).unwrap();
     std::fs::write(tree.join("own/zzmark.tex"), "\\def\\zzmark{\\zzcame}\n").unwrap();
-    // without an edit or a word from the client
-    while !said(&mut server).contains("zzcame") {}
+    // Without an edit or a word from the client. What the package's own text lacks is said in its file, which is not open.
+    loop {
+        let now = said(&mut server);
+        if !now.contains("zzmark") && now.contains("begin") {
+            break;
+        }
+    }
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }

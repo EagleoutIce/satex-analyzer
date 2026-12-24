@@ -488,7 +488,13 @@ impl<'a> Machine<'a> {
     /// [`Machine::analyze_expecting`], or what the document cache
     /// ([`crate::caches::document`]) holds of it.
     pub fn analyze(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
-        let (analysis, later) = Machine::analyze_later(source, path, cfg);
+        Machine::analyze_after(source, path, cfg, None)
+    }
+
+    /// [`Machine::analyze`], numbering its names as `last` did, the names of the run before an edit: what that run
+    /// left about names can then be compared ([`crate::analysis::probe::carry_ends`]).
+    pub fn analyze_after(source: &str, path: Option<&Path>, cfg: &'a Config, last: Option<&Interner>) -> Analysis {
+        let (analysis, later) = Machine::analyze_named(source, path, cfg, last);
         later.into_iter().for_each(Deferred::store);
         analysis
     }
@@ -496,15 +502,24 @@ impl<'a> Machine<'a> {
     /// [`Machine::analyze`] without writing the checkpoints yet; the caller stores them later
     /// ([`Deferred::store`]). Written aside and renamed, so a stopped process leaves them whole.
     pub fn analyze_later(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Analysis, Option<Deferred<'a>>) {
+        Machine::analyze_named(source, path, cfg, None)
+    }
+
+    fn analyze_named(
+        source: &str,
+        path: Option<&Path>,
+        cfg: &'a Config,
+        last: Option<&Interner>,
+    ) -> (Analysis, Option<Deferred<'a>>) {
         use crate::caches::document::{Lookup, lookup};
         match lookup(source, path, cfg) {
             Lookup::Served(analysis) => (*analysis, None),
             Lookup::Record(recording, pending) => {
-                let (mut analysis, later) = Machine::analyze_expecting(source, path, cfg, pending, true);
+                let (mut analysis, later) = Machine::analyze_expecting(source, path, cfg, pending, true, last);
                 recording.store(&mut analysis);
                 (analysis, later)
             }
-            Lookup::Off => (Machine::analyze_expecting(source, path, cfg, None, false).0, None),
+            Lookup::Off => (Machine::analyze_expecting(source, path, cfg, None, false, last).0, None),
         }
     }
 
@@ -518,6 +533,7 @@ impl<'a> Machine<'a> {
         cfg: &'a Config,
         pending: Option<Unfinished>,
         disk: bool,
+        last: Option<&Interner>,
     ) -> (Analysis, Option<Deferred<'a>>) {
         let mut later = None;
         let first = match path.filter(|_| cfg.limits.build_runs > 1) {
@@ -527,6 +543,7 @@ impl<'a> Machine<'a> {
                     false => checkpoint::Checkpoints::new(cfg),
                 };
                 checkpoints.pending = pending;
+                checkpoints.names = last.cloned();
                 let analysis = Machine::build(&mut checkpoints, source, path, cfg, false);
                 if disk && !analysis.crashed() && analysis.tex_steps() >= cfg.limits.checkpoint_disk_steps {
                     later = Some(Deferred { checkpoints, path: path.to_path_buf() });

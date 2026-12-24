@@ -31,12 +31,11 @@ impl<'a> Machine<'a> {
             true => std::path::Path::new(&path).components().collect::<PathBuf>().to_string_lossy().into_owned(),
             false => path,
         };
-        // the document made for a package finds it as `./p.sty`, where the run was asked for `p.sty`
-        let place = |p: &str| {
-            (crate::project::paths::dir_of(Path::new(p)), Path::new(p).file_name().map(std::ffi::OsStr::to_os_string))
-        };
+        // The document made for a package finds it by its whole path, where the run was asked for `p.sty`. The names
+        // first: only one file's is looked up on the disk.
+        let same = |a: &Path, b: &Path| a.file_name() == b.file_name() && crate::project::paths::same_file(a, b);
         let path = match self.out.files.get(usize::from(self.out.main_file)) {
-            Some(main) if self.alone.is_some() && place(&main.path) == place(&path) => main.path.clone(),
+            Some(main) if self.alone.is_some() && same(Path::new(&main.path), Path::new(&path)) => main.path.clone(),
             _ => path,
         };
         if self.file_ids.len() != self.out.files.len() {

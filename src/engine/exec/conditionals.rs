@@ -1275,7 +1275,12 @@ impl Machine<'_> {
                 Meaning::Unknown if self.may_expand(sym) && self.split_meaning(sym, token.span) => self.unread(token),
                 // One of several meanings: the operands they give, when
                 // none expands.
-                Meaning::Unknown => return Some((smallvec::smallvec![self.meaning_operands(sym, false)], None)),
+                Meaning::Unknown => {
+                    if self.may_expand(sym) {
+                        self.unexpanded(sym, token.span);
+                    }
+                    return Some((smallvec::smallvec![self.meaning_operands(sym, false)], None));
+                }
                 Meaning::Primitive(Primitive::NoExpand) => {
                     let next = self.noexpanded_next()?;
                     if let Some(operands) = self.abstract_operands(next, true) {

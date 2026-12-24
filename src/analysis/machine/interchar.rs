@@ -56,7 +56,7 @@ impl Machine<'_> {
         if !self.out.plugins.engine.has_xetex() || !self.mode.within(Modes::ANY_HORIZONTAL) {
             return false;
         }
-        let state = self.int_parameter("XeTeXinterchartokenstate");
+        let state = self.inter_char_state(token.span);
         if state.is_some_and(|n| n <= 0) {
             return false;
         }
@@ -111,7 +111,7 @@ impl Machine<'_> {
         let (last, ignored) = (self.fixed_engine_int(RUN), self.fixed_engine_int(AFTER_IGNORED));
         self.set_engine(RUN, Value::Int(0), true);
         self.set_engine(AFTER_IGNORED, Value::Int(0), true);
-        let state = self.int_parameter("XeTeXinterchartokenstate");
+        let state = self.inter_char_state(token.span);
         if state.is_some_and(|n| n <= 0) || ignored.is_some_and(|n| n != 0) {
             return false;
         }
@@ -149,6 +149,17 @@ impl Machine<'_> {
             _ if self.env.get(sym).is_none() => Some(Rc::from([])),
             _ => None,
         }
+    }
+
+    /// Whether lists are read (`\XeTeXinterchartokenstate`): one path per value where joined paths hold several and
+    /// there may be a list to read.
+    fn inter_char_state(&mut self, span: Span) -> Option<i64> {
+        const STATE: &str = "XeTeXinterchartokenstate";
+        if self.int_parameter(STATE).is_none() && !self.no_inter_char_lists() {
+            let sym = self.intern(STATE);
+            self.split_values(sym, span);
+        }
+        self.int_parameter(STATE)
     }
 
     /// Whether no pair of classes can hold a list, whatever the classes are.

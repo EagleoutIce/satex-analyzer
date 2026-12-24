@@ -10,8 +10,8 @@ use crate::engine::value::Value;
 
 /// A code table, `None` where not known, and the character and value set there.
 type CodeSet = (Option<CodeTable>, (Option<char>, Option<i64>));
-/// Bodies already followed, and whether inside a group.
-type Bodies = HashSet<(Vec<Tok>, bool)>;
+/// A macro's text: by its name, or by its tokens with the arguments put in.
+type Body = (Option<Sym>, Vec<Tok>);
 
 /// What code may do.
 #[derive(Default)]
@@ -20,7 +20,7 @@ struct Effects {
     fresh: Vec<Sym>,
     /// Undefined names in the text itself, no target there: a command before one may define it.
     handed: Vec<Sym>,
-    /// Those no command before them takes: TeX stops there with an error, unless the text defines them.
+    /// Those that run if the text does, as no call before may take them: an error, unless the text defines them.
     run: Vec<Sym>,
     /// Names it gives a new meaning, whose meaning that is (`\let`), and whether it outlives the group.
     redefined: Vec<(Sym, Option<Sym>, bool)>,
@@ -32,6 +32,16 @@ struct Effects {
     fonts: Vec<Sym>,
     params: Vec<(Sym, bool)>,
     codes: Vec<CodeSet>,
+    /// `\let` targets and sources, in the order met: a call of the one may run the other.
+    lets: Vec<(Sym, Sym)>,
+    /// Names the texts read so far call.
+    called: HashSet<Sym>,
+    /// How many `lets` bound a name in `called`. Only these change what a text already read may do.
+    rebound: usize,
+    /// The texts followed: `rebound` then, the groups open before and after.
+    seen: HashMap<Body, (usize, i64, i64)>,
+    /// The macros asked for by [`Machine::defines_ahead`].
+    ahead: HashMap<Sym, bool>,
     /// It raises an error.
     raises: bool,
     /// Macros past the depth followed, or a target not known.
@@ -51,11 +61,12 @@ impl Effects {
     }
 }
 
-/// A text to read: how many macros deep it stands, and how many groups its code opened around it.
+/// A text to read: how many macros deep it stands, and how many groups its code opened around it, below 0 where it
+/// closed some it did not open.
 struct Code {
     text: Rc<[Token]>,
     level: u8,
-    grouped: usize,
+    grouped: i64,
     /// Its first `{` begins a group, not an argument.
     begins: bool,
 }
@@ -115,13 +126,15 @@ impl<'a> Machine<'a> {
         if text.is_empty() || self.halted {
             return;
         }
-        let mut texts = vec![Code { text: Rc::from(text), level: 0, grouped: groups, begins: false }];
+        let grouped = i64::try_from(groups).unwrap_or(i64::MAX);
+        let mut texts = Vec::new();
         let mut named = Vec::new();
         for &t in text {
             named.extend(self.typed_shape(t).map(|(_, _, names)| names).unwrap_or_default());
             let members = self.one_of_members(t).unwrap_or_default();
-            texts.extend(members.into_iter().map(|text| Code { text, level: 0, grouped: groups, begins: false }));
+            texts.extend(members.into_iter().map(|text| Code { text, level: 0, grouped, begins: false }));
         }
+        texts.push(Code { text: Rc::from(text), level: 0, grouped, begins: false });
         let mut effects = self.effects_of(&named, texts, true, span);
         let kept = |s: &Sym| !but.contains(s);
         effects.fresh.retain(kept);
@@ -131,8 +144,20 @@ impl<'a> Machine<'a> {
         self.join_effects(effects, self.unknown, "text a cut dropped", span);
     }
 
-    /// A cut drops the call of `sym` with the arguments it read ([`Machine::may_run_dropped`]).
+    /// A cut drops the call of `sym` with the arguments it read ([`Machine::may_run_dropped`]). Where the call around
+    /// it ends by its learned effect, it is the start of the text that drops: the groups it stands in close with it.
     pub(super) fn may_run_call(&mut self, sym: Sym, arguments: &[Vec<Token>], span: Span) {
+        if self.guard_seen.call_cut.is_some() {
+            let brace = |c, cat| Token::new(Tok::Chr(c, cat), span);
+            let call = &mut self.scratch.cut_calls;
+            call.push(Token::new(Tok::Cs(sym), span));
+            for argument in arguments {
+                call.push(brace('{', Catcode::Begin));
+                call.extend_from_slice(argument);
+                call.push(brace('}', Catcode::End));
+            }
+            return;
+        }
         let texts: Vec<&[Token]> = arguments.iter().map(Vec::as_slice).collect();
         self.may_run(sym, &[sym], &texts, span);
     }
@@ -147,11 +172,9 @@ impl<'a> Machine<'a> {
         self.pop_frame();
     }
 
-    fn effects_of(&mut self, named: &[Sym], mut texts: Vec<Code>, dropped: bool, span: Span) -> Effects {
+    fn effects_of(&mut self, named: &[Sym], texts: Vec<Code>, dropped: bool, span: Span) -> Effects {
         // The code reached is read up to this many tokens.
         let mut fx = Effects { left: self.cfg.limits.expansion_tokens, ..Effects::default() };
-        let mut seen: HashSet<(Sym, bool)> = HashSet::default();
-        let mut bodies: HashSet<(Vec<Tok>, bool)> = HashSet::default();
         // The text's own names come in no order: with a defining command
         // among them, each may be what it defines.
         let defines = named.iter().any(|&cs| self.defines_next(cs));
@@ -162,35 +185,76 @@ impl<'a> Machine<'a> {
                     let reg = self.storage(cs);
                     fx.regs.push((reg, kind));
                 }
-                Meaning::Macro(m) if seen.insert((cs, false)) => {
-                    texts.push(Code { text: m.replacement_text.rc(), level: 1, grouped: 0, begins: true })
+                Meaning::Macro(m) => {
+                    self.follow((Some(cs), Vec::new()), m.replacement_text.rc(), (1, 0), dropped, &mut fx, span);
                 }
                 _ => {}
             }
         }
-        while let Some(code) = texts.pop() {
-            self.env.walked.add(code.text.len());
-            self.code_effects(code, dropped, &mut fx, &mut texts, (&mut seen, &mut bodies), span);
-            if fx.left == 0 {
-                break;
-            }
+        for code in texts {
+            self.code_effects(code, dropped, &mut fx, span);
         }
         fx.raises |= fx.run.iter().any(|name| !fx.fresh.contains(name));
         fx
     }
 
-    /// Adds to `fx` what `code` may do, and to `texts` the macros it calls, each once: by name, or by its text with
-    /// the arguments put in.
-    fn code_effects(
+    /// Reads the text of a macro called at `level` macros deep with `grouped` groups open around it, once for each
+    /// number of them, and again after a `\let` of a name read as a call before. Returns the groups open after it, never
+    /// more: a call may not get that far.
+    fn follow(
         &mut self,
-        code: Code,
+        body: Body,
+        text: Rc<[Token]>,
+        (level, grouped): (u8, i64),
         dropped: bool,
         fx: &mut Effects,
-        texts: &mut Vec<Code>,
-        (seen, bodies): (&mut HashSet<(Sym, bool)>, &mut Bodies),
         span: Span,
-    ) {
+    ) -> i64 {
+        let rebound = fx.rebound;
+        if let Some(&(met, before, after)) = fx.seen.get(&body)
+            && met == rebound
+            && before <= grouped
+        {
+            return after + (grouped - before);
+        }
+        fx.seen.insert(body.clone(), (rebound, grouped, grouped));
+        let after = self.code_effects(Code { text, level, grouped, begins: true }, dropped, fx, span).min(grouped);
+        fx.seen.insert(body, (rebound, grouped, after));
+        after
+    }
+
+    /// What a call of `cs`, bound to `m`, does before `rest`: the groups open after it, and the tokens it takes.
+    fn call_effects(
+        &mut self,
+        (cs, m): (Sym, &MacroDef),
+        rest: &[Token],
+        (level, grouped): (u8, i64),
+        dropped: bool,
+        fx: &mut Effects,
+        span: Span,
+    ) -> (i64, usize) {
+        let given = arguments_in(m, rest);
+        let taken = given.as_ref().map_or(0, |g| g.1);
+        if level >= self.limits.may_run_depth {
+            fx.deeper |= !fx.seen.contains_key(&(Some(cs), Vec::new()));
+            let memo = &mut Closing::default();
+            let closes: i64 = m.replacement_text.iter().map(|t| self.closing(t, memo).1).sum();
+            return (grouped - closes.max(0), taken);
+        }
+        let filled = (given.as_ref())
+            .filter(|(args, _)| args.iter().any(|a| !a.is_empty()))
+            .and_then(|(args, _)| substitute(m, args, fx.left));
+        let (body, text) = match filled {
+            Some(text) => ((None, text.iter().map(|t| t.tok).collect()), text),
+            None => ((Some(cs), Vec::new()), m.replacement_text.rc()),
+        };
+        (self.follow(body, text, (level + 1, grouped), dropped, fx, span), taken)
+    }
+
+    /// Adds to `fx` what `code` may do, the macros it calls where it calls them. Returns the groups open after it.
+    fn code_effects(&mut self, code: Code, dropped: bool, fx: &mut Effects, span: Span) -> i64 {
         let Code { text, level, mut grouped, begins } = code;
+        self.env.walked.add(text.len());
         let text = self.named_csnames(&text, span);
         // A register numbered in the text, and whether it is written.
         let (mut defines, mut numbered) = (false, None::<(RegKind, Option<i64>, bool)>);
@@ -199,26 +263,34 @@ impl<'a> Machine<'a> {
         let (mut global, mut definer) = (false, None::<Primitive>);
         // The open braces: a group's as `None`. An argument's or a definition's text may run later or never, so the
         // groups it closes count and those it opens do not: the count at its `{`.
-        let mut braces: Vec<Option<usize>> = Vec::new();
+        let mut braces: Vec<Option<i64>> = Vec::new();
         // The braces of texts TeX expands and does not run (tex.web § 477): the body of an `\edef`, the text of a
         // `\write`. `expands`: such a command waits for its `{`.
         let (mut expanded, mut expands) = (Vec::<usize>::new(), false);
-        // The open conditionals: the groups open before, and the fewest an arm left open.
-        let mut conds: Vec<(usize, usize)> = Vec::new();
+        // The open conditionals: the groups open before, and the fewest an arm left open, one not written too.
+        let mut conds: Vec<(i64, i64)> = Vec::new();
         // A quantity here is read, not assigned: the value after a target (`\escapechar\m@ne`), the
         // operand of `\the`, a test or an expression, and after a test's relation.
         let (mut operand, mut test) = (false, false);
         // The delimiters a macro called here reads up to: never code.
         let mut delimiters: Vec<(Tok, usize)> = Vec::new();
-        // How many tokens a test still compares, and where a `\let`'s source stands: names there do not run.
-        let (mut compared, mut source_at) = (0u8, None::<usize>);
+        // How many tokens a test still compares, how many of them unexpanded, and where a `\let`'s source stands: names
+        // there do not run.
+        let (mut compared, mut source_at) = ((0u8, 0u8), None::<usize>);
         // `\read⟨number⟩to` waits for its target.
         let mut reading = false;
-        let memo = &mut Closing::default();
         // An arm TeX skips ends here.
         let mut past = 0;
+        // The parameter text of a definition ends here.
+        let mut header = 0;
+        // A name before `args` is a call's argument. `taken`: any may be, as a call read before may take more than
+        // its text shows, in dropped text the one the cut ended.
+        let (mut args, mut taken) = (0, dropped);
         for (i, t) in text.iter().enumerate() {
-            fx.left = fx.left.saturating_sub(1);
+            if fx.left == 0 {
+                break;
+            }
+            fx.left -= 1;
             if i < past {
                 continue;
             }
@@ -234,7 +306,7 @@ impl<'a> Machine<'a> {
                 continue;
             }
             if let Some((kind, n, write)) = numbered {
-                let mut kept = || write && (grouped == 0 || std::mem::take(&mut global));
+                let mut kept = || write && (grouped <= 0 || std::mem::take(&mut global));
                 match (t.tok, n) {
                     (Tok::Chr(c, Catcode::Other), _) if c.is_ascii_digit() => {
                         let n = n.unwrap_or(0).saturating_mul(10) + i64::from(c as u8 - b'0');
@@ -282,12 +354,12 @@ impl<'a> Machine<'a> {
                         expanded.push(braces.len());
                     }
                     braces.push((!group).then_some(grouped));
-                    grouped += usize::from(group);
+                    grouped += i64::from(group);
                 }
                 Tok::Chr(_, Catcode::End) => {
                     match braces.pop() {
                         Some(Some(before)) => grouped = grouped.min(before),
-                        _ => grouped = grouped.saturating_sub(1),
+                        _ => grouped -= 1,
                     }
                     expands = false;
                     expanded.pop_if(|at| *at == braces.len());
@@ -307,7 +379,7 @@ impl<'a> Machine<'a> {
                 if !t.is_space() {
                     fx.deeper |= definer.take().is_some() && matches!(t.tok, Tok::Param(_));
                     if !matches!(t.tok, Tok::Chr(_, Catcode::End)) {
-                        compared = compared.saturating_sub(1);
+                        compared = (compared.0.saturating_sub(1), compared.1.saturating_sub(1));
                     }
                 }
                 continue;
@@ -330,8 +402,8 @@ impl<'a> Machine<'a> {
                 );
             match prim {
                 Some(Primitive::BeginGroup) => grouped += 1,
-                Some(Primitive::EndGroup) => grouped = grouped.saturating_sub(1),
-                Some(Primitive::If(_)) => conds.push((grouped, usize::MAX)),
+                Some(Primitive::EndGroup) => grouped -= 1,
+                Some(Primitive::If(_)) => conds.push((grouped, grouped)),
                 Some(Primitive::Else | Primitive::Or) => match conds.last_mut() {
                     Some((before, least)) => {
                         *least = (*least).min(grouped);
@@ -354,24 +426,39 @@ impl<'a> Machine<'a> {
             if reading && matches!(before, Some(Token { tok: Tok::Chr('o', _), .. })) {
                 (reading, defines, definer) = (false, true, Some(Primitive::Read));
             }
+            // `\ifx` and `\ifdefined` look at a name, a `\let` copies one: no call.
+            let mut called = compared.1 == 0 && source_at != Some(i) && i >= header;
             if let Some(how) = definer.take() {
+                called = false;
                 // `\gdef`, `\xdef`, `\global\let` outlive the group.
                 let out = matches!(how, Primitive::Def { global: true, .. } | Primitive::Let { global: true, .. })
                     || std::mem::take(&mut global);
-                if matches!(how, Primitive::Let { .. }) {
-                    let next = text[i + 1..].iter().position(|t| !matches!(t.tok, Tok::Chr('=' | ' ', _)));
-                    source_at = next.map(|n| i + 1 + n);
+                let rest = &text[i + 1..];
+                if let Primitive::Def { .. } = how {
+                    let body = rest.iter().position(|t| matches!(t.tok, Tok::Chr(_, Catcode::Begin)));
+                    header = i + 1 + body.unwrap_or(rest.len());
+                }
+                if let Primitive::Let { future, .. } = how {
+                    // `\futurelet\x\look\y`: `\look` runs, and the copy is of what follows.
+                    let at = rest.iter().position(|t| !matches!(t.tok, Tok::Chr('=' | ' ', _)));
+                    let put_off = i > 0 && self.prim_at(text.get(i - 1)) == Some(Primitive::ExpandAfter);
+                    source_at = at.map(|n| i + 1 + n).filter(|_| !future && !put_off);
+                    if let Some(source) = source_at.and_then(|at| text[at].cs())
+                        && !fx.lets.contains(&(cs, source))
+                    {
+                        fx.lets.push((cs, source));
+                        fx.rebound += usize::from(fx.called.contains(&cs));
+                    }
                 }
                 if how == Primitive::FontDef {
                     fx.fonts.push(cs);
                 }
-                if !matches!(meaning, Meaning::Undefined) && (grouped == 0 || out) {
-                    let source = source_at.filter(|_| matches!(how, Primitive::Let { future: false, .. }));
+                if !matches!(meaning, Meaning::Undefined) && (grouped <= 0 || out) {
+                    let source = source_at.filter(|_| matches!(how, Primitive::Let { .. }));
                     fx.redefined.push((cs, source.and_then(|at| text[at].cs()), out));
                 }
-            } else if (matches!(prim, Some(Primitive::FontIdent(_))) && source_at != Some(i) && !operand
-                || fx.fonts.contains(&cs))
-                && (grouped == 0 || global)
+            } else if (matches!(prim, Some(Primitive::FontIdent(_))) && called && !operand || fx.fonts.contains(&cs))
+                && (grouped <= 0 || global)
             {
                 let font = self.intern("\u{4}font");
                 fx.params.push((font, std::mem::take(&mut global)));
@@ -380,7 +467,7 @@ impl<'a> Machine<'a> {
                 global = true;
             }
             // A parameter or code set in a group the code opens is put back.
-            let kept = |global: &mut bool| grouped == 0 || std::mem::take(global);
+            let kept = |global: &mut bool| grouped <= 0 || std::mem::take(global);
             let sized = prim == Some(Primitive::Special(Special::BoxDimen));
             let quantity = sized
                 || matches!(meaning, Meaning::Register(..))
@@ -399,51 +486,50 @@ impl<'a> Machine<'a> {
                 }
                 _ => (false, false),
             };
+            // `\aftergroup` puts its token behind the group.
+            let after = self.prim_at(before) == Some(Primitive::Defer(Deferred::Group));
+            let inside = grouped - i64::from(after);
+            let mut left = grouped;
+            if called {
+                fx.called.insert(cs);
+            }
+            // What a `\let` read before may have bound the name to runs here.
+            let copies = fx.lets.iter().filter(|l| called && l.0 == cs).map(|l| l.1);
+            for source in copies.collect::<Vec<_>>() {
+                match self.env.meaning(source) {
+                    Meaning::Macro(m) => {
+                        let rest = &text[i + 1..];
+                        left = left.min(self.call_effects((source, &*m), rest, (level, inside), dropped, fx, span).0);
+                    }
+                    Meaning::Primitive(Primitive::EndGroup) => left = left.min(grouped - 1),
+                    _ => {}
+                }
+                taken = true;
+            }
+            taken |= called && matches!(meaning, Meaning::Unknown);
             match meaning {
                 Meaning::Undefined if defines => fx.fresh.push(cs),
-                Meaning::Undefined if level == 0 && compared == 0 && source_at != Some(i) => {
+                Meaning::Undefined if level == 0 && compared.0 == 0 && called => {
                     fx.handed.push(cs);
-                    let brace = matches!(before, Some(Token { tok: Tok::Chr(_, Catcode::Begin), .. }));
-                    let taken = before.and_then(|t| t.cs()).is_some_and(|s| self.env.meaning(s).as_macro().is_some());
-                    if !brace && !taken {
+                    // Not in an argument or the text of a definition.
+                    if !taken && i >= args && braces.iter().all(Option::is_none) {
                         fx.run.push(cs);
                     }
+                    taken = true;
                 }
-                Meaning::Macro(ref m) => {
+                Meaning::Macro(ref m) if called => {
                     let lits = m.parameter_text.items.iter().rev().filter_map(|p| match p {
                         ParamItem::Lit(tok @ Tok::Cs(_)) => Some((*tok, braces.len())),
                         _ => None,
                     });
                     delimiters.extend(lits);
-                    // `\aftergroup` puts its token behind the group.
-                    let after = self.prim_at(before) == Some(Primitive::Defer(Deferred::Group));
-                    let inside = if after { 0 } else { grouped };
-                    let given = arguments_in(m, &text[i + 1..]);
-                    if level >= self.limits.may_run_depth {
-                        fx.deeper |= !seen.contains(&(cs, false));
-                    } else {
-                        let filled = (given.as_ref())
-                            .filter(|(args, _)| args.iter().any(|a| !a.is_empty()))
-                            .and_then(|(args, _)| substitute(m, args, fx.left));
-                        let body = match filled {
-                            Some(body) => {
-                                let new = bodies.insert((body.iter().map(|t| t.tok).collect(), inside > 0));
-                                new.then_some(body)
-                            }
-                            None => {
-                                let new =
-                                    seen.insert((cs, inside > 0)) && (inside == 0 || !seen.contains(&(cs, false)));
-                                new.then(|| m.replacement_text.rc())
-                            }
-                        };
-                        texts.extend(body.map(|text| Code { text, level: level + 1, grouped: inside, begins: true }));
-                    }
-                    // The groups it closes count, not those it opens: a call may not get that far.
-                    let closes: i64 = m.replacement_text.iter().map(|t| self.closing(t, memo).1).sum();
-                    grouped = grouped.saturating_sub(usize::try_from(closes).unwrap_or(0));
-                    let n = given.map_or(0, |g| g.1);
-                    if let Some(target) = self.name_ahead(&text[i + 1 + n..])
-                        && self.defines_ahead(cs, &mut fx.left)
+                    let (after, read) =
+                        self.call_effects((cs, &**m), &text[i + 1..], (level, inside), dropped, fx, span);
+                    left = left.min(after);
+                    args = args.max(i + 1 + read);
+                    taken |= read == 0 && !m.plain() || self.call_reads_on(m);
+                    if let Some(target) = self.name_ahead(&text[i + 1 + read..])
+                        && *fx.ahead.entry(cs).or_insert_with(|| self.defines_ahead(cs, &mut fx.left))
                     {
                         match self.env.meaning(target) {
                             Meaning::Undefined => fx.fresh.push(target),
@@ -466,10 +552,10 @@ impl<'a> Machine<'a> {
                         }
                     }
                     Primitive::CatcodeAssign if kept(&mut global) => {
-                        fx.codes.push((None, code_target(&text[i + 1..], &self.out.interner)))
+                        fx.codes.push((None, self.code_target(&text[i + 1..])))
                     }
                     Primitive::CharCode(table) if kept(&mut global) => {
-                        fx.codes.push((Some(table), code_target(&text[i + 1..], &self.out.interner)))
+                        fx.codes.push((Some(table), self.code_target(&text[i + 1..])))
                     }
                     Primitive::Endinput => {
                         if let Some(file) = self.innermost_file() {
@@ -482,10 +568,14 @@ impl<'a> Machine<'a> {
                 },
                 _ => {}
             }
+            grouped = left;
+            // `\expandafter\ifx\x`: `\x` runs.
+            let put_off = i > 0 && self.prim_at(text.get(i - 1)) == Some(Primitive::ExpandAfter);
             compared = match prim {
-                Some(Primitive::If(Cond::Defined)) => 1,
-                Some(Primitive::If(_)) => 2,
-                _ => compared.saturating_sub(1),
+                Some(Primitive::If(Cond::Defined)) => (1, u8::from(!put_off)),
+                Some(Primitive::If(Cond::IfX)) => (2, if put_off { 0 } else { 2 }),
+                Some(Primitive::If(_)) => (2, 0),
+                _ => (compared.0.saturating_sub(1), compared.1.saturating_sub(1)),
             };
             defines = self.defines_next(cs);
             // After `\expandafter` the token past it expands first (`\expandafter\__int_sep:\int_value:w`,
@@ -498,6 +588,69 @@ impl<'a> Machine<'a> {
                 definer = prim;
             }
         }
+        grouped
+    }
+
+    /// The character and value `\catcode`/`\lccode` set in the text after them, as far as written out there. A value
+    /// is one only where no digit can follow it: `=1\x` may go on.
+    fn code_target(&self, text: &[Token]) -> (Option<char>, Option<i64>) {
+        let toks: Vec<Tok> = text.iter().map(|t| t.tok).take(24).collect();
+        let spaces = |at: &mut usize| *at += toks[*at..].iter().take_while(|t| matches!(t, Tok::Chr(' ', _))).count();
+        let digits = |at: &mut usize| {
+            let mut n: Option<i64> = None;
+            while let Some(Tok::Chr(c, Catcode::Other)) = toks.get(*at)
+                && c.is_ascii_digit()
+            {
+                n = Some(n.unwrap_or(0).saturating_mul(10) + i64::from(*c as u8 - b'0'));
+                *at += 1;
+            }
+            let goes_on = match toks.get(*at) {
+                Some(Tok::Cs(sym)) => self.expandable(*sym) || matches!(self.env.meaning(*sym), Meaning::Unknown),
+                Some(Tok::Param(_)) => true,
+                _ => false,
+            };
+            n.filter(|_| !goes_on)
+        };
+        let mut at = 0;
+        spaces(&mut at);
+        // `\count@=11`: the register before the `=` holds the number.
+        let named =
+            matches!(toks.get(at), Some(Tok::Cs(sym)) if matches!(self.env.meaning(*sym), Meaning::Register(..)));
+        let ch = match (toks.get(at), toks.get(at + 1)) {
+            (Some(Tok::Chr('`', Catcode::Other)), next) => {
+                at = (at + 2).min(toks.len());
+                match next {
+                    Some(Tok::Chr(c, _)) => Some(*c),
+                    Some(Tok::Cs(sym)) => {
+                        let mut chars = self.out.interner.name(*sym).chars();
+                        chars.next().filter(|_| chars.next().is_none())
+                    }
+                    _ => None,
+                }
+            }
+            _ if named => {
+                at += 1;
+                None
+            }
+            _ => digits(&mut at).and_then(|n| u32::try_from(n).ok()).and_then(char::from_u32),
+        };
+        spaces(&mut at);
+        if matches!(toks.get(at), Some(Tok::Chr('=', Catcode::Other))) {
+            at += 1;
+            spaces(&mut at);
+        }
+        let value = if ch.is_some() || named { digits(&mut at) } else { None };
+        (ch, value)
+    }
+
+    /// Whether a call of `m` may take what stands behind its arguments: its text ends in one of them, or calls more.
+    fn call_reads_on(&self, m: &MacroDef) -> bool {
+        let calls = |t: &Token| match t.cs() {
+            Some(cs) => matches!(self.env.meaning(cs), Meaning::Macro(_) | Meaning::Unknown),
+            None => false,
+        };
+        matches!(m.replacement_text.last(), Some(Token { tok: Tok::Param(_), .. }))
+            || m.replacement_text.iter().any(calls)
     }
 
     /// How many tokens of `text` stand before the `\fi` of the conditional it stands in.
@@ -530,12 +683,18 @@ impl<'a> Machine<'a> {
 
     /// Whether `sym` reaches a look at the next token (`\futurelet`) and a definition of a name it is given
     /// (`\def#1`): the name behind such a call (`\renewcommand*\x`) may be the one, though no argument shows it.
+    /// The look stands at most `limits.may_run_depth` macros below, as `\renewcommand`'s does. Nearly every macro
+    /// reaches a deeper one over an error message. The report on macros past the depth speaks for those.
     fn defines_ahead(&self, sym: Sym, left: &mut usize) -> bool {
         let (mut looks, mut takes) = (false, false);
         let mut seen: HashSet<Sym> = HashSet::default();
         seen.insert(sym);
-        let mut queue = vec![sym];
-        while let Some(sym) = queue.pop() {
+        // Breadth first, so a macro counts at its least depth.
+        let mut queue = std::collections::VecDeque::from([(sym, 0u8)]);
+        while let Some((sym, depth)) = queue.pop_front() {
+            if !looks && depth > self.limits.may_run_depth {
+                return false;
+            }
             let Meaning::Macro(m) = self.env.meaning(sym) else { continue };
             let mut definer = false;
             self.env.walked.add(m.replacement_text.len());
@@ -555,7 +714,7 @@ impl<'a> Machine<'a> {
                     Meaning::Macro(_) => {
                         definer = false;
                         if seen.insert(cs) {
-                            queue.push(cs);
+                            queue.push_back((cs, depth.saturating_add(1)));
                         }
                     }
                     _ => definer = self.defines_next(cs),
@@ -633,7 +792,7 @@ impl<'a> Machine<'a> {
             let value = value.map_or(Value::Unknown, Value::Int);
             match (table, ch) {
                 (None, Some(ch)) => self.set_catcode_may(ch, self.catcodes.cats(ch) | cats, None),
-                (None, None) => self.set_catcodes_reach(None, u16::MAX, span),
+                (None, None) => self.set_catcodes_reach(None, cats, span),
                 (Some(table), Some(ch)) => self.join_code(table, ch, &value, false, span),
                 (Some(table), None) => self.weaken_code_table(table, None, &value, false),
             }
@@ -698,17 +857,19 @@ impl<'a> Machine<'a> {
                 .rev()
                 .find(|u| prim(self, u) != Some(Primitive::ExpandAfter))
                 .is_some_and(|u| matches!(prim(self, u), Some(Primitive::Def { .. } | Primitive::Let { .. })));
-            // `\expandafter\def\csname…`: the name built is the target.
-            if defined {
-                while out.last().is_some_and(|u| prim(self, u) == Some(Primitive::ExpandAfter)) {
-                    out.pop();
+            // `\expandafter\def\csname…`, `\expandafter\let\expandafter\x\csname…`: they put off to build this name.
+            if defined || chars.is_some() {
+                let mut at = out.len();
+                while at > 0 {
+                    at -= 1;
+                    let from = out[..at].iter().rposition(|u| prim(self, u) != Some(Primitive::ExpandAfter));
+                    let from = from.map_or(0, |n| n + 1);
+                    if from == at {
+                        break;
+                    }
+                    out.drain(from..at);
+                    at = from;
                 }
-                let at = out.len() - 1;
-                let mut k = at;
-                while k > 0 && prim(self, &out[k - 1]) == Some(Primitive::ExpandAfter) {
-                    k -= 1;
-                }
-                out.drain(k..at);
             }
             match chars {
                 Some(name) => out.push(Token::new(Tok::Cs(self.intern(&name)), t.span)),
@@ -772,39 +933,4 @@ fn arguments_in(m: &MacroDef, text: &[Token]) -> Option<(Vec<Vec<Token>>, usize)
         args.push(if braced { arg[1..arg.len() - 1].to_vec() } else { arg.to_vec() });
     }
     Some((args, at))
-}
-
-/// The character and value `\catcode`/`\lccode`… set in `text`, which follows the command:
-/// `` `\x `` or `` `x `` or digits, `=`, digits.
-fn code_target(text: &[Token], interner: &Interner) -> (Option<char>, Option<i64>) {
-    let toks: Vec<Tok> = text.iter().map(|t| t.tok).filter(|t| !matches!(t, Tok::Chr(' ', _))).take(16).collect();
-    let digits = |at: &mut usize| {
-        let mut n: Option<i64> = None;
-        while let Some(Tok::Chr(c, Catcode::Other)) = toks.get(*at)
-            && c.is_ascii_digit()
-        {
-            n = Some(n.unwrap_or(0).saturating_mul(10) + i64::from(*c as u8 - b'0'));
-            *at += 1;
-        }
-        n
-    };
-    let mut at = 0;
-    let ch = match toks.first() {
-        Some(Tok::Chr('`', Catcode::Other)) => {
-            at = 2;
-            match toks.get(1) {
-                Some(Tok::Chr(c, _)) => Some(*c),
-                Some(Tok::Cs(sym)) => {
-                    let mut chars = interner.name(*sym).chars();
-                    chars.next().filter(|_| chars.next().is_none())
-                }
-                _ => None,
-            }
-        }
-        _ => digits(&mut at).and_then(|n| u32::try_from(n).ok()).and_then(char::from_u32),
-    };
-    if matches!(toks.get(at), Some(Tok::Chr('=', Catcode::Other))) {
-        at += 1;
-    }
-    (ch, ch.and(digits(&mut at)))
 }

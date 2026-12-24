@@ -395,6 +395,15 @@ fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
     if matches!(analysis.env.meaning(sym).prim(), Some(crate::engine::builtins::Primitive::If(_))) {
         return Some(None);
     }
+    // A name of the document's own is none yet at a state before its definition: that says nothing of it.
+    let env = match at {
+        State::Preamble => analysis.preamble.as_ref().map(|state| &state.0),
+        State::Start => analysis.kernel.as_deref(),
+        State::End | State::Inside => None,
+    };
+    if env.is_some_and(|env| !env.defined_unread(sym)) {
+        return Some(None);
+    }
     Some(crate::util::lock(&analysis.probes).get(&(sym, at))?.found.clone())
 }
 

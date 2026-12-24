@@ -99,10 +99,12 @@ fn a_kept_verdict_knows_all_it_read() {
                         wrong.push(format!("{to} back {back}: {:?} stand, not {stands:?}", kept(&run)));
                     }
                 }
+                // the run may have made one of its own, for the lines of a file it wrote
+                let had = sandboxes(&run);
                 let found = faults(&run, &NAMES);
                 let made = u32::from(runs.is_empty() || !reached.is_empty());
-                if sandboxes(&run) != made {
-                    wrong.push(format!("{to} back {back}: {} sandboxes, not {made}", sandboxes(&run)));
+                if sandboxes(&run) - had != made {
+                    wrong.push(format!("{to} back {back}: {} sandboxes, not {made}", sandboxes(&run) - had));
                 }
                 let fresh = faults(&Checkpoints::new(cfg).analyze(text, &main), &NAMES);
                 if found != fresh {
@@ -123,8 +125,9 @@ fn a_kept_verdict_knows_all_it_read() {
 }
 
 /// Intuition: a question is answered from the run's end, so what a hover asked before, or another command called before
-/// that changed a name for all, is not in it. Bug pinned: what a command takes inside an environment was kept as what it
-/// takes outside, and a lint after a hover called it otherwise than one before.
+/// that changed a name for all, is not in it. Bugs pinned: what a command takes inside an environment was kept as what it
+/// takes outside, and a lint after a hover called it otherwise than one before. A command the document defines was asked
+/// at the document's start too, where it is undefined, and was said to take nothing.
 #[test]
 fn an_answer_does_not_hang_on_the_questions_before() {
     let source = "\\documentclass{article}\n\\def\\takes#1{#1}\n\
