@@ -2527,7 +2527,7 @@ def recapture(out):
     if not due:
         return False
     chrome = os.environ.get("CHROME") or next(iter(sorted(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome"), reverse=True)), None)
-    missing = [t for t in ("node", "magick", "pngquant", "ffmpeg") if not shutil.which(t)] + ([] if chrome else ["chromium"])
+    missing = [t for t in ("node", "magick", "pngquant", "optipng", "ffmpeg") if not shutil.which(t)] + ([] if chrome else ["chromium"])
     if missing:
         print(f"showcase: {len(due)} captures out of date, kept: no {', '.join(missing)}", file=sys.stderr)
         return False

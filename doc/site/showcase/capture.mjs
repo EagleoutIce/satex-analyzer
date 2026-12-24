@@ -7,7 +7,7 @@
 // An entry's `open` is the widget its try-it link opens (playground.js `satexOpen`); a step `{ "open": true }` opens it
 // the same way. Steps are data (../e2e/page.mjs): the page is only asked `satexTest.run(<JSON>)` (../e2e/probe.js). A step with `snap` keeps the crop at that point as `<name>-<snap>` (a refactoring's before), `video`
 // steps are recorded after the other steps into a looping WebM and MP4 whose first frame is the still.
-// Needs Chromium ($CHROME or Playwright's), ImageMagick (`magick`), `avifenc`, `pngquant` and `ffmpeg`.
+// Needs Chromium ($CHROME or Playwright's), ImageMagick (`magick`), `avifenc`, `pngquant`, `optipng` and `ffmpeg`.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { cpus, homedir, loadavg } from 'node:os';
@@ -151,6 +151,7 @@ function encode(png, stem, width) {
   execFileSync('magick', [png, '-resize', `${width}x>`, '-strip', sized]);
   execFileSync('pngquant', ['--force', '--skip-if-larger', '--strip', '-Q', '60-85', '-o', `${stem}.png`, sized]);
   if (!existsSync(`${stem}.png`)) execFileSync('magick', [sized, `${stem}.png`]);
+  execFileSync('optipng', ['-quiet', '-o5', '-strip', 'all', `${stem}.png`]);
   rmSync(sized);
 }
 

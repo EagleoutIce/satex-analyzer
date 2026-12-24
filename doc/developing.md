@@ -313,7 +313,8 @@ The landing page's showcase images come from a served playground.
 `node doc/site/showcase/capture.mjs http://127.0.0.1:8000/` takes each one in light and dark and writes AVIF, WebP and PNG to `doc/site/showcase/img`.
 Entries marked `"server": true` (the PDF, the log and the landing page's typing demo) need the compile server of `cargo playground`. The site build starts `satex-playground --dev` on its output for them when that binary stands beside `--satex`. Else it keeps their last images: run `ONLY=pdf,runaway,typing node doc/site/showcase/capture.mjs http://127.0.0.1:8000/` while `cargo playground` serves.
 Each entry gets `budget` ms (90 s by default, `shots.json`) for its steps, and a build runs two captures at a time.
-It needs Chromium, ImageMagick, `avifenc` and `pngquant`.
+It needs Chromium, ImageMagick, `avifenc`, `pngquant` and `optipng`.
+Images in git are as small as they get without loss: run `optipng -o5 -strip all` on a PNG added by hand.
 `build.py` copies the images and sizes each one in the page.
 
 The playground has two test suites. `node doc/site/views.test.mjs` runs the unit tests in `doc/site/tests` in seconds, with no browser.
