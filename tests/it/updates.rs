@@ -156,3 +156,44 @@ fn changes_come_from_running_both_releases() {
     assert!(row["changed_internal"].as_u64() >= Some(1), "\\demo@x changed: {row:?}");
     assert!(updates().join("demo/2.0/demo.sty").is_file(), "the release is cached by version");
 }
+
+/// Intuition: an index record names a path at a host the settings name, nothing else. Bug pinned: `{path}` went
+/// into the archive's URL unchecked, so a record chose the host (`@other.example/x`) or climbed out of a mirror.
+#[test]
+fn a_record_cannot_choose_where_its_archive_comes_from() {
+    if !crate::support::installed() {
+        return;
+    }
+    for (tag, base, path) in [("climb", "base", "/../mirror/demo"), ("relative", "mirr", "or/demo")] {
+        let (dir, mut cfg) = setup(tag, "9.0", "2024-05-01");
+        let record = format!(
+            r#"{{"id":"demo","version":{{"number":"9.0-{tag}","date":"2024-05-01"}},"ctan":{{"path":"{path}"}}}}"#
+        );
+        std::fs::write(dir.join("ctan/demo.json"), record).unwrap();
+        std::fs::create_dir_all(dir.join("base")).unwrap();
+        cfg.updates.archives = vec![format!("{}{{path}}", satex::util::url::file_url(&dir.join(base)))];
+        let row = demo(&dir, &cfg);
+        assert!(field(&row, "note").contains("no archive of the release"), "{tag}: {row:?}");
+    }
+}
+
+/// Intuition: a checksum vouches only when it was known before the download. Bug pinned: `tlver fetch --url`
+/// took the pack's checksum from the server it took the pack from.
+#[test]
+fn a_pack_from_another_address_needs_its_checksum() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("updates-tlver"));
+    std::fs::write(dir.join("pack.tlp"), "not a pack").unwrap();
+    std::fs::write(dir.join("pack.tlp.sha256"), "0".repeat(64)).unwrap();
+    let fetch = |url: &str| {
+        let mut satex = crate::support::satex();
+        satex.env("SATEX_CACHE", dir.join("cache")).current_dir(&dir).args(["cache", "tlver", "fetch", "--url", url]);
+        let out = satex.output().unwrap();
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let said = fetch("https://example.invalid/pack.tlp");
+    assert!(said.contains("--sha256"), "{said}");
+    // a local pack is the user's own file: its `.sha256` beside it, as before
+    let said = fetch("pack.tlp");
+    assert!(said.contains("expected 0000"), "{said}");
+}

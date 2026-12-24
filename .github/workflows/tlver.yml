@@ -12,6 +12,10 @@ on:
         description: "URL of a pack to patch: only releases it lacks are extracted (empty: all)"
         required: false
         default: ""
+      base_sha256:
+        description: "SHA-256 of that pack"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -63,9 +67,12 @@ jobs:
           name: satex
       - name: Skip releases the base pack has
         id: skip
+        env:
+          BASE: ${{ inputs.base }}
+          BASE_SHA256: ${{ inputs.base_sha256 }}
         run: |
           chmod +x satex
-          if [ -n "${{ inputs.base }}" ] && ./satex cache tlver fetch --url "${{ inputs.base }}" \
+          if [ -n "$BASE" ] && ./satex cache tlver fetch --url "$BASE" --sha256 "$BASE_SHA256" \
              && ./satex cache tlver report | grep -q "^${{ matrix.year }} "; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
@@ -106,9 +113,12 @@ jobs:
           pattern: layer-*
           path: layers
       - name: Join the layers
+        env:
+          BASE: ${{ inputs.base }}
+          BASE_SHA256: ${{ inputs.base_sha256 }}
         run: |
           chmod +x satex
-          [ -z "${{ inputs.base }}" ] || ./satex cache tlver fetch --url "${{ inputs.base }}"
+          [ -z "$BASE" ] || ./satex cache tlver fetch --url "$BASE" --sha256 "$BASE_SHA256"
           mkdir -p cache/tlver/local
           for layer in layers/layer-*; do
             cp "$layer"/*.shard cache/tlver/local/

@@ -152,8 +152,15 @@ fn unpacked(name: &str, file: &str, record: &Value, u: &UpdatesConfig, dir: &Pat
         .collect();
     let at = dir.join(name).join(version);
     if !at.is_dir() {
+        // the record's paths go into a URL: a plain absolute path, which can neither name a host nor climb
+        let plain = |v: &&str| {
+            v.starts_with('/')
+                && !v.contains("..")
+                && v.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c))
+        };
         let fill = |t: &String| {
-            let (install, path) = (record["install"].as_str(), record["ctan"]["path"].as_str());
+            let (install, path) =
+                (record["install"].as_str().filter(plain), record["ctan"]["path"].as_str().filter(plain));
             let t = t.replace("{name}", name);
             let t = if t.contains("{install}") { t.replace("{install}", install?) } else { t };
             Some(if t.contains("{path}") { t.replace("{path}", path?) } else { t })

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Puts `satex` on PATH for the GitHub Action: a given binary, or a release download verified against SHA256SUMS.
+# Without a tag as ref (a commit, `v1`, a branch) the release is the one the action's Cargo.toml names.
 # Inputs by environment: SATEX_VERSION (tag, `latest` or empty), SATEX_BINARY, ACTION_REF, RUNNER_OS, RUNNER_ARCH.
 set -euo pipefail
 repo=EagleoutIce/satex-analyzer
@@ -11,7 +12,11 @@ if [ -n "${SATEX_BINARY:-}" ]; then
 else
   version="${SATEX_VERSION:-}"
   if [ -z "$version" ] || [ "$version" = action ]; then
-    case "${ACTION_REF:-}" in v[0-9]*.[0-9]*.[0-9]*) version="$ACTION_REF" ;; *) version=latest ;; esac
+    case "${ACTION_REF:-}" in
+      v[0-9]*.[0-9]*.[0-9]*) version="$ACTION_REF" ;;
+      *) version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$(dirname "$0")/../../Cargo.toml" | head -n1)
+         [ -n "$version" ] || { echo "::error::no version in the action's Cargo.toml: set the version input"; exit 1; } ;;
+    esac
   fi
   if [ "$version" = latest ]; then
     version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
@@ -30,14 +35,12 @@ else
   base="https://github.com/$repo/releases/download/$version"
   work=$(mktemp -d)
   curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
-  if curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$base/SHA256SUMS"; then
-    want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$work/SHA256SUMS")
-    [ -n "$want" ] || { echo "::error::$asset is not in SHA256SUMS"; exit 1; }
-    if command -v sha256sum >/dev/null; then got=$(sha256sum "$work/$asset" | cut -d' ' -f1); else got=$(shasum -a 256 "$work/$asset" | cut -d' ' -f1); fi
-    [ "$got" = "$want" ] || { echo "::error::checksum mismatch for $asset"; exit 1; }
-  else
-    echo "::warning::$version publishes no SHA256SUMS, the download is not verified"
-  fi
+  curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$base/SHA256SUMS" ||
+    { echo "::error::no SHA256SUMS for $version: nothing is installed unverified"; exit 1; }
+  want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$work/SHA256SUMS")
+  [ -n "$want" ] || { echo "::error::$asset is not in SHA256SUMS"; exit 1; }
+  if command -v sha256sum >/dev/null; then got=$(sha256sum "$work/$asset" | cut -d' ' -f1); else got=$(shasum -a 256 "$work/$asset" | cut -d' ' -f1); fi
+  [ "$got" = "$want" ] || { echo "::error::checksum mismatch for $asset"; exit 1; }
   if [ "$ext" = zip ]; then
     powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$work/x")'"
   else

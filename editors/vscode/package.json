@@ -84,12 +84,14 @@
         "satex.server.maxCores": {
           "type": "number",
           "default": 2,
+          "scope": "machine",
           "minimum": 0,
           "description": "How many CPU cores the server may use at most (Linux, through its cgroup, 0 for no cap). How long an analysis may run is `limits.seconds` in satex.yaml."
         },
         "satex.server.niceness": {
           "type": "number",
           "default": 10,
+          "scope": "machine",
           "minimum": 0,
           "maximum": 19,
           "description": "Scheduling priority of the server, as `nice` writes it: higher yields more to the editor and other programs."
@@ -97,6 +99,7 @@
         "satex.server.cgroup": {
           "type": "boolean",
           "default": true,
+          "scope": "machine",
           "description": "On Linux, run the server in a systemd user scope that enforces the memory and core limits. Where no user bus runs (containers, WSL) or this is off, `ulimit -d` caps its memory instead."
         },
         "satex.server.maxMemory": {

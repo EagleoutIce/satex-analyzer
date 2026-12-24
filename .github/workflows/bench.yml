@@ -50,7 +50,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: bench
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # another ref's build never fills main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' && !inputs.ref }}
 
       - run: cargo build --locked --release --bin satex
 
@@ -124,20 +125,23 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: main
+      # The artifacts come from a build of `inputs.ref`: unpacked outside the checkout, and only their data is read.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: bench
+          path: ${{ runner.temp }}/bench
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         continue-on-error: true
         with:
           name: bench-compile
+          path: ${{ runner.temp }}/bench-compile
       - name: Append the entry
         run: |
-          python3 scripts/bench.py --merge bench-data.json
-          rm bench-data.json
-          if [ -f compile-data.json ]; then
-            python3 -c "import json,sys; sys.path.insert(0,'scripts'); import bench_compile as b; from pathlib import Path; [b.merge(Path('doc/site/bench/compile.json'), e) for e in json.load(open('compile-data.json'))]"
-            rm compile-data.json
+          VERSION="${VERSION#v}"
+          python3 scripts/bench.py --merge "$RUNNER_TEMP/bench/bench-data.json"
+          compile="$RUNNER_TEMP/bench-compile/compile-data.json"
+          if [ -f "$compile" ]; then
+            python3 -c "import json,sys; sys.path.insert(0,'scripts'); import bench_compile as b; from pathlib import Path; [b.merge(Path('doc/site/bench/compile.json'), e) for e in json.load(open(sys.argv[1]))]" "$compile"
           fi
           if [ "$VERSION" != unreleased ]; then
             python3 scripts/bench_notes.py "$VERSION" --changelog CHANGELOG.md
@@ -155,5 +159,6 @@ jobs:
             gh release edit "v$VERSION" --notes-file notes.md
           fi
         env:
-          VERSION: ${{ needs.bench.outputs.version }}
+          # the dispatcher's label, not the bench job's output: that job runs the measured ref
+          VERSION: ${{ inputs.version || 'unreleased' }}
           GH_TOKEN: ${{ github.token }}

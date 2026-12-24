@@ -8,7 +8,7 @@ import { CloseAction, ErrorHandler, ExecuteCommandRequest, LanguageClient, Respo
 import { openDialog } from './dialogs';
 import { Revive } from './revive';
 import { capMiB } from './memory';
-import { Candidate, findBinary, Launcher, run } from './launch';
+import { Candidate, findBinary, Launcher, onPath, run } from './launch';
 import { peers, uninstallCommand, yields } from './peers';
 import { Actions } from './sidebar';
 import { Findings, Mode, moved, Range } from './findings';
@@ -79,9 +79,8 @@ async function offer(level: 'error' | 'warning' | 'info', message: string, ...fi
 }
 
 /** satex reads the installed TeX distribution; warn when it is missing. */
-async function checkTeX(): Promise<void> {
-    const ran = await Promise.all(['kpsewhich', 'pdflatex'].map(async tool => [tool, await run(tool, ['--version'], 10_000)] as const));
-    const missing = ran.filter(([, r]) => r.error?.code === 'ENOENT').map(([tool]) => tool);
+function checkTeX(): void {
+    const missing = ['kpsewhich', 'pdflatex'].filter(tool => !onPath(tool));
     if (missing.length > 0) {
         void offer('warning', `SaTeX uses your TeX distribution, but ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not on the PATH`
             + `${vscode.env.remoteName ? ` of the ${vscode.env.remoteName} host` : ''}. Install TeX Live, MiKTeX or MacTeX for full analysis; without it packages are not read.`, 'tex');
@@ -427,7 +426,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             }
         }),
         { dispose: () => revive.dispose() });
-    void checkTeX();
+    checkTeX();
     // a failed start is reported by the launcher, not as an unhandled rejection
     void client.start().catch(error => log(`satex: ${String(error)}`));
     void harmonize(context);

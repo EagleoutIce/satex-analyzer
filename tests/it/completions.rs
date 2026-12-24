@@ -103,3 +103,23 @@ fn install_follows_zdotdir() {
     assert!(std::fs::read_to_string(zdot.join(".zshrc")).unwrap().contains("COMPLETE=zsh satex"));
     assert!(!home.join(".zshrc").exists());
 }
+
+/// Intuition: a startup file is the user's, in whatever encoding. Bug pinned: one Latin-1 byte made the file
+/// read as empty, and the two satex lines replaced all of it.
+#[test]
+fn install_keeps_a_startup_file_that_is_not_utf8() {
+    let home = scratch("latin1");
+    let before: &[u8] = b"export EDITOR=vim\n# caf\xe9\nalias ll='ls -l'";
+    std::fs::write(home.join(".bashrc"), before).unwrap();
+    assert!(run(&home, "/bin/bash", &["completions", "install", "bash"]).status.success());
+    let after = std::fs::read(home.join(".bashrc")).unwrap();
+    assert!(after.starts_with(before), "{}", String::from_utf8_lossy(&after));
+    assert!(after.ends_with(b"\n# satex shell completion\nsource <(COMPLETE=bash satex)\n"));
+    // the second time it is found there
+    let out = run(&home, "/bin/bash", &["completions", "install", "bash"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("already set up"));
+    assert_eq!(std::fs::read(home.join(".bashrc")).unwrap(), after);
+    // a file that cannot be read is left alone: here a folder
+    std::fs::create_dir_all(home.join(".zshrc")).unwrap();
+    assert!(!run(&home, "/bin/bash", &["completions", "install", "zsh"]).status.success());
+}

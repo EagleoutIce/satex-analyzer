@@ -1,12 +1,20 @@
 package dev.satex.intellij
 
+import com.intellij.ide.impl.isTrusted
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.LanguageServerFactory
 import com.redhat.devtools.lsp4ij.server.ProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 
 class SatexServerFactory : LanguageServerFactory {
     override fun createConnectionProvider(project: Project): StreamConnectionProvider = SatexConnection(project)
+
+    // no server on a project the user has not trusted: it reads the project's files and settings
+    override fun createClientFeatures(): LSPClientFeatures = object : LSPClientFeatures() {
+        override fun isEnabled(file: VirtualFile): Boolean = project.isTrusted() && super.isEnabled(file)
+    }
 }
 
 /** Runs `satex lsp` on stdio, like the VS Code extension does. */

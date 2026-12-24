@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
+import { fetchAllowed } from './netfetch';
 import { apply, Edits, inlineJson, locate, managers, offline, page, panel, RootLoad } from './web';
 
 /** A type plugin's view as `satex/view` returns it (src/lsp/plugins); `media/views.js` renders it. */
@@ -109,7 +110,7 @@ document.body.append(title, box);
 const pending = new Map(); let next = 0;
 addEventListener('message', (e) => { pending.get(e.data.id)?.(e.data); });
 const print = (nodes) => new Promise((done, fail) => { const id = ++next; pending.set(id, (m) => { pending.delete(id); m.error ? fail(new Error(m.error)) : done(m.result); }); vscode.postMessage({ print: nodes, id }); });
-// a manager's network request (DOI, dblp, Zotero): the extension host fetches, without the webview's limits
+// a manager's network request (DOI, dblp, Zotero): the extension host fetches, the services of netfetch.ts only
 const fetchVia = (url, accept) => new Promise((done, fail) => { const id = ++next; pending.set(id, (m) => { pending.delete(id); m.error ? fail(new Error(m.error)) : done(m.result); }); vscode.postMessage({ fetch: { url, accept }, id }); });
 // a place opens in the editor; captured, so it is sent before the view closes itself
 addEventListener('click', (e) => { const a = e.target.closest?.('a.place'); if (a) { e.preventDefault(); vscode.postMessage({ open: { file: a.dataset.path, line: +a.dataset.line } }); } }, true);
@@ -121,8 +122,7 @@ satexViews.render(view, box, { apply: (edits) => vscode.postMessage({ edits }), 
     // a view's edited snapshots, printed by the server (src/lsp/snapshot.rs)
     p.webview.onDidReceiveMessage(async (m: { edits?: Edits; insert?: string; open?: { file: string; line: number }; close?: boolean; print?: unknown[]; fetch?: { url: string; accept?: string }; id?: number }) => {
         if (m.fetch) {
-            const reply = await fetch(m.fetch.url, { headers: m.fetch.accept ? { Accept: m.fetch.accept } : {} })
-                .then(async r => ({ result: { status: r.status, type: r.headers.get('content-type') ?? '', text: await r.text() } }), (e: Error) => ({ error: e.message }));
+            const reply = await fetchAllowed(m.fetch.url, m.fetch.accept).then(result => ({ result }), (e: Error) => ({ error: e.message }));
             void p.webview.postMessage({ id: m.id, ...reply });
         } else if (m.print) {
             const reply = await client.sendRequest<{ roots?: RootLoad[] } | null>('satex/dialogApply', { textDocument: { uri: doc.uri.toString() }, kind: 'snapshot', nodes: m.print })

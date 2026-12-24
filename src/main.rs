@@ -411,16 +411,27 @@ fn install_completions(target: Option<&str>) -> Result<(), String> {
     for shell in shells {
         let (file, line) = completion_file(&home, shell)
             .ok_or_else(|| format!("no automatic setup for the shell `{shell}`. See `satex completions --help`"))?;
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        if text.lines().any(|l| l.trim() == line) {
+        // bytes, appended: a startup file in any encoding keeps every line, and one that cannot be read stays
+        let text = match std::fs::read(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("{}: {e}", file.display())),
+        };
+        if text.split(|&b| b == b'\n').any(|l| l.trim_ascii() == line.as_bytes()) {
             let _ = writeln!(satex::cli::out::stdout(), "{shell}: already set up in {}", file.display());
             continue;
         }
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-        std::fs::write(&file, format!("{text}{sep}# satex shell completion\n{line}\n")).map_err(|e| e.to_string())?;
+        let sep = if text.is_empty() || text.ends_with(b"\n") { "" } else { "\n" };
+        let added = format!("{sep}# satex shell completion\n{line}\n");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&file)
+            .and_then(|mut f| f.write_all(added.as_bytes()))
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         let at = file.display();
         let _ =
             writeln!(satex::cli::out::stdout(), "{shell}: added to {at}. Run `source {at}` to use it in this shell");

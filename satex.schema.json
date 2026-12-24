@@ -6821,6 +6821,14 @@
               ],
               "x-example": "`network: true`: a \\url to a page that is gone is reported"
             },
+            "private_hosts": {
+              "default": false,
+              "description": "also ask hosts on this machine and its network (loopback, private, link-local addresses). Only your own config or --set turns it on",
+              "type": "boolean",
+              "x-affects": [
+                "output"
+              ]
+            },
             "redirects": {
               "default": 5,
               "description": "redirects followed before a link counts as giving no answer",

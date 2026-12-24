@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { binaryProblem, Events, findBinary, Launcher, Ran, run, startProblem, usableCaps, wrap } from '../launch';
+import { binaryProblem, Events, findBinary, Launcher, onPath, Ran, run, startProblem, usableCaps, wrap } from '../launch';
 
 const ok: Ran = { status: 0, stderr: '' };
 const errno = (code: string): Ran => ({ error: Object.assign(new Error(code), { code }), status: null });
@@ -182,6 +182,17 @@ test('the first binary that runs is used, the others say why not', { skip: !linu
     assert.equal((await findBinary([{ binary: bare, from: 'bundled', ours: true }], run)).binary, bare);
     // a command name in the setting is looked up on the PATH
     assert.match((await findBinary([{ binary: 'no-such-satex', from: '`satex.path`' }], run)).problems[0], /not on the PATH/);
+});
+
+// Windows looks a bare name up in the current folder first: a `satex.exe` beside the document would run.
+test('a bare command name is found in an absolute PATH folder only', { skip: !linux }, () => {
+    const here = script('satex', 'echo satex');
+    assert.equal(onPath('satex', { PATH: dir }), here);
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+        assert.equal(onPath('satex', { PATH: ['', '.', 'sub'].join(':') }), undefined);
+    } finally { process.chdir(cwd); }
 });
 
 test('a binary that cannot run here says why and what to do', () => {

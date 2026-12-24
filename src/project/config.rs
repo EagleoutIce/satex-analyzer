@@ -2954,6 +2954,9 @@ pub struct LinkRules {
     /// Whether `dead-link` and `moved-link` ask the hosts. Only the user's own config sets it.
     #[serde(serialize_with = "user_only")]
     pub network: bool,
+    /// Whether loopback, private and link-local hosts are asked too. Only the user's own config sets it.
+    #[serde(serialize_with = "user_only")]
+    pub private_hosts: bool,
     /// Seconds `satex lint` waits for the answers in all. An editor waits none and shows them
     /// at its next lint.
     pub wait: u32,
@@ -2983,6 +2986,7 @@ impl Default for LinkRules {
     fn default() -> LinkRules {
         LinkRules {
             network: false,
+            private_hosts: false,
             wait: 30,
             timeout: 10,
             concurrency: 8,

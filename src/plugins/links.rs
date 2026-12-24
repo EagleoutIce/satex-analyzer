@@ -2,6 +2,7 @@
 //! link still leads somewhere. The hosts are asked by curl, and answers are kept on disk.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -163,6 +164,8 @@ impl Probe {
 pub struct Net {
     pub timeout: Duration,
     pub redirects: u32,
+    /// Whether addresses that are not on the public internet are asked too.
+    pub private_hosts: bool,
     pub concurrency: usize,
     pub host_interval: Duration,
     pub cache_days: u32,
@@ -273,6 +276,55 @@ fn work() {
     }
 }
 
+/// Whether `ip` is a host of the public internet: not this machine, its network or an address set aside.
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            !(matches!(a, 0 | 10 | 127 | 224..)
+                || (a, b) == (169, 254)
+                || (a, b) == (192, 168)
+                || (a == 172 && (16..32).contains(&b))
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 198 && (b == 18 || b == 19))
+                || matches!((a, b, c), (192, 0, 0 | 2) | (198, 51, 100) | (203, 0, 113)))
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            // an IPv4 address inside an IPv6 one (mapped, NAT64) is judged as itself
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return public(IpAddr::V4(v4));
+            }
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let [a, b] = s[6].to_be_bytes();
+                let [c, d] = s[7].to_be_bytes();
+                return public(IpAddr::V4([a, b, c, d].into()));
+            }
+            // global unicast, without documentation and 6to4 (which wraps any IPv4 address)
+            (s[0] & 0xe000) == 0x2000 && s[0] != 0x2002 && (s[0], s[1]) != (0x2001, 0xdb8)
+        }
+    }
+}
+
+/// The address a request to `url` must connect to. Refused: one that is not public, whatever name or notation
+/// leads to it. `None` behind a proxy that alone can resolve the name; else an unresolved name is curl's error 6.
+fn address(url: &str, proxied: bool) -> Result<Option<SocketAddr>, (i32, String)> {
+    let refused = || (-2, "not asked, no address of the public internet (`lints.links.private_hosts`)".to_string());
+    // curl decodes `%31`, folds Unicode digits and dots and knows names of its own: only a plain name is judged
+    let plain = |c: char| c.is_ascii_alphanumeric() || ".-_:".contains(c);
+    let h = host(url).filter(|h| h.chars().all(plain) && h != "localhost" && !h.ends_with(".localhost"));
+    let h = h.ok_or_else(refused)?;
+    let found: Vec<SocketAddr> = match (h.as_str(), 443).to_socket_addrs() {
+        Ok(found) => found.collect(),
+        Err(_) if proxied => return Ok(None),
+        Err(e) => return Err((6, e.to_string())),
+    };
+    match found.iter().all(|a| public(a.ip())) {
+        true => Ok(found.first().copied()),
+        false => Err(refused()),
+    }
+}
+
 /// One curl request: the status and redirect target, or curl's exit code and message.
 fn request(url: &str, head: bool, net: &Net) -> Result<(u16, String), (i32, String)> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -280,6 +332,18 @@ fn request(url: &str, head: bool, net: &Net) -> Result<(u16, String), (i32, Stri
     cmd.args(["-sS", "-o", null, "--proto", "=http,https", "--noproxy", "localhost,127.0.0.1,::1", "-A", "satex"]);
     cmd.args(["--max-time", &net.timeout.as_secs().max(1).to_string(), "-w", "%{http_code} %{redirect_url}"]);
     cmd.arg(if head { "-I" } else { "-r0-0" });
+    if !net.private_hosts {
+        let proxied = ["http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|p| !p.is_empty()));
+        // connect to the address that was judged: no second lookup, no other reading of the URL
+        if let Some(at) = address(url, proxied)?
+            && !proxied
+        {
+            let ip = if at.is_ipv6() { format!("[{}]", at.ip()) } else { at.ip().to_string() };
+            cmd.args(["--connect-to", &format!("::{ip}:")]);
+        }
+    }
     let out = cmd.arg("--").arg(url).output().map_err(|e| (-1, format!("curl: {e}")))?;
     let said = String::from_utf8_lossy(&out.stdout).to_string();
     let (code, to) = said.split_once(' ').unwrap_or((&said, ""));
@@ -340,6 +404,36 @@ mod tests {
         assert_eq!(host("https://user@Example.org:8080/x").as_deref(), Some("example.org"));
         assert_eq!(host("http://[::1]:80/").as_deref(), Some("::1"));
         assert_eq!(host("mailto:a@b"), None);
+    }
+
+    /// Only addresses of the public internet are asked, in any notation.
+    #[test]
+    fn public_addresses() {
+        for host in ["93.184.216.34", "[2606:4700::1111]"] {
+            assert!(address(&format!("https://{host}/"), false).is_ok(), "{host}");
+        }
+        for host in [
+            "127.0.0.1",
+            "2130706433",
+            "0x7f.1",
+            "10.0.0.1",
+            "172.20.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+            "[fe80::1]",
+            "[fd00::1]",
+            "[2002:7f00:1::]",
+            "localhost",
+            "a.localhost",
+            "%31%32%37.0.0.1",
+            "u@127.0.0.1",
+        ] {
+            assert!(address(&format!("http://{host}:80/x"), false).is_err(), "{host}");
+        }
     }
 
     /// The faults a URL can have, and URLs that have none.

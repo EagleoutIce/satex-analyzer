@@ -98,6 +98,8 @@ mod formats_unicode;
 mod fundamentals;
 mod gui;
 mod incremental;
+#[cfg(unix)]
+mod infra;
 mod install;
 mod join;
 mod keys_corpus;

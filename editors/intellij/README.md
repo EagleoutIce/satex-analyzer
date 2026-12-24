@@ -10,7 +10,7 @@ LSP4IJ provides diagnostics, hover, completion, go to definition, code actions a
 
 ## What it does
 
-- Starts `satex lsp` (`--max-memory` from the settings) for `.tex .sty .cls .dtx .ins .ltx` and `.bib`.
+- Starts `satex lsp` (`--max-memory` from the settings), in a trusted project only, for `.tex .sty .cls .dtx .ins .ltx` and `.bib`.
 - Maps these extensions to the server by name only. It registers no file type, so another LaTeX plugin (TeXiFy) keeps its own.
 - Maps `satex.yaml` to the bundled `satex.schema.json` (copied from the repo root at build time).
 - Settings: Tools, SaTeX. Path to the binary (empty: `satex` on the PATH), memory limit and threads. OK restarts a running server.

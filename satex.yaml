@@ -409,6 +409,8 @@ lints:  # what a single rule reads, under its code
     network: false  # ask the hosts for dead-link and moved-link. Only your own config or --set turns it on, never a project's
       #! affects: output, speed
       #! example: `network: true`: a \url to a page that is gone is reported
+    private_hosts: false  # also ask hosts on this machine and its network (loopback, private, link-local addresses). Only your own config or --set turns it on
+      #! affects: output
     wait: 30  # seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint
       #! affects: output, speed
     timeout: 10  # seconds one request may take

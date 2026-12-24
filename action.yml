@@ -25,7 +25,7 @@ inputs:
     description: Directory that receives the SARIF files.
     default: satex-sarif
   version:
-    description: Release tag such as `v1.2.3`, or `latest`. Empty uses this action's own tag when it is a release tag, else latest.
+    description: Release tag such as `v1.2.3`, or `latest`. Empty uses this action's own tag when it is a release tag, else the release its Cargo.toml names.
     default: ''
   binary:
     description: Path of a satex binary to use instead of a release download.

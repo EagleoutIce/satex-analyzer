@@ -407,6 +407,7 @@ fn the_hosts_answers_make_the_findings() {
         |cfg| {
             let links = &mut cfg.lints.links;
             (links.network, links.timeout, links.host_interval_ms, links.wait) = (true, TIMEOUT_SECONDS, 0, 60);
+            links.private_hosts = true;
             links.doi_resolver = resolver.clone();
         },
     );
@@ -452,9 +453,10 @@ fn with_the_network_off_no_host_is_asked() {
     // a project's config does not switch it on
     let dir = crate::support::tmp_root().join(format!("satex-links-project-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("satex.yaml"), "lints:\n  links:\n    network: true\n    wait: 3\n").unwrap();
+    let project = "lints:\n  links:\n    network: true\n    private_hosts: true\n    wait: 3\n";
+    std::fs::write(dir.join("satex.yaml"), project).unwrap();
     let cfg = crate::support::settings(&dir);
-    assert!(!cfg.lints.links.network);
+    assert!(!cfg.lints.links.network && !cfg.lints.links.private_hosts);
     assert_eq!(cfg.lints.links.wait, 3);
     let _ = std::fs::remove_dir_all(&dir);
     // nor a document's directive
@@ -467,4 +469,25 @@ fn with_the_network_off_no_host_is_asked() {
     );
     assert!(messages(&found, "dead-link").is_empty());
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+}
+
+/// Intuition: a document's links are a stranger's addresses, so the network check asks the public internet only.
+/// Bug pinned: with the check on, `\url{http://127.0.0.1:…}` sent HEAD and GET to a service on the user's machine.
+#[test]
+fn a_link_to_this_machine_is_not_asked() {
+    let server = serve();
+    let port = server.port;
+    let body = format!(
+        "\\url{{http://127.0.0.1:{port}/ok}}\n\\url{{http://localhost:{port}/gone}}\n\\url{{http://2130706433:{port}/old}}"
+    );
+    let found = lint("private", "\\usepackage{url}", &body, "", |cfg| {
+        let links = &mut cfg.lints.links;
+        (links.network, links.timeout, links.host_interval_ms, links.wait) = (true, TIMEOUT_SECONDS, 0, 60);
+    });
+    if !crate::support::installed() {
+        return;
+    }
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0, "{found:#?}");
+    let dead = messages(&found, "dead-link");
+    assert!(dead.iter().any(|m| m.contains("lints.links.private_hosts")), "{dead:#?}");
 }

@@ -39,18 +39,31 @@ if [ "$format" = sarif ]; then
 fi
 
 status=0 n=0
+err=$(mktemp) out=$(mktemp)
 worst() { [ "$1" -le "$status" ] || status=$1; }
+
+# Text that names files of the project must not command the runner: a line of its own `::…` or `##[…` is broken up.
+# (`github` annotations are satex's own commands, their data escaped.)
+quiet() { tr '\r' '\n' < "$1" | sed -e 's/^\([[:space:]]*\)::/\1: :/' -e 's/##\[/## [/g'; }
+# The output of a run: $1 the stdout file, $2 the stderr file.
+show() {
+  if [ "$format" = github ]; then cat "$1"; else quiet "$1"; fi
+  quiet "$2" >&2
+}
 
 # One run on the file $1 (empty: satex discovers it) into the $2 SARIF file. Sets rc.
 run_one() {
   local sel=()
   [ -z "$1" ] || sel=(-f "$1")
   if [ "$format" = sarif ]; then
-    satex lint ${sel[@]+"${sel[@]}"} ${extra[@]+"${extra[@]}"} --format sarif > "$2"
+    satex lint ${sel[@]+"${sel[@]}"} ${extra[@]+"${extra[@]}"} --format sarif > "$2" 2> "$err"
+    rc=$?
+    : > "$out"
   else
-    satex lint ${sel[@]+"${sel[@]}"} ${extra[@]+"${extra[@]}"} --format "$format"
+    satex lint ${sel[@]+"${sel[@]}"} ${extra[@]+"${extra[@]}"} --format "$format" > "$out" 2> "$err"
+    rc=$?
   fi
-  rc=$?
+  show "$out" "$err"
 }
 
 if [ ${#files[@]} -gt 0 ]; then
@@ -63,7 +76,6 @@ if [ ${#files[@]} -gt 0 ]; then
 fi
 
 # No files. A machine format refuses several roots before it reads any and names them, so each gets its own run.
-err=$(mktemp) out=$(mktemp)
 satex lint ${extra[@]+"${extra[@]}"} --format "$format" > "$out" 2> "$err"
 rc=$?
 roots=$(sed -n 's/^satex: \(.*\) are each a root: name one with -f$/\1/p' "$err")
@@ -81,6 +93,6 @@ if [ "$rc" -ne 0 ] && [ -n "$roots" ]; then
   exit "$status"
 fi
 n=1
-if [ "$format" = sarif ]; then cp "$out" "$made/satex-1.sarif"; else cat "$out"; fi
-cat "$err" >&2
+if [ "$format" = sarif ]; then cp "$out" "$made/satex-1.sarif"; : > "$out"; fi
+show "$out" "$err"
 exit "$rc"

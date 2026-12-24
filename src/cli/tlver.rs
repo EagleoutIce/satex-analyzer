@@ -106,6 +106,10 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             format!("{} ({})\n", out.display(), crate::util::digest::sha256(&std::fs::read(out)?))
         }
         Action::Fetch { url, sha256: want } => {
+            // a server's own checksum vouches for nothing: another address than satex's release needs one known before
+            if want.is_none() && url.as_ref().is_some_and(|u| u.contains("://") && !u.starts_with("file://")) {
+                return Err("`--url` needs `--sha256 HEX`, the checksum of that pack".into());
+            }
             let url = url.clone().unwrap_or_else(|| format!("{BASE}/{}/tlver-base.tlp", tlver::EXTRACTOR));
             let bytes = get(&url)?;
             let want = match want {
@@ -266,12 +270,27 @@ fn summary(store: &tlver::Store, path: &Path) -> String {
     )
 }
 
-/// A URL's bytes through `curl`, or a local file's.
+/// The most bytes a pack's download may take.
+const MAX_PACK: u64 = 512 << 20;
+
+/// An `https://` URL's bytes through `curl`, or a local file's.
 fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if !url.contains("://") {
         return Ok(std::fs::read(url)?);
     }
-    let out = std::process::Command::new("curl").args(["-fsSL", "--max-time", "300", url]).output()?;
+    let out = std::process::Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https,file",
+            "--max-time",
+            "300",
+            "--max-filesize",
+            &MAX_PACK.to_string(),
+            "--",
+            url,
+        ])
+        .output()?;
     if !out.status.success() {
         return Err(format!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim()).into());
     }

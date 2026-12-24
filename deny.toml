@@ -1,0 +1,19 @@
+# The dependency gate (.github/workflows/ci.yml `audit`): `cargo deny check advisories licenses sources`.
+
+[graph]
+all-features = true
+
+[advisories]
+# an unmaintained crate fails only where satex names it
+unmaintained = "workspace"
+ignore = [
+    # reads fonts, without unsafe code; no fault is known and no successor has its interface
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; an advisory naming a fault has its own id and still fails" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unlicense", "Zlib"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

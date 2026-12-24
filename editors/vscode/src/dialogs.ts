@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { execFile } from 'child_process';
 import * as path from 'path';
 import { LanguageClient } from 'vscode-languageclient/node';
+import { onPath } from './launch';
 import { apply, Edits, offline, page, panel, RootLoad } from './web';
 
 type Pos = { line: number; character: number };
@@ -18,8 +19,10 @@ const RASTER = /\.(png|jpe?g|gif|webp)$/i;
 async function pdfPage(file: string, dir: vscode.Uri): Promise<vscode.Uri | null> {
     const out = path.join(dir.fsPath, `page-${Date.now()}`);
     await vscode.workspace.fs.createDirectory(dir);
+    const pdftocairo = onPath('pdftocairo');
+    if (!pdftocairo) { return null; }
     return new Promise((done) =>
-        execFile('pdftocairo', ['-png', '-singlefile', '-f', '1', '-l', '1', '-r', '96', file, out], (err) =>
+        execFile(pdftocairo, ['-png', '-singlefile', '-f', '1', '-l', '1', '-r', '96', file, out], (err) =>
             done(err ? null : vscode.Uri.file(`${out}.png`))));
 }
 

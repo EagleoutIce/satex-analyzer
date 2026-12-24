@@ -14,7 +14,7 @@ export function page(context: vscode.ExtensionContext, web: vscode.Webview, scri
     const nonce = Math.random().toString(36).slice(2);
     const src = scripts.map(s => `<script nonce="${nonce}" src="${web.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', s))}"></script>`).join('');
     return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data: blob:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}' ${web.cspSource};">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data: blob:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>body { padding: 1rem; font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); } ${style}</style>
 </head><body>${src}<script nonce="${nonce}">const vscode = acquireVsCodeApi();\n${inline}</script></body></html>`;
 }

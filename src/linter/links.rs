@@ -572,6 +572,7 @@ fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     let setup = net::Net {
         timeout: std::time::Duration::from_secs(cfg.timeout.into()),
         redirects: cfg.redirects,
+        private_hosts: cfg.private_hosts,
         concurrency: cfg.concurrency,
         host_interval: std::time::Duration::from_millis(cfg.host_interval_ms),
         cache_days: cfg.cache_days,

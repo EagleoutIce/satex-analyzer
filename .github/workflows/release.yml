@@ -282,12 +282,36 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  crate:
-    name: Publish to crates.io
-    needs: release
+  # `cargo publish` builds the crate, running every dependency's build script: here, where there is no
+  # token to take. The dry run of a branch ends here.
+  crate-check:
+    name: Build the crate as crates.io would
+    needs: gui
     if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gui-pages
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      # Ignored by git, and packaged all the same: `cargo install` gets `satex gui` with its pages.
+      - run: git add -f gui-pages.zip
+      - run: cargo publish --locked --allow-dirty --dry-run
+
+  crate:
+    name: Publish to crates.io
+    needs: [release, crate-check]
+    if: ${{ (github.event_name == 'push' || inputs.publish) && !contains(inputs.tag || github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # its protection rules (repository settings) say who and which refs may publish
+    environment: crates-io
     permissions:
       contents: read
       id-token: write
@@ -298,7 +322,6 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gui-pages
-      # Ignored by git, and packaged all the same: `cargo install` gets `satex gui` with its pages.
       - run: git add -f gui-pages.zip
       # A repeated run finds the version published and stops (crates.io never takes it twice).
       - name: Already on crates.io
@@ -312,15 +335,12 @@ jobs:
         with:
           toolchain: stable
         if: steps.published.outputs.yes != 'true'
-      # A dry run packages and builds the crate as crates.io would (its size limit too).
-      - name: Package
-        if: env.PUBLISH != 'true'
-        run: cargo publish --locked --allow-dirty --dry-run
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
-        if: env.PUBLISH == 'true' && steps.published.outputs.yes != 'true'
+        if: steps.published.outputs.yes != 'true'
         id: auth
+      # Without verifying: crate-check built this ref, and here no dependency's code runs.
       - name: Publish
-        if: env.PUBLISH == 'true' && steps.published.outputs.yes != 'true'
+        if: steps.published.outputs.yes != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked --allow-dirty
+        run: cargo publish --locked --allow-dirty --no-verify

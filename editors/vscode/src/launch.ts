@@ -1,7 +1,23 @@
 // How the server starts, and what to tell the user when it cannot.
 // No `vscode` import: unit tests load it.
 import { ChildProcess, spawn } from 'child_process';
-import { chmodSync, existsSync } from 'fs';
+import { accessSync, chmodSync, constants, existsSync, statSync } from 'fs';
+import * as path from 'path';
+
+/**
+ * The program `name` in an absolute folder of the PATH. A bare name must not reach `spawn`: Windows looks it up
+ * in the current folder first, which may be the project's.
+ */
+export function onPath(name: string, env = process.env, platform = process.platform): string | undefined {
+    const ends = platform === 'win32' && !path.extname(name) ? ['.exe', '.com'] : [''];
+    for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))) {
+        for (const end of ends) {
+            const at = path.join(dir, name + end);
+            try { if (statSync(at).isFile()) { accessSync(at, constants.X_OK); return at; } } catch { /* not here */ }
+        }
+    }
+    return undefined;
+}
 
 /** What a finished process left. */
 export interface Ran { error?: NodeJS.ErrnoException; status: number | null; signal?: NodeJS.Signals | null; stderr?: string }
@@ -105,21 +121,23 @@ export interface Candidate { binary: string; from: string; ours?: boolean }
 
 /**
  * The first candidate whose `--version` runs, and the problems of those before it. A command
- * name (`satex`) is looked up on the PATH; one not found there is no problem, only skipped.
+ * name (`satex`) is looked up on the PATH (`onPath`) and returned as that path; one not found there is no problem,
+ * only skipped.
  */
 export async function findBinary(candidates: Candidate[], run: Run): Promise<{ binary?: string; from?: string; problems: string[] }> {
     const problems: string[] = [];
-    for (const { binary, from, ours } of candidates) {
-        const command = !/[/\\]/.test(binary);
-        if (!command && !existsSync(binary)) { problems.push(`${from} names ${binary}, which does not exist.`); continue; }
+    for (const { binary: named, from, ours } of candidates) {
+        const command = !/[/\\]/.test(named);
+        if (!command && !existsSync(named)) { problems.push(`${from} names ${named}, which does not exist.`); continue; }
+        const binary = command ? onPath(named) : named;
+        if (!binary) {
+            if (!from.includes('PATH')) { problems.push(`${from} names ${named}, which is not on the PATH.`); }
+            continue;
+        }
         let r = await run(binary, ['--version'], 10_000);
         // a package that lost the executable bit: ours to restore
         if (ours && r.error?.code === 'EACCES') {
             try { chmodSync(binary, 0o755); r = await run(binary, ['--version'], 10_000); } catch { /* reported below */ }
-        }
-        if (command && r.error?.code === 'ENOENT') {
-            if (!from.includes('PATH')) { problems.push(`${from} names ${binary}, which is not on the PATH.`); }
-            continue;
         }
         const problem = binaryProblem(binary, r);
         if (!problem) { return { binary, from, problems }; }

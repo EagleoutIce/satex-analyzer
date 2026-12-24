@@ -2,11 +2,12 @@
 # SaTeX in a container: `docker run --rm -v "$PWD:/work" ghcr.io/eagleoutice/satex lint -f main.tex`.
 # Build: `docker build -t satex .`. TEX_PACKAGES picks the TeX Live part of the image (see doc/wiki/ci.md).
 
-# At least 1.95 (if-let guards), whatever Cargo.toml's rust-version says.
-ARG RUST_VERSION=1.95
-ARG DEBIAN=trixie
+# Both by digest, so a moved tag changes nothing; a newer image means a newer digest here.
+# Rust at least 1.95 (if-let guards), whatever Cargo.toml's rust-version says.
+ARG RUST_IMAGE=rust:1.95-trixie@sha256:f49565f188ee00bc2a18dd418183f2c5f23ef7d6e691890517ed341a598f67c3
+ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
-FROM rust:${RUST_VERSION}-${DEBIAN} AS build
+FROM ${RUST_IMAGE} AS build
 WORKDIR /src
 # Unset uses every core. `--build-arg CARGO_BUILD_JOBS=4` builds on a shared machine.
 ARG CARGO_BUILD_JOBS
@@ -18,7 +19,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && strip target/release/satex \
  && cp target/release/satex /usr/local/bin/satex
 
-FROM debian:${DEBIAN}-slim
+FROM ${DEBIAN_IMAGE}
 # LaTeX, the recommended packages and their fonts, and latexmk for `satex compile`.
 # `texlive-full` covers every package but adds about 5 GB.
 ARG TEX_PACKAGES="texlive-latex-recommended texlive-fonts-recommended latexmk"
@@ -26,10 +27,12 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates $TEX_PACKAGES \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/satex /usr/local/bin/satex
-# The interpreted kernel is built once here, not on every `docker run --rm`.
-# Writable for every user, so `--user "$(id -u)"` can add package caches.
+# Not root: what a document writes through a flaw stays this user's. The interpreted kernel is built once
+# here, not on every `docker run --rm`. Only this user writes the cache; `--user "$(id -u)"` reads it.
 ENV SATEX_CACHE=/var/cache/satex
-RUN satex cache build && chmod -R a+rwX "$SATEX_CACHE"
+RUN useradd --create-home --uid 1000 satex && install -d -o satex "$SATEX_CACHE"
+USER satex
+RUN satex cache build && chmod -R go+rX,go-w "$SATEX_CACHE"
 
 LABEL org.opencontainers.image.source="https://github.com/EagleoutIce/satex-analyzer" \
       org.opencontainers.image.description="SaTeX: static analyzer and language server for TeX and LaTeX" \

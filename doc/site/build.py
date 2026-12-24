@@ -162,11 +162,18 @@ STAMP = ""  # the installation and analysis the listings depend on: set by main(
 LISTINGS_FILE = None  # where they are kept between builds: written after each step, so a stopped build keeps what it listed
 
 
-def save_listings():
-    if LISTINGS_FILE:
-        tmp = LISTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(LISTINGS))
-        tmp.replace(LISTINGS_FILE)
+SAVING = threading.Lock()
+
+
+def save_listings(after=0):
+    """Writes the listings where the last write is `after` seconds old: a stopped build keeps its runs."""
+    with SAVING:
+        if LISTINGS_FILE and time.time() - (LISTINGS_FILE.stat().st_mtime if LISTINGS_FILE.is_file() else 0) >= after:
+            tmp = LISTINGS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dict(LISTINGS)))
+            tmp.replace(LISTINGS_FILE)
+
+
 # The satex binary's digest, its cache key (what the analysis is: reporting code
 # aside), that key with the reporting code but the language server's (what a query,
 # `scope` or `explain` prints), whether to ignore remembered results (--fresh)
@@ -282,8 +289,12 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
     elif LISTINGS.get(job, {}).get("inputs") != inputs:
         done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
                               cwd=cwd, env=env, capture_output=True, text=True)
+        if not done.stdout.strip():  # stopped or crashed: nothing to remember
+            print(f"playground: {Path(doc).name} listed no files (exit {done.returncode})", file=sys.stderr)
+            return []
         LISTINGS[job] = {"inputs": inputs, "paths": [entry.get("path") or f"?{entry['file']}" for entry in json.loads(done.stdout or "[]")
                                                      if "path" in entry or entry.get("kind") == "absent"]}
+        save_listings(30)
     paths = LISTINGS[job]["paths"]
     return [e[1:] for e in paths if e.startswith("?")] if absent else [e for e in paths if not e.startswith("?")]
 
@@ -470,8 +481,10 @@ def chapter_nav(dst, order):
             f'{link(i + 1, html.escape(order[i + 1][0].split(":")[0]) + " &rarr;" if i + 1 < len(order) else "")}</nav>')
 
 
-MERMAID = ('<script type="module">import m from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";'
-           'm.initialize({ startOnLoad: false, theme: "neutral", flowchart: { nodeSpacing: 18, rankSpacing: 46, padding: 8, subGraphTitleMargin: { top: 4, bottom: 10 }, curve: "basis", useMaxWidth: matchMedia("(max-width: 52rem)").matches } }); m.run();</script>')
+# Mermaid's one-file bundle, served by the site itself: fetched at build time and pinned by digest (`page` sets the address).
+MERMAID_PACKAGE = ("https://registry.npmjs.org/mermaid/-/mermaid-11.4.1.tgz", "ec7b61b391aaa24bf666fd20e48d0a626eeb4a95b95bc6b3016a122d7f0bc2af")
+MERMAID = ('<script src="#mermaid"></script><script>'
+           'mermaid.initialize({ startOnLoad: false, theme: "neutral", flowchart: { nodeSpacing: 18, rankSpacing: 46, padding: 8, subGraphTitleMargin: { top: 4, bottom: 10 }, curve: "basis", useMaxWidth: matchMedia("(max-width: 52rem)").matches } }); mermaid.run();</script>')
 # the four kinds of node of the wiki's pictures: the site colours them by its theme (style.css), GitHub by these lines
 THEMED = re.compile(r"^ *classDef (?:src|open|out|ty-\w+) .*\n?", re.M)
 
@@ -1801,21 +1814,36 @@ def sample_texts(project, samples):
     return {n: (project / n).read_text() for n in sorted({*samples, *(c for cs in projects().values() for c in cs)})}
 
 
+def pinned(keep, name, url, want):
+    """The bytes of `url`, only if their SHA-256 is `want`; kept in `keep`."""
+    keep.mkdir(parents=True, exist_ok=True)
+    path = keep / f"{want}-{name}"
+    if path.exists() and hashlib.sha256(data := path.read_bytes()).hexdigest() == want:
+        return data
+    # the release host answers 504 at times: curl retries, `site-work` keeps what landed
+    data = subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "4", "--retry-all-errors", "--max-time", "300", url], capture_output=True, check=True).stdout
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        raise ValueError(f"{url}: digest {got}, not {want}")
+    path.write_bytes(data)
+    return data
+
+
+def mermaid(out, work):
+    """The site's copy of Mermaid and its licence; empty when the download fails, the charts then show as their source."""
+    try:
+        data = pinned(work / "vendor", "mermaid.tgz", *MERMAID_PACKAGE)
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        print(f"::warning::no Mermaid, its charts stay source text: {e}", file=sys.stderr)
+        return ""
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        emit(out, "vendor/mermaid-LICENSE.txt", t.extractfile("package/LICENSE").read())
+        return emit(out, "vendor/mermaid.min.js", t.extractfile("package/dist/mermaid.min.js").read())
+
+
 def browser_tex(satex, out, work, tables, packages, project):
     """The manifest's `tex`, or None when a download fails: Compile on a static host then says it has none."""
-    keep = work / "browser-tex"
-    keep.mkdir(parents=True, exist_ok=True)
-    def obtain(name):
-        url, want = TEX_FILES[name]
-        path = keep / f"{want}-{name}"
-        if not path.exists():
-            # the release host answers 504 at times: curl retries, `site-work` keeps what landed
-            data = subprocess.run(["curl", "-fsSL", "--retry", "4", "--retry-all-errors", "--max-time", "300", url], capture_output=True, check=True).stdout
-            got = hashlib.sha256(data).hexdigest()
-            if got != want:
-                raise ValueError(f"{url}: digest {got}, not {want}")
-            path.write_bytes(data)
-        return path.read_bytes()
+    obtain = lambda name: pinned(work / "browser-tex", name, *TEX_FILES[name])
     try:
         engine, wasm, tar, map_, licence, pdfjs = map(obtain, TEX_FILES)
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
@@ -2354,8 +2382,11 @@ def main():
         return {"root": root, "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
                 "crate": cargo["name"], **assets}
 
+    charts = mermaid(out, work)
+
     def page(dst, title, body, side=True, kind=None):
         root = "../" * dst.count("/")
+        body = body.replace('src="#mermaid"', f'src="{root}{charts}"') if charts else body.replace(MERMAID, "")
         side_html = markdown(nav).replace(f'href="@ROOT@{dst}"', f'href="@ROOT@{dst}" aria-current="page"').replace("@ROOT@", root) if side else ""
         values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html, **shell(root),
                   "class": kind or ("doc" if side else "home"), "date": built}
