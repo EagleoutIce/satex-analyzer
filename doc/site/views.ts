@@ -4540,7 +4540,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   };
   /** Completion lists the playground answers from while the worker is busy (playground.js `completions`). */
   type Completion = { label: string; detail?: string; filterText?: string; sortText?: string; insertText?: string; insertTextFormat?: number; textEdit?: { newText: string };
-    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; known?: boolean; package?: string; doc?: string; prior?: string };
+    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; known?: boolean; package?: string; load?: boolean; doc?: string; prior?: string };
     labelDetails?: { detail?: string; description?: string } };
   /** A command's snippet from its argument letters (`m` mandatory, `o` optional, `s` star: the lean scope's `args`), as the
    * server writes one: a mandatory argument `{}` with a field, what may be left out (`[…]`, the star) left to the writer.
@@ -4578,7 +4578,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     if (!m) return i;
     const doc = docOf(i) || docOf(m), snip = !i.insertText && m.insertText ? { insertText: m.insertText, insertTextFormat: m.insertTextFormat } : {};
     const bare = !i.detail || i.detail === `\\${i.label}`;
-    return { ...i, ...snip, data: i.data ?? m.data, labelDetails: i.labelDetails ?? m.labelDetails, ...(doc ? { doc } : {}), detail: bare ? m.detail ?? i.detail : i.detail };
+    return { ...i, ...snip, ...(i.data ? { data: { ...m.data, ...i.data, ...(m.data?.prior && { prior: m.data.prior }) } } : { data: m.data }), labelDetails: i.labelDetails ?? m.labelDetails, ...(doc ? { doc } : {}), detail: bare ? m.detail ?? i.detail : i.detail };
   };
   /** Whether a completion item is a math command: the server's flag (lean `math`, an item's `data.math`), else the preview's own
    * table of math symbols (mathlayout.ts), so a list the server never flagged still ranks `\\sum` first in math. */
@@ -4677,7 +4677,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   /** `name` typed in full, and taking item `i` (the server's, with its snippet) writes nothing more (`\\noindent`: no
    * braces, no load): Enter after it is the key's own new line, not the item. A prefix or a name with arguments takes it. */
   const whole = (i: Completion | undefined | null | false, name: string): boolean => !!i && i.label === name
-    && String(i.insertText ?? i.textEdit?.newText ?? i.label) === name && !opensArgument(i) && !i.additionalTextEdits?.length;
+    && String(i.insertText ?? i.textEdit?.newText ?? i.label) === name && !opensArgument(i) && !i.additionalTextEdits?.length && !i.data?.load;
   /** The one-line description of an item: the lean record's `doc`, else the server item's. */
   const docOf = (i: Completion): string => i.doc ?? i.data?.doc ?? '';
   /** Completion order: how well the item matches first (the exact name, a prefix of the label, a part of it, a part of
@@ -4686,10 +4686,10 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
    * typos forgiven) and shorter names. Items that match none are dropped. */
   const tier = (i: Completion) => /\(document\)$/.test(i.detail ?? '') ? 0 : /[@_:]/.test(i.label) ? 2 : 1;
   const subsequence = (text: string, typed: string) => { let k = 0; for (const c of text) if (c === typed[k]) k++; return k === typed.length; };
-  const closeness = (i: Completion, typed: string) => {
-    const label = i.label.toLowerCase(), found = (i.filterText ?? '').toLowerCase();
+  const closeness = (i: Completion, cased: string) => {
+    const typed = cased.toLowerCase(), label = i.label.toLowerCase(), found = (i.filterText ?? '').toLowerCase();
     // one letter typed starts a name: `\\t` is the start of `\\textbf` far more often than the tie accent `\\t`
-    return label === typed && typed.length > 1 ? -1 : label.startsWith(typed) ? 0 : label.includes(typed) ? 1 : found.includes(typed) ? 2 : subsequence(label, typed) ? 3 : null;
+    return i.label === cased && typed.length > 1 ? -1 : label.startsWith(typed) ? 0 : label.includes(typed) ? 1 : found.includes(typed) ? 2 : subsequence(label, typed) ? 3 : null;
   };
   /** LSP's `sortText` order: by code point, as the server sorts (`~` after digits); `localeCompare` puts `~` first. */
   const byCode = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -4704,15 +4704,17 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   const placed = (i: Completion): string => i.data?.prior ? '' : i.sortText ?? '';
   const cased = (i: Completion, typed: string) => i.label.startsWith(typed) ? 2 : i.label.includes(typed) ? 1 : 0;
   /** Whether `i` holds what is typed only as characters scattered over its label (`\\toprul` in `topfigrule`). */
-  const scattered = (i: Completion, typed: string) => closeness(i, typed.toLowerCase()) === 3;
-  /** Whether what is typed is the start of `i`'s label: the only match a Tab may take, any other is a guess. */
-  const prefixed = (i: Completion, typed: string) => (closeness(i, typed.toLowerCase()) ?? 9) <= 0;
+  const scattered = (i: Completion, typed: string) => closeness(i, typed) === 3;
+  /** Whether what is typed is the start of `i`'s label, in its case: the only match a Tab pressed at once may take, any
+   * other is a guess the person has to see first (`\\maketitl` is no `\\MakeTitlecase`). */
+  const prefixed = (i: Completion, typed: string) => i.label.startsWith(typed);
+  const same = (i: Completion, typed: string) => typed.length > 1 && i.label.toLowerCase() === typed.toLowerCase();
   const rank = <T extends Completion>(items: T[], typed: string, math = false): T[] => items
-    .map((i) => [i, tier(i) + (math ? (mathItem(i) ? -3 : 3) : 0), closeness(i, typed.toLowerCase())] as const).filter((x) => x[2] !== null)
+    .map((i) => [i, tier(i) + (math ? (mathItem(i) ? -3 : 3) : 0), closeness(i, typed), same(i, typed)] as const).filter((x) => x[2] !== null)
     // the case typed decides between equally close names: `\\Blind` takes `Blinddocument` before `blinddocument`
     // (scattered letters after every closer name: `\\toprul` takes booktabs' `\\toprule` before the kernel's `\\topfigrule`)
     // (a command's `sortText` was made for the letters typed then: only its prior counts, in a kept list as in the server's)
-    .sort((a, b) => +(a[2] === 3) - +(b[2] === 3) || unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(placed(a[0]), placed(b[0])) || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
+    .sort((a, b) => +(a[2] === 3) - +(b[2] === 3) || unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || +b[3] - +a[3] || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(placed(a[0]), placed(b[0])) || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
   /** The kept list of a kind of place: the server's last items there, then the names in force it lacks (no snippet, they
    * add only names). An item asked elsewhere replaces no range here: its text goes in at the cursor's word. The server's
    * order stays (the open environment first in `\\end{`, keys before colours), so its next answer moves nothing; a

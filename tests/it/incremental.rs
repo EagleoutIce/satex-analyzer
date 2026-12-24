@@ -4114,6 +4114,36 @@ fn a_run_stopped_for_a_newer_key_leaves_the_last_finished_one() {
     assert!(ran * SHARE <= all, "ran {ran} of {all} steps");
 }
 
+/// Intuition: the states around the edited line are of the text before the edit, so they serve every key of a burst.
+/// The first key places them although the second one is there already. Bug pinned: each key of a burst in a new place
+/// stopped the placing of the one before and began it again.
+#[test]
+fn the_first_key_of_a_burst_places_the_states_for_the_others() {
+    if !installed() {
+        return;
+    }
+    let text = every_kind_of_line(12);
+    let dir = crate::support::tmp_root().join("incremental-burst");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    std::fs::write(&main, &text).unwrap();
+    let typed = |keys: &str| text.replacen("Plain6", &format!("Plain6{keys}"), 1);
+    Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+    let build = || Machine::build(&mut checkpoints, &typed("a"), &main, &cfg, true);
+    let (_, stopped) = satex::analysis::probe::cancellable(Box::new(|| true), build);
+    assert!(stopped);
+    let edited = typed("ab");
+    let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+    let placed = checkpoints.placed;
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(first_difference(&said(&run), &said(&full)), None);
+    assert_eq!(placed, 0, "states around the edit were placed again");
+}
+
 /// Intuition: what a package's commands take, and what calling them raises, is read from bindings: after an edit it
 /// stands for every command whose own bindings stand, and the others are asked again. The rules then find what they
 /// find of a fresh run, whether the edit changes a body, breaks a command another one calls, mends it, or adds a name.

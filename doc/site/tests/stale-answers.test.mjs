@@ -141,7 +141,7 @@ test('the arguments said late are written by one function, in the editor and on 
   assert.match(body('function pdfMenuApply(item, from, now = false)'), /argumentsLater\(item, pagesPlace\)/);
   assert.match(body('function pdfMenuDraw()'), /askAhead\(/);
   const { argumentsLate, itemWriting } = self.satexViews.complete;
-  const make = new Function('uri', 'insertionOf', 'argumentsLate', 'itemWriting', 'pendingRun', 'setTimeout', `const running = 0; ${body('function argumentsLater(i, place')}}; return argumentsLater;`);
+  const make = new Function('uri', 'insertionOf', 'argumentsLate', 'itemWriting', 'pendingRun', 'setTimeout', 'loadLater', `const running = 0; ${body('function argumentsLater(i, place')}}; return argumentsLater;`);
   const run = async (said, typed, moved = false) => {
     let text = '\\subsection', at = text.length, asked = 0;
     const place = {
@@ -150,7 +150,7 @@ test('the arguments said late are written by one function, in the editor and on 
       write: (l) => { text = text.slice(0, l.from) + l.insert + text.slice(l.to); at = l.caret; },
     };
     // the first answers come while a run goes on
-    const later = make(() => moved && asked ? 'other' : 'file', async () => { if (!asked) { text += typed; at = text.length; } return said[Math.min(asked++, said.length - 1)]; }, argumentsLate, itemWriting, () => asked < said.length, (f) => f());
+    const later = make(() => moved && asked ? 'other' : 'file', async () => { if (!asked) { text += typed; at = text.length; } return said[Math.min(asked++, said.length - 1)]; }, argumentsLate, itemWriting, () => asked < said.length, (f) => f(), () => {});
     later({ label: 'subsection' }, place);
     for (let k = 0; k < 20; k++) await null;
     return `${text.slice(0, at)}|${text.slice(at)}`;
@@ -160,4 +160,87 @@ test('the arguments said late are written by one function, in the editor and on 
   assert.equal(await run([null], 'Q'), '\\subsectionQ|', 'nothing said: as written');
   assert.equal(await run(['subsection{$1}$0'], '{Q'), '\\subsection{Q|', 'the person writes them');
   assert.equal(await run(['subsection{$1}$0'], '', true), '\\subsection|', 'another file is open');
+});
+
+// The names a `\` offers before a document's first run are those its class and packages bring (`unread`); a run's replace
+// them. A name that needs a load is offered, never taken for one in force. Pins `\subsectio` Tab giving `\subsectionmark`
+// and `\includegraphic` Tab nothing until the first run ended (2026-12-24).
+test('names the text loads are offered before a run, and are no names in force', () => {
+  const page = new Function(`const insertions = new Map(), path = (f) => f, state = { root: 'main.tex' };
+    ${src.slice(src.indexOf('  const nameItems ='), src.indexOf('  /** What commands offered without their arguments known'))}
+    ${/ {2}const ranNames = .*\n/.exec(src)[0]}${/ {2}const knownNames = .*\n/.exec(src)[0]}${/ {2}const namesOf = .*\n/.exec(src)[0]}
+    return { namesSent, ranNames, knownNames, namesOf };`)();
+  const labels = (items) => items?.map((i) => i.label);
+  page.namesSent({ file: null, records: [{ name: '\\subsectionmark' }] });
+  assert.equal(page.knownNames(), undefined);
+  assert.deepEqual(labels(page.namesOf()), ['subsectionmark']);
+  const load = { name: '\\textcolor', package: 'xcolor', load: true, args: 'omm', prior: '19999990040' };
+  page.namesSent({ file: 'main.tex', unread: true, records: [{ name: '\\subsection', package: 'article', load: false, args: 'som' }, load] });
+  assert.equal(page.ranNames(), undefined, 'no run ended');
+  assert.deepEqual(labels(page.namesOf()), ['subsection', 'textcolor', 'subsectionmark']);
+  assert.equal(self.satexViews.complete.rank(page.namesOf(), 'subsectio')[0].label, 'subsection');
+  assert.deepEqual(page.namesOf()[1].data, { prior: '19999990040', package: 'xcolor', load: true });
+  page.namesSent({ file: 'main.tex', records: [{ name: '\\section', package: 'article.cls' }, load] });
+  assert.deepEqual([labels(page.ranNames()), labels(page.namesOf())], [['section'], ['section', 'textcolor']]);
+  assert.equal(page.ranNames()[0].data, undefined);
+  page.namesSent({ file: 'main.tex', unread: true, records: [] });
+  assert.deepEqual(labels(page.namesOf()), ['section', 'textcolor'], 'late, after a run');
+});
+
+// A name is not written without the load it needs, though the server had no time for it at first, and the arguments that
+// come late find their place under the load. Pins `\includegraphics` bare and without graphicx (2026-12-24).
+test('a name taken from the kept names brings its load', async () => {
+  const make = (answers, seen) => {
+    const s = { text: 'top\n\\textcolor', asked: [], at: 14 };
+    const later = new Function('s', 'answers', `const uri = () => 'u', running = 0, pendingRun = () => false, setTimeout = (f) => f(), editor = { text: () => s.text };
+      const lsp = async (m, p) => { s.asked.push(p.data); return answers.shift() ?? null; }, pdfLoads = (r) => { for (const e of r.additionalTextEdits ?? []) { s.text = e.newText + s.text; s.at += e.newText.length; } };
+      const insertionOf = async () => s.snip, argumentsLate = self.satexViews.complete.argumentsLate, itemWriting = (i) => i;
+      ${body('function argumentsLater(i, place')}}
+      ${body('function loadLater(i, place')}}
+      return { argumentsLater, loadLater };`)(s, answers);
+    const place = { seen: () => seen ? { text: s.text, at: s.at } : null, turn: (f) => f(), write: (l) => { s.text = s.text.slice(0, l.from) + l.insert + s.text.slice(l.to); } };
+    return { s, later, place };
+  };
+  const wait = async () => { for (let k = 0; k < 40; k++) await null; };
+  const item = { label: 'textcolor', data: { load: true, package: 'xcolor' } }, load = { additionalTextEdits: [{ newText: 'LOAD\n' }] };
+  for (const seen of [true, false]) {
+    const { s, later, place } = make([null, null, load], seen);
+    s.snip = 'textcolor{$1}{$2}$0';
+    later.argumentsLater(item, place);
+    await wait();
+    assert.equal(s.text, `LOAD\ntop\n\\textcolor${seen ? '{}{}' : ''}`);
+    assert.equal(s.asked.at(-1).load, true);
+  }
+  const { s, later, place } = make([load], true);
+  later.loadLater({ label: 'section', data: { load: false, package: 'article' } }, place);
+  later.loadLater({ ...item, additionalTextEdits: [{}] }, place);
+  await wait();
+  assert.equal(s.asked.length, 0, 'loaded by the text, or written with the item');
+});
+
+// A Tab pressed before the list shows takes the best item that starts with the letters typed, in their case, else none:
+// the list stays open. Pins `\maketitl` Tab giving `\MakeTitlecase` (2026-12-24).
+test('a Tab at once takes no item that does not start with what was typed', async () => {
+  const { rank, prefixed, nameBefore, scattered } = self.satexViews.complete;
+  const press = async (kept, listed, delay = 0) => {
+    const s = { taken: null, status: null, at: 0, indented: 0, tries: 0 };
+    const ac = {
+      completionStatus: () => s.status, startCompletion: () => { s.status = 'active'; }, closeCompletion: () => { s.status = null; }, currentCompletions: () => listed,
+      selectedCompletionIndex: () => s.at, setSelectedCompletion: (k) => k, acceptCompletion: () => s.tries++ >= delay && !!(s.taken = listed[s.at].label) && (s.status = null, true),
+    };
+    const text = '\\maketitl', doc = { lineAt: () => ({ text, from: 0, number: 1 }), toString: () => text };
+    const v = { state: { doc, selection: { main: { head: text.length, empty: true } }, sliceDoc: () => '' }, dispatch: (t) => { if (t.effects != null) s.at = t.effects; } };
+    let ticks = 0;
+    const run = new Function('ac', 'rank', 'prefixed', 'nameBefore', 'scattered', 'kept', 's', 'setTimeout', `const lettersAt = () => '', letterTables = new Map(), state = {}, knownNames = () => kept, typeableItems = (x) => x, keptFor = () => kept,
+      inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, retryCompletion = false;
+      ${body('const tabCompletes = (v, indent) =>')}}; return tabCompletes;`)(ac, rank, prefixed, nameBefore, scattered, kept, s, (f) => ++ticks < 50 ? (queueMicrotask(f), 1) : 0);
+    run(v, () => { s.indented++; });
+    for (let k = 0; k < 60; k++) await null;
+    return s;
+  };
+  const items = (...ls) => ls.map((label) => ({ label }));
+  assert.equal((await press(items('MakeTitlecase', 'maketitle'), [])).taken, 'maketitle');
+  const none = await press(items('MakeTitlecase'), items('MakeTitlecase'));
+  assert.deepEqual([none.taken, none.status, none.indented], [null, 'active', 0], 'the list stays open');
+  assert.equal((await press(items('MakeTitlecase'), items('MakeTitlecase', 'maketitle'), 2)).taken, 'maketitle', 'also where the list refuses at first');
 });

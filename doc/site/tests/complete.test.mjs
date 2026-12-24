@@ -368,4 +368,8 @@ test('rank: a prefix comes before a substring, and only a prefix is `prefixed`',
   assert.deepEqual(rank(items, 'NoCaseC').map((i) => i.label), ['NoCaseChange', 'AddToNoCaseChangeList']);
   assert.deepEqual(items.map((i) => prefixed(i, 'NoCaseC')), [false, true]);
   assert.equal(prefixed({ label: 'table' }, 'alig'), false);
+  // the name typed whole in another case comes after those that go on in the case typed: `\\tex` is no `\\TeX`
+  assert.deepEqual(rank([{ label: 'TeX' }, { label: 'text' }], 'tex').map((i) => i.label), ['text', 'TeX']);
+  assert.deepEqual(rank([{ label: 'textbf' }, { label: 'TeX' }], 'Tex').map((i) => i.label), ['TeX', 'textbf']);
+  assert.equal(prefixed({ label: 'MakeTitlecase' }, 'maketitl'), false, 'another case is another name');
 });

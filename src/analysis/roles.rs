@@ -383,6 +383,11 @@ impl Ty {
                 | VarKind::Intarray
                 | VarKind::Cctab,
             ) => Cs,
+            // registers (interface3)
+            Var(VarKind::Int) => Reg(RegKind::Count),
+            Var(VarKind::Dim) => Reg(RegKind::Dimen),
+            Var(VarKind::Skip) => Reg(RegKind::Skip),
+            Var(VarKind::Muskip) => Reg(RegKind::MuSkip),
             // A string and a comma list are token lists (interface3).
             Var(VarKind::Str | VarKind::Clist) => Var(VarKind::Tl),
             Reg(_) | Register | Quantity | Text | Cs | Options | Top => Top,
@@ -559,7 +564,11 @@ fn join_at(types: &mut Vec<(usize, Ty)>, arg: usize, ty: Ty) {
 /// The roles of each of `cmds`, the run's typed tokens read once.
 pub fn roles_many(analysis: &Analysis, cmds: &[&str]) -> Vec<Vec<Role>> {
     let typed = &sources(analysis).typed;
-    cmds.iter().map(|c| roles_typed(analysis, typed, c)).collect()
+    let of = |cmd: &&str| {
+        crate::util::progress::pause();
+        roles_typed(analysis, typed, cmd)
+    };
+    cmds.iter().map(of).collect()
 }
 
 fn roles_typed(analysis: &Analysis, typed: &Typed, cmd: &str) -> Vec<Role> {

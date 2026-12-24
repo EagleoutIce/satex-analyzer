@@ -1188,7 +1188,41 @@ pub fn offered<K: Ord>(
     let Some(index) = exports(analysis) else { return Vec::new() };
     let mut names = index.named(keep, env);
     names.sort_by_cached_key(|n| (rank(n), std::cmp::Reverse(index.fame(n)), n.len(), n.clone()));
-    names.into_iter().take(n).filter_map(|n| Some((index.package_for(&n)?, n)).map(|(p, n)| (n, p))).collect()
+    names.into_iter().filter_map(|n| Some((n.clone(), package_of(analysis, &n)?))).take(n).collect()
+}
+
+/// The package to load for `name`: xcolor, not color, for `\\textcolor`, graphicx, not graphics, for
+/// `\\includegraphics` ([`package_instead`]), as the fix of `undefined-control-sequence` picks it.
+pub fn package_of(analysis: &Analysis, name: &str) -> Option<String> {
+    let index = exports(analysis)?;
+    let package = index.package_for(name)?;
+    Some(package_instead(analysis, &package, name).unwrap_or(package))
+}
+
+/// Of the names in `completion.common`, those the run did not define and `known` does not hold, each with the package
+/// to load for it: what authors type most, offered though not loaded. No environments: they are typed in `\\begin{`. No
+/// class's own names (`\\chapter`): another class has them, not a package.
+pub fn common_unloaded(analysis: &Analysis, known: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let Some(index) = exports(analysis) else { return Vec::new() };
+    let undefined = |n: &str| {
+        let sym = analysis.interner.lookup(n);
+        sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
+    };
+    let common = analysis.settings.conventions.completion.common.iter();
+    let new = common.filter(|n| undefined(n) && !known(n) && !index.defined(&format!("end{n}")));
+    let found = new.filter_map(|n| Some((n.clone(), package_of(analysis, n)?)));
+    let found = found.filter(|(n, p)| !index.of_class(n, p));
+    compatible(analysis, found.filter(|(_, p)| !loaded(analysis, p)).collect())
+}
+
+/// `names` with their packages, those left out that the tagging status calls incompatible while tagging is active.
+pub fn compatible(analysis: &Analysis, names: Vec<(String, String)>) -> Vec<(String, String)> {
+    if !crate::analysis::tagging::of(analysis).is_some_and(|t| t.active()) {
+        return names;
+    }
+    let files: Vec<String> = names.iter().map(|(_, p)| format!("{p}.sty")).collect();
+    let codes = crate::analysis::tagging::statuses(analysis, &files);
+    names.into_iter().zip(codes).filter(|(_, c)| !matches!(c, Some(1 | 2))).map(|(f, _)| f).collect()
 }
 
 /// Whether a meaning of `name` requests packages: its replacement text names the kernel's
@@ -1212,11 +1246,15 @@ pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>,
     named
         .map(|(name, file)| {
             let package = file.trim_end_matches(".sty");
-            let args = e.arguments(&name, package).map(str::to_string);
+            let args = match name.strip_prefix('=').filter(|n| !n.is_empty()) {
+                Some(name) => e.arguments_in(name, &file),
+                None => e.arguments(&name, package),
+            };
+            let args = args.map(str::to_string);
             let loads = e.load_count(&file);
             let sty = |p: String| format!("{p}.sty");
             // a `+name` names no definer to replace
-            let instead = match name.starts_with('+') {
+            let instead = match name.starts_with(['+', '=']) {
                 true => Default::default(),
                 false => (instead.entry(file.clone()))
                     .or_insert_with(|| {
@@ -1230,6 +1268,24 @@ pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>,
         .collect()
 }
 
+/// The files the preamble's text loads and the run has not read, as far as a run reads such files (`load`).
+pub fn unread(analysis: &Analysis, sources: &super::fix::Sources) -> Vec<String> {
+    let load = &analysis.settings.load;
+    let mut files = super::fix::Edits { analysis, sources }.listed();
+    files.retain(|f| match f.strip_suffix(".sty") {
+        Some(package) => load.packages && !load.skip.iter().any(|s| s == package) && !loaded(analysis, package),
+        None => load.classes && !load.skip.iter().any(|s| Some(s.as_str()) == f.strip_suffix(".cls")),
+    });
+    files
+}
+
+/// The files that load others whatever their options, each with how many files load it and those it loads
+/// ([`crate::caches::exports::Exports::loading`]): rows without a name of `satex query exports`.
+pub fn export_loads(analysis: &Analysis) -> Vec<(String, usize, String)> {
+    let Some(e) = exports(analysis) else { return Vec::new() };
+    e.loading().map(|(f, loads)| (f.to_string(), e.load_count(f), loads.join(","))).collect()
+}
+
 /// The names that packages the preamble's text loads and the run has not read yet (an edit since, or no run yet, then
 /// its class's too) define, each with its package: in scope at the caret, though no run says so
 /// ([`crate::caches::exports::Exports::brought`]).
@@ -1238,9 +1294,8 @@ pub fn brought(
     sources: &super::fix::Sources,
     keep: impl Fn(&str) -> bool,
     env: bool,
-) -> Vec<(String, String)> {
-    let mut files = super::fix::Edits { analysis, sources }.listed();
-    files.retain(|f| f.strip_suffix(".sty").is_none_or(|p| !loaded(analysis, p)));
+) -> Vec<crate::caches::exports::Brought> {
+    let files = unread(analysis, sources);
     if files.is_empty() {
         return Vec::new();
     }

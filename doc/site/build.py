@@ -994,7 +994,7 @@ def bundle(satex, work):
         tables[0]["/texmf.bundle/release-texlive.txt"] = (tree / "release-texlive.txt").read_bytes()
     tables[0]["/work/satex.yaml"] = config.replace(str(tree), "/texmf.bundle").encode()
     tables[0]["/cache/previews.json"] = previews(satex, work, tree)
-    tables[0]["/texmf.bundle/exports.tsv"] = exports(satex, work, dist)
+    tables[0]["/texmf.bundle/exports.tsv"] = exports(satex, work, dist, sorted({p.rpartition("/")[2] for p in held if p.endswith((".sty", ".cls"))}))
     return tables, packages, [p.name for p in docs], project
 
 
@@ -1016,14 +1016,15 @@ def PREVIEW_NAMES():
     return {k.split(":", 1)[1] for k in PREVIEWS}
 
 
-def exports(satex, work, dist):
+def exports(satex, work, dist, held):
     """Every name the installed packages define, with the file to load for it (`satex query exports`), one
     `file<TAB>name<TAB>name…` line per file: the bundle holds a few packages only, so the browser's fixes and
-    completion read the rest here (linter/shared.rs `exports`)."""
+    completion read the rest here (linter/shared.rs `exports`). Of the packages and classes `held` (those the site
+    has) all names and what they load: a document's text says its names before a run does."""
     # the index is what this binary's code reads off the trees (caches/exports.rs), not cached analysis: its key
     # a fast build takes the last index, and makes one where there is none: without it the page's
     # package fixes and completion know no package outside the bundle
-    return memo(work, "exports", [str(dist), "whole", *signed()], lambda: exports_run(satex, work), key=BINARY, stale=True)
+    return memo(work, "exports", [str(dist), "loads", held, *signed()], lambda: exports_run(satex, work, set(held)), key=BINARY, stale=True)
 
 
 def signed():
@@ -1054,20 +1055,30 @@ def signatures(satex, work, names):
     return {k: v for got in parallel("[4/4] arguments of the commands offered first", [(f, tuple(n)) for f, n in names.items() if n], asked) for k, v in got.items()}
 
 
-def exports_run(satex, work):
+def exports_run(satex, work, held):
     doc = work / "exports" / "exports.tex"
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("\\documentclass{article}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
-    # `file#n#whole#wider`: how many files load it, the package it is a part of, and those that replace it
-    by, loads = {}, {}
+    # `file#n#whole#wider#always`: how many files load it, the package it is a part of, those that replace it, and what
+    # it loads itself; `=name`: a further file that defines it
+    always = {r["file"]: (r["always"], str(r["loads"])) for r in rows if "always" in r and r["file"] in held}
+    rows = [r for r in rows if r["name"] and (r["file"] in held or not re.match("=[A-Za-z]", r["name"]))]
+    by, loads = {f: [] for f in always}, {f: n for f, (_, n) in always.items()}
     for r in rows:
         loads[r["file"]] = max(loads.get(r["file"], ""), "#".join([str(r["loads"]), r.get("whole", ""), r.get("wider", "")]).rstrip("#"), key=len)
-    unsaid = {f: [r["name"] for r in rows if r["file"] == f and r.get("args") is None and re.fullmatch("[A-Za-z]{3,}", r["name"])] for f in signed()}
+    # those `signed`, and the packages they are made of or stand for: graphics' `\\includegraphics` is graphicx's
+    sure = set(signed())
+    sure |= {r["file"] for r in rows if sure & {r.get("whole", ""), *r.get("wider", "").split(",")}}
+    unsaid = {}
+    for r in rows:
+        if r["file"] in sure and r.get("args") is None and re.fullmatch("=?[A-Za-z]{3,}", r["name"]):
+            unsaid.setdefault(r["file"], []).append(r["name"].lstrip("="))
     said = signatures(satex, work, unsaid)
     for r in rows:
-        args = r["args"] if r.get("args") is not None else said.get((r["file"], r["name"]))
+        args = r["args"] if r.get("args") is not None else said.get((r["file"], r["name"].lstrip("=")))
         by.setdefault(r["file"], []).append(r["name"] + ("" if args is None else f"#{args}"))
+    loads.update({f: "#".join([*(loads[f].split("#") + ["", ""])[:3], a]) for f, (a, _) in always.items()})
     return "".join("\t".join([f"{f}#{loads[f]}", *names]) + "\n" for f, names in sorted(by.items())).encode()
 
 

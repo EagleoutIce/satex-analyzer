@@ -2385,7 +2385,7 @@ impl<'a> Checkpoints<'a> {
             until: Some(until),
             ..fresh
         }));
-        let skipped = run_on(&mut m);
+        let skipped = crate::analysis::probe::outlasting(PLACING, || run_on(&mut m));
         drop((own_log, before));
         let Some(mut taking) = m.checkpoints.on.take() else { return false };
         // The state it stood on, kept again where it went on from it.
@@ -2576,6 +2576,10 @@ impl<'a> Checkpoints<'a> {
         (None, edit, old)
     }
 }
+
+/// How long a newer key waits for the states around the edit ([`Checkpoints::plant`]). They stand for its run as well:
+/// stopped at each key of a burst, they were placed anew at each, and none was ever kept.
+const PLACING: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Runs `m` to its halt. Halted where it rejoined the last run, it goes on from that run's state: the steps so skipped.
 fn run_on(m: &mut Machine) -> u64 {

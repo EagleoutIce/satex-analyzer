@@ -585,7 +585,7 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     let plain = key(true, &|_| {});
     let stub =
         || Stub { args: None, until: None, result: StubResult::Plain(StubKind::Nothing), sets: Default::default() };
-    let document: [Edit; 24] = [
+    let document: [Edit; 26] = [
         ("stubs", &|c| drop(c.stubs.insert("\\x".into(), stub()))),
         ("opaque_conditionals", &|c| c.opaque_conditionals.push("draft".into())),
         ("load.classes", &|c| c.load.classes = !c.load.classes),
@@ -604,6 +604,9 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
         ("call_rows", &|c| c.call_rows = !c.call_rows),
         ("shell_escape", &|c| c.shell_escape = Some(satex::project::config::ShellEscape::Full)),
         ("plugins.augment", &|c| c.plugins.augment.clear()),
+        // every trial document sets it: each server built a second kernel, two minutes of idle work
+        ("plugins.discovery", &|c| c.plugins.discovery = !c.plugins.discovery),
+        ("plugins.docs", &|c| c.plugins.docs = !c.plugins.docs),
         ("analysis.assume_positions", &|c| c.analysis.assume_positions = !c.analysis.assume_positions),
         ("analysis.assume_package_random", &|c| c.analysis.assume_package_random = !c.analysis.assume_package_random),
         ("limits.choices", &|c| c.limits.choices += 1),

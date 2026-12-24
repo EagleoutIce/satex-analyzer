@@ -2625,6 +2625,11 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
                 let row = [("name", json!(name)), ("file", json!(file)), ("loads", json!(loads))];
                 row.map(|(k, v)| (k.to_string(), v)).into_iter().chain(args).collect()
             })
+            .chain(crate::linter::shared::export_loads(analysis).into_iter().map(|(file, loads, always)| {
+                let row =
+                    [("name", json!("")), ("file", json!(file)), ("loads", json!(loads)), ("always", json!(always))];
+                row.map(|(k, v)| (k.to_string(), v)).into_iter().collect()
+            }))
             .collect(),
         Query::Previews => crate::queries::preview::sheet(analysis)
             .into_iter()
@@ -5335,6 +5340,7 @@ pub fn scope_named(
     // a name with a lasting definition shows that one, else its latest
     let mut lasts: HashMap<Sym, bool> = HashMap::default();
     for (i, def) in analysis.facts.defs.iter().enumerate() {
+        crate::util::progress::pause();
         let visible = match before {
             None => true,
             Some((file, line, col)) if placed(def.span.file) => analysis.visible_in(def.span, file, line, col),
@@ -5351,7 +5357,10 @@ pub fn scope_named(
         }
     }
     let shown = |row: &&ScopeRow| all || row.plain;
-    let row = |i: usize| crate::util::progress::built(&rows.defs[i], || def_row(analysis, i));
+    let row = |i: usize| {
+        crate::util::progress::pause();
+        crate::util::progress::built(&rows.defs[i], || def_row(analysis, i))
+    };
     // an internal name is dropped before its row is built: most of a format's names are
     let spelled = |&&i: &&usize| all || !internal_name(analysis, analysis.interner.name(analysis.facts.defs[i].name));
     let defs = latest.values().filter(spelled).filter_map(|&i| row(i).as_ref()).filter(shown);

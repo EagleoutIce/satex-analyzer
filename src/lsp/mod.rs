@@ -21,7 +21,7 @@ mod frames;
 mod graphic;
 mod handlers;
 pub use disk::Configure;
-pub use handlers::{completion, insertion};
+pub use handlers::{completion, insertion, names_offered};
 pub mod knowledge;
 mod labels;
 mod offers;
@@ -517,8 +517,9 @@ const SHOW_FIRST: &str = "Show first";
 const REFRESH: &str = "satex/refresh";
 
 /// The names in force at a run's end (`file`: its root; `records`: [`crate::queries::query::scope_lean`]), sent when
-/// they changed; before a document's first run those of no document (`file` null). The page offers them after a `\\`
-/// itself: an offer never waits for this thread.
+/// they changed; before a document's first run those of no document (`file` null), and those the class and packages its
+/// text names bring (`unread`, [`names_offered`]). A record with `load` true is not in force: its package is loaded with
+/// it. The page offers them after a `\\` itself: an offer never waits for this thread.
 const NAMES: &str = "satex/names";
 
 /// The refresh requests the client takes (`workspace/{codeLens,inlayHint}/refresh`).
@@ -885,7 +886,7 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
             let (fixes, typed) = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
             let dialogs = ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Actions(uri, p.range), reply))??;
             let actions = fixes.iter().chain(&typed).chain(dialogs.as_array().into_iter().flatten());
-            Ok(Json::Array(actions.filter_map(|a| offered(a, &p.range, &p.context)).collect()))
+            Ok(Json::Array(actions.filter_map(|a| action_for(a, &p.range, &p.context)).collect()))
         }
         // The table and image dialogs (`dialogs.rs`): their state, the text they write.
         "satex/dialog" => {
@@ -930,7 +931,7 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
 /// touches the range or the client lists it. A fix-all (`data.scope`) names the findings it fixes, so it follows the
 /// same rule, and is a `source.fixAll` where the client asks for source actions. One without findings (a refactor at
 /// the cursor) is offered as is.
-fn offered(action: &Json, range: &lsp_types::Range, context: &lsp_types::CodeActionContext) -> Option<Json> {
+fn action_for(action: &Json, range: &lsp_types::Range, context: &lsp_types::CodeActionContext) -> Option<Json> {
     let only = context.only.as_deref().unwrap_or_default();
     if action["data"]["scope"].is_string() && only.iter().any(|k| k.as_str().starts_with("source")) {
         let mut action = action.clone();
@@ -1314,6 +1315,8 @@ struct Engine {
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
     /// Per root (empty: no document), a hash of the names last sent ([`NAMES`]).
     named: HashMap<PathBuf, u64>,
+    /// Per document no run has read, what its preamble loads as its names were last sent ([`Self::send_unread`]).
+    unread: HashMap<PathBuf, Vec<String>>,
 }
 
 impl EngineMsg {
@@ -1400,6 +1403,7 @@ impl Engine {
             searches: Vec::new(),
             lints: HashMap::default(),
             named: HashMap::default(),
+            unread: HashMap::default(),
         };
         engine.cfg = engine.settled_on(cfg.clone());
         engine
@@ -1603,7 +1607,8 @@ impl Engine {
         if self.inbox.is_some() || analysis.stopped() {
             return;
         }
-        let records = crate::queries::query::scope_lean(analysis, false);
+        // (of no document: which names are missing, its text says)
+        let records = names_offered(analysis, None, root.is_some());
         let mut hash = std::hash::DefaultHasher::new();
         serde_json::to_string(&records).unwrap_or_default().hash(&mut hash);
         if self.named.insert(root.map(Path::to_path_buf).unwrap_or_default(), hash.finish()) != Some(hash.finish()) {
@@ -1628,6 +1633,29 @@ impl Engine {
             true => offers.named(None, names),
             false => of.into_iter().for_each(|uri| offers.named(Some(uri), names.clone())),
         }
+    }
+
+    /// [`NAMES`] of a document no run has read, by the class and packages its text loads, sent again when these change.
+    fn send_unread(&mut self, uri: &Uri) {
+        let (Some(blank), Some(doc)) = (self.blank.clone(), self.docs.get(uri)) else { return };
+        if self.inbox.is_some() || doc.analysis.is_some() {
+            return;
+        }
+        let path = doc.path.to_string_lossy().into_owned();
+        let sources = crate::linter::fix::Sources::default();
+        sources.open(&path, &doc.text);
+        let listed = crate::linter::shared::unread(&blank, &sources);
+        if listed.is_empty() || self.unread.get(&doc.path) == Some(&listed) {
+            return;
+        }
+        // not built yet: asked again at the next edit
+        if !crate::linter::shared::exports_ready(&blank) {
+            return;
+        }
+        let records = names_offered(&blank, Some((path.as_str(), doc.text.as_str())), true);
+        self.unread.insert(doc.path.clone(), listed);
+        let params = serde_json::json!({ "file": path, "records": records, "unread": true });
+        let _ = self.outbox.send(Notification::new(NAMES.into(), params));
     }
 
     /// `analysis`, run for an edit in `uri`, also answers the other open files of its root. They hold the run before
@@ -2602,6 +2630,7 @@ impl Engine {
                     self.blank = Some(blank);
                 }
                 self.docs.insert(uri.clone(), Doc { text, version, path, analysis: None, analyzed: None, shift: None });
+                self.send_unread(&uri);
                 self.first(&uri);
             }
             EngineMsg::Change(uri, text, version) => {
@@ -2615,6 +2644,7 @@ impl Engine {
                     }
                     doc.text = text;
                     doc.version = version.unwrap_or(doc.version);
+                    self.send_unread(&uri);
                     self.first(&uri);
                 }
             }
@@ -2960,17 +2990,24 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             // it writes, absent where nothing says.
             if item.data.as_ref().is_some_and(|d| d["fill"] == true) {
                 let package = field("package");
-                let insert = uri.and_then(|uri| {
-                    let bare = item.label.trim_start_matches('\\');
-                    with_doc_or(docs, blank, &uri, |analysis, _| {
-                        crate::util::progress::because("the arguments of an offer", || {
-                            handlers::insertion(analysis, bare, package.as_deref())
+                let loads = item.data.as_ref().is_some_and(|d| d["load"] == true);
+                let (insert, load) = uri
+                    .and_then(|uri| {
+                        let (bare, path) = (item.label.trim_start_matches('\\'), path_of(docs, &uri));
+                        with_doc_or(docs, blank, &uri, |analysis, text| {
+                            crate::util::progress::because("the arguments of an offer", || {
+                                let load = |p| plugins::ensure_package(analysis, text, &path, p, "").ok().flatten();
+                                let load = package.as_deref().filter(|_| loads).and_then(load);
+                                (handlers::insertion(analysis, bare, package.as_deref()), load)
+                            })
                         })
                     })
-                });
-                if let (Some(Some(insert)), Some(data)) = (insert, item.data.as_mut()) {
+                    .unwrap_or_default();
+                if let (Some(insert), Some(data)) = (insert, item.data.as_mut()) {
                     data["insert"] = serde_json::json!(insert);
                 }
+                // the package's load, where the text now has none
+                item.additional_text_edits = load.map(|l| vec![l]);
                 let _ = reply.send(*item);
                 return None;
             }

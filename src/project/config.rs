@@ -3790,6 +3790,11 @@ impl Config {
         // The update check and the editor's plugins are tools around the run: neither is read
         // while it interprets.
         (settings.updates, settings.type_plugins) = (defaults.updates.clone(), defaults.type_plugins.clone());
+        // The project's own files, the manuals and typed text typeset again are asked beside the run. A trial document
+        // walks no project ([`crate::caches::document::probing`]): it reads the caches the document made.
+        let p = defaults.plugins.clone();
+        settings.plugins =
+            PluginSwitches { discovery: p.discovery, docs: p.docs, typeset: p.typeset, ..settings.plugins };
         // the fast path does what the full machine does on concrete input
         settings.fast = defaults.fast;
         // where freed memory goes changes the speed only

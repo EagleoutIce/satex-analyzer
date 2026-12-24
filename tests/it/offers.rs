@@ -676,3 +676,64 @@ fn names_of_other_packages_are_ordered_by_use() {
         assert!(load.unwrap_or_default().iter().any(|e| e.new_text == format!("\\usepackage{{{name}}}\n")), "{name}");
     }
 }
+
+/// The names a document's class and packages bring are known from its text alone, before a run has read it, and a run
+/// confirms them: each says the arguments the run finds, and few are taken back. What authors type most of what nothing
+/// loads is offered with its package. Bugs pinned: until the first run ended `\\subsectio` completed to
+/// `\\subsectionmark`, and `\\textcolo` to `\\textcolonmonetary`, without xcolor (2026-12-24).
+#[test]
+fn the_text_brings_its_names_before_a_run() {
+    if !support::installed() {
+        return;
+    }
+    let (after, path, text) = run("thesis");
+    let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
+    // an index not built yet is made by another thread
+    let names = |analysis: &Analysis, unread| {
+        let started = std::time::Instant::now();
+        loop {
+            let rows = satex::lsp::names_offered(analysis, unread, true);
+            if rows.iter().any(|r| r.get("load") == Some(&true.into())) || started.elapsed().as_secs() > 60 {
+                return rows;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    let (before, ran) = (names(&blank, Some((path.as_str(), text.as_str()))), names(&after, None));
+    let field = |r: &satex::queries::query::Record, k: &str| r.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let find = |rows: &[satex::queries::query::Record], name: &str| {
+        rows.iter().find(|r| field(r, "name").as_deref() == Some(name)).cloned()
+    };
+    let must = |args: Option<String>| args.map(|a| a.matches('m').count());
+    for (name, args) in [("\\subsection", 1), ("\\maketitle", 0), ("\\includegraphics", 1), ("\\usetikzlibrary", 1)] {
+        let row = find(&before, name).unwrap_or_else(|| panic!("{name} is brought by the text"));
+        assert_eq!(row.get("load"), Some(&false.into()), "{name}");
+        // `None`: the page asks
+        assert!(must(field(&row, "args")).is_none_or(|n| n == args), "{row:?}");
+    }
+    for name in ["\\subsection", "\\includegraphics"] {
+        assert!(find(&before, name).unwrap().contains_key("prior"), "{name} ranks with the common ones");
+    }
+    // not loaded by thesis.tex, neither before nor after
+    let bare = names(&blank, Some(("main.tex", "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n")));
+    let color = find(&bare, "\\textcolor").expect("offered with its load");
+    assert_eq!((field(&color, "package").as_deref(), color.get("load")), (Some("xcolor"), Some(&true.into())));
+    assert!(find(&bare, "\\chapter").is_none(), "another class's own");
+    let brought: Vec<_> = before.iter().filter(|r| r.get("load") == Some(&false.into())).collect();
+    let (mut gone, mut wrong) = (Vec::new(), Vec::new());
+    for row in &brought {
+        let name = field(row, "name").unwrap();
+        let known = after.interner.lookup(&name[1..]).map(|s| after.env.meaning(s));
+        if known.is_none_or(|m| matches!(m, satex::engine::tex::Meaning::Undefined)) {
+            gone.push(name);
+        } else if let (Some(said), Some(is)) =
+            (must(field(row, "args")), must(find(&ran, &name).and_then(|r| field(&r, "args"))))
+            && said != is
+        {
+            wrong.push(format!("{name}: {said}, the run says {is}"));
+        }
+    }
+    eprintln!("{} names brought, {} not in force after the run: {gone:?}", brought.len(), gone.len());
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(gone.len() * 10 < brought.len(), "{} of {} taken back: {gone:?}", gone.len(), brought.len());
+}

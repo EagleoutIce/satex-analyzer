@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { loadModule } from '../load.mjs';
+import { load, loadModule } from '../load.mjs';
 
 const site = process.argv[2] ?? 'target/site', t0 = performance.now();
 const read = (name) => readFileSync(join(site, name));
@@ -33,6 +33,7 @@ try {
   const lint = (file, extra = ['-vv']) => engine.run([...kernel.args, ...extra, '--format', 'json', 'lint', '-f', file]);
   const small = '\\documentclass{article}\n\\begin{document}\n\\newcommand{\\known}{fine}\\known\n\\satexsmokeundefined\n\\end{document}\n';
   const inProject = (files) => engine.project('/work', Object.fromEntries(Object.entries(files).map(([n, d]) => [n, typeof d === 'string' ? enc(d) : d])));
+  const names = {}; // what `satex/names` sent for thesis.tex: of no document, by its text (`unread`), by its run
   // Each case guards one way the analyzer or the page's engine can stop unnoticed. A case returns nothing, or throws
   // the reason (with `lines`, the engine's last words). All cases run, then the exit code says whether any failed.
   const cases = [
@@ -118,10 +119,10 @@ try {
     // argument is written bare, so `''` must be sure: `\subsection` came without its braces because its body ends in
     // a group. Each name is held against the slow answer, not a chosen few.
     ['lsp: no name sent is wrong about its arguments', async () => {
-      let sent = null, id = 1;
+      let id = 1;
       const ask = async (method, params, asks) => {
         const replies = await engine.lsp(asks ? { jsonrpc: '2.0', id: ++id, method, params } : { jsonrpc: '2.0', method, params });
-        for (const m of replies) if (m.method === 'satex/names' && m.params.file) sent = m.params.records;
+        for (const m of replies) if (m.method === 'satex/names') names[!m.params.file ? 'none' : m.params.unread ? 'unread' : 'ran'] = m.params.records;
         return replies.find((m) => m.id === id)?.result;
       };
       const files = ['thesis.tex', 'chapter.tex', 'refs.bib'], uri = 'file:///work/thesis.tex';
@@ -131,10 +132,36 @@ try {
       await ask('initialized', {});
       await ask('textDocument/didOpen', { textDocument: { uri, languageId: 'latex', version: 1, text: example('thesis.tex').toString() } });
       const slow = await ask('workspace/executeCommand', { command: 'satex/query', arguments: [{ file: '/work/thesis.tex', queries: [{ type: 'scope', all: true, lean: true }] }] }, true);
-      if (!sent?.length || !slow?.[0]?.records?.length) throw new Error('no names were sent');
+      if (!names.ran?.length || !slow?.[0]?.records?.length) throw new Error('no names were sent');
+      const sent = [...names.ran, ...names.unread ?? []].filter((r) => !r.load);
       const known = new Map(slow[0].records.map((r) => [r.name, r.args])), must = (args) => /m/.test(args ?? '');
       const wrong = sent.filter((r) => typeof r.args === 'string' && typeof known.get(r.name) === 'string' && must(r.args) !== must(known.get(r.name)));
       if (wrong.length) throw Object.assign(new Error(`${wrong.length} of ${sent.length} names`), { lines: wrong.slice(0, 12).map((r) => `${r.name}: sent ${JSON.stringify(r.args)}, takes ${JSON.stringify(known.get(r.name))}`) });
+    }],
+    // What a Tab after a name but its last letter takes, by the page's own order, for every name the class and the
+    // packages of thesis.tex bring: before its first run (from the text alone) and after it. A name typed whole by then,
+    // or a sister of the same length or shorter, may stand first; so may one authors type most (`prior`). Pins
+    // `\\subsectio` taking `\\subsectionmark`, `\\maketitl` `\\MakeTitlecase`, `\\includegraphic` nothing.
+    ['lsp: a name less its last letter gives that name first', async () => {
+      if (!names.none?.length || !names.unread?.length) throw new Error('no names of the class and packages came before the run');
+      globalThis.self ??= globalThis;
+      load('./views.js');
+      const { rank, prefixed } = globalThis.satexViews.complete;
+      const items = (records) => records.map((r) => ({ low: r.name.slice(1).toLowerCase(), label: r.name.slice(1), detail: r.effective ?? r.name, math: r.math, data: { prior: r.prior, load: r.load } }));
+      const all = { 'before the run': items([...names.unread, ...names.none]), 'after the run': items(names.ran) };
+      const brought = names.unread.filter((r) => !r.load).map((r) => r.name.slice(1)).filter((n) => n.length > 3), lines = [];
+      for (const [when, list] of Object.entries(all)) {
+        const have = new Set(list.map((i) => i.label));
+        for (const name of brought) if (have.has(name)) {
+          const typed = name.slice(0, -1), low = typed.toLowerCase(), first = rank(list.filter((i) => i.low.includes(low)), typed)[0];
+          if (!first || !prefixed(first, typed) || first.label.length > name.length && !first.data.prior && !/\(document\)$/.test(first.detail)) lines.push(`${when}: \\${typed} gives ${first ? `\\${first.label}` : 'nothing'}, not \\${name}`);
+        }
+      }
+      for (const name of ['subsection', 'maketitle', 'includegraphics']) if (!brought.includes(name)) lines.push(`before the run: \\${name} is not offered`);
+      if (lines.length) throw Object.assign(new Error(`${lines.length} of ${brought.length} names`), { lines: lines.slice(0, 12) });
+      // the names the run takes back
+      const ran = new Set(names.ran.map((r) => r.name.slice(1))), gone = brought.filter((n) => !ran.has(n));
+      if (gone.length * 10 > brought.length) throw Object.assign(new Error(`${gone.length} of ${brought.length} names are not in force after the run`), { lines: [gone.slice(0, 40).join(' ')] });
     }],
   ];
   const failed = [];

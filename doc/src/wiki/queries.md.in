@@ -56,7 +56,7 @@ Every key defined at the end of the run, whichever system stores it (`dialect`: 
 
 ### exports
 
-The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out.
+The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out. `=name` is a further package or class that defines the name. A row without a name says what a file loads whatever its options (`always`).
 
 ### library
 

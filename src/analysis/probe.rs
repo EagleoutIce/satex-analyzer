@@ -87,6 +87,15 @@ pub fn cancellable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -
     )
 }
 
+/// `f`, which a newer text stops only after `grace`: what it makes serves that text too.
+pub(crate) fn outlasting<T>(grace: std::time::Duration, f: impl FnOnce() -> T) -> T {
+    let began = std::time::Instant::now();
+    let later = |cancel: Rc<dyn Fn() -> bool>| -> Rc<dyn Fn() -> bool> {
+        Rc::new(move || began.elapsed() >= grace && cancel())
+    };
+    within(|c| c.cancel = c.cancel.take().map(later), f)
+}
+
 /// `f`, whose trial documents not made yet are left: a later pass makes them.
 pub fn leaving_trials<T>(f: impl FnOnce() -> T) -> T {
     within(|c| c.leave = true, f)

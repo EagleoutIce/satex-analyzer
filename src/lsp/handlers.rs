@@ -18,6 +18,7 @@ use serde_json::Value as Json;
 
 use crate::analysis::machine::Analysis;
 use crate::analysis::probe::leaving_trials;
+use crate::caches::exports::Brought;
 use crate::engine::tex::ArgType;
 use crate::linter::fix::Sources;
 use crate::queries::preview::Stroke;
@@ -3206,6 +3207,7 @@ fn command_items(
     let mut items: Vec<(CompletionItem, &query::ScopeRow)> = rows
         .into_iter()
         .filter_map(|row| {
+            crate::util::progress::pause();
             let record = row.lean();
             let name = record.get("name")?.as_str()?.to_string();
             let label = crate::engine::tex::bare_name(&name).to_string();
@@ -3273,6 +3275,7 @@ fn command_items(
     // the usage line of the shown ones, its arguments named, else the bare shape: only these get a full row
     let mut items: Vec<CompletionItem> = (items.into_iter())
         .map(|(mut item, row)| {
+            crate::util::progress::pause();
             let full = row.full(analysis);
             let effective = full.get("usage").or_else(|| full.get("effective")).and_then(Json::as_str).unwrap_or("");
             let by = written_by(analysis, &full).unwrap_or_else(|| item.detail.take().unwrap_or_default());
@@ -3361,9 +3364,8 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
             .lookup(n)
             .is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
     };
-    let made = |name: &str, package: &str, detail: String| {
+    let made = |name: &str, package: &str, args: Option<String>, detail: String| {
         let kind = if env { CompletionItemKind::MODULE } else { CompletionItemKind::FUNCTION };
-        let args = crate::linter::shared::export_arguments(analysis, name, package);
         let mut it = item(name.to_string(), kind, Some(detail), 0);
         let insertion = letters_snippet(name, args.as_deref().unwrap_or_default());
         if insertion != name && !env {
@@ -3377,9 +3379,9 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     sources.open(path, doc.body());
     let brought = crate::linter::shared::brought(analysis, &sources, |n| spelled(n) && undefined(n), env);
     let mut out: Vec<CompletionItem> = Vec::new();
-    for (name, package) in &brought {
-        let mut it = made(name, package, format!("({package})"));
-        let prior = format!("{}999999{:04}", cfg.tiers.package, cfg.common.len());
+    for Brought { name, package, args } in &brought {
+        let mut it = made(name, package, args.clone(), format!("({package})"));
+        let prior = prior(analysis, cfg.tiers.package, 0, name);
         it.sort_text = Some(format!("{prior}{name}"));
         it.data.as_mut().expect("set above")["prior"] = serde_json::json!(prior);
         out.push(it);
@@ -3387,16 +3389,12 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     if typed.chars().count() < cfg.unloaded_min || cfg.unloaded == 0 {
         return out;
     }
-    let new = |n: &str| undefined(n) && !brought.iter().any(|(b, _)| b == n);
+    let new = |n: &str| undefined(n) && !brought.iter().any(|b| b.name == n);
     // a name that starts with what is typed first, then with its case
     let rank = |n: &str| (!n.to_lowercase().starts_with(&typed), !n.starts_with(cased));
     let mut found: Vec<(String, String)> =
         crate::linter::shared::offered(analysis, |n| spelled(n) && new(n), env, rank, cfg.unloaded)
             .into_iter()
-            // the same choice as `undefined-control-sequence`'s fix: xcolor, not color, for `\textcolor`, graphicx, not
-            // graphics, for `\includegraphics`
-            .map(|(n, p)| (crate::linter::shared::package_instead(analysis, &p, &n).unwrap_or(p), n))
-            .map(|(p, n)| (n, p))
             .filter(|(_, p)| !crate::linter::shared::loaded(analysis, p))
             .collect();
     // the seed's names first where the index cannot tell their package, each only with its package installed
@@ -3408,17 +3406,14 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     let seeded: Vec<(String, String)> = seeded.map(|(n, p)| (n.to_string(), p.clone())).collect();
     found.retain(|(n, _)| !seeded.iter().any(|(m, _)| m == n));
     found.splice(0..0, seeded);
-    if crate::analysis::tagging::of(analysis).is_some_and(|t| t.active()) {
-        let files: Vec<String> = found.iter().map(|(_, p)| format!("{p}.sty")).collect();
-        let codes = crate::analysis::tagging::statuses(analysis, &files);
-        found = found.into_iter().zip(codes).filter(|(_, c)| !matches!(c, Some(1 | 2))).map(|(f, _)| f).collect();
-    }
+    let found = crate::linter::shared::compatible(analysis, found);
     out.extend(found.into_iter().enumerate().filter_map(|(i, (name, package))| {
         // none planned: the text loads the package already, and the index knew no name of it
         let load = super::plugins::ensure_package(analysis, doc, path, &package, "").ok()?;
         let adds =
             load.as_ref().map_or_else(|| format!("({package})"), |_| format!("(adds \\usepackage{{{package}}})"));
-        let mut it = made(&name, &package, adds);
+        let args = crate::linter::shared::export_arguments(analysis, &name, &package);
+        let mut it = made(&name, &package, args, adds);
         // a command authors type most leads though its package is not loaded (`\\textcolor` before the kernel's
         // `\\textcolonmonetary`)
         it.sort_text = Some(match cfg.common.contains(&name) && !env {
@@ -3433,6 +3428,65 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         Some(it)
     }));
     out
+}
+
+/// The names a completion offers from, as rows of [`query::scope_lean`]: those in force, or with the text of a document
+/// no run has read (`unread`, its path first) those its class and packages bring (`load` false). With `common`, those
+/// authors type most that no loaded file defines (`load` true: taken, `package` is loaded for them). A name authors type
+/// most has its `prior`, the rank a list gives it.
+pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: bool) -> Vec<Record> {
+    use crate::linter::shared;
+    let cfg = &analysis.settings.conventions.completion;
+    let ranked = |name: &str, tier: u8, row: &mut Record| {
+        if cfg.common.iter().any(|c| c == name) {
+            row.insert("prior".into(), serde_json::json!(prior(analysis, tier, 0, name)));
+        }
+    };
+    let beside = |b: &Brought, load: bool| {
+        let mut row = Record::new();
+        row.insert("name".into(), serde_json::json!(format!("\\{}", b.name)));
+        row.insert("package".into(), serde_json::json!(b.package));
+        row.insert("load".into(), serde_json::json!(load));
+        b.args.iter().for_each(|a| drop(row.insert("args".into(), serde_json::json!(a))));
+        ranked(&b.name, cfg.tiers.package, &mut row);
+        row
+    };
+    let mut rows: Vec<Record> = match unread {
+        Some((path, text)) => {
+            let sources = Sources::default();
+            sources.open(path, text);
+            let new = |n: &str| {
+                let sym = analysis.interner.lookup(n);
+                !n.is_empty()
+                    && n.chars().all(|c| c.is_ascii_alphabetic())
+                    && sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
+            };
+            shared::brought(analysis, &sources, new, false).iter().map(|b| beside(b, false)).collect()
+        }
+        None => query::scope_lean(analysis, false),
+    };
+    if unread.is_none() {
+        for row in &mut rows {
+            let of = |k: &str| row.get(k).and_then(Json::as_str).unwrap_or_default();
+            let tier = match (of("package"), of("tag")) {
+                ("document", _) => cfg.tiers.document,
+                (_, "primitive") => cfg.tiers.primitive,
+                _ => cfg.tiers.package,
+            };
+            let name = crate::engine::tex::bare_name(of("name")).to_string();
+            ranked(&name, tier, row);
+        }
+    }
+    // an index still being built is not waited for
+    if common && shared::exports_ready(analysis) {
+        let known: std::collections::HashSet<String> =
+            rows.iter().filter_map(|r| Some(r.get("name")?.as_str()?.trim_start_matches('\\').to_string())).collect();
+        for (name, package) in shared::common_unloaded(analysis, |n| known.contains(n)) {
+            let args = shared::export_arguments(analysis, &name, &package);
+            rows.push(beside(&Brought { name, package, args }, true));
+        }
+    }
+    rows
 }
 
 /// A command's insertion from the letters of its arguments ([`query::arg_letters`]): the name and a field for each
