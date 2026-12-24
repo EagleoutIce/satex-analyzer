@@ -23,8 +23,9 @@ an em-dash (The TeXbook, chapter 2).
 
 The rule reads the characters the document set, following chktex's counts:
 one or three hyphens between letters, two between digits, three between
-spaces.  `lints.wrong-dash` in `satex.yaml` changes them and its `except`
-list names spellings to leave alone.  A source scan misses that `-{}-` sets
+spaces.  Two capitalized words also take an en-dash, as in the route
+`Berlin--Hamburg`.  `lints.wrong-dash` in `satex.yaml` changes the counts and
+its `except` list names spellings to leave alone.  A source scan misses that `-{}-` sets
 two hyphens, the group having broken the ligature, and that every `-` in
 math is a minus sign.
 
@@ -177,6 +178,7 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
         return None;
     }
     let allowed: &[usize] = match between {
+        Between::Letters if names(view, start, end) => &settings.names,
         Between::Letters => &settings.letters,
         Between::Digits => &settings.digits,
         Between::Spaces => &settings.words,
@@ -198,6 +200,11 @@ fn run(analysis: &Analysis, view: &View, quantities: &HashSet<Span>, start: usiz
         dash(want.len())
     );
     Some(Rewrite::new(start..end, between.what(), message, want))
+}
+
+/// Whether the words on both sides start with a capital (`Berlin--Hamburg`): a route or a pair of names.
+fn names(view: &View, start: usize, end: usize) -> bool {
+    [view.word_range_before(start).start, end].iter().all(|&i| view.char_at(i).is_some_and(char::is_uppercase))
 }
 
 /// Whether `keep`, which may hold further hyphens (`Birch--Swinnerton-Dyer`), stands as a whole word with its run of

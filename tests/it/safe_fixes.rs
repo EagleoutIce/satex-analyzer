@@ -50,6 +50,8 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ),
         ("describing.cls", include_str!("../fixtures/documents/acmart_description/describing.cls").to_string()),
     ];
+    // a control word right before what a fix deletes
+    let foo = "\\newcommand\\foo{word}\n";
     let duck = "Text about ducks.\n\n\\includegraphics[alt={A duck}]{example-image-a}";
     vec![
         ("duplicate-bibliography-load", twice),
@@ -72,7 +74,10 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ("raised-error", doc(article("\\usepackage{tikz}\n", tikz))),
         ("raised-error", doc(article("\\usepackage{cleveref}\n\\usepackage{hyperref}\n", "x"))),
         ("raised-error", doc(article("", "Some text} more."))),
+        ("raised-error", doc(article(foo, "We like \\foo} is here. A \\foo}bar there."))),
+        ("raised-error", doc(article("", "Before\n}\nafter."))),
         ("raised-error", doc(article("", "\\\\ Start."))),
+        ("raised-error", doc(article("", "One\n\n\\par\\\\ Start."))),
         ("raised-error", doc(article("", "A\\vspace{3}\n\nB"))),
         ("raised-error", doc(article("", "\\csname foo\\relax"))),
         ("raised-error", doc(article("", "$\\left( {a \\right)$"))),
@@ -80,9 +85,11 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ("not-defined", doc(article("\\renewcommand*{\\foo}{a}\n", "\\foo"))),
         ("stray-italic-correction", doc(article("", "a \\textit{word\\/\\/} more."))),
         ("zero-italic-correction", doc(article("", "a \\textrm{word\\/} more."))),
+        ("zero-italic-correction", doc(article(foo, "We like \\foo\\/ is here."))),
         ("itemize-numbered", doc(article("", "\\begin{itemize}\n\\item[1.] a\n\\item[2.] b\n\\end{itemize}"))),
         ("math-shift-dollars", doc(article("", "Display $$a+b$$ here."))),
         ("redundant-package-load", doc(article("\\usepackage{tabularx}\n\\usepackage{array}\n", "x"))),
+        ("redundant-package-load", doc(article("\\usepackage{tabularx}\n\\usepackage{array}[2020/01/01]\n", "x"))),
         ("duplicate-package", doc(article("\\usepackage{graphicx}\n\\usepackage{graphicx}\n", "x"))),
         ("pdf-string-drops", doc(article("\\usepackage{hyperref}\n", "\\section{The $\\alpha$ case}\nx"))),
         (
@@ -93,6 +100,8 @@ fn triggers() -> Vec<(&'static str, Files)> {
             ],
         ),
         ("double-space", doc(article("", "see Dr.~ Smith now."))),
+        ("double-space", doc(article("", "see Dr.\n  ~Smith now."))),
+        ("double-space", doc(article("", "see Dr.~  % a note\nSmith now."))),
         ("dead-definition", doc(article("\\def\\a{one}\n\\def\\a{two}\n", "\\a"))),
         ("stray-space", doc(article("\\newcommand{\\spc}{\n  word}\n", "A \\spc\\ B"))),
         ("long-without-arguments", doc(article("\\long\\def\\a{one}\n", "\\a"))),
@@ -222,6 +231,10 @@ fn once_changed() -> Vec<(&'static str, Files)> {
             doc(article("\\newcommand{\\spc}{\n  word\n}\n\\newcommand{\\sep}{,\n}\n", "See\\spc here\\sep there.")),
         ),
         ("a nested itemize", doc(article("", nested))),
+        (
+            "a bracket after a label",
+            doc(article("", "\\begin{itemize}\n\\item[1.] [a] b\n\\item[2.] c\n\\end{itemize}")),
+        ),
         (
             "an \\input itemize",
             vec![

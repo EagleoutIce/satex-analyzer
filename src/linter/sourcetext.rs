@@ -29,7 +29,8 @@ them for structure, so a count that does not match lost a bracket
 
 This rule counts the brackets the run really set, so one a macro produced
 counts and one a macro read as an argument does not.  A bracket in math is a
-delimiter, and one read verbatim is program text.  The finding points at the
+delimiter, and one read verbatim is program text.  Labels that count on
+(`1) … 2)`, `a) … b)`) need no opening bracket.  The finding points at the
 first bracket left over.
 
 Fix by adding the bracket that is missing.",
@@ -195,6 +196,22 @@ fn by_line(view: &View) -> HashMap<(FileId, u32), Vec<(u32, usize)>> {
 /// Pairs TeX gives no meaning to, but a document uses for structure (chktex warning 17).
 const PAIRS: [(char, char); 2] = [('(', ')'), ('[', ']')];
 
+/// The value of the number or letter the closer at `index` stands behind where that is a word of its own (`2)`, `b)`).
+fn label(view: &View, index: usize) -> Option<u32> {
+    let word = view.word_range_before(index);
+    if word.start > 0 && view.beside(word.start) && !view.char_at(word.start - 1).is_some_and(char::is_whitespace) {
+        return None;
+    }
+    let text = view.slice(word);
+    let mut chars = text.chars();
+    // apart from the numbers, so `9)` is no neighbour of a letter
+    let letter = |c: char| c.is_ascii_alphabetic().then_some(u32::MAX / 2 + u32::from(c));
+    text.parse::<u32>()
+        .ok()
+        .filter(|n| *n < u32::MAX / 2)
+        .or(chars.next().filter(|_| chars.next().is_none()).and_then(letter))
+}
+
 fn unbalanced_brackets(report: &mut Report) {
     let analysis = report.analysis;
     let view = report.text();
@@ -203,7 +220,8 @@ fn unbalanced_brackets(report: &mut Report) {
         analysis.facts.diagnostics.iter().map(|d| (d.span.file, d.span.line)).collect();
     let mut counts: HashMap<FileId, [[usize; 2]; 2]> = HashMap::default();
     let mut opened: HashMap<FileId, [Vec<Span>; 2]> = HashMap::default();
-    let mut surplus: HashMap<FileId, [Option<Span>; 2]> = HashMap::default();
+    // the closers no opener stands before, each with the value of the label it may end
+    let mut surplus: HashMap<FileId, [Vec<(Span, Option<u32>)>; 2]> = HashMap::default();
     // An unplaced bracket proves nothing, nor does any count in its file: its partner may be placed.
     let mut unplaced: HashSet<FileId> = HashSet::default();
     // A bracket that may have been set in math or text is unplaced, not math.
@@ -247,21 +265,25 @@ fn unbalanced_brackets(report: &mut Report) {
         } else {
             count[pair][1] += 1;
             if stack[pair].pop().is_none() {
-                let first = surplus.entry(span.file).or_default();
-                first[pair].get_or_insert(span);
+                surplus.entry(span.file).or_default()[pair].push((span, label(view, i)));
             }
         }
     }
     for file in files.iter().filter(|file| !unplaced.contains(&file.id)) {
         for (pair, (open, close)) in PAIRS.iter().enumerate() {
             let [opens, closes] = counts.get(&file.id).map_or([0, 0], |count| count[pair]);
+            let extra = surplus.get(&file.id).map_or(&[][..], |s| &s[pair][..]);
+            // `1) … 2)` numbers a list: a label whose neighbour stands there too has lost no bracket
+            let has = |n: Option<u32>| n.is_some() && extra.iter().any(|(_, m)| *m == n);
+            let numbers = |n: Option<u32>| n.is_some_and(|n| has(n.checked_add(1)) || has(n.checked_sub(1)));
+            let closes = closes - extra.iter().filter(|(_, n)| numbers(*n)).count();
             if opens == closes {
                 continue;
             }
             let at = opened
                 .get(&file.id)
                 .and_then(|stack| stack[pair].first().copied())
-                .or_else(|| surplus.get(&file.id).and_then(|first| first[pair]));
+                .or_else(|| extra.iter().find(|(_, n)| !numbers(*n)).map(|(at, _)| *at));
             let Some(at) = at else { continue };
             if diagnosed.contains(&(at.file, at.line)) {
                 continue;
@@ -625,7 +647,8 @@ fn ignored_verbatim_tail(report: &mut Report) {
         let start = byte_of_col(line, v.after);
         let end = crate::engine::tex::comment_start(line).unwrap_or(line.len()).max(start);
         let tail = line[start..end].trim();
-        if tail.is_empty() {
+        // a brace ends an argument or a group and is no text (`\defverbatim\x{… \end{verbatim}}`)
+        if tail.chars().all(|c| c == '}' || c.is_whitespace()) {
             continue;
         }
         // The run set something there, so this implementation kept it.

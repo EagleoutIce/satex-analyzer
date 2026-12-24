@@ -354,6 +354,9 @@ lints:  # what a single rule reads, under its code
     letters: [1, 3]  # allowed between letters, as chktex's HyphDash: a hyphen or an em-dash
       #! affects: output
       #! example: `well--known` is reported, `well-known` is not
+    names: [1, 2, 3]  # allowed between two capitalized words: an en-dash marks a route or a pair of names
+      #! affects: output
+      #! example: `Berlin--Hamburg` is reported without the 2
     digits: [2]  # allowed between digits, as chktex's NumDash: an en-dash for a range
       #! affects: output
       #! example: pages `1-5` is reported, `1--5` is not

@@ -7410,6 +7410,23 @@
               ],
               "x-example": "`well--known` is reported, `well-known` is not"
             },
+            "names": {
+              "default": [
+                1,
+                2,
+                3
+              ],
+              "description": "allowed between two capitalized words: an en-dash marks a route or a pair of names",
+              "items": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`Berlin--Hamburg` is reported without the 2"
+            },
             "words": {
               "default": [
                 3,

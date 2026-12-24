@@ -350,6 +350,12 @@ fn package_load_order(report: &mut Report) {
         .filter_map(|e| e.node)
         .flat_map(|n| analysis.graph.outgoing(n).iter().filter(|(_, k)| k.intersects(reads)).map(|(d, _)| *d))
         .collect();
+    // `\let\old\x \def\x{… \old …}`: the later package keeps the earlier meaning and runs it
+    let wraps = |def: &Definition, made: &Definition| {
+        let calls = |name| def.mac.iter().flat_map(|m| m.replacement_text.iter()).any(|t| t.cs() == Some(name));
+        let kept = |d: &&Definition| d.package == def.package && d.name != def.name && calls(d.name);
+        made.mac.is_some() && analysis.facts.defs.iter().filter(kept).any(|d| d.mac == made.mac)
+    };
     let mut defs: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| used.contains(&d.name)).collect();
     defs.sort_by_key(|d| d.node);
     // what outlives the group it was made in, in order
@@ -373,13 +379,17 @@ fn package_load_order(report: &mut Report) {
         let (Some(a), Some(b)) = (own(made), own(def)) else { continue };
         // The same meaning again changes nothing (`\\Gin@driver` by xcolor and by graphics).
         let changes = made.mac != def.mac && read.contains(&def.node) && !defined_here.contains(&def.name);
-        if a.name != b.name && def.redefines && def.certain && changes && seen.insert(def.name) {
+        if a.name != b.name && def.redefines && def.certain && changes && !wraps(def, made) && seen.insert(def.name) {
             pairs.entry((place(b), place(a))).or_default().push(made);
         }
     }
     let mut read: HashMap<&str, String> = HashMap::default();
     for ((b, a), found) in pairs {
         let (a, b) = (&loads[a], &loads[b]);
+        // an error that names the package (`Incompatible package 'natbib'`): no order is known to help
+        if analysis.facts.raised.iter().any(|e| e.text.contains("package") && names(&e.text, &b.name)) {
+            continue;
+        }
         // a package that names the other in its own file adapts it on purpose
         let text = read.entry(&b.name).or_insert_with(|| {
             b.path

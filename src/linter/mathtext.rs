@@ -50,7 +50,8 @@ Fix by writing `\\[ … \\]`.",
 `^` and `_` attach the single next token to the atom before them (The TeXbook,
 chapter 16).  `x^12` sets the exponent 1 and then a 2 of its own size, and
 `(a+b)^2` puts the exponent on the closing parenthesis alone. That last one is
-the usual notation and looks as meant, so it is only a note.
+the usual notation and looks as meant, so it is only a note.  Letters (`x_ij`)
+are a note too, as `x_i j` may be meant.  `H_2O` and `x^2y` are not reported.
 
 The rule reads the source with TeX's tokenizer where the run really was in
 math mode, so a `^` under another catcode regime is not one, and
@@ -469,6 +470,8 @@ fn closing(lexed: &Lexed, region: &Region) -> Option<std::ops::Range<usize>> {
 
 /// A script the source spells in a way TeX does not read as written.
 struct Script {
+    /// A note where the usual notation looks the same (`(a+b)^2`, `x_ij` for a product).
+    severity: Severity,
     span: Span,
     name: &'static str,
     message: String,
@@ -496,6 +499,7 @@ fn math_script_braces(report: &mut Report) {
                 continue;
             }
             findings.extend(previous_bracket(analysis, lexed, k).map(|bracket| Script {
+                severity: Severity::Info,
                 span: span_at(region.first.file, lexed.tokens[k - 1].start),
                 name: "bracket",
                 message: format!(
@@ -511,6 +515,7 @@ fn math_script_braces(report: &mut Report) {
             let (start, end) = (lexed.tokens[run.start].start, lexed.tokens[run.end - 1].end);
             let spelling: String = run.clone().filter_map(|i| character(&lexed.tokens[i])).collect();
             findings.push(Script {
+                severity: if digit(lexed, run.start) { Severity::Warning } else { Severity::Info },
                 span: span_at(region.first.file, start),
                 name: "script",
                 message: format!(
@@ -526,10 +531,8 @@ fn math_script_braces(report: &mut Report) {
         }
     }
     for finding in findings {
-        // `(a+b)^2` sets as the author means: a note, never a warning.
-        let severity = if finding.name == "bracket" { Severity::Info } else { Severity::Warning };
         let fix = Fix::new(finding.fix, Applicability::Unsafe, finding.edits);
-        report.add_fix_as(severity, finding.span, finding.name, finding.message, fix);
+        report.add_fix_as(finding.severity, finding.span, finding.name, finding.message, fix);
     }
 }
 
@@ -554,11 +557,21 @@ fn previous_bracket(analysis: &Analysis, lexed: &Lexed, k: usize) -> Option<Stri
     (!opened).then_some(bracket)
 }
 
-/// The characters TeX reads one at a time after a `^` or `_`.
+fn digit(lexed: &Lexed, at: usize) -> bool {
+    lexed.tokens.get(at).and_then(character).is_some_and(|c| c.is_ascii_digit())
+}
+
+/// The characters after a `^` or `_` that read as one unit, though TeX takes the first alone: a number (`12`, `1.5`),
+/// or a word. A letter ends a number: `H_2O` sets as meant.
 fn script_run(lexed: &Lexed, from: usize) -> std::ops::Range<usize> {
     let start = lexed.skip_spaces(from);
+    let character = |at: usize| lexed.tokens.get(at).and_then(character);
+    let number = digit(lexed, start);
     let mut end = start;
-    while lexed.tokens.get(end).and_then(character).is_some_and(char::is_alphanumeric) {
+    while match number {
+        true => digit(lexed, end) || character(end) == Some('.') && digit(lexed, end + 1),
+        false => character(end).is_some_and(char::is_alphanumeric),
+    } {
         end += 1;
     }
     start..end
@@ -939,13 +952,20 @@ fn doubled_punctuation(report: &mut Report) {
         if a == '.' && alnum(i.checked_sub(1)) && alnum(Some(i + 2)) {
             continue;
         }
-        if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) || view.in_ligature(i) {
+        // T1 joins `,,` into `„`, which is right only where a word starts
+        let joins = view.in_ligature(i);
+        let opens = !alnum(i.checked_sub(1)) && view.char_at(i + 2).is_some_and(|c| !c.is_whitespace());
+        if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) || joins && opens {
             continue;
         }
-        findings.push((i + extra, format!("{a}{b}")));
+        findings.push((i + extra, format!("{a}{b}"), joins));
     }
-    for (at, pair) in findings {
-        let message = format!("doubled punctuation: `{pair}` sets two marks in a row, where one belongs");
+    for (at, pair, joins) in findings {
+        let sets = match joins {
+            true => "becomes an opening quotation mark in this font",
+            false => "sets two marks in a row",
+        };
+        let message = format!("doubled punctuation: `{pair}` {sets}, where one mark belongs");
         let gone = view.char_at(at).unwrap_or_default();
         report.rewrite(Rewrite::new(at..at + 1, "doubled", message, "").fix(format!("delete the extra `{gone}`")));
     }

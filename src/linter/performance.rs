@@ -364,6 +364,15 @@ fn unused_package(report: &mut Report) {
             }
         }
     }
+    // a meaning the document used and lost since (`\\appendix` puts another in its place) is bound no more
+    let reads = crate::analysis::graph::EdgeKind::READS;
+    for e in analysis.facts.expansions.iter().filter(|e| analysis.project_file(e.span.file)) {
+        let last = analysis.env.slot(e.name).and_then(|b| b.defs.last());
+        for (def, _) in e.node.iter().flat_map(|n| analysis.graph.outgoing(*n)).filter(|(_, k)| k.intersects(reads)) {
+            let made = analysis.graph.vertex(*def).filter(|v| v.name == e.name && last != Some(def));
+            acts.extend(made.and_then(|v| readers.get(&v.span.file)).into_iter().flatten());
+        }
+    }
     for (load, package) in asked {
         let Some(names) = bound.get(&package) else { continue };
         if acts.contains(&package) || names.iter().any(|n| consumed.contains(n)) {

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::analysis::machine::Analysis;
-use crate::engine::tex::Span;
+use crate::engine::tex::{Span, Sym};
 use crate::linter::bibdb::{self, Bib, Db, Verdict, verdict};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -196,7 +196,7 @@ fn shown_host(text: &str, like: &str) -> Option<String> {
 
 fn misleading_link(report: &mut Report) {
     let sources = report.edits().sources;
-    for w in linked(report).into_iter().filter(|w| !w.doi && w.command != "url") {
+    for w in linked(report).into_iter().filter(|w| !w.doi && !w.passed && w.command != "url") {
         let Some(source) = sources.get(&w.path) else { continue };
         let Some((from, to)) = bibdb::argument(source.body(), w.to + 1) else { continue };
         let Some(target) = net::host(&w.link()) else { continue };
@@ -229,6 +229,8 @@ struct Written {
     doi: bool,
     /// The call stands in another command's argument: TeX read it before the call.
     nested: bool,
+    /// `command` is a macro of the document that hands this argument to a link.
+    passed: bool,
 }
 
 impl Written {
@@ -295,14 +297,14 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
         let Some((open, close)) = bibdb::argument(body, at + 1 + name.len()) else { continue };
         let raw = joined(&body[open + 1..close]);
         // the caller writes this link: `#1` of a macro's text is its parameter
-        if has_parameter(&raw) && macros.contains(&x.span) {
+        if has_parameter(&raw)
+            && let Some(name) = macros.get(&x.span)
+        {
+            out.extend(passed(report, *name, raw.trim(), &macros).map(|w| Written { doi, ..w }));
             continue;
         }
         // a macro in an expanded argument gives the link: its source is not the URL
-        let expanded = name != "url" || x.tokenized;
-        if expanded
-            && raw.match_indices('\\').any(|(at, _)| raw[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic()))
-        {
+        if (name != "url" || x.tokenized) && has_command(&raw) {
             continue;
         }
         out.push(Written {
@@ -314,9 +316,52 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
             command: name.into(),
             doi,
             nested: x.tokenized,
+            passed: false,
         });
     }
     out
+}
+
+/// The links the document's calls of `name` write, where the macro hands its parameter `raw` (`#1`) to a link as it is.
+/// A call in another macro's text, or one whose arguments are not all braced, is left out.
+fn passed(report: &Report, name: Sym, raw: &str, macros: &HashMap<Span, Sym>) -> impl Iterator<Item = Written> {
+    let analysis = report.analysis();
+    let sources = report.edits().sources;
+    let nth = raw.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
+    // `\newcommand\x[1][d]` runs a helper under another name, so its optional argument never counts here
+    let plain = analysis.env.meaning(name).as_macro().is_some_and(|m| m.undelimited().is_some());
+    let command = analysis.interner.name(name).to_string();
+    let calls = analysis.facts.expansions.iter().filter(move |x| {
+        plain
+            && x.name == name
+            && report.wanted(x.span)
+            && report.index().own(x.span.file)
+            && !macros.contains_key(&x.span)
+    });
+    calls.filter_map(move |x| {
+        let path = analysis.file_name(x.span.file).to_string();
+        let text = sources.get(&path)?;
+        let (body, at) = (text.body(), text.offset(Pos::new(x.span.line, x.span.col))?);
+        body[at..].strip_prefix('\\').filter(|r| r.starts_with(&command))?;
+        let mut close = at + command.len();
+        let mut open = close;
+        for _ in 0..nth? {
+            // `argument` skips `[…]`, which a mandatory argument is not
+            if !body[close + 1..].trim_start().starts_with('{') {
+                return None;
+            }
+            (open, close) = bibdb::argument(body, close + 1)?;
+        }
+        let raw = joined(&body[open + 1..close]);
+        let whole = !has_command(&raw) && !has_parameter(&raw);
+        let (from, to, command) = (open + 1, close, command.clone());
+        whole.then_some(Written { span: x.span, path, from, to, raw, command, doi: false, nested: true, passed: true })
+    })
+}
+
+/// Whether `text` names a command.
+fn has_command(text: &str) -> bool {
+    text.match_indices('\\').any(|(at, _)| text[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
 /// A link as TeX reads it over line ends: a `%` before one takes it away with the next line's
@@ -336,11 +381,12 @@ fn joined(text: &str) -> String {
     out
 }
 
-/// Where the replacement texts of the document's own macros name a command.
-fn macro_text(report: &Report) -> crate::fixed::HashSet<Span> {
+/// Where the replacement texts of the document's own macros name a command, each with its macro.
+fn macro_text(report: &Report) -> HashMap<Span, Sym> {
     let own = report.analysis().facts.defs.iter().filter(|d| report.index().own(d.span.file));
-    let tokens = own.filter_map(|d| d.mac.as_deref()).flat_map(|m| m.replacement_text.iter());
-    tokens.filter(|t| t.cs().is_some()).map(|t| t.span).collect()
+    let tokens = own.filter_map(|d| Some((d.name, d.mac.as_deref()?)));
+    let commands = tokens.flat_map(|(name, m)| m.replacement_text.iter().map(move |t| (t, name)));
+    commands.filter(|(t, _)| t.cs().is_some()).map(|(t, name)| (t.span, name)).collect()
 }
 
 /// Whether `text` holds a parameter as a replacement text writes it: an unescaped `#` and a digit.

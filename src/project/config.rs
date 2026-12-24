@@ -3417,6 +3417,9 @@ area! {
         /// How many hyphens in a row belong between letters, as chktex's
         /// `HyphDash`. The first entry is what a fix writes.
         pub letters: Vec<usize> = vec![1, 3],
+        /// How many belong between two words that each start with a capital: a compound (`Baden-Baden`), or an en-dash
+        /// for a route or a pair of names (`Berlin--Hamburg`).
+        pub names: Vec<usize> = vec![1, 2, 3],
         /// How many belong between numbers, as chktex's `NumDash`. Hyphens
         /// inside an identifier such as an ISBN or a date (another hyphen,
         /// a letter or a `/` in the same word) are left alone.

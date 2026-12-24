@@ -522,7 +522,11 @@ impl<'a> Edits<'a> {
         let stem = name.strip_suffix(".sty").or_else(|| name.strip_suffix(".cls")).unwrap_or(name);
         let index = items.iter().position(|(_, _, item)| item == name || item == stem)?;
         let edit = match (index.checked_sub(1), items.get(index + 1)) {
-            (_, _) if items.len() == 1 => return Some(vec![removal(&text, &path, cs.start, list.end)]),
+            // the date after the list (`{array}[2020/01/01]`) goes too, else it is set as text
+            (_, _) if items.len() == 1 => {
+                let end = scan.optional().map_or(list.end, |date| date.end);
+                return Some(vec![removal(&text, &path, cs.start, end)]);
+            }
             (_, Some(next)) => Edit { path, start: items[index].0, end: next.0, replacement: String::new() },
             (Some(previous), None) => {
                 Edit { path, start: items[previous].1, end: items[index].1, replacement: String::new() }
@@ -591,7 +595,8 @@ impl<'a> Edits<'a> {
             None => "",
         };
         let name = scan.name(&cs)?.to_string();
-        let mut edits = self.insert_before(at, &format!("\\{name}{options}{{{}}}", load.name))?;
+        let date = self.load_date(load.span).map_or_else(String::new, |date| format!("[{date}]"));
+        let mut edits = self.insert_before(at, &format!("\\{name}{options}{{{}}}{date}", load.name))?;
         edits.extend(self.delete_load(load)?);
         Some(edits)
     }
@@ -1311,6 +1316,39 @@ fn whole_lines(text: &Text, path: &str, start: Pos, end: Pos) -> Option<Edit> {
     Some(Edit { path: path.to_string(), start: Pos::new(start.line, 1), end, replacement: String::new() })
 }
 
+/// A deletion that leaves the text around it as TeX read it. A control word before it does not run on into the next
+/// letters (`\foo\/bar`) nor take the space behind (`\foo\/ bar`, tex.web § 354), and a line it empties, where it is the
+/// fix's only edit (`lone`), goes with it: a blank line would end the paragraph.
+pub(super) fn parted(text: &Text, mut edit: Edit, lone: bool) -> Edit {
+    let (Some(from), Some(to)) = (text.offset(edit.start), text.offset(edit.end)) else { return edit };
+    let body = text.body();
+    let (before, cut, after) = (&body[..from], body.get(from..to).unwrap_or_default(), &body[to..]);
+    if !edit.replacement.is_empty() || cut.trim().is_empty() {
+        return edit;
+    }
+    let letter = |c: char| c.is_alphabetic() || c == '@';
+    let control_word = |t: &str| {
+        let head = t.trim_end_matches(letter);
+        head.len() < t.len() && (head.len() - head.trim_end_matches('\\').len()) % 2 == 1
+    };
+    let next = after.chars().next();
+    if control_word(before) {
+        match next {
+            Some(c) if letter(c) => edit.replacement = " ".into(),
+            Some(c) if c.is_whitespace() && !control_word(cut) && !cut.starts_with(char::is_whitespace) => {
+                edit.replacement = "{}".into();
+            }
+            _ => {}
+        }
+    }
+    let blank = |line: Option<&str>| line.is_none_or(|l| l.trim().is_empty());
+    if lone && !cut.ends_with('\n') && blank(before.rsplit('\n').next()) && blank(after.split('\n').next()) {
+        edit.start.col = 1;
+        edit.end = if edit.end.line < text.end().line { Pos::new(edit.end.line + 1, 1) } else { text.end() };
+    }
+    edit
+}
+
 /// Delete a command: its lines when it has them to itself, else just it.
 fn removal(text: &Text, path: &str, start: Pos, end: Pos) -> Edit {
     whole_lines(text, path, start, end).unwrap_or_else(|| Edit {
@@ -1497,6 +1535,36 @@ fn wrap_dropped(text: &str, dropped: &[String]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod parted_tests {
+    use super::*;
+
+    /// Intuition: what a deletion leaves must read as before (tex.web § 354): a control word before it takes no letters
+    /// and no space it did not take, and no line turns blank. Pins `\foo\/bar`, `\foo} is` and `}` on a line of its own,
+    /// each called safe (2026-12-24).
+    #[test]
+    fn a_deletion_joins_nothing() {
+        for (text, cut, want) in [
+            ("\\foo\\/bar", "\\/", "\\foo bar"),
+            ("\\foo\\/ bar", "\\/", "\\foo{} bar"),
+            ("\\foo\\relax bar", "\\relax", "\\foo bar"),
+            ("\\foo\\/, bar", "\\/", "\\foo, bar"),
+            ("\\\\foo\\/bar", "\\/", "\\\\foobar"),
+            ("word\\/ bar", "\\/", "word bar"),
+            ("a\n  }\nb\n", "}", "a\nb\n"),
+            ("a\n}", "}", "a\n"),
+            ("a ~b", " ", "a~b"),
+        ] {
+            let source = Text::new(text.to_string());
+            let at = text.find(cut).unwrap();
+            let edit = replace("x.tex", source.pos(at), source.pos(at + cut.len()), "");
+            let edit = parted(&source, edit, true);
+            let (from, to) = (source.offset(edit.start).unwrap(), source.offset(edit.end).unwrap());
+            assert_eq!(format!("{}{}{}", &text[..from], edit.replacement, &text[to..]), want, "{text}");
+        }
+    }
 }
 
 #[cfg(test)]

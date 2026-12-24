@@ -104,6 +104,12 @@ fn overlaps(a: &Edit, b: &Edit) -> bool {
     a.path == b.path && ((a.start < b.end && b.start < a.end) || same_insertion)
 }
 
+/// Two deletions side by side: what each leaves was judged with the other's text still there (`\foo\/\/bar`).
+fn meet(a: &Edit, b: &Edit) -> bool {
+    let cuts = |e: &Edit| e.start < e.end && e.replacement.is_empty();
+    a.path == b.path && cuts(a) && cuts(b) && (a.end == b.start || b.end == a.start)
+}
+
 /// Apply each fix whose edits overlap no earlier one, gravest first and then in order of where they
 /// start, so the result does not depend on rule order. `texts` holds every touched file's current text.
 /// Gives the fixes applied.
@@ -132,7 +138,8 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
         }
         let clash = fix.edits.iter().enumerate().find_map(|(i, edit)| {
             let inner = fix.edits[..i].iter().any(|other| overlaps(edit, other));
-            let outer = taken.iter().find(|(other, _)| overlaps(edit, other)).map(|(_, by)| by.clone());
+            let outer =
+                taken.iter().find(|(other, _)| overlaps(edit, other) || meet(edit, other)).map(|(_, by)| by.clone());
             outer.or_else(|| inner.then(|| format!("{} at {}", fix.code, fix.place)))
         });
         if let Some(by) = clash {
@@ -606,5 +613,8 @@ mod tests {
         assert_eq!(texts["virtual.tex"], "aXd+ef\n");
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].code, "two");
+        // two deletions side by side wait for each other: the second is judged on the text the first leaves
+        let fixes = vec![fix("one", edit(1, 2, "")), fix("two", edit(2, 3, ""))];
+        assert_eq!(apply_round(&mut texts, fixes, &mut Vec::new()).len(), 1);
     }
 }

@@ -263,7 +263,11 @@ fn numbered(report: &mut Report) {
         let mut edits = rename(&list, &path, "enumerate");
         let close = Pos::new(list.names[0].1.line, list.names[0].1.col + 1);
         edits.push(Edit { path: path.clone(), start: close, end: close, replacement: options.clone() });
+        // `\item [x]` would take text in brackets for its label
+        let mut bracketed = false;
         for (_, start, end) in &labels {
+            let after = text.offset(*end).map_or("", |at| &text.body()[at..]);
+            bracketed |= after.trim_start().starts_with('[');
             let tight = text.slice(*end, Pos::new(end.line, end.col + 1)).is_some_and(|c| !c.trim().is_empty());
             edits.push(Edit {
                 path: path.clone(),
@@ -275,7 +279,7 @@ fn numbered(report: &mut Report) {
         let mut applicability = Applicability::Safe;
         let mut edits = Some(edits);
         // A list inside counts how deep it stands: its labels change with this one's kind.
-        if holds_list(report.analysis(), &list) {
+        if bracketed || holds_list(report.analysis(), &list) {
             applicability = Applicability::Unsafe;
         }
         // keys without the package that reads them would not compile

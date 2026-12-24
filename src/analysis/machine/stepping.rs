@@ -261,7 +261,13 @@ impl<'a> Machine<'a> {
             // mode ignores it, so it sets nothing.
             Some(Catcode::Space) => {
                 if !self.mode.within(crate::engine::mode::Modes::ANY_VERTICAL) {
+                    let held = self.packages.is_empty() && self.held_by_capital();
                     self.note_text(' ', token.span);
+                    let text = &mut self.out.facts.text;
+                    let at = (text.at.len() as u32).saturating_sub(1);
+                    if held && text.chars.ends_with(' ') && text.held.last() != Some(&at) {
+                        text.held.push(at);
+                    }
                 }
                 let glue = self.mode.meets(crate::engine::mode::Modes::ANY_HORIZONTAL).then(|| self.space_glue(false));
                 if self.packages.is_empty() {

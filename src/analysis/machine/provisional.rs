@@ -480,6 +480,7 @@ fn splice_text(
         math,
         accents,
         unskips,
+        held,
         eaten,
         skips,
         shapes,
@@ -522,7 +523,7 @@ fn splice_text(
         (offsets(&new.rules, &at.rules, rules, lens), "text rules"), (offsets(&new.align, &at.align, align, lens), "text align"),
         (offsets(&new.math, &at.math, math, lens), "text math"), (offsets(&new.skips, &at.skips, skips, lens), "text skips"),
         (offsets(&new.accents, &at.accents, accents, lens), "text accents"), (offsets(&new.unskips, &at.unskips, unskips, lens), "text unskips"),
-        (offsets(&new.eaten, &at.eaten, eaten, lens), "text eaten"),
+        (offsets(&new.eaten, &at.eaten, eaten, lens), "text eaten"), (offsets(&new.held, &at.held, held, lens), "text held"),
         (offsets(&new.shapes, &at.shapes, shapes, lens), "text shapes"), (offsets(&new.pages, &at.pages, pages, lens), "text pages"),
         // The rest counts them ([`crate::analysis::observe::page_fill`]).
         (new.fills.iter().map(|f| (f.1, f.2)).eq(at.fills.iter().map(|f| (f.1, f.2)))

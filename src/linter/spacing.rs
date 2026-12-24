@@ -27,7 +27,8 @@ chapter 3), so `\\TeX ok` sets `TEXok`.
 A space the source has after a control word and the run never turned into
 glue is one TeX swallowed.  The rule reports it only where the command put a
 character on the page and the next word starts against it, so `\\rm text` and
-`\\noindent text` stay silent.
+`\\noindent text` stay silent.  So do a letter command (`\\O rsta` for Ørsta) and an
+opening quotation mark (`\\glqq Wort`), which belong against the letters after them.
 
 An active character keeps the space after it, unless what it runs reads the
 space as the gap before an argument.  ngerman's shorthand `\"` does, so
@@ -75,8 +76,8 @@ Fix by writing `Figure~\\ref{fig:one}`.",
 How wide a space TeX sets follows the space factor of the character before
 it (tex.web § 1034).  A period raises it to 3000, which asks for the wider
 space between sentences, but a period after an uppercase letter leaves it at
-1000.  Under `\\frenchspacing` a period sets 1000 too, so nothing is
-reported.
+1000.  Only a factor of 2000 or more widens the space, so text set under
+`\\frenchspacing` is not reported.
 
 So `etc. and` gets a sentence space and `the ABC. Next` a word space, both
 the wrong way round.  The rule reads the characters the run set and reports
@@ -294,6 +295,18 @@ fn takes_arguments(analysis: &crate::analysis::machine::Analysis, name: crate::e
     analysis.env.meaning(name).as_macro().is_some_and(|m| m.parameter_text.arity > 0)
 }
 
+/// Whether the character at `index` is the first of a word on purpose: a letter no key types (`\O rsta`), or a
+/// bracket or quotation mark where one opens (`\glqq Wort`). The same mark behind a word closes.
+fn opens_word(view: &View, index: usize) -> bool {
+    const MARKS: &str = "([{¿¡`„‚“‘”’«»‹›";
+    let shown = |i: usize| view.shown(i..i + 1).chars().next();
+    let before = index.checked_sub(1).filter(|_| view.beside(index)).and_then(shown);
+    shown(index).is_some_and(|c| match MARKS.contains(c) {
+        true => before.is_none_or(|b| b.is_whitespace() || MARKS.contains(b)),
+        false => c.is_alphabetic() && !c.is_ascii() && !before.is_some_and(char::is_alphanumeric),
+    })
+}
+
 fn command_terminated_space(report: &mut Report) {
     let analysis = report.analysis;
     let view = report.text();
@@ -376,7 +389,7 @@ fn command_terminated_space(report: &mut Report) {
         while !typed(j) && j > 0 && view.beside(j) && view.char_at(j - 1).is_some_and(char::is_alphabetic) {
             j -= 1;
         }
-        if typed(j) && view.char_at(j).is_some_and(char::is_alphabetic) {
+        if typed(j) && view.char_at(j).is_some_and(char::is_alphabetic) || opens_word(view, i - 1) {
             continue;
         }
         let name = analysis.interner.cs(expansion.name);
@@ -406,38 +419,57 @@ fn command_terminated_space(report: &mut Report) {
     }
 }
 
-/// The sites whose preceding space a rule checks, with the word their message uses.
+/// Whether the text of `name` is one command and its bracketed arguments.
+fn only_calls(analysis: &Analysis, name: Sym) -> bool {
+    use crate::engine::tex::{Catcode, Tok};
+    let meaning = analysis.env.meaning(name);
+    let Some(m) = meaning.as_macro() else { return false };
+    let body = &m.replacement_text;
+    let mut at = 1;
+    while let Some(t) = body.get(at) {
+        let end = match t.tok {
+            Tok::Chr(_, Catcode::Begin) => crate::engine::tex::group_end(body, at + 1),
+            Tok::Chr('[', _) => (at..body.len()).find(|&k| matches!(body[k].tok, Tok::Chr(']', _))),
+            _ => None,
+        };
+        let Some(end) = end else { return false };
+        at = end + 1;
+    }
+    !body.is_empty()
+}
+
+/// The sites whose preceding space a rule checks, with the word their message uses and the command they run.
 fn sites(
     analysis: &Analysis,
     view: &View,
     kinds: &[OccKind],
     names: &[&[String]],
     wrappers: bool,
-) -> Vec<(Span, String)> {
+) -> Vec<(Span, String, String)> {
     let mut seen: HashSet<Span> = HashSet::default();
     let mut out = Vec::new();
     // A wrapper stands where the word before the number does; one whose body opens with the listed
     // command sets the number first.
-    let opens = |d: &&crate::analysis::facts::Definition| {
-        d.mac.as_ref().and_then(|m| m.replacement_text.first()).and_then(|t| t.cs()).is_some_and(|cs| {
-            let name = analysis.interner.cs(cs);
-            names.iter().any(|group| group.contains(&name))
-        })
+    let opens = |d: &crate::analysis::facts::Definition| {
+        let first = d.mac.as_ref().and_then(|m| m.replacement_text.first()).and_then(|t| t.cs());
+        first.map(|cs| analysis.interner.cs(cs)).filter(|name| names.iter().any(|group| group.contains(name)))
     };
     let mut own: HashSet<Sym> = HashSet::default();
     let mut called: HashMap<Span, Sym> = HashMap::default();
     // Listed commands also match where their body opens with one (`\secref` around `\ref`, robust
     // `\ref`'s inner `\ref `). `ties.before: []` asks for no tie at all.
-    let openers: HashSet<Sym> =
-        analysis.facts.defs.iter().filter(|d| view.document(d.span.file) && opens(d)).map(|d| d.name).collect();
+    let documents = analysis.facts.defs.iter().filter(|d| view.document(d.span.file));
+    let openers: HashMap<Sym, String> = documents.filter_map(|d| Some((d.name, opens(d)?))).collect();
     let listed: HashSet<Span> = (analysis.facts.expansions.iter())
         .filter(|e| {
-            openers.contains(&e.name) || names.iter().any(|group| group.contains(&analysis.interner.cs(e.name)))
+            openers.contains_key(&e.name) || names.iter().any(|group| group.contains(&analysis.interner.cs(e.name)))
         })
         .map(|e| e.span)
         .collect();
     if !wrappers {
-        own.extend(analysis.facts.defs.iter().filter(|d| view.document(d.span.file) && !opens(d)).map(|d| d.name));
+        own.extend(
+            analysis.facts.defs.iter().filter(|d| view.document(d.span.file) && opens(d).is_none()).map(|d| d.name),
+        );
         called.extend(analysis.facts.expansions.iter().map(|e| (e.span, e.name)));
     }
     for occurrence in &analysis.facts.occurrences {
@@ -458,7 +490,7 @@ fn sites(
             _ => "the reference",
         };
         if seen.insert(occurrence.span) {
-            out.push((occurrence.span, what.to_string()));
+            out.push((occurrence.span, what.to_string(), what.to_string()));
         }
     }
     for expansion in &analysis.facts.expansions {
@@ -468,8 +500,14 @@ fn sites(
         let name = analysis.interner.cs(expansion.name);
         // A listed name the document defines itself is what its calls do: only an occurrence makes it a site.
         let listed = names.iter().any(|group| group.contains(&name)) && !own.contains(&expansion.name);
-        if listed && seen.insert(expansion.span) {
-            out.push((expansion.span, name));
+        // `\newcommand\aside[1]{\footnote{#1}}`: a call stands where the mark does, unless the macro sets more
+        let runs = match openers.get(&expansion.name).filter(|_| wrappers && only_calls(analysis, expansion.name)) {
+            Some(first) => first.clone(),
+            None if listed => name.clone(),
+            None => continue,
+        };
+        if seen.insert(expansion.span) {
+            out.push((expansion.span, name, runs));
         }
     }
     out
@@ -490,7 +528,7 @@ fn missing_nonbreaking_space(report: &mut Report) {
         .map(|e| e.span)
         .collect();
     let tie = tie_holds(analysis);
-    for (span, what) in sites {
+    for (span, what, _) in sites {
         if naming.contains(&span) {
             continue;
         }
@@ -548,33 +586,26 @@ fn plain_space(report: &Report, index: usize) -> bool {
         && glue(view.modes(index))
 }
 
-/// `\frenchspacing`: the period's `\sfcode` stayed 1000, so it sets a word space everywhere.
-fn french_spacing(analysis: &Analysis) -> bool {
-    let name = format!("{}sfcode.", crate::engine::exec::CODE);
-    analysis.interner.lookup(&name).is_some_and(|sym| analysis.env.value(sym).as_int() == Some(1000))
-}
-
 fn sentence_spacing(report: &mut Report) {
-    if french_spacing(report.analysis) {
-        return;
-    }
     let view = report.text();
+    let held = &report.analysis.facts.text.held;
     let mut findings = Vec::new();
     for (byte, _) in view.chars().match_indices('.') {
         let i = view.at(byte);
-        if !view.is_word_prose(i) || !plain_space(report, i + 1) {
+        if !view.is_word_prose(i) || view.font(i).is_some_and(|f| f.french) || !plain_space(report, i + 1) {
             continue;
         }
         let before = i.checked_sub(1).and_then(|k| view.text_char(k));
         // Text after a box (an `\item` label) or paragraph is not the rest of this sentence.
         let next = view.text_char(i + 2).filter(|_| view.beside(i + 1) && view.beside(i + 2));
         let (Some(before), Some(after)) = (before, next) else { continue };
-        // tex.web § 1034: two capitals keep the space factor below 1000, so the space stays a word space.
+        // tex.web § 1034: two capitals keep the space factor below 1000, so the space stays a word space. Where the
+        // period is not typed right behind them (`\org.`), the run has to have seen it (`\org\@.`).
         let capitals = before.is_uppercase()
             && i >= 2
             && view.char_at(i - 2).is_some_and(char::is_uppercase)
             && view.joined(i - 1)
-            && view.joined(i);
+            && (view.joined(i) || held.binary_search(&(i as u32 + 1)).is_ok());
         let word = view.shown(view.word_range_before(i));
         let range = abbreviation(view, i);
         let listed =
@@ -687,9 +718,10 @@ fn sentence_capital(report: &mut Report) {
 fn space_before_command(report: &mut Report) {
     let analysis = report.analysis;
     let ties = &analysis.settings.conventions.ties;
-    for (span, what) in sites(analysis, report.text(), &[OccKind::Label], &[&ties.unspaced, &ties.footnote], true) {
+    let names = [&ties.unspaced[..], &ties.footnote[..]];
+    for (span, what, runs) in sites(analysis, report.text(), &[OccKind::Label], &names, true) {
         let Some((path, _, at, width)) = glue_before(report, span) else { continue };
-        let footnote = ties.footnote.contains(&what);
+        let footnote = ties.footnote.contains(&runs);
         let cost = match footnote {
             true => "so the mark can be set away from the word it belongs to",
             false => "so the mark can move to the next line, and `\\pageref` can then name the next page",
@@ -705,12 +737,25 @@ fn space_before_command(report: &mut Report) {
 }
 
 fn space_before_punctuation(report: &mut Report) {
-    let view = report.text();
+    let (view, facts) = (report.text(), &report.analysis.facts);
+    // the spaces the document's own macros hold, each with its macro
+    let own = facts.defs.iter().filter(|d| view.document(d.span.file));
+    let bodies = own.filter_map(|d| Some((d.name, d.mac.as_ref()?)));
+    let held: HashMap<Span, Sym> = bodies
+        .flat_map(|(name, m)| m.replacement_text.iter().filter(|t| t.is_space()).map(move |t| (t.span, name)))
+        .collect();
+    let taken: HashSet<u32> = facts.text.taken().into_iter().collect();
     let mut findings = Vec::new();
     for (at, mark) in view.find(|c| PUNCTUATION.contains(c)) {
         let Some(i) = at.checked_sub(1).filter(|i| *i > 0) else { continue };
-        // The mark must follow the space directly: a command between them changes the page.
-        if view.char_at(i - 1) == Some(' ') || !view.joined(i + 1) {
+        // The mark must follow the space directly: a command between them changes the page. A macro's own space
+        // stands elsewhere in the source, so the run says whether it stayed.
+        let ends = || {
+            let span = view.span(i).filter(|s| facts.kept_spaces.contains_key(s))?;
+            held.get(&span).filter(|_| view.beside(i + 1) && !taken.contains(&(i as u32)))
+        };
+        let ends = if view.joined(i + 1) { None } else { ends() };
+        if view.char_at(i - 1) == Some(' ') || !view.joined(i + 1) && ends.is_none() {
             continue;
         }
         // `x :: T` and `x := 1` are operators, not a colon.
@@ -718,6 +763,13 @@ fn space_before_punctuation(report: &mut Report) {
             continue;
         }
         if !plain_space(report, i) || !view.is_word_prose(i + 1) || view.in_ligature(i + 1) {
+            continue;
+        }
+        if let Some(name) = ends {
+            let name = report.cs(*name);
+            let message = format!("space before `{mark}`: the text of `{name}` ends with one");
+            let fix = format!("end the text of `{name}` without a space: a line end there needs a `%`");
+            findings.push(Rewrite::told(i + 1..i + 2, "punctuation", message, fix));
             continue;
         }
         let message = format!("space before `{mark}`: it stands between the word and the mark");
@@ -745,27 +797,25 @@ fn double_space(report: &mut Report) {
         }
         let Some((path, source)) = edits.text(span.file) else { continue };
         let line = source.columns(span.line);
-        let mut found = space_before(analysis, &source, span).filter(|(_, _, modes)| glue(*modes));
-        if found.is_none() {
-            let end = command_end(&line, span.col);
-            let at = Span { file: span.file, line: span.line, col: end };
-            found = analysis
-                .facts
-                .spaces
-                .get(&at)
-                .filter(|modes| glue(**modes) && line.get(end as usize - 1) == Some(&' '))
-                .map(|modes| (at, 1, *modes));
-        }
-        if let Some((at, width, _)) = found.filter(|(at, ..)| view.prose_at(*at)) {
-            ties.push((at, width, path));
+        let before = space_before(analysis, &source, span).filter(|(_, _, modes)| glue(*modes));
+        // the space with what stands between it and the tie: more of them, or a line end and the indent behind it
+        let found = before.map(|(at, ..)| (at, Pos::of(span))).or_else(|| {
+            let col = command_end(&line, span.col);
+            let at = Span { file: span.file, line: span.line, col };
+            let blanks = line.iter().skip(col as usize - 1).take_while(|c| **c == ' ').count() as u32;
+            let read = analysis.facts.spaces.get(&at).is_some_and(|modes| glue(*modes));
+            (read && blanks > 0).then(|| (at, Pos::new(at.line, col + blanks)))
+        });
+        if let Some((at, end)) = found.filter(|(at, _)| view.prose_at(*at)) {
+            ties.push((at, Edit { path, start: Pos::of(at), end, replacement: String::new() }));
         }
     }
-    for (at, width, path) in ties {
+    for (at, edit) in ties {
         report.add_fix(
             at,
             "tie",
             "a tie and an ordinary space stand next to each other, so two interword spaces reached the page".into(),
-            Fix::new("delete the ordinary space", Applicability::Safe, Some(write_over(&path, at, width, ""))),
+            Fix::new("delete the ordinary space", Applicability::Safe, Some(vec![edit])),
         );
     }
     // Two glues in a row with nothing between them: chktex's warning 30, off by default there.

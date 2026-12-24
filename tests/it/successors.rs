@@ -146,6 +146,33 @@ fn intended_patches_and_unused_names_stay_quiet() {
     assert!(load_order("unused", "\\def\\greet{A}", "\\def\\greet{B}", "x").is_empty());
 }
 
+/// Intuition: another order must have something to keep. A pkgb that saves pkga's `\greet` and runs it loses nothing, and
+/// a pair an error calls incompatible works in no order. Pins the truth review of 2026-12-24 (beamer's `\appendix`
+/// kept by appendixnumberbeamer, biblatex refusing natbib).
+#[test]
+fn a_wrapped_or_refused_command_is_no_load_order() {
+    if !installed() {
+        return;
+    }
+    let wraps = "\\let\\pkgbgreet\\greet\n\\def\\greet{\\pkgbgreet!}";
+    assert!(load_order("wraps", "\\def\\greet{A}", wraps, "\\greet").is_empty());
+    let refused = "\\def\\greet{B}\\PackageError{pkga}{Incompatible package 'pkgb'}{}";
+    assert!(load_order("refused", "\\def\\greet{A}", refused, "\\greet").is_empty());
+}
+
+/// Intuition: a package whose command the document ran was used, whoever defines the command later. Pins `unused-package`
+/// at appendixnumberbeamer, whose `\appendix` replaces itself when it runs.
+#[test]
+fn a_command_used_and_then_replaced_was_used() {
+    if !installed() {
+        return;
+    }
+    let (name, text) = sty("pkga", "\\def\\greet{A}");
+    let run = |id, body| lint(id, &["unused-package"], "\\usepackage{pkga}\n", body, &[(&name, &text)]).len();
+    assert_eq!(run("used-then-lost", "\\greet \\def\\greet{mine}\\greet"), 0);
+    assert_eq!(run("lost-unused", "\\def\\greet{mine}\\greet"), 1);
+}
+
 /// pkgb redefines `\greet` but restores pkga's version, changing it again only inside a group. The
 /// document's `\greet` reads pkga's meaning, so the order changes nothing (babel and amsmath's `\[`,
 /// c3-4). The real pair too.

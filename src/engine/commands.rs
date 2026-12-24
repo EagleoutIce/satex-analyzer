@@ -1722,12 +1722,15 @@ impl Machine<'_> {
         // read once it is defined, and the moment of the lookup decides nothing.
         if self.font_watch.names.is_none() {
             self.font_watch.names = Some(NFSS.map(|name| Some(self.intern(name))));
+            self.font_watch.stop = Some(self.intern(&format!("{}sfcode.", crate::engine::exec::CODE)));
         }
         let names = self.font_watch.names.unwrap_or([None; NFSS.len()]);
         let at = names.map(|name| self.nfss_at(name));
         // `\font` selection moves no NFSS macro, so the engine's font is watched too.
         let font = self.observed_font();
-        if at == self.font_watch.at && font == self.font_watch.font {
+        let stop = self.font_watch.stop.and_then(|s| self.env.slot(s)?.value.as_int());
+        let french = stop.is_some_and(|f| f < 2000);
+        if at == self.font_watch.at && (font, french) == (self.font_watch.font, self.font_watch.french) {
             return self.font_watch.state;
         }
         let bodies = names.map(|name| self.nfss_body(name).cloned());
@@ -1745,10 +1748,11 @@ impl Machine<'_> {
             page: text(&bodies[6]),
             language: text(&bodies[7]),
             font,
+            french,
         };
         self.font_watch.bodies = bodies;
         self.font_watch.at = at;
-        self.font_watch.font = font;
+        (self.font_watch.font, self.font_watch.french) = (font, french);
         self.font_watch.state = self.font_state_row(state);
         self.font_watch.state
     }

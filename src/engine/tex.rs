@@ -3929,7 +3929,7 @@ impl MacroDef {
 
     /// How many undelimited parameters the macro takes, if that is all its parameter text is:
     /// `\def\x#1#2` and `\newcommand\x[2]` read the same arguments.
-    fn undelimited(&self) -> Option<u8> {
+    pub(crate) fn undelimited(&self) -> Option<u8> {
         match &self.arg_spec {
             Some(spec) => spec.items.iter().all(|item| *item == ArgType::Mandatory).then(|| spec.arity()),
             None => {

@@ -354,6 +354,9 @@ pub(crate) struct FontWatch {
     pub(crate) state: u16,
     /// The engine's current font at that resolution.
     pub(crate) font: u16,
+    /// The period's `\sfcode`, and [`crate::analysis::facts::FontState::french`] at that resolution.
+    pub(crate) stop: Option<Sym>,
+    pub(crate) french: bool,
     /// `\pickup@font` and `\font@name`.
     pub(crate) pick: Option<(Sym, Sym, Sym)>,
 }

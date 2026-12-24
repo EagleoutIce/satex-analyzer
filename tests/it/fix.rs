@@ -1422,7 +1422,9 @@ fn a_swallowed_ending_is_not_appended_again() {
 /// What a rule says of prose, by body: each part must stand in the only finding, none means the rule is silent.
 /// Pins the smaller findings of the review of 2026-12-24: `,,` that T1 sets as `„` was a doubled comma before a word
 /// and an unmatched quote, the word before a `\ref` was not seen on the line above, `1 quotation marks`, `$\sin{} x$`,
-/// and spaces called safe to delete that keep two words apart.
+/// and spaces called safe to delete that keep two words apart. The truth review of the same day: `\frenchspacing` set
+/// on the way was judged by its last value, `\O rsta` and `\glqq Wort` lost a space on purpose, `$H_2O$` sets as
+/// meant, `1) … 2)` needs no opening bracket, and what a macro hides (a link, a footnote, a space at its end) counts.
 #[test]
 fn prose_rules_read_ligatures_lines_and_neighbours() {
     if !installed() {
@@ -1433,6 +1435,13 @@ fn prose_rules_read_ligatures_lines_and_neighbours() {
         |before: &str| format!("{before}\\ref{{f:a}}.\n\\begin{{figure}}\\caption{{A}}\\label{{f:a}}\\end{{figure}}");
     let german = "Er sagte ,,deutsch`` und <<franz>> und !`Hola!";
     let spc = "\\newcommand{\\spc}{\n  word}\n";
+    let french = "As etc. and so on.\n\n\\frenchspacing\nAs etc. and more.";
+    let ngerman = "\\usepackage[T1]{fontenc}\n\\usepackage[ngerman]{babel}\n";
+    let org = "\\newcommand\\org{NASA}\n";
+    let aside = "\\newcommand\\aside[1]{\\footnote{#1}}\n";
+    let badge = "\\newcommand\\badge{new }\n";
+    let href = "\\usepackage{hyperref}\n\\newcommand\\site[2]{\\href{#2}{#1}}\n";
+    let verbatim = "{\\begin{verbatim}\nx\n\\end{verbatim}}";
     let rows: Vec<(&str, &str, String, &str, &[&str])> = vec![
         ("low-space", t1, german.into(), "space-before-punctuation", &[]),
         ("low-double", t1, german.into(), "doubled-punctuation", &[]),
@@ -1453,6 +1462,30 @@ fn prose_rules_read_ligatures_lines_and_neighbours() {
         ),
         ("apart", spc, "A\\spc{} b".into(), "stray-space", &["unsafe"]),
         ("beside", spc, "A \\spc{} b".into(), "stray-space", &["\"safe\""]),
+        // tex.web § 1034: each period asks its own `\sfcode`
+        ("french-later", "", french.into(), "sentence-spacing", &["\"line\": Number(3)"]),
+        ("french-group", "", "{\\frenchspacing As etc. and so on.}".into(), "sentence-spacing", &[]),
+        ("macro-capitals", org, "We asked \\org. They left.".into(), "sentence-spacing", &["\"line\": Number(4)"]),
+        ("macro-capitals-at", org, "We asked \\org\\@. They left.".into(), "sentence-spacing", &[]),
+        ("letter-command", "", "In \\O rsta we met.".into(), "command-terminated-space", &[]),
+        ("quote-opens", ngerman, "Er sagte \\glqq Wort\\grqq{} dazu.".into(), "command-terminated-space", &[]),
+        ("word-command", "", "In \\TeX we trust.".into(), "command-terminated-space", &["\\TeX"]),
+        ("script-number", "", "We have $x_12$.".into(), "math-script-braces", &["`_12`", "\"warning\""]),
+        ("script-decimal", "", "We have $x^1.5$.".into(), "math-script-braces", &["`^1.5`", "\"warning\""]),
+        ("script-letters", "", "We have $x_ij$.".into(), "math-script-braces", &["`_ij`", "\"info\""]),
+        ("script-formula", "", "We have $H_2O + x^2y$.".into(), "math-script-braces", &[]),
+        ("dash-names", "", "The Berlin--Hamburg line.".into(), "wrong-dash", &[]),
+        ("dash-words", "", "A well--known line.".into(), "wrong-dash", &["en-dash between letters"]),
+        ("t1-double", t1, "Hello,, there.".into(), "doubled-punctuation", &["opening quotation mark"]),
+        ("labels", "", "We go 1) up and 2) down.".into(), "unbalanced-brackets", &[]),
+        ("one-closer", "", "We go 1) up and down.".into(), "unbalanced-brackets", &["`)`"]),
+        ("verbatim-group", "", verbatim.into(), "ignored-verbatim-tail", &[]),
+        ("aside", aside, "Word \\aside{x} more.".into(), "space-before-command", &["\\aside"]),
+        ("badge", badge, "It is \\badge, yes.".into(), "space-before-punctuation", &["the text of `\\badge` ends"]),
+        ("badge-word", badge, "It is \\badge yes.".into(), "space-before-punctuation", &[]),
+        ("url-slashes", href, "\\href{http:/example.org}{x}".into(), "malformed-url", &["no `//`"]),
+        ("url-passed", href, "\\site{x}{http:/example.org}".into(), "malformed-url", &["\"line\": Number(5)"]),
+        ("url-passed-fine", href, "\\site{x}{http://example.org}".into(), "malformed-url", &[]),
     ];
     crate::support::table(
         &rows,

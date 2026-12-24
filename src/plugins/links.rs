@@ -129,6 +129,9 @@ pub fn url_fault(url: &str, verbatim: bool) -> Option<String> {
         if !h.is_empty() && !h.contains(':') && !h.trim_end_matches('.').split('.').all(label) {
             return Some(format!("has the host `{h}`, which is no host name"));
         }
+    } else if ["http", "https", "ftp", "ws", "wss"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
+        // RFC 9110 § 4.2: these name a host behind `//`
+        return Some(format!("has no `//` after `{scheme}:`, so it names no host"));
     }
     None
 }
@@ -438,6 +441,7 @@ mod tests {
         assert!(fault("www.example.org").contains("no scheme"));
         assert!(fault("https://exa mple.org").contains("space"));
         assert!(fault("https:///path").contains("no host"));
+        assert!(fault("https:/example.org/x").contains("no `//`"));
         assert!(fault("https://exa_mple.org/").contains("no host name"));
         assert!(fault("https://example.org/a\\_b").contains("`\\_`"));
         assert!(fault("https://example.org/100%").contains("`%`"));

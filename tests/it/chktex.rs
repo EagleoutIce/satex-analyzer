@@ -2246,7 +2246,7 @@ fn a_factorial_ends_a_formula() {
 /// Bringhurst's spaced en-dash, thin spaces on both sides, is a dash.
 #[test]
 fn a_spaced_en_dash_is_a_dash() {
-    let source = "\\documentclass{article}\n\\begin{document}\nA\\,--\\,B but A--B.\n\\end{document}\n";
+    let source = "\\documentclass{article}\n\\begin{document}\na\\,--\\,b but a--b.\n\\end{document}\n";
     let Some(doc) = on_disk("spaced-en-dash", source, true) else { return };
     assert_eq!(findings(&doc.analysis, "wrong-dash").len(), 1);
 }

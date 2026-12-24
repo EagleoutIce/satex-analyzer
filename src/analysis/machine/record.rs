@@ -103,6 +103,13 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Whether the space after a period now gets a word space for the capital before it ([`crate::analysis::facts::Text::held`]).
+    pub(crate) fn held_by_capital(&mut self) -> bool {
+        self.out.facts.text.chars.ends_with('.')
+            && self.natural.and_then(|n| n.space_factor) == Some(1000)
+            && self.char_code_known(crate::engine::builtins::CodeTable::Space, '.').is_some_and(|f| f >= 2000)
+    }
+
     /// A character typeset at `span`, kept when a trace range asks what its
     /// lines produce.
     pub(crate) fn note_text(&mut self, c: char, span: Span) {

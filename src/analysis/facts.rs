@@ -388,6 +388,9 @@ pub struct FontState {
     /// `\the\font`, 0 for none, `u16::MAX` where the run does not know it: the metrics [`crate::analysis::machine::Analysis::fonts`] names.
     /// NFSS says what the document asked for, this what the engine loaded.
     pub font: u16,
+    /// A period adds no sentence space (tex.web § 1044: its `\sfcode` is known and below 2000). `\frenchspacing`
+    /// sets 1000, amsgen's one 1006.
+    pub french: bool,
 }
 
 impl FontState {
@@ -517,6 +520,10 @@ pub struct Text {
     pub accents: Vec<(u32, u16)>,
     /// Where an `\unskip` took a space off the list (§ 1105), as the characters before. See [`Text::taken`].
     pub unskips: Vec<u32>,
+    /// The spaces that stayed a word space although a period stands before them and its `\sfcode` asks for more: a
+    /// capital came before the period (tex.web § 1034), typed or from a macro.
+    #[serde(default)]
+    pub held: Vec<u32>,
     /// The space tokens of the document a macro skipped on the way to an undelimited argument
     /// (tex.web § 393), so none was set: the characters before each, and where it stands.
     #[serde(default)]
@@ -753,6 +760,7 @@ impl Text {
             + self.lines.len()
             + self.accents.len()
             + self.unskips.len()
+            + self.held.len()
             + self.eaten.len()
     }
 

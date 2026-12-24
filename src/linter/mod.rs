@@ -540,7 +540,7 @@ impl<'a> Report<'a> {
         let editable = |f: &fix::Fix| f.edits.iter().all(|e| self.sources.editable(self.analysis, &e.path));
         let others: Vec<serde_json::Value> = fixes
             .filter(|f| !f.edits.is_empty() && editable(f))
-            .map(|f| json!({ "fix": f.description, "applicability": f.applicability.as_str(), "edits": f.edits.iter().map(fix::Edit::to_json).collect::<Vec<_>>() }))
+            .map(|f| json!({ "fix": f.description, "applicability": f.applicability.as_str(), "edits": self.parted(f.edits).iter().map(fix::Edit::to_json).collect::<Vec<_>>() }))
             .collect();
         if let Some(record) = self.out.get_mut(before).filter(|_| !others.is_empty()) {
             record.insert("alternatives".into(), others.into());
@@ -651,6 +651,13 @@ impl<'a> Report<'a> {
         self.finish(spot, severity, name, message, Some(fix.description), edits);
     }
 
+    /// Each of a fix's `edits` as [`fix::parted`] writes it.
+    fn parted(&self, edits: Vec<fix::Edit>) -> Vec<fix::Edit> {
+        let lone = edits.len() == 1;
+        let text = |e: &fix::Edit| self.sources.get(&e.path);
+        edits.into_iter().map(|e| if let Some(t) = text(&e) { fix::parted(&t, e, lone) } else { e }).collect()
+    }
+
     fn finish(
         &mut self,
         spot: Spot<'a>,
@@ -690,6 +697,7 @@ impl<'a> Report<'a> {
         let advice = edits.is_some() || origin == "document";
         record.insert("fix".into(), json!(fix.filter(|_| advice)));
         if let Some((applicability, edits)) = edits {
+            let edits = self.parted(edits);
             crate::invariant!(
                 self.rule.fixes.contains(&applicability),
                 "{} emits an undeclared {} fix",
