@@ -18,7 +18,7 @@ In order, the script does this:
 1. Verify the working tree is clean
 2. Read the current version from Cargo.toml
 3. Bump the version according to the specified type (patch, minor, or major)
-4. Update Cargo.toml, Cargo.lock, CITATION.cff, README.md and the VS Code and IntelliJ plugin versions
+4. Update Cargo.toml, Cargo.lock, CITATION.cff and the VS Code and IntelliJ plugin versions
 5. Turn "Unreleased" in `CHANGELOG.md` into the new version (fails when it is empty)
 6. Generate release notes in `doc/release-notes/<version>.md` from the changelog section, with the commits since the previous release
 
@@ -40,6 +40,17 @@ gh workflow run release.yml --ref main -f tag=vX.Y.Z
 ```
 
 Every step can repeat. The release keeps its files (same names are replaced), the image is pushed again, and the crate is skipped when crates.io already has the version.
+
+## Where a release goes
+
+| Place | Workflow | Sign-in |
+|---|---|---|
+| GitHub release, with the binaries | `release.yml` | the workflow's token |
+| `ghcr.io/eagleoutice/satex` | `release.yml` | the workflow's token |
+| [crates.io](https://crates.io/crates/satex-analyzer) | `release.yml` | trusted publishing |
+| [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=eagleoutice.satex) and [Open VSX](https://open-vsx.org/extension/eagleoutice/satex) | `vscode.yml` | trusted publishing |
+
+The [action](../action.yml) goes to the GitHub Marketplace by hand, since GitHub documents only the web page for it. Once the release is out, edit it on GitHub, tick "Publish this Action to the GitHub Marketplace" and update the release. The first time, accept the Marketplace Developer Agreement and choose a category. The account needs two-factor authentication.
 
 ## CI Process
 

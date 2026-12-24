@@ -43,3 +43,4 @@ fi
 git tag -s -a "$TAG" -m "Release $TAG"
 git push origin "$TAG"
 echo "Pushed $TAG. A step that fails now: fix it on main, then gh workflow run release.yml --ref main -f tag=$TAG"
+echo "When it is out: edit the release on GitHub and tick \"Publish this Action to the GitHub Marketplace\""

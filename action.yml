@@ -1,5 +1,5 @@
-name: SaTeX
-description: Lint a LaTeX project with SaTeX, a static analyzer that runs the document's macros. Annotates pull requests and can feed code scanning.
+name: SaTeX Lint
+description: Lint LaTeX with a static analyzer that runs the macros. Annotates pull requests and feeds code scanning.
 author: EagleoutIce
 branding:
   icon: check-circle
