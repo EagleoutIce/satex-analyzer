@@ -126,6 +126,11 @@ test("The typeset view's notation (site.js, loaded on a page with nothing on it"
     assert.equal(ruled.match(/ts-edge-r/g).length, 3, 'a cell\'s trailing |, glue after it aside');
     assert.equal(ruled.match(/class="ts-vrule ts-cvr"/g).length, 1, 'the | inside `b|x` stays inline');
     assert.equal(notation(`${M('begin')}a${N('│')} ${N('│')}${M('cell')}b${M('end')}`).match(/ts-edge-r/g).length, 2, '`||`: both rules at the edge');
+    // a `p` cell: its paragraph as wide as the run set it, the rule still at the cell's edge
+    const par = notation(`${M('begin')}a${M('cell')}${N('│')}${M('par 85.36')}${F}some words${M('parend')}${F}${N('│')}${M('row')}${M('par 85.36')}b${M('end')}`);
+    assert.match(par, /<span class="ts-par" style="width: 85\.36pt">(?:<i [^>]*><\/i>)?some words<\/span>/);
+    assert.match(par, /ts-edge-l[^]*ts-edge-r/);
+    assert.equal(par.match(/<span/g).length, par.match(/<\/span>/g).length, 'balanced');
     assert.ok(!/<p [^>]*data-line="0"/.test(typesetView([{ kind: 'paragraph', line: 0, col: 0, detail: '', marked: '' }, { kind: 'paragraph', line: 3, detail: 'x', marked: 'x' }])), 'no row 0');
   }
   // display limits: one column of over, operator, under; a sub after them is a script again

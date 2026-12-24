@@ -37,7 +37,11 @@ type Form = { kind: 'len'; num: number; unit: string } | { kind: 'share'; num: n
 type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean };
 /** The lines a paragraph may take: its right edge, its left margin, the indent and gap of a new paragraph, the rows the
  * page set after the first (each its left edge and its own words, gaps set), whether a row may take words up (`pull`). */
-type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null };
+type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; first?: number };
+/** A glue: its width, stretch and its order, shrink and its order (tex.web §150), in bp. */
+type Glue5 = [number, number, number, number, number];
+/** The glue at a paragraph's lines' ends: \leftskip, \rightskip, \parfillskip. */
+type Skips = { left: Glue5; right: Glue5; fill: Glue5 };
 /** Rows laid out: each its left edge, its pieces placed (`x`), the page row it takes (`from`: -2 the first, -1 a new
  * one) and a new row's baseline shift from the row before (`dy`); `freed` the page rows whose words all went up. */
 /** A piece of prose as typed (pdfedit.ts `prose`). */
@@ -133,7 +137,7 @@ declare global {
       refSet(f: RefFacts, cmd: string, arg: string, labelled: (key: string) => boolean): RefSet;
       auxLabels(aux: string[]): { labels: Map<string, string[]>; bib: Map<string, string[]> };
       hunks(was: string, now: string, max?: number): [number, number, string][] | null;
-      fit(pieces: Piece[], first: number, width: number, tolerance?: number): { breaks: number[]; ratios: number[] } | null;
+      fit(pieces: Piece[], first: number, width: number, tolerance?: number, skips?: Skips): { breaks: number[]; ratios: number[] } | null;
       glue(before: string, space: number): { gap: number; st: number; sh: number };
       centered(box: [number, number], row: [number, number], growth: number): number;
       centeredAt(text: string, at: number): boolean;
@@ -1348,6 +1352,8 @@ declare global {
 
   /** A row's words (`[left, right, text]`) after word `k` became `now`: it takes `width(now)` scaled as the old
    * word was set, the words after it move by the difference, the gaps stay. */
+  /** A paragraph's glue as plain TeX has it: `\\parfillskip` 0pt plus 1fil alone. */
+  const PLAIN: Skips = { left: [0, 0, 0, 0, 0], right: [0, 0, 0, 0, 0], fill: [0, 1, 1, 0, 0] };
   /** Greedy line breaking of `pieces` from `x0` on the first row (TeX without hyphenation): a piece that would pass the
    * right edge starts the next row, the paragraph's next page row (its words follow, so overflow runs on row by row),
    * past the last one a new row a line below; a `par` piece a new paragraph's row, indented, `parskip` lower. A piece
@@ -1362,14 +1368,17 @@ declare global {
    * (`hy`, penalty 50); the first line `first` wide, the rest `width`; each line's badness 100·r³ for its glue's
    * ratio r, at most `tolerance` (TeX's 200), demerits (10 + badness)² (+ 50² at a hyphen), the last line filled
    * (`\\parfillskip`). The breaks with least total demerits: the pieces starting each line after the first, and each
-   * line's glue ratio (0 for the last). Null when no break sequence keeps every line within the tolerance. */
-  function fit(pieces: Piece[], first: number, width: number, tolerance = 200): { breaks: number[]; ratios: number[] } | null {
+   * line's glue ratio (0 for the last). Null when no break sequence keeps every line within the tolerance.
+   * `skips`: the glue at the lines' ends, inside `first` and `width`: its infinite stretch leaves the spaces natural. */
+  function fit(pieces: Piece[], first: number, width: number, tolerance = 200, skips: Skips = PLAIN): { breaks: number[]; ratios: number[] } | null {
     const n = pieces.length, st = (q: Piece) => q.st ?? q.gap / 2, sh = (q: Piece) => q.sh ?? q.gap / 3;
     // prefix sums of widths, stretch and shrink, the glue before piece j counted from j on
     const W = [0], S = [0], H = [0];
     pieces.forEach((q, j) => { W.push(W[j]! + q.n + (j ? q.gap : 0)); S.push(S[j]! + (j ? st(q) : 0)); H.push(H[j]! + (j ? sh(q) : 0)); });
     const can = (j: number) => j > 0 && (pieces[j]!.gap > 0 && !pieces[j]!.mg || !!pieces[j - 1]!.hy || pieces[j - 1]!.pen != null);
     // best[j]: least demerits of lines covering pieces 0..j-1 with a break before j (j = n: the end)
+    const ends = [[skips.left, skips.right], [skips.left, skips.right, skips.fill]].map((gs) => ({
+      w: gs.reduce((m, g) => m + g[0], 0), st: gs.reduce((m, g) => m + (g[2] ? 0 : g[1]), 0), sh: gs.reduce((m, g) => m + (g[4] ? 0 : g[3]), 0), fil: gs.some((g) => g[2] > 0 && g[1] > 0) }));
     const best: number[] = Array(n + 1).fill(Infinity), from: number[] = Array(n + 1).fill(-1), ratio: number[] = Array(n + 1).fill(0);
     best[0] = 0;
     for (let j = 1; j <= n; j++) {
@@ -1378,10 +1387,10 @@ declare global {
         if (best[i] === Infinity || (i && !can(i))) continue;
         // the line i..j-1: its glue from i+1 on (the space before i is dropped at a break)
         // a line ending at a hyphenation point carries the hyphen (`hw` wide)
-        const L = i ? width : first, w = W[j]! - W[i]! - (i ? pieces[i]!.gap : 0) + (j < n && pieces[j - 1]!.hy ? pieces[j - 1]!.hw ?? 0 : 0), str = S[j]! - S[i + 1]!, shr = H[j]! - H[i + 1]!;
+        const last = j === n, e = ends[+last]!, L = i ? width : first, w = W[j]! - W[i]! - (i ? pieces[i]!.gap : 0) + (j < n && pieces[j - 1]!.hy ? pieces[j - 1]!.hw ?? 0 : 0) + e.w, str = S[j]! - S[i + 1]! + e.st, shr = H[j]! - H[i + 1]! + e.sh;
         if (w - shr > Math.max(first, width) + 0.01) break; // a line from further left is longer still: none fits
         if (w - shr > L + 0.01) continue;
-        const last = j === n, r = last ? (w <= L ? 0 : (L - w) / shr) : w < L ? (str > 0 ? (L - w) / str : Infinity) : w > L ? (L - w) / shr : 0;
+        const r = w <= L && e.fil ? 0 : w < L ? (str > 0 ? (L - w) / str : Infinity) : w > L ? (L - w) / shr : 0;
         if (r < -1) continue;
         const bad = Math.min(10000, 100 * Math.abs(r) ** 3);
         if (bad > tolerance) continue;
@@ -1405,18 +1414,20 @@ declare global {
     const sf = /[.?!]/.test(c) && /\p{Lu}/u.test(t.at(-2) ?? '') ? 999 : ({ '.': 3000, '?': 3000, '!': 3000, ':': 2000, ';': 1500, ',': 1250 } as Record<string, number>)[c] ?? 1000;
     return { gap: space + (sf >= 2000 ? space / 3 : 0), st: space / 2 * sf / 1000, sh: space / 3 * 1000 / sf };
   }
-  /** The glue ratio that sets pieces `a..b` (a line, the hyphen after a `hy` end) `L` wide: stretch below, shrink
-   * above, the last line (`last`) natural unless it is too wide. */
-  function setRatio(all: Piece[], a: number, b: number, L: number, last: boolean): number {
-    let w = 0, str = 0, shr = 0;
+  /** Pieces `a..b` set as a line `L` wide (the hyphen after a `hy` end, `last` the paragraph's last) between `skips`
+   * (tex.web §§ 657-664): `x` how far right of the line's left edge they start, `r` the ratio their spaces take. */
+  function setLine(all: Piece[], a: number, b: number, L: number, last: boolean, skips: Skips = PLAIN): { x: number; r: number } {
+    const ends = [skips.left, skips.right, ...(last ? [skips.fill] : [])];
+    let free = L - ends.reduce((m, g) => m + g[0], 0), str = 0, shr = 0;
     for (let j = a; j < b; j++) {
       const q = all[j]!;
-      if (j > a) { w += q.gap; str += q.st ?? q.gap / 2; shr += q.sh ?? q.gap / 3; }
-      w += q.n;
+      if (j > a) { free -= q.gap; str += q.st ?? q.gap / 2; shr += q.sh ?? q.gap / 3; }
+      free -= q.n;
     }
-    if (!last && all[b - 1]?.hy) w += all[b - 1]!.hw ?? 0;
-    if (w > L) return shr > 0 ? (L - w) / shr : 0;
-    return last || str <= 0 ? 0 : (L - w) / str;
+    if (!last && all[b - 1]?.hy) free -= all[b - 1]!.hw ?? 0;
+    const [i, o] = free > 0 ? [1, 2] : [3, 4], order = free > 0 ? Math.max(0, ...ends.filter((g) => g[1] > 0).map((g) => g[2])) : 0;
+    const total = ends.reduce((m, g) => m + (g[o] === order ? g[i]! : 0), order ? 0 : free > 0 ? str : shr), r = total > 0 ? free / total : 0;
+    return { x: skips.left[0] + (skips.left[o] === order ? r * skips.left[i]! : 0), r: order ? 0 : r };
   }
   function reflow<P extends Piece>(pieces: P[], x0: number, line: Line<P>): Flow<P> {
     // `fit`: TeX's total fit over the typed pieces and every page row after them, each line but the last justified;
@@ -1424,14 +1435,15 @@ declare global {
     const all = line.fit && !pieces.some((q) => q.par || q.brk || q.disp != null) ? [...pieces, ...line.rows.flatMap((r) => r.pieces)] : null;
     // `breaks`: the lines TeX's own breaker gave for these pieces (`satex/break`), else the echo's total fit
     const given = !!all && !!line.breaks && line.breaks.breaks.every((b) => b > 0 && b < all.length);
-    const k = all && (given ? line.breaks : fit(all, line.right - x0, line.right - line.left));
+    // `skips`: the lines set between the paragraph's own glue, the first after a box `first` wide (its indent)
+    const sk = line.skips ?? PLAIN, fil = sk.left[1] > 0, at0 = fil ? line.left + (line.first ?? 0) : x0 - sk.left[0];
+    const k = all && (given ? line.breaks : fit(all, line.right - at0, line.right - line.left, 200, sk));
     if (all && k) {
       const starts = [0, ...k.breaks], rows: Flow<P>['rows'] = starts.map((a, li) => {
         const b = starts[li + 1] ?? all.length, slot = li ? line.rows[li - 1] : null, out: (P & { x: number })[] = [];
-        let x = li ? slot?.x ?? line.left : x0;
-        // given breaks (TeX's, from its own widths) set with these pieces' widths: each line but the last justified to
-        // the edge, so a piece measured wider than TeX's never runs past it
-        const r = given ? setRatio(all, a, b, line.right - x, b === all.length) : k.ratios[li]!;
+        // (set with these pieces' widths, also at breaks from TeX's: a piece measured wider never runs past the edge)
+        const l = !li ? at0 : fil || !slot ? line.left : slot.x - sk.left[0], set = setLine(all, a, b, line.right - l, b === all.length, sk), r = set.r, start = l + set.x;
+        let x = start;
         for (let j = a; j < b; j++) {
           const q = all[j] as P;
           if (j > a) x += q.gap + r * (r > 0 ? q.st ?? q.gap / 2 : q.sh ?? q.gap / 3);
@@ -1441,7 +1453,7 @@ declare global {
         // a line broken at a hyphenation point ends with the hyphen
         const end = all[b - 1];
         if (b < all.length && end?.hy) out.push({ gap: 0, n: end.hw ?? 0, t: '-', x } as unknown as P & { x: number });
-        return { x: li ? slot?.x ?? line.left : x0, from: li ? (slot ? li - 1 : -1) : -2, dy: li && !slot ? line.skip : 0, par: false, out };
+        return { x: start, from: li ? (slot ? li - 1 : -1) : -2, dy: li && !slot ? line.skip : 0, par: false, out };
       });
       return { rows, freed: line.rows.map((_, i) => i).filter((i) => i >= starts.length - 1) };
     }

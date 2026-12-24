@@ -135,6 +135,11 @@ impl Machine<'_> {
             }
         }
         self.mode = self.mode.map(|m| if m.meets(Modes::ANY_VERTICAL) { Modes::HORIZONTAL } else { m });
+        if self.in_cell()
+            && let Some(width) = self.line_shape()[0].known()
+        {
+            crate::analysis::observe::align(self, crate::analysis::facts::Align::Par(width));
+        }
         // A new horizontal list follows only its tail and space factor; the
         // vertical list it goes onto parks its fields for `end_graf`.
         let outer = self.natural.unwrap_or_else(Natural::any);
@@ -779,6 +784,11 @@ impl Machine<'_> {
         outer.any(|n| n.mode.meets(Modes::HORIZONTAL))
     }
 
+    /// Whether the list being built is part of an alignment's cell.
+    fn in_cell(&self) -> bool {
+        self.env.in_alignment() && self.in_inner_list()
+    }
+
     /// tex.web § 1096 `end_graf`: horizontal mode goes back to the vertical
     /// list the paragraph belongs to.
     pub(crate) fn end_graf(&mut self) {
@@ -804,6 +814,9 @@ impl Machine<'_> {
             }
             self.mark_hyphens(false);
             return;
+        }
+        if self.in_cell() {
+            crate::analysis::observe::align(self, crate::analysis::facts::Align::ParEnd);
         }
         let Some(mut n) = *self.natural else {
             self.block_ended();

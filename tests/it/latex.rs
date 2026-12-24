@@ -5993,6 +5993,45 @@ fn typeset_names_kernel_environments_and_alignment() {
     assert!(plain.get("env").is_none());
 }
 
+/// A typeset row says how its lines are set (`shape`: width and the glue at both ends, § 881), and a `p` column's cell
+/// how wide it is (`par`): what the typing preview and the Typeset view lay their lines by.
+#[test]
+fn typeset_reports_line_shapes_and_column_widths() {
+    if !installed() {
+        return;
+    }
+    let rows = |width: &str| {
+        let analysis = analyze(&format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\nplain\n\n{{\\centering middle\\par}}\n\n\\begin{{tabular}}{{l|p{{{width}}}|}}\nleft & cell text\n\\end{{tabular}}\n\\end{{document}}\n"
+        ));
+        satex::queries::query::run(
+            &analysis,
+            satex::queries::query::Query::Typeset,
+            &satex::queries::query::Filter::Always,
+        )
+    };
+    let all = rows("3cm");
+    let shape =
+        |text: &str| all.iter().find(|r| r["detail"] == text).unwrap_or_else(|| panic!("{all:?}"))["shape"].clone();
+    let none = serde_json::json!([0.0, 0.0, 0, 0.0, 0]);
+    let plain = shape("plain");
+    assert_eq!((&plain["left"], &plain["right"]), (&none, &none));
+    assert_eq!(
+        (&plain["width"], &plain["fill"]),
+        (&serde_json::json!(345.0), &serde_json::json!([0.0, 1.0, 1, 0.0, 0]))
+    );
+    let middle = shape("middle");
+    assert_eq!((&middle["left"], &middle["fill"]), (&serde_json::json!([0.0, 1.0, 1, 0.0, 0]), &none));
+    let marks = |rows: &[satex::queries::query::Record]| -> Vec<String> {
+        let table =
+            rows.iter().find(|r| r["detail"].as_str().is_some_and(|d| d.contains("cell text"))).expect("the table");
+        let of = table["align"].as_array().unwrap().iter().filter_map(|a| a["mark"].as_str());
+        of.filter(|m| m.starts_with("par") && !m.starts_with("parskip")).map(str::to_string).collect()
+    };
+    assert_eq!(marks(&all), ["par 85.36", "parend"]);
+    assert_eq!(marks(&rows("5cm")), ["par 142.26", "parend"]);
+}
+
 /// Each paragraph's record says `\parindent` in force and whether it got the
 /// indent box: a paragraph after `\section` has none (`\@afterheading` takes
 /// it with `\lastbox`), nor one after `\noindent`. The next one does,

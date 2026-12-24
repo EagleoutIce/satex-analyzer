@@ -746,6 +746,8 @@ main td .badges, main td .cat { white-space: nowrap; }
 .typeset .ts-tr.ts-ruled:empty { display: block; border-top: 1px solid currentColor; }
 /* a rule after a row is its lower border (`\bottomrule`); a cell of leaders alone a rule over its column (`\cmidrule`) */
 .typeset .ts-tr:has(+ .ts-rule-after) > .ts-td { border-bottom: 1px solid currentColor; } .typeset .ts-tr + .ts-tr.ts-rule-after { display: none; }
+/* a cell's paragraph: its set width, on its first line's baseline as a \vtop */
+.typeset .ts-par { display: inline-table; table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
 /* a cell's `|` at its edge: the edge itself, full height, so a column's rules line up row over row */
 .typeset .ts-td:has(> .ts-cvr) { position: relative; }
 .typeset .ts-vrule:is(.ts-edge-l, .ts-edge-r) { position: absolute; top: 0; bottom: 0; height: auto; margin: 0; }

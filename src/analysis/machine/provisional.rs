@@ -382,7 +382,7 @@ macro_rules! offset_first {
         }
     )*};
 }
-use crate::analysis::facts::{Align, Indent, Just, Rule};
+use crate::analysis::facts::{Align, Indent, Rule, Shape};
 use crate::engine::tex::Span;
 offset_first!(
     (u32, Span),
@@ -391,7 +391,7 @@ offset_first!(
     (u32, Align),
     (u32, u16),
     (u32, crate::engine::value::Scaled),
-    (u32, Just),
+    (u32, Shape),
     (u32, Indent),
     (u32, crate::engine::env::NodeId, bool),
     (u32, bool, u32),
@@ -461,7 +461,7 @@ fn splice_text(
         unskips,
         eaten,
         skips,
-        just,
+        shapes,
         indents,
         pages,
         fills,
@@ -501,7 +501,7 @@ fn splice_text(
         (offsets(&new.math, &at.math, math, lens), "text math"), (offsets(&new.skips, &at.skips, skips, lens), "text skips"),
         (offsets(&new.accents, &at.accents, accents, lens), "text accents"), (offsets(&new.unskips, &at.unskips, unskips, lens), "text unskips"),
         (offsets(&new.eaten, &at.eaten, eaten, lens), "text eaten"),
-        (offsets(&new.just, &at.just, just, lens), "text just"), (offsets(&new.pages, &at.pages, pages, lens), "text pages"),
+        (offsets(&new.shapes, &at.shapes, shapes, lens), "text shapes"), (offsets(&new.pages, &at.pages, pages, lens), "text pages"),
         (offsets(&new.fills, &at.fills, fills, lens), "text fills"), (offsets(&new.frames, &at.frames, frames, lens), "text frames"),
         (offsets(&new.poses, &at.poses, poses, lens), "text poses"),
         (offsets(&new.backgrounds, &at.backgrounds, backgrounds, lens), "text backgrounds"),

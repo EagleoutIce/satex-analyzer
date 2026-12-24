@@ -520,8 +520,8 @@ pub struct Text {
     pub eaten: Vec<(u32, Span)>,
     /// For a paragraph's first character: the `\parskip` width (sp), when one value.
     pub skips: Vec<(u32, crate::engine::value::Scaled)>,
-    /// For a paragraph's first character: its line alignment, from `\leftskip` and `\rightskip`.
-    pub just: Vec<(u32, Just)>,
+    /// For a paragraph's first character: how lines are set there.
+    pub shapes: Vec<(u32, Shape)>,
     /// For a paragraph's first character: what stood before it, and `\parindent`.
     pub indents: Vec<(u32, Indent)>,
     /// Where `\shipout` sent a page: the characters before it, ascending, its place in the user's files,
@@ -566,25 +566,23 @@ pub struct Indent {
     pub margin: crate::engine::mode::Dim,
 }
 
-/// How a paragraph's lines sit between the margins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Just {
-    Justified,
-    Left,
-    Right,
-    Center,
-    /// A skip the run could not decide.
-    Unknown,
+/// How a paragraph's lines are set: their width and the glue at their ends (tex.web § 881). `None`: not known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Shape {
+    pub width: Option<crate::engine::value::Scaled>,
+    /// `\leftskip`, `\rightskip`, `\parfillskip`.
+    pub skips: [Option<crate::engine::value::Glue>; 3],
 }
 
-impl Just {
-    pub fn name(self) -> &'static str {
-        match self {
-            Just::Justified => "justified",
-            Just::Left => "left",
-            Just::Right => "right",
-            Just::Center => "center",
-            Just::Unknown => "unknown",
+impl Shape {
+    /// How the lines sit between the margins, from which side may stretch.
+    pub fn just(&self) -> &'static str {
+        match self.skips.map(|g| g.map(|g| g.stretch.amount > 0)) {
+            [Some(true), Some(true), _] => "center",
+            [Some(false), Some(true), _] => "left",
+            [Some(true), Some(false), _] => "right",
+            [Some(false), Some(false), _] => "justified",
+            _ => "unknown",
         }
     }
 }
@@ -616,6 +614,9 @@ pub enum Align {
     EqNo(bool),
     /// `\limits` (`true`) or `\nolimits` (`false`) after an operator (tex.web § 1159).
     Limits(bool),
+    /// A paragraph of this line width (sp) in an alignment's cell (a `p` column's), and its end.
+    Par(crate::engine::value::Scaled),
+    ParEnd,
 }
 
 /// A glue's spec as TeX shows it: `0.0pt plus 1.0fill`.
@@ -641,6 +642,8 @@ impl Align {
             Align::ScriptEnd => "scriptend".into(),
             Align::EqNo(left) => (if left { "leqno" } else { "eqno" }).into(),
             Align::Limits(on) => (if on { "limits" } else { "nolimits" }).into(),
+            Align::Par(width) => format!("par {:.2}", width as f64 / 65536.0),
+            Align::ParEnd => "parend".into(),
         }
     }
 }
@@ -713,7 +716,7 @@ impl Text {
             + self.rules.len()
             + self.align.len()
             + self.skips.len()
-            + self.just.len()
+            + self.shapes.len()
             + self.indents.len()
             + self.pages.len()
             + self.fills.len()

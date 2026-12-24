@@ -127,3 +127,18 @@ test('fit: a formula breaks at its penalties only', () => {
   const noPen = q.map((p) => ({ ...p, pen: undefined }));
   assert.equal(E.fit(noPen, 50, 50), null, 'without its penalty no break inside the formula: no fit in tolerance (the greedy flow takes over)');
 });
+// Intuition: the paragraph's own end glue sets where its lines stand (tex.web §§ 657-664, 881), not a rule per
+// construct: \centering centres every line, \raggedright leaves the spaces natural, a finite stretch shares with them.
+test('lines stand where the end glue puts them', () => {
+  const ps = [40, 40, 12, 40, 40].map((n, j) => ({ n, gap: j ? 4 : 0 })), fil = [0, 1, 1, 0, 0], none = [0, 0, 0, 0, 0];
+  const lay = (skips, first = 0) => E.reflow(ps, 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips, first }).rows.map((r) => [r.out.length, ...r.out.map((q) => Math.round(q.x * 10) / 10)]);
+  const span = (r) => [r[1], 100 - r.at(-1)];
+  for (const r of lay({ left: fil, right: fil, fill: none })) { const at = r[0] - 1, w = r.at(-1) + { 1: 40, 2: 40, 3: 12 }[r[0]] ; assert.ok(Math.abs(r[1] - (100 - w)) < 0.2, `centred: ${span(r)} at ${at}`); }
+  const ragged = lay({ left: none, right: fil, fill: fil });
+  assert.deepEqual(ragged.map((r) => r.slice(1, 3)), ragged.map((r) => [0, 44]), 'natural spaces from the left edge');
+  const right = lay({ left: fil, right: none, fill: none });
+  assert.ok(right.every((r) => Math.abs(r.at(-1) + (r[0] === 3 ? 12 : 40) - 100) < 0.2), 'flush at the right edge');
+  // \rightskip 0pt plus 20pt: spaces of 2 each stretch, 24 of 24 between them and the skip
+  const [one] = E.reflow([{ n: 40, gap: 0, st: 0 }, { n: 32, gap: 4, st: 4 }, { n: 90, gap: 4, st: 4 }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips: { left: none, right: [0, 20, 0, 0, 0], fill: fil }, first: 0 }).rows;
+  assert.deepEqual(one.out.map((q) => q.x), [0, 48], 'a finite stretch takes its share');
+});

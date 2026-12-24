@@ -1011,6 +1011,9 @@ interface Stream {
     };
     // a box of a set width in the line (a contents line's number, its page) is set that wide; leaders fill the rest
     let boxes = 0;
+    // the paragraphs open in this table's cell, and in the cells around it
+    let pars = 0;
+    const around: number[] = [];
     // whether the box or cell open now set text yet: a fill before it pushes the text right, one after left
     let inked = false, hidden = 0, framed = 0, posed = 0, grounds = 0, bar: number[] | null = null, scripts = 0, eqno = 0, choices = 0, pick: string | null = null;
     // glue that may stretch or shrink, with its spec (`.show-glue` marks it): infinite glue in a line also sets where the text sits
@@ -1058,16 +1061,22 @@ interface Stream {
       if (mark === 'boxend') { if (!boxes) return ''; boxes--; return closes('box'); }
       if (mark === 'leaders') return '<span class="ts-leaders" aria-hidden="true"></span>';
       if (mark === 'break') return '<br>';
-      if (mark === 'begin') { table++; row = false; return '<span class="ts-table">'; }
+      if (mark === 'begin') { table++; row = false; around.push(pars); pars = 0; return '<span class="ts-table">'; }
       if (!table) return '';
-      if (mark === 'cell') return `${opened()}</span><span class="ts-td">`;
-      if (mark !== 'row' && mark !== 'end') return '';
+      // a cell's paragraph is as wide as the run set it (a `p` column)
+      if (mark.startsWith('par ')) { const tr = opened(); pars++; return tr + opens('par', `<span class="ts-par" style="width: ${parseFloat(mark.slice(4))}pt">`); }
+      if (mark === 'parend') { if (!pars) return ''; pars--; return closes('par'); }
+      if (mark !== 'cell' && mark !== 'row' && mark !== 'end') return '';
+      let left = '';
+      for (; pars; pars--) left += closes('par');
+      if (mark === 'cell') return `${left}${opened()}</span><span class="ts-td">`;
       // a rule after the last row (`\bottomrule`) is that row's lower border, so it spans every column
       const shut = row === null ? '</span></span>' : row ? '<span class="ts-tr ts-ruled ts-rule-after"></span>' : '';
-      if (mark === 'row') { row = false; return shut; }
+      if (mark === 'row') { row = false; return left + shut; }
       table--;
+      pars = around.pop() ?? 0;
       row = null;
-      return `${shut}</span>`;
+      return `${left}${shut}</span>`;
     };
     let html = marked.split(/(\uE000[^\uE001]*\uE001)/).map((part) => {
       const note = /^\uE000([^\uE001]*)\uE001$/.exec(part)?.[1];

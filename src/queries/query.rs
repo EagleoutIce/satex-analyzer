@@ -680,7 +680,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         if let Some(k) = seg_from.and_then(rank) {
             record.insert("placed".into(), json!(k));
         }
-        par_start(text, began, &mut record);
+        par_start(text, (began, end), &mut record);
         linebreaks(began, end, &mut record);
         attach_sketches(&mut record, sketches);
         if let Some(k) = env {
@@ -2230,10 +2230,21 @@ fn unmarked(s: &str) -> String {
 /// private-use characters, `causes` says why each choice or unknown is there.
 /// A paragraph's start as the run set it: its alignment, `\parskip` above it, `\parindent`
 /// and the indent it got (`indented`: `false` after `\noindent` or a heading, unset when not known).
-fn par_start(text: &crate::analysis::facts::Text, began: u32, record: &mut Record) {
+fn par_start(text: &crate::analysis::facts::Text, (began, end): (u32, u32), record: &mut Record) {
     let pt = |v: i64| v as f64 / f64::from(1 << 16);
-    if let Ok(k) = text.just.binary_search_by_key(&began, |s| s.0) {
-        record.insert("just".into(), json!(text.just[k].1.name()));
+    if let Ok(k) = text.shapes.binary_search_by_key(&began, |s| s.0) {
+        let shape = text.shapes[k].1;
+        record.insert("just".into(), json!(shape.just()));
+        // the lines as broken (§ 815: the parameters at the paragraph's end), else as they would be here
+        let broken = text.breaks[..text.breaks.partition_point(|b| b.0 <= end)].last().filter(|b| b.0 > began);
+        let (width, skips) =
+            broken.map_or((shape.width, shape.skips), |(_, p)| (Some(p.width), [p.left, p.right, p.fill].map(Some)));
+        if let (Some(width), [Some(left), Some(right), Some(fill)]) = (width, skips) {
+            let glue = |g: crate::engine::value::Glue| {
+                json!([pt(g.width), pt(g.stretch.amount), g.stretch.order, pt(g.shrink.amount), g.shrink.order])
+            };
+            record.insert("shape".into(), json!({ "broken": broken.is_some(), "width": pt(width), "left": glue(left), "right": glue(right), "fill": glue(fill) }));
+        }
     }
     if let Ok(k) = text.skips.binary_search_by_key(&began, |s| s.0) {
         record.insert("skip".into(), json!(pt(text.skips[k].1)));

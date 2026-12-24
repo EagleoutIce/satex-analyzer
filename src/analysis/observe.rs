@@ -2465,17 +2465,9 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
         align(m, crate::analysis::facts::Align::ParSkip(g));
     }
     let skip = parskip.map(|g| g.width);
-    let just = starts.then(|| {
-        use crate::analysis::facts::Just;
-        match (m.glue_parameter("leftskip"), m.glue_parameter("rightskip")) {
-            (Some(l), Some(r)) => match (l.stretch.amount > 0, r.stretch.amount > 0) {
-                (true, true) => Just::Center,
-                (false, true) => Just::Left,
-                (true, false) => Just::Right,
-                _ => Just::Justified,
-            },
-            _ => Just::Unknown,
-        }
+    let shape = starts.then(|| crate::analysis::facts::Shape {
+        width: m.line_shape()[0].known(),
+        skips: ["leftskip", "rightskip", "parfillskip"].map(|n| m.glue_parameter(n)),
     });
     // what the list holds before the first character: the indent box, or nothing. A space set as a
     // character first (tagging's fake spaces) may stand before the indent box: then not known.
@@ -2498,8 +2490,8 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     if let Some(indent) = indent {
         text.indents.push((text.at.len() as u32, indent));
     }
-    if let Some(just) = just {
-        text.just.push((text.at.len() as u32, just));
+    if let Some(shape) = shape {
+        text.shapes.push((text.at.len() as u32, shape));
     }
     if let Some(code) = code.and_then(|v| u16::try_from(v).ok()) {
         text.math.push((text.at.len() as u32, code));
