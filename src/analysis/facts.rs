@@ -856,6 +856,7 @@ pub struct Diagnostic {
 pub const SKIPS: &[&str] = &[
     "undecided-condition",
     "undecided-number",
+    "undecided-kind",
     "paths-budget",
     "site-forks-widened",
     "recursion-widened",

@@ -363,7 +363,7 @@ enum Next {
 /// command's state and the paths. Saved in checkpoints.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Drive {
-    outer: (Vec<(usize, usize)>, Vec<Choice>, usize, bool),
+    outer: (Vec<Choice>, Vec<Choice>, usize, bool),
     outer_unit: (Unit, bool),
     nested: bool,
     paths: Paths,
@@ -390,6 +390,11 @@ impl Drive {
 }
 
 impl Machine<'_> {
+    /// Whether the next choice is one a rerun repeats.
+    pub(crate) fn replaying(&self) -> bool {
+        self.script.len() > self.choices.len()
+    }
+
     /// The arm to take at an undecided choice. Every one of `arms` is taken,
     /// each on its own path, by rerunning the command. `None` when the command
     /// may not make more choices, and the caller must handle it another way.
@@ -411,7 +416,7 @@ impl Machine<'_> {
         }
         self.scratch.assumed_arm = false;
         if !needed
-            && self.script.len() <= self.choices.len()
+            && !self.replaying()
             && let Some(arm) = self.page_arm(span, arms)
         {
             self.scratch.assumed_arm = true;
@@ -421,6 +426,11 @@ impl Machine<'_> {
             return None;
         }
         let i = self.choices.len();
+        // A replay that meets another choice than its run did went another way: from here on its choices are new, every
+        // arm of each.
+        if self.script.get(i).is_some_and(|s| (s.arms, s.span) != (arms, span)) {
+            self.script.truncate(i);
+        }
         let scripted = i < self.script.len();
         // Memory is no reason here: it differs between runs, and the hard stop takes it.
         // A cut unwinding to the main loop reads nothing: no choice it
@@ -440,7 +450,7 @@ impl Machine<'_> {
         if !needed && self.hot_site(span) && !scripted && !self.forks_to_summarize(by, span) {
             return None;
         }
-        let arm = self.script.get(i).map_or(0, |s| s.0);
+        let arm = self.script.get(i).map_or(0, |s| s.arm);
         self.out.heat(|h| &mut h.forks, span);
         match self.output_active() {
             true => self.out.output_forks += 1,
@@ -1166,7 +1176,7 @@ impl Machine<'_> {
     }
 
     /// Swaps the running drive's choices with the enclosing command's.
-    fn swap_choices(&mut self, outer: &mut (Vec<(usize, usize)>, Vec<Choice>, usize, bool)) {
+    fn swap_choices(&mut self, outer: &mut (Vec<Choice>, Vec<Choice>, usize, bool)) {
         std::mem::swap(&mut self.script, &mut outer.0);
         std::mem::swap(&mut self.choices, &mut outer.1);
         std::mem::swap(&mut self.runs, &mut outer.2);
@@ -4433,15 +4443,14 @@ fn partner(parked: &[Config], config: &Config, apart: &dyn Fn(&Config, &Config) 
 /// The arms for the next run of a command: the last choice with an arm left
 /// advances to it, and the choices after it start over. With `absent`, the
 /// last choice's arm did not exist, nor does any later one.
-fn next_script(choices: &[Choice], absent: bool) -> Option<Vec<(usize, usize)>> {
-    let mut arms: Vec<(usize, usize)> = choices.iter().map(|c| (c.arm, c.arms)).collect();
+fn next_script(choices: &[Choice], absent: bool) -> Option<Vec<Choice>> {
+    let mut script = choices.to_vec();
     if absent {
-        arms.pop();
+        script.pop();
     }
-    while let Some((arm, count)) = arms.pop() {
-        if arm + 1 < count {
-            let mut script = arms;
-            script.push((arm + 1, count));
+    while let Some(last) = script.pop() {
+        if last.arm + 1 < last.arms {
+            script.push(Choice { arm: last.arm + 1, ..last });
             return Some(script);
         }
     }

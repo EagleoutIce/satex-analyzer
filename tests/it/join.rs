@@ -1126,6 +1126,27 @@ fn a_word_set_on_one_path_and_ended_on_the_other_keeps_its_width() {
     assert!(names.contains(&"Same".to_string()) && !names.contains(&"Apart".to_string()), "{names:?}");
 }
 
+/// Intuition: a box around a letter satex does not know is as wide as some letter, and the letter's `\sfcode` is not
+/// known either. pdfTeX: a width of 7pt or more, a `\spacefactor` of 999 or 1000.
+/// Bug pinned: the letter was looked up in the font by satex's own code for it, found missing, and set as nothing.
+#[test]
+fn an_unknown_letter_of_a_joined_text_is_set_with_an_unknown_width() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex(
+        r"\documentclass{article}
+\begin{document}
+\edef\x{\ifcase\pdfuniformdeviate 3 A\or b\else C\fi}
+\setbox2\hbox{\x\ifnum\spacefactor<1000 \gdef\Capital{}\else\gdef\Small{}\fi}
+\ifdim\wd2>1pt \gdef\Wide{}\fi
+\end{document}",
+    );
+    let names = names(&analysis);
+    let missed: Vec<_> = ["Wide", "Capital", "Small"].into_iter().filter(|n| !names.contains(&n.to_string())).collect();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
 /// Settling keeps every kern a pending character may get: `AV` kerns (14.17pt) where `B\relax V` does not
 /// (14.58pt), so a box under 14.2pt stays possible.
 #[test]

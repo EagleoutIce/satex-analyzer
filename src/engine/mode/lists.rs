@@ -696,7 +696,8 @@ impl Machine<'_> {
             return;
         }
         let font = self.current_font();
-        if let Some((f, shaping)) = font.and_then(|f| Some((f, self.native_shaping(f)?))) {
+        let unknown = char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char);
+        if let Some((f, shaping)) = font.filter(|_| !unknown).and_then(|f| Some((f, self.native_shaping(f)?))) {
             return self.native_char(f, &shaping, c);
         }
         let read = font.map(|f| self.char_font(f));
@@ -704,6 +705,7 @@ impl Machine<'_> {
         if !metrics.has_char(c) {
             return match char::from_u32(c).and_then(crate::engine::tex::unknown_number_chars) {
                 Some(chars) => self.unknown_number_char(c, &metrics, size, chars, count),
+                None if unknown => self.unmetered_char(c),
                 None => self.missing_char(c),
             };
         }

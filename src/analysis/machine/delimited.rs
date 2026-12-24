@@ -214,16 +214,24 @@ impl<'a> Machine<'a> {
             // (balanced) that cannot hold all of the delimiter can only straddle
             // it ([`straddles`]), so it is read on as it is: its most tokens.
             let walked = depth == 0 && self.walked_rest(t);
+            let mut close = None;
             let short = match (depth, self.typed_shape(t)) {
                 _ if walked => None,
-                // one at a time: two close ones may hold it between them
                 (0, Some(_))
                     if !digits_pass
                         && self.may_hold(t, delimiter) == Some(true)
-                        && !self.hides_delimiter(&[t], delimiter)
-                        && straddled.last().is_none_or(|&q| out.len() - q >= delimiter.len()) =>
+                        && !self.hides_delimiter(&[t], delimiter) =>
                 {
-                    Some(self.text_len(t).map_or(usize::MAX, |n| n as usize))
+                    // One at a time: two of them may hold it between them.
+                    close = straddled.last().copied().filter(|&q| {
+                        out.len() - q < delimiter.len() && {
+                            let near = [&out[q.saturating_sub(delimiter.len() - 1)..], &[t]].concat();
+                            let (whole, begun) = self.delimiter_over(&near, delimiter);
+                            whole.max(begun) > 1
+                        }
+                    });
+                    let len = self.text_len(t).map_or(usize::MAX, |n| n as usize);
+                    close.is_none().then_some(len)
                 }
                 _ => None,
             };
@@ -234,6 +242,10 @@ impl<'a> Machine<'a> {
                 && !digits_pass
                 && (self.is_unknown_text(t, first) || (t.cs().is_some() && self.may_hold(t, first) == Some(true)))
                 && (depth == 0 || self.may_hold(t, &[]) != Some(false));
+            if let Some(q) = close.filter(|_| !unknown_text) {
+                fuzzy = fuzzy.or(Some(t.span));
+                unforked.get_or_insert(q);
+            }
             // A rest this call site put back itself: its fork is keyed by (site, rest), so a recursion peeling
             // it passes one loop head, and forced convergence ends it (both arms kept).
             let own_rest = (unknown_text && depth == 0)
@@ -698,13 +710,19 @@ impl<'a> Machine<'a> {
     /// (tex.web § 392): a match of the delimiter over the text, an
     /// unknown token taking any run of tokens its class may be.
     pub(super) fn hides_delimiter(&self, text: &[Token], delimiter: &[Tok]) -> bool {
+        self.delimiter_over(text, delimiter).0 > 0
+    }
+
+    /// The most unknown tokens of `text` that one delimiter may lie over: one that ends in `text`,
+    /// and one that `text` ends in.
+    fn delimiter_over(&self, text: &[Token], delimiter: &[Tok]) -> (u8, u8) {
         let n = delimiter.len();
-        // Delimiter tokens matched so far, and whether an unknown token gave some.
-        let mut open: Vec<(usize, bool)> = Vec::new();
-        let mut depth = 0usize;
+        // Delimiter tokens matched so far, and how many unknown tokens it lies over.
+        let mut open: Vec<(usize, u8)> = Vec::new();
+        let (mut depth, mut whole) = (0usize, 0u8);
         for &x in text {
-            let mut next: Vec<(usize, bool)> = Vec::new();
-            let starts = open.iter().copied().chain([(0, false)]);
+            let mut next: Vec<(usize, u8)> = Vec::new();
+            let starts = open.iter().copied().chain([(0, 0)]);
             match self.hole(x) {
                 None => {
                     match x.tok {
@@ -714,8 +732,7 @@ impl<'a> Machine<'a> {
                     }
                     for (j, u) in starts.filter(|&(j, _)| depth == 0 && x.tok == delimiter[j]) {
                         match j + 1 == n {
-                            true if u => return true,
-                            true => {}
+                            true => whole = whole.max(u),
                             false => next.push((j + 1, u)),
                         }
                     }
@@ -723,7 +740,8 @@ impl<'a> Machine<'a> {
                 Some(_) if depth > 0 => {}
                 Some((class, len, one)) => {
                     let passes = self.digits_pass(x, delimiter);
-                    for (j, _) in starts.filter(|&(j, _)| !passes || j > 0) {
+                    for (j, u) in starts.filter(|&(j, _)| !passes || j > 0) {
+                        let u = u.saturating_add(1);
                         // `q` delimiter tokens from the text of `x`.
                         for q in 0..=n - j {
                             if q > 0 && !class.may_be(delimiter[j + q - 1]) || len.is_some_and(|l| q > l) {
@@ -731,11 +749,11 @@ impl<'a> Machine<'a> {
                             }
                             match (j, j + q == n) {
                                 // It holds it all, or its start ends it.
-                                (_, true) if q > 0 => return true,
+                                (_, true) if q > 0 => whole = whole.max(u),
                                 // Its end begins it.
-                                (0, false) if q > 0 => next.push((q, true)),
+                                (0, false) if q > 0 => next.push((q, u)),
                                 // Wholly inside it.
-                                (1.., false) if q > 0 || !one => next.push((j + q, true)),
+                                (1.., false) if q > 0 || !one => next.push((j + q, u)),
                                 _ => {}
                             }
                         }
@@ -746,7 +764,7 @@ impl<'a> Machine<'a> {
             next.dedup();
             open = next;
         }
-        false
+        (whole, open.iter().map(|o| o.1).max().unwrap_or(0))
     }
 
     /// The texts of unknown `t` that may end in `need` (be it, where

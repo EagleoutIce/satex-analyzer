@@ -1824,6 +1824,18 @@ fn a_name_built_with_csname_is_not_an_unused_definition() {
     assert!(found.iter().any(|f| f.contains("literal")), "a written name is still reported: {found:?}");
 }
 
+/// Intuition: a macro defined one way or the other by a test nobody can decide is used by its first call, whichever it
+/// is. Bug pinned: the call read satex's joined text and linked neither definition, so both were called unused.
+#[test]
+fn each_definition_an_undecided_test_makes_is_used_by_the_call() {
+    let source = "\\documentclass{article}\n\\ifnum\\pdfuniformdeviate 2=0 \\newcommand\\status{draft}\\else\n\
+                  \\newcommand\\status{final}\\fi\n\\newcommand\\unused{u}\n\\typeout{Status \\status}\n\
+                  \\begin{document}\nx\n\\end{document}\n";
+    let Some(doc) = with_files("joined-definition", source, &[]) else { return };
+    let found = findings(&doc.analysis, "unused-definition");
+    assert!(found.len() == 1 && found[0].contains("unused"), "{found:?}");
+}
+
 /// Intuition: what a used macro's text names is used, on the branch the run took. The kernel's texts cannot name a
 /// document's macro, so the rule does not walk them. Pins that a kernel name the document gave a new text is not taken
 /// for one of those: `\today`, redefined and used, names `\never` on a branch no run takes, while `\unused` is named

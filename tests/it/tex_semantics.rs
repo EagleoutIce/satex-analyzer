@@ -941,6 +941,39 @@ fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
     );
 }
 
+/// Intuition: TeX also reads a name's kind where it does not expand it: in skipped text, to find `\outer` or `#`, and in
+/// `\ifdefined`. Where a join left the name several meanings, each of them counts.
+/// Bug pinned: one meaning or none stood for all. A set past its limit was surely defined.
+#[test]
+fn a_kind_read_sees_every_meaning_of_a_name() {
+    let rows: [(&str, String, &[&str]); 7] = [
+        ("ten texts or none", r"\n=\pdfuniformdeviate 11 \relax \ifcase\n\def\q{\relax}\or\def\q{a\relax}\or\def\q{b\relax}\or\def\q{c\relax}\or\def\q{d\relax}\or\def\q{e\relax}\or\def\q{f\relax}\or\def\q{g\relax}\or\def\q{h\relax}\or\def\q{i\relax}\fi\edef\R{\ifdefined\q d\else u\fi}".into(), &["d", "u"]),
+        ("the same by its name", r"\n=\pdfuniformdeviate 11 \relax \ifcase\n\def\q{\relax}\or\def\q{a\relax}\or\def\q{b\relax}\or\def\q{c\relax}\or\def\q{d\relax}\or\def\q{e\relax}\or\def\q{f\relax}\or\def\q{g\relax}\or\def\q{h\relax}\or\def\q{i\relax}\fi\edef\R{\ifcsname q\endcsname d\else u\fi}".into(), &["d", "u"]),
+        ("skipped text ends at a name that may be \\fi", r"\def\R{e}\def\m{\let\q\fi}\let\q\relax\ifnum\n=0 \m\fi\iffalse\q\def\R{c}\fi".into(), &["c", "e"]),
+        ("or at one that may be \\else", r"\def\R{e}\def\m{\let\q\else}\let\q\relax\ifnum\n=0 \m\fi\iffalse\q\def\R{c}\fi".into(), &["c", "e"]),
+        ("or at one that may be \\or", r"\def\m{\let\q\or}\let\q\relax\ifnum\n=0 \m\fi\ifcase1 \q\def\R{b}\or\def\R{c}\fi".into(), &["b", "c"]),
+        ("an argument with a name that may be \\outer", r"\ifnum\n=0 \def\o{\outer}\else\def\o{}\fi\o\def\l{}\def\R{f}\def\g#1{\def\R{g}}\g{\l}".into(), &["f", "g"]),
+        ("a name that may be a parameter character", r"\ifnum\n=0 \let\h=#\else\let\h=x\fi\def\R{u}\def\j\h1{\def\R{[\h1]}}\j x1".into(), &["[x]", "u"]),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
+/// Intuition: in an `\edef` a name of several meanings may take what stands behind it: arguments, or the token after
+/// `\noexpand`. Each meaning is then a path of its own.
+/// Bug pinned: the name became unknown text, or each text was expanded alone, and what it would have taken stayed.
+#[test]
+fn an_expanding_scan_reads_on_with_each_meaning() {
+    let rows: [(&str, String, &[&str]); 6] = [
+        ("two macros with arguments", r"\def\a#1#2{#1}\def\b#1#2{#2}\ifnum\n=0 \let\p\a\else\let\p\b\fi\edef\R{\p{A}{B}}".into(), &["A", "B"]),
+        ("a text that ends in \\noexpand", r"\def\e{}\def\x{X}\def\z{\x}\edef\p{\ifnum\n=0 \noexpand\noexpand\fi}\edef\y{\p\x}\edef\R{\ifx\y\z e\else n\fi}".into(), &["e", "n"]),
+        ("\\noexpand or an empty macro", r"\def\e{}\def\x{X}\def\z{\x}\ifnum\n=0 \let\p\noexpand\else\let\p\e\fi\edef\y{\p\x}\edef\R{\ifx\y\z e\else n\fi}".into(), &["e", "n"]),
+        ("\\protected on one path", r"\def\e{}\def\x{X}\def\z{\x}\ifnum\n=0 \protected\def\x{X}\fi\edef\y{\x}\edef\R{\ifx\y\z e\else n\fi}".into(), &["e", "n"]),
+        ("\\number or an empty macro", r"\def\e{}\def\x{X}\def\z{\x}\ifnum\n=0 \let\p\number\else\let\p\e\fi\edef\R{\p007}".into(), &["007", "7"]),
+        ("a macro without a parameter on one path", r"\ifnum\n=0 \def\p#1{}\else\def\p{}\fi\edef\R{\p ab}".into(), &["ab", "b"]),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
 /// Intuition: an `\ifcase` nobody can decide takes each arm some value picks, read as if the others were not there.
 /// Bugs pinned: the values that pick the letter arms were bounded by the last letter although they also pick `\else`;
 /// an arm was read with the categories from before its own `\catcode`; an `\else` of the conditional still open in the
@@ -986,6 +1019,62 @@ fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
         ),
         ("a test open in the number, letters", r"\edef\R{\ifcase\n\if aax\fi\or b\else c\fi}".into(), &["x", "b", "c"]),
         ("the number's test takes its else", r"\edef\R{\ifcase\n\if ab \else y\fi\or b\else c\fi}".into(), &["y", "b", "c"]),
+    ];
+    texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
+}
+
+/// Intuition: a token satex keeps for one of several texts is each of them to every command that reads it.
+/// Bugs pinned: `\uppercase` left such a token as it was; a delimiter that begins in one printed number and ends after
+/// the next was missed; the replays of `\ifcsname` over several names did not part as the first run did, so a name was
+/// never tested. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn a_token_of_several_texts_is_read_as_each_of_them() {
+    let rows: [(&str, String, &[&str]); 9] = [
+        (
+            "case shift",
+            r"\edef\t{\ifnum\n<5 a\else b\fi}\uppercase\expandafter{\expandafter\def\expandafter\R\expandafter{\t}}".into(),
+            &["A", "B"],
+        ),
+        (
+            "case shift of one of them",
+            r"\edef\t{\ifnum\n<5 a\else b\fi}\lccode`a=`z \lowercase\expandafter{\expandafter\def\expandafter\R\expandafter{\t A}}".into(),
+            &["za", "ba"],
+        ),
+        (
+            "case shift of digits",
+            r"\edef\t{\number\n}\lccode`1=`+ \lowercase\expandafter{\expandafter\def\expandafter\R\expandafter{\t}}".into(),
+            &["+", "7"],
+        ),
+        (
+            "delimiter over a printed dimension",
+            r"\lccode`!=`p \lowercase{\def\q#1.0!#2\relax{\edef\R{\ifx\relax#2\relax0\else1\fi}}\def\c{\expandafter\q\the\dimen0 .0!\relax}}\dimen0=\n pt \divide\dimen0 by 2 \c".into(),
+            &["0", "1"],
+        ),
+        (
+            "ifcsname of three names",
+            r"\def\kA{}\def\R{0}\ifcsname k\ifcase\n A\or B\else C\fi\endcsname\def\R{1}\fi".into(),
+            &["0", "1"],
+        ),
+        (
+            "ifcsname of four names",
+            r"\def\kC{}\def\R{0}\ifcsname k\ifcase\n A\or B\or C\else D\fi\endcsname\def\R{1}\fi".into(),
+            &["0", "1"],
+        ),
+        (
+            "csname of four names",
+            r"\def\kA{\def\R{1}}\def\kB{\def\R{2}}\def\kC{\def\R{3}}\def\R{0}\csname k\ifcase\n A\or B\or C\else D\fi\endcsname".into(),
+            &["0", "1", "2", "3"],
+        ),
+        (
+            "keyword of a glue",
+            r"\edef\t{\ifnum\n<5 pt\else\fi}\dimen0=1\t\relax \skip0=1pt plus 1fi\t l\relax\edef\R{\the\gluestretchorder\skip0}".into(),
+            &["1"],
+        ),
+        (
+            "keyword of a box",
+            r"\edef\t{\ifnum\n<5 pt\else\fi}\dimen0=1\t\relax \setbox0\hbox t\t o 5pt{}\edef\R{\ifdim\wd0=5pt 1\else0\fi}".into(),
+            &["1"],
+        ),
     ];
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
 }

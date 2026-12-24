@@ -468,7 +468,9 @@ impl Machine<'_> {
             for t in self.tokenize_line(&line, from.unwrap_or(span), from.is_some()) {
                 // tex.web § 336: an `\outer` macro ends the definition: a space stands
                 // for it, and a `}` is inserted.
-                if let Some(outer) = self.outer_name(t) {
+                let outer = self.outer_name(t);
+                let parted = outer.is_some_and(|s| self.part_kind(s, t.span, crate::engine::env::outer_macro));
+                if let Some(outer) = if parted { self.outer_name(t) } else { outer } {
                     let text = format!(
                         "Forbidden control sequence found while scanning definition of \\{}: \\{} is \\outer",
                         self.name(name),

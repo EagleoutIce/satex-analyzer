@@ -452,7 +452,10 @@ impl<'a> Machine<'a> {
             let Self { input, catcodes, end_line, par, out, own_files, .. } = self;
             match input.last_mut() {
                 None => return None,
-                Some(Frame::Boundary) => return None,
+                Some(Frame::Boundary) => {
+                    self.scratch.ran_out += 1;
+                    return None;
+                }
                 Some(Frame::Returned(_)) => {
                     if let Some(t) = self.pop_returned() {
                         return Some(t);
@@ -678,6 +681,12 @@ impl<'a> Machine<'a> {
         let end_template = self.end_template_read(token);
         let sym = self.outer_name(token);
         if sym.is_none() && !end_template {
+            return None;
+        }
+        if let Some(sym) = sym
+            && self.part_kind(sym, token.span, crate::engine::env::outer_macro)
+            && self.outer_name(token).is_none()
+        {
             return None;
         }
         self.forbidden_outer(token, sym)

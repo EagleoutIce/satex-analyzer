@@ -20,7 +20,9 @@ impl<'a> Machine<'a> {
         self.input.push(Frame::Boundary);
         let base = self.input.len();
         self.push_tokens(toks);
+        let ran_out = self.scratch.ran_out;
         let out = f(self, base);
+        self.scratch.ran_out = ran_out;
         while self.input.len() >= base {
             self.pop_frame();
         }
@@ -868,8 +870,9 @@ impl<'a> Machine<'a> {
 
     /// One of several texts met in an expanding scan, where one holds a token that expands: each text expands on its own
     /// (tex.web § 477 expands what an expansion leaves), and one result goes to `out`, on this path. `false` where none
-    /// expands: the token stands for the texts as they are. A text whose expansion reads past its end is unknown text, as
-    /// is one met again in its own expansion (a joined `\a` one of whose texts leads to `\a`).
+    /// expands: the token stands for the texts as they are. Where one's expansion reads past its end (`\noexpand`, a
+    /// macro's arguments) it acts on what stands behind: a path per text. A text met again in its own expansion (a joined
+    /// `\a` one of whose texts leads to `\a`) is unknown text.
     fn expand_members(&mut self, t: Token, out: &mut Vec<Token>) -> bool {
         let expands = |m: &Self, t: &Token| t.cs().is_some_and(|sym| m.expandable_meaning(&m.env.meaning(sym)));
         if !self.one_of_members(t).is_some_and(|texts| texts.iter().any(|x| x.iter().any(|t| expands(self, t)))) {
@@ -880,9 +883,15 @@ impl<'a> Machine<'a> {
             out.push(self.unknown_text(Unk::Any, t.span));
             return true;
         };
-        let mut expanded: Vec<Rc<[Token]>> =
-            opened.texts.iter().map(|x| Rc::from(self.expand_member(x.clone()))).collect();
+        let expanded: Option<Vec<Rc<[Token]>>> =
+            opened.texts.iter().map(|x| self.expand_member(x.clone()).map(Rc::from)).collect();
         drop(opened);
+        let Some(mut expanded) = expanded else {
+            if !self.split_one_of(t) {
+                self.end_expansion(t.cs().unwrap_or(self.unknown), t.span, out);
+            }
+            return true;
+        };
         expanded.dedup();
         match expanded.len() {
             1 => out.extend(expanded[0].iter().copied()),
@@ -892,16 +901,19 @@ impl<'a> Machine<'a> {
     }
 
     /// `text` expanded on its own, on this path, as [`Machine::expand_tokens`] without
-    /// parting paths: unknown text where it reads past its end.
-    fn expand_member(&mut self, text: Rc<[Token]>) -> Vec<Token> {
-        let Some(at) = text.first().map(|t| t.span) else { return Vec::new() };
-        let gaps = (self.gaps_raised, self.scratch.lists_ended);
+    /// parting paths: `None` where it reads past its end.
+    fn expand_member(&mut self, text: Rc<[Token]>) -> Option<Vec<Token>> {
+        let Some(at) = text.first().map(|t| t.span) else { return Some(Vec::new()) };
+        let (gaps, ended, mut past) = (self.gaps_raised, self.scratch.lists_ended, false);
         let outer = std::mem::replace(&mut self.scratch.member, true);
         let out = self.within_boundary(text, |m, base| {
             let mut out = Vec::new();
             while m.input.len() >= base {
                 let Some(token) = m.read(false) else { break };
-                if !m.expand_into(token, &mut out) {
+                let ran_out = m.scratch.ran_out;
+                let on = m.expand_into(token, &mut out);
+                past |= m.scratch.ran_out != ran_out;
+                if past || !on {
                     break;
                 }
                 if m.text_full(out.len()) {
@@ -912,10 +924,47 @@ impl<'a> Machine<'a> {
             out
         });
         self.scratch.member = outer;
-        if (self.gaps_raised, self.scratch.lists_ended) != gaps {
-            return vec![self.unknown_text(Unk::Any, at)];
+        if past || self.scratch.lists_ended != ended {
+            return None;
         }
-        out
+        Some(if self.gaps_raised == gaps { out } else { vec![self.unknown_text(Unk::Any, at)] })
+    }
+
+    /// An expanding scan met a name of several meanings, or an unknown one, that may read on in what stands behind it,
+    /// and no path may part. An expansion assigns nothing, so all the scan still makes is unknown text.
+    #[cold]
+    fn end_expansion(&mut self, sym: Sym, span: Span, out: &mut Vec<Token>) {
+        self.approximated = true;
+        if self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
+            let name = match self.out.interner.own(sym) {
+                true => "one of several texts".to_string(),
+                false => self.out.interner.cs(sym).to_string(),
+            };
+            let message = format!("{name} may take what stands behind it: the rest of this expansion is unknown text");
+            self.note_gap_with("unexpanded-name", sym, span, Severity::Imprecision, message);
+        }
+        out.push(self.unknown_text(Unk::Any, span));
+        match self.scans.iter().rposition(|a| a.text) {
+            Some(scan) if self.cfg.arm_joins => self.scan_stop = Some(scan),
+            _ => self.widen_around(),
+        }
+    }
+
+    /// Whether a name a join left several meanings stays as it is in an expanding scan with each of them
+    /// (tex.web § 477, e-TeX's `\protected`).
+    fn stays_in_scan(&self, sym: Sym) -> bool {
+        let stays = |m: &Meaning| match m {
+            Meaning::Macro(d) => d.protected && !self.pdf_string,
+            m => self.unexpandable_meaning(m),
+        };
+        self.env.slot(sym).and_then(|b| b.may.as_deref()).is_some_and(|may| may.iter().all(stays))
+    }
+
+    /// Whether each meaning a join left `sym` expands to a text of its own in an expanding scan.
+    fn texts_in_scan(&self, sym: Sym) -> bool {
+        let expands = |m: &Meaning| m.as_macro().is_some_and(|d| !d.protected || self.pdf_string);
+        self.joined_texts(sym).is_some()
+            && self.env.slot(sym).and_then(|b| b.may.as_deref()).is_some_and(|may| may.iter().all(expands))
     }
 
     /// One token of an expanding scan (tex.web § 477): an expandable one is expanded, anything else is appended to `out`.
@@ -967,8 +1016,13 @@ impl<'a> Machine<'a> {
                     out.push(token)
                 }
             }
-            Meaning::Unknown if self.joined_unexpandable(sym) => out.push(token),
+            Meaning::Unknown if self.stays_in_scan(sym) => out.push(token),
             Meaning::Unknown if self.is_unknown_marker(sym) => out.push(self.unknown_text(Unk::Any, token.span)),
+            // One that takes arguments, a primitive or a `\protected` macro acts on what stands behind it.
+            Meaning::Unknown if !self.texts_in_scan(sym) => match self.split_meaning(sym, token.span) {
+                true => self.unread(token),
+                false => self.end_expansion(sym, token.span, out),
+            },
             Meaning::Unknown => {
                 self.approximated = true;
                 let text = self.one_of_texts(sym, token.span);
@@ -984,7 +1038,7 @@ impl<'a> Machine<'a> {
                 }
                 out.push(text);
             }
-            Meaning::Undefined if self.may_be_defined(sym) => out.push(self.unknown_text(Unk::Any, token.span)),
+            Meaning::Undefined if self.may_be_defined(sym) => self.end_expansion(sym, token.span, out),
             // Kept, `\edef\x{\x}` would make `\x` its own text.
             Meaning::Undefined => self.undefined(sym, token.span, false),
             // `\unexpanded{…}` contributes its group unexpanded, which is what `\edef` stores (eTeX manual § 3.4).

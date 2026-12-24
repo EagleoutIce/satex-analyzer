@@ -217,11 +217,8 @@ impl<'a> Machine<'a> {
             let on = self.force_reference(by, span);
             self.parted_by = Some(ControlDep { on, taken: arm == 0 });
         }
-        // A replay meeting fewer arms than its script names: that arm is gone,
-        // its siblings cover the rest. An arm that cannot be entered is refuted alone.
-        if arm >= arms {
-            self.no_arm();
-        } else if !enter(self, arm) {
+        // An arm that cannot be entered is refuted alone.
+        if !enter(self, arm) {
             self.refute();
         }
         true
@@ -257,16 +254,34 @@ impl<'a> Machine<'a> {
     /// or be compared: a path per meaning, on which the name has that one.
     /// Paths part where the meanings act differently.
     pub fn split_meaning(&mut self, sym: Sym, span: Span) -> bool {
-        self.split_meaning_by(sym, span, |_, _| None)
+        self.split_meaning_by(sym, span, |_, _| None::<bool>)
+    }
+
+    /// Parts the path where the meanings a join left `sym` differ in `kind`, which TeX reads here without expanding
+    /// `sym`: skipped text, a scan for `\outer`, a definition's `#`. `false` where they do not or no path may part.
+    /// The last is said, since the read then takes one kind for all.
+    #[cold]
+    pub(crate) fn part_kind<K: PartialEq>(&mut self, sym: Sym, span: Span, kind: impl Fn(&Meaning) -> K) -> bool {
+        if !self.env.apart(sym, &kind) {
+            return false;
+        }
+        if self.needed(true, |m| m.split_meaning_by(sym, span, |_, m| Some(kind(m)))) {
+            return true;
+        }
+        self.approximated = true;
+        let name = self.out.interner.cs(sym).to_string();
+        let message = format!("{name} has several meanings that act differently where it is read here. One is assumed");
+        self.diagnose(Severity::Assumption, "undecided-kind", span, message);
+        false
     }
 
     /// [`Machine::split_meaning`] with a path per class of meanings `class`
     /// puts alike (an `\\ifx` answer). Unclassed meanings (`None`) each part alone.
-    pub(crate) fn split_meaning_by(
+    pub(crate) fn split_meaning_by<K: PartialEq>(
         &mut self,
         sym: Sym,
         span: Span,
-        class: impl Fn(&Self, &Meaning) -> Option<bool>,
+        class: impl Fn(&Self, &Meaning) -> Option<K>,
     ) -> bool {
         // A name with its own meaning may otherwise be undefined: it reads that
         // meaning ([`crate::engine::env`]'s one-sided join), unless `\ifx`,
@@ -279,7 +294,7 @@ impl<'a> Machine<'a> {
         // A one-of token keeps its meanings: refined, `text*` would call
         // itself forever.
         let one_of = self.name(sym).strip_prefix(UNKNOWN_NAME).is_some_and(|n| n.starts_with(explore::ONE_OF));
-        let mut classes: Vec<(Option<bool>, Vec<Meaning>)> = Vec::new();
+        let mut classes: Vec<(Option<K>, Vec<Meaning>)> = Vec::new();
         for m in may.iter() {
             let c = class(self, m);
             match classes.iter_mut().find(|(k, _)| c.is_some() && *k == c) {

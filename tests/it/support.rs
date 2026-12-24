@@ -579,7 +579,7 @@ pub fn last_body(analysis: &Analysis, name: &str) -> String {
 
 /// Whether `name` has a meaning on every path `analysis` ended with.
 pub fn defined(analysis: &Analysis, name: &str) -> bool {
-    analysis.interner.lookup(name).is_some_and(|sym| analysis.env.surely_defined(sym))
+    analysis.interner.lookup(name).is_some_and(|sym| analysis.env.defined(sym) == Some(true))
 }
 
 /// `1` where `name` is defined on every path, `?` on some, `0` on none.

@@ -380,17 +380,10 @@ impl Machine<'_> {
         alike(each?.into_iter())
     }
 
-    /// Whether `sym` is defined, `None` where its meanings differ in that or
-    /// a family write may have defined it: no path parts.
-    fn defined_unsplit(&mut self, sym: Sym) -> Option<bool> {
-        let defined = match self.env.slot(sym).and_then(|b| b.may.clone()) {
-            Some(may) => {
-                self.env.note_read(sym, crate::engine::env::ReadKind::Defined);
-                alike(may.iter().map(|m| !matches!(m, Meaning::Undefined)))
-            }
-            None => Some(self.env.is_defined(sym)),
-        };
-        defined.filter(|defined| *defined || !self.may_be_defined(sym))
+    /// [`Env::defined`](crate::engine::env::Env::defined), `None` too where a family write may have
+    /// defined `sym`: no path parts.
+    pub(crate) fn defined_unsplit(&self, sym: Sym) -> Option<bool> {
+        self.env.defined(sym).filter(|defined| *defined || !self.may_be_defined(sym))
     }
 
     /// The meaning `\ifx` compares: tex.web § 358 reads a token behind a

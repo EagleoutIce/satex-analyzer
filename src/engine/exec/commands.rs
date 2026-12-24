@@ -588,7 +588,13 @@ impl Machine<'_> {
     /// tex.web § 479: a `#` in a body must be followed by `#` or a parameter number.
     /// Otherwise TeX says so and keeps the `#` as a character.
     pub(super) fn check_parameters(&mut self, name: Sym, body: &[Token], arity: u8) {
-        let param = |m: &Self, t: &Token| t.is_cat(Catcode::Param) || t.cs().is_some_and(|s| m.means_param(s));
+        // A name that is a parameter character on some paths only: a path each.
+        let param = |m: &mut Self, t: &Token| {
+            t.is_cat(Catcode::Param)
+                || t.cs().is_some_and(|s| {
+                    m.means_param(s) && !(m.part_kind(s, t.span, crate::engine::env::param_char) && !m.means_param(s))
+                })
+        };
         let mut i = 0;
         while i < body.len() {
             if param(self, &body[i]) {
@@ -695,7 +701,21 @@ impl Machine<'_> {
                 Some(t) => pattern.push(t),
             }
         }
-        let (parameter_text, misnumbered) = ParameterText::parse(&pattern, |sym| self.means_param(sym));
+        let (parameter_text, misnumbered) = loop {
+            let apart = std::cell::Cell::new(None);
+            let parsed = ParameterText::parse(&pattern, |sym| {
+                let param = self.means_param(sym);
+                if param && self.env.apart(sym, crate::engine::env::param_char) {
+                    apart.set(Some(sym));
+                }
+                param
+            });
+            // Parted, the name has one kind here, and the text is read again.
+            match apart.get() {
+                Some(sym) if self.part_kind(sym, span, crate::engine::env::param_char) => {}
+                _ => break parsed,
+            }
+        };
         if let Some(at) = misnumbered {
             let text = if parameter_text.arity < 9 {
                 "Parameters must be numbered consecutively"

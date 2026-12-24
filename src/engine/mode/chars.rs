@@ -98,15 +98,28 @@ impl Machine<'_> {
         let sf = n.space_factor;
         n.widen(true);
         n.space_factor = self.space_factor_after(c, sf);
-        n.pushed(Last::Char(None));
+        // An unknown character may be one the font lacks, or its `\hyphenchar` (§ 1039).
+        if char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char) {
+            n.para.breakpoints = u32::MAX;
+            n.perhaps(Last::Char(None));
+        } else {
+            n.pushed(Last::Char(None));
+        }
         *self.natural = Some(n);
     }
 
     /// tex.web § 1034 `adjust_space_factor`.
     pub(super) fn space_factor_after(&mut self, c: u32, sf: Option<i64>) -> Option<i64> {
-        // A `\sfcode` satex could not follow leaves the space factor unknown.
-        let code =
-            self.char_code_known(crate::engine::builtins::CodeTable::Space, char::from_u32(c).unwrap_or('\0'))?;
+        let c = char::from_u32(c).unwrap_or('\0');
+        let mut code = |c| self.char_code_known(crate::engine::builtins::CodeTable::Space, c);
+        // A `\sfcode` satex could not follow, or one of several, leaves the space factor unknown.
+        let code = if crate::engine::tex::is_unknown_char(c) {
+            let mut codes = crate::engine::tex::unknown_number_chars(c)?.chars().map(code);
+            let first = codes.next()??;
+            codes.all(|code| code == Some(first)).then_some(first)?
+        } else {
+            code(c)?
+        };
         adjust_space_factor(code, sf)
     }
 

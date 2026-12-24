@@ -65,7 +65,7 @@ The bounded set is `OneOf` for every kind (below). Code that does not inspect th
 - **Typed digits as a delimiter token** (pgfmath's `\pgfmath@in@{#1}{+-+0-0}` defines `##1#1##2##3\stop` over a printed integer part) match a digit of the text where the number is that digit: one token matches one character (tex.web § 392). A number that cannot be the digit does not match, with no path. Else a path each way, and each knows the number: the digit where it matched, without it where it did not (an end of the interval moves in, an inner 0 is excluded). So the second `0` of `+-+0-0` is decided, and pgfmath's `int` of an interval dimension is one choice, not three (`digit_delimiter`).
 - **A register of an interval number** (`\newcount` while `\count10` is an interval) keeps the interval for `\meaning`, which prints it as typed digits. `\meaning` of a macro holding typed digits gives them back as they are, like `\string`: they are category 12 (tex.web § 465). So a spec sanitized with `\meaning` (xcolor's `\XC@edef`) keeps its bound.
 - **Typed digits then a one-of** (`\strip@pt`'s fraction): a scan splits the one-of per text where each is read in full or ends the digits. A text with unknown digit characters (a printed dimension's fraction) is read in full too, so a one-of of printed dimensions keeps each one's bounds instead of reading as any number. Other unknown text after them may be more digits, so the number reads on and is unknown.
-- **An undecided `\ifcase` whose arms are one character each** (`\alphalph`'s letters, l3int's hex digits) takes no path: the arm is one one-of token over the characters the selector may pick, and the conditional stays open behind it until its `\fi`, as TeX leaves an arm with its closer behind (tex.web § 509). l3int's `\exp_after:wN \exp_after:wN \if_case:w` expands that closer next. Arms of commands, an empty arm and arms of several characters stay paths: one token would stand where TeX has none or several. In a paragraph the token is typeset as text of its class (`characters_in_a_paragraph`).
+- **An undecided `\ifcase` whose arms are one character each** (`\alphalph`'s letters, l3int's hex digits) takes no path: the arm is one one-of token over the characters the selector may pick, and the conditional stays open behind it until its `\fi`, as TeX leaves an arm with its closer behind (tex.web § 509). The arms are looked at first and then read again from the file, so an arm's own `\catcode` governs its rest. l3int's `\exp_after:wN \exp_after:wN \if_case:w` expands that closer next. Arms of commands, an empty arm and arms of several characters stay paths: one token would stand where TeX has none or several. In a paragraph the token is typeset as text of its class (`characters_in_a_paragraph`).
 - **Token lists** past the set keep their frame: pgfmath's operand stacks with different tops join to one stack whose top is typed digits, so a delimited pop still finds its braces.
 
 ## Sets of values
@@ -116,7 +116,7 @@ Code table entries (`\lccode`, `\uccode`, `\sfcode`, `\mathcode`, `\delcode`, te
 
 - A ⟨number⟩ that is one of several characters reads as their hull plus the exact set (`abs_exact`, [`src/engine/scan.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/scan.rs)).
 - A set with an invalid member, or any set for `\mathcode`, becomes `Unknown`.
-- `\lowercase`/`\uppercase` (tex.web § 1288) turn a character with a few possible codes into one token for the shifted characters, categories kept. An unknown code gives unknown text.
+- `\lowercase`/`\uppercase` (tex.web § 1288) turn a character with a few possible codes into one token for the shifted characters, categories kept. An unknown code gives unknown text. Of a one-of token each text is shifted. Typed text keeps its length and widens to what its characters may shift to: letters stay letters, a digit or other character may become any of category 12 (a hex class is lost). Digits whose codes shift none of them stay the same text.
 
 ## Colors
 
@@ -131,13 +131,15 @@ After a join of paths that disagree, a `Binding` ([`src/engine/env.rs`](https://
 
 | Operation | What it does |
 | --- | --- |
-| `\ifx`, `\ifdefined` | decided when every member agrees |
+| `\ifx`, `\ifdefined`, `\ifcsname` | decided when every member agrees. A meaning past `limits.meaning_set` may be undefined too, so these leave it open. |
 | `\meaning` | one path per meaning, also where the name is undefined on some path. Where no path may part, it prints unknown text. |
-| execute | splits the run into one path per meaning, `limits.meaning_splits` levels deep. Deeper, or inside an `\edef`, the meaning is unknown. |
+| execute | splits the run into one path per meaning, `limits.meaning_splits` levels deep. Deeper, the meaning is unknown. |
+| its kind is read, not its meaning: skipped text (a conditional, `\else`, `\or`, `\fi`), a scan that forbids `\outer`, the `#` of a definition | one path per kind where the members differ (`part_kind`). Where no path may part, one kind is assumed (`undecided-kind`, an assumption). |
 | read by a scan that expands (a number, a keyword such as `plus`, an `\if` operand, the `{` of a box) | one path per meaning too, where a member may expand (tex.web § 380). Where no path may part, a value is unknown and any other scan reports `unexpanded-name`. |
 | `\ifx` against one meaning | splits by answer, each side keeping the members that give it |
 | `\if`, `\ifcat` | each member gives its operand, behind `\noexpand` too: a character its code and category, any other meaning a control sequence, and an active character that `\noexpand` keeps from expanding itself (tex.web § 506). Decided when every member agrees. Without `\noexpand` an expandable member parts a path per meaning, as in the row above. |
-| expand (`\expandafter`, `\edef`) | a set of meanings none of which expands (fonts, `\relax`, registers) keeps the token as it is |
+| expand (`\expandafter`, `\edef`) | a set of meanings none of which expands (fonts, `\relax`, registers, in an `\edef` `\protected` macros) keeps the token as it is |
+| expand in an `\edef`, `\write` or `\expanded` | parameterless macros whose texts end their expansion inside themselves give one token for their results. Else (a parameter, a primitive, `\protected` on one path, a text ending in `\noexpand`) a member acts on what stands behind the name: a path per member, joined at the end of the text. Where no path may part, and for a name of any meaning, the rest of the text is unknown (`end_expansion`). |
 | `\let` | copies the whole set |
 | format cache | stores the set with the meaning: installed without it, a kernel name such as LuaLaTeX's `para/end` hook would be unknown, and a maybe-undefined one certainly defined |
 | widening | only where a later pass runs from the join, see the list below |

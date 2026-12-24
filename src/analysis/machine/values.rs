@@ -380,7 +380,7 @@ impl<'a> Machine<'a> {
             if let Some(log) = &mut self.skip_log {
                 log.push(t);
             }
-            match nesting.feed(self.cond_prim(t)) {
+            match nesting.feed(self.skipped_prim(t)) {
                 Some(Primitive::Fi) => found = Some((Primitive::Fi, t.span)),
                 Some(kind) if !to_fi => found = Some((kind, t.span)),
                 _ => continue,
@@ -389,6 +389,19 @@ impl<'a> Machine<'a> {
         }
         self.take_reads(&toks[at..at + n]);
         found
+    }
+
+    /// [`Machine::cond_prim`] of a token being skipped, a path per kind where a join left it several.
+    #[inline]
+    fn skipped_prim(&mut self, t: Token) -> Option<Primitive> {
+        let prim = self.cond_prim(t);
+        if CondDepth::role(prim) != 0
+            && let Some(sym) = self.name_of(t)
+            && self.part_kind(sym, t.span, crate::engine::env::skip_role)
+        {
+            return self.cond_prim(t);
+        }
+        prim
     }
 
     /// What skipped text sees of `t` (tex.web § 494): only what names a meaning, by [`Env::skip_prim`].
@@ -459,7 +472,7 @@ impl<'a> Machine<'a> {
                 self.unread(Token::new(Tok::Cs(marker), t.span));
                 return Some((Primitive::Fi, t.span));
             }
-            match nesting.feed(self.cond_prim(t)) {
+            match nesting.feed(self.skipped_prim(t)) {
                 Some(Primitive::Fi) => return Some((Primitive::Fi, t.span)),
                 Some(kind) if !to_fi => return Some((kind, t.span)),
                 _ => {}

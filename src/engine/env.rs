@@ -113,6 +113,15 @@ impl Clone for Binding {
 }
 
 impl Binding {
+    /// Whether `test` holds for one of the meanings it may have.
+    #[inline]
+    fn any(&self, test: impl Fn(&Meaning) -> bool) -> bool {
+        match &self.may {
+            None => test(&self.meaning),
+            Some(may) => may.iter().any(test),
+        }
+    }
+
     pub fn new(meaning: Meaning, def: NodeId) -> Self {
         Self { meaning, value: Value::Unknown, defs: smallvec::smallvec![def], certain: true, global: false, may: None }
     }
@@ -696,6 +705,21 @@ impl MemoMark {
     }
 }
 
+/// Whether `m` is an `\outer` macro (tex.web § 336).
+pub fn outer_macro(m: &Meaning) -> bool {
+    matches!(m, Meaning::Macro(m) if m.outer)
+}
+
+/// Whether `m` is a parameter character (tex.web § 476).
+pub fn param_char(m: &Meaning) -> bool {
+    matches!(m, Meaning::Char(_, crate::engine::tex::Catcode::Param))
+}
+
+/// What skipped text sees of `m` (tex.web § 494).
+pub fn skip_role(m: &Meaning) -> u8 {
+    crate::analysis::machine::CondDepth::role(m.prim())
+}
+
 /// A binding's kind: `\outer` macro, primitive, and 0 undefined, 1 unknown, 2 other, 3 a parameter character.
 pub type Kind = (bool, Option<crate::engine::builtins::Primitive>, u8);
 
@@ -705,7 +729,7 @@ pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
         None => Some((false, None, 0)),
         Some(b) if b.may.is_some() || !b.certain => None,
         Some(b) => Some((
-            matches!(&b.meaning, Meaning::Macro(m) if m.outer),
+            outer_macro(&b.meaning),
             b.meaning.prim(),
             match b.meaning {
                 Meaning::Undefined => 0,
@@ -2263,27 +2287,36 @@ impl Env {
     }
 
     /// Whether `sym` means an `\outer` macro (tex.web § 336, checked for every token read).
-    /// Not a read of the meaning.
+    /// Not a read of the meaning. One of several meanings is enough ([`Env::apart`]).
     pub fn is_outer(&self, sym: Sym) -> bool {
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log_kind(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
+        self.memo_log_kind(sym.0).is_some_and(|b| b.any(outer_macro))
     }
 
     /// Whether `sym` is `\let` to a parameter character, which a definition's scan reads as `#` (tex.web § 476).
-    /// Not a read of the meaning.
+    /// Not a read of the meaning. One of several meanings is enough ([`Env::apart`]).
     pub fn is_param_char(&self, sym: Sym) -> bool {
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log_kind(sym.0)
-            .is_some_and(|b| matches!(b.meaning, Meaning::Char(_, crate::engine::tex::Catcode::Param)))
+        self.memo_log_kind(sym.0).is_some_and(|b| b.any(param_char))
     }
 
     /// The primitive, as skipped text sees it: only whether it is a conditional, `\else`, `\or` or `\fi` is read.
+    /// Of several meanings one that is such ([`Env::apart`]).
     pub fn skip_prim(&self, sym: Sym) -> Option<crate::engine::builtins::Primitive> {
         if self.noting.get() {
             self.note_read(sym, ReadKind::Skip);
         }
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log_kind(sym.0).and_then(|b| b.meaning.prim())
+        self.memo_log_kind(sym.0).and_then(|b| match &b.may {
+            None => b.meaning.prim(),
+            Some(may) => may.iter().find(|m| skip_role(m) != 0).and_then(Meaning::prim),
+        })
+    }
+
+    /// Whether the meanings a join left `sym` differ in `kind`. Asked only after a kind read found one of the kind.
+    pub fn apart<K: PartialEq>(&self, sym: Sym, kind: impl Fn(&Meaning) -> K) -> bool {
+        let may = self.peek(sym.0).and_then(|b| b.may.as_deref());
+        may.is_some_and(|may| may.iter().any(|m| kind(m) != kind(&may[0])))
     }
 
     /// When each slot was last used in any way ([`Env::touched`] and [`Env::kind_touched`]).
@@ -2296,8 +2329,7 @@ impl Env {
 
     /// Whether `other` binds `sym` alike for a read of its kind alone ([`Env::kind_touched`]).
     pub fn kind_alike(&self, other: &Env, sym: Sym) -> bool {
-        let kind =
-            |b: Option<&Binding>| b.map(|b| (matches!(&b.meaning, Meaning::Macro(m) if m.outer), b.meaning.prim()));
+        let kind = |b: Option<&Binding>| b.map(|b| (outer_macro(&b.meaning), b.meaning.prim(), b.may.clone()));
         kind(self.peek(sym.0)) == kind(other.peek(sym.0))
     }
 
@@ -2323,14 +2355,21 @@ impl Env {
         self.defined_unread(sym)
     }
 
-    /// Whether `sym` is defined on every path. A join that left it undefined on one path, or whose
-    /// meaning is beyond every set, makes it only maybe defined.
-    pub fn surely_defined(&self, sym: Sym) -> bool {
-        self.is_defined(sym)
-            && self.slot(sym).is_none_or(|b| match b.may.as_deref() {
-                Some(m) => !m.contains(&Meaning::Undefined),
-                None => !matches!(b.meaning, Meaning::Unknown),
-            })
+    /// Whether `sym` is defined, `None` where its meanings differ in that. A meaning beyond every set may be
+    /// undefined too: a join past its limit drops that member with the others.
+    pub fn defined(&self, sym: Sym) -> Option<bool> {
+        if self.noting.get() {
+            self.note_read(sym, ReadKind::Defined);
+        }
+        let of = |m: &Meaning| (!matches!(m, Meaning::Unknown)).then_some(!matches!(m, Meaning::Undefined));
+        match self.slot_kind(sym) {
+            None => Some(false),
+            Some(Binding { may: Some(may), .. }) => {
+                let first = of(may.first()?)?;
+                may.iter().all(|m| of(m) == Some(first)).then_some(first)
+            }
+            Some(b) => of(&b.meaning),
+        }
     }
 
     /// Slots holding a meaning. A format cache stores this, so a rebuild and a cache hit report the same number.

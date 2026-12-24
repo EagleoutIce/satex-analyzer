@@ -2540,6 +2540,8 @@ pub(crate) struct Scratch {
     pub(crate) fork_needed: bool,
     /// The name the one-of token being made is read from ([`Carried::owners`]).
     pub(crate) owning: Option<(Sym, u64)>,
+    /// How many reads met the end of the text run on its own on top ([`Machine::within_boundary`]).
+    pub(crate) ran_out: u32,
     /// The macro being called goes by a name of unknown spelling.
     pub(crate) family_call: bool,
     /// How many calls read past the end of a text run on its own ([`Machine::list_ended`]), and
@@ -2829,9 +2831,8 @@ pub struct Machine<'a> {
     base: PathBuf,
     resolver: Resolver,
     pub(crate) file_depth: u16,
-    /// Arms the running command takes at its choices, each with the number of arms the run it
-    /// repeats met there ([`Machine::branch`]).
-    script: Vec<(usize, usize)>,
+    /// The choices of the run the command repeats, each with the arm to take now ([`Machine::branch`]).
+    script: Vec<Choice>,
     /// The choices the running command met.
     choices: Vec<Choice>,
     /// Runs of the running command so far.

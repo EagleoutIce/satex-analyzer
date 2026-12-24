@@ -278,10 +278,15 @@ impl<'a> Machine<'a> {
     /// A gap the constructs around it widen for, reported before or not.
     pub(super) fn raise_gap(&mut self, severity: Severity, code: &'static str) {
         if matches!(severity, Severity::Unsupported | Severity::Assumption) && WIDEN_ON.contains(&code) {
-            self.gaps_raised = self.gaps_raised.saturating_add(1);
-            let depth = self.edef_depth;
-            self.gap_depth = Some(self.gap_depth.map_or(depth, |at| at.min(depth)));
+            self.widen_around();
         }
+    }
+
+    /// The constructs around what runs now widen: what they make is unknown.
+    pub(super) fn widen_around(&mut self) {
+        self.gaps_raised = self.gaps_raised.saturating_add(1);
+        let depth = self.edef_depth;
+        self.gap_depth = Some(self.gap_depth.map_or(depth, |at| at.min(depth)));
     }
 
     pub fn diagnose(&mut self, mut severity: Severity, code: &'static str, span: Span, message: String) {

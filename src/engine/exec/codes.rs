@@ -6,6 +6,11 @@ fn to_char(n: i64) -> Option<char> {
     u32::try_from(n).ok().and_then(char::from_u32)
 }
 
+/// tex.web § 1288: the character `c` of case code `code` shifts to: itself for 0.
+fn shifted_char(c: char, code: i64) -> char {
+    to_char(code).filter(|s| *s != '\0').unwrap_or(c)
+}
+
 /// tex.web § 232: the highest category code.
 const MAX_CATCODE: i64 = 15;
 
@@ -185,43 +190,76 @@ impl Machine<'_> {
     /// Control sequences pass through. The result goes back into the input.
     pub(super) fn case_shift(&mut self, table: CodeTable) {
         let body = self.read_general_text();
-        let shift =
-            |c: char, code: i64| u32::try_from(code).ok().and_then(char::from_u32).filter(|s| *s != '\0').unwrap_or(c);
-        let mut shifted = Vec::with_capacity(body.len());
-        for t in body.iter() {
-            let Tok::Chr(c, cat) = t.tok else {
-                shifted.push(*t);
-                continue;
-            };
-            let value = self.code_value(table, c);
-            let most = usize::from(self.limits.value_set);
-            let codes = match value {
-                Value::Int(code) => smallvec::smallvec![code],
-                Value::Num { num, .. } if num.hi.saturating_sub(num.lo) < most as i64 => (num.lo..=num.hi).collect(),
-                _ => value.exact_ints().filter(|v| v.len() <= most).unwrap_or_default(),
-            };
-            let token = |code: i64| Token::new(Tok::Chr(shift(c, code), cat), t.span);
-            // A code a join left one of a few: a path each where the category shapes the read.
-            let mut taken = None;
-            shifted.push(match codes[..] {
-                [code] => token(code),
-                [] if matches!(cat, Catcode::Letter | Catcode::Other) => self.unknown_text(Unk::Any, t.span),
-                [] => Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_ANY, cat), t.span),
-                _ if !matches!(cat, Catcode::Letter | Catcode::Other)
-                    && self.split(self.unknown, t.span, codes.len(), |_, arm| {
-                        taken = Some(codes[arm]);
-                        true
-                    }) =>
-                {
-                    token(taken.unwrap_or(c as i64))
-                }
-                _ => {
-                    let texts = codes.iter().map(|&code| Rc::from([token(code)])).collect();
-                    self.one_of(texts, t.span)
-                }
-            });
-        }
+        let shifted: Vec<Token> = body.iter().map(|t| self.shifted(table, *t)).collect();
         self.push_tokens(Rc::from(shifted));
+    }
+
+    /// `t` as [`Machine::case_shift`] leaves it: of a token that stands for several texts, each text; unknown text
+    /// becomes text of the class its characters may shift to.
+    fn shifted(&mut self, table: CodeTable, t: Token) -> Token {
+        let (c, cat) = match t.tok {
+            Tok::Chr(c, cat) if !crate::engine::tex::is_unknown_char(c) => (c, cat),
+            Tok::Cs(sym) if !self.out.interner.own(sym) => return t,
+            _ => return self.unknown_shifted(table, t),
+        };
+        let value = self.code_value(table, c);
+        let most = usize::from(self.limits.value_set);
+        let codes = match value {
+            Value::Int(code) => smallvec::smallvec![code],
+            Value::Num { num, .. } if num.hi.saturating_sub(num.lo) < most as i64 => (num.lo..=num.hi).collect(),
+            _ => value.exact_ints().filter(|v| v.len() <= most).unwrap_or_default(),
+        };
+        let token = |code: i64| Token::new(Tok::Chr(shifted_char(c, code), cat), t.span);
+        // A code a join left one of a few: a path each where the category shapes the read.
+        let mut taken = None;
+        match codes[..] {
+            [code] => token(code),
+            [] if matches!(cat, Catcode::Letter | Catcode::Other) => self.unknown_text(Unk::Any, t.span),
+            [] => Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_ANY, cat), t.span),
+            _ if !matches!(cat, Catcode::Letter | Catcode::Other)
+                && self.split(self.unknown, t.span, codes.len(), |_, arm| {
+                    taken = Some(codes[arm]);
+                    true
+                }) =>
+            {
+                token(taken.unwrap_or(c as i64))
+            }
+            _ => {
+                let texts = codes.iter().map(|&code| Rc::from([token(code)])).collect();
+                self.one_of(texts, t.span)
+            }
+        }
+    }
+
+    fn unknown_shifted(&mut self, table: CodeTable, t: Token) -> Token {
+        use crate::analysis::machine::explore::Nested;
+        use crate::engine::tex::{UNKNOWN_ANY, UNKNOWN_LETTER};
+        const NUMBER: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::SPACE.0);
+        const PLAIN: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::OTHER.0);
+        let (class, one, len, cs) = match (t.tok, self.one_of_nested(t)) {
+            (_, Nested::Open(open)) => {
+                let each = |m: &mut Self, x: &Rc<[Token]>| x.iter().map(|x| m.shifted(table, *x)).collect();
+                let texts = open.texts.iter().map(|x| each(self, x)).collect();
+                return self.one_of(texts, t.span);
+            }
+            (_, Nested::Again | Nested::Deep) => (TextClass::ANY, false, None, Vec::new()),
+            (Tok::Chr(_, Catcode::Other), _) => (TextClass::of(t.tok), true, Some(1), Vec::new()),
+            (Tok::Chr(_, cat), _) => {
+                let any = if cat == Catcode::Letter { UNKNOWN_LETTER } else { UNKNOWN_ANY };
+                return Token::new(Tok::Chr(any, cat), t.span);
+            }
+            _ => match self.typed_shape(t) {
+                Some((class, one, cs)) => (class, one, self.text_len(t), cs),
+                None => return t,
+            },
+        };
+        let stays = |c| self.char_code_known(table, c).is_some_and(|code| shifted_char(c, code) == c);
+        // A number whose characters all stay is the same text. Other text is any of its categories, no longer itself.
+        if NUMBER.contains(class) && "0123456789+-., ".chars().all(stays) {
+            return t;
+        }
+        let kept = class.0 & !TextClass::HEX.0 | if class.meets(PLAIN) { PLAIN.0 } else { 0 };
+        self.unknown_text(Unk::Class(TextClass(kept), one, len, &cs), t.span)
     }
 
     pub(super) fn assign_catcode(&mut self, span: Span) {

@@ -52,6 +52,8 @@ impl Machine<'_> {
     /// One expansion of an unknown name: the texts of the parameterless macros a join left it as one of, in a token,
     /// else unknown text.
     pub(crate) fn one_of_texts(&mut self, sym: Sym, span: Span) -> Token {
+        // It uses each definition a join left the name.
+        self.reference(sym, span);
         match self.joined_texts(sym) {
             Some(texts) => {
                 self.scratch.owning = Some((sym, self.env.stamp_of(sym)));
@@ -1019,7 +1021,8 @@ impl Machine<'_> {
             }
         };
         // One of several names: a path per name, with the command going on. Each replay runs the scan's choices again, so a
-        // site that parted `meaning_set` paths keeps the name whole: the family the names share.
+        // site that parted `meaning_set` paths keeps the name whole: the family the names share. A replay parts as its
+        // run did.
         let names = acc.name.as_deref().map_or(0, |n| n.names.len());
         let spelled = acc.spelled();
         // A test over names spelled in full that all answer it alike needs no path each.
@@ -1027,7 +1030,7 @@ impl Machine<'_> {
             && spelled.as_ref().is_some_and(|names| self.spelled_defined(names).is_some());
         if names < 2 || keep {
             // one name, or one of names alike: nothing to part
-        } else if self.site_forked(span) >= u32::from(self.limits.meaning_set) {
+        } else if !self.replaying() && self.site_forked(span) >= u32::from(self.limits.meaning_set) {
             if spelled.is_none() {
                 acc.name.as_deref_mut().expect("the name scan").collapse();
             }

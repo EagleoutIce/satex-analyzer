@@ -1953,7 +1953,7 @@ impl Machine<'_> {
                     *steps += 1;
                     taken.toks.push(x);
                     tested = Some(sym);
-                    return self.fast_defined(sym);
+                    return self.defined_unsplit(sym);
                 }
                 // e-TeX: a name read as `\csname` reads it, looked up (the full machine interns it too).
                 Cond::Csname => {
@@ -1962,7 +1962,7 @@ impl Machine<'_> {
                     let sym = self.intern(&name);
                     self.last_named_cs = Some(sym);
                     tested = Some(sym);
-                    return self.fast_defined(sym);
+                    return self.defined_unsplit(sym);
                 }
                 _ => {}
             }
@@ -2488,15 +2488,6 @@ impl Machine<'_> {
             taken.toks.truncate(len);
         }
         ended.then_some((name, at, files, written_from))
-    }
-
-    /// `\ifdefined` on `sym` as the full machine decides it: `None` where a join or a family write
-    /// leaves it open.
-    fn fast_defined(&mut self, sym: crate::engine::tex::Sym) -> Option<bool> {
-        if self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
-            return None;
-        }
-        Some(self.env.is_defined(sym)).filter(|defined| *defined || !self.may_be_defined(sym))
     }
 
     /// `\ifcase` at `t` (tex.web § 509): the number, then the arm it picks among those `\or`
