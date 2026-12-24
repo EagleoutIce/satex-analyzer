@@ -478,9 +478,18 @@ impl<'a> Machine<'a> {
         // The kernel is read under the table it hands on (see below).
         *self.catcodes = plain.clone();
         self.catcodes.at_letter(true);
-        let id = self.register_file(source.display().to_string(), LoadKind::Input);
+        // The installation's own file for this engine's format reads the kernel. A bundle may lack it.
+        let driver = (kernel.driver(self.out.plugins.engine))
+            .and_then(|name| crate::caches::distribution::tex_file(&self.out.distribution.roots, name))
+            .and_then(|path| {
+                let bytes = crate::project::overlay::read_bytes(&path).ok()?;
+                Some((path.display().to_string(), crate::engine::source::decode(&bytes)))
+            });
         let below = self.input.len();
-        self.input.push(Frame::file(Mouth::file(&text, id)));
+        let source_name = source.display().to_string();
+        let (first, opening) = driver.as_ref().map_or((&source_name, &text), |(path, text)| (path, text));
+        let id = self.register_file(first.clone(), LoadKind::Input);
+        self.input.push(Frame::file(Mouth::file(opening, id)));
         // The kernel runs under its own configuration, the one its cache is keyed by. The preloaded
         // format below is the document's again.
         let cfg = self.cfg.as_ref().clone().kernel(self.checks_lookups());
@@ -496,7 +505,8 @@ impl<'a> Machine<'a> {
         self.env.set(name, Binding { global: true, ..Binding::builtin(job) }, true);
         self.budget = Some(self.cfg.limits.format_steps);
         let lines = text.lines().count() as u32;
-        self.format_progress = Some(self.input.len() - 1);
+        // The kernel's own frame stands on the driver's.
+        self.format_progress = Some(self.input.len() - usize::from(driver.is_none()));
         let job_lists = self.lists_state();
         // The kernel's graph and call graphs are dropped below, cached or not: build only the vertices.
         self.building_kernel = true;
@@ -528,7 +538,15 @@ impl<'a> Machine<'a> {
         let reached = match dumped {
             true => lines,
             false => {
-                self.out.facts.defs.iter().filter(|def| def.span.file == id).map(|def| def.span.line).max().unwrap_or(0)
+                let id = self.out.files.iter().position(|f| f.path == source_name);
+                self.out
+                    .facts
+                    .defs
+                    .iter()
+                    .filter(|def| Some(def.span.file as usize) == id)
+                    .map(|def| def.span.line)
+                    .max()
+                    .unwrap_or(0)
             }
         };
         // latex.ltx's own loops set the codes it dumps: `^^@` 15, `^^L` and 1-31 active on

@@ -1053,7 +1053,7 @@ fn enter(
     if lost {
         m.spoil_recording(if spoiled { "an outcome of its Lua changed the state" } else { "a limit cut its Lua" });
     }
-    if let Some((key, value)) = cut {
+    if let Some((key, value)) = &cut {
         let what = format!("{key} ({value}) was reached. The result of this Lua is unknown");
         m.diagnose(crate::analysis::facts::Severity::Unsupported, "limit-reached", span, what);
     }
@@ -2101,35 +2101,37 @@ fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
 }
 
 /// `tex.enableprimitives(prefix, names)` (LuaTeX manual,
-/// "tex.enableprimitives"): each primitive also under the prefixed name.
+/// "tex.enableprimitives"): each primitive under the prefixed name too, where that means nothing yet. A name that
+/// starts with the prefix gets no second one (ltexlib.c).
 fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let prefix = text(lua, &arg(&args, 0))?;
     let LV::Table(names) = arg(&args, 1) else { return unknown(lua) };
-    // Every primitive is known unprefixed from the start (see `Machine`), so the empty prefix enables nothing new.
-    if prefix.is_empty() {
-        return ret(lua, ());
-    }
     let mut run = run.borrow_mut();
+    let known = crate::engine::builtins::primitive_names(run.m.out.plugins.engine);
     for name in names.sequence_values::<LV>() {
         let name = text(lua, &name?)?;
-        let source = run.m.intern_named(&name);
-        let Meaning::Primitive(p) = run.m.env.meaning(source) else { continue };
-        let target = run.m.intern(&format!("{prefix}{name}"));
+        let Some(&p) = known.get(&name).filter(|_| prefix.is_empty() || !name.starts_with(&prefix)) else { continue };
+        let target = run.m.intern_named(&format!("{prefix}{name}"));
+        match run.m.env.meaning(target) {
+            Meaning::Undefined => {}
+            Meaning::Unknown => return unknown(lua),
+            _ => continue,
+        }
         run.m.env.set(target, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
     }
     ret(lua, ())
 }
 
-/// `tex.extraprimitives(sets…)` (LuaTeX manual, "tex.extraprimitives"): the primitives of the named sets. SaTeX keeps no
-/// sets, so a request that covers all four of `core`, `tex`, `etex` and `luatex` (ConTeXt's, syst-ini.mkiv) or names none
-/// is answered with every primitive of the engine, and any other is unknown.
+/// `tex.extraprimitives(sets…)` (LuaTeX manual, "tex.extraprimitives"): the primitives of the named sets, what the engine
+/// adds to TeX (`etex` and `luatex`) when none is named. `omega` and `aleph` are empty.
 fn extra_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let sets = args.iter().map(|a| text(lua, a)).collect::<R<Vec<_>>>()?;
-    if !(sets.is_empty() || ["core", "tex", "etex", "luatex"].iter().all(|s| sets.iter().any(|x| x == s))) {
-        return unknown(lua);
-    }
     let engine = run.borrow().m.out.plugins.engine;
     let mut names: Vec<&str> = crate::engine::builtins::primitive_names(engine).keys().map(String::as_str).collect();
+    names.retain(|n| match crate::engine::builtins::luatex_set(n) {
+        "etex" | "luatex" if sets.is_empty() => true,
+        set => sets.iter().any(|s| s == set),
+    });
     names.sort_unstable();
     ret(lua, lua.create_sequence_from(names)?)
 }

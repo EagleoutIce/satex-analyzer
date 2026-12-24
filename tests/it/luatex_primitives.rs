@@ -209,7 +209,8 @@ fn math_by_name() {
 /// for `core`, `tex`, `etex` and `luatex`, enables them under two prefixes, replaces `tex.enableprimitives` and calls
 /// `tex.permitmathobsolete`, all of which luatex 1.24 has (`hbox`, `directlua` and `protected` are in the set). Pins:
 /// the call and `tex.permitmathobsolete` were unknown, so that chunk, and every `\ctxlua` after it, ran as unknown output.
-/// A set the answer cannot name by itself (`etex` alone) stays unknown.
+/// `luatex -ini`: 65 names in `etex`, none in `omega`. A primitive is enabled where the name means nothing, so a
+/// `\let` name keeps its meaning, and a name that starts with the prefix gets no second one.
 #[test]
 fn the_primitives_of_the_sets_are_named() {
     if !installed() {
@@ -225,6 +226,17 @@ fn the_primitives_of_the_sets_are_named() {
     tex.sprint(tostring(t.hbox) .. tostring(t.directlua) .. tostring(t.protected))
 }"#;
     reads(&[("", chunk, "truetruetrue")]);
-    let some = r#"\directlua{local p = tex.extraprimitives("etex") tex.sprint(rawlen(p))}"#;
-    assert_ne!(read("", some), "0");
+    let sets =
+        r#"\directlua{tex.sprint(rawlen(tex.extraprimitives("etex")) .. "," .. rawlen(tex.extraprimitives("omega")))}"#;
+    let enable = r#"\directlua{tex.enableprimitives("", {"pagewidth", "hsize"})
+    tex.enableprimitives("luatex", {"luatexversion", "luafunction"})}"#;
+    let names = r"\meaning\pagewidth,\meaning\hsize,\meaning\luatexluafunction,\meaning\luatexluatexversion";
+    reads(&[
+        ("", sets, "65,0"),
+        (
+            &format!(r"\let\pagewidth\undefined\let\hsize\relax{enable}"),
+            names,
+            r"\pagewidth,\relax,\luafunction,undefined",
+        ),
+    ]);
 }

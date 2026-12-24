@@ -730,7 +730,7 @@ fn units_are_those_of_the_engine() {
     }
 }
 
-/// A job name with a space is quoted in `\jobname`, but not by LuaTeX.
+/// A job name with a space is quoted in `\jobname`, but not by LuaTeX itself.
 #[test]
 fn luatex_leaves_the_job_name_unquoted() {
     let source = format!("{PRELUDE}\\edef\\R{{\\jobname}}\n");
@@ -740,6 +740,41 @@ fn luatex_leaves_the_job_name_unquoted() {
             expected,
             "{engine:?}"
         );
+    }
+}
+
+/// A format is what the installation's file for the engine makes (`fmtutil.cnf`), not `plain.tex` or `latex.ltx` alone:
+/// pdftexconfig.tex sets the page and PDF 1.7, etex.src loads the languages, and xetex and luatex read the codes of
+/// Unicode's letters. The kernel's file read by itself left INITEX's values, all of them wrong and exact.
+/// Expected: what TeX Live 2026's own formats print.
+#[test]
+fn a_format_is_the_one_the_installation_makes() {
+    use satex::plugins::Kernel;
+    if !crate::support::installed() {
+        return;
+    }
+    let pdf = r"\the\pdfminorversion,\the\pdfpagewidth,\the\pdfobjcompresslevel,\the\pdfhorigin,\the\pdfpkresolution";
+    let codes = r#"\the\lccode"C9,\the\uccode"E9,\the\sfcode"C9"#;
+    let names = r"\ifx\uselanguage\undefined U\else D\fi\ifx\eTeX\undefined U\else D\fi";
+    for (engine, kernel, show, expected) in [
+        (Engine::PdfTeX, Kernel::Plain, pdf, "7,597.50787pt,2,72.26999pt,600"),
+        (Engine::PdfTeX, Kernel::Latex, pdf, "7,597.50787pt,2,72.26999pt,600"),
+        (Engine::PdfTeX, Kernel::Plain, names, "DD"),
+        (Engine::XeTeX, Kernel::Plain, codes, "233,201,999"),
+        (Engine::XeTeX, Kernel::Plain, names, "DD"),
+        (Engine::XeTeX, Kernel::Latex, r"\ifx\pdfmapfile\undefined U\else D\fi", "D"),
+        (Engine::LuaTeX, Kernel::Plain, codes, "233,201,999"),
+        // luatexconfig.tex takes the name away, and `tex.enableprimitives` gives it back
+        (Engine::LuaTeX, Kernel::Plain, r"\the\pagewidth", "597.50787pt"),
+        (Engine::LuaTeX, Kernel::Latex, r"\the\pagewidth,\the\outputmode", "597.50787pt,1"),
+        // lualatexquotejobname.lua
+        (Engine::LuaTeX, Kernel::Latex, r"\jobname", "\"a b\""),
+    ] {
+        let cfg =
+            satex::project::config::Config { engine: Some(engine), kernel: Some(kernel), ..crate::support::config() };
+        let source = format!("\\edef\\R{{{show}}}\n");
+        let run = satex::analysis::machine::Machine::analyze(&source, Some(std::path::Path::new("a b.tex")), &cfg);
+        assert_eq!(body(&run, "R"), expected, "{engine:?} {kernel:?} {show}");
     }
 }
 

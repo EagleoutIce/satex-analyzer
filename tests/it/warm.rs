@@ -19,6 +19,8 @@ fn the_suite_s_kernels_build() {
         (Engine::XeTeX, Kernel::Latex),
         (Engine::LuaTeX, Kernel::Latex),
         (Engine::PdfTeX, Kernel::Plain),
+        (Engine::XeTeX, Kernel::Plain),
+        (Engine::LuaTeX, Kernel::Plain),
     ];
     // each kernel on its own thread: they share no cache file, so CI's build job waits for the slowest, not the sum
     std::thread::scope(|scope| {

@@ -83,6 +83,20 @@ impl Kernel {
         }
     }
 
+    /// The file `engine`'s format is made from (TeX Live's `fmtutil.cnf`) where that reads more than
+    /// [`Kernel::source`]: `pdftexconfig.tex`, `etex.src` with its languages, the codes of Unicode's letters.
+    pub fn driver(self, engine: Engine) -> Option<&'static str> {
+        match (self, engine) {
+            (Kernel::Latex, Engine::PdfTeX) => Some("pdflatex.ini"),
+            (Kernel::Latex, Engine::XeTeX) => Some("xelatex.ini"),
+            (Kernel::Latex, Engine::LuaTeX) => Some("lualatex.ini"),
+            (Kernel::Plain, Engine::PdfTeX) => Some("pdfetex.ini"),
+            (Kernel::Plain, Engine::XeTeX) => Some("xetex.ini"),
+            (Kernel::Plain, Engine::LuaTeX) => Some("luatex.ini"),
+            _ => None,
+        }
+    }
+
     /// Whether the kernel is plain TeX or a format built on it, which `\bye`, `\end` and bare arguments belong to.
     pub fn is_plain_family(self) -> bool {
         matches!(self, Kernel::Plain | Kernel::Amstex)

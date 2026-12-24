@@ -1634,6 +1634,19 @@ const RULES: &[Rule] = &[
         "\\newlinechar\"1F600 \\endlinechar46 \\edef\\R{\\scantokens{a\u{1F600}b\\noexpand}}",
         "a\u{1F600}b.",
     ),
+    // LuaTeX shares no font: each `\font` loads its own, with its own parameters.
+    Rule(
+        "a font loaded twice",
+        LuaTeX,
+        r"\font\r=cmr10 \font\s=cmr10 \fontdimen2\r=9pt\edef\R{\ifx\r\s same\else apart\fi\the\fontdimen2\s}",
+        "apart3.33333pt",
+    ),
+    Rule(
+        "a font shared",
+        PdfTeX,
+        r"\font\r=cmr10 \font\s=cmr10 \fontdimen2\r=9pt\edef\R{\ifx\r\s same\else apart\fi\the\fontdimen2\s}",
+        "same9.0pt",
+    ),
 ];
 
 /// Rows whose value satex may leave open: `\R` of the engine must be among what it holds possible.

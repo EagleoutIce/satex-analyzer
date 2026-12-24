@@ -1982,14 +1982,17 @@ impl Machine<'_> {
     }
 
     /// LuaTeX with luaotfload's `define_font` callback, which LaTeX's format installs (and
-    /// then defines `\ver@luaotfload.sty`), and a font it finds: a `[file]` or `file:` it
+    /// then defines `\ver@luaotfload.sty`).
+    fn luaotfload(&mut self) -> bool {
+        let sym = self.intern("ver@luaotfload.sty");
+        self.out.plugins.engine.has_luatex() && !matches!(self.env.meaning(sym), Meaning::Undefined)
+    }
+
+    /// Whether luaotfload finds a font: a `[file]` or `file:` it
     /// finds, or a `name:` (or bare) name its names database holds
     /// (luaotfload-database.lua, `lookup_font_name`). A name it does not find stays open.
     pub(crate) fn luaotfload_finds(&mut self, name: &str) -> bool {
-        let sym = self.intern("ver@luaotfload.sty");
-        if self.out.plugins.engine != crate::project::config::Engine::LuaTeX
-            || matches!(self.env.meaning(sym), Meaning::Undefined)
-        {
+        if !self.luaotfload() {
             return false;
         }
         if name.starts_with('[') {
@@ -2137,10 +2140,14 @@ impl Machine<'_> {
             (None, Some(asked)) => format!("{name} as {asked}"),
             (None, None) => format!("{name} new"),
         };
+        // LuaTeX loads it anew each time. luaotfload gives back the font it made for the same request, so a request it
+        // did not serve is not kept.
+        let luatex = self.out.plugins.engine.has_luatex();
+        let request = if luatex && !self.luaotfload() { Value::Unknown } else { request };
         let same = |m: &mut Self, font: u32| {
             m.font_name(font).as_deref() == Some(name)
-                && (size.is_some() && m.font_size(font) == size
-                    || requested.is_some() && m.font_field(font, "request") == request)
+                && (!luatex && size.is_some() && m.font_size(font) == size
+                    || request != Value::Unknown && m.font_field(font, "request") == request)
         };
         let font = match self.font_place(&key, same) {
             Some((font, true)) => return font,

@@ -1070,6 +1070,19 @@ pub const ETEX: &str = "The eTeX manual";
 pub const PDFTEX: &str = "The pdfTeX manual";
 pub const XETEX: &str = "The XeTeX reference";
 pub const LUATEX: &str = "The LuaTeX reference manual";
+/// The set LuaTeX's `tex.extraprimitives` has the primitive `name` in, as its binary answers.
+pub fn luatex_set(name: &str) -> &'static str {
+    match name {
+        "directlua" => "core",
+        "Uleft" | "Umiddle" | "Uright" | "boundary" | "deferred" | "exhyphenchar" | "firstvalidlanguage" | "glet"
+        | "hpack" | "middle" | "protrusionboundary" | "showstream" | "tpack" | "vpack" | "wordboundary" => "tex",
+        "eTeXVersion" | "eTeXminorversion" | "ignoreprimitiveerror" | "partokencontext" | "partokenname" => "etex",
+        _ if ETEX_PRIMITIVES.contains(&name) => "etex",
+        _ if primitive_names(Engine::Tex).contains_key(name) => "tex",
+        _ => "luatex",
+    }
+}
+
 /// The manual of the primitive `name` under `engine`: Knuth's TeX or eTeX where it is theirs,
 /// else that engine's own, which says what it took over from another.
 pub fn manual(name: &str, engine: Engine) -> &'static str {

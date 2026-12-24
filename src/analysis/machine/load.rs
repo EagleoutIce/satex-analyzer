@@ -242,7 +242,14 @@ impl<'a> Machine<'a> {
         let resolved = if status == LoadStatus::NotFound && !piped {
             let base = self.base.clone();
             self.early_tool_file(name);
-            let mut found = self.resolver.resolve(&search, kind, &base);
+            // The kernel a format's driver reads is the installation's, never a document of its name.
+            let own = match self.building_kernel {
+                true => self.out.plugins.kernel.source().filter(|k| *k == name || k.strip_suffix(".tex") == Some(name)),
+                false => None,
+            };
+            let mut found =
+                own.and_then(|own| crate::caches::distribution::tex_file(&self.out.distribution.roots, own));
+            found = found.or_else(|| self.resolver.resolve(&search, kind, &base));
             // The directory is only where the kernel looked: a name resolving without it is the same file.
             if found.is_none() && search != name {
                 found = self.resolver.resolve(name, kind, &base);

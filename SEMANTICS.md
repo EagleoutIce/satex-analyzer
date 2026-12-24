@@ -517,7 +517,8 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   name like `\input` does, and the space that ends it is consumed. `at`
   outside (0, 2048pt) becomes 10pt, and `scaled` outside 1–32768 becomes
   1000. A font already loaded with the same name and size (or the same
-  request) is shared, so `\ifx` sees one font. ([tex.web §§ 526][tw-526], [1257][tw-1257]–[1260][tw-1260].)
+  request) is shared, so `\ifx` sees one font. LuaTeX shares none, and luaotfload one of the same name and
+  request. ([tex.web §§ 526][tw-526], [1257][tw-1257]–[1260][tw-1260].)
 * Metrics come from the TFM file, found beside the document or under the
   trees' `fonts/tfm` (through `ls-R`). `\fontdimen`, `\fontcharwd…ic`,
   `\iffontchar` and `\fontname` answer with the numbers the engine
@@ -571,6 +572,12 @@ ordinary primitive, `\def`, `\let`, a register allocation, which `satex`
 records as one kind of `Definition` fact (`by` names whichever command the
 file actually called, a user's own wrapper included). There is no separate
 record type per LaTeX concept.
+
+A format is what the installation makes for the engine (`fmtutil.cnf`), not the kernel's file alone. `satex`
+starts from that file where the installation has it: `pdflatex.ini`, `xelatex.ini`, `lualatex.ini`, and for
+plain TeX `pdfetex.ini`, `xetex.ini`, `luatex.ini`. So a document starts with the page size and PDF version of
+`pdftexconfig.tex`, and plain TeX with the languages of `etex.src` and, under XeTeX and LuaTeX, the codes of
+Unicode's letters.
 
 A definition's semantic tag is read off what running it left behind, never
 off the defining command's spelling:
