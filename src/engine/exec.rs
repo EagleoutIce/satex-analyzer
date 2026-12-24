@@ -646,6 +646,23 @@ pub(crate) fn primitive_named(engine: crate::project::config::Engine, name: &str
     with_primitives(engine, |all| all.by_name.get(name).copied())
 }
 
+/// The primitive some engine has by `name`, by the catalogue: no installed engine is asked.
+pub(crate) fn primitive_of_any(name: &str) -> Option<Primitive> {
+    static ALL: std::sync::LazyLock<crate::fixed::HashMap<String, Primitive>> = std::sync::LazyLock::new(|| {
+        let mut interner = crate::engine::tex::Interner::default();
+        let mut all: crate::fixed::HashMap<String, Primitive> = Default::default();
+        for &engine in crate::project::config::Engine::ALL {
+            for (sym, meaning) in crate::engine::builtins::catalog(&mut interner, engine) {
+                if let Meaning::Primitive(p) = meaning {
+                    all.entry(interner.name(sym).to_string()).or_insert(p);
+                }
+            }
+        }
+        all
+    });
+    ALL.get(name).copied()
+}
+
 /// Whether `name` is an engine primitive meaning `p` at startup. `\aftergroup` is. A `\csname` giving `\relax` for an unknown name is not.
 fn is_primitive_named(engine: crate::project::config::Engine, name: &str, p: Primitive) -> bool {
     with_primitives(engine, |all| all.by_name.get(name) == Some(&p))

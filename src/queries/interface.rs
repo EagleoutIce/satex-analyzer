@@ -746,7 +746,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key], steps: &mut u64
             // a register shows by the name the package or kernel gave it, one it allocated nothing for by none
             Some(slot) => aliases.get(&format!("\\{slot}")).and_then(|a| a.iter().min()).cloned(),
             None if m.out.interner.own(s) => None,
-            None => Some(shown(&m.out.interner.cs(s))),
+            None => Some(m.out.interner.cs(s)).filter(|n| !crate::linter::shared::is_bookkeeping(n)).map(|n| shown(&n)),
         }
     };
     let below = |i: usize, j: usize| keys[i].id.starts_with(&format!("{}/", keys[j].id));
@@ -1305,7 +1305,8 @@ fn run_tokens<'c>(
     on.env.watch_begin();
     // `\RequirePackage{x}` looks ahead for its date: with no token to compare it would never load
     on.run_line_budget("\\satexfm@run\\relax", steps);
-    let touched = on.env.watch_end();
+    let mut touched = on.env.watch_end();
+    touched.kept.retain(|(s, _)| *s != call);
     m.out.interner = on.out.interner.clone();
     let done = done(&on, touched, (loads, gaps, approximations), guessed);
     (done, on)

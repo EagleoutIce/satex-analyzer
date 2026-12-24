@@ -5060,6 +5060,18 @@ pub fn summary(analysis: &Analysis) -> Node {
             _ => {}
         }
     }
+    // the text form is no list of records: names are made readable here, for it and the JSON alike
+    for node in by_file.values_mut() {
+        node.provides.retain(|_, names| {
+            let mut seen = std::collections::HashSet::new();
+            names.retain(|n| !crate::linter::shared::is_bookkeeping(n));
+            for n in names.iter_mut().filter(|n| crate::linter::shared::names_internals(n)) {
+                *n = crate::linter::shared::readable(n);
+            }
+            names.retain(|n| seen.insert(n.clone()));
+            !names.is_empty()
+        });
+    }
     for (id, elapsed, tokens) in analysis.timings.by_file() {
         if let Some(node) = by_file.get_mut(&id) {
             node.tokens = tokens;
@@ -5398,7 +5410,8 @@ impl ScopeRow {
     /// What [`ScopeRow::full`] adds to the lean record.
     pub fn more(&self, analysis: &Analysis) -> &Record {
         // a probe in it may pause, and a request answered there may ask for the same row
-        crate::util::progress::built(&self.more, || std::sync::Arc::new(self.more_of(analysis)))
+        let more = crate::util::progress::built(&self.more, || std::sync::Arc::new(self.more_of(analysis)));
+        more
     }
 
     fn more_of(&self, analysis: &Analysis) -> Record {
@@ -5883,7 +5896,7 @@ fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
 /// The macros called last are expanded without substituting their arguments, a few times. Where that cannot tell, it
 /// may: what an `\expandafter` brings back at the end, or a conditional before the last groups (`\iftoggle`), takes.
 fn reads_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
-    use crate::engine::builtins::Primitive as P;
+    use crate::engine::builtins::{Primitive as P, TextOf};
     use crate::engine::tex::ParamItem;
     const TAIL_STEPS: usize = 16;
     let is = |t: Option<&Tok>, cat: Catcode| matches!(t, Some(Tok::Chr(_, c)) if *c == cat);
@@ -5937,7 +5950,7 @@ fn reads_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
                     return true;
                 }
                 Meaning::Primitive(P::ExpandAfter) if carries(&toks[i + 1..]) => return true,
-                Meaning::Primitive(P::NoExpand | P::String) => i += 2,
+                Meaning::Primitive(P::NoExpand | P::Text(TextOf::String)) => i += 2,
                 Meaning::Primitive(P::If(crate::engine::builtins::Cond::IfX)) => i += 3,
                 Meaning::Macro(called) => {
                     let mut at = i + 1;

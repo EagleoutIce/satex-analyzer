@@ -114,6 +114,28 @@ try {
       if (!reply || reply.error || !(reply.result?.items ?? reply.result ?? []).some((i) => String(i.label).replace(/^\\/, '') === 'textbf')) throw new Error(`completion of \\tex gave ${JSON.stringify(reply ?? null).slice(0, 200)}`);
       if (seconds(since) > 30) throw new Error(`the lsp messages took ${seconds(since).toFixed(0)} s`);
     }],
+    // The names a run sends are what the page completes from before the server answers. One that is said to take no
+    // argument is written bare, so `''` must be sure: `\subsection` came without its braces because its body ends in
+    // a group. Each name is held against the slow answer, not a chosen few.
+    ['lsp: no name sent is wrong about its arguments', async () => {
+      let sent = null, id = 1;
+      const ask = async (method, params, asks) => {
+        const replies = await engine.lsp(asks ? { jsonrpc: '2.0', id: ++id, method, params } : { jsonrpc: '2.0', method, params });
+        for (const m of replies) if (m.method === 'satex/names' && m.params.file) sent = m.params.records;
+        return replies.find((m) => m.id === id)?.result;
+      };
+      const files = ['thesis.tex', 'chapter.tex', 'refs.bib'], uri = 'file:///work/thesis.tex';
+      inProject(Object.fromEntries(files.map((f) => [f, example(f)])));
+      engine.reset([...kernel.args], '/work');
+      await ask('initialize', { processId: null, rootUri: 'file:///work', capabilities: {} }, true);
+      await ask('initialized', {});
+      await ask('textDocument/didOpen', { textDocument: { uri, languageId: 'latex', version: 1, text: example('thesis.tex').toString() } });
+      const slow = await ask('workspace/executeCommand', { command: 'satex/query', arguments: [{ file: '/work/thesis.tex', queries: [{ type: 'scope', all: true, lean: true }] }] }, true);
+      if (!sent?.length || !slow?.[0]?.records?.length) throw new Error('no names were sent');
+      const known = new Map(slow[0].records.map((r) => [r.name, r.args])), must = (args) => /m/.test(args ?? '');
+      const wrong = sent.filter((r) => typeof r.args === 'string' && typeof known.get(r.name) === 'string' && must(r.args) !== must(known.get(r.name)));
+      if (wrong.length) throw Object.assign(new Error(`${wrong.length} of ${sent.length} names`), { lines: wrong.slice(0, 12).map((r) => `${r.name}: sent ${JSON.stringify(r.args)}, takes ${JSON.stringify(known.get(r.name))}`) });
+    }],
   ];
   const failed = [];
   for (const [name, fn] of cases) {

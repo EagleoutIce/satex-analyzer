@@ -14,24 +14,60 @@ pub fn writable(name: &str) -> bool {
     name.chars().count() == 1 || name.chars().all(char::is_alphabetic)
 }
 
-/// What starts a name satex made itself, raw and as TeX prints it (tex.web § 49, [`crate::engine::tex::Interner::cs`]).
+/// What starts satex's own name of a value, raw and as TeX prints it (tex.web § 49, [`crate::engine::tex::Interner::cs`]).
 const MARKS: [&str; 2] = ["\u{2}", "^^B"];
 
 /// Whether `text` may hold a name satex made itself: only then [`readable`] is asked about a whole record.
 pub fn names_internals(text: &str) -> bool {
-    MARKS.iter().any(|m| text.contains(m)) || text.contains(|c| c >= '\u{F0000}')
+    text.contains(|c| matches!(c, '\u{2}'..='\u{8}' | '\u{F0000}'..))
+        || ["^^B", "\\^^C", "\\^^D"].iter().any(|m| text.contains(m))
+}
+
+/// A name of engine state ([`crate::engine::commands::ENGINE`]): the word its key begins with, and the rest of the key.
+static STATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"(?:\\?\x04|\\\^\^D)([A-Za-z_]+)([^\s\\{}`'"),\]]*)"#).expect("a valid pattern")
+});
+
+/// The state in TeX's words: the primitive its key begins with, and the number where the primitive takes one
+/// (`box.facts.44` is `\\box44`). A frozen primitive ([`crate::engine::tex::FROZEN`]) is the primitive.
+/// `None` for what TeX has no word for: satex's bookkeeping.
+fn state(name: &regex::Captures) -> Option<String> {
+    use crate::engine::builtins::Syntax;
+    let (word, rest) = (&name[1], &name[2]);
+    if let ("primitive", Some(of)) = (word, rest.strip_prefix('.')) {
+        return Some(format!("\\{of}"));
+    }
+    let numbered = match crate::engine::exec::primitive_of_any(word)? {
+        Primitive::Register(_) | Primitive::Command(Syntax::NumberText) => rest.rsplit('.').next(),
+        _ => None,
+    };
+    let number = numbered.filter(|n| n.chars().all(|c| c.is_ascii_digit())).unwrap_or_default();
+    Some(format!("\\{word}{number}"))
+}
+
+/// Whether `name` names engine state, by TeX's word for it or satex's.
+pub fn names_state(name: &str) -> bool {
+    STATE.captures(name).is_some_and(|c| c.get(0).is_some_and(|m| m.start() == 0) && &c[1] != "primitive")
+}
+
+/// Whether `name` names state TeX has no word for (`\u{4}page.wait`): a row about it says nothing to a user.
+pub fn is_bookkeeping(name: &str) -> bool {
+    names_state(name) && STATE.captures(name).is_some_and(|c| state(&c).is_none())
 }
 
 /// `text` as the author reads it. An uncomputed name is held under satex's mark (`\u{2}unknown name:r@sec:…`),
 /// raw in TeX's messages or `^^B` as TeX prints it. It becomes its known head and `…` (`\\r@sec:…`); an unknown
 /// text becomes `…` alone.
-/// A register's own name (`\u{2}count3`) becomes the command that names it (`\\count3`).
+/// A register's own name (`\u{2}count3`) becomes the command that names it (`\\count3`), engine state the
+/// primitive it belongs to ([`state`]), a code table's entry `\\sfcode` and the character. Any other is `…`.
 pub fn readable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    let mut unknown = false;
     loop {
         let marks = MARKS.iter().filter_map(|m| rest.find(&format!("{m}unknown")).map(|at| (at, m.len())));
         let Some((at, mark)) = marks.min() else { break };
+        unknown = true;
         out.push_str(&rest[..at]);
         // the mark (`unknown name:`), an unknown text's kind (`text of:`), then the name to a space or quote
         let body = &rest[at + mark..];
@@ -67,11 +103,58 @@ pub fn readable(text: &str) -> String {
     static RUN: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"…(?:[\s.,\\]*…)+").expect("a valid pattern"));
     static REGISTER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\\?(?:\x02|\^\^B)((?:count|dimen|skip|muskip|toks|box|attribute)\d+)")
+        let kinds: Vec<&str> = crate::engine::tex::RegKind::ALL.iter().map(|k| k.as_str()).collect();
+        regex::Regex::new(&format!(r"\\?(?:\x02|\^\^B)((?:{})\d+)", kinds.join("|"))).expect("a valid pattern")
+    });
+    // a `\csname` that spelled one of several names, each after a NUL
+    static NAMES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        let of = &crate::analysis::machine::ONE_OF_NAMES[1..];
+        regex::Regex::new(&format!(r#"(?:\\?\x02|\\\^\^B){of}((?:(?:\x00|\^\^@)[^\x00\s`'"^]*)+)"#))
             .expect("a valid pattern")
     });
+    // any other name of a value: words, and after a `:` what tells it from its like
+    static OTHER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?:\\?\x02|\\\^\^B)(?:[a-z/]+(?: [a-z/]+){0,2}:[^\s`'"]*|([a-z/]+)(?: ([a-z/]+))?)"#)
+            .expect("a valid pattern")
+    });
+    static CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:\\?\x03|\\\^\^C)([A-Za-z]+)((?:\x03|\^\^C)any)?").expect("a valid pattern")
+    });
+    // what is left of a name's inner marks: raw ones, and printed ones beside unknown text
+    static INNER: std::sync::LazyLock<[regex::Regex; 2]> = std::sync::LazyLock::new(|| {
+        [r"[\x02-\x08]\d*", r"\^\^[B-H]\d*"].map(|p| regex::Regex::new(p).expect("a valid pattern"))
+    });
+    let known = |word: &str| crate::engine::exec::primitive_of_any(word).is_some();
     let out = RAW.replace_all(&out, "…");
     let out = REGISTER.replace_all(&out, r"\$1");
+    let out = NAMES.replace_all(&out, |c: &regex::Captures| {
+        let names = c[1].replace("^^@", "\0");
+        let names: Vec<String> = names.split('\0').skip(1).map(|n| format!("\\{n}")).collect();
+        format!("{{{}}}", names.join("|"))
+    });
+    let out = OTHER.replace_all(&out, |c: &regex::Captures| match (c.get(1), c.get(2)) {
+        // `job name` is `\jobname`
+        (Some(a), Some(b)) if known(&format!("{}{}", a.as_str(), b.as_str())) => {
+            format!("\\{}{}", a.as_str(), b.as_str())
+        }
+        // a second word that ends the text is the name's, else it may be the text's
+        (_, Some(b)) if b.end() < out.len() => format!("… {}", b.as_str()),
+        _ => "…".to_string(),
+    });
+    let out = CODE.replace_all(&out, |c: &regex::Captures| {
+        // the character stands right behind the table's name
+        let table = (1..=c[1].len()).rev().find(|&n| known(&c[1][..n]));
+        match (table, c.get(2)) {
+            (Some(n), None) => format!("\\{}`{}", &c[1][..n], &c[1][n..]),
+            (Some(n), Some(_)) => format!("\\{}", &c[1][..n]),
+            // a document's own `\^^C`
+            (None, _) if c[0].contains('^') => c[0].to_string(),
+            (None, _) => "…".to_string(),
+        }
+    });
+    let out = STATE.replace_all(&out, |c: &regex::Captures| state(c).unwrap_or_else(|| "…".to_string()));
+    let out = INNER[0].replace_all(&out, "…");
+    let out = if unknown { INNER[1].replace_all(&out, "…") } else { out };
     RUN.replace_all(&out, "…").into_owned()
 }
 
@@ -1276,15 +1359,15 @@ pub fn load_parts(load: &str) -> Option<(&str, &str)> {
 
 pub(crate) use crate::engine::tex::uncommented_text as uncommented;
 
-type Index = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::caches::exports::Exports>>>;
+type NameIndex = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::caches::exports::Exports>>>;
 
 /// The index [`exports`] builds: by what the trees hold, as a server outlives an installed package.
-fn index(analysis: &Analysis) -> Index {
-    static INDEX: std::sync::Mutex<Option<(u64, Index)>> = std::sync::Mutex::new(None);
+fn index(analysis: &Analysis) -> NameIndex {
+    static INDEX: std::sync::Mutex<Option<(u64, NameIndex)>> = std::sync::Mutex::new(None);
     let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
     let mut held = crate::util::lock(&INDEX);
     if held.as_ref().is_none_or(|(of, _)| *of != id) {
-        *held = Some((id, Index::default()));
+        *held = Some((id, NameIndex::default()));
     }
     held.as_ref().expect("set above").1.clone()
 }
@@ -1400,6 +1483,43 @@ mod readable_tests {
             assert_eq!(readable(name), read);
         }
         assert!(!super::names_internals(r"\straftat{2c23b40e24b957da589ac529572b5849}"));
+    }
+
+    /// Intuition: `\box44` is TeX's word for what satex keeps under `\^^Dbox.facts.44`. For `\^^Dpage.wait` it has
+    /// none, so a row about it is no answer. Pins `feature-model` listing `\^^Dmarks.hist` and `\^^Dpage.wait` under
+    /// `governs`, and `calls` a command `\^^Dpdfstring`. A document's own control characters stay.
+    #[test]
+    fn engine_state_reads_as_its_primitive() {
+        let named = [
+            (r"\^^Dbox.facts.44", r"\box44"),
+            (r"\^^Dmarks.3", r"\marks3"),
+            (r"\^^Dmarks.hist", r"\marks"),
+            (r"\^^Dmarks.^^Dany", r"\marks"),
+            (r"\^^Dhyphenation.0", r"\hyphenation"),
+            (r"\^^Dfont12.hyphenchar", r"\font"),
+            (r"\^^Dprimitive.relax", r"\relax"),
+            ("\u{4}parshape", r"\parshape"),
+            (r"\^^CsfcodeA", r"\sfcode`A"),
+            (r"\^^Csfcode.", r"\sfcode`."),
+            (r"\^^Csfcode^^Cany", r"\sfcode"),
+            (r"\^^Bjob name", r"\jobname"),
+            (r"\^^Bone of names:^^@a@b^^@c", r"{\a@b|\c}"),
+            (r"\^^Bhanded argument:1", "…"),
+            (r"\^^Bcreation date", "…"),
+        ];
+        for (name, read) in named {
+            assert!(super::names_internals(name), "{name}");
+            assert!(!super::is_bookkeeping(name), "{name}");
+            assert_eq!(readable(name), read, "{name}");
+        }
+        for name in [r"\^^Dpage.wait", r"\^^Dpdfstring", "\u{4}disc.page"] {
+            assert!(super::is_bookkeeping(name), "{name}");
+            assert_eq!(readable(&format!("sets {name} here")), "sets … here");
+        }
+        for text in ["^^D", r"\^^D", r"a^^A^^Pend", r"\^^Cx"] {
+            assert!(!super::is_bookkeeping(text), "{text}");
+            assert_eq!(readable(text), text);
+        }
     }
 }
 

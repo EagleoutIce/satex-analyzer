@@ -1601,10 +1601,16 @@ pub(crate) fn file_url(path: &str) -> String {
 }
 
 /// `records` as every format but LSP shows them: findings in source order (files in first-named order), columns in code points.
-/// No string holds satex's own spelling of unknown text ([`crate::linter::shared::readable`]).
+/// No string holds satex's own spelling of unknown text or engine state ([`crate::linter::shared::readable`]).
+/// A row or list item about state TeX has no word for is left out, and with it the edges to its `node`.
 /// Satex counts columns in bytes, as pdfTeX does; LSP converts them to UTF-16 itself. A place is an object with `line` and `col`;
 /// its file is its own `path` or the nearest enclosing one's.
 pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
+    /// Whether what the row is about is satex's own: its `name`, or the `callee` of a call.
+    fn bookkeeping(row: &Record) -> bool {
+        let of = |key| row.get(key).and_then(Json::as_str).is_some_and(crate::linter::shared::is_bookkeeping);
+        of("name") || of("callee")
+    }
     fn walk_map(map: &mut Record, path: Option<&str>, sources: &crate::linter::fix::Sources) {
         let path = map.get("path").and_then(Json::as_str).map(str::to_string).or(path.map(str::to_string));
         if let (Some(p), Some(line), Some(col)) =
@@ -1620,12 +1626,35 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
     fn walk(value: &mut Json, path: Option<&str>, sources: &crate::linter::fix::Sources) {
         match value {
             Json::Object(map) => walk_map(map, path, sources),
-            Json::Array(items) => items.iter_mut().for_each(|v| walk(v, path, sources)),
+            Json::Array(items) => {
+                items.retain(|v| match v {
+                    Json::Object(row) => !bookkeeping(row),
+                    v => !v.as_str().is_some_and(crate::linter::shared::is_bookkeeping),
+                });
+                let states = items.iter().any(|v| v.as_str().is_some_and(crate::linter::shared::names_state));
+                items.iter_mut().for_each(|v| walk(v, path, sources));
+                // several states of one primitive are one name; a list of states is a set
+                if states {
+                    let mut seen = std::collections::HashSet::new();
+                    items.retain(|v| v.as_str().is_none_or(|s| seen.insert(s.to_string())));
+                }
+            }
             // the last net below [`Analysis::spelled`]: a name built around unknown text, a message quoting it
             Json::String(s) if crate::linter::shared::names_internals(s) => {
                 *s = crate::linter::shared::readable(s);
             }
             _ => {}
+        }
+    }
+    let mut gone = std::collections::HashSet::new();
+    out.retain(|r| {
+        let own = bookkeeping(r);
+        gone.extend(r.get("node").and_then(Json::as_u64).filter(|_| own));
+        !own
+    });
+    if !gone.is_empty() {
+        for edges in out.iter_mut().filter_map(|r| r.get_mut("edges")).filter_map(Json::as_array_mut) {
+            edges.retain(|e| e.get("to").and_then(Json::as_u64).is_none_or(|to| !gone.contains(&to)));
         }
     }
     let sources = crate::linter::fix::Sources::default();

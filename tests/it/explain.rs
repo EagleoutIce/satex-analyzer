@@ -1640,7 +1640,7 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     if !installed() {
         return;
     }
-    use satex::cli::render::{Links, fields, table};
+    use satex::cli::render::{Detail, Links, fields, table};
     use satex::queries::query::{Filter, Query};
     let a = analyze_latex(
         "\\DocumentMetadata{lang=en,tagging=on}\n\\documentclass{article}\n\\newif\\ifbig\n\
@@ -1657,14 +1657,75 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
         Query::ALL.iter().map(|&(name, query)| (name.to_string(), query::run(&a, query, &Filter::Always))).collect();
     answers.push(("explain".into(), query::explain(&a, &names, false).expect("names").0));
     answers.push(("explain --all".into(), query::explain(&a, &names, true).expect("names").0));
+    answers.push(("summary".into(), vec![query::summary_json(&a).as_object().expect("an object").clone()]));
+    // the queries `run` answers with nothing: they take a text, a name or a folder
+    for text in ["1", "a", "Alice"] {
+        answers.push((format!("produces {text}"), query::produces(&a, "", text)));
+    }
+    for name in ["documentclass", "section", "hypersetup", "at"] {
+        answers.push((format!("options {name}"), query::options(&a, name)));
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-own-names-{}", std::process::id()));
+    let copied = "\\def\\who{\\ifx\\a\\b\\c\\else\\setbox4\\hbox{\\d}\\marks3{\\e}\\fi}\n".repeat(20);
+    for package in ["one", "two"] {
+        std::fs::create_dir_all(dir.join(package)).unwrap();
+        std::fs::write(dir.join(package).join(format!("{package}.sty")), &copied).unwrap();
+    }
+    let asked = satex::cli::clones::Asked {
+        paths: std::slice::from_ref(&dir),
+        installed: false,
+        against: &[],
+        packages: &[],
+        all: true,
+    };
+    let clones = satex::cli::clones::run(&asked, &a.settings);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let clones = clones.expect("two packages");
+    assert!(!clones.is_empty());
+    answers.push(("clones".into(), clones));
     // A JSON object has a key: a macro may hold `{"` itself. A `�` may be a byte of a latin-1 file: satex's own marks
     // stand past U+F0000. Library descriptions say `one of:` in plain words.
     let own = regex::Regex::new(
         r#"[\x02\x04\x05\u{F0000}-\u{10FFFF}]|\\u000[245]|unknown digits|unknown name|one of:\[|\{"\w+":|Toks\(|Token \{"#,
     )
     .unwrap();
-    let bad = |l: &&str| own.is_match(l);
+    // printed marks (`\^^Dpage.wait`), not a document's own `\^^D`
+    let printed = regex::Regex::new(r"\\\^\^[BCD][A-Za-z]").unwrap();
+    let bad = |l: &&str| own.is_match(l) || printed.is_match(l);
     let mut wrong = Vec::new();
+    // Every name satex made for itself in this run, whatever its kind, as a row's name, in a list and within a text.
+    // Pins engine state (`\^^Dpage.wait`, `\^^Dpdfstring`) in feature-model, calls, definitions and dependency-graph.
+    let marks = '\u{2}'..='\u{8}';
+    let (mut kinds, mut shapes) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    for sym in (0..a.interner.len() as u32).map(satex::engine::tex::Sym) {
+        let raw = a.interner.name(sym);
+        let Some(mark) = raw.chars().next().filter(|c| a.interner.own(sym) || marks.contains(c)) else { continue };
+        kinds.insert(mark);
+        // names that differ in a number or in a letter of another script are one kind
+        let shape = raw.chars().map(|c| match c {
+            '0'..='9' => '0',
+            c if c.is_alphabetic() && !c.is_ascii() => 'x',
+            c => c,
+        });
+        if !shapes.insert(shape.collect::<String>()) {
+            continue;
+        }
+        for name in [raw.to_string(), a.interner.cs(sym)] {
+            let row = json!({ "name": name, "governs": [name], "message": format!("`{name}' is set") });
+            let other = json!({ "name": "\\x", "governs": [name], "message": format!("`{name}' is set") });
+            let rows = [row, other].map(|r| r.as_object().expect("an object").clone()).to_vec();
+            let left = |c: char| marks.contains(&c);
+            for row in satex::cli::render::shown(rows) {
+                let texts = [&row["name"], &row["message"], &row["governs"][0]];
+                if texts.iter().filter_map(|t| t.as_str()).any(|t| t.contains(left) || printed.is_match(t)) {
+                    wrong.push(format!("{name:?}: {texts:?}"));
+                }
+            }
+        }
+    }
+    let summary = satex::cli::render::summary(&a, &query::summary(&a), Detail::full(), Links(false));
+    wrong.extend(summary.lines().find(bad).map(|l| format!("summary (text): {l}")));
+    assert!(kinds.contains(&'\u{2}') && kinds.contains(&'\u{4}'), "{kinds:?}");
     for (name, rows) in answers {
         let named = Query::ALL.iter().find(|(n, _)| *n == name).map_or(&[][..], |(_, q)| q.columns());
         let records = satex::cli::render::shown(rows);
