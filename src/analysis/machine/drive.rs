@@ -688,7 +688,7 @@ impl<'a> Machine<'a> {
             return false;
         }
         self.note_outputs();
-        !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name, p)))
+        !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name.trim_start_matches(MAY_OUTPUT), p)))
     }
 
     /// Notes the lines every file being read has read to their end so far.

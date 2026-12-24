@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The slot saying whether another name may have an unnumbered register's number: this and the name.
+const SHARED: &str = "\u{2}register shared:";
+
 impl Machine<'_> {
     /// The name for every register of `kind` satex has not seen written.
     /// `i64::MIN` is past what `scan_int` gives (tex.web § 445 stops at 2^31-1).
@@ -122,16 +125,77 @@ impl Machine<'_> {
                 None => return Value::Unknown,
             };
         }
-        let zero = self.register_sym(kind, 0);
-        let name = self.name(zero).to_string();
-        let prefix = name[..name.len() - 1].to_string();
-        for sym in self.bound_shaped(&prefix, "") {
-            let at = self.name(sym).strip_prefix(&prefix).and_then(|n| n.parse::<i64>().ok());
-            if sym != any && at.is_some_and(|n| num.lo <= n && n <= num.hi) {
-                joined = joined.join(&self.env.value(sym), sets);
-            }
+        for sym in self.bound_registers(kind, Some(&num)) {
+            joined = joined.join(&self.env.value(sym), sets);
         }
         joined
+    }
+
+    /// The registers of `kind` with a slot and a number in `index` (any for `None`).
+    fn bound_registers(&mut self, kind: RegKind, index: Option<&Num>) -> Vec<Sym> {
+        let zero = self.register_sym(kind, 0);
+        let name = self.name(zero);
+        let prefix = name[..name.len() - 1].to_string();
+        let within = |sym: &Sym| {
+            let at = self.name(*sym).strip_prefix(&prefix).and_then(|n| n.parse::<i64>().ok());
+            at.is_some_and(|n| n != i64::MIN && index.is_none_or(|r| r.lo <= n && n <= r.hi))
+        };
+        self.bound_shaped(&prefix, "").into_iter().filter(within).collect()
+    }
+
+    /// The numbers the unnumbered register `name` may have, `None` for one no other name has: the allocator handed
+    /// it out.
+    fn shared_numbers(&mut self, name: Sym) -> Option<Num> {
+        let shared = self.out.interner.lookup(&format!("{SHARED}{}", self.name(name)))?;
+        if self.env.slot(shared)?.value.as_int() == Some(0) {
+            return None;
+        }
+        let at = self.register_number_sym(name);
+        let num = self.env.slot(at).and_then(|b| b.value.num());
+        Some(num.map_or(Num::range(0, i64::from(crate::engine::tex::UNNUMBERED)), |(_, n)| n))
+    }
+
+    /// `name` is unnumbered and its number is scanned from here (tex.web § 1224), or copied by `\let`: whether another
+    /// name may have it.
+    pub(super) fn share_number(&mut self, name: Sym, shared: bool, global: bool) {
+        let at = self.intern(&format!("{SHARED}{}", self.name(name)));
+        self.env.set_value(at, Value::Int(i64::from(shared)), global);
+    }
+
+    /// The unnumbered register `name` is also a numbered one: it holds what those that may be it got since it was
+    /// written.
+    pub(crate) fn sync_shared(&mut self, name: Sym, kind: RegKind) {
+        let Some(num) = self.shared_numbers(name) else { return };
+        let any = self.any_register_sym(kind);
+        let mut others = match self.index_targets(kind, Some(&num)) {
+            Some(targets) => targets,
+            None => self.bound_registers(kind, Some(&num)),
+        };
+        others.push(self.written_sym(any));
+        let since = self.env.stamp_of(name);
+        let own = self.env.slot(name).map(|b| b.value.clone());
+        let mut joined = own.clone();
+        for sym in others {
+            if self.env.stamp_of(sym) >= since
+                && let Some(theirs) = self.env.slot(sym).map(|b| b.value.clone())
+            {
+                joined = Some(joined.map_or(theirs.clone(), |own| own.join(&theirs, self.env.sets)));
+            }
+        }
+        if joined != own {
+            self.env.set_value_in_place(name, joined.unwrap_or(Value::Unknown));
+        }
+    }
+
+    /// `value` is assigned through `name`, which is about to be written: if unnumbered, one of the registers it may be
+    /// gets it.
+    pub(crate) fn write_shared(&mut self, name: Sym, value: &Value, global: bool) {
+        if let Some(Meaning::Register(kind, crate::engine::tex::UNNUMBERED)) = self.env.peek(name.0).map(|b| &b.meaning)
+            && let kind = *kind
+            && let Some(num) = self.shared_numbers(name)
+        {
+            self.weaken_register_range(kind, Some(&num), value.clone(), global);
+        }
     }
 
     /// The registers a scanned index may name, if its interval is narrow
@@ -168,36 +232,17 @@ impl Machine<'_> {
     /// A write through register number `index`: each register it may name joins the value. Unseen ones are
     /// no longer known to be zero (tex.web §§ 232, 1224).
     pub(super) fn weaken_register_range(&mut self, kind: RegKind, index: Option<&Num>, value: Value, global: bool) {
-        let members = self.env.sets;
-        let weaken = |m: &mut Self, sym: Sym, base: Value| {
-            let bound = m.env.slot(sym).is_some();
-            let old = m.env.slot(sym).map_or(base, |b| b.value.clone());
-            let joined = old.clone().join(&value, members);
-            // A slot the join does not move is left alone, so a repeat sweep is free.
-            let same = joined == old || matches!((&joined, &old), (Value::Unknown, Value::Unknown));
-            if !same || !bound {
-                m.env.set_value(sym, joined, global);
-            }
-        };
         if let Some(targets) = self.index_targets(kind, index) {
             for sym in targets {
-                weaken(self, sym, zero_of(kind));
+                self.env.weaken(sym, &value, zero_of(kind), global);
             }
             return;
         }
         let all = self.any_register_sym(kind);
         self.reach_family(all, index, &value, global);
         // Seen registers keep their slots, so a later known-number write is precise again.
-        let prefix = {
-            let zero = self.register_sym(kind, 0);
-            let name = self.name(zero).to_string();
-            name[..name.len() - 1].to_string()
-        };
-        for sym in self.bound_shaped(&prefix, "") {
-            let at = self.name(sym).strip_prefix(&prefix).and_then(|n| n.parse::<i64>().ok());
-            if sym != all && at.is_some_and(|n| index.is_none_or(|r| r.lo <= n && n <= r.hi)) {
-                weaken(self, sym, zero_of(kind));
-            }
+        for sym in self.bound_registers(kind, index) {
+            self.env.weaken(sym, &value, zero_of(kind), global);
         }
     }
 
@@ -348,6 +393,35 @@ impl Machine<'_> {
         index
     }
 
+    /// Whether the number just scanned from `from` is one `\alloc@` took for `kind` (The TeXbook, appendix B): what
+    /// `\allocationnumber` got from the kind's counter, and not named yet. Then no other name has it.
+    fn just_allocated(&mut self, kind: RegKind, from: Option<Sym>, range: Option<Num>) -> bool {
+        let kinds = [RegKind::Count, RegKind::Dimen, RegKind::Skip, RegKind::MuSkip, RegKind::Box, RegKind::Toks];
+        let Some(at) = kinds.iter().position(|&k| k == kind) else { return false };
+        let counter = self.register_sym(RegKind::Count, 10 + at as i64);
+        let number = self.intern("allocationnumber");
+        let number = self.storage(number);
+        let named = self.intern("\u{2}register last named");
+        let fresh = from == Some(number)
+            && self.env.num(counter).map(|(_, n)| n) == range
+            && self.env.stamp_of(number) > self.env.stamp_of(named);
+        if fresh {
+            self.env.set_value(named, Value::Int(0), true);
+        }
+        fresh
+    }
+
+    /// `\let\name\src` of the unnumbered register `src`: two names of one register from here.
+    pub(super) fn copy_unnumbered(&mut self, name: Sym, src: Sym, global: bool) {
+        let (from, to) = (self.register_number_sym(src), self.register_number_sym(name));
+        let number = self.env.value(from);
+        let value = self.env.value(src);
+        self.env.set_value(to, number, global);
+        self.env.set_value(name, value, global);
+        self.share_number(src, true, true);
+        self.share_number(name, true, global);
+    }
+
     pub(super) fn register_def(&mut self, by: Sym, span: Span, kind: RegKind) {
         // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`, placed where the file wrote the name.
         let span = self.definition_site(span);
@@ -360,6 +434,7 @@ impl Machine<'_> {
             self.env.set(name, relax, self.prefixes.global);
         }
         self.read_equals();
+        self.abs_from = None;
         // An unknown number names a register satex cannot reach by number: it gets its own storage, as an
         // allocation with an unknown counter hands out ([`Machine::allocation_number`]). A `\chardef` of it has unknown meaning.
         let what = match kind {
@@ -369,6 +444,9 @@ impl Machine<'_> {
         };
         let Some(index) = self.scan_named(what, span) else {
             let range = self.abs.take();
+            let from = self.abs_from.take().map(|(sym, ..)| sym);
+            let fresh = self.just_allocated(kind, from, range);
+            let global = self.prefixes.global;
             let constant = matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar);
             let meaning =
                 if constant { Meaning::Unknown } else { Meaning::Register(kind, crate::engine::tex::UNNUMBERED) };
@@ -389,7 +467,10 @@ impl Machine<'_> {
             // the interval the number lies in, for `\meaning` (tex.web § 1224 prints it)
             let at = self.register_number_sym(name);
             let value = range.map_or(Value::Unknown, |num| Value::interval(crate::engine::value::Quantity::Int, num));
-            self.env.set_value(at, value, self.prefixes.global);
+            self.env.set_value(at, value, global);
+            if !constant {
+                self.share_number(name, !fresh, global);
+            }
             return;
         };
         let global = self.prefixes.global;
@@ -413,6 +494,9 @@ impl Machine<'_> {
         let kept = self.scanned_kept(kind, &value);
         let global = self.take_global();
         let target = self.storage(name);
+        if target == name {
+            self.write_shared(name, &value, global);
+        }
         self.assign_through(name, target, value, global, span);
         self.keep_expr(kept.map(|a| (a.expr, a.value)), target);
     }
@@ -754,8 +838,11 @@ impl Machine<'_> {
                             (Some(a), Some(b)) => Some(add_glue(a, b)),
                             _ => {
                                 let value = hull.map_or(Value::Unknown, |h| h.add(&by).value(mu));
-                                let global = self.take_global();
-                                return self.assign_from_old(via, target, value::trap_zero_glue(value), global, span);
+                                let (value, global) = (value::trap_zero_glue(value), self.take_global());
+                                if via == target {
+                                    self.write_shared(target, &value, global);
+                                }
+                                return self.assign_from_old(via, target, value, global, span);
                             }
                         }
                     }
@@ -816,6 +903,9 @@ impl Machine<'_> {
         self.env.quiet(false);
         let value = value::trap_zero_glue(value);
         let global = self.take_global();
+        if via == target {
+            self.write_shared(target, &value, global);
+        }
         self.assign_from_old(via, target, value, global, span);
         self.keep_expr(kept, target);
     }

@@ -524,9 +524,7 @@ impl Machine<'_> {
                             let size = m.along.extended_by(m.depth.at_least_zero());
                             n.para.along = n.para.along.extended_by(size);
                             n.para.depth = n.para.depth.join(m.depth.at_least_zero());
-                            for (p, boxed) in m.forced.into_iter().flatten().flat_map(Forced::breaks) {
-                                n.force(p, boxed);
-                            }
+                            n.force_all(&m);
                         }
                         None => n.para.lost = true,
                     }

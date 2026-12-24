@@ -128,15 +128,10 @@ impl<'a> Machine<'a> {
                 ) {
                     self.end_word();
                     let scope = self.apply_global_defs();
-                    let recent = scope.then(|| {
-                        let recent = self.env.recent();
-                        self.env.clear_recent();
-                        recent
-                    });
+                    let mark = self.env.assignments;
                     self.assign_register(sym, kind, span);
-                    if let Some(recent) = recent {
-                        self.widen_recent();
-                        self.env.set_recent(recent);
+                    if scope {
+                        self.env.maybe_global(mark);
                     }
                     // tex.web § 1269: a register assignment is prefixed too, and hands back the
                     // `\afterassignment` token (`\@defaultunits`).

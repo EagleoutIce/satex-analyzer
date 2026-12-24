@@ -64,6 +64,8 @@ struct Tag {
     prefixes: crate::analysis::machine::Prefixes,
     streams: Streams,
     after: Vec<Vec<Tok>>,
+    /// What each open group's end does (`\setbox1\hbox{` or `\setbox2\vbox{`).
+    ends: Vec<Option<crate::engine::mode::GroupEnd>>,
     /// Whether a script and a math operand are awaited.
     awaited: (bool, bool),
     braces: Option<i64>,
@@ -119,7 +121,11 @@ impl Key {
 }
 
 impl Tag {
-    fn new(state: &PathState, groups: Vec<(GroupKind, bool, Vec<Tok>)>) -> Tag {
+    fn new(
+        state: &PathState,
+        groups: Vec<(GroupKind, bool, Vec<Tok>)>,
+        ends: Vec<Option<crate::engine::mode::GroupEnd>>,
+    ) -> Tag {
         Tag {
             mode: state.mode,
             catcodes: state.catcodes.clone(),
@@ -128,6 +134,7 @@ impl Tag {
             prefixes: state.prefixes,
             streams: state.streams.clone(),
             after: groups.into_iter().map(|g| g.2).collect(),
+            ends,
             awaited: (state.script_pending.is_some(), state.math_operand.is_some()),
             braces: state.cell_braces(),
         }
@@ -137,7 +144,7 @@ impl Tag {
 impl Config {
     fn new(state: PathState, env: PathEnv, ended: bool) -> Config {
         let groups = env.groups();
-        let (key, tag) = (Key::new(&state, &groups), Tag::new(&state, groups));
+        let (key, tag) = (Key::new(&state, &groups), Tag::new(&state, groups, env.ends()));
         Config { state, env, key, tag, ended, crowded: false }
     }
 
@@ -1107,7 +1114,7 @@ impl Machine<'_> {
             "every path was dropped here before the input ended. The run goes on after the expansion they were in, and what it assigned is unknown".into(),
         );
         let syms = self.typed_syms();
-        self.env.widen(&written, None, &crate::engine::env::typed!(self, syms));
+        self.env.widen(&written, None, 0, &crate::engine::env::typed!(self, syms));
         self.mint();
         (self.halted, self.fate) = (false, Fate::Open);
         self.taint_after_cut();
@@ -2151,6 +2158,7 @@ impl Machine<'_> {
         // far.
         summarized.joined = here.clone_config();
         summarized.summed = self.env.assignments;
+        let since = summarized.recent;
         let began = summarized.entry.clone();
         let written = here.env.differing_over(&began, |s| Some(self.env.at_fork(fork, s)), &self.env.walked);
         paths.stopped.push_back(summarized);
@@ -2158,7 +2166,7 @@ impl Machine<'_> {
         self.resume_config(fork, Config::new(here.state, joined.env, false));
         // A bound no pass changed stays. One that changed is widened to its end.
         let syms = self.typed_syms();
-        self.env.widen(&written, Some((&began, fork)), &crate::engine::env::typed!(self, syms));
+        self.env.widen(&written, Some((&began, fork)), since, &crate::engine::env::typed!(self, syms));
         self.mint();
         let here = self.save_config(fork, false);
         let env = here.env.clone();
@@ -2186,7 +2194,8 @@ impl Machine<'_> {
             .differing_over(&summary, |s| Some(self.env.at_fork(fork, s)), &self.env.walked)
             .into_iter()
             .collect();
-        let mut written = self.env.recent_since(paths.stopped[l].recent);
+        let since = paths.stopped[l].recent;
+        let mut written = self.env.recent_since(since);
         written.retain(|s| differ.contains(s) || !self.env.slot(*s).is_some_and(|b| b.certain));
         let syms = self.typed_syms();
         if self.cfg.verbose >= 4 {
@@ -2226,7 +2235,7 @@ impl Machine<'_> {
                 self.skip_line(at);
             }
             self.resume_config(fork, here);
-            self.env.widen(&written, Some((&summary, fork)), &crate::engine::env::typed!(self, syms));
+            self.env.widen(&written, Some((&summary, fork)), since, &crate::engine::env::typed!(self, syms));
             self.mint();
             let here = self.save_config(fork, false);
             let env = here.env.clone();
@@ -2246,7 +2255,7 @@ impl Machine<'_> {
                         || !self.env.slot(s).is_some_and(crate::engine::env::is_code)
                 })
                 .collect();
-            self.env.widen(&data, Some((&summary, fork)), &crate::engine::env::typed!(self, syms));
+            self.env.widen(&data, Some((&summary, fork)), since, &crate::engine::env::typed!(self, syms));
             self.mint();
             self.wild.union(&here.state.wild);
             *c = self.save_config(fork, ended);
@@ -2327,7 +2336,7 @@ impl Machine<'_> {
         if exits.is_empty() {
             return false;
         }
-        let entry = paths.stopped[l].entry.clone();
+        let (entry, since) = (paths.stopped[l].entry.clone(), paths.stopped[l].recent);
         let summary = self.save_config(fork, false);
         // What the passes wrote: as the summary widens ([`Machine::summarize`]).
         let written = summary.env.differing_over(&entry, |s| Some(self.env.at_fork(fork, s)), &self.env.walked);
@@ -2335,7 +2344,7 @@ impl Machine<'_> {
         let syms = self.typed_syms();
         for i in exits {
             self.resume_config(fork, paths.done[i].clone_config());
-            self.env.widen(&written, Some((&entry, fork)), &crate::engine::env::typed!(self, syms));
+            self.env.widen(&written, Some((&entry, fork)), since, &crate::engine::env::typed!(self, syms));
             self.mint();
             self.wild.union(&summary.state.wild);
             if let Some(acc) = self.scans.last_mut() {
@@ -4363,7 +4372,7 @@ pub(crate) fn text_meaning(text: Rc<[Token]>) -> Meaning {
 /// cell at the same `&` (§ 342). If not, they are at different points.
 fn same_code(a: &Tag, b: &Tag) -> bool {
     let code = |t: &Tag| (t.after_assignment, t.prefixes, t.awaited, t.braces);
-    a.after == b.after && code(a) == code(b)
+    a.after == b.after && a.ends == b.ends && code(a) == code(b)
 }
 
 /// The groups a stack holds: a toks or macro text of top-level `{…}`

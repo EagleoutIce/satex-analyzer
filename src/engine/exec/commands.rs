@@ -126,28 +126,23 @@ impl Machine<'_> {
     }
 
     /// tex.web § 1214: `\globaldefs` decides an assignment's scope. An
-    /// unknown one leaves it open: assign globally, then widen to either.
+    /// unknown one leaves it open: the value is the assigned one, and the open groups may keep it or not.
     pub(crate) fn scoped(&mut self, p: Primitive, span: Span, run: impl FnOnce(&mut Self)) {
         let scope = crate::engine::builtins::assignment(p) && self.apply_global_defs();
-        let recent = scope.then(|| {
-            let recent = self.env.recent();
-            self.env.clear_recent();
-            recent
-        });
+        let mark = self.env.assignments;
         run(self);
         // tex.web § 1211: prefixes apply to this command alone, read or not.
         if !matches!(p, Primitive::Relax | Primitive::Prefix(_)) && !crate::engine::builtins::expandable(p) {
             self.prefixes = Default::default();
         }
-        if let Some(recent) = recent {
+        if scope {
             self.diagnose(
                 Severity::Imprecision,
                 "unknown-globaldefs",
                 span,
-                "\\globaldefs holds a number satex does not know, so what the assignment left is unknown".into(),
+                "\\globaldefs holds a number satex does not know, so the assignment is local or global".into(),
             );
-            self.widen_recent();
-            self.env.set_recent(recent);
+            self.env.maybe_global(mark);
         }
     }
 
@@ -731,7 +726,7 @@ impl Machine<'_> {
         let copies = self.copies.split_off(mark.min(self.copies.len()));
         let holes = self.holes.split_off(hole_mark.min(self.holes.len()));
         self.scanner = outer;
-        if global && self.global_defs_known().is_none_or(|n| n >= 0) {
+        if global && self.scope(true) == Some(true) {
             self.prefixes.global = true;
         }
         let global = self.prefixes.global;
@@ -831,7 +826,7 @@ impl Machine<'_> {
                 self.unread(h);
             }
         }
-        if global && self.global_defs_known().is_none_or(|n| n >= 0) {
+        if global && self.scope(true) == Some(true) {
             self.prefixes.global = true;
         }
         // A `\chardef` constant's value is copied with the meaning (tex.web § 1221).
@@ -855,6 +850,7 @@ impl Machine<'_> {
         if let Some(watch) = &mut self.probe {
             watch.peek(name, source);
         }
+        let unnumbered = matches!(meaning, Meaning::Register(k, crate::engine::tex::UNNUMBERED) if !k.is_constant());
         // A name a join left with several meanings keeps them.
         let may = match source.tok {
             Tok::Cs(_) if let Some(firsts) = firsts => firsts,
@@ -876,6 +872,9 @@ impl Machine<'_> {
         };
         if let Some(value) = constant {
             self.env.set_value(name, value, global);
+        }
+        if let Some(src) = original.filter(|&src| unnumbered && src != name) {
+            self.copy_unnumbered(name, src, global);
         }
         if let Tok::Cs(src) = source.tok
             && let Some(reference) = self.reference(src, source.span)

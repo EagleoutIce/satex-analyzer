@@ -1751,6 +1751,8 @@ impl std::ops::IndexMut<usize> for Input {
 #[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Prefixes {
     pub global: bool,
+    /// An unknown `\globaldefs` leaves the assignment local or global ([`Machine::scope`]).
+    pub either: bool,
     pub long: bool,
     pub outer: bool,
     pub protected: bool,
@@ -4410,6 +4412,8 @@ const ENGINE_ERRORS: [&str; 21] = [
 
 /// The key of [`Machine::outputs`] for every file a shell program may have written unnamed.
 const ANY_OUTPUT: &str = "\u{2}any";
+/// Before the name of a file that only some paths wrote: a key of [`Machine::outputs`] beside those surely written.
+const MAY_OUTPUT: &str = "\u{2}may:";
 
 /// tex.web § 82: after this many errors in one paragraph TeX gives up
 /// ("That makes 100 errors; please try again").
@@ -5175,13 +5179,14 @@ impl Machine<'_> {
     /// anything of its kind; 0 widens all of it.
     pub(crate) fn widen_since(&mut self, mark: u64) {
         let written = self.env.written_after(mark);
-        self.widen_names(&written);
-    }
-
-    /// What was written since [`crate::engine::env::Env::clear_recent`] may hold anything.
-    pub(crate) fn widen_recent(&mut self) {
-        let written = self.env.recent_all();
-        self.widen_names(&written);
+        let syms = self.typed_syms();
+        self.env.widen(&written, None, mark, &crate::engine::env::typed!(self, syms));
+        self.mint();
+        for sym in written {
+            self.shape_by_kind(sym);
+        }
+        // After: widening writes, and those are no news.
+        self.env.clear_recent();
     }
 
     /// [`Wild::widen`] by the macros' hull ([`crate::engine::env::macros_hull`]).
@@ -5191,17 +5196,6 @@ impl Machine<'_> {
         let typed = crate::engine::env::typed!(self, syms);
         self.wild.widen(|ms| crate::engine::env::macros_hull(ms, &typed, limit));
         self.mint();
-    }
-
-    fn widen_names(&mut self, written: &[Sym]) {
-        let syms = self.typed_syms();
-        self.env.widen(written, None, &crate::engine::env::typed!(self, syms));
-        self.mint();
-        for &sym in written {
-            self.shape_by_kind(sym);
-        }
-        // After: widening writes, and those are no news.
-        self.env.clear_recent();
     }
 
     /// The names of typed unknown text, all classes and both lower bounds, each bound to the one
@@ -6189,17 +6183,20 @@ fn either_text(a: &str, b: &str, bound: usize) -> String {
 }
 
 /// What two paths wrote to their files, joined (tex.web § 1370): a file
-/// only one wrote joins with an empty one, an unknown one stays unknown.
+/// only one wrote may not be there ([`MAY_OUTPUT`]), an unknown one stays unknown.
 fn join_outputs(a: &Outputs, b: &Outputs, bound: usize) -> Outputs {
     if a == b {
         return a.clone();
     }
-    let text = |m: &Outputs, n| m.get(n).cloned().unwrap_or(Some(String::new()));
     let names: HashSet<&String> = a.keys().chain(b.keys()).collect();
     Rc::new(
         names
             .into_iter()
-            .map(|n| (n.clone(), text(a, n).zip(text(b, n)).map(|(x, y)| either_text(&x, &y, bound))))
+            .map(|n| match (a.get(n), b.get(n)) {
+                (Some(x), Some(y)) => (n.clone(), x.as_ref().zip(y.as_ref()).map(|(x, y)| either_text(x, y, bound))),
+                _ if n == ANY_OUTPUT || n.starts_with(MAY_OUTPUT) => (n.clone(), None),
+                _ => (format!("{MAY_OUTPUT}{n}"), None),
+            })
             .collect(),
     )
 }

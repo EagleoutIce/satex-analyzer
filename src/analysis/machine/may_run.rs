@@ -845,14 +845,14 @@ impl<'a> Machine<'a> {
         }
         for (name, new, global) in &redefined {
             // Joined where it stands: a group's end puts back what the group saved. A global one reaches past the
-            // groups, whose saved meanings the join does not hold.
-            let past = *global && self.env.level_of(name.0) > 0;
-            let new = Binding::builtin(if past { Meaning::Unknown } else { new.clone() });
-            let Some(mut joined) = join_slot(self.env.slot_at(name.0), Some(new), self.env.sets) else { continue };
-            joined.certain = false;
-            match past {
-                true => self.env.set(*name, joined, true),
-                false => self.env.put_widened(*name, joined),
+            // groups.
+            let new = Binding::builtin(new.clone());
+            let mark = self.env.assignments;
+            let joined = join_slot(self.env.slot_at(name.0), Some(new), self.env.sets);
+            let Some(joined) = joined.map(|b| Binding { certain: false, ..b }) else { continue };
+            self.env.put_widened(*name, joined);
+            if *global {
+                self.env.maybe_global(mark);
             }
         }
         for &(reg, kind) in &fx.regs {

@@ -165,6 +165,24 @@ impl GroupKind {
     }
 }
 
+/// Set in a slot's group level where some path holds the slot at a lower one: it made the write global, or did not make
+/// it. What such a path holds outlasts the groups, so their saves restore it too ([`Env::resave`]).
+const LOWER: u32 = 1 << 30;
+
+/// The highest level a path holds the slot at.
+fn top_level(level: u32) -> u32 {
+    level & !LOWER
+}
+
+/// The level of a slot held at `x` on one path and at `y` on another.
+fn either_level(x: u32, y: u32) -> u32 {
+    match (top_level(x).max(top_level(y)), x == y) {
+        (0, _) => 0,
+        (_, true) => x,
+        (top, false) => top | LOWER,
+    }
+}
+
 /// Saved entries, in write order.
 type Journal = Vec<Entry>;
 
@@ -199,6 +217,7 @@ pub struct Env {
     pub slots: crate::fixed::Chunked<Option<Binding>>,
     /// Group level of each slot's binding, 0 for level one (tex.web § 221 `eq_level`). A local
     /// assignment saves the old binding once per level (§ 277). A `\global` one is made at level one, so it survives (§ 283).
+    /// With [`LOWER`], a set: this level or a lower one.
     level: crate::fixed::Chunked<u32>,
     journal: Journal,
     /// Shared with the paths that saw it. While forks are open, [`Env::undo`] logs how to restore it.
@@ -959,8 +978,8 @@ struct Reads {
     /// Slots assigned since the last [`Env::take_dirty`], in order.
     dirty: Vec<u32>,
     dirty_seen: LookupSet<u32>,
-    /// Journal position, slot, and the parts written when saved.
-    saved: Vec<(usize, u32, u8)>,
+    /// Journal position, slot, the parts written when saved, and the saved binding's stamp.
+    saved: Vec<(usize, u32, u8, u64)>,
     /// Slots the load copied pre-load text into. Reads depend on that text.
     carrying: LookupSet<u32>,
     /// The slot whose meaning is copied through. Reading it counts as that copy.
@@ -1987,9 +2006,9 @@ impl Env {
         Some((reads, kinds, logged, before, [names(&memo.globals, from.globals), names(&memo.locals, from.locals)]))
     }
 
-    /// The group level a slot's binding was made at (0: global).
+    /// The highest group level a slot's binding may have been made at (0: global).
     pub fn level_of(&self, sym: u32) -> u32 {
-        self.level.get(sym as usize).copied().unwrap_or(0)
+        top_level(self.level.get(sym as usize).copied().unwrap_or(0))
     }
 
     /// The global binding a local assignment in the innermost group saved for `sym`:
@@ -2030,7 +2049,7 @@ impl Env {
         let mut journal = self.journal.clone();
         while journal.len() > marks[0].journal {
             let Entry::Meaning { sym, old, level, stamp, .. } = journal.pop()? else { return None };
-            out.saved.entry(sym).or_default().push((old, level, stamp));
+            out.saved.entry(sym).or_default().push((old, top_level(level), stamp));
         }
         // Popped newest first; kept in the order saved.
         out.saved.values_mut().for_each(|v| v.reverse());
@@ -2363,7 +2382,7 @@ impl Env {
             self.assignments += 1;
             self.rows.write(i);
             self.stamp.set(i, self.assignments);
-            self.level[i] = from.level_of(sym);
+            self.level[i] = from.level.get(i).copied().unwrap_or(0);
             self.slots[i] = from.peek(sym).cloned();
             match from.aliases.get(&Sym(sym)) {
                 Some(&alias) => self.aliases.insert(Sym(sym), alias),
@@ -2468,11 +2487,11 @@ impl Env {
         let level = self.marks.len() as u32;
         for entry in saved {
             if let Entry::Meaning { sym, .. } = *entry
-                && self.level[sym as usize] > level
+                && self.level_of(sym) > level
             {
                 let i = sym as usize;
                 self.log(i);
-                self.level[i] = level;
+                self.level[i] = either_level(level, level | self.level[i] & LOWER);
                 self.changed(i);
             }
         }
@@ -2576,13 +2595,14 @@ impl Env {
             self.memo.get_mut().locals.push(sym.0);
         }
         let current = self.marks.len() as u32;
-        if current > 0 && self.level[i] != current {
+        // A level that only may be lower has its save: this group's end restores what each path holds below it.
+        if current > 0 && self.level[i] != current && top_level(self.level[i]) != current {
             // Moved, not copied: the slot takes the new binding below.
             let old = self.slots[i].take();
             if self.tracking.get() {
                 let mut reads = self.reads.borrow_mut();
                 let written = reads.written.get(&sym.0).copied().unwrap_or(0);
-                reads.saved.push((self.journal.len(), sym.0, written));
+                reads.saved.push((self.journal.len(), sym.0, written, stamp));
             }
             let alias = self.aliases.get(&sym).copied();
             self.push_entry(Entry::Meaning { sym: sym.0, old, level: self.level[i], alias, stamp });
@@ -2651,6 +2671,94 @@ impl Env {
         self.set_tracked(sym, binding, global, ReadKind::Value.bit());
     }
 
+    /// A write that may not reach `sym`: it holds `value` or what it held, `base` if unset. A path the write does not
+    /// reach keeps its level, and a global one outlasts the groups that saved the slot.
+    pub fn weaken(&mut self, sym: Sym, value: &Value, base: Value, global: bool) {
+        self.grow(sym);
+        let i = sym.0 as usize;
+        let (bound, was) = (self.slot(sym).is_some(), self.level[i]);
+        let old = self.slot(sym).map_or_else(|| base.clone(), |b| b.value.clone());
+        let joined = old.clone().join(value, self.sets);
+        let outlasts = global && was != 0;
+        // A slot the join does not move is left alone, so a repeat sweep is free.
+        if !bound || !(joined == old || matches!((&joined, &old), (Value::Unknown, Value::Unknown))) {
+            match outlasts {
+                true => self.set_value_in_place(sym, joined),
+                false => self.set_value(sym, joined, global),
+            }
+            self.relevel(i, either_level(was, self.level[i]));
+        }
+        if outlasts {
+            let written = Binding { value: value.clone(), ..Binding::builtin(Meaning::Unknown) };
+            self.outlast(sym.0, &written, Some(&base));
+            self.relevel(i, was | LOWER);
+            self.log_write(sym.0, 0);
+        }
+    }
+
+    /// `sym` gets what a summarized call left. With `global`, some run of it wrote the name globally.
+    pub fn set_summed(&mut self, sym: Sym, binding: Binding, global: bool) {
+        let (mark, sure) = (self.assignments, binding.global);
+        self.set(sym, binding, sure);
+        if global && !sure {
+            self.maybe_global(mark);
+        }
+    }
+
+    /// The assignments after `mark` may have been global (an unknown `\globaldefs`, tex.web § 1214).
+    pub fn maybe_global(&mut self, mark: u64) {
+        for Sym(sym) in self.recent_since(mark) {
+            let i = sym as usize;
+            if let (level @ 1.., Some(binding)) = (self.level[i], self.slots[i].clone()) {
+                self.outlast(sym, &binding, None);
+                self.relevel(i, level | LOWER);
+                self.log_write(sym, 0);
+            }
+        }
+    }
+
+    /// Slot `i`, just written, counts as held at `level`.
+    fn relevel(&mut self, i: usize, level: u32) {
+        if self.level[i] != level {
+            self.log(i);
+            self.level[i] = level;
+            self.changed(i);
+        }
+    }
+
+    /// The open groups may restore `binding` for `sym` too, where they saved it (`base` for one saved unset).
+    fn outlast(&mut self, sym: u32, binding: &Binding, base: Option<&Value>) {
+        let sets = self.sets;
+        self.resave(|s, old, level, _| {
+            (s == sym).then(|| {
+                let unset = || base.map(|value| Binding { value: value.clone(), ..binding.clone() });
+                (join(old.clone().or_else(unset), Some(binding.clone()), sets, None), either_level(level, 0))
+            })
+        });
+    }
+
+    /// Changes what the open groups restore: `change` gives an entry's new binding and level from its name, binding,
+    /// level and stamp, `None` to leave it. What changed counts as written now.
+    fn resave(&mut self, change: impl Fn(u32, &Option<Binding>, u32, u64) -> Option<(Option<Binding>, u32)>) {
+        let (now, mut journal) = (self.assignments, None::<Journal>);
+        for (k, entry) in self.journal.iter().enumerate() {
+            if let Entry::Meaning { sym, old, level, alias, stamp } = entry
+                && let Some((binding, to)) = change(*sym, old, *level, *stamp)
+                && !(to == *level && same_slot(old, &binding))
+            {
+                let (sym, alias) = (*sym, *alias);
+                journal.get_or_insert_with(|| self.journal.clone())[k] =
+                    Entry::Meaning { sym, old: binding, level: to, alias, stamp: now };
+            }
+        }
+        let Some(journal) = journal else { return };
+        self.memo_odd();
+        let before = std::mem::replace(&mut self.journal, journal);
+        if self.undo_floor().is_some() {
+            self.undo.journal.push(JournalUndo::All(before));
+        }
+    }
+
     /// Changes a value in place, unsaved: TeX's `box(n):=null` (tex.web § 1079). A group that saved
     /// the register undoes it at its end.
     pub fn set_value_in_place(&mut self, sym: Sym, value: Value) {
@@ -2669,7 +2777,19 @@ impl Env {
                 *slot = Some(binding);
             }
         }
+        self.changed_in_place(i);
+    }
+
+    /// Slot `i` was changed where it stands. Where a path may hold it below the groups that saved it, they restore the
+    /// change too.
+    fn changed_in_place(&mut self, i: usize) {
         self.changed(i);
+        if self.level[i] & LOWER != 0
+            && let Some(binding) = self.slots[i].clone()
+        {
+            self.outlast(i as u32, &binding, None);
+            self.log_write(i as u32, 0);
+        }
     }
 
     pub fn push_group(&mut self, kind: GroupKind, opened: Span) {
@@ -2834,13 +2954,16 @@ impl Env {
             let entry = self.pop_entry().expect("journal length checked");
             if self.tracking.get() {
                 // The group end restores the parts held before, including whether they came from
-                // before the load. A binding made global in between stays.
+                // before the load. A binding made global in between stays, and a save changed since
+                // ([`Env::resave`]) restores what the load wrote.
                 let at = self.journal.len();
                 let mut reads = self.reads.borrow_mut();
-                while let Some(&(saved, sym, written)) = reads.saved.last().filter(|(saved, ..)| *saved >= at) {
+                while let Some(&(saved, sym, written, at_save)) = reads.saved.last().filter(|(saved, ..)| *saved >= at)
+                {
                     reads.saved.pop();
                     if saved == at
-                        && matches!(entry, Entry::Meaning { sym: s, .. } if s == sym && self.level[s as usize] != 0)
+                        && matches!(entry, Entry::Meaning { sym: s, stamp, .. }
+                            if s == sym && stamp == at_save && self.level[s as usize] != 0)
                     {
                         reads.written.insert(sym, written);
                     }
@@ -2959,18 +3082,10 @@ impl Env {
         self.recent_within(mark, u32::MAX)
     }
 
-    /// The names in the whole log, as [`Env::recent_since`] gives them.
-    pub fn recent_all(&self) -> Vec<Sym> {
-        self.recent_names(&self.recent, u32::MAX)
-    }
-
     /// Like [`Env::recent_since`], but only writes that outlive the groups above `depth` (tex.web § 283):
     /// global ones and locals at most `depth` deep.
     pub fn recent_within(&self, mark: u64, depth: u32) -> Vec<Sym> {
-        self.recent_names(self.recent_after(mark), depth)
-    }
-
-    fn recent_names(&self, log: &[Write], depth: u32) -> Vec<Sym> {
+        let log = self.recent_after(mark);
         // Loops repeat names: keep each name's first write in one pass.
         let first = self.distinct.of(log.iter().filter(|w| w.depth <= depth), |w| w.sym, |_, _| true);
         let kept = first.into_iter().filter(|w| self.stamp.get(w.sym as usize).is_none_or(|&s| s >= w.at));
@@ -2995,8 +3110,16 @@ impl Env {
     }
 
     /// Makes `syms` hold anything of their kind. With `toward`, each is joined with what `toward` holds
-    /// (an accumulator stays typed). A name `toward` never wrote becomes unknown.
-    pub fn widen(&mut self, syms: &[Sym], toward: Option<(&PathEnv, &Fork)>, typed: &Typed) {
+    /// (an accumulator stays typed). A name `toward` never wrote becomes unknown. What the open groups restore for them
+    /// is widened alike where it was written after assignment `since`.
+    pub fn widen(&mut self, syms: &[Sym], toward: Option<(&PathEnv, &Fork)>, since: u64, typed: &Typed) {
+        let late = |e: &Entry| matches!(e, Entry::Meaning { stamp, .. } if *stamp > since);
+        if self.journal.iter().any(late) {
+            let (names, sets) = (syms.iter().map(|s| s.0).collect::<std::collections::HashSet<u32>>(), self.sets);
+            self.resave(|sym, old, level, stamp| {
+                (stamp > since && names.contains(&sym)).then(|| (old.clone().map(|b| widened(b, typed, sets)), level))
+            });
+        }
         for &sym in syms {
             let i = sym.0 as usize;
             // What the other path holds: its own write, or the fork's binding
@@ -3022,12 +3145,17 @@ impl Env {
                 continue;
             }
             joined.certain = false;
-            self.put_widened(sym, joined);
+            self.put_in_place(sym, joined);
         }
     }
 
     /// `sym` holds `binding`, a widening of its old value, in place.
     pub fn put_widened(&mut self, sym: Sym, binding: Binding) {
+        self.put_in_place(sym, binding);
+        self.changed_in_place(sym.0 as usize);
+    }
+
+    fn put_in_place(&mut self, sym: Sym, binding: Binding) {
         let i = sym.0 as usize;
         self.grow(sym);
         self.log(i);
@@ -3043,7 +3171,7 @@ impl Env {
         self.assignments += 1;
         self.effective += 1;
         self.slot_changes += 1;
-        self.log_write(i as u32, self.level[i]);
+        self.log_write(i as u32, self.level_of(i as u32));
         self.stamp.set(i, self.assignments);
     }
 
@@ -3058,7 +3186,7 @@ impl Env {
         self.wrote_in_place(i);
         self.note_write(sym.0, ReadKind::Meaning.bit() | ReadKind::Value.bit());
         self.slots[i] = Some(Binding { certain: false, global: false, ..Binding::builtin(Meaning::Unknown) });
-        self.changed(i);
+        self.changed_in_place(i);
     }
 
     /// Makes `sym` hold anything at its last write's group level. A group end still restores what it saved,
@@ -3711,6 +3839,8 @@ impl Env {
         // Start from `a`'s map, shared where the join keeps `a`'s binding.
         let mut slots = a.slots.clone();
         let (mut apart, mut lost) = (Vec::new(), Vec::new());
+        // Slots only one path made global: every group that saved one restores either binding.
+        let mut kept = std::collections::HashSet::new();
         for sym in touched {
             let seen = self.entry_at(fork, sym);
             let side = |p: &PathEnv| p.slots.get(&sym).cloned().unwrap_or_else(|| (seen.0.clone(), seen.1));
@@ -3720,9 +3850,12 @@ impl Env {
                 true => (self.settle(fork, a, old, typed), self.settle(fork, b, new, typed)),
                 false => (old, new),
             };
-            // A group end restores what either path saved (tex.web § 283: only what both made global is kept). A level beyond the joined groups
-            // is one only `b` was in.
-            let level = x.max(y).min(a.marks.len() as u32);
+            // A level beyond the joined groups is one only `b` was in.
+            let within = |l: u32| top_level(l).min(depth) | l & LOWER;
+            let level = either_level(within(x), within(y));
+            if (x == 0) != (y == 0) {
+                kept.insert(sym);
+            }
             let joined = join(old.clone(), new, self.sets, Some(typed));
             let joined = match widen {
                 Some(reach) => {
@@ -3738,7 +3871,9 @@ impl Env {
             if differ {
                 apart.push(sym);
             }
-            if !same_slot(&old, &joined) {
+            // A register changed in place ([`Env::changed_in_place`]) reads its level too.
+            let lower = level & !x & LOWER != 0 && joined.as_ref().is_some_and(|b| b.meaning == Meaning::Unknown);
+            if !same_slot(&old, &joined) || lower {
                 grown.push(Sym(sym));
             }
             if a.slots.get(&sym).is_some_and(|(kept, l)| *l == level && identical(kept, &joined)) {
@@ -3761,7 +3896,7 @@ impl Env {
             };
         }
         let low = a.low.min(b.low);
-        let journal = self.join_journals(fork, a, b, low, &mut marks);
+        let journal = self.join_journals(fork, (a, b, low), kept, &mut marks, (widen, typed), &mut grown);
         let corr = paired.then(|| self.correlated(fork, apart, a, b, &lost)).flatten();
         (PathEnv { slots, journal, marks: Rc::new(marks), low, corr }, grown, waiting)
     }
@@ -3909,73 +4044,126 @@ impl Env {
         self.corr = (rest.len() >= 2 && corr.arms.len() >= 2).then(|| Rc::new(corr));
     }
 
-    /// The save stacks of two paths from `fork` joined (tex.web §§ 268-283). Each group keeps what either
-    /// path saved. A value the other path overrode globally (§ 283) is joined with the saved one.
-    /// `marks` are `a`'s, updated to where their groups now start.
-    fn join_journals(&self, fork: &Fork, a: &PathEnv, b: &PathEnv, low: usize, marks: &mut [Mark]) -> Journal {
+    /// The save stacks of two paths from `fork` joined (tex.web §§ 268-283). An entry of a slot in `slots`, or saved by
+    /// either path since the fork, restores what either path would hold once its group ended ([`Saves::after`]). `marks`
+    /// are `a`'s, updated to where their groups now start. `grown` gets the names restored to more than `a` does.
+    fn join_journals(
+        &mut self,
+        fork: &Fork,
+        (a, b, low): (&PathEnv, &PathEnv, usize),
+        mut slots: std::collections::HashSet<u32>,
+        marks: &mut [Mark],
+        (widen, typed): (Option<Reach>, &Typed),
+        grown: &mut Vec<Sym>,
+    ) -> Journal {
         // Only groups neither path left since the fork share what the fork saved.
-        let (fork_marks, fork_journal) =
-            (self.marks_at(self.marks.clone(), fork.undo.0), self.journal_at(self.journal.clone(), fork.undo.1));
-        let base = fork_marks.get(low).map_or(fork_journal.len(), |m| m.journal);
-        let (x, y) = (segments(&a.journal, &a.marks, base), segments(&b.journal, &b.marks, base));
-        let global =
-            |p: &PathEnv, sym: u32| p.slots.get(&sym).and_then(|(slot, level)| (*level == 0).then(|| slot.clone())?);
-        let mut journal = fork_journal;
-        journal.truncate(base);
-        self.walked.add(x.iter().chain(&y).map(Vec::len).sum());
+        let fork_marks = self.marks_at(self.marks.clone(), fork.undo.0);
+        let base = match fork_marks.get(low) {
+            Some(m) => m.journal,
+            None => self.journal_at(self.journal.clone(), fork.undo.1).len(),
+        };
+        // A widened group dropped its saves ([`Env::many_since`]).
+        let base = base.min(a.journal.len()).min(b.journal.len());
+        // Below, the paths differ only in entries changed since ([`Env::resave`]), which carry another stamp.
+        let stamp = |e: &Entry| match e {
+            Entry::Meaning { stamp, .. } => *stamp,
+            Entry::Catcode { .. } => 0,
+        };
+        let below = a.journal[..base].iter().zip(&b.journal[..base]).filter(|(x, y)| stamp(x) != stamp(y));
+        let above = a.journal[base..].iter().chain(&b.journal[base..]);
+        let entries = below.map(|(x, _)| x).chain(above);
+        slots.extend(entries.filter_map(|e| Some(e.slot()).filter(|s| !s.0).map(|s| s.1)));
+        self.walked.add(a.journal.len() + b.journal.len() - 2 * base);
+        let mut journal = a.journal[..base].to_vec();
+        if slots.is_empty() && a.journal.len() == base && b.journal.len() == base {
+            return journal;
+        }
+
+        self.assignments += 1;
+        let (now, sets) = (self.assignments, self.sets);
+        let (mine, theirs) = (Saves::of(a, &slots), Saves::of(b, &slots));
+        let mut either = |entry: &Entry, g: usize| {
+            let &Entry::Meaning { sym, alias, .. } = entry else { return entry.clone() };
+            let [(old, x, at), (new, y, other)] = [&mine, &theirs].map(|p| p.after(sym, g, self.entry_at(fork, sym)));
+            let level = either_level(x, y);
+            if identical(old, new) {
+                let stamp = at.max(other).unwrap_or_else(|| stamp(entry));
+                return Entry::Meaning { sym, old: old.clone(), level, alias, stamp };
+            }
+            let joined = join(old.clone(), new.clone(), sets, None);
+            let joined = match widen {
+                Some(reach) => widen_slot(old, joined, sets, typed, reach),
+                None => joined,
+            };
+            if !same_slot(old, &joined) {
+                grown.push(Sym(sym));
+            }
+            Entry::Meaning { sym, old: joined, level, alias, stamp: now }
+        };
+        for (k, entry) in journal.iter_mut().enumerate() {
+            if !entry.slot().0 && slots.contains(&entry.slot().1) {
+                *entry = either(entry, group_at(&a.marks, k));
+            }
+        }
         // A group only `a` stands in keeps its saves, joined with what `b`
         // holds; one only `b` stands in is not in the join.
-        let mut y = y.into_iter();
-        for (g, mine) in x.into_iter().enumerate() {
-            let theirs = y.next().unwrap_or_default();
+        let mut y = segments(&b.journal, &b.marks, base).into_iter();
+        for (g, mine) in segments(&a.journal, &a.marks, base).into_iter().enumerate() {
             if g > 0 && marks[g - 1].journal >= base {
                 marks[g - 1].journal = journal.len();
             }
-            let from = journal.len();
-            let mut at: std::collections::HashMap<(bool, u32), usize> = Default::default();
-            // A slot saved twice in a group ends it with its first save.
+            // A slot saved twice in a group ends it with one binding: a character with its first save.
             let first = |entries: Vec<Entry>| {
                 let mut seen = std::collections::HashSet::new();
-                entries.into_iter().filter(|e| seen.insert(e.slot())).collect::<Vec<_>>()
+                entries.into_iter().filter(move |e| seen.insert(e.slot()))
             };
-            let (mine, theirs) = (first(mine), first(theirs));
-            // A slot both paths saved here: the group's end puts back either save.
-            let saved = |entries: &[Entry]| entries.iter().map(Entry::slot).collect::<std::collections::HashSet<_>>();
-            let (in_mine, in_theirs) = (saved(&mine), saved(&theirs));
-            let tagged =
-                mine.into_iter().map(|e| (e, b, &in_theirs)).chain(theirs.into_iter().map(|e| (e, a, &in_mine)));
-            for (entry, other, both) in tagged {
-                let entry = match entry {
-                    Entry::Meaning { sym, old, level, alias, stamp } => {
-                        let old = match global(other, sym) {
-                            Some(kept) => join(old, Some(kept), self.sets, None),
-                            // Not saved by the other path in this group: the end leaves what that path
-                            // holds outside the group or at the fork.
-                            None if is_name(&old) && !both.contains(&(false, sym)) => {
-                                let held = match other.slots.get(&sym) {
-                                    Some((slot, level)) if (*level as usize) < g => Some(slot.clone()),
-                                    Some(_) => None,
-                                    None => Some(self.at_fork(fork, sym)),
-                                };
-                                match held {
-                                    Some(held) => join(old, held, self.sets, None),
-                                    None => old,
-                                }
-                            }
-                            None => old,
-                        };
-                        Entry::Meaning { sym, old, level, alias, stamp }
+            let mut at: std::collections::HashMap<(bool, u32), usize> = Default::default();
+            for entry in first(mine).chain(first(y.next().unwrap_or_default())) {
+                match at.entry(entry.slot()) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(journal.len());
+                        journal.push(either(&entry, g));
                     }
-                    catcode => catcode,
-                };
-                let k = *at.entry(entry.slot()).or_insert(journal.len() - from);
-                match journal.get_mut(from + k) {
-                    Some(seen) => seen.join(entry, self.sets),
-                    None => journal.push(entry),
+                    std::collections::hash_map::Entry::Occupied(e) => journal[*e.get()].join_cats(entry),
                 }
             }
         }
         journal
+    }
+}
+
+/// What a path saved of some slots, oldest first: each save's group and entry.
+struct Saves<'a> {
+    path: &'a PathEnv,
+    of: std::collections::HashMap<u32, Vec<(usize, &'a Entry)>>,
+}
+
+impl<'a> Saves<'a> {
+    fn of(path: &'a PathEnv, slots: &std::collections::HashSet<u32>) -> Self {
+        let mut of: std::collections::HashMap<u32, Vec<_>> = Default::default();
+        for (k, entry) in path.journal.iter().enumerate() {
+            if let Entry::Meaning { sym, .. } = entry
+                && slots.contains(sym)
+            {
+                of.entry(*sym).or_default().push((group_at(&path.marks, k), entry));
+            }
+        }
+        Saves { path, of }
+    }
+
+    /// What the path holds in slot `sym` once group `g` and those in it ended, at which level, and when a save it comes
+    /// from was written. A binding made global stays (tex.web § 283). `held` is what the fork held.
+    fn after(&self, sym: u32, g: usize, held: (&'a Option<Binding>, u32)) -> (&'a Option<Binding>, u32, Option<u64>) {
+        let (mut held, mut level) = self.path.slots.get(&sym).map_or(held, |(b, l)| (b, *l));
+        let mut at = None;
+        for &(_, entry) in self.of.get(&sym).into_iter().flatten().rev().take_while(|(k, _)| *k >= g) {
+            if let Entry::Meaning { old, level: made, stamp, .. } = entry
+                && level != 0
+            {
+                (held, level, at) = (old, *made, Some(*stamp));
+            }
+        }
+        (held, level, at)
     }
 }
 
@@ -3988,15 +4176,10 @@ impl Entry {
         }
     }
 
-    /// Two paths saved the same slot: what either may put back.
-    fn join(&mut self, other: Entry, sets: SetLimits) {
-        match (self, other) {
-            (Entry::Meaning { old, stamp, .. }, Entry::Meaning { old: theirs, stamp: at, .. }) => {
-                *old = join(old.clone(), theirs, sets, None);
-                *stamp = (*stamp).max(at);
-            }
-            (Entry::Catcode { old, .. }, Entry::Catcode { old: theirs, .. }) => old.join(theirs),
-            _ => {}
+    /// Two paths saved the same character's category: what either may put back.
+    fn join_cats(&mut self, other: Entry) {
+        if let (Entry::Catcode { old, .. }, Entry::Catcode { old: theirs, .. }) = (self, other) {
+            old.join(theirs);
         }
     }
 }
@@ -4006,17 +4189,25 @@ impl Entry {
 fn segments(journal: &Journal, marks: &[Mark], base: usize) -> Vec<Vec<Entry>> {
     let mut segments = vec![Vec::new(); marks.len() + 1];
     for (k, entry) in journal.iter().skip(base).cloned().enumerate() {
-        let at = base + k;
-        let group = marks.iter().rposition(|m| m.journal <= at).map_or(0, |g| g + 1);
-        segments[group].push(entry);
+        segments[group_at(marks, base + k)].push(entry);
     }
     segments
+}
+
+/// The group the save at `at` belongs to: 0 below every group.
+fn group_at(marks: &[Mark], at: usize) -> usize {
+    marks.iter().rposition(|m| m.journal <= at).map_or(0, |g| g + 1)
 }
 
 impl PathEnv {
     /// [`Env::groups`] of a parked path.
     pub fn groups(&self) -> Vec<(GroupKind, bool, Vec<Tok>)> {
         groups(&self.marks)
+    }
+
+    /// What the end of each open group does, outermost first.
+    pub fn ends(&self) -> Vec<Option<crate::engine::mode::GroupEnd>> {
+        self.marks.iter().map(|m| m.nest.as_deref().map(Nest::end)).collect()
     }
 
     /// The groups `from..to` as one widened group (none open there: one inserted, of `kind` with `after`
@@ -4040,8 +4231,8 @@ impl PathEnv {
         // group.
         let (top, to) = ((from + 1) as u32, to as u32);
         let level = |l: u32| match l {
-            l if l < top => l,
-            l if l <= to => top,
+            l if top_level(l) < top => l,
+            l if top_level(l) <= to => top | l & LOWER,
             l => l + top - to,
         };
         let moved: Vec<(u32, Option<Binding>, u32)> = (self.slots.iter(walked))
@@ -5223,12 +5414,6 @@ fn union_defs(a: Defs, b: &Defs) -> Defs {
     d
 }
 
-/// Whether a saved slot is a control sequence's meaning, not a register's
-/// value (a fresh register slot means `Unknown`).
-fn is_name(old: &Option<Binding>) -> bool {
-    old.as_ref().is_none_or(|b| b.may.is_some() || !matches!(b.meaning, Meaning::Unknown))
-}
-
 /// The one meaning of `set` besides being undefined, when that is all it holds.
 fn maybe_undefined(set: &[Meaning]) -> Option<&Meaning> {
     match set {
@@ -6244,7 +6429,7 @@ mod tests {
             assert_eq!(toks(&b).contains(&plus), kept, "{reach:?}: {:?}", toks(&b));
         }
         env.resume(&fork, pass.clone());
-        env.widen(&[x], Some((&began, &fork)), &typed);
+        env.widen(&[x], Some((&began, &fork)), u64::MAX, &typed);
         let b = env.slot(x).expect("widened");
         assert_eq!(toks(b).len(), 1, "a summary keeps one token: {:?}", toks(b));
         env.unfork(fork);
@@ -6390,7 +6575,7 @@ mod tests {
             }
             assert_eq!(whole.assignments, folded.assignments);
             marks.push(whole.assignments);
-            assert_eq!(folded.recent_all(), whole.recent_all(), "after {n} steps");
+            assert_eq!(folded.recent_since(0), whole.recent_since(0), "after {n} steps");
             for &mark in marks.iter().rev().step_by(31) {
                 let exact = folded.logged_since(mark);
                 assert!(!exact || folded.written_since(mark) == whole.written_since(mark));

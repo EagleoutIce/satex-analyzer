@@ -923,17 +923,19 @@ fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     assert_eq!(said(&format!("\\ignoreprimitiveerror1 {paragraph}")), 1, "a paragraph");
 }
 
+/// Whether `\R` may be `text` after `source`, as satex sees it.
+fn may_be(setup: &str, source: &str, text: &str) -> bool {
+    let source = format!(r"{setup}{source}\def\W{{{text}}}\ifx\R\W\def\Hit{{}}\fi");
+    crate::support::maybe_defined(&analyze_plain(&source), "Hit")
+}
+
 /// Fails for each row whose `\R` satex says is never one of the texts TeX gives it. A row: name, source, texts.
 fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
     crate::support::table(
         rows,
         |r| r.0,
         |(_, source, texts)| {
-            let possible = |text: &&&str| {
-                let source = format!(r"{setup}{source}\def\W{{{text}}}\ifx\R\W\def\Hit{{}}\fi");
-                crate::support::maybe_defined(&analyze_plain(&source), "Hit")
-            };
-            let missed: Vec<_> = texts.iter().filter(|text| !possible(text)).collect();
+            let missed: Vec<_> = texts.iter().filter(|text| !may_be(setup, source, text)).collect();
             (!missed.is_empty()).then(|| format!("ruled out {missed:?}"))
         },
     );
@@ -1314,4 +1316,224 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
         let wide = bodies.iter().any(|b| b.contains('\u{2}'));
         assert!(wide || texts.iter().all(|t| bodies.iter().any(|b| b == t)), "{code}: {bodies:?}");
     }
+}
+
+/// Intuition: a group's end keeps what `\global` wrote (tex.web § 283). Where only some paths wrote globally, or one of
+/// several registers was, or `\globaldefs` is unknown, both the written and the saved value may be there after the group.
+/// Fault pinned: the save was always restored, or never. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn a_write_that_may_be_global_may_outlast_its_group() {
+    let rows: [(&str, String, &[&str]); 17] = [
+        (
+            "a global write on one path",
+            r"\count1=1 {\count1=2 \ifnum\n=0 \global\count1=3 \fi}\edef\R{\the\count1}".into(),
+            &["1", "3"],
+        ),
+        (
+            "a local write after it",
+            r"\count1=1 {\count1=2 \ifnum\n=0 \global\count1=3 \fi\count1=4 }\edef\R{\the\count1}".into(),
+            &["1", "3"],
+        ),
+        (
+            "two groups",
+            r"\count1=1 {{\count1=2 \ifnum\n=0 \global\count1=3 \fi}\xdef\R{\the\count1}}".into(),
+            &["1", "3"],
+        ),
+        (
+            "a group per level",
+            r"\count1=1 {\count1=2 {\count1=3 \ifnum\n=0 \global\count1=4 \fi}\xdef\R{\the\count1}}".into(),
+            &["2", "4"],
+        ),
+        (
+            "a name without a meaning outside",
+            r"{\def\a{2}\ifnum\n=0 \gdef\a{3}\fi}\edef\R{\ifdefined\a\a\else u\fi}".into(),
+            &["3", "u"],
+        ),
+        (
+            "in a macro run in the group",
+            r"\def\s{\ifnum\n=0 \global\count1=2 \fi}\begingroup\count1=1 \s\endgroup\edef\R{\the\count1}".into(),
+            &["0", "2"],
+        ),
+        (
+            "in a macro run again and again",
+            r"\def\s{\ifnum\n=0 \global\count1=2 \fi}{\count1=1 \s\s\s\s\s}\edef\R{\the\count1}".into(),
+            &["0", "2"],
+        ),
+        (
+            "a box changed where it stands",
+            r"{\setbox1\hbox{}\ifnum\n=0 \global\setbox1\hbox{}\fi \wd1=9pt}\edef\R{\the\wd1}".into(),
+            &["0.0pt", "9.0pt"],
+        ),
+        (
+            "a register behind an unknown number",
+            r"{\count4=1 \global\count\numexpr3+\n\relax=7 }\edef\R{\the\count4}".into(),
+            &["0", "7"],
+        ),
+        (r"an unknown \globaldefs", r"\count1=3 {\globaldefs=\n \count1=7 }\edef\R{\the\count1}".into(), &["3", "7"]),
+        (
+            r"an unknown \globaldefs and \global",
+            r"\count1=3 {\globaldefs=-\n \global\count1=7 }\edef\R{\the\count1}".into(),
+            &["3", "7"],
+        ),
+        (r"an unknown \globaldefs in the group", r"\def\a{1}{\globaldefs=\n \def\a{2}\xdef\R{\a}}".into(), &["2"]),
+        (
+            r"an unknown \globaldefs, a new name",
+            r"{\globaldefs=\n \def\a{1}}\edef\R{\ifdefined\a d\else u\fi}".into(),
+            &["d", "u"],
+        ),
+        (
+            r"an unknown \globaldefs, a category",
+            r"{\globaldefs=\n \catcode`\*=7 }\edef\R{\the\catcode`\*}".into(),
+            &["12", "7"],
+        ),
+        (
+            r"an unknown \globaldefs, a box",
+            r"{\globaldefs=\n \setbox1\hbox to9pt{}}\edef\R{\the\wd1}".into(),
+            &["0.0pt", "9.0pt"],
+        ),
+        (
+            r"\globaldefs known again",
+            r"\ifnum\n=0 \globaldefs=1 \fi\globaldefs=0 \def\a{1}{\def\a{2}}\edef\R{\a\the\globaldefs}".into(),
+            &["10"],
+        ),
+        (
+            "two texts of one shape",
+            r"\ifnum\n=0 \globaldefs=1 \fi\def\a{1}\def\b{5}\edef\R{\ifx\a\b s\else d\fi}".into(),
+            &["d"],
+        ),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+    // The value the group alone had is gone with it.
+    let gone: [(&str, String, &[&str]); 12] = [
+        (
+            "a global write on one path",
+            r"\count1=1 {\count1=2 \ifnum\n=0 \global\count1=3 \fi}\edef\R{\the\count1}".into(),
+            &["2"],
+        ),
+        (
+            "a local write after it",
+            r"\count1=1 {\count1=2 \ifnum\n=0 \global\count1=3 \fi\count1=4 }\edef\R{\the\count1}".into(),
+            &["2", "4"],
+        ),
+        ("two groups", r"\count1=1 {{\count1=2 \ifnum\n=0 \global\count1=3 \fi}\xdef\R{\the\count1}}".into(), &["2"]),
+        (
+            "a group per level",
+            r"\count1=1 {\count1=2 {\count1=3 \ifnum\n=0 \global\count1=4 \fi}\xdef\R{\the\count1}}".into(),
+            &["3"],
+        ),
+        (
+            "a name without a meaning outside",
+            r"{\def\a{2}\ifnum\n=0 \gdef\a{3}\fi}\edef\R{\ifdefined\a\a\else u\fi}".into(),
+            &["2"],
+        ),
+        (
+            "in a macro run in the group",
+            r"\def\s{\ifnum\n=0 \global\count1=2 \fi}\begingroup\count1=1 \s\endgroup\edef\R{\the\count1}".into(),
+            &["1"],
+        ),
+        (
+            "a register behind an unknown number",
+            r"{\count4=1 \global\count\numexpr3+\n\relax=7 }\edef\R{\the\count4}".into(),
+            &["1"],
+        ),
+        (r"an unknown \globaldefs", r"\count1=3 {\globaldefs=\n \count1=7 }\edef\R{\the\count1}".into(), &["5"]),
+        (
+            r"an unknown \globaldefs and \global",
+            r"\count1=3 {\globaldefs=-\n \global\count1=7 }\edef\R{\the\count1}".into(),
+            &["5"],
+        ),
+        (r"an unknown \globaldefs in the group", r"\def\a{1}{\globaldefs=\n \def\a{2}\xdef\R{\a}}".into(), &["1"]),
+        (
+            r"\globaldefs known again",
+            r"\ifnum\n=0 \globaldefs=1 \fi\globaldefs=0 \def\a{1}{\def\a{2}}\edef\R{\a\the\globaldefs}".into(),
+            &["20"],
+        ),
+        (
+            "two texts of one shape",
+            r"\ifnum\n=0 \globaldefs=1 \fi\def\a{1}\def\b{5}\edef\R{\ifx\a\b s\else d\fi}".into(),
+            &["s"],
+        ),
+    ];
+    crate::support::table(
+        &gone,
+        |r| r.0,
+        |(_, source, texts)| {
+            let left: Vec<_> = texts.iter().filter(|text| may_be(ZERO_OR_ONE, source, text)).collect();
+            (!left.is_empty()).then(|| format!("possible: {left:?}"))
+        },
+    );
+}
+
+/// `\n` is 0 or 1.
+const ZERO_OR_ONE: &str = r"\countdef\n=20 \n=\pdfuniformdeviate 2 \relax ";
+
+/// Intuition: `\countdef\c=⟨number⟩` gives a register one more name (tex.web § 1224), whatever is known of the number.
+/// Fault pinned: `\c` with an unknown number was a register of its own. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn a_register_named_by_an_unknown_number_is_also_a_numbered_one() {
+    let rows: [(&str, String, &[&str]); 9] = [
+        (
+            "written through the name",
+            r"\count3=1 \countdef\c=\numexpr3+\n\relax\c=5 \edef\R{\the\count3}".into(),
+            &["1", "5"],
+        ),
+        ("written through the number", r"\countdef\c=\numexpr3+\n\relax\count3=5 \edef\R{\the\c}".into(), &["0", "5"]),
+        (
+            "advanced",
+            r"\count3=1 \countdef\c=\numexpr3+\n\relax\advance\c by 4 \edef\R{\the\count3}".into(),
+            &["1", "5"],
+        ),
+        (
+            "a number written in a group",
+            r"\countdef\c=\numexpr3+\n\relax{\c=1 \global\count3=5 }\edef\R{\the\c}".into(),
+            &["0", "5"],
+        ),
+        ("a copy of the name", r"\countdef\c=\numexpr3+\n\relax\let\d\c\d=5 \edef\R{\the\c}".into(), &["5"]),
+        (
+            "two such names",
+            r"\countdef\c=\numexpr3+\n\relax\countdef\d=\numexpr3+\n\relax\c=5 \edef\R{\the\d}".into(),
+            &["5"],
+        ),
+        (
+            "a dimension",
+            r"\dimen3=1pt \dimendef\c=\numexpr3+\n\relax\c=5pt \edef\R{\the\dimen3}".into(),
+            &["1.0pt", "5.0pt"],
+        ),
+        ("a token list", r"\toks3={a}\toksdef\c=\numexpr3+\n\relax\c={b}\edef\R{\the\toks3}".into(), &["a", "b"]),
+        (
+            "one meaning or two",
+            r"\countdef\c=\numexpr3+\n\relax\countdef\d=3 \edef\R{\ifx\c\d s\else d\fi}".into(),
+            &["s", "d"],
+        ),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
+/// Intuition: after an undecided conditional the list, the formula and the files are those of one path or the other.
+/// Fault pinned: a join kept one path's (no mark, no script, a break, a line, a file), so what the other gave was ruled
+/// out. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn a_join_keeps_what_either_path_typeset() {
+    const MARK: &str = r"\output={\xdef\R{\botmark}\setbox0\box255 \deadcycles=0 }";
+    const MATH: &str = r"\catcode`\$=3 \font\f=cmr10 \font\g=cmmi10 \font\h=cmsy10 \font\i=cmex10 \textfont0=\f\scriptfont0=\f\textfont1=\g\scriptfont1=\g\textfont2=\h\scriptfont2=\h\textfont3=\i\scriptfont3=\i\scriptscriptfont2=\h\scriptscriptfont3=\i\catcode`\^=7 \catcode`\_=8 ";
+    const FIRST_OR_SECOND: &str =
+        r"\def\a#1#2{#1}\def\b#1#2{#2}\def\c{\ifnum\n=0 \expandafter\a\else\expandafter\b\fi}";
+    let rows: [(&str, String, &[&str]); 14] = [
+        ("a mark on one path after another", format!(r"{MARK}\hbox{{}}\mark{{a}}\ifnum\n=0 \mark{{m}}\fi\hbox{{}}\penalty-10000 "), &["a", "m"]),
+        ("a mark on one path", format!(r"{MARK}\hbox{{}}\ifnum\n=0 \mark{{m}}\fi\hbox{{}}\penalty-10000 "), &["", "m"]),
+        ("a mark after such ones", format!(r"{MARK}\hbox{{}}\ifnum\n=0 \mark{{m}}\fi\hbox{{}}\setbox1\vbox{{\mark{{b}}}}\penalty-10000 "), &["", "m"]),
+        ("a script above or below", format!(r"{MATH}\setbox0\hbox{{$a\ifnum\n=0 ^\else_\fi b$}}\edef\R{{\ifdim\dp0>0pt b\else a\fi}}"), &["a", "b"]),
+        ("a script on one path", format!(r"{MATH}\setbox0\hbox{{$a\ifnum\n=0 ^\fi b$}}\edef\R{{\ifdim\ht0>7.5pt a\else o\fi}}"), &["a", "o"]),
+        ("a script on one of two boxes", format!(r"{MATH}\setbox0\hbox{{$\ifnum\n=0 \hbox{{}}\else\hbox{{\vrule height20pt}}\fi^b$}}\edef\R{{\ifdim\ht0>15pt h\else l\fi}}"), &["h", "l"]),
+        ("a break under a line on one path", r"\vsize=100pt \output={\global\count7=1 \setbox0\box255 \deadcycles=0 }\noindent\hbox{}\ifnum\n=0 \vadjust{\penalty-10000 }\fi\hbox{}\par\edef\R{\the\count7}".into(), &["0", "1"]),
+        ("two breaks, one on one path", r"\vsize=100pt \output={\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 }\noindent\hbox{}\vadjust{\penalty-10000 }\ifnum\n=0 \vadjust{\hbox{}\penalty-10001 }\fi\par\edef\R{\the\count7}".into(), &["1", "2"]),
+        ("a paragraph that may not be there", r"\ifnum\n=0 \noindent\hbox{}\fi\par\edef\R{\ifdim\prevdepth<0pt n\else l\fi}".into(), &["l", "n"]),
+        ("the same in a box", r"\setbox0\vtop{\ifnum\n=0 \noindent\hbox{}\fi\par\hrule height5pt}\edef\R{\the\ht0}".into(), &["0.0pt", "5.0pt"]),
+        ("a file one path wrote", r"\ifnum\n=0 \immediate\openout3=onepath \immediate\write3{x}\immediate\closeout3 \fi\openin3=onepath \edef\R{\ifeof3 n\else f\fi}".into(), &["f", "n"]),
+        // Both paths stand before the same `}`, which ends another box on each.
+        ("boxes for two registers", format!(r"{FIRST_OR_SECOND}\c{{\setbox1\hbox to3pt{{\relax}}}}{{\setbox0\hbox to5pt{{\relax}}}}\edef\R{{\the\wd0,\the\wd1}}"), &["0.0pt,3.0pt", "5.0pt,0.0pt"]),
+        ("a box for the list or a register", format!(r"{FIRST_OR_SECOND}\c{{\hbox to3pt{{\relax}}}}{{\setbox0\hbox to5pt{{\relax}}}}\edef\R{{\the\wd0}}"), &["0.0pt", "5.0pt"]),
+        ("two kinds of box", format!(r"{FIRST_OR_SECOND}\c{{\setbox0\vtop{{\hrule height2pt\hrule height3pt\relax}}}}{{\setbox0\vbox{{\hrule height2pt\hrule height3pt\relax}}}}\edef\R{{\the\ht0}}"), &["2.0pt", "5.0pt"]),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
 }

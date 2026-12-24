@@ -1064,7 +1064,13 @@ will look undefined",
                 | crate::engine::tex::RegKind::Toks
                 | crate::engine::tex::RegKind::Attribute),
                 index,
-            ) if index != crate::engine::tex::UNNUMBERED => self.register_sym(kind, i64::from(index)),
+            ) => match index {
+                crate::engine::tex::UNNUMBERED => {
+                    self.sync_shared(sym, kind);
+                    sym
+                }
+                _ => self.register_sym(kind, i64::from(index)),
+            },
             _ => sym,
         }
     }

@@ -237,7 +237,7 @@ fn both(s: u32, t: u32) -> u32 {
 }
 
 fn leaf_summary(l: &Leaf) -> u32 {
-    (if l.joins() { 0 } else { MOVES }) | l.entry.1.min(MOVES - 1)
+    (if l.joins() { 0 } else { MOVES }) | super::top_level(l.entry.1).min(MOVES - 1)
 }
 
 #[derive(Clone)]

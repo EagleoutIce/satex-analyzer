@@ -122,7 +122,9 @@ pub mod group {
 }
 
 /// A `\setbox` target: register, global, and its pending dimensions.
-type BoxTarget = (Option<i64>, bool, Option<[(i64, i64); 2]>);
+pub type BoxTarget = (Option<i64>, bool, Option<[(i64, i64); 2]>);
+/// What the end of a group does: its code, its part and the register it fills.
+pub type GroupEnd = (Option<u8>, u8, Option<BoxTarget>);
 /// Width, height and depth `\unskip`/`\unkern` restore.
 type Undo = (Dim, Dim, Option<Dim>);
 
@@ -226,19 +228,48 @@ impl Align {
 /// The modes of an alignment's list: rows and cells.
 const ALIGN_MODES: Modes = Modes(Modes::INTERNAL_VERTICAL.0 | Modes::RESTRICTED_HORIZONTAL.0);
 
+/// The register a box goes into that goes to `a` on one path and to `b` on the other: one of theirs, or none.
+fn join_targets(a: Option<BoxTarget>, b: Option<BoxTarget>) -> Option<BoxTarget> {
+    if a == b {
+        return a;
+    }
+    let mut parts: Vec<(i64, i64)> = Vec::new();
+    let mut any = false;
+    for (register, _, within) in [a, b].into_iter().flatten() {
+        match (register, within) {
+            (Some(n), _) => parts.push((n, n)),
+            (None, Some(within)) => parts.extend(within),
+            (None, None) => any = true,
+        }
+    }
+    parts.sort_unstable();
+    parts.dedup();
+    let rest = parts.get(1..).filter(|r| !r.is_empty()).unwrap_or(&parts);
+    let hull = rest.iter().copied().reduce(|x, y| (x.0.min(y.0), x.1.max(y.1)));
+    let within = parts.first().copied().zip(hull).filter(|_| !any).map(|(first, rest)| [first, rest]);
+    Some((None, [a, b].into_iter().flatten().any(|t| t.1), within))
+}
+
 impl Nest {
+    /// What its end does: paths that differ in it run other code there.
+    pub fn end(&self) -> GroupEnd {
+        (self.code, self.part, self.target)
+    }
+
     pub fn join(self, other: Nest) -> Nest {
+        // One path puts the box on the list and the other in a register: what the list then holds is not known.
+        let apart = self.target.is_some() != other.target.is_some();
         Nest {
             mode: self.mode.union(other.mode),
             list: self.list.union(other.list),
             code: if self.code == other.code { self.code } else { None },
             level: self.level || other.level,
             part: self.part.max(other.part),
-            target: if self.target == other.target { self.target } else { None },
+            target: join_targets(self.target, other.target),
             shift: if self.shift == other.shift { self.shift } else { Dim::ANY },
             to: if self.to == other.to { self.to } else { Packing::To(Dim::ANY) },
-            material: self.material | other.material,
-            natural: join_natural(self.natural, other.natural),
+            material: self.material | other.material | if apart { MATERIAL | BOXED } else { 0 },
+            natural: join_natural(self.natural, other.natural).filter(|_| !apart),
             placed: self.placed && other.placed,
             from: self.from.min(other.from),
             carried: self.carried.min(other.carried),
@@ -851,6 +882,18 @@ impl Natural {
         self.forced[i] = Some(Forced::one((penalty, after_box || boxed)));
     }
 
+    /// The forced breaks of `\vadjust` material `from` go with the line.
+    fn force_all(&mut self, from: &Natural) {
+        for run in from.forced.into_iter().flatten() {
+            if run.maybe {
+                let next = self.forced.iter().rposition(Option::is_some).map_or(0, |i| (i + 1).min(FORCED - 1));
+                self.forced[next] = Some(run);
+            } else {
+                run.breaks().for_each(|(p, boxed)| self.force(p, boxed));
+            }
+        }
+    }
+
     /// Whether a box or rule came onto the list after its last forced break, as far as the tail shows.
     fn boxed_since_break(&self) -> bool {
         let mut since = self.tail.iter().take_while(|l| !matches!(l, Last::Penalty(p) if *p <= EJECT_PENALTY));
@@ -1237,19 +1280,15 @@ impl Natural {
             ligature: if self.ligature == other.ligature { self.ligature } else { None },
             no_boundary: self.no_boundary || other.no_boundary,
             math_prev: if self.math_prev == other.math_prev { self.math_prev } else { Some(None) },
-            math_class: if self.math_class == other.math_class && self.math_pending == other.math_pending {
-                self.math_class
-            } else {
-                Some(-1)
-            },
-            math_pending: if self.math_pending == other.math_pending { self.math_pending } else { None },
+            math_class: if self.math_class == other.math_class { self.math_class } else { Some(-1) },
+            math_pending: self.math_pending,
             math_bin: if self.math_bin == other.math_bin { self.math_bin } else { Some(Scaled::MIN) },
-            script: if self.script == other.script { self.script } else { None },
+            script: self.script,
             math_box: if self.math_box == other.math_box { self.math_box } else { None },
             accent: if self.accent == other.accent { self.accent } else { Some(UNKNOWN_CODE) },
             left: if self.left == other.left { self.left } else { Some((UNKNOWN_CODE, 0)) },
             fraction: self.fraction || other.fraction,
-            numerator: if self.numerator == other.numerator { self.numerator } else { None },
+            numerator: self.numerator,
             atoms: if self.atoms == other.atoms { self.atoms } else { Atoms { len: u8::MAX, ..self.atoms } },
             style: self.style.max(other.style),
             display: self.display || other.display,
@@ -1260,12 +1299,23 @@ impl Natural {
                 (Some((l, a)), None) | (None, Some((l, a))) => Some((l, a.map(|x| x.join(Dim::exact(0))))),
                 _ => Some((false, [Dim::ANY; 3])),
             },
-            scripted: if self.scripted == other.scripted { self.scripted } else { None },
+            // A script that comes next sits on one of two nuclei: it finds this one, which takes none.
+            scripted: match (self.scripted == other.scripted, self.math_box == other.math_box) {
+                (true, true) => self.scripted,
+                _ => Some(Scripted {
+                    sup: false,
+                    size: [0; 3],
+                    before: [Dim::ANY; 3],
+                    after: Dim { lo: Scaled::MAX, hi: Scaled::MIN },
+                    prev: None,
+                    boxed: None,
+                }),
+            },
             math_breaks: self.math_breaks.max(other.math_breaks),
             math_seg: self.math_seg,
             solid: self.solid.max(other.solid),
             line: if self.line == other.line { self.line } else { None },
-            forced: std::array::from_fn(|i| self.forced[i].or(other.forced[i])),
+            forced: join_forced(self.forced, other.forced),
             para: self.para.join(other.para),
             prev_depth: join_prev(self.prev_depth, other.prev_depth),
             undo: if self.undo == other.undo { self.undo } else { [None; TAIL] },
@@ -1622,9 +1672,25 @@ impl Item {
 }
 
 /// Two paths' natural sizes: each length joined, so a size that differs
-/// widens rather than being dropped.
+/// widens rather than being dropped. A formula in which other things wait for the next atom has no known size.
 pub fn join_natural(a: Option<Natural>, b: Option<Natural>) -> Option<Natural> {
-    a.zip(b).map(|(a, b)| a.join(b))
+    let waits = |n: &Natural| (n.script, n.math_pending, n.numerator);
+    a.zip(b).filter(|(a, b)| waits(a) == waits(b)).map(|(a, b)| a.join(b))
+}
+
+/// The forced breaks of either of two lists: from the first that differs, each may be there or not.
+fn join_forced(a: [Option<Forced>; FORCED], b: [Option<Forced>; FORCED]) -> [Option<Forced>; FORCED] {
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let rest = a.iter().chain(&b).enumerate().filter(|(i, _)| i % FORCED >= same).filter_map(|(_, f)| *f);
+    let (mut joined, mut at) = (a, same);
+    joined[same..].fill(None);
+    for run in rest.map(|f| Forced { maybe: true, ..f }) {
+        if at < FORCED && !joined[same..at].contains(&Some(run)) {
+            joined[at] = Some(run);
+            at += 1;
+        }
+    }
+    joined
 }
 
 /// The runs of forced breaks one paragraph's `\vadjust` material keeps
@@ -1640,17 +1706,20 @@ pub struct Forced {
     two: bool,
     reps: u16,
     half: bool,
+    /// Only some paths have it ([`join_forced`]).
+    #[serde(default)]
+    maybe: bool,
 }
 
 impl Forced {
     fn one(x: (i32, bool)) -> Forced {
-        Forced { unit: [x; 2], two: false, reps: 1, half: false }
+        Forced { unit: [x; 2], reps: 1, ..Forced::default() }
     }
 
     /// Appends `x` when it continues the run.
     fn take(&mut self, x: (i32, bool)) -> bool {
         match (self.two, self.half) {
-            _ if self.reps == u16::MAX => return false,
+            _ if self.maybe || self.reps == u16::MAX => return false,
             (false, _) if x == self.unit[0] => self.reps += 1,
             (false, _) if self.reps == 1 => (self.unit[1], self.two) = (x, true),
             (true, false) if x == self.unit[0] => self.half = true,
@@ -1883,7 +1952,7 @@ impl Machine<'_> {
             })
             .collect();
         for sym in targets {
-            self.env.set_value(sym, Value::Unknown, global);
+            self.env.weaken(sym, &Value::Unknown, Value::Unknown, global);
         }
     }
 
@@ -1897,7 +1966,7 @@ impl Machine<'_> {
             None => "\u{4}box.".to_string(),
         };
         for sym in self.bound_shaped(&prefix, "") {
-            self.env.set_value(sym, Value::Unknown, global);
+            self.env.weaken(sym, &Value::Unknown, Value::Unknown, global);
         }
     }
 

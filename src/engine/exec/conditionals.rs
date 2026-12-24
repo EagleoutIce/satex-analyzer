@@ -235,11 +235,12 @@ impl Machine<'_> {
 
     /// Macros one text on every path: one definition, or the same tokens
     /// where all that is unknown is typed digits. Such a token is one number
-    /// on a path: copies of it are equal, other unknown text need not be.
+    /// on a path: copies of it are equal, other unknown text need not be, digits of no known number neither.
     pub(super) fn one_text(&self, p: &Rc<MacroDef>, q: &Rc<MacroDef>) -> bool {
         let one_number = |t: &Token| {
             t.cs().is_none_or(|s| {
-                !self.is_unknown_marker(s) || self.name(s).starts_with(crate::engine::scan::TYPED_DIGITS)
+                !self.is_unknown_marker(s)
+                    || s != self.unknown_digits && self.name(s).starts_with(crate::engine::scan::TYPED_DIGITS)
             })
         };
         Rc::ptr_eq(p, q) || (p == q && p.replacement_text.iter().all(one_number))
@@ -270,6 +271,12 @@ impl Machine<'_> {
             }
             // Primitives satex models alike (`\kern` and `\mkern`) are told apart by name only.
             (Meaning::Primitive(p), Meaning::Primitive(q)) if p == q && !one_primitive(self.out.plugins.engine, *p) => {
+                None
+            }
+            // An unnumbered register may have any number.
+            (Meaning::Register(k, m), Meaning::Register(l, n))
+                if k == l && !k.is_constant() && [m, n].contains(&&crate::engine::tex::UNNUMBERED) =>
+            {
                 None
             }
             _ => Some(x == y),

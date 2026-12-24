@@ -269,7 +269,16 @@ impl<'a> Machine<'a> {
     /// What this run wrote to the file `\input` or `\openin` names: `None` if none, `Some(None)` if its text is unknown.
     /// The job's log is open from the first line on (tex.web § 534), its text unknown.
     pub(crate) fn written_text(&self, name: &str) -> Option<Option<String>> {
-        self.written_named(name).or_else(|| self.outputs.get(ANY_OUTPUT).cloned().filter(|_| !name.trim().is_empty()))
+        self.written_named(name)
+            .or_else(|| (Self::may_hold(&self.outputs, name) && !name.trim().is_empty()).then_some(None))
+    }
+
+    /// Whether the run may have made the file `name`, and may not: some path wrote it, or a program any file.
+    pub(super) fn may_hold(outputs: &Outputs, name: &str) -> bool {
+        let one = |n: &str| outputs.contains_key(&format!("{MAY_OUTPUT}{n}"));
+        let name = name.trim();
+        let name = name.strip_prefix("./").unwrap_or(name);
+        !outputs.is_empty() && (outputs.contains_key(ANY_OUTPUT) || one(name) || one(&Self::output_name(name)))
     }
 
     /// [`Machine::written_text`] of a file the run surely made, not one a command writing any file may have made.

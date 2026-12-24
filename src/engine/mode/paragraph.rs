@@ -834,9 +834,11 @@ impl Machine<'_> {
         // vertical list is at least that wide.  A paragraph that may hold
         // nothing may add no line at all (§ 1096).
         let lined = n.wide.max(self.line_shape()[1]);
+        // No line where the list may be empty, or there may be no paragraph.
+        let prior = n.prior || !only;
         // The last line's box, or a null paragraph's list as it was.
         let mut tail = [Last::UNKNOWN; TAIL];
-        tail[0] = match (n.tail[0], n.prior) {
+        tail[0] = match (n.tail[0], prior) {
             (Last::Empty, _) => n.para.below,
             (_, true) => Last::Other.merge(n.para.below),
             // Its last line, an hbox (tex.web § 889).
@@ -894,13 +896,13 @@ impl Machine<'_> {
         } else {
             (i64::from(n.para.lines.0), i64::from(n.para.lines.1))
         };
-        let lo = if n.prior || !only { 0 } else { lo };
+        let lo = if prior { 0 } else { lo };
         self.set_prevgraf(Value::from_num(
             crate::engine::value::Quantity::Int,
             crate::engine::value::Num::range(lo, hi),
         ));
         // A paragraph that may hold nothing may add no line.
-        if n.prior {
+        if prior {
             n.para.along = n.para.along.join(before.para.along);
             n.para.depth = n.para.depth.join(before.para.depth);
             n.first = join_first(n.first, before.first);
@@ -911,7 +913,7 @@ impl Machine<'_> {
             height: Dim::ANY,
             depth: n.para.depth,
             // § 1096: a surely null paragraph adds nothing.
-            wide: match (n.tail[0], n.prior) {
+            wide: match (n.tail[0], prior) {
                 (Last::Empty, _) => n.wide,
                 (_, true) => n.wide.join(lined),
                 _ => lined,
@@ -1058,9 +1060,17 @@ impl Machine<'_> {
     /// `\penalty⟨first⟩`, then `\vbox{}\penalty⟨second⟩`, through names of
     /// their own that no document redefines. `rows`: an alignment's, whose boxes have no known size, and whether
     /// one follows the last break.
-    pub(super) fn replay_forced(&mut self, forced: [Option<Forced>; FORCED], rows: Option<bool>) {
+    pub(super) fn replay_forced(&mut self, mut forced: [Option<Forced>; FORCED], rows: Option<bool>) {
         use crate::engine::builtins::{BoxCmd, ModeCmd, Typeset};
         let span = self.position_span();
+        // One only some paths have: a path with it, one without.
+        for run in forced.iter_mut().filter(|f| f.is_some_and(|f| f.maybe)) {
+            let by = self.intern("vadjust");
+            self.split(by, span, 2, |_, arm| {
+                *run = run.filter(|_| arm == 0);
+                true
+            });
+        }
         let own = |m: &mut Self, name: &str, p: Primitive| {
             let sym = m.intern(name);
             m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);

@@ -376,10 +376,10 @@ impl Machine<'_> {
     pub(crate) fn weaken_engine(&mut self, family: &str, global: bool) {
         let prefix = format!("{ENGINE}{family}");
         for sym in self.bound_shaped(&prefix, "") {
-            self.env.set_value(sym, Value::Unknown, global);
+            self.env.weaken(sym, &Value::Unknown, Value::Unknown, global);
         }
         let any = self.unpinned_sym(family);
-        self.env.set_value(any, Value::Unknown, global);
+        self.env.weaken(any, &Value::Unknown, Value::Unknown, global);
     }
 
     /// `\openout` of `name`, else `\closeout`, acting (tex.web § 1374).
@@ -470,31 +470,29 @@ impl Machine<'_> {
     }
 
     /// `\globaldefs` (tex.web § 1214): positive makes every assignment
-    /// global, negative every one local, `\global` and `\gdef` included.
-    /// `None` if `\globaldefs` holds an unknown number, so it is not read
-    /// back as the 0 that leaves the prefix alone.
-    pub(crate) fn global_defs_known(&mut self) -> Option<i64> {
+    /// global, negative every one local, `\global` and `\gdef` included. 0 leaves it to the prefix.
+    /// So whether an assignment with (`global`) or without a prefix is global. `None` if it may be either.
+    pub(crate) fn scope(&mut self, global: bool) -> Option<bool> {
         let sym = self.intern_static("globaldefs");
-        match self.env.get(sym) {
-            None => Some(0),
-            Some(b) => b.value.as_int(),
+        let Some(b) = self.env.get(sym) else { return Some(global) };
+        let (lo, hi) = match b.value.as_int() {
+            Some(n) => (n, n),
+            None => b.value.num().map_or((i64::MIN, i64::MAX), |(_, n)| (n.lo, n.hi)),
+        };
+        let kept = lo <= 0 && hi >= 0;
+        match (hi > 0 || kept && global, lo < 0 || kept && !global) {
+            (true, true) => None,
+            (global, _) => Some(global),
         }
     }
 
-    /// Whether the scope of the next assignment is unknown (tex.web § 1214: positive `\globaldefs`
-    /// makes it global). Then it is made global and widened, as the name may keep its old value.
+    /// Whether the next assignment may be local or global ([`Machine::scope`]). Then it is made locally, and
+    /// [`crate::engine::env::Env::maybe_global`] follows.
     pub fn apply_global_defs(&mut self) -> bool {
-        match self.global_defs_known() {
-            Some(0) => false,
-            Some(n) => {
-                self.prefixes.global = n > 0;
-                false
-            }
-            None => {
-                self.prefixes.global = true;
-                true
-            }
-        }
+        let scope = self.scope(self.prefixes.global);
+        self.prefixes.either = scope.is_none();
+        self.prefixes.global = scope == Some(true);
+        self.prefixes.either
     }
 
     pub(crate) fn take_global(&mut self) -> bool {
@@ -520,11 +518,14 @@ impl Machine<'_> {
         self.kp.texts.push(Rc::from(text.as_slice()));
         self.append_item(crate::engine::mode::Item::Mark(class.map(|c| crate::engine::linebreak::Kp::Mark(c, t))));
         let sym = self.marks_sym(class);
-        let mut texts: Vec<Rc<[Token]>> = vec![Rc::from(Vec::new()), Rc::from(text)];
-        if let Some(Meaning::Macro(m)) = self.env.slot(sym).map(|b| b.meaning.clone()) {
-            texts.push(m.replacement_text.rc());
-        }
-        let token = self.one_of(texts, span);
+        let token = match self.mark_texts(sym) {
+            Some(before) => {
+                let mut texts: Vec<Rc<[Token]>> = vec![Rc::from(Vec::new()), Rc::from(text)];
+                texts.extend(before);
+                self.one_of(texts, span)
+            }
+            None => self.unknown_text(Unk::Any, span),
+        };
         let meaning = self.make_macro(Default::default(), vec![token]);
         self.env.set(sym, crate::engine::env::Binding::builtin(meaning), true);
     }
@@ -561,10 +562,24 @@ impl Machine<'_> {
             return vec![self.unknown_text(Unk::Any, span)];
         }
         let sym = self.marks_sym(class);
-        match self.env.slot(sym).map(|b| b.meaning.clone()) {
-            Some(Meaning::Macro(m)) => m.replacement_text.to_vec(),
-            _ => Vec::new(),
+        match self.mark_texts(sym) {
+            Some(texts) if texts.len() < 2 => texts.first().map(|t| t.to_vec()).unwrap_or_default(),
+            Some(texts) => vec![self.one_of(texts, span)],
+            None => vec![self.unknown_text(Unk::Any, span)],
         }
+    }
+
+    /// The texts mark slot `sym` may hold, one per path a join left apart: none before any mark, `None` where any.
+    fn mark_texts(&self, sym: Sym) -> Option<Vec<Rc<[Token]>>> {
+        let Some(slot) = self.env.slot(sym) else { return Some(Vec::new()) };
+        let may = slot.may.as_deref().unwrap_or(std::slice::from_ref(&slot.meaning));
+        may.iter()
+            .map(|m| match m {
+                Meaning::Macro(m) => Some(m.replacement_text.rc()),
+                Meaning::Undefined => Some(Rc::from(Vec::new())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Where the texts of mark class `class` are kept; `None`, a class not
@@ -2805,7 +2820,19 @@ impl Machine<'_> {
                     }),
                 };
                 self.scan_optional_equals();
-                let global = self.take_global();
+                let either = self.prefixes.either;
+                let mut global = self.take_global();
+                // The box ends long after this command: a path per scope, else a register that may be written.
+                let parted = !either
+                    || self.split(self.unknown, span, 2, |_, arm| {
+                        global = arm == 0;
+                        true
+                    });
+                let (register, global, within) = match (parted, register) {
+                    (true, _) => (register, global, within),
+                    (false, Some(n)) => (None, true, Some([(n, n); 2])),
+                    (false, None) => (None, true, within),
+                };
                 self.scan_box(crate::engine::mode::BoxContext::Set { register, global, within }, span);
             }
             Syntax::VSplit => {

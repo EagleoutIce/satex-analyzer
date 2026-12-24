@@ -2052,6 +2052,7 @@ fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
         _ => return unknown(lua),
     };
     let sym = register(&mut run, lua, kind, &arg(&args, 2))?;
+    run.m.write_shared(sym, &value, global);
     run.m.assign(sym, value, global, span);
     ret(lua, ())
 }
@@ -2343,6 +2344,8 @@ fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
         Some((whole, text)) if whole == name.strip_prefix("./").unwrap_or(&name) => {
             (text.and_then(|t| i64::try_from(crate::engine::source::as_written(&t).len()).ok()), "file", None)
         }
+        // one the run may have written, or not
+        None if run.borrow().m.written_text(&name).is_some() => return unknown(lua),
         _ => {
             let path = run.borrow().m.base().join(&name);
             // The file as the run reads it: a build file, or one under edit, is the overlay's, at no time known.

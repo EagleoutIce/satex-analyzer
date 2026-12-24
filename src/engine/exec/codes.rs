@@ -240,9 +240,8 @@ impl Machine<'_> {
         self.may_be_no_code("catcode", cat_abs, (MAX_CATCODE, false), span);
         self.abs_exact = None;
         let catcode = cat.and_then(|n| Catcode::from_u8(n as u8));
-        // An unknown `\globaldefs` was made global to be widened ([`Machine::scoped`]).
-        let sure = self.global_defs_known().is_some();
-        let global = self.take_global().then_some(sure);
+        let either = self.prefixes.either;
+        let global = (self.take_global() || either).then_some(!either);
         // A cut dropped the operands: the skipped region's category changes are assumed put back.
         if (self.scan_end(id) || self.cutting()) && (chars.is_none() || catcode.is_none()) {
             return self.diagnose(

@@ -1440,6 +1440,8 @@ fn memo_key(code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>], files:
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Run {
     writes: Vec<(Sym, Option<Binding>)>,
+    /// Those with a write that may have been global: the last one, or a path's, may not be.
+    global: Vec<Sym>,
     reads: Vec<Sym>,
     /// Values of names it read but did not write, `None` one not set. A later call that sees other values may behave
     /// differently.
@@ -1984,8 +1986,7 @@ impl Machine<'_> {
         }
         self.mint();
         for (sym, b) in writes {
-            let global = b.global;
-            self.env.set(sym, b, global);
+            self.env.set_summed(sym, b, runs.iter().any(|r| r.global.contains(&sym)));
         }
         let reported = std::mem::replace(&mut self.runs_of(key).reported, true);
         self.mark_skip();
@@ -2116,6 +2117,7 @@ impl Machine<'_> {
             let updated = rec.reads.and_then(|from| self.env.read_before(from, rec.assigned, &written));
             let run = Run {
                 writes,
+                global: self.env.recent_within(rec.assigned, 0),
                 reads,
                 read_values,
                 met: rec.site.clone(),
@@ -2175,6 +2177,9 @@ impl Machine<'_> {
         let writes: Vec<_> = (writes.into_iter())
             .map(|(sym, b)| (arg(sym).map_or(sym, |i| self.intern(&format!("{HANDED}{i}"))), b))
             .collect();
+        let global = (self.env.recent_within(rec.assigned, 0).into_iter())
+            .map(|sym| arg(sym).map_or(sym, |i| self.intern(&format!("{HANDED}{i}"))))
+            .collect();
         let handed = writes.iter().any(|w| rec.args.iter().flatten().any(|t| t.cs() == Some(w.0)));
         if !whole || handed || writes.is_empty() {
             self.runs_of(key).give_up();
@@ -2196,6 +2201,7 @@ impl Machine<'_> {
         let entry = self.runs_of(key);
         entry.runs.push(Run {
             writes,
+            global,
             reads: Vec::new(),
             read_values: read_values.unwrap_or_default(),
             met: None,
@@ -2293,8 +2299,8 @@ impl Machine<'_> {
         };
         let mut mine = runs.clone();
         for r in &mut mine {
-            for w in &mut r.writes {
-                w.0 = handed(w.0, self).unwrap_or(w.0);
+            for sym in r.writes.iter_mut().map(|w| &mut w.0).chain(&mut r.global) {
+                *sym = handed(*sym, self).unwrap_or(*sym);
             }
         }
         // Two runs say nothing of what the text left does on another state. What they wrote the lesson says.
@@ -2450,12 +2456,11 @@ impl Machine<'_> {
             let sampled = matches!(kind, Some(Written::Same | Written::Any));
             let kept = !matches!(kind, Some(Written::Register)) && (!sampled || constant && runs.iter().all(at_rest));
             b.certain = false;
-            let global = b.global;
             self.mint();
-            self.env.set(sym, b, global);
+            self.env.set_summed(sym, b, runs.iter().any(|r| r.global.contains(&sym)));
             if !kept {
                 let typed = crate::engine::env::typed!(self, typed_syms);
-                self.env.widen(&[sym], None, &typed);
+                self.env.widen(&[sym], None, u64::MAX, &typed);
             }
             if self.cfg.verbose >= 4 {
                 let (file, how) = (self.out.short_name(span.file), if kept { "kept" } else { "any" });
