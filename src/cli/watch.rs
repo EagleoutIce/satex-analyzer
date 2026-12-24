@@ -178,13 +178,7 @@ fn read_by(analysis: &Analysis, looked: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf
         .map(|f| if f.is_absolute() { f } else { dir.join(f) })
         .filter_map(|f| f.canonicalize().ok())
         .filter(|f| f.is_file() && !roots.iter().any(|r| f.starts_with(r)))
-        .filter(|f| {
-            !f.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                super::compile::rests(e)
-                    || ["log", "pdf", "fls", "synctex", "gz", "fmt", "bcf", "xdv", "idx", "ilg", "blg", "run.xml"]
-                        .contains(&e)
-            })
-        })
+        .filter(|f| !super::compile::is_build_output(f))
         .collect()
 }
 
@@ -329,7 +323,7 @@ pub fn lint(
                         records.iter().filter(|r| !last.iter().any(|l| key(l) == key(r))).collect::<Vec<_>>(),
                         last.iter().filter(|l| !records.iter().any(|r| key(r) == key(l))).collect::<Vec<_>>(),
                     );
-                    let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
+                    let count = crate::util::plural(files.len(), "file");
                     let status = format!("watching {count}, round {rounds}: {seconds:.1} s");
                     let body = document(args.format, &records, &analysis, args.group, args.links);
                     match (args.format, tty) {

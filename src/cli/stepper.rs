@@ -465,13 +465,11 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
         f.render_widget(block, area);
         f.render_widget(Paragraph::new(rows(inner)), inner);
     };
-    let (left, side) = if wide {
-        let [a, b] = Layout::horizontal([Constraint::Percentage(58), Constraint::Min(0)]).areas(body);
-        (a, b)
-    } else {
-        let [a, b] = Layout::vertical([Constraint::Percentage(68), Constraint::Min(0)]).areas(body);
-        (a, b)
+    let split = match wide {
+        true => Layout::horizontal([Constraint::Percentage(58), Constraint::Min(0)]),
+        false => Layout::vertical([Constraint::Percentage(68), Constraint::Min(0)]),
     };
+    let [left, side] = split.areas(body);
     let does = s.step(usize::from(left.width).saturating_sub(2), g, &th);
     // the step pane takes what it needs, the document the rest, and neither all
     let need = (does.len() as u16 + 2).max(if wide { 14 } else { 9 }).min(left.height.saturating_sub(5));

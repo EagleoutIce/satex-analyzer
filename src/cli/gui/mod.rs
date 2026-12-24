@@ -184,9 +184,8 @@ impl Gui {
             let id = req.param("s").unwrap_or_default();
             lock(&self.sessions).entry(id).or_default().clone()
         };
-        let json = |stream: &mut TcpStream, v: Value| {
-            http::send(stream, method, "a.json", "no-cache", false, v.to_string().into_bytes())
-        };
+        let json =
+            |stream: &mut TcpStream, v: Value| http::send_fresh(stream, method, "a.json", v.to_string().into_bytes());
         match (method, path) {
             ("GET", "/__satex/local") => {
                 let listed = compile::project(&self.dir);
@@ -231,7 +230,7 @@ impl Gui {
                     _ => None,
                 };
                 match done {
-                    Some(bytes) => http::send(&mut stream, method, "file", "no-cache", false, bytes),
+                    Some(bytes) => http::send_fresh(&mut stream, method, "file", bytes),
                     None => http::status(&mut stream, "404 Not Found", ""),
                 }
             }
@@ -263,14 +262,11 @@ impl Gui {
             }
             // the library search's index (`satex query library`) of the project's root, made once
             ("GET", "/__satex/library") => match self.library(req.param("file")) {
-                Some(bytes) => http::send(&mut stream, method, "a.json", "no-cache", false, bytes.to_vec()),
+                Some(bytes) => http::send_fresh(&mut stream, method, "a.json", bytes.to_vec()),
                 None => http::status(&mut stream, "404 Not Found", ""),
             },
             ("GET", "/__satex/session") => {
-                stream.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ok\n\n",
-                )?;
-                stream.flush()?;
+                http::event_stream(&mut stream)?;
                 // the page never writes again: a read returns once it is gone
                 let _ = stream.read(&mut [0; 1]);
                 if let Some(s) = lock(&self.sessions).remove(&req.param("s").unwrap_or_default()) {
@@ -294,7 +290,7 @@ impl Gui {
                     m["preload"] = json!([]);
                 });
                 match page {
-                    Some(page) => http::send(&mut stream, method, "index.html", "no-cache", false, page),
+                    Some(page) => http::send_fresh(&mut stream, method, "index.html", page),
                     None => http::status(&mut stream, "500 Internal Server Error", ""),
                 }
             }
@@ -304,10 +300,10 @@ impl Gui {
             {
                 let src = self.src.as_deref().unwrap_or(Path::new(""));
                 let page = http::filled(&std::fs::read_to_string(src.join("search.html")).unwrap_or_default());
-                http::send(&mut stream, method, "index.html", "no-cache", false, page.into_bytes())
+                http::send_fresh(&mut stream, method, "index.html", page.into_bytes())
             }
             _ => match self.src.as_deref().and_then(|src| http::source(path, src)) {
-                Some((name, body)) => http::send(&mut stream, method, &name, "no-cache", false, body),
+                Some((name, body)) => http::send_fresh(&mut stream, method, &name, body),
                 // the packed pages leave the front page and the documentation out
                 None if path.ends_with('/') && !self.site.join(format!(".{path}index.html")).exists() => {
                     http::status(&mut stream, "302 Found", &http::location(WEB, path))

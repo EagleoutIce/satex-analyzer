@@ -409,7 +409,7 @@ pub enum Command {
         shell: String,
         /// The shell `install` sets up. Without it, every shell installed
         /// or in use.
-        #[arg(value_name = "TARGET", value_parser = ["bash", "zsh", "fish"])]
+        #[arg(value_name = "TARGET", value_parser = AUTO_SHELLS)]
         target: Option<String>,
     },
     /// A Language Server Protocol server: a thin facade over the queries and
@@ -579,6 +579,9 @@ const FINDINGS: [Format; 9] = [
 const FINDINGS_HINT: &str = "text, compact, json, csv, markdown, github, sarif, lsp or texlog";
 
 /// `--fail-on LEVEL`.
+/// The shells whose completion `install` sets up.
+pub const AUTO_SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
+
 fn fail_on(name: &str) -> Result<crate::project::config::FailOn, String> {
     use crate::project::config::FailOn;
     let all = FailOn::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(", ");

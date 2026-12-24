@@ -67,7 +67,7 @@ fn run() -> Result<(), String> {
     let port: u16 = port.parse().map_err(|_| format!("`{port}` is no port"))?;
     if dev.is_some() && root.join(&out).join("play/index.html").is_file() {
         let listener = http::bind(port)?;
-        compile::warm(&compile::root(&root.join(&out)), &root.join("doc/site/examples"));
+        warm(root, &root.join(&out));
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         println!("playground: dev mode on the existing build in {} at http://127.0.0.1:{port}/play/", out.display());
         return serve(&root.join(&out), listener, dev);
@@ -95,19 +95,23 @@ fn run() -> Result<(), String> {
 /// After the fast build: the whole one, swapped in when done. `_lock` keeps other builds out.
 /// A failed satex-doc still lets the site build run; the first failure is the result.
 fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) -> Result<(), String> {
-    let examples = root.join("doc/site/examples");
-    compile::warm(&compile::root(site), &examples);
+    warm(root, site);
     say("built without the slow steps. Reload the page to load it. The rest follows");
     let docs = docs(root, profile)
         .map_err(|message| format!("{message}. The pages satex-doc could not write stay as they are"));
     site_build(root, site, profile, false)
         .and_then(|()| swap(site))
         .map_err(|message| format!("{message}. The fast build stays"))?;
-    compile::warm(&compile::root(site), &examples);
+    warm(root, site);
     satex::cli::gui::built(site);
     let took = STARTED.get().map_or(0, |t| t.elapsed().as_secs());
     say(&format!("built whole in {}m{:02}s. Reload the page to load this build", took / 60, took % 60));
     docs
+}
+
+/// Builds the site's examples ahead of the first Compile.
+fn warm(root: &Path, site: &Path) {
+    compile::warm(&compile::root(site), &root.join("doc/site/examples"));
 }
 
 /// A background build's end, said on stderr when it failed: the server keeps running.
@@ -283,7 +287,7 @@ fn respond(
         _ => http::source(path, src),
     };
     match found {
-        Some((name, body)) => http::send(&mut stream, method, &name, "no-cache", false, dev_inject(&name, body)),
+        Some((name, body)) => http::send_fresh(&mut stream, method, &name, dev_inject(&name, body)),
         None => http::file(&mut stream, &req, site, dev_inject),
     }
 }
@@ -310,8 +314,7 @@ fn stamps(dir: &Path) -> (std::time::SystemTime, std::time::SystemTime) {
 /// Dev mode: an event stream that says `css` or `reload` when `dir` changes.
 fn watch(mut stream: std::net::TcpStream, dir: &Path) -> std::io::Result<()> {
     use std::io::Write;
-    stream
-        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ok\n\n")?;
+    http::event_stream(&mut stream)?;
     let mut seen = stamps(dir);
     loop {
         std::thread::sleep(std::time::Duration::from_millis(250));

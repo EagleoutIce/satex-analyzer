@@ -324,7 +324,7 @@ impl Ui {
             KeyCode::Tab => self.show((n + 1) % 4),
             KeyCode::BackTab => self.show((n + 3) % 4),
             KeyCode::Char(c @ '1'..='4') => self.toggle(c as usize - '1' as usize),
-            KeyCode::Char(c @ ('p' | 'l' | 'd' | 'f')) => self.toggle(KEYS.iter().position(|&k| k == c).unwrap_or(0)),
+            KeyCode::Char(c) if KEYS.contains(&c) => self.toggle(KEYS.iter().position(|&k| k == c).unwrap_or(0)),
             KeyCode::Char('r') => REBUILD.store(true, std::sync::atomic::Ordering::SeqCst),
             KeyCode::Up | KeyCode::Char('k') => self.scroll(n, -1),
             KeyCode::Down | KeyCode::Char('j') => self.scroll(n, 1),
@@ -589,15 +589,6 @@ fn pane(
     }
 }
 
-/// The open pane over the whole body; the others are not drawn.
-fn places(body: Rect, open: Option<usize>) -> [Rect; 4] {
-    let mut at = [Rect::default(); 4];
-    if let Some(n) = open {
-        at[n] = body;
-    }
-    at
-}
-
 /// The summary: the running pass (or the last build's passes and files), the findings, the
 /// newest log line.
 fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
@@ -700,7 +691,6 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         f.render_widget(Paragraph::new(Span::styled(info.join(&sep), th.dim)), info_area);
     }
 
-    let at = places(body, ui.open);
     if ui.open.is_none() {
         let margin = Margin::new(u16::from(body.width >= 40), u16::from(body.height >= 8));
         bare(f, body.inner(margin), summary(v, g, &th), &mut links);
@@ -718,10 +708,10 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     let style = (g, &th);
     let files = format!("{}", v.files.len());
     match ui.open {
-        Some(PASSES) => pane(f, (at[PASSES], PASSES), pass_info, pass_pane(v, g, &th), ui, style, &mut links),
-        Some(LOG) => pane(f, (at[LOG], LOG), log_info, log_pane(v, &th), ui, style, &mut links),
-        Some(DIAG) => pane(f, (at[DIAG], DIAG), diag_info, diag_pane(v, g, &th), ui, style, &mut links),
-        Some(_) => pane(f, (at[FILES], FILES), files, file_pane(v, g, &th), ui, style, &mut links),
+        Some(PASSES) => pane(f, (body, PASSES), pass_info, pass_pane(v, g, &th), ui, style, &mut links),
+        Some(LOG) => pane(f, (body, LOG), log_info, log_pane(v, &th), ui, style, &mut links),
+        Some(DIAG) => pane(f, (body, DIAG), diag_info, diag_pane(v, g, &th), ui, style, &mut links),
+        Some(_) => pane(f, (body, FILES), files, file_pane(v, g, &th), ui, style, &mut links),
         None => {}
     }
 

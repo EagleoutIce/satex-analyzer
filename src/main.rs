@@ -325,6 +325,11 @@ fn completion_setup(shell: &str) -> String {
     }
 }
 
+/// The project of the input file's folder.
+fn project_of(cli: &Cli, cfg: &Config) -> satex::project::build_files::Project {
+    satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build)
+}
+
 /// The startup file of `shell` under `home` and the completion hook line.
 fn completion_file(home: &std::path::Path, shell: &str) -> Option<(std::path::PathBuf, &'static str)> {
     match shell {
@@ -345,7 +350,7 @@ fn parent_shell() -> Option<String> {
     {
         let comm = std::fs::read_to_string(format!("/proc/{}/comm", std::os::unix::process::parent_id())).ok()?;
         let name = comm.trim().trim_start_matches('-');
-        return ["bash", "zsh", "fish"].contains(&name).then(|| name.to_string());
+        return satex::cli::AUTO_SHELLS.contains(&name).then(|| name.to_string());
     }
     #[allow(unreachable_code)]
     None
@@ -368,7 +373,7 @@ fn completion_set_up(home: &std::path::Path, shell: &str) -> bool {
 /// The shells installed on this machine or in use.
 fn known_shells(home: &std::path::Path) -> Vec<&'static str> {
     let used = [env_shell(), parent_shell().unwrap_or_default()];
-    ["bash", "zsh", "fish"]
+    satex::cli::AUTO_SHELLS
         .into_iter()
         .filter(|shell| used.iter().any(|u| u == shell) || satex::project::paths::which(shell).is_ok())
         .filter(|shell| completion_file(home, shell).is_some())
@@ -551,11 +556,7 @@ fn run() -> Result<(), String> {
         let (cfg, layers) = configure(&cli, None)?;
         let mut out = satex::cli::out::stdout();
         let text = match cli.format {
-            Format::Json => satex::cli::json_text(&overview_json(
-                &cfg,
-                &satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build),
-                &layers,
-            ))?,
+            Format::Json => satex::cli::json_text(&overview_json(&cfg, &project_of(&cli, &cfg), &layers))?,
             _ => overview_text(&cfg, &layers),
         };
         let _ = write!(out, "{text}");
@@ -1078,8 +1079,7 @@ fn run_on(
             let mut buf = Vec::new();
             let output = cli.command().run(&context, &mut buf)?;
             let mut summary: serde_json::Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
-            let project =
-                satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build);
+            let project = project_of(cli, &cfg);
             summary["environment"] = environment_json(&cfg, &project);
             let _ = write!(out, "{}", satex::cli::json_text(&summary)?);
             output
@@ -1088,7 +1088,7 @@ fn run_on(
     };
     satex::util::progress::finish();
     if matches!(cli.command, Some(Command::Summary { .. })) && cli.format.is_text() {
-        let project = satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build);
+        let project = project_of(cli, &cfg);
         let _ = write!(out, "{}", environment_text(&cfg, &project));
     }
     // `lint` already says what the analysis could not follow, in its own shape;
@@ -1404,14 +1404,15 @@ fn plugin_rows() -> Vec<(satex::plugins::Kind, Vec<String>)> {
         (Kind::Engine, satex::project::config::Engine::ALL.iter().map(|e| e.as_str().to_string()).collect()),
         (Kind::Kernel, satex::plugins::Kernel::ALL.iter().map(|k| k.as_str().to_string()).collect()),
         (Kind::Output, Output::ALL.iter().map(|o| o.as_str().to_string()).collect()),
-        (Kind::BuildSystem, {
-            let mut systems: Vec<String> =
-                satex::project::build_files::BUILD_FILES.iter().map(|(_, tool)| tool.to_string()).collect();
-            systems.dedup();
-            systems.push("arara".into());
-            systems.push("l3build".into());
-            systems
-        }),
+        (
+            Kind::BuildSystem,
+            satex::plugins::build::BuildSystem::ALL
+                .iter()
+                .map(|b| b.as_str())
+                .chain(["l3build"])
+                .map(String::from)
+                .collect(),
+        ),
         (Kind::Tool, Tool::all().map(|t| t.as_str().to_string()).collect()),
         (Kind::Magic, ["% !TeX", "% !BIB", "% arara:"].iter().map(|m| m.to_string()).collect()),
         (Kind::Format, OutputFormat::ALL.iter().map(|f| f.as_str().to_string()).collect()),

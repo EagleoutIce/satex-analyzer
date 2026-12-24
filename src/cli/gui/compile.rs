@@ -17,11 +17,13 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use serde_json::{Value, json};
 
-use super::http::{content_type, send};
+use super::http::{content_type, send_fresh, status};
 use crate::cli::group::output_unless;
 
 /// Builds kept for their pages and SyncTeX data: the newest few.
 const KEEP: usize = 4;
+/// The resolution of the page images, which the answer names.
+const PAGE_DPI: u32 = 144;
 
 /// One build at a time: TeX runs are heavy, the page waits anyway.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -105,11 +107,8 @@ pub fn respond(
     // `POST /__satex/compile/render`: a PDF's first page as PNG, for the image dialog (doc/site/dialogs.js)
     if method == "POST" && rest == "/render" {
         return match render(&root, body) {
-            Some(png) => send(stream, method, "page.png", "no-cache", false, png),
-            None => std::io::Write::write_all(
-                stream,
-                b"HTTP/1.1 422 Unprocessable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            ),
+            Some(png) => send_fresh(stream, method, "page.png", png),
+            None => status(stream, "422 Unprocessable", ""),
         };
     }
     if method == "POST" && rest.is_empty() {
@@ -132,12 +131,12 @@ pub fn respond(
         drop(one);
         // the answer is written as any other: waiting for the page to take it
         stream.set_nonblocking(false)?;
-        return send(stream, method, "answer.json", "no-cache", false, answer.to_string().into_bytes());
+        return send_fresh(stream, method, "answer.json", answer.to_string().into_bytes());
     }
     if rest.is_empty() {
         let warming = WARMING.load(std::sync::atomic::Ordering::Relaxed);
         let probe = json!({ "compile": true, "warming": warming });
-        return send(stream, method, "probe.json", "no-cache", false, probe.to_string().into_bytes());
+        return send_fresh(stream, method, "probe.json", probe.to_string().into_bytes());
     }
     // `ID.zip`, `ID/slice.zip`: every file of that build, sources as compiled included
     if let Some(build) = rest.strip_suffix(".zip") {
@@ -145,7 +144,7 @@ pub fn respond(
         if let Some(dir) = dir.filter(|d| root.canonicalize().is_ok_and(|r| d.starts_with(&r) && *d != r) && d.is_dir())
         {
             let name = format!("{}.zip", dir.file_name().and_then(|n| n.to_str()).unwrap_or("build"));
-            return send(stream, method, &name, "no-cache", false, zip(&dir)?);
+            return send_fresh(stream, method, &name, zip(&dir)?);
         }
     }
     let file = root.join(rest.trim_start_matches('/')).canonicalize().ok();
@@ -155,12 +154,9 @@ pub fn respond(
             let bytes = std::fs::read(&f)?;
             // a text file of the build (.aux, .log, .fls) shows in the browser, not as a download
             let text = content_type(&name) == "application/octet-stream" && std::str::from_utf8(&bytes).is_ok();
-            send(stream, method, &if text { format!("{name}.txt") } else { name }, "no-cache", false, bytes)
+            send_fresh(stream, method, &if text { format!("{name}.txt") } else { name }, bytes)
         }
-        None => std::io::Write::write_all(
-            stream,
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        ),
+        None => status(stream, "404 Not Found", ""),
     }
 }
 
@@ -292,7 +288,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
                 runs,
                 stop,
                 Command::new("pdftocairo")
-                    .args(["-png", "-r", "144"])
+                    .args(["-png", "-r", &PAGE_DPI.to_string()])
                     .arg(&pdf)
                     .arg(work.join("page"))
                     .current_dir(&work),
@@ -377,7 +373,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         "pagekeys": keys,
         "words": work.join("words.html").is_file().then_some("words.html"),
         "links": work.join("links.json").is_file().then_some("links.json"),
-        "dpi": 144,
+        "dpi": PAGE_DPI,
         "records": records,
         "log": log,
         "stderr": String::from_utf8_lossy(&out.stderr),

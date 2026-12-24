@@ -27,6 +27,7 @@ pub const NO_SETUP: &str = "SATEX_NO_SETUP";
 
 /// Set for a builder a run started: it never clears `background.stop`.
 pub const STARTED_BY_RUN: &str = "SATEX_BACKGROUND_STARTED";
+const LOCK_VAR: &str = "SATEX_BACKGROUND_LOCK";
 
 /// Where `nice` may be: absolute paths only. A `PATH` entry may be relative and run a planted `./nice`.
 const NICE: [&str; 2] = ["/usr/bin/nice", "/bin/nice"];
@@ -167,7 +168,7 @@ pub(crate) fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
 /// The lock every builder of this user holds while it runs, whatever its cache directory:
 /// in `XDG_RUNTIME_DIR`, else the temporary directory. `SATEX_BACKGROUND_LOCK` names another (a test's).
 pub(crate) fn machine_lock() -> PathBuf {
-    if let Some(path) = std::env::var_os("SATEX_BACKGROUND_LOCK").filter(|p| !p.is_empty()) {
+    if let Some(path) = std::env::var_os(LOCK_VAR).filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -251,7 +252,7 @@ pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String
             .env("SATEX_CACHE", dir)
             .env(NO_SETUP, "1")
             .env(STARTED_BY_RUN, "1")
-            .envs(shared.then(|| ("SATEX_BACKGROUND_LOCK", machine_lock())))
+            .envs(shared.then(|| (LOCK_VAR, machine_lock())))
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?);
@@ -354,7 +355,7 @@ pub fn run(
 ) -> Result<(), String> {
     // A builder a run started was told by it ([`start`]).
     let shared = match std::env::var_os(STARTED_BY_RUN) {
-        Some(_) => std::env::var_os("SATEX_BACKGROUND_LOCK").is_some(),
+        Some(_) => std::env::var_os(LOCK_VAR).is_some(),
         None => default_dir(cfg),
     };
     let dir = crate::caches::format::cache_dir(cfg).ok_or(super::NO_DIRECTORY)?;
@@ -396,7 +397,7 @@ pub fn run(
             return Err(why);
         }
     };
-    let built = prepared.iter().filter(|p| matches!(p.outcome, "built" | "rebuilt")).count();
+    let built = prepared.iter().filter(|p| p.built()).count();
     // Done only when every item ran.
     let end = match prepared.iter().any(|p| p.outcome == "skipped") {
         false => "done",

@@ -24,8 +24,7 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
     let packages = directory.as_deref().map(crate::caches::format::package_caches).unwrap_or_default();
     let background = directory.as_deref().map(background::status);
     // Everything the directory holds, which `limits.cache_size` bounds, and the stored runs in it.
-    let entries = |dir| crate::caches::format::cache_entries(dir).filter(|(.., m)| m.is_file());
-    let (files, bytes) = directory.as_deref().map(|d| crate::caches::format::tally(entries(d))).unwrap_or_default();
+    let (files, bytes) = directory.as_deref().map(held).unwrap_or_default();
     let documents = directory.as_deref().map_or(0, |d| crate::caches::document::stored(d).len());
     let limit = cfg.limits.cache_size.as_u64();
     if as_json {
@@ -122,25 +121,33 @@ pub fn export(
     json: bool,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     archive::export(&directory, target, filter, json, out)
 }
 
 /// `satex cache import`: unpack an archive into the cache directory.
 pub fn import(cfg: &Config, source: &std::path::Path, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     archive::import(&directory, source, json, out)
+}
+
+/// The cache directory, for the commands that need one.
+fn dir_of(cfg: &Config) -> Result<std::path::PathBuf, String> {
+    directory(cfg).ok_or_else(|| NO_DIRECTORY.into())
+}
+
+/// The files the cache directory holds, counted and summed.
+fn held(dir: &std::path::Path) -> (usize, u64) {
+    crate::caches::format::tally(crate::caches::format::cache_entries(dir).filter(|(.., m)| m.is_file()))
 }
 
 /// `satex cache clear`: delete every cache satex keeps.
 pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     // What the directory held before, so the report can say what was freed.
-    let size =
-        |dir| crate::caches::format::tally(crate::caches::format::cache_entries(dir).filter(|(.., m)| m.is_file())).1;
-    let before = size(&directory);
+    let before = held(&directory).1;
     let removed = crate::caches::format::clear(&directory).map_err(|e| e.to_string())?;
-    let freed = before.saturating_sub(size(&directory));
+    let freed = before.saturating_sub(held(&directory).1);
     if json {
         let text = crate::cli::json_text(&serde_json::json!({
             "removed": removed,
@@ -165,7 +172,7 @@ const SECTIONS: [&str; 5] = ["rest", "vertices", "edges", "definitions", "expans
 
 /// `satex cache show`: each package's cache files, largest first, with their variants.
 pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => Some(entries),
         // nothing was cached yet
@@ -281,7 +288,7 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
 }
 
 pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     let running = background::stop(&directory)?;
     if json {
         let _ = writeln!(
@@ -302,7 +309,7 @@ pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String
 
 /// `satex cache prune`: apply the size and staleness pruning now.
 pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     let mut keep = cfg.eviction();
     keep.bytes = size.map_or(keep.bytes, |size| size.as_u64());
     let pruned = crate::analysis::machine::prune_caches(&directory, keep);
@@ -330,7 +337,7 @@ pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &m
 /// the broken ones. Other builds' caches are counted, not read.
 pub fn verify(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
     use crate::caches::{document, format};
-    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let directory = dir_of(cfg)?;
     let (mut sound, mut foreign, mut broken) = (0usize, 0usize, Vec::new());
     for (name, path, _) in format::cache_entries(&directory).filter(|(n, ..)| n.ends_with(".postcard")) {
         let read = || std::fs::read(&path).unwrap_or_default();

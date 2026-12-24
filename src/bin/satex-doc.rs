@@ -850,13 +850,11 @@ fn expand(directive: &str) -> Result<String, String> {
         "explanations" => return explanations(),
         "chktex" => return chktex_table(),
         "queries" => return queries_list(),
-        "engines" => return enum_list(&Engine::ALL.iter().map(|e| e.as_str()).collect::<Vec<_>>()),
-        "kernels" => return enum_list(&satex::plugins::Kernel::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>()),
-        "outputs" => {
-            return enum_list(&satex::plugins::output::Output::ALL.iter().map(|o| o.as_str()).collect::<Vec<_>>());
-        }
+        "engines" => return enum_list(Engine::ALL, Engine::as_str),
+        "kernels" => return enum_list(satex::plugins::Kernel::ALL, satex::plugins::Kernel::as_str),
+        "outputs" => return enum_list(satex::plugins::output::Output::ALL, satex::plugins::output::Output::as_str),
         "build-systems" => {
-            return enum_list(&satex::plugins::build::BuildSystem::ALL.iter().map(|b| b.as_str()).collect::<Vec<_>>());
+            return enum_list(satex::plugins::build::BuildSystem::ALL, satex::plugins::build::BuildSystem::as_str);
         }
         "version" => return version(),
         "types" => return Ok("![The types as a tree, the most general one at the left](img/types.svg)".into()),
@@ -1220,7 +1218,6 @@ fn outcomes(path: &str, name: &str, dir: &Path, turns: &[(Vec<String>, String)])
         return seen;
     }
     let kept = Path::new(path).with_extension("outcomes.txt");
-    const APART: &str = "\n---\n";
     for seed in 1..=DRAWS {
         let Some(lines) = pdflatex(name, dir, seed) else {
             let old = fs::read_to_string(&kept).unwrap_or_default();
@@ -1235,6 +1232,9 @@ fn outcomes(path: &str, name: &str, dir: &Path, turns: &[(Vec<String>, String)])
     seen
 }
 
+/// Between two runs in a file that keeps them.
+const APART: &str = "\n---\n";
+
 /// The runs of the build from the `.aux` in `dir` on, as latexmk runs it, each with its text and the `.aux` it
 /// read: until a run reads what an earlier one read. The runs from that one on repeat: one where the build
 /// settles, more where it never does. Kept beside the example as
@@ -1242,7 +1242,6 @@ fn outcomes(path: &str, name: &str, dir: &Path, turns: &[(Vec<String>, String)])
 fn turns(path: &str, name: &str, dir: &Path) -> Vec<(Vec<String>, String)> {
     let aux = dir.join(format!("{name}.aux"));
     let kept = Path::new(path).with_extension("pdflatex.txt");
-    const APART: &str = "\n---\n";
     let mut runs: Vec<(Vec<String>, String)> = Vec::new();
     // latexmk's `$max_repeat`: past it, the last run stands
     let mut from = 4;
@@ -1341,13 +1340,15 @@ fn example(path: &str) -> Result<String, String> {
     let (errors, shipped): (Vec<String>, Vec<String>) = turns[0].0.iter().cloned().partition(error);
     aux();
     let file = format!("{name}.tex");
+    // satex on the example, within a fixed time: the command and what it gave
+    let satex = |args: &[&str], format: &[&str]| {
+        let args: Vec<&str> = [args, &["-f", &file], format, &["--set", "limits.seconds=60"]].concat();
+        let output = Command::new(bin()).current_dir(dir).args(&args).output();
+        (args.join(" "), output)
+    };
     let json = |args: &[&str]| -> Vec<serde_json::Value> {
-        let args: Vec<&str> =
-            args.iter().copied().chain(["-f", &file, "--format", "json", "--set", "limits.seconds=60"]).collect();
-        Command::new(bin())
-            .current_dir(dir)
-            .args(&args)
-            .output()
+        satex(args, &["--format", "json"])
+            .1
             .ok()
             .and_then(|o| serde_json::from_slice(&o.stdout).ok())
             .unwrap_or_default()
@@ -1529,13 +1530,13 @@ fn example(path: &str) -> Result<String, String> {
     }
     // The commands a reader can run, with their text output verbatim.
     let text = |args: &[&str]| -> (String, String) {
-        let args: Vec<&str> = args.iter().copied().chain(["-f", &file, "--set", "limits.seconds=60"]).collect();
-        let output = Command::new(bin()).current_dir(dir).args(&args).output().expect("satex runs");
+        let (args, output) = satex(args, &[]);
+        let output = output.expect("satex runs");
         // A command that fails must break the build, never show up as an empty block.
-        assert!(output.status.success(), "satex {}: {}", args.join(" "), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "satex {args}: {}", String::from_utf8_lossy(&output.stderr));
         let stdout = output.stdout;
         let shown = String::from_utf8_lossy(&stdout).lines().map(redact_paths).collect::<Vec<_>>().join("\n");
-        (format!("satex {}", args.join(" ")), shown)
+        (format!("satex {args}"), shown)
     };
     let _ = writeln!(
         out,
@@ -2043,18 +2044,12 @@ fn primitives_table() -> Result<String, String> {
     let luatex_all = prim_map(&luatex_table);
 
     // Each primitive is listed under the earliest engine adding it, in the order `Engine::has_*` layers them.
-    let pdftex_extra: std::collections::BTreeMap<String, Primitive> =
-        pdftex_all.iter().filter(|(n, _)| !core.contains_key(*n)).map(|(n, p)| (n.clone(), *p)).collect();
-    let xetex_extra: std::collections::BTreeMap<String, Primitive> = xetex_all
-        .iter()
-        .filter(|(n, _)| !core.contains_key(*n) && !pdftex_extra.contains_key(*n))
-        .map(|(n, p)| (n.clone(), *p))
-        .collect();
-    let luatex_extra: std::collections::BTreeMap<String, Primitive> = luatex_all
-        .iter()
-        .filter(|(n, _)| !core.contains_key(*n) && !pdftex_extra.contains_key(*n) && !xetex_extra.contains_key(*n))
-        .map(|(n, p)| (n.clone(), *p))
-        .collect();
+    let mut listed: std::collections::HashSet<String> = core.keys().cloned().collect();
+    let mut extra =
+        |all: &std::collections::BTreeMap<String, Primitive>| -> std::collections::BTreeMap<String, Primitive> {
+            all.iter().filter(|(n, _)| listed.insert((*n).clone())).map(|(n, p)| (n.clone(), *p)).collect()
+        };
+    let [pdftex_extra, xetex_extra, luatex_extra] = [&pdftex_all, &xetex_all, &luatex_all].map(&mut extra);
 
     let bugs: std::collections::HashMap<&str, &str> = builtins::known_bugs().iter().copied().collect();
     // Label -> URL, so each arm is defined once.
@@ -2320,8 +2315,8 @@ fn struct_doc_fields(source: &str, name: &str) -> Result<Vec<(String, String)>, 
 
 /// Generate a comma-and-or-separated list of enum variants in backticks.
 /// For example, `["a", "b", "c"]` becomes `` `a`, `b`, or `c` ``.
-fn enum_list(variants: &[&str]) -> Result<String, String> {
-    match variants {
+fn enum_list<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Result<String, String> {
+    match all.iter().map(|v| name(*v)).collect::<Vec<_>>().as_slice() {
         [] => Ok(String::new()),
         [one] => Ok(format!("`{one}`")),
         [first, second] => Ok(format!("`{first}` or `{second}`")),

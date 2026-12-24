@@ -149,6 +149,18 @@ pub fn status(stream: &mut TcpStream, status: &str, extra: &str) -> std::io::Res
     stream.write_all(head.as_bytes())
 }
 
+/// [`send`] of what the browser asks for again each time.
+pub fn send_fresh(stream: &mut TcpStream, method: &str, name: &str, body: Vec<u8>) -> std::io::Result<()> {
+    send(stream, method, name, "no-cache", false, body)
+}
+
+/// Opens a server-sent event stream.
+pub fn event_stream(stream: &mut TcpStream) -> std::io::Result<()> {
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ok\n\n")?;
+    stream.flush()
+}
+
 /// A file of `site`, or `site/index.html` for a directory; `fill` may change a page.
 /// A `.gz` beside a file goes to a client that takes gzip (`build.py --precompress`).
 /// Nothing outside `site`, whatever the path spells.
@@ -247,23 +259,16 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
     };
     let (lo, hi) = (built.find("<main>")? + 6, built.find("</main>")?);
     let body = std::fs::read_to_string(src.join("play.html")).ok()?;
-    // `{{viewsjs}}` is `views.js`, as build.py names the scripts it emits.
-    let mut filled = String::new();
-    let mut rest = body.as_str();
-    while let Some((before, after)) = rest.split_once("{{") {
-        let Some((key, after)) = after.split_once("}}") else { break };
-        filled.push_str(before);
-        match key {
-            "manifest" => filled.push_str(&json),
-            "root" => filled.push_str("../"),
-            "playjs" => filled.push_str("play/playground.js"),
-            _ => {
-                filled.push_str(&key.strip_suffix("js").map_or_else(|| format!("{{{{{key}}}}}"), |s| format!("{s}.js")))
-            }
-        }
-        rest = after;
-    }
-    filled.push_str(rest);
+    let filled = fill(
+        &body,
+        |key| match key {
+            "manifest" => Some(&json),
+            "root" => Some("../"),
+            "playjs" => Some("play/playground.js"),
+            _ => None,
+        },
+        |key| format!("{{{{{key}}}}}"),
+    );
     Some(format!("{}{filled}{}", &built[..lo], &built[hi..]).into_bytes())
 }
 
@@ -272,16 +277,29 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
 /// esbuild as `build.py` does. A page's `{{…}}` placeholders are filled as `--dev` serves them:
 /// `{{root}}` is the site root one folder up, `{{viewsjs}}` is `views.js` (made from `views.ts` by [`source`]), `{{css}}` the source style sheet.
 pub fn filled(page: &str) -> String {
+    fill(
+        page,
+        |key| match key {
+            "root" => Some("../"),
+            "css" => Some("style.css"),
+            "library" => Some("library.json"),
+            _ => None,
+        },
+        |_| String::new(),
+    )
+}
+
+/// `page` with each `{{key}}` replaced by `named`'s value. Else `{{viewsjs}}` is `views.js`, as
+/// build.py names the scripts it emits, and any other key is `other`'s.
+fn fill<'a>(page: &str, named: impl Fn(&str) -> Option<&'a str>, other: impl Fn(&str) -> String) -> String {
     let mut out = String::new();
     let mut rest = page;
     while let Some((before, after)) = rest.split_once("{{") {
         let Some((key, after)) = after.split_once("}}") else { break };
         out.push_str(before);
-        match key {
-            "root" => out.push_str("../"),
-            "css" => out.push_str("style.css"),
-            "library" => out.push_str("library.json"),
-            _ => out.push_str(&key.strip_suffix("js").map_or_else(String::new, |s| format!("{s}.js"))),
+        match named(key) {
+            Some(value) => out.push_str(value),
+            None => out.push_str(&key.strip_suffix("js").map_or_else(|| other(key), |s| format!("{s}.js"))),
         }
         rest = after;
     }

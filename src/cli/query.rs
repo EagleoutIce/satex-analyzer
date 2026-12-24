@@ -63,18 +63,18 @@ pub fn run(
     let name = name.ok_or("expected a query name. Try --list")?;
     let query = known(name, text.is_some(), prefix.is_some(), for_)?;
     let filter = parse_filter(filter)?;
-    let kept = |found: Vec<Record>| {
+    let keep = |found: Vec<Record>| -> Result<Vec<Record>, String> {
         super::known_fields(&filter, &found, "record")?;
-        Ok(Output::Records(found.into_iter().filter(|r| filter.accepts(r)).collect()))
+        Ok(found.into_iter().filter(|r| filter.accepts(r)).collect())
     };
     match (query, text, for_) {
-        (Query::Produces, Some(text), _) => return kept(query::produces(context.analysis, context.source, text)),
-        (Query::Pgfkeys, ..) => return kept(query::all_keys(context.analysis, prefix)),
-        (Query::Options, _, Some(for_)) => return kept(query::options(context.analysis, for_)),
+        (Query::Produces, Some(text), _) => {
+            return keep(query::produces(context.analysis, context.source, text)).map(Output::Records);
+        }
+        (Query::Pgfkeys, ..) => return keep(query::all_keys(context.analysis, prefix)).map(Output::Records),
+        (Query::Options, _, Some(for_)) => return keep(query::options(context.analysis, for_)).map(Output::Records),
         (Query::FeatureModel, ..) => {
-            let records = crate::queries::features::feature_model(context.analysis, args);
-            super::known_fields(&filter, &records, "record")?;
-            let records: Vec<Record> = records.into_iter().filter(|r| filter.accepts(r)).collect();
+            let records = keep(crate::queries::features::feature_model(context.analysis, args))?;
             use crate::plugins::format::Format;
             if matches!(context.format, Format::Uvl | Format::Dot) {
                 let _ = write!(out, "{}", crate::queries::features::render(&records, context.format == Format::Dot));
@@ -88,8 +88,7 @@ pub fn run(
         Query::Compat => crate::queries::compat::answer(context.analysis)?,
         _ => query::run(context.analysis, query, &crate::queries::query::Filter::Always),
     };
-    super::known_fields(&filter, &all, "record")?;
-    let records: Vec<Record> = all.into_iter().filter(|r| filter.accepts(r)).collect();
+    let records = keep(all)?;
     if query == Query::Typeset && context.format.is_text() {
         for r in &super::render::shown(records) {
             let field = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or("");

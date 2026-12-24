@@ -23,6 +23,13 @@ pub struct Prepared {
     pub bytes: u64,
 }
 
+impl Prepared {
+    /// Whether a cache was written, anew or in place of one.
+    pub fn built(&self) -> bool {
+        matches!(self.outcome, "built" | "rebuilt")
+    }
+}
+
 /// The preamble a package cache is prepared in: the configured class, nothing else.
 fn preamble_of(class: &str, package: &str) -> String {
     format!("\\documentclass{{{class}}}\n\\usepackage{{{package}}}\n\\begin{{document}}\n\\end{{document}}\n")
@@ -397,6 +404,7 @@ pub fn run(
     };
     let prepared = prepare(cfg, refresh, packages, engines, preamble, &mut progress)?;
     let count = |outcome: &str| prepared.iter().filter(|p| p.outcome == outcome).count();
+    let built = prepared.iter().filter(|p| p.built()).count();
     let bytes: u64 = prepared.iter().map(|p| p.bytes).sum();
     if json {
         let items: Vec<serde_json::Value> = prepared
@@ -414,7 +422,7 @@ pub fn run(
             .collect();
         let summary = serde_json::json!({
             "items": items,
-            "built": count("built") + count("rebuilt"),
+            "built": built,
             "fresh": count("fresh"),
             "failed": count("failed"),
             "bytes": bytes,
@@ -427,7 +435,7 @@ pub fn run(
         out,
         "{} {} built, {} fresh, {} failed, {} of package caches, {:.1} s",
         render::label("cache build"),
-        count("built") + count("rebuilt"),
+        built,
         count("fresh"),
         count("failed"),
         bytesize::ByteSize(bytes),

@@ -173,19 +173,9 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                     }
                     continue;
                 }
-                if name.contains('.') && !name.starts_with('\\') {
-                    match db.package(name) {
-                        Some(p) => out += &row(name.clone(), &p.presence),
-                        None => out += &format!("{name:<32} not in any release\n"),
-                    }
-                    continue;
-                }
-                let facts = db.name(name);
-                if facts.is_empty() {
-                    out += &format!("{name:<32} no provider known\n");
-                }
-                for (file, p) in by_file(facts) {
-                    out += &row(format!("{name} {}", base(file)), &p);
+                match providers(db.as_ref(), name) {
+                    Ok(rows) => rows.into_iter().for_each(|(label, p)| out += &row(label, &p)),
+                    Err(none) => out += &format!("{name:<32} {none}\n"),
                 }
             }
             out + &format!("opened in {:.1} ms, asked in {:.1} ms\n", ms(opened), ms(start.elapsed() - opened))
@@ -213,19 +203,25 @@ pub fn lookup(cfg: &crate::Config, names: &[String]) -> Result<Vec<crate::querie
     };
     let mut rows = Vec::new();
     for name in names {
-        if name.contains('.') && !name.starts_with('\\') {
-            rows.push(row(name.clone(), db.package(name).map(|p| &p.presence)));
-            continue;
-        }
-        let facts = db.name(name);
-        if facts.is_empty() {
-            rows.push(row(name.clone(), None));
-        }
-        for (file, p) in by_file(facts) {
-            rows.push(row(format!("{name} {}", base(file)), Some(&p)));
+        match providers(db.as_ref(), name) {
+            Ok(found) => rows.extend(found.into_iter().map(|(label, p)| row(label, Some(&p)))),
+            Err(_) => rows.push(row(name.clone(), None)),
         }
     }
     Ok(rows)
+}
+
+/// The rows `name` has, by label: a package file's own, else one per file providing the name.
+/// The error says why there is none.
+fn providers(db: &dyn tlver::TlDb, name: &str) -> Result<Vec<(String, tlver::Presence)>, &'static str> {
+    if name.contains('.') && !name.starts_with('\\') {
+        return db.package(name).map(|p| vec![(name.to_string(), p.presence)]).ok_or("not in any release");
+    }
+    let facts = db.name(name);
+    if facts.is_empty() {
+        return Err("no provider known");
+    }
+    Ok(by_file(facts).into_iter().map(|(file, p)| (format!("{name} {}", base(file)), p)).collect())
 }
 
 /// One row per providing file: its rows of other kinds or flags join.

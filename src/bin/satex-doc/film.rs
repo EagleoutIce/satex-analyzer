@@ -190,9 +190,10 @@ fn code(x: f32, y: usize, text: &str) -> String {
         return String::new();
     }
     // a command, and a choice between texts (`{even|odd}`) or text not known (`…`, `??`)
-    let marks =
-        regex::Regex::new(r"(?P<cs>\\(?:[A-Za-z@]+|.))|\{[^{}\\|]*(?:\|[^{}\\|]*)+\}|\?\?").expect("valid regex");
-    let body = marks.replace_all(text, |c: &regex::Captures| {
+    static MARKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?P<cs>\\(?:[A-Za-z@]+|.))|\{[^{}\\|]*(?:\|[^{}\\|]*)+\}|\?\?").expect("valid regex")
+    });
+    let body = MARKS.replace_all(text, |c: &regex::Captures| {
         format!("\u{1}{}\u{2}{}\u{3}", if c.name("cs").is_some() { "cs" } else { "alt" }, &c[0])
     });
     let body = esc(&body).replace('\u{1}', "<tspan class=\"fm-").replace('\u{2}', "\">").replace('\u{3}', "</tspan>");
@@ -631,17 +632,19 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
         }
     }
     let end = |l: usize| source.get(l - 1).map_or(0, |t| t.chars().count());
-    let told = |t: &Token| match t.code {
-        None => (t.text.clone(), "A control sequence: one token, a name to look up in the store.".to_string()),
-        Some(c) => (
-            if t.text == " " { "space".into() } else { t.text.clone() },
-            format!("Category code {c}: {}.", CODES.get(c).copied().unwrap_or("unknown")),
-        ),
+    let token_card = |t: &Token| {
+        let (title, what) = match t.code {
+            None => (t.text.clone(), "A control sequence: one token, a name to look up in the store.".to_string()),
+            Some(c) => (
+                if t.text == " " { "space".into() } else { t.text.clone() },
+                format!("Category code {c}: {}.", CODES.get(c).copied().unwrap_or("unknown")),
+            ),
+        };
+        card(&title, &what, "", STAGES[usize::from(t.code.is_none())].1)
     };
     for t in
         tokens.iter().filter(|t| t.line <= source.len() && shown(t.line) && !changed(t.line) && t.col <= end(t.line))
     {
-        let (title, what) = told(t);
         let name = if t.code.is_none() { format!(" data-cs=\"{}\"", esc(&t.text)) } else { String::new() };
         let _ = writeln!(
             out,
@@ -649,7 +652,7 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
             LEFT as f32 + (t.col as f32 - 1.0) * CHAR,
             top(t.line),
             t.text.chars().count() as f32 * CHAR,
-            card(&title, &what, "", STAGES[usize::from(t.code.is_none())].1)
+            token_card(t)
         ); // not prose
     }
     for (i, f) in frames.iter().enumerate() {
@@ -740,14 +743,14 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
         if f.cells {
             let (mut x, y) = (24.0, input_top + 24 + f.input.len() * ROW);
             for t in tokens.iter().filter(|t| t.line == f.line && t.col <= end(f.line)) {
-                let (w, (title, what)) = (cell(t), told(t));
+                let w = cell(t);
                 // the step's own tokens lit, the rest of its line as it stands
                 let last = t.col + t.text.chars().count().max(1) - 1;
                 let lit = f.cols.is_none_or(|(a, b)| t.col <= b && last >= a);
                 let _ = write!(
                     out,
                     "<g {}><rect class=\"fm-node{}\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{ROW}\" rx=\"3\"/><text class=\"fm-code\" x=\"{}\" y=\"{}\">{}</text>",
-                    card(&title, &what, "", STAGES[usize::from(t.code.is_none())].1),
+                    token_card(t),
                     if lit { " fm-new" } else { "" },
                     x + w / 2.0,
                     y + ROW + 12,

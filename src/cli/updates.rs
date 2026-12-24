@@ -197,7 +197,7 @@ fn changes(
     let old = surface(&probe(name, kind, &crate::project::paths::dir_of(path), cfg), name);
     let new = surface(&probe(name, kind, &newer, cfg), name);
     let mut out = Record::new();
-    let (mut internal, mut lists) = ([0; 3], [Vec::new(), Vec::new(), Vec::new()]);
+    let mut changes = ["added", "removed", "changed"].map(|field| (field, Vec::new(), 0));
     for key in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
         let which = match (old.get(key), new.get(key)) {
             (None, Some(_)) => 0,
@@ -206,11 +206,11 @@ fn changes(
             _ => continue,
         };
         match key.1 {
-            true => internal[which] += 1,
-            false => lists[which].push(key.0.clone()),
+            true => changes[which].2 += 1,
+            false => changes[which].1.push(key.0.clone()),
         }
     }
-    for ((field, list), n) in ["added", "removed", "changed"].into_iter().zip(lists).zip(internal) {
+    for (field, list, n) in changes {
         out.insert(field.into(), json!(list.join(" ")));
         out.insert(format!("{field}_internal"), json!(n));
     }

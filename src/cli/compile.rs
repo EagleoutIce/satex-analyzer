@@ -205,7 +205,7 @@ pub fn watch(
             files.sort_unstable();
             files.dedup();
             let mut seen = watch::contents(&files);
-            let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
+            let count = crate::util::plural(files.len(), "file");
             let what = if auto { format!("watching {count}, auto-rebuild") } else { "idle, r rebuilds".into() };
             super::board::set(|v| v.watch = what.clone());
             board.fresh("watch", &what);
@@ -411,13 +411,7 @@ fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<
         .map(|f| if f.is_absolute() { f } else { place.dir.join(f) })
         .filter_map(|f| f.canonicalize().ok())
         .filter(|f| f.starts_with(&place.dir) && !f.starts_with(place.keep()))
-        .filter(|f| {
-            !f.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                rests(e)
-                    || ["log", "pdf", "fls", "synctex", "gz", "fmt", "bcf", "xdv", "idx", "ilg", "blg", "run.xml"]
-                        .contains(&e)
-            })
-        })
+        .filter(|f| !is_build_output(f))
         .collect();
     files.sort_unstable();
     files.dedup();
@@ -874,6 +868,15 @@ fn latexmk_env(dir: &Path) -> Vec<(String, String)> {
 pub fn rests(ext: &str) -> bool {
     OWN.contains(&ext)
 }
+
+/// Whether `file` is one a build writes, so no source to watch.
+pub fn is_build_output(file: &Path) -> bool {
+    file.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        rests(e)
+            || ["log", "pdf", "fls", "synctex", "gz", "fmt", "bcf", "xdv", "idx", "ilg", "blg", "run.xml"].contains(&e)
+    })
+}
+
 /// Where satex's build keeps its formats and the stamps of its tools' inputs.
 pub const KEEP: &str = ".satex-build";
 
@@ -1246,15 +1249,14 @@ fn own(
 
 /// A build whose tool failed fails, as a TeX error does: its PDF is not what the sources mean.
 fn failing(status: std::process::ExitStatus, broke: bool) -> std::process::ExitStatus {
+    if !(broke && status.success()) {
+        return status;
+    }
     #[cfg(unix)]
-    if broke && status.success() {
-        return std::os::unix::process::ExitStatusExt::from_raw(1 << 8);
-    }
+    let failed = std::os::unix::process::ExitStatusExt::from_raw(1 << 8);
     #[cfg(not(unix))]
-    if broke && status.success() {
-        return std::os::windows::process::ExitStatusExt::from_raw(1);
-    }
-    status
+    let failed = std::os::windows::process::ExitStatusExt::from_raw(1);
+    failed
 }
 
 /// Appends what each tool said, so a missing Biber or a broken `.bib` is a build finding in every output format.
@@ -1662,7 +1664,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         };
         super::board::feed(&output);
         let board = Board::new();
-        if !(board.tty && (QUIET.get() || super::board::screen())) {
+        if !quiet_here(&board) {
             super::board::echo(&output);
         }
         if let Some(why) = failure {
@@ -1760,7 +1762,7 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> 
             _ => format!("cannot run {program}: {e}"),
         })?;
     let board = Board::new();
-    if !(board.tty && (QUIET.get() || super::board::screen())) {
+    if !quiet_here(&board) {
         board.note(&format!("$ {program} {}", args.join(" ")));
     }
     let text = [out.stdout, out.stderr].concat();
@@ -2545,9 +2547,14 @@ fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+/// Whether the board shows a run itself: the run's own lines stay off stderr.
+fn quiet_here(board: &Board) -> bool {
+    board.tty && (QUIET.get() || super::board::screen())
+}
+
 /// Says the command of a pass, unless the board is the full screen. Returns whether it is quiet.
 fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool {
-    let quiet = board.tty && (QUIET.get() || super::board::screen());
+    let quiet = quiet_here(board);
     if !quiet {
         board.note(&format!("$ {program} {} {file}", args.join(" ")));
     }
@@ -2617,6 +2624,14 @@ pub fn at_home(found: Option<PathBuf>) -> String {
     path.display().to_string()
 }
 
+/// Appends to `message` what follows the first `)` of each next line `keep` takes.
+fn continued(lines: &mut std::iter::Peekable<std::str::Lines>, message: &mut String, keep: impl Fn(&str) -> bool) {
+    while let Some(next) = lines.next_if(|l| keep(l)) {
+        message.push(' ');
+        message.push_str(next.split_once(')').map_or(next, |(_, rest)| rest).trim());
+    }
+}
+
 /// A log's errors (`file:line: message`) and LaTeX, class and package warnings, each with the
 /// innermost `(file` TeX was reading.
 fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
@@ -2665,11 +2680,7 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             };
             let mut message = message.to_string();
             // A package error goes on in lines that start with `(package)`.
-            while let Some(next) = lines.peek().filter(|l| l.starts_with('(') && l.contains(')')) {
-                message.push(' ');
-                message.push_str(next.split_once(')').map_or("", |(_, rest)| rest).trim());
-                lines.next();
-            }
+            continued(&mut lines, &mut message, |l| l.starts_with('(') && l.contains(')'));
             let col = lines.clone().take(8).find_map(|l| stopped_at(l, number));
             if message.starts_with("Undefined control sequence")
                 && let Some(named) = lines.peek().and_then(|l| undefined_in_body(l))
@@ -2683,11 +2694,7 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             && line[at..].contains("Warning: ")
         {
             let mut message = line[at..].to_string();
-            while let Some(next) = lines.peek().filter(|l| l.starts_with('(') || l.starts_with("  ")) {
-                message.push(' ');
-                message.push_str(next.split_once(')').map_or(*next, |(_, rest)| rest).trim());
-                lines.next();
-            }
+            continued(&mut lines, &mut message, |l| l.starts_with('(') || l.starts_with("  "));
             // The end-of-run summaries repeat what was said where it arose.
             if message.starts_with("LaTeX Warning: There were") || message.contains("Label(s) may have changed") {
                 continue;

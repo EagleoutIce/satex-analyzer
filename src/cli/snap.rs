@@ -48,6 +48,11 @@ pub fn fits(source: &str, file: &str, lines: usize) -> bool {
     (parts || source.lines().count() >= lines.max(1)) && !file.starts_with(['\\', '&'])
 }
 
+/// A content's hash as the pause files write it.
+fn digest(bytes: &[u8]) -> String {
+    format!("{:016x}", fnv(bytes))
+}
+
 /// FNV-1a, as `snap.c` hashes.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(14695981039346656037, |h, &b| (h ^ b as u64).wrapping_mul(1099511628211))
@@ -177,7 +182,7 @@ fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
         let (Rec::Read(path, ..) | Rec::Reopen(path, ..)) = &recs[j] else { return false };
         // a file gone fails its reopen: never a prefix, also of none read yet
         let Ok(bytes) = std::fs::read(dir.join(path)) else { return false };
-        bytes.len() >= n && format!("{:016x}", fnv(&bytes[..n])) == hash
+        bytes.len() >= n && digest(&bytes[..n]) == hash
     };
     if !open.iter().all(|&(j, n, h)| prefix_holds(j, n, h)) {
         return false;
@@ -212,12 +217,12 @@ fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
             _ => None,
         });
         match later.flatten() {
-            Some(h) => std::fs::read(&file).is_ok_and(|b| format!("{:016x}", fnv(&b)) == *h),
+            Some(h) => std::fs::read(&file).is_ok_and(|b| digest(&b) == *h),
             // a project file saved again with the same text: its hash at the pause decides
             None => {
                 meta(&file) == *was
                     || said("hashes").is_some_and(|h| {
-                        h.lines().any(|l| *l == format!("{j}\t{:016x}", fnv(&std::fs::read(&file).unwrap_or_default())))
+                        h.lines().any(|l| *l == format!("{j}\t{}", digest(&std::fs::read(&file).unwrap_or_default())))
                     })
             }
         }
@@ -268,7 +273,7 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
         if *was != meta(&dir.join(path)) || bytes.len() < n {
             return;
         }
-        prefix += &format!("{j}\t{n}\t{:016x}\n", fnv(&bytes[..n]));
+        prefix += &format!("{j}\t{n}\t{}\n", digest(&bytes[..n]));
     }
     let _ = std::fs::write(snap.join("written"), list);
     let _ = std::fs::write(snap.join("prefix"), prefix);
@@ -280,9 +285,7 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
             continue;
         }
         let key = format!("{path}\t{was}");
-        let hash = memo
-            .entry(key)
-            .or_insert_with(|| format!("{:016x}", fnv(&std::fs::read(dir.join(path)).unwrap_or_default())));
+        let hash = memo.entry(key).or_insert_with(|| digest(&std::fs::read(dir.join(path)).unwrap_or_default()));
         hashes += &format!("{j}\t{hash}\n");
     }
     let _ = std::fs::write(snap.join("hashes"), hashes);

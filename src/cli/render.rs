@@ -159,18 +159,28 @@ fn cell(column: &str, record: &Record, links: Links) -> (String, String) {
     if text.is_empty() {
         return (text.clone(), text);
     }
-    let style = match column {
-        "severity" => severity_style(&text),
-        "step" => Step::parse(&text).map_or_else(Style::new, step_style),
-        _ => column_style(column),
-    };
-    let shown = match column {
-        "file" => hyperlink(&text, &location(record), links),
-        // The documentation cell carries the link, so the reference needs no column of its own.
-        "documentation" => hyperlink(&text, reference(record), links),
-        _ => text.clone(),
-    };
+    let style = value_style(column, &text);
+    let shown = linked(column, &text, record, links);
     (text, format!("{style}{shown}{style:#}"))
+}
+
+/// The colour of `text` in `column`.
+fn value_style(column: &str, text: &str) -> Style {
+    match column {
+        "severity" => severity_style(text),
+        "step" => Step::parse(text).map_or_else(Style::new, step_style),
+        _ => column_style(column),
+    }
+}
+
+/// `text` of `column` with the link it carries, if any.
+fn linked(column: &str, text: &str, record: &Record, links: Links) -> String {
+    match column {
+        "file" => hyperlink(text, &location(record), links),
+        // The documentation cell carries the link, so the reference needs no column of its own.
+        "documentation" => hyperlink(text, reference(record), links),
+        _ => text.to_string(),
+    }
 }
 
 const DEFAULT_WIDTH: usize = 120;
@@ -396,17 +406,9 @@ pub fn fields(records: &[Record], links: Links) -> String {
                 },
                 _ => field(record, column),
             };
-            let style = match column {
-                "severity" => severity_style(&text),
-                "step" => Step::parse(&text).map_or_else(Style::new, step_style),
-                _ => column_style(column),
-            };
+            let style = value_style(column, &text);
             for (line, part) in wrap(&text, room).into_iter().enumerate() {
-                let shown = match (column, line) {
-                    ("file", 0) => hyperlink(&part, &location(record), links),
-                    ("documentation", 0) => hyperlink(&part, reference(record), links),
-                    _ => part,
-                };
+                let shown = if line == 0 { linked(column, &part, record, links) } else { part };
                 match line {
                     0 => {
                         let _ = writeln!(out, "  {DIM}{column:label$}{DIM:#}  {style}{shown}{style:#}");
@@ -558,22 +560,23 @@ pub fn table(records: &[Record], links: Links) -> String {
     out
 }
 
+/// The number `record` holds under `key`.
+fn num(record: &Record, key: &str, default: u64) -> u64 {
+    record.get(key).and_then(Json::as_u64).unwrap_or(default)
+}
+
 /// `file:line:col`, or just the file for a record with no place (a widened
 /// recursion, say, which has none).
 fn place_text(record: &Record) -> String {
     let file = field(record, "file");
     match record.get("line").and_then(Json::as_u64).filter(|line| *line > 0) {
-        Some(line) => format!("{file}:{line}:{}", record.get("col").and_then(Json::as_u64).unwrap_or(0)),
+        Some(line) => format!("{file}:{line}:{}", num(record, "col", 0)),
         None => file,
     }
 }
 
 fn place_key(record: &Record) -> (String, u64, u64) {
-    (
-        field(record, "file"),
-        record.get("line").and_then(Json::as_u64).unwrap_or(0),
-        record.get("col").and_then(Json::as_u64).unwrap_or(0),
-    )
+    (field(record, "file"), num(record, "line", 0), num(record, "col", 0))
 }
 
 pub(crate) use crate::util::plural;
@@ -635,7 +638,7 @@ fn marked(line: &[char], col: usize, name: &str) -> usize {
 fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Style) -> Option<usize> {
     let path = record.get("path").and_then(Json::as_str)?;
     let number = record.get("line").and_then(Json::as_u64).filter(|n| *n > 0)?;
-    let (text, col) = sources.line(path, number, record.get("col").and_then(Json::as_u64).unwrap_or(1))?;
+    let (text, col) = sources.line(path, number, num(record, "col", 1))?;
     let chars: Vec<char> = text.trim_end().chars().collect();
     let col = col.min(chars.len());
     let len = marked(&chars, col, &field(record, "name"));
@@ -1561,9 +1564,7 @@ fn linked_file(path: &str, links: Links) -> String {
 }
 
 pub(crate) fn file_url(path: &str) -> String {
-    // Absolute, not canonical: a resolved symlink names `/private/var` where the editor opened `/var` on macOS.
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
-    crate::project::paths::file_url(&absolute)
+    super::board::file_url(Path::new(path))
 }
 
 /// `records` as every format but LSP shows them: findings in source order (files in first-named order), columns in code points.
@@ -1600,9 +1601,10 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
                 files.push(path);
             }
         }
-        let num = |r: &Record, k: &str| r.get(k).and_then(Json::as_u64).unwrap_or(0);
         let file = |r: &Record| files.iter().position(|f| *f == field(r, "path"));
-        out.sort_by_cached_key(|r| (file(r), num(r, "line"), num(r, "col"), field(r, "code"), field(r, "message")));
+        out.sort_by_cached_key(|r| {
+            (file(r), num(r, "line", 0), num(r, "col", 0), field(r, "code"), field(r, "message"))
+        });
     }
     out
 }
@@ -1652,8 +1654,8 @@ pub fn github(records: &[Record]) -> String {
         let message = field(record, "message");
         let title = crate::linter::label(&field(record, "code"));
         let file = field(record, "path");
-        let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
-        let column = record.get("col").and_then(Json::as_u64).unwrap_or(1);
+        let line = num(record, "line", 1);
+        let column = num(record, "col", 1);
         let (file, title) = (property(&repository_path(&file).unwrap_or(file)), property(&title));
         let _ = writeln!(out, "::{level} file={file},line={line},col={column},title={title}::{}", data(&message));
     }
@@ -1684,12 +1686,12 @@ pub fn texlog(records: &[Record]) -> String {
     let sources = crate::linter::fix::Sources::default();
     for record in records {
         let text = |key: &str| field(record, key).replace('\n', " ");
-        let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
+        let line = num(record, "line", 1);
         let (path, code, message) = (text("path"), crate::linter::label(&text("code")), text("message"));
         // TeX opens a file as `(./name.tex`.
         let path = if path.starts_with(['/', '.']) { path } else { format!("./{path}") };
         // TeX shows the line broken where it stopped: the read part after `l.⟨line⟩`, the rest below.
-        let col = record.get("col").and_then(Json::as_u64).unwrap_or(1).max(1) as usize - 1;
+        let col = num(record, "col", 1).max(1) as usize - 1;
         let source = sources.get(&text("path")).map(|t| t.line(line as u32).trim_end().to_string()).unwrap_or_default();
         let cut = source.char_indices().nth(col).map_or(source.len(), |(i, _)| i);
         let (read, rest) = source.split_at(cut);
@@ -1719,8 +1721,8 @@ pub fn sarif(records: &[Record], version: &str) -> String {
         .iter()
         .map(|record| {
             let path = field(record, "path");
-            let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
-            let column = record.get("col").and_then(Json::as_u64).unwrap_or(1);
+            let line = num(record, "line", 1);
+            let column = num(record, "col", 1);
             let mut result = serde_json::json!({
                 "ruleId": rule_id(&field(record, "code")),
                 "level": level(record, "note"),
@@ -1904,8 +1906,8 @@ pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
     let mut files: Vec<(String, Vec<Json>, Vec<Json>)> = Vec::new();
     for record in records {
         let path = field(record, "path");
-        let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
-        let col = record.get("col").and_then(Json::as_u64).unwrap_or(1);
+        let line = num(record, "line", 1);
+        let col = num(record, "col", 1);
         let at = position(&path, line, col);
         let end = sources.get(&path).map_or(col, |text| call_end(text.line(line.max(1) as u32), col as u32) as u64);
         let code = field(record, "code");
@@ -2092,9 +2094,9 @@ pub fn gaps(analysis: &crate::analysis::machine::Analysis) -> String {
     }
     let mut out = format!("{}\n", heading("recognized gaps"));
     for record in records.iter().take(SHOWN) {
-        let count = record.get("count").and_then(Json::as_u64).unwrap_or(0);
+        let count = num(record, "count", 0);
         let code = field(record, "code");
-        let line = record.get("line").and_then(Json::as_u64).unwrap_or(0);
+        let line = num(record, "line", 0);
         let file = field(record, "file");
         let _ = writeln!(out, "  {} {count}× first at {file}:{line}", label(&code));
     }

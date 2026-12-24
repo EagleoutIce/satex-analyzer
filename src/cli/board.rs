@@ -4,8 +4,8 @@
 //! All three read one state ([`View`]): the screen is a pure function of its snapshot and size.
 use crate::util::lock;
 use std::io::Write;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 /// What a pass's engine printed so far: files opened (`(./file.tex`), pages shipped (`[12`),
@@ -194,6 +194,7 @@ pub struct View {
     pub tick: usize,
 }
 
+#[derive(Default)]
 struct Live {
     view: View,
     started: Option<Instant>,
@@ -220,43 +221,7 @@ struct Live {
     heard: Option<Instant>,
 }
 
-static LIVE: Mutex<Live> = Mutex::new(Live {
-    view: View {
-        doc: String::new(),
-        engine: String::new(),
-        system: String::new(),
-        format: String::new(),
-        warm: String::new(),
-        memoize: String::new(),
-        plan: String::new(),
-        passes: Vec::new(),
-        now: None,
-        tools: Vec::new(),
-        findings: Vec::new(),
-        delta: String::new(),
-        watch: String::new(),
-        history: Vec::new(),
-        log: Vec::new(),
-        output: Vec::new(),
-        messages: Vec::new(),
-        files: Vec::new(),
-        tick: 0,
-    },
-    started: None,
-    build: None,
-    meter: Meter { bytes: 0, files: 0, pages: 0, page: None, open: Vec::new(), tail: String::new() },
-    last: None,
-    peak: 0.0,
-    drawn: false,
-    line: String::new(),
-    reasons: Vec::new(),
-    reading: false,
-    tool: None,
-    ran_for: String::new(),
-    stats: Vec::new(),
-    prev: Vec::new(),
-    heard: None,
-});
+static LIVE: LazyLock<Mutex<Live>> = LazyLock::new(Mutex::default);
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
     lock(&LIVE)
@@ -280,6 +245,17 @@ pub fn stop_engine() {
     stop_tree(ENGINE.swap(0, Ordering::SeqCst));
 }
 
+/// The processes /proc lists.
+fn pids() -> impl Iterator<Item = u32> {
+    let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    entries.filter_map(|e| e.file_name().to_str()?.parse().ok())
+}
+
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+}
+
 /// Interrupts `root` and every process below it, deepest first (0: none). A process that ignores
 /// the interrupt, as background jobs of a script do, is told to end.
 fn stop_tree(root: u32) {
@@ -287,17 +263,7 @@ fn stop_tree(root: u32) {
         return;
     }
     // parents from /proc (Linux); elsewhere only the pass's own process
-    let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
-            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
-            let ppid = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()?;
-            Some((pid, ppid))
-        })
-        .collect();
+    let parents: Vec<(u32, u32)> = pids().filter_map(|pid| Some((pid, parent_of(pid)?))).collect();
     let mut tree = vec![root];
     let mut i = 0;
     while let Some(&p) = tree.get(i) {
@@ -351,10 +317,7 @@ impl Board {
         if SCREEN.load(Ordering::SeqCst) {
             return;
         }
-        if live.drawn {
-            eprint!("\r\x1b[2K");
-            live.drawn = false;
-        }
+        clear_drawn(&mut live);
         match self.tty {
             true => eprintln!("\x1b[1;36m{label:>9}\x1b[0m {}", linkify(text, links())),
             false => eprintln!("{}", plain_line(label, text)),
@@ -389,11 +352,15 @@ impl Board {
     }
     fn say_raw(&self, text: &str) {
         let mut live = live();
-        if live.drawn {
-            eprint!("\r\x1b[2K");
-            live.drawn = false;
-        }
+        clear_drawn(&mut live);
         eprintln!("{text}");
+    }
+}
+
+/// Erases the progress line, if one is on the terminal.
+fn clear_drawn(live: &mut Live) {
+    if std::mem::take(&mut live.drawn) {
+        eprint!("\r\x1b[2K");
     }
 }
 
@@ -412,7 +379,8 @@ fn links() -> bool {
     false
 }
 
-/// The `file://` address of `path`, made absolute.
+/// The `file://` address of `path`, made absolute. Not canonical: a resolved symlink names
+/// `/private/var` where the editor opened `/var` on macOS.
 pub fn file_url(path: &std::path::Path) -> String {
     crate::project::paths::file_url(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
@@ -472,14 +440,9 @@ pub fn stats() -> Vec<Stats> {
     live().stats.clone()
 }
 
-/// What latexmk says it does: a run of a rule, why.
-enum Step {
-    Rule(String, String),
-}
-
 /// One line of latexmk's: a rule's run starts (`Run number 2 of rule 'pdflatex'`), with the
-/// reasons listed before (`Changed files or newly in use/created:` and the files).
-fn latexmk_line(live: &mut Live, line: &str) -> Option<Step> {
+/// reasons listed before (`Changed files or newly in use/created:` and the files). Gives the rule and why.
+fn latexmk_line(live: &mut Live, line: &str) -> Option<(String, String)> {
     let t = line.trim();
     if live.reading {
         match t {
@@ -501,7 +464,7 @@ fn latexmk_line(live: &mut Live, line: &str) -> Option<Step> {
             1..=3 => why.join(", "),
             n => format!("{}, … ({n} files)", why[..2].join(", ")),
         };
-        return Some(Step::Rule(rule, why));
+        return Some((rule, why));
     }
     None
 }
@@ -536,8 +499,7 @@ pub fn close_step() {
     }
 }
 
-fn apply(step: Step) {
-    let Step::Rule(rule, why) = step;
+fn apply((rule, why): (String, String)) {
     close_step();
     let engine = rule.ends_with("latex") || rule == "tex";
     if engine {
@@ -701,19 +663,10 @@ fn waiting_under(root: u32) -> String {
     if root == 0 {
         return String::new();
     }
-    let parent = |pid: u32| -> Option<u32> {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
-    };
-    let pids: Vec<u32> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse().ok())
-        .collect();
+    let pids: Vec<u32> = pids().collect();
     let below = |pid: u32| {
         let mut at = pid;
-        while let Some(p) = parent(at).filter(|&p| p > 1) {
+        while let Some(p) = parent_of(at).filter(|&p| p > 1) {
             if p == root {
                 return true;
             }
@@ -732,7 +685,7 @@ fn waiting_under(root: u32) -> String {
     found.sort_by_key(|f| f.0);
     // flock waits only while its command has not started: none of its children is an engine yet
     if let Some((pid, a)) = found.iter().find(|(_, a)| name(a) == "flock") {
-        let started = found.iter().any(|(p, _)| parent(*p) == Some(*pid));
+        let started = found.iter().any(|(p, _)| parent_of(*p) == Some(*pid));
         if !started {
             return format!("waiting for the lock {}", a.get(1).cloned().unwrap_or_default());
         }
@@ -824,10 +777,7 @@ fn draw_line() {
 /// What a tool printed, as it is, in the place of the progress line (lines mode).
 pub fn echo(bytes: &[u8]) {
     let mut live = live();
-    if live.drawn {
-        eprint!("\r\x1b[2K");
-        live.drawn = false;
-    }
+    clear_drawn(&mut live);
     let _ = std::io::stderr().write_all(bytes);
 }
 
