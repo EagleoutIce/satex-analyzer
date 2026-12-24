@@ -447,14 +447,34 @@ fn a_query_without_results_says_so_beside_its_output() {
     let dir = project("empty-query");
     std::fs::write(dir.join("main.tex"), "Hello\\bye\n").unwrap();
     let ask = |extra: &[&str]| {
-        let args = [&["query", "pgfkeys", "-f", "main.tex"], extra].concat();
+        let args = [&["query", "keys", "-f", "main.tex"], extra].concat();
         let out = crate::support::satex().args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
         (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (stdout, stderr) = ask(&[]);
-    assert!(stdout.is_empty() && stderr.contains("`pgfkeys` has no results here"), "{stdout}{stderr}");
+    assert!(stdout.is_empty() && stderr.contains("`keys` has no results here"), "{stdout}{stderr}");
     let (stdout, stderr) = ask(&["--format", "json"]);
     assert!(stdout.trim() == "[]" && stderr.contains("no results"), "{stdout}{stderr}");
+}
+
+/// Intuition: a renamed query must not break scripts. `keys` was `pgfkeys` up to 0.2.10, though it lists
+/// keyval and l3keys keys too: both names answer alike.
+#[test]
+fn the_keys_query_still_answers_to_its_old_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("keys-query");
+    std::fs::write(dir.join("main.tex"), "\\input pgfkeys \\pgfkeys{/demo/a/.code={},/demo/b/.code={}}\\bye\n")
+        .unwrap();
+    let ask = |args: &[&str]| {
+        let out = crate::support::satex().args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let query = |name: &str| ask(&["query", name, "-f", "main.tex", "--prefix", "/demo/a", "--format", "json"]);
+    assert_eq!(query("keys").as_array().map(Vec::len), Some(1));
+    assert_eq!(query("keys"), query("pgfkeys"));
 }
 
 /// Intuition: a flag that does nothing must say so. Bug pinned: `--stats` on a command without an analysis printed nothing.

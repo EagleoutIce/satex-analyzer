@@ -245,7 +245,7 @@ fn a_pgf_choice_key_lists_its_values_and_its_argument_rule() {
 }
 
 /// l3keys keep a choice's values as `key code > ⟨path⟩/⟨value⟩`, booleans included, and the value rule
-/// as the checker `key check > ⟨path⟩` means. The `pgfkeys` query lists these keys as pgf's. Pins
+/// as the checker `key check > ⟨path⟩` means. The `keys` query lists these keys as pgf's. Pins
 /// l3keys missing from the query and their choices missing from the rows.
 #[test]
 fn l3keys_show_their_choices_default_and_argument_rule() {

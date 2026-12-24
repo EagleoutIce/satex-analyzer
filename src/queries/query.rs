@@ -285,8 +285,8 @@ pub enum Query {
     /// Takes the text to look for: see [`produces`].
     Produces,
     Gaps,
-    /// The pgfkeys registered when the run ended; see [`pgfkeys`].
-    Pgfkeys,
+    /// The keys defined when the run ended, whichever system stores them: see [`all_keys`].
+    Keys,
     /// Takes a name: see [`options`].
     Options,
     /// See [`typeset`].
@@ -327,7 +327,7 @@ impl Query {
         ("definitions", Query::Definitions, "Names", "0.1.0", "every macro, environment and register the document or its packages define"),
         ("letters", Query::Letters, "Names", "0.2.6", "where a punctuation character becomes a letter or stops being one: what names are typeable where", ),
         ("options", Query::Options, "Names", "0.1.0", "the keys an environment or command's optional argument accepts"),
-        ("pgfkeys", Query::Pgfkeys, "Names", "0.1.0", "every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does"),
+        ("keys", Query::Keys, "Names", "0.1.0", "every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does"),
         ("exports", Query::Exports, "Names", "0.2.5", "the names installed packages define, each with the package or library to load", ),
         ("library", Query::Library, "Names", "0.2.10", "every installed name and the run's keys, with their documentation", ),
         ("scope", Query::Scope, "Names", "0.2.11", "the control sequences visible at `--at` for completion", ),
@@ -377,7 +377,9 @@ impl Query {
         Self::TABLE.iter().find(|r| r.1 == self).expect("every query has a row")
     }
 
+    /// The query `name` stands for. `pgfkeys` is what `keys` was called up to 0.2.10.
     pub fn parse(name: &str) -> Option<Query> {
+        let name = if name == "pgfkeys" { "keys" } else { name };
         Self::TABLE.iter().find(|r| r.0 == name).map(|r| r.1)
     }
 
@@ -2480,7 +2482,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         | Query::Clones
         | Query::Tlver => Vec::new(),
         Query::Gaps => gaps(analysis),
-        Query::Pgfkeys => all_keys(analysis, None),
+        Query::Keys => all_keys(analysis, None),
         Query::Library => crate::queries::library::library(analysis),
         Query::FeatureModel => crate::queries::features::feature_model(analysis, &[]),
         // `--for` arrives too late for `run`: `cmd::query` calls `options` directly.
@@ -7838,7 +7840,7 @@ pub fn stored_keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
 
 /// Every key the run defined, whichever system stores it: pgfkeys and l3keys ([`stored_keys`]) and the
 /// keyval stores (`⟨store⟩⟨family⟩@⟨key⟩`, as `family/key`), each row with its `dialect`. What the
-/// `pgfkeys` and `library` queries list.
+/// `keys` and `library` queries list.
 pub fn all_keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
     let mut keys = stored_keys(analysis, prefix);
     // `KV@` is keyval's store; a private one (enumitem's `enitkv@`, xkeyval's `\define@key[⟨prefix⟩]`)

@@ -82,7 +82,7 @@ pub enum Command {
         /// The text the `produces` query looks for, as a literal substring.
         #[arg(long, value_name = "TEXT")]
         text: Option<String>,
-        /// The key path the `pgfkeys` query lists keys under, as `/tikz/pingu`.
+        /// The key path the `keys` query lists keys under, as `/tikz/pingu`.
         #[arg(long, value_name = "PATH")]
         prefix: Option<String>,
         /// The environment or command the `options` query asks about, with
@@ -578,10 +578,10 @@ const FINDINGS: [Format; 9] = [
 ];
 const FINDINGS_HINT: &str = "text, compact, json, csv, markdown, github, sarif, lsp or texlog";
 
-/// `--fail-on LEVEL`.
 /// The shells whose completion `install` sets up.
 pub const AUTO_SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 
+/// `--fail-on LEVEL`.
 fn fail_on(name: &str) -> Result<crate::project::config::FailOn, String> {
     use crate::project::config::FailOn;
     let all = FailOn::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(", ");

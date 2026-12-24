@@ -1,5 +1,5 @@
 //! A package's interface: one record of the options and keys it declares, which the `options`,
-//! `pgfkeys`, `controls` and `feature-model` queries read, and the effects of setting each.
+//! `keys`, `controls` and `feature-model` queries read, and the effects of setting each.
 //!
 //! A key is recognized by where the run stored it, as the reader that later looks it up forms the
 //! name: `\ds@⟨option⟩` for `\ProcessOptions` (clsguide § 4.5), `⟨store⟩⟨family⟩@⟨key⟩` for

@@ -14,7 +14,7 @@ This page is the reference for the queries. A query prints facts one run of the 
 - [definitions](#definitions): every macro, environment and register the document or its packages define
 - [letters](#letters): where a punctuation character becomes a letter or stops being one: what names are typeable where (since 0.2.6)
 - [options](#options): the keys an environment or command's optional argument accepts
-- [pgfkeys](#pgfkeys): every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does
+- [keys](#keys): every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does
 - [exports](#exports): the names installed packages define, each with the package or library to load (since 0.2.5)
 - [library](#library): every installed name and the run's keys, with their documentation (since 0.2.10)
 - [scope](#scope): the control sequences visible at `--at` for completion (since 0.2.11)
@@ -101,7 +101,7 @@ The token stream the mouth produces under the LaTeX category codes, before anyth
 
 `--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used, with their `choices` where the code picks among values. Where the document calls the command with keys, the families its calls looked those keys up in decide, so a setter that dispatches through a scratch macro (`\KOMAoptions`, beamer's `frame`, `\chemsetup`) lists its keys too. Internal keys (with `@`) are left out. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
 
-This needs call arguments recorded (`record_arguments`). `satex query options`, `controls` and `pgfkeys` and such entries in a [request](#json-requests) turn that on. So does a `trace` entry.
+This needs call arguments recorded (`record_arguments`). `satex query options`, `controls` and `keys` and such entries in a [request](#json-requests) turn that on. So does a `trace` entry.
 
 `mybanner` in `samples/mypackage.sty` takes an optional argument but reads it directly (`[plain]`, no keys), so it comes back `positional`:
 
@@ -111,12 +111,12 @@ kind        name       detail
 positional  \mybanner  takes an optional argument (\mybanner[plain]) not read through a recognized key family  
 ```
 
-### pgfkeys
+### keys
 
 Every key defined at the end of the run, whichever system stores it (`dialect`: `pgfkeys`, `l3keys`, or `keyval` for `\define@key`, kvoptions and xkeyval, as `family/key`), and what each does (`initial`, `code`, `code args`, `style`, `style args` (`.style n args`, where `.append style` leaves a `style`), `is family`, `is choice`, `is if`, `store in`, `estore in`, `forward to`, `link`, `search also`, l3keys' `choice`). `target` names what a handler points at: the macro `.store in` sets, the key `.forward to` and `.link` reach, the paths `.search also` tries. `initial` is the value the key held before the document set it (pgf's `.initial`, l3keys' `.initial:n`, a package's own setting at load). A choice lists its values in `choices` (the values' own rows carry `value_of`), `argument` says when a key needs a value (`required`) or takes none (`forbidden`, also for a kvoptions void option, whose stored `\KVO@VOID@` is no default), `defined` is the line that declared it, `package` the package whose load did, `may` that it was defined on undecided paths only, and `internal` that no key list can set it (a part with `@` or `__`, a handler such as `.unknown`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
 
 ```text
-$ satex query pgfkeys -f samples/keys.tex
+$ satex query keys -f samples/keys.tex
 kind         name                      key                       value                     default                   detail    file            
 is family    \pgfk@/demo/.@cmd         /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex        @ keys.tex:5:1
 style        \pgfk@/demo/color/.@cmd   /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex        @ keys.tex:5:1
@@ -686,9 +686,9 @@ macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy
 * `file`: the document to analyze. Falls back to `-f` when omitted.
 * `config`: optional overrides, the same dotted paths `--set` takes (the keys are on the [configuration page](configuration.md)): `{"limits.memory": "1GiB", "load.packages": false}`.
 * `inject`: optional `{"text": …, "at": "LINE[:COL]"}`. The text is read there as if it stood in the main file, as `--inject` does, and the trace covers just it. Cannot be combined with a cached analysis in the language server, so it runs a fresh one.
-* `queries`: an array of query objects, each with a `type`: any name from the query list above (`definitions`, `pgfkeys`, `gaps`, …), or `explain`, `controls`, `scope`, `slice`, `providers` or `docs`. Every entry may carry a `filter`. The ones that need an argument take it as a field:
+* `queries`: an array of query objects, each with a `type`: any name from the query list above (`definitions`, `keys`, `gaps`, …), or `explain`, `controls`, `scope`, `slice`, `providers` or `docs`. Every entry may carry a `filter`. The ones that need an argument take it as a field:
   * `produces`: `text` (required).
-  * `pgfkeys`: `prefix`.
+  * `keys`: `prefix`.
   * `options`: `name` (required).
   * `explain`: `names` (array), `all` (bool), `at` (a place as in [Locations](#locations)). Its answer also holds `hints`, the notes the CLI prints as a footer.
   * `controls`: `names` (array), `all` (bool).

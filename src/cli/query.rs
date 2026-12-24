@@ -9,15 +9,15 @@ use crate::project::config::Config;
 use crate::queries::debug;
 use crate::queries::query::{self, Query, Record};
 
-/// The query `name` names, with the flags only some queries take checked against it: what
-/// `satex query` tells before any analysis runs.
 /// Whether the query `name` reads what calls were given, kept only when `record_arguments` is on: `options`
 /// a key family out of a `\setkeys`-family call, `controls` the options `\ExecuteOptions` ran (the defaults),
-/// `pgfkeys` the value a key's code first ran with (its `initial`). A `trace` step names its call's arguments too.
+/// `keys` the value a key's code first ran with (its `initial`). A `trace` step names its call's arguments too.
 pub fn reads_arguments(name: &str) -> bool {
-    matches!(name, "options" | "controls" | "pgfkeys" | "feature-model")
+    matches!(Query::parse(name), Some(Query::Options | Query::Controls | Query::Keys | Query::FeatureModel))
 }
 
+/// The query `name` names, with the flags only some queries take checked against it: what
+/// `satex query` tells before any analysis runs.
 pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>) -> Result<Query, String> {
     let query =
         Query::parse(name).ok_or_else(|| format!("unknown query `{name}`. `satex query --list` names them all"))?;
@@ -30,9 +30,7 @@ pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>) -> Result
         (q, _, Some(for_)) if q != Query::Options => {
             Err(format!("`--for {for_}` is what the `options` query takes, not `{name}`"))
         }
-        (q, _, _) if prefix && q != Query::Pgfkeys => {
-            Err(format!("`--prefix` narrows the `pgfkeys` query, not `{name}`"))
-        }
+        (q, _, _) if prefix && q != Query::Keys => Err(format!("`--prefix` narrows the `keys` query, not `{name}`")),
         _ => Ok(query),
     }
 }
@@ -71,7 +69,7 @@ pub fn run(
         (Query::Produces, Some(text), _) => {
             return keep(query::produces(context.analysis, context.source, text)).map(Output::Records);
         }
-        (Query::Pgfkeys, ..) => return keep(query::all_keys(context.analysis, prefix)).map(Output::Records),
+        (Query::Keys, ..) => return keep(query::all_keys(context.analysis, prefix)).map(Output::Records),
         (Query::Options, _, Some(for_)) => return keep(query::options(context.analysis, for_)).map(Output::Records),
         (Query::FeatureModel, ..) => {
             let records = keep(crate::queries::features::feature_model(context.analysis, args))?;
@@ -508,10 +506,10 @@ fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &J
             Some(text) => query::produces(analysis, source, text),
             None => return error("`produces` needs `text`".into()),
         },
-        "pgfkeys" => query::all_keys(analysis, entry.get("prefix").and_then(Json::as_str)),
         "providers" => query::providers(analysis, &strings("names")),
         "docs" => query::docs(analysis),
         other => match Query::parse(other) {
+            Some(Query::Keys) => query::all_keys(analysis, entry.get("prefix").and_then(Json::as_str)),
             Some(query) => query::run(analysis, query, &query::Filter::Always),
             None => return error(format!("unknown query type `{other}`")),
         },
