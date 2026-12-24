@@ -173,6 +173,6 @@ register of a kind the text does not fix". Types are an editor aid only.
 Catcode sets and catcode splits, files written (`Outputs`, `join_written`, deferred `Pending`),
 `\openin` streams, `Wild` name families, `Corr` arm pairing, `Modes` tests,
 box material, recorded lists and line breaking, marks, the output routine,
-`\csname` joins, the digit-length split of typed digits, `input_bound`,
+`\csname` joins, the digit-length split of typed digits, `levels_bound`,
 cuts and the three-stage line budget (job 3 models the budget generically:
 `Soundness.wf_of_budget`).
