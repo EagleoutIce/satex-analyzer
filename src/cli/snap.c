@@ -230,12 +230,14 @@ static void hold(int k, long w) {
   unlink(path);
   if (mkfifo(path, 0600) != 0) _exit(1);
   int cmd = raw(path, O_RDWR, 0);
-  if (cmd < 0) _exit(1);
+  struct stat own;
+  if (cmd < 0 || stat(dir, &own) != 0) _exit(1);
   for (;;) {
     struct pollfd p = {cmd, POLLIN, 0};
-    int r = poll(&p, 1, 30000);
+    int r = poll(&p, 1, 5000);
     struct stat st;
-    if (stat(dir, &st) != 0 || (until && time(NULL) > until)) _exit(0);
+    // A folder made anew under the same name is another build's: nothing in it knows this process.
+    if (stat(dir, &st) != 0 || st.st_ino != own.st_ino || st.st_dev != own.st_dev || (until && time(NULL) > until)) _exit(0);
     if (r <= 0) continue;
     char line[64];
     ssize_t n = read(cmd, line, sizeof line - 1);

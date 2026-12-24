@@ -1819,7 +1819,8 @@ fn a_long_main_file_edited_near_its_end_resumes_late() {
 
 /// Intuition: holders stay within `compile.snapshot_holders` and `compile.snapshot_memory`, the
 /// least useful ending first, and a build after an edit is still a plain build's. Pins: holders
-/// kept past the budget, a dropped holder resumed.
+/// kept past the budget, a dropped holder resumed, one that waited on after its folder was deleted
+/// and made anew (2026-12-24).
 #[test]
 #[cfg(satex_snap)]
 fn snapshot_holders_stay_within_their_count_and_memory() {
@@ -1866,6 +1867,17 @@ fn snapshot_holders_stay_within_their_count_and_memory() {
     let (said, pdf) = snap_build(&dir, &[tiny]);
     assert!(resumed_at(&said).is_none(), "resumed a dropped holder: {said}");
     assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
+    // the folder made anew under its old name: the holders of the old one end
+    snap_start(&dir, &[&count]);
+    assert!(live() > 0, "no holder to test");
+    let control = dir.join(".satex-build/snap-doc");
+    std::fs::rename(&control, dir.join("old")).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    let end = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(10));
+    while live() > 0 && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(live(), 0, "holders that outlived their folder");
 }
 
 /// Intuition: a warm engine waits in the open of a named pipe, and only its reaper ends it. The

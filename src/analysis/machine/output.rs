@@ -163,33 +163,84 @@ impl<'a> Machine<'a> {
     }
 
     /// How many whatsits wait for the next shipout: where a box opened, so that the `\write`s
-    /// deferred since are the box's own ([`Machine::box_writes`]).
+    /// deferred since are the box's own ([`Machine::hold_writes`]).
     pub(crate) fn pending_count(&self) -> u32 {
         self.pending.first().map_or(0, |alt| alt.len() as u32)
     }
 
-    /// The `\write`s deferred since `from` ([`Machine::pending_count`]), which a box made then
-    /// holds: `[spent, stream, text, …]`, unspent, as the build already deferred them once. Each
-    /// later use of the box puts them on the list again ([`Machine::box_writes_again`]).
-    pub(crate) fn box_writes(&self, from: u32) -> Option<Value> {
+    /// The writes since `from` ([`Machine::pending_count`]) are in a box register: they wait there
+    /// ([`Whatsit::Held`]) until it is used. Returns them for the box's record: `[spent, stream, text, …]`, unspent.
+    /// Each use after the first writes them again ([`Machine::box_writes_again`]).
+    pub(crate) fn hold_writes(&mut self, from: u32) -> Option<Value> {
         if self.pending.len() > 1 {
             self.note_held_writes();
         }
         let [alt] = self.pending.as_slice() else { return None };
+        let (mut held, mut writes, mut loose) = (Vec::new(), vec![Value::Int(0)], false);
         // by index: a long wait for the shipout is not walked again at each box
-        let held: Vec<Value> = (from as usize..alt.len())
-            .filter_map(|i| match alt.get(i)? {
+        for (i, w) in (from as usize..alt.len()).filter_map(|i| Some((i, alt.get(i)?))) {
+            match w {
                 Whatsit::Write { stream, text, .. } => {
-                    Some([Value::Int(stream.unwrap_or(ANY_STREAM)), Value::Toks(text.clone())])
+                    writes.extend([Value::Int(stream.unwrap_or(ANY_STREAM)), Value::Toks(text.clone())]);
+                    held.push((i, Whatsit::Held(Box::new(w.clone()))));
                 }
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        (!held.is_empty()).then(|| Value::Facts(std::iter::once(Value::Int(0)).chain(held).collect()))
+                Whatsit::Held(_) | Whatsit::Moved => {}
+                _ => loose = true,
+            }
+        }
+        if loose {
+            self.set_engine("writes.loose", Value::Int(1), true);
+        }
+        if held.is_empty() {
+            return None;
+        }
+        self.side_effects += 1;
+        let alt = &mut Rc::make_mut(&mut self.pending)[0];
+        for (i, w) in held {
+            alt.set_mut(i, w);
+        }
+        self.set_engine("writes.held", Value::Int(1), true);
+        Some(Value::Facts(writes.into()))
     }
 
-    /// A box holding `writes` ([`Machine::box_writes`]) is used: the first use is the one its build
+    /// A box register is used. `writes`: its record, whose writes go where the box goes, behind all that wait.
+    /// `None`: any box may be the one, so every write held is back where it was made.
+    pub(crate) fn release_writes(&mut self, writes: Option<&[Value]>) {
+        if self.fixed_engine_int("writes.held") == Some(0) {
+            return;
+        }
+        self.side_effects += 1;
+        self.note_held_writes();
+        if writes.is_none() {
+            self.set_engine("writes.loose", Value::Int(1), true);
+        }
+        for alt in Rc::make_mut(&mut self.pending) {
+            let mut held: Vec<(usize, Whatsit)> = alt
+                .iter()
+                .enumerate()
+                .filter_map(|(i, w)| if let Whatsit::Held(w) = w { Some((i, (**w).clone())) } else { None })
+                .collect();
+            let Some(writes) = writes else {
+                for (i, w) in held {
+                    alt.set_mut(i, w);
+                }
+                continue;
+            };
+            // Equal writes are one as good as the other.
+            for pair in writes[1..].as_chunks::<2>().0 {
+                let at = held.iter().position(|(_, w)| {
+                    let Whatsit::Write { stream, text, .. } = w else { return false };
+                    pair[0] == Value::Int(stream.unwrap_or(ANY_STREAM)) && pair[1] == Value::Toks(text.clone())
+                });
+                if let Some((i, w)) = at.map(|at| held.remove(at)) {
+                    alt.set_mut(i, Whatsit::Moved);
+                    alt.push_back_mut(w);
+                }
+            }
+        }
+    }
+
+    /// A box holding `writes` ([`Machine::hold_writes`]) is used: the first use is the one its build
     /// deferred, each later one writes again (tex.web § 1374 ships every copy's whatsits), at the
     /// document's call that used it. Returns the writes marked spent.
     pub(crate) fn box_writes_again(&mut self, writes: &[Value]) -> Option<Value> {
@@ -212,21 +263,62 @@ impl<'a> Machine<'a> {
         None
     }
 
-    /// tex.web § 1374: a shipout runs its deferred whatsits in order, in the environment then (§ 1370). Alternatives run apart.
-    pub(crate) fn ship_pending(&mut self) {
+    /// tex.web § 1374: a shipout runs its deferred whatsits in order, in the environment then (§ 1370). Alternatives run
+    /// apart. Those before `from` are on the page, not in the box shipped: they wait on. In an output routine the box
+    /// is the page, and where a box took writes that are not followed (`\lastbox`, `\vsplit`), all run.
+    pub(crate) fn ship_pending(&mut self, from: u32) {
         // tex.web § 638: a shipped page leaves no output dead.
         let dead = self.intern("deadcycles");
         self.env.set_value(dead, crate::engine::value::Value::Int(0), true);
         self.note_held_writes();
         let alts = std::mem::take(&mut self.pending);
         let maybe = alts.len() > 1;
+        let own = !maybe && !self.output_active() && self.fixed_engine_int("writes.loose") == Some(0);
+        let from = if own { from as usize } else { 0 };
         self.apart(alts.iter(), |m, alt| {
             let running = !m.halted;
-            for w in alt.iter() {
+            for w in alt.iter().skip(from) {
                 m.run_whatsit(w, maybe);
                 // tex.web § 93: nothing is shipped after a fatal stop.
                 if running && m.halted {
                     break;
+                }
+            }
+        });
+        let mut rest: Vec<rpds::Vector<Whatsit>> = Vec::new();
+        for alt in alts.iter() {
+            let waits = alt.iter().enumerate().filter(|(i, w)| match w {
+                Whatsit::Held(_) => true,
+                // a place an open box may count from
+                _ => *i < from,
+            });
+            let waits: rpds::Vector<Whatsit> = waits.map(|(_, w)| w.clone()).collect();
+            if !rest.contains(&waits) {
+                rest.push(waits);
+            }
+        }
+        if !rest.iter().flatten().any(|w| matches!(w, Whatsit::Held(_))) {
+            self.clear_engine("writes.held");
+        }
+        if rest.iter().any(|alt| !alt.is_empty()) {
+            self.pending = Rc::new(rest);
+        } else {
+            self.clear_engine("writes.loose");
+        }
+    }
+
+    /// The run ends: whatsits still held are in boxes no use was seen of. TeX never runs those of a box it never
+    /// ships, so the files are as they are or with them.
+    pub(super) fn ship_unused(&mut self) {
+        let alts = std::mem::take(&mut self.pending);
+        if alts.is_empty() {
+            return;
+        }
+        let none = rpds::Vector::new();
+        self.apart(std::iter::once(&none).chain(alts.iter()), |m, alt| {
+            for w in alt.iter() {
+                if let Whatsit::Held(w) = w {
+                    m.run_whatsit(w, true);
                 }
             }
         });
@@ -249,6 +341,7 @@ impl<'a> Machine<'a> {
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),
             Whatsit::Fatal(message, span) if !maybe => self.fatal_error("illegal-in-mode", message.clone(), *span),
             Whatsit::Fatal(..) => {}
+            Whatsit::Held(_) | Whatsit::Moved => {}
             Whatsit::Lost(held) => {
                 held.iter().for_each(|w| self.run_whatsit(w, true));
                 self.write_output(None, "");

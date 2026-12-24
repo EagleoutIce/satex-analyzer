@@ -61,6 +61,7 @@ impl Machine<'_> {
                 let row = n
                     .and_then(|k| Row::of(&self.box_fact(k, "row")))
                     .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
+                let forced = self.box_breaks(n);
                 let state = self.fetch_box(n, take);
                 // A vbox's forced breaks come along onto a vertical list.
                 if state != BoxState::Void && !calm && self.list_kind() != Some(true) {
@@ -84,6 +85,17 @@ impl Machine<'_> {
                         .is_some_and(|n| n.tail[0] == Last::Empty && n.along == Dim::exact(0) && n.first.is_none());
                 if state != BoxState::Void && self.mode.meets(Modes::ANY_MATH) {
                     *self.natural = None;
+                } else if self.mode == Modes::VERTICAL && !forced.is_empty() {
+                    // § 1005: its breaks end pages here, from its recorded list where there is one.
+                    let length = self.page_length();
+                    self.moved_onto_page();
+                    match list {
+                        Some(list) => {
+                            self.set_page_length(length);
+                            self.page_resumes(list, span);
+                        }
+                        None => self.replay_forced(&forced, false),
+                    }
                 } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
                     && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
                 {
@@ -106,6 +118,7 @@ impl Machine<'_> {
                     // A list with no forced break brings none, whatever else it holds.
                     let breaks = *self.material & BREAKS;
                     let base = *self.natural;
+                    let boxed = base.is_some_and(|n| n.boxed_since_break());
                     self.unpackage(state, dims, first, solid, list.clone());
                     if calm {
                         *self.material = *self.material & !BREAKS | breaks;
@@ -139,6 +152,11 @@ impl Machine<'_> {
                         (state, horizontal, base, &list, &mut *self.natural)
                     {
                         n.unpacked(&base, items);
+                    }
+                    if self.mode == Modes::INTERNAL_VERTICAL
+                        && let Some(n) = &mut *self.natural
+                    {
+                        n.forced.append(&forced, boxed);
                     }
                     // An alignment row onto an empty list: its items are the list.
                     if let (Some(row), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut *self.natural) {
@@ -205,6 +223,7 @@ impl Machine<'_> {
                 self.next_x_token();
                 self.append_item(Item::Unknown);
             }
+            Material::Break => self.append_break(span),
             Material::Rows { boxed } => self.append_item(if boxed { Item::Unknown } else { Item::Mark(None) }),
             // LuaTeX sets ligatures and then kerns over a whole word's nodes: a boundary in it
             // stops the first, not the second.
@@ -1023,6 +1042,8 @@ impl Machine<'_> {
         *self.material |= MATERIAL | BOXED;
         crate::analysis::observe::align(self, crate::analysis::facts::Align::Row);
         let Some(mut align) = nest.align else { return };
+        // § 796: its cells' `\vadjust` material follows it.
+        let adjusted = self.natural.map_or(Breaks::default(), |n| n.forced);
         let size = self.natural.map_or([Dim::ANY; 3], |n| [n.along, n.height.at_least_zero(), n.depth.at_least_zero()]);
         if align.vertical {
             // A `\valign`'s columns go side by side: their sizes are not followed.
@@ -1088,6 +1109,9 @@ impl Machine<'_> {
                     }
                 }
             }
+        }
+        if let Some(n) = &mut nest.natural {
+            n.breaks_follow(&adjusted);
         }
         nest.align = Some(align);
         self.mode = ALIGN_MODES;
@@ -1172,7 +1196,8 @@ impl Machine<'_> {
                     let last = self.box_kept(n);
                     let fetched = self.fetch_box(n, true);
                     self.box_end(context, fetched, dims);
-                    return self.carry_last(context, last);
+                    self.carry_last(context, last);
+                    return self.carry_writes(context);
                 }
                 // tex.web § 463: a `\vrule` 0.4pt wide, an `\hrule` 0.4pt
                 // high and nothing deep, the rest running.
@@ -1210,7 +1235,8 @@ impl Machine<'_> {
                 let last = self.box_kept(n);
                 let state = self.fetch_box(n, false);
                 self.box_end(context, state, dims);
-                return self.carry_last(context, last);
+                self.carry_last(context, last);
+                return self.carry_writes(context);
             }
             // tex.web § 1080: `\lastbox` is the box at the tail of the
             // current list, and void where the tail is no box. The list
@@ -1223,6 +1249,10 @@ impl Machine<'_> {
                 }
                 if self.mode.meets(Modes::VERTICAL) {
                     *self.main_tail = Last::UNKNOWN;
+                }
+                // The box takes its whatsits off the list, which ones is not followed.
+                if self.pending_count() > 0 {
+                    self.set_engine("writes.loose", Value::Int(1), true);
                 }
                 let tail = self.natural.map(|n| n.tail[0]);
                 let state = match tail {
@@ -1363,7 +1393,12 @@ impl Machine<'_> {
                 let line = self.box_line(n);
                 let dims = self.box_dims(n);
                 let real = n.map(|k| self.box_state(k));
-                let state = match self.fetch_box(n, false) {
+                let fetched = self.fetch_box(n, false);
+                // Which part the box's writes go with is not followed.
+                if self.pending_count() > self.fetched_writes {
+                    self.set_engine("writes.loose", Value::Int(1), true);
+                }
+                let state = match fetched {
                     // § 977 (etex.ch): the split marks and discards are emptied; a void register or
                     // an hbox splits off nothing and is left as it was.
                     s @ (BoxState::Void | BoxState::HBox) => {
@@ -1432,7 +1467,7 @@ impl Machine<'_> {
                     let [w, x, d] = crate::engine::linebreak::vpack(&head, m);
                     self.set_badness(Some(self.pack_badness(&head, x, h)));
                     self.box_end(context, BoxState::VBox, [w, h, d].map(Dim::exact));
-                    self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0));
+                    self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0, Breaks::default()));
                     if let BoxContext::Set { register, .. } = context {
                         let [_, x, d] = crate::engine::linebreak::vpack(&head, crate::engine::value::MAX_DIMEN);
                         self.set_box_natural(register, first(&head), [x, d].map(Dim::exact));
@@ -1525,7 +1560,7 @@ impl Machine<'_> {
                 let state = if real == Some(BoxState::VBox) { BoxState::VBox } else { state };
                 self.box_end(context, state, [Dim::ANY, ht, dp]);
                 // § 973: `vert_break` stops at the first forced break.
-                return self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0));
+                return self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0, Breaks::default()));
             }
             BoxCmd::HBox => {
                 // A box appended to a vertical list may take `\vadjust`

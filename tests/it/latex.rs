@@ -8224,6 +8224,54 @@ Text.
     assert_eq!(raised(&analysis), Vec::<String>::new());
 }
 
+/// Intuition: an ordinary document has the pages pdflatex gives it. `\end` empties the page once more (tex.web § 1054)
+/// and what waits goes along, so a page satex only thinks is not empty shows as one too many. Each row: the class with
+/// its options, the body, the pages of pdflatex's log.
+#[test]
+fn an_ordinary_document_has_the_pages_of_pdflatex() {
+    if !installed() {
+        return;
+    }
+    let rows = [
+        ("{article}", "Text.", 1),
+        ("{article}", "", 0),
+        ("{report}", r"\chapter{A}Text.\clearpage", 1),
+        ("{book}", r"\chapter{A}Text.\chapter{B}Text.", 3),
+        ("{article}", r"Text.\newpage", 1),
+        ("{article}", r"Text.\newpage\newpage", 1),
+        ("{article}", r"Text.\newpage Text.", 2),
+        ("{article}", r"Text.\clearpage\label{l}", 1),
+        ("{article}", r"Text.\par\vspace{1cm}", 1),
+        ("{article}", r"Text.\newpage\vspace{1cm}", 1),
+        ("{article}", r"Text.\newpage\vspace*{1cm}", 2),
+        ("[twocolumn]{article}", "Text.", 1),
+        ("[twocolumn]{article}", r"Text.\newpage Text.", 1),
+        ("[twocolumn]{article}", r"Text.\newpage Text.\newpage Text.", 2),
+        ("[twocolumn]{article}", r"Text.\clearpage Text.", 2),
+        ("[twoside]{article}", r"Text.\cleardoublepage Text.", 3),
+        ("[titlepage]{article}", r"\title{A}\author{B}\maketitle Text.", 2),
+        ("{article}", r"Text.\footnote{Note.}", 1),
+        ("{article}", r"Text.\footnote{Note.}\newpage", 1),
+        ("{article}", r"Text.\footnote{Note.}\newpage Text.\footnote{Note.}", 2),
+        ("{article}", r"Text.\begin{figure}x\caption{A}\end{figure}", 1),
+        ("{article}", r"Text.\par\begin{figure}[p]x\caption{A}\end{figure}", 2),
+        ("{article}", r"\begin{figure}x\caption{A}\end{figure}", 1),
+        ("{article}", r"Text.\par\begin{figure}[t]x\caption{A}\end{figure}\clearpage", 1),
+        ("{article}", r"\begin{itemize}\item one\end{itemize}", 1),
+        ("{article}", r"\[x\]", 1),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.1,
+        |&(class, text, pages)| {
+            let analysis =
+                analyze(&format!("\\documentclass{class}\n\\begin{{document}}\n{text}\n\\end{{document}}\n"));
+            let got = analysis.facts.text.pages.len();
+            (got != pages).then(|| format!("{class}: {got} pages, pdflatex {pages}"))
+        },
+    );
+}
+
 /// expl3 ends a program's output with `:` as a letter and `:` as other. No text read under one set of category codes
 /// holds both, so the output never ends the read early. Bug pinned: satex followed an end inside the output, and
 /// `\usepackage{depp}` ran into every limit (10 minutes for a five-line document).

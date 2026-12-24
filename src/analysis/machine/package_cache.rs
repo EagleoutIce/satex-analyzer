@@ -1896,7 +1896,7 @@ impl Machine<'_> {
     /// What `outputs` hold for the file `name` ([`Machine::written_text`]).
     fn written_digest(&self, outputs: &super::Outputs, name: &str) -> u64 {
         let mut hash = Digest::new();
-        hash.put(&(self.entry_in(outputs, name), Self::may_hold(outputs, name)));
+        hash.put(&(self.entry_in(outputs, name), Self::may_have_made(outputs, name)));
         hash.0
     }
 
@@ -2585,6 +2585,7 @@ impl Machine<'_> {
             box_saves: _,
             box_inexact: _,
             fetched: _,
+            fetched_writes: _,
             carried_chars: _,
             aside: _,
             script_pending: _,

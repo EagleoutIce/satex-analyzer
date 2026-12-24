@@ -191,7 +191,7 @@ impl Machine<'_> {
             no_boundary: false,
             solid: 0,
             line: None,
-            forced: [None; FORCED],
+            forced: outer.forced,
             math_prev: None,
             math_class: None,
             math_pending: None,
@@ -220,6 +220,10 @@ impl Machine<'_> {
             },
             prev_depth,
         });
+        // The paragraph's first line comes after the breaks before it.
+        if let Some(n) = &mut *self.natural {
+            n.forced.box_follows();
+        }
         if indented {
             self.record_item(indent.known().map(|w| crate::engine::linebreak::Kp::boxed(w, 0, 0)));
         }
@@ -247,7 +251,7 @@ impl Machine<'_> {
         }
         // Sizes that add up mean the line is all there is, else nothing moved out of it (§ 889).
         let sized = h.known().is_some() && d.known().is_some();
-        if !sized && (before.para.moved || n.forced[0].is_some()) {
+        if !sized && (before.para.moved || !n.forced.is_empty()) {
             return;
         }
         // pdfTeX's `char_pw` takes a ligature's `lig_char`, which a ligature box holds here.
@@ -656,6 +660,8 @@ impl Machine<'_> {
     /// set and a new one starts.
     pub(super) fn forced_break(&mut self, n: &mut Natural) {
         self.set_line(n, false);
+        // § 1096: another line follows.
+        n.forced.box_follows();
         n.along = Dim::exact(0);
         n.height = Dim::exact(0);
         n.depth = Dim::exact(0);
@@ -931,6 +937,11 @@ impl Machine<'_> {
         if only && to == Modes::INTERNAL_VERTICAL {
             self.lone_line(&before, &n, &mut after);
             after.para.items = self.line_record(&before, &n);
+            // A break that came last is an adjust's behind the last line; every other has a line after it.
+            after.forced = n.forced;
+            if n.forced.end_in_break() {
+                after.tail = [Last::UNKNOWN; TAIL];
+            }
         }
         // Where the mode was in doubt, the vertical list may be as it was.
         *self.natural = Some(if only { after } else { after.join(n) });
@@ -941,8 +952,8 @@ impl Machine<'_> {
         // tex.web § 889: `\vadjust` material follows the lines on the
         // vertical list, so its forced breaks (a float's) reach the page
         // builder there: read as the commands that put them.
-        if self.mode == Modes::VERTICAL && n.forced[0].is_some() {
-            self.replay_forced(n.forced, None);
+        if self.mode == Modes::VERTICAL && !n.forced.is_empty() {
+            self.replay_forced(&n.forced, true);
         }
     }
 
@@ -960,7 +971,7 @@ impl Machine<'_> {
         let hlist = self.kp_list(before.para.items?);
         let [width, reach] = self.line_shape();
         let w = width.known().filter(|_| reach == width)?;
-        if before.prior || before.para.lines != (0, 0) || n.para.lost || n.forced[0].is_some() {
+        if before.prior || before.para.lines != (0, 0) || n.para.lost || !n.forced.is_empty() {
             return None;
         }
         if hlist.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..))) {
@@ -1057,47 +1068,53 @@ impl Machine<'_> {
                 .any(|p| self.int_parameter(p).is_none_or(|v| v <= EJECT_PENALTY))
     }
 
-    /// `\penalty⟨first⟩`, then `\vbox{}\penalty⟨second⟩`, through names of
-    /// their own that no document redefines. `rows`: an alignment's, whose boxes have no known size, and whether
-    /// one follows the last break.
-    pub(super) fn replay_forced(&mut self, mut forced: [Option<Forced>; FORCED], rows: Option<bool>) {
+    /// The forced breaks of material moved onto the page, read again as commands through names no document redefines.
+    /// `sized`: its size is on the page already, so `\vbox{}` stands for a box, else one of unknown size. One that only
+    /// may be there parts two paths.
+    pub(super) fn replay_forced(&mut self, forced: &Breaks, sized: bool) {
         use crate::engine::builtins::{BoxCmd, ModeCmd, Typeset};
         let span = self.position_span();
-        // One only some paths have: a path with it, one without.
-        for run in forced.iter_mut().filter(|f| f.is_some_and(|f| f.maybe)) {
-            let by = self.intern("vadjust");
-            self.split(by, span, 2, |_, arm| {
-                *run = run.filter(|_| arm == 0);
-                true
-            });
-        }
         let own = |m: &mut Self, name: &str, p: Primitive| {
             let sym = m.intern(name);
             m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
             Token::new(Tok::Cs(sym), span)
         };
+        let vertical = |material: Material| Primitive::Mode(ModeCmd::Vertical(material));
         let penalty = own(self, "\u{2}adjust penalty", Primitive::Typeset(Typeset::Number));
+        let unknown = own(self, "\u{2}adjust break", vertical(Material::Break));
         let vbox = own(self, "\u{2}adjust vbox", Primitive::Mode(ModeCmd::Box(BoxCmd::VBox)));
         let chr = |c: char, cat: Catcode| Token::new(Tok::Chr(c, cat), span);
-        let between = match rows {
-            None => vec![vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)],
-            Some(_) => vec![own(self, "\u{2}rows", Primitive::Mode(ModeCmd::Vertical(Material::Rows { boxed: true })))],
+        let between = match sized {
+            true => vec![vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)],
+            false => vec![own(self, "\u{2}rows", vertical(Material::Rows { boxed: true }))],
         };
+        let by = self.intern("penalty");
         let mut text = Vec::new();
-        for (p, boxed) in forced.into_iter().flatten().flat_map(Forced::breaks) {
-            if boxed {
-                text.extend_from_slice(&between);
+        for run in forced.runs() {
+            let mut there = true;
+            if run.maybe {
+                self.split(by, span, 2, |_, arm| {
+                    there = arm == 0;
+                    true
+                });
             }
-            text.push(penalty);
-            text.extend(p.to_string().chars().map(|c| chr(c, Catcode::Other)));
-            text.push(chr(' ', Catcode::Space));
+            for (p, boxed) in run.breaks().filter(|_| there) {
+                if boxed {
+                    text.extend_from_slice(&between);
+                }
+                match p {
+                    _ if run.is_box() => {}
+                    Some(p) => {
+                        text.push(penalty);
+                        text.extend(p.to_string().chars().map(|c| chr(c, Catcode::Other)));
+                        text.push(chr(' ', Catcode::Space));
+                    }
+                    None => text.push(unknown),
+                }
+            }
         }
-        match rows {
-            Some(true) => text.extend(between),
-            Some(false) => {
-                text.push(own(self, "\u{2}marks", Primitive::Mode(ModeCmd::Vertical(Material::Rows { boxed: false }))));
-            }
-            None => {}
+        if !sized {
+            text.push(own(self, "\u{2}marks", vertical(Material::Rows { boxed: false })));
         }
         self.push_tokens(std::rc::Rc::from(text));
     }

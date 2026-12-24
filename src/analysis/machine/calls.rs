@@ -3525,7 +3525,7 @@ impl Machine<'_> {
 
     /// Whether the paragraph being set brings no `\vadjust` breaks, which its end gives back as tokens.
     fn adds_no_tokens(&self) -> bool {
-        self.natural.peek().is_none_or(|n| n.forced[0].is_none())
+        self.natural.peek().is_none_or(|n| n.forced.is_empty())
     }
 
     /// How a run since `start` used the list: `want` is where a run that left all as it was stands.

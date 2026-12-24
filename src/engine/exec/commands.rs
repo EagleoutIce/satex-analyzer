@@ -494,27 +494,7 @@ impl Machine<'_> {
                 self.ignore_spaces();
             }
             // Scans a penalty, kern or glue item (tex.web § 1057, § 1060, § 1103); `\mkern` and `\mskip` in math units.
-            P::Typeset(crate::engine::builtins::Typeset::Number) => {
-                let penalty = self.scan_number();
-                if self.mode == crate::engine::mode::Modes::HORIZONTAL
-                    && penalty.is_some_and(|p| p <= crate::engine::linebreak::EJECT_PENALTY)
-                {
-                    crate::analysis::observe::align(self, crate::analysis::facts::Align::Break);
-                }
-                // The item before, where the tail is followed.
-                let before =
-                    self.natural.map_or([crate::engine::mode::Last::UNKNOWN; crate::engine::mode::TAIL], |n| n.tail);
-                self.append_item(crate::engine::mode::Item::Penalty(penalty));
-                // tex.web §§ 1005, 1012: a forced break on the main vertical list
-                // ejects the page, which is then empty. § 1103: otherwise it builds the page.
-                if self.mode == crate::engine::mode::Modes::VERTICAL {
-                    self.take_contributions();
-                    match penalty.filter(|p| *p <= crate::engine::linebreak::EJECT_PENALTY) {
-                        Some(p) => self.fire_up(p, before, span),
-                        None => self.build_page(span),
-                    }
-                }
-            }
+            P::Typeset(crate::engine::builtins::Typeset::Number) => self.append_penalty(span),
             P::Typeset(crate::engine::builtins::Typeset::Dimen) => {
                 if self.name(self.env.identity(by)) == "mkern" {
                     let kern = self.scan_mu_dimen();

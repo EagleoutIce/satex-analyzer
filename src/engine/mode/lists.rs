@@ -289,7 +289,7 @@ impl Machine<'_> {
                 }
                 // tex.web § 851: a penalty of -10000 or less forces a break.
                 if let Some(p) = p.filter(|p| *p <= EJECT_PENALTY && self.mode == Modes::INTERNAL_VERTICAL) {
-                    n.force(i32::try_from(p).unwrap_or(i32::MIN), n.boxed_since_break());
+                    n.forced.force(Some(i32::try_from(p).unwrap_or(i32::MIN)), n.boxed_since_break());
                 }
                 match p {
                     Some(p) if p <= EJECT_PENALTY && self.mode == Modes::HORIZONTAL => self.forced_break(&mut n),

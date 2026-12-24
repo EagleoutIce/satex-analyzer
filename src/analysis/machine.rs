@@ -2313,6 +2313,10 @@ pub(crate) enum Whatsit {
     },
     Close(Option<i64>),
     Lost(Vec<Whatsit>),
+    /// A write in a box register: no shipout runs it until the box is used.
+    Held(Box<Whatsit>),
+    /// It stood here and went where its box was used.
+    Moved,
     /// A node pdfTeX ends the run at, with its message.
     Fatal(String, Span),
 }
@@ -2811,6 +2815,8 @@ pub struct Machine<'a> {
     pub(crate) box_inexact: u32,
     /// The ranges of the box the last fetch took, until it is used.
     pub(crate) fetched: Vec<(u32, u32)>,
+    /// How many whatsits waited before the last box register was used: those after are its own.
+    pub(crate) fetched_writes: u32,
     /// Ranges of boxes used inside a box that is not placed yet.
     pub(crate) carried_chars: Vec<(u32, u32)>,
     /// Ranges of boxes set into a register, disjoint and ascending: an enclosing box carries them
@@ -6247,7 +6253,7 @@ fn join_pending(a: &Pending, b: &Pending, bound: usize) -> Pending {
             .flat_map(|alt| alt.iter().cloned())
             .flat_map(|w| if let Whatsit::Lost(h) = w { h } else { vec![w] })
         {
-            if !matches!(w, Whatsit::Write { .. }) && !held.contains(&w) {
+            if !matches!(w, Whatsit::Write { .. } | Whatsit::Held(_) | Whatsit::Moved) && !held.contains(&w) {
                 held.push(w);
             }
         }

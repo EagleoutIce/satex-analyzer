@@ -415,12 +415,17 @@ impl Machine<'_> {
             if kind != BoxState::Unknown {
                 self.set_box_dims(register, dims);
             }
-            if let Some(writes) = self.box_writes(nest.writes) {
+            if register.is_some()
+                && let Some(writes) = self.hold_writes(nest.writes)
+            {
                 self.set_box_slot(register, "wr", writes);
             }
             // A vbox with no forced break, where `\vsplit` stops (§ 970).
             if matches!(nest.code, Some(group::VBOX | group::VTOP)) && material & BREAKS == 0 {
                 self.set_box_calm(register);
+            }
+            if kind == BoxState::VBox {
+                self.set_box_breaks(register, &n.list_breaks(false));
             }
             // What `\vsplit` splits (§ 977): the recorded list, where it
             // sums to the list's natural size.
@@ -501,6 +506,12 @@ impl Machine<'_> {
             {
                 self.record_item(None);
             }
+            let adjusted = if nest.code == Some(group::ADJUSTED_HBOX) { n.forced } else { Breaks::default() };
+            if self.mode == Modes::VERTICAL && !adjusted.is_empty() {
+                self.replay_forced(&adjusted, false);
+            } else if let Some(n) = &mut *self.natural {
+                n.breaks_follow(&adjusted);
+            }
             // § 1076: a box on the main vertical list builds the page.
             if self.mode == Modes::VERTICAL {
                 self.build_page(span);
@@ -532,10 +543,21 @@ impl Machine<'_> {
                             let size = m.along.extended_by(m.depth.at_least_zero());
                             n.para.along = n.para.along.extended_by(size);
                             n.para.depth = n.para.depth.join(m.depth.at_least_zero());
-                            n.force_all(&m);
                         }
                         None => n.para.lost = true,
                     }
+                }
+                // Its forced breaks go where it goes: behind the line (§ 889), row (§ 796) or box (§ 655). In any
+                // other box it stays.
+                let moves = self.mode == Modes::HORIZONTAL
+                    || match self.env.list_code() {
+                        Some(group::ADJUSTED_HBOX) => true,
+                        Some(group::ALIGN) => self.tpl_int("incell") == 1,
+                        _ => false,
+                    };
+                if let (true, Some(m), Some(n)) = (moves, natural, &mut *self.natural) {
+                    let line = n.forced.is_empty() && self.list == Modes::INTERNAL_VERTICAL;
+                    n.forced.append(&m.list_breaks(!n.forced.is_empty()), line);
                 }
             }
         } else if nest.code == Some(group::MATH_SHIFT) {
@@ -634,7 +656,7 @@ impl Machine<'_> {
             // its text and the boxes used in it reach the page
             let own = self.gather_chars(&nest, now);
             self.place_chars(own, false);
-            self.ship_pending();
+            self.ship_pending(nest.writes);
             if kind == BoxState::Unknown {
                 *self.natural = None;
             }

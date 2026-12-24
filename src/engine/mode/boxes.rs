@@ -44,7 +44,7 @@ impl Machine<'_> {
                 if state != BoxState::Void {
                     self.ship_mag(state != BoxState::Unknown);
                 }
-                self.ship_pending();
+                self.ship_pending(self.fetched_writes);
             }
             BoxContext::Leaders => {
                 self.fetched.clear();
@@ -257,14 +257,31 @@ impl Machine<'_> {
         let count = self.register_sym(RegKind::Count, n);
         let scale = self.env.get(count).map_or(Some(0), |b| b.value.as_int());
         self.set_engine("page.insert.scale", scale.map_or(Value::Unknown, Value::Int), false);
+        let room = self.register_sym(RegKind::Dimen, n);
+        let room = self.env.get(room).map_or(Dim::exact(0), |b| Dim::of(&b.value));
+        self.set_engine("page.insert.room", room.value(), false);
     }
 
     /// §§ 1009, 1010: the insert's list ended and is `natural`. It lowers the goal by its size times the class's
-    /// `\count` over 1000.
+    /// `\count` over 1000. One past the class's `\dimen` or the page is split where it may break, and the rest waits
+    /// for the next page. All classes count together against the one's `\dimen`: a split too many is only possible.
     pub(super) fn insert_ends(&mut self, natural: Option<Natural>) {
         let size = natural.map_or(Dim::ANY, |n| n.along.extended_by(n.depth.at_least_zero()));
         let whole = matches!(self.fixed_engine_int("page.insert.scale"), Some(0..=1000));
         self.lower_goal(if whole { size } else { Dim::ANY });
+        let (sum, room) = (self.engine_sym("page.insert.size"), self.engine_sym("page.insert.room"));
+        let sum = self.env.get(sum).map_or(Dim::exact(0), |b| Dim::of(&b.value)).extended_by(size);
+        self.set_engine("page.insert.size", sum.value(), true);
+        let room = self.env.get(room).map_or(Dim::ANY, |b| Dim::of(&b.value));
+        // Pages that break only where forced have room for all that is on them.
+        let splits = match self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
+            true => sum.lo > room.hi,
+            false => sum.hi > room.lo || self.page_length().hi > self.page_goal().lo,
+        };
+        // A list of one item has no place to break.
+        if splits && natural.is_none_or(|n| n.tail[1] != Last::Empty) {
+            self.set_engine("page.insert.splits", Value::Int(1), true);
+        }
     }
 
     /// §§ 1014, 1018: a page that ends puts its inserts into the boxes of their classes, unless `\holdinginserts`
@@ -274,6 +291,8 @@ impl Machine<'_> {
             return;
         }
         let held = self.int_parameter("holdinginserts").map(|h| h > 0);
+        // The rest of a split one is on the next page, which may split it again.
+        let forced = forced && self.fixed_engine_int("page.insert.splits") == Some(0);
         if held != Some(true) && self.fixed_engine_int("page.insert.any") != Some(0) {
             self.weaken_boxes(true);
         }
@@ -292,9 +311,12 @@ impl Machine<'_> {
         if forced {
             self.clear_engine("page.inserts");
             self.clear_engine("page.insert.any");
+            self.clear_engine("page.insert.size");
             if self.engine_value_set("page.lowered") {
                 self.set_engine("page.lowered", Dim::exact(0).value(), true);
             }
+        } else {
+            self.set_engine("page.inserts", Value::Int(2), true);
         }
     }
 
@@ -324,12 +346,12 @@ impl Machine<'_> {
     pub(super) fn rows_appended(&mut self, boxed: bool) {
         if self.mode == Modes::VERTICAL
             && let Some(n) = &mut *self.natural
-            && n.forced[0].is_some()
+            && !n.forced.is_empty()
         {
-            let (forced, after) = (std::mem::take(&mut n.forced), n.boxed_since_break());
-            n.along = Dim::ANY;
-            *self.main_tail = Last::UNKNOWN;
-            return self.replay_forced(forced, Some(after));
+            let forced = n.list_breaks(false);
+            n.forced = Default::default();
+            self.moved_onto_page();
+            return self.replay_forced(&forced, false);
         }
         if !boxed {
             return;
@@ -346,6 +368,84 @@ impl Machine<'_> {
             *self.main_depth = Dim::ANY;
         }
         self.touch_page();
+    }
+
+    /// A list whose items are not followed goes onto the page: its length and end are not known, nor what of it waits.
+    pub(super) fn moved_onto_page(&mut self) {
+        self.set_page_length(Dim::ANY);
+        self.set_engine("page.wait", Value::Unknown, true);
+        *self.main_tail = Last::UNKNOWN;
+        *self.main_depth = Dim::ANY;
+        if let Some(n) = &mut *self.natural {
+            n.tail = [Last::UNKNOWN; TAIL];
+        }
+    }
+
+    /// § 1103: a ⟨number⟩ as a penalty on the list.
+    pub(crate) fn append_penalty(&mut self, span: Span) {
+        let penalty = self.scan_number();
+        // An interval that ends above -10000 forces nothing.
+        let may = penalty.is_none() && self.abs.is_none_or(|n| n.lo <= EJECT_PENALTY);
+        self.put_penalty(penalty, may, span);
+    }
+
+    /// A penalty goes onto the list. `may`: its value is not known, and it may force a break.
+    pub(super) fn put_penalty(&mut self, penalty: Option<i64>, may: bool, span: Span) {
+        let forced = penalty.filter(|p| *p <= EJECT_PENALTY);
+        if self.mode == Modes::HORIZONTAL && forced.is_some() {
+            crate::analysis::observe::align(self, crate::analysis::facts::Align::Break);
+        }
+        // The item before, where the tail is followed.
+        let before = self.natural.map_or([Last::UNKNOWN; TAIL], |n| n.tail);
+        if may
+            && self.mode == Modes::INTERNAL_VERTICAL
+            && let Some(n) = &mut *self.natural
+        {
+            n.forced.may_force(n.boxed_since_break());
+        }
+        self.append_item(Item::Penalty(penalty));
+        if self.mode != Modes::VERTICAL {
+            return;
+        }
+        // tex.web §§ 1005, 1012: a forced break on the main vertical list ejects the page, which is then empty.
+        // Otherwise the penalty builds the page (§ 1103).
+        self.take_contributions();
+        if let Some(p) = forced {
+            return self.fire_up(p, before, span);
+        }
+        if may && self.page_touched && !self.output_active() {
+            let by = self.intern("penalty");
+            self.split(by, span, 2, |m, arm| {
+                if arm == 0 {
+                    m.fire_unknown(before, span);
+                }
+                true
+            });
+            if self.output_active() {
+                return;
+            }
+        }
+        self.build_page(span);
+    }
+
+    /// A forced break whose penalty is not known, on the page.
+    pub(super) fn append_break(&mut self, span: Span) {
+        let before = self.natural.map_or([Last::UNKNOWN; TAIL], |n| n.tail);
+        self.append_item(Item::Penalty(None));
+        if self.mode == Modes::VERTICAL {
+            self.take_contributions();
+            self.fire_unknown(before, span);
+        }
+    }
+
+    fn fire_unknown(&mut self, before: [Last; TAIL], span: Span) {
+        let fires = self.page_touched && !self.output_active();
+        self.fire_up(EJECT_PENALTY, before, span);
+        if fires {
+            let sym = self.intern("outputpenalty");
+            let any = crate::engine::value::Num::range(crate::engine::value::WORD_MIN, EJECT_PENALTY);
+            self.env.set_value(sym, Value::from_num(crate::engine::value::Quantity::Int, any), true);
+        }
     }
 
     /// tex.web § 1245 `alter_page_so_far`: a page dimension assigned since the
@@ -394,12 +494,13 @@ impl Machine<'_> {
     /// tex.web §§ 994, 1000, 1056: glue, kerns and rules wait on the
     /// contribution list until the page builder runs after a box or penalty.
     /// `page.wait` keeps the page length before the first that waits (`0`:
-    /// none waits).
+    /// none waits, `1`: one waits on an empty page, which has no length yet).
     pub(super) fn contribute(&mut self, item: &Item) {
         let waits = matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Rule { .. });
         let wait = match (self.mode == Modes::VERTICAL, item) {
             (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) | (false, Item::Rule { .. }) => return,
-            (true, _) if waits && (self.page_empty() || self.page_wait() != Some(None)) => return,
+            (true, _) if waits && self.page_empty() => Value::Int(1),
+            (true, _) if waits && self.page_wait() != Some(None) => return,
             (true, _) if waits => self.page_length().value(),
             (true, _) => return self.clear_engine("page.wait"),
             (false, _) => Value::Unknown,
@@ -412,8 +513,9 @@ impl Machine<'_> {
     pub(crate) fn page_wait(&mut self) -> Option<Option<Dim>> {
         let sym = self.engine_sym("page.wait");
         match self.env.get(sym).map(|_| self.env.value(sym)) {
-            None | Some(Value::Int(0)) => Some(None),
+            None => Some(None),
             Some(v) => match v.num() {
+                Some((crate::engine::value::Quantity::Int, _)) => Some(None),
                 Some((crate::engine::value::Quantity::Dimen, n)) => Some(Some(Dim::range(n.lo, n.hi))),
                 _ => None,
             },
@@ -452,6 +554,10 @@ impl Machine<'_> {
     /// Without an output routine the page ships out (§ 1023).
     pub(crate) fn fire_up(&mut self, penalty: i64, before: [Last; TAIL], span: Span) {
         if !self.page_touched || self.output_active() {
+            if !self.page_touched && self.mode == Modes::VERTICAL {
+                // § 1000: glue and kerns before the first box are dropped.
+                self.clear_engine("page.wait");
+            }
             return;
         }
         // Pages break only where forced, so record the fill before this break.
@@ -576,7 +682,7 @@ impl Machine<'_> {
                     let message = format!("Output loop---{most} consecutive dead cycles");
                     self.diagnose(Severity::Imprecision, "output-loop", span, message);
                 }
-                self.ship_pending();
+                self.ship_pending(0);
                 self.set_box(Some(OUTPUT_BOX), BoxState::Void, true, None);
                 self.set_list_slot("disc.page", None);
                 if self.page_touched {
@@ -584,7 +690,7 @@ impl Machine<'_> {
                 }
             }
             None => {
-                self.ship_pending();
+                self.ship_pending(0);
                 self.diagnose(
                     Severity::Assumption,
                     "unknown-token-list",
@@ -595,16 +701,35 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 1054 `its_all_over`: while the page holds something, `\end` puts an empty line, `\vfill` and a forced
-    /// break on it and is read again. A routine that always puts its page back never lets TeX end: satex goes round
-    /// `\maxdeadcycles` times.
+    /// tex.web § 1054 `its_all_over`: while something is on the page or waits for it, or the last output shipped
+    /// nothing, `\end` puts an empty line, `\vfill` and a forced break on the page and is read again. A routine that
+    /// always puts its page back never lets TeX end: satex goes round `\maxdeadcycles` times. Where only the rest of a
+    /// split insert may be on the page, one path goes round, once.
     pub(crate) fn page_flushed(&mut self, end: Token) -> bool {
         let holds = self.page_touched
-            || ["page.mark", "page.rule", "page.inserts"].iter().any(|k| self.fixed_engine_int(*k) == Some(1));
+            || ["page.mark", "page.rule", "page.inserts", "page.wait"]
+                .iter()
+                .any(|k| self.fixed_engine_int(*k) == Some(1))
+            || self.int_parameter("deadcycles").is_some_and(|dead| dead != 0);
         let round = self.fixed_engine_int("end.round").unwrap_or(0);
         let most = self.int_parameter("maxdeadcycles").unwrap_or(1).max(1);
-        if self.mode != Modes::VERTICAL || self.natural.is_none() || !holds || round >= most {
+        if self.mode != Modes::VERTICAL || self.natural.is_none() || round >= most {
             return false;
+        }
+        if !holds {
+            let rest = round == 0
+                && self.fixed_engine_int("page.insert.splits") != Some(0)
+                && self.fixed_engine_int("page.inserts") != Some(0);
+            let (by, mut goes) = (self.intern("output"), false);
+            if !rest
+                || !self.split(by, end.span, 2, |_, arm| {
+                    goes = arm == 1;
+                    true
+                })
+                || !goes
+            {
+                return false;
+            }
         }
         self.set_engine("end.round", Value::Int(round + 1), true);
         self.unread(end);

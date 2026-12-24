@@ -202,6 +202,8 @@ impl Machine<'_> {
             joined = Some(joined.map_or(m, |j| j.join(m)));
         }
         let mut n = joined.unwrap_or(n);
+        // The display comes after an adjust's break before it.
+        n.forced.box_follows();
         // § 1200: `\prevgraf` counts the display as three lines.
         n.para.lines = (n.para.lines.0.saturating_add(3), n.para.lines.1.saturating_add(3));
         // Every box of it ends by the line's end (§§ 1202-1205).

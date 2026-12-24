@@ -1262,6 +1262,28 @@ fn an_insert_lowers_the_page() {
     assert!(crate::support::maybe_defined(&analyze_plain(source), "Hit"));
 }
 
+/// Intuition: an insert taller than its class's `\dimen` is split (tex.web § 1010), and the rest is on the next page. So
+/// the box is not surely void there, though the page has no insert of its own, and `\end` may find one page more. One
+/// that fits leaves it void. Each row: the insert, and what pdfTeX's `\box5` is on the second page.
+#[test]
+fn a_split_insert_goes_on_on_the_next_page() {
+    let rows = [
+        ("fits", r"\hrule height4pt\penalty0 \hrule height4pt", "void"),
+        ("is split", r"\hrule height40pt\penalty0 \hrule height40pt", "full"),
+        ("has no break", r"\hrule height80pt", "void"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, insert, second)| {
+            let source = format!(
+                r"\count5=1000 \dimen5=50pt \vsize=500pt \output={{\xdef\R{{\ifvoid5 void\else full\fi}}\setbox0\box255 \setbox0\box5 \deadcycles=0 }}\hbox{{}}\insert5{{{insert}}}\penalty-10000 \hbox{{}}\penalty-10000 \def\W{{{second}}}\ifx\R\W\def\Hit{{}}\fi"
+            );
+            (!crate::support::maybe_defined(&analyze_plain(&source), "Hit")).then(|| format!("not {second}"))
+        },
+    );
+}
+
 /// Intuition: what an output routine puts back is the next page (tex.web § 1026), so with a forced break in it the
 /// routine runs over the same material until it stops. A routine that never stops ends at `\maxdeadcycles` (§ 1024).
 /// Each row: the routine, its runs, and the width of the last `\box255`.
@@ -1300,6 +1322,14 @@ fn the_end_empties_the_page() {
         ("a shipped page", r"\hbox{}\penalty-10000 ", 1),
         ("nothing", "", 0),
         ("discarded glue", r"\vskip1pt\penalty0 ", 0),
+        ("glue that ended a paragraph", r"\vskip1pt\par", 0),
+        ("waiting glue", r"\vskip1pt ", 1),
+        ("a waiting kern after a page", r"\hbox{}\penalty-10000 \kern1pt ", 2),
+        (
+            "pages kept back",
+            r"\maxdeadcycles=9 \output={\immediate\write16{ran}\setbox0\box255 \ifnum\deadcycles>2 \deadcycles=0 \fi}\hbox{}",
+            3,
+        ),
     ];
     crate::support::table(
         &rows,
@@ -1334,6 +1364,120 @@ fn a_number_at_the_end_of_a_line_reads_no_further() {
         |&(_, source, line)| {
             let got = crate::support::last_body(&analyze_plain(source), "R");
             (got != line).then(|| format!("line {got}, pdfTeX {line}"))
+        },
+    );
+}
+
+/// Intuition: a list moved into another takes its forced breaks along, whichever way it goes: `\unvbox` (tex.web
+/// § 1110), `\noalign` (§ 785), and `\vadjust` behind its line, row or box (§§ 889, 796, 655). They end pages once they
+/// reach the page (§ 1005), and only in a box of its own does a break stay behind. Each row: the list, the pages.
+#[test]
+fn a_forced_break_moves_with_its_list() {
+    let rows = [
+        ("an adjust in a row", r"\halign{#\cr\vadjust{\penalty-10000}\cr}", "1"),
+        ("a row after it", r"\halign{#\cr\vadjust{\penalty-10000}\cr\cr}", "2"),
+        ("a box behind it", r"\halign{#\cr\vadjust{\penalty-10000\hbox{}}\cr}", "2"),
+        ("two adjusts in a row", r"\halign{#\cr\vadjust{\penalty-10000}\vadjust{\hbox{}\penalty-10000}\cr}", "2"),
+        ("an adjust in a box in a row", r"\halign{#\cr\hbox{\vadjust{\penalty-10000}}\cr}", "1"),
+        ("an adjust in a line", r"\indent\vadjust{\penalty-10000}\par", "1"),
+        ("a box behind it in a line", r"\indent\vadjust{\penalty-10000\hbox{}}\par", "2"),
+        ("a line after it", r"\indent\vadjust{\penalty-10000}\penalty-10000 \indent\par", "2"),
+        ("in the last line", r"\indent\penalty-10000 \indent\vadjust{\penalty-10000}\par", "1"),
+        ("an adjust in a box", r"\hbox{\vadjust{\penalty-10000}}", "1"),
+        ("boxes around it", r"\hbox{\vadjust{\hbox{}\penalty-10000\hbox{}}}", "2"),
+        ("unvbox", r"\setbox1\vbox{\hbox{}\penalty-10000\hbox{}}\unvbox1 ", "2"),
+        ("unvbox, the break last", r"\setbox1\vbox{\hbox{}\penalty-10000}\unvbox1 ", "1"),
+        ("unvbox, the break first", r"\setbox1\vbox{\penalty-10000\hbox{}}\unvbox1 ", "1"),
+        ("unvbox twice", r"\setbox1\vbox{\hbox{}\penalty-10000\hbox{}}\unvcopy1 \unvbox1 ", "3"),
+        (
+            "unvbox of a copy",
+            r"\setbox1\vbox{\halign{#\cr\cr\noalign{\penalty-10000}\cr}}\setbox2\copy1 \unvbox2 ",
+            "2",
+        ),
+        ("unvbox between rows", r"\setbox1\vbox{\hbox{}\penalty-10000\hbox{}}\halign{#\cr\noalign{\unvbox1}\cr}", "2"),
+        ("unvbox in an adjust", r"\setbox1\vbox{\hbox{}\penalty-10000\hbox{}}\indent\vadjust{\unvbox1}\par", "2"),
+        ("unvbox in a box", r"\setbox1\vbox{\hbox{}\penalty-10000\hbox{}}\setbox2\vbox{\unvbox1}\unvbox2 ", "2"),
+        ("unvbox of rows", r"\setbox1\vbox{\halign{#\cr\cr\noalign{\penalty-10000}\cr}}\unvbox1 ", "2"),
+        ("unvbox of lines", r"\setbox1\vbox{\indent\vadjust{\penalty-10000}\par\hbox{}}\unvbox1 ", "2"),
+        ("a line behind the break", r"\setbox1\vbox{\hbox{}\penalty-10000\indent\par}\unvbox1 ", "2"),
+        ("the box itself", r"\setbox1\vbox{\hbox{}\penalty-10000\hbox{}}\box1 ", "1"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, list, pages)| {
+            let source = format!(
+                r"\vsize=100pt \hsize=50pt \count1=0 \output={{\global\advance\count1 by 1 \setbox0\box255 \deadcycles=0 }}{list}\penalty-10000 \edef\N{{\the\count1}}"
+            );
+            let got = crate::support::last_body(&analyze_plain(&source), "N");
+            (got != pages).then(|| format!("{got} pages, pdfTeX {pages}"))
+        },
+    );
+}
+
+/// Intuition: a penalty nobody knows may force a break or not, so both page counts are possible, on the page and
+/// between rows. pdfTeX gives 1 or 2 with the number, which is 0 or -10000.
+#[test]
+fn an_unknown_penalty_may_end_the_page() {
+    let rows = [
+        ("on the page", r"\hbox{}\penalty\count9 \hbox{}"),
+        ("between rows", r"\halign{#\cr\cr\noalign{\penalty\count9 }\cr}"),
+        ("in an unvboxed box", r"\setbox1\vbox{\hbox{}\penalty\count9 \hbox{}}\unvbox1 "),
+        ("in an adjust", r"\indent\vadjust{\penalty\count9 \hbox{}}\par"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, list)| {
+            let source = format!(
+                r"\vsize=100pt \hsize=50pt \count1=0 \output={{\global\advance\count1 by 1 \setbox0\box255 \deadcycles=0 }}\count9=\pdfuniformdeviate 2 \relax\multiply\count9 by-10000 {list}\penalty-10000 \ifnum\count1=1 \def\One{{}}\fi\ifnum\count1=2 \def\Two{{}}\fi"
+            );
+            let analysis = analyze_plain(&source);
+            let missed: Vec<_> =
+                ["One", "Two"].into_iter().filter(|n| !crate::support::maybe_defined(&analysis, n)).collect();
+            (!missed.is_empty()).then(|| format!("ruled out {missed:?}"))
+        },
+    );
+}
+
+/// Intuition: a deferred `\write` is an item of the list it was made on (tex.web § 1341), so it goes where its box goes
+/// and only a shipout of that box writes it (§ 1374). Each row: the run, and the file's lines.
+#[test]
+fn a_deferred_write_goes_with_its_box() {
+    let rows = [
+        (
+            "copied and used",
+            r"\setbox0\hbox{\write3{i}}\shipout\hbox{\write3{a}\copy0\write3{b}\hbox{\write3{c}\box0}\write3{d}}",
+            "aibcid",
+        ),
+        (
+            "used in another box",
+            r"\setbox0\hbox{\write3{i}}\setbox1\hbox{\write3{a}\box0\write3{b}}\shipout\box1 ",
+            "aib",
+        ),
+        ("moved to another box", r"\setbox0\hbox{\write3{i}}\setbox1\box0 \shipout\hbox{\write3{a}\box1 }", "ai"),
+        ("not used yet", r"\setbox0\hbox{\write3{i}}\shipout\hbox{\write3{a}}\shipout\box0 ", "ai"),
+        (
+            "set anew in a group",
+            r"\setbox0\hbox{\write3{i}}{\setbox0\hbox{}\shipout\box0 }\shipout\hbox{\write3{a}\box0 }",
+            "ai",
+        ),
+        ("of the page", r"\write3{p}\shipout\hbox{\write3{a}}", "a"),
+        (
+            "shipped by the routine",
+            r"\output={\shipout\box255 }\write3{p}\hbox{}\penalty-10000 \shipout\hbox{\write3{a}}",
+            "pa",
+        ),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, run, lines)| {
+            let source = format!(
+                r"\immediate\openout3=held.tex \relax {run}\immediate\closeout3 \openin4=held.tex \relax\endlinechar=-1 \def\R{{}}\def\z{{\ifeof4 \else\read4 to\A \edef\R{{\R\A}}\expandafter\z\fi}}\z"
+            );
+            let got = crate::support::last_body(&analyze_plain(&source), "R");
+            (got != lines).then(|| format!("{got}, pdfTeX {lines}"))
         },
     );
 }
