@@ -139,7 +139,7 @@ impl Machine<'_> {
                 .map(|g| self.glue_natural(g));
         let penalties = ["predisplaypenalty", "postdisplaypenalty"].map(|p| self.int_parameter(p));
         if penalties.iter().any(|p| p.is_none_or(|p| p <= EJECT_PENALTY)) {
-            self.material |= BREAKS;
+            *self.material |= BREAKS;
         }
         let (z, s) = (self.dimen_parameter("displaywidth"), self.dimen_parameter("displayindent"));
         // § 1199: `e`, the number's width, and `q`, with a quad of space.

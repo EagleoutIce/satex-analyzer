@@ -174,9 +174,9 @@ pub struct Nest {
     pub direction: Option<i64>,
 }
 
-/// A count of looks, not part of what the group saved: any two compare equal.
+/// A count of looks at the list's size, and of all at the list ([`crate::analysis::machine::Machine::list_looks`]), not part of what the group saved: any two compare equal.
 #[derive(Clone, Copy, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct Looks(pub u64);
+pub struct Looks(pub u64, pub u64);
 
 impl PartialEq for Looks {
     fn eq(&self, _: &Self) -> bool {
@@ -247,7 +247,7 @@ impl Nest {
                 _ => None,
             },
             // No record began at this count: the joined list counts as looked at.
-            looks: Looks(u64::MAX),
+            looks: Looks(u64::MAX, u64::MAX),
             direction: self.direction.filter(|_| self.direction == other.direction),
         }
     }

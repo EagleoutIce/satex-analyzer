@@ -1700,7 +1700,7 @@ impl Machine<'_> {
                 conds: self.conds.len(),
                 mode: self.mode,
                 natural: self.natural.shared(),
-                material: self.material,
+                material: *self.material.peek(),
                 side: self.file_writes,
                 leaky: false,
                 soft: false,
@@ -2011,10 +2011,11 @@ impl Machine<'_> {
                 && self.mode == rec.mode
                 && self.file_writes == rec.side;
             let same = self.natural.shares(&rec.natural) || *self.natural.peek() == *rec.natural;
-            let listed = same && self.material == rec.material;
+            let material = *self.material.peek();
+            let listed = same && material == rec.material;
             let whole = ended && listed;
             // After a cut the unknown rest is typeset: a lesson keeps that it may have been.
-            let typeset = (rec.soft && !listed).then_some(self.material & !rec.material);
+            let typeset = (rec.soft && !listed).then_some(material & !rec.material);
             let closes = self.env.group_level() + 1 == rec.groups;
             let balanced = self.env.group_level() == rec.groups;
             if let Some(start) = &rec.memo {
@@ -2231,11 +2232,11 @@ impl Machine<'_> {
         let runs = std::mem::take(&mut self.runs_of(key).runs);
         let keep = rec.depth.saturating_sub(usize::from(runs[0].closes));
         let (groups, _) = self.close_since((rec.conds, self.env.group_id_at(keep), u64::MAX), false);
-        (self.mode, *self.natural, self.material) = (rec.mode, *rec.natural, rec.material);
+        (self.mode, *self.natural, *self.material) = (rec.mode, *rec.natural, rec.material);
         let peeks = runs[0].peeks;
         // The callers' runs now hold that approximation: lessons only.
         if let Some(bits) = runs.iter().filter_map(|r| r.typeset).reduce(|a, b| a | b) {
-            self.material |= bits;
+            *self.material |= bits;
             *self.natural = None;
             self.soften_call_recs();
         }
@@ -2905,11 +2906,11 @@ impl Machine<'_> {
     fn stand_but_list(&self) -> Stand {
         let p = &self.prefixes;
         Stand {
-            mode: (self.mode, self.list, self.material),
+            mode: (self.mode, self.list, *self.material.peek()),
             page: (self.page_touched, self.page_grew),
             natural: None,
             word: self.natural.peek().is_some_and(|n| n.pending.is_some()),
-            tail: (self.main_tail, self.main_depth),
+            tail: (*self.main_tail.peek(), *self.main_depth.peek()),
             after: self.env.after_len(),
             conds: (self.conds.len(), self.conds.last().map(|c| c.at)),
             catcodes: shared_catcodes(&self.catcodes),
@@ -3196,6 +3197,7 @@ impl Machine<'_> {
         for start in self.call_recs.iter().filter_map(|r| r.memo.as_ref()).filter(|m| m.looks.get() == looks.0) {
             start.looks.set(now);
         }
+        self.list_set_aside(looks.1);
     }
 
     fn keep_memo(&mut self, rec: &CallRec, start: &MemoStart, steps: u64, rest: Option<Rest>) -> bool {

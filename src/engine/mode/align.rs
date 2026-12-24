@@ -62,13 +62,13 @@ impl Machine<'_> {
                 let state = self.fetch_box(n, take);
                 // A vbox's forced breaks come along onto a vertical list.
                 if state != BoxState::Void && !calm && self.list_kind() != Some(true) {
-                    self.material |= BREAKS;
+                    *self.material |= BREAKS;
                 }
                 // A void register adds nothing.
                 let ranges = std::mem::take(&mut self.fetched);
                 // A box known to hold no box or rule brings none along.
                 if state != BoxState::Void && line != Some(None) {
-                    self.material |= BOXED;
+                    *self.material |= BOXED;
                 }
                 if state != BoxState::Void {
                     self.place_chars(
@@ -95,18 +95,18 @@ impl Machine<'_> {
                         n.tail[0] = Last::Box;
                         n.held = 1;
                         n.line = line;
-                        self.material = MATERIAL | BOXED;
+                        *self.material = MATERIAL | BOXED;
                     }
                 } else if state == BoxState::VBox && line == Some(None) && self.list_kind() != Some(true) {
                     // § 970: a split-off part ahead of the first box holds whatsits and marks, no box.
                     self.append_item(Item::Zero);
                 } else if state != BoxState::Void {
                     // A list with no forced break brings none, whatever else it holds.
-                    let breaks = self.material & BREAKS;
+                    let breaks = *self.material & BREAKS;
                     let base = *self.natural;
                     self.unpackage(state, dims, first, solid, list.clone());
                     if calm {
-                        self.material = self.material & !BREAKS | breaks;
+                        *self.material = *self.material & !BREAKS | breaks;
                     }
                     // § 1110: the list's tail is the box's last item.
                     if state == BoxState::VBox
@@ -434,7 +434,7 @@ impl Machine<'_> {
 
     /// A `\cr`, `\crcr`, `\span` or `\omit` primitive: its name.
     pub(super) fn align_primitive(&self, token: Token) -> Option<&str> {
-        let sym = self.named(token)?;
+        let sym = self.name_of(token)?;
         if self.env.meaning(sym) != Meaning::Primitive(Primitive::Command(crate::engine::builtins::Syntax::Nothing)) {
             return None;
         }
@@ -458,7 +458,7 @@ impl Machine<'_> {
         let outside = self.align_state;
         let ended = loop {
             let Some(t) = self.preamble_token() else { break false };
-            let meaning = self.named(t).map(|sym| self.env.meaning(sym));
+            let meaning = self.name_of(t).map(|sym| self.env.meaning(sym));
             let tab = matches!(t.tok, Tok::Chr(_, Catcode::Tab))
                 || matches!(meaning, Some(Meaning::Primitive(Primitive::AlignTab) | Meaning::Char(_, Catcode::Tab)));
             let cr = matches!(self.align_primitive(t), Some("cr" | "crcr"));
@@ -751,7 +751,7 @@ impl Machine<'_> {
         if matches!(token.tok, Tok::Chr(_, Catcode::Tab)) {
             return true;
         }
-        match self.named(token) {
+        match self.name_of(token) {
             // Engine bookkeeping, as § 336's `\outer` check: not a read of the meaning.
             Some(sym) => match self.env.slot(sym).map(|b| &b.meaning) {
                 Some(Meaning::Char(_, Catcode::Tab) | Meaning::Primitive(Primitive::AlignTab)) => true,
@@ -808,7 +808,7 @@ impl Machine<'_> {
         let Some(t) = self.next_nonblank_x_token() else { return };
         let end = match t.tok {
             Tok::Chr(_, Catcode::End) => true,
-            _ => self.named(t).is_some_and(|sym| {
+            _ => self.name_of(t).is_some_and(|sym| {
                 matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::End))
                     || self.env.meaning(sym) == Meaning::Primitive(Primitive::Mode(ModeCmd::NoAlign))
                     || self.align_primitive(t) == Some("crcr")
@@ -1173,7 +1173,7 @@ impl Machine<'_> {
                     return self.box_end(context, BoxState::Void, [Dim::ANY; 3]);
                 }
                 if self.mode.meets(Modes::VERTICAL) {
-                    self.main_tail = Last::UNKNOWN;
+                    *self.main_tail = Last::UNKNOWN;
                 }
                 let tail = self.natural.map(|n| n.tail[0]);
                 let state = match tail {

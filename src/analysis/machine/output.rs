@@ -112,6 +112,7 @@ impl<'a> Machine<'a> {
             return None;
         }
         // A stream still open on it may have written since.
+        self.note_outputs();
         if self.stream_files.values().any(|n| Self::output_name(n) == Self::output_name(name)) {
             return Some(None);
         }
@@ -125,6 +126,7 @@ impl<'a> Machine<'a> {
         self.side_effects += 1;
         // Any stream: each open file may get a line of unknown text.
         let Some(stream) = stream else {
+            self.note_outputs();
             let open: Vec<String> = self.stream_files.values().map(|n| Self::output_name(n)).collect();
             self.file_writes += u64::from(!open.is_empty());
             let outputs = Rc::make_mut(&mut self.outputs);
@@ -135,7 +137,7 @@ impl<'a> Machine<'a> {
             }
             return;
         };
-        let Some(name) = self.stream_files.get(&stream).map(|n| Self::output_name(n)) else { return };
+        let Some(name) = self.stream_file(stream).map(|n| Self::output_name(n)) else { return };
         let open = self.engine_int(&format!("write_open.{stream}"));
         if let Some(slot) = Rc::make_mut(&mut self.outputs).get_mut(&name) {
             self.file_writes += 1;
@@ -170,6 +172,9 @@ impl<'a> Machine<'a> {
     /// holds: `[spent, stream, text, …]`, unspent, as the build already deferred them once. Each
     /// later use of the box puts them on the list again ([`Machine::box_writes_again`]).
     pub(crate) fn box_writes(&self, from: u32) -> Option<Value> {
+        if self.pending.len() > 1 {
+            self.note_held_writes();
+        }
         let [alt] = self.pending.as_slice() else { return None };
         // by index: a long wait for the shipout is not walked again at each box
         let held: Vec<Value> = (from as usize..alt.len())
@@ -212,6 +217,7 @@ impl<'a> Machine<'a> {
         // tex.web § 638: a shipped page leaves no output dead.
         let dead = self.intern("deadcycles");
         self.env.set_value(dead, crate::engine::value::Value::Int(0), true);
+        self.note_held_writes();
         let alts = std::mem::take(&mut self.pending);
         let maybe = alts.len() > 1;
         self.apart(alts.iter(), |m, alt| alt.iter().for_each(|w| m.run_whatsit(w, maybe)));
@@ -252,6 +258,14 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The file `stream` was opened on, if any. No stream has a negative number (tex.web § 1370).
+    pub(crate) fn stream_file(&self, stream: i64) -> Option<&String> {
+        if stream >= 0 {
+            self.note_outputs();
+        }
+        self.stream_files.get(&stream)
+    }
+
     /// What this run wrote to the file `\input` or `\openin` names: `None` if none, `Some(None)` if its text is unknown.
     /// The job's log is open from the first line on (tex.web § 534), its text unknown.
     pub(crate) fn written_text(&self, name: &str) -> Option<Option<String>> {
@@ -265,11 +279,17 @@ impl<'a> Machine<'a> {
 
     /// [`Machine::written_named`] with the file's whole name: `\\input{a}` reads `a.tex`.
     pub(crate) fn written_entry(&self, name: &str) -> Option<(String, Option<String>)> {
+        self.note_written(name);
+        self.entry_in(&self.outputs, name)
+    }
+
+    /// [`Machine::written_entry`] in `outputs`.
+    pub(super) fn entry_in(&self, outputs: &Outputs, name: &str) -> Option<(String, Option<String>)> {
         let name = name.trim();
         let name = name.strip_prefix("./").unwrap_or(name);
         [Self::output_name(name), name.to_string()]
             .into_iter()
-            .find_map(|n| self.outputs.get(&n).cloned().map(|text| (n, text)))
+            .find_map(|n| outputs.get(&n).cloned().map(|text| (n, text)))
             .or_else(|| (name.strip_suffix(".log") == Some(&self.job_name())).then(|| (name.to_string(), None)))
     }
 

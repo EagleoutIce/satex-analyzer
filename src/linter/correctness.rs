@@ -816,6 +816,7 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
         package = super::shared::provider_for(report.analysis, name, call, &[]).unwrap_or(package);
     }
     let mut packages = super::shared::wider_packages(report.analysis, &package, name);
+    packages.retain(|p| super::shared::defines_still(report.analysis, p, name));
     if let Some(call) = &call {
         packages.retain(|p| super::shared::takes(report.analysis, p, call));
     }
@@ -1828,7 +1829,7 @@ fn graphics_dir(report: &Report, name: &str) -> Option<String> {
     let named = |p: &std::path::Path| {
         p.file_name().and_then(|f| f.to_str()).is_some_and(|f| names.iter().any(|n| n.ends_with(f)))
     };
-    crate::plugins::discovery::files_where(&base, named).into_iter().find_map(|path| {
+    crate::plugins::discovery::files_where(&base, &analysis.settings, named).into_iter().find_map(|path| {
         let path = std::fs::canonicalize(path).ok()?;
         let rel = path.strip_prefix(&base).ok()?.to_str()?.replace('\\', "/");
         let hit = names.iter().find(|n| rel.ends_with(&format!("/{n}")))?;

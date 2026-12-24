@@ -1195,6 +1195,7 @@ impl<'a> Machine<'a> {
         // Lines the skipped rest would write are unknown (P6). Adding a line of
         // unknown text to every file open for writing would make each later read
         // unknown, so instead this is an assumption and is reported.
+        self.note_outputs();
         if !self.stream_files.is_empty() {
             self.diagnose(
                 Severity::Assumption,

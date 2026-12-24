@@ -383,7 +383,9 @@ impl Machine<'_> {
                 self.set_engine(&format!("write_open.{stream}"), Value::Int(1), true);
                 // The file exists from here on: `\input` of it (the `.aux` at `\end{document}`) finds it.
                 self.set_engine(&format!("written.{}", name.trim()), Value::Int(1), true);
-                self.stream_files.insert(stream, name.trim().to_string());
+                if self.stream_files.insert(stream, name.trim().to_string()).is_some() {
+                    self.spoil_recording("it opened a stream open before");
+                }
                 self.open_output(name, true);
             }
             // Any stream may be the one opened.
@@ -404,7 +406,7 @@ impl Machine<'_> {
     /// The file `stream` closes was made from the files the run read line by line, where its lines' origins are
     /// kept ([`Analysis::origins`]): one `generate` occurrence, as for each file docstrip writes.
     fn generated(&mut self, stream: i64) {
-        let Some(name) = self.stream_files.get(&stream).map(|n| Self::output_name(n)) else { return };
+        let Some(name) = self.stream_file(stream).map(|n| Self::output_name(n)) else { return };
         let Some(lines) = self.out.origins.as_ref().and_then(|origins| origins.get(&name)) else { return };
         let mut sources: Vec<&str> = Vec::new();
         for at in lines {
@@ -757,7 +759,7 @@ impl Machine<'_> {
         match item {
             // What the last node of the current list is: typesetting.
             // etex.ch: `\lastnodetype` of an empty list is -1.
-            L::NodeType if self.material == 0 && self.mode == crate::engine::mode::Modes::VERTICAL => int(-1),
+            L::NodeType if *self.material == 0 && self.mode == crate::engine::mode::Modes::VERTICAL => int(-1),
             L::Skip => self.last_value(crate::engine::mode::Removed::Glue),
             L::Kern => self.last_value(crate::engine::mode::Removed::Kern),
             L::Penalty => self.last_value(crate::engine::mode::Removed::Penalty),
@@ -829,6 +831,7 @@ impl Machine<'_> {
             },
             // A conditional standing for any number of them: at least the rest.
             L::IfLevel => {
+                self.note_conds(false);
                 let level = (self.conds.iter().filter(|c| !c.many).count() + TESTING.with(Cell::get)) as i64;
                 match self.conds.iter().any(|c| c.many) {
                     false => int(level),
@@ -845,6 +848,7 @@ impl Machine<'_> {
                         _ => int(0),
                     };
                 }
+                self.note_conds(true);
                 let Some((kind, limit)) = self.conds.last().map(|frame| (frame.kind, frame.limit)) else {
                     return int(0);
                 };
@@ -3723,6 +3727,9 @@ impl Machine<'_> {
         let main = self.out.file_path(self.out.main_file)?;
         let own =
             crate::project::paths::within(&crate::project::paths::dir_of(main), &path) && !self.out.build_file(&path);
+        if own {
+            self.note_outputs();
+        }
         if !own || self.outputs.keys().any(|written| path.ends_with(written)) {
             return None;
         }

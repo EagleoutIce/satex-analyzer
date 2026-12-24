@@ -799,18 +799,11 @@ const CHECK_INTERVAL: u64 = 256;
 /// How many tokens of an input list a call's shape hashes: an identity
 /// key, not a limit on what runs.
 const SHAPE_TOKENS: usize = 64;
-/// What [`Machine::lists_state`] returns.
-type ListsState = (
-    crate::engine::mode::Modes,
-    Option<(Span, u32)>,
-    crate::engine::mode::Modes,
-    u8,
-    bool,
-    bool,
-    Option<crate::engine::mode::Natural>,
-    crate::engine::mode::Last,
-    crate::engine::mode::Dim,
-);
+/// What [`Machine::lists_state`] returns: the modes and the page, the list being built, and the
+/// main vertical list's tail. A cached load leaves out the last two where it never looked at them.
+type ListsState = (ModesState, Option<ListState>, Option<(crate::engine::mode::Last, crate::engine::mode::Dim)>);
+type ModesState = (crate::engine::mode::Modes, Option<(Span, u32)>, crate::engine::mode::Modes, bool, bool);
+type ListState = (u8, Option<crate::engine::mode::Natural>);
 
 /// Bytes a `\csname`'s name gets up front ([`NameAccum`], the fast tier): most names of expl3 fit.
 const NAME_ROOM: usize = 48;
@@ -1763,9 +1756,17 @@ pub enum CondLimit {
     Fi,
 }
 
+/// Looks at state a package cache may leave open ([`Machine::state_used`]).
+#[derive(Clone, Default)]
+pub(super) struct StateUsed {
+    outputs: std::cell::Cell<u64>,
+    pending: std::cell::Cell<u64>,
+    conds: std::cell::Cell<u64>,
+}
+
 /// One entry of the condition stack ([`Machine::conds`]): whether `\else` is still to come and
 /// whether the branch taken is decided.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CondFrame {
     pub limit: CondLimit,
     /// Whether this level pushed a control dependency.
@@ -2708,6 +2709,9 @@ pub struct Machine<'a> {
     /// How often the `\write18` access was asked for ([`Machine::shell_escape`]): a package
     /// recording that never did leaves its cache's key on it open.
     pub(super) shell_escape_used: std::cell::Cell<u64>,
+    /// How often all files written, the writes held or the conditionals open were looked at: a
+    /// package recording that never did leaves its cache's keys on them open.
+    pub(super) state_used: StateUsed,
     /// How often a stream was set, and the count at each stream's last setting.
     stream_writes: u64,
     streams_written: Rc<HashMap<i64, u64>>,
@@ -3367,7 +3371,7 @@ pub struct Machine<'a> {
     pub(crate) list: crate::engine::mode::Modes,
     /// Whether anything may have been put on a list: until then e-TeX's
     /// `\lastnodetype` of the empty main vertical list is -1.
-    pub(crate) material: u8,
+    pub(crate) material: crate::engine::mode::Looked<u8>,
     /// Whether a box or a rule may have reached the main vertical list, so the page builder has
     /// frozen the page dimensions (tex.web §§ 987, 1000). Until then `\pagegoal` reads
     /// `\maxdimen` and the other seven page dimensions read zero.
@@ -3380,10 +3384,10 @@ pub struct Machine<'a> {
     /// read there, whether the page builder has taken it or not (tex.web §§ 424, 996:
     /// `last_glue` and `last_kern` are the last item it moved, and an output routine leaves the
     /// items from the break on, the last one among them, after its own).
-    pub(crate) main_tail: crate::engine::mode::Last,
+    pub(crate) main_tail: crate::engine::mode::Looked<crate::engine::mode::Last>,
     /// The depth the page would be packed with (tex.web § 669 `vpack`): the last box's where only
     /// penalties and the like follow it, zero after glue or a kern.
-    pub(crate) main_depth: crate::engine::mode::Dim,
+    pub(crate) main_depth: crate::engine::mode::Looked<crate::engine::mode::Dim>,
     /// The names a definition of a name built from unknown text may have made: one that seems
     /// undefined and matches may be defined.
     pub(crate) wild: Wild,
@@ -3864,12 +3868,12 @@ struct PathState {
     loaded: Rc<Vec<String>>,
     mode: crate::engine::mode::Modes,
     list: crate::engine::mode::Modes,
-    material: u8,
+    material: crate::engine::mode::Looked<u8>,
     page_touched: bool,
     page_grew: bool,
     natural: crate::engine::mode::Looked<Option<crate::engine::mode::Natural>>,
-    main_tail: crate::engine::mode::Last,
-    main_depth: crate::engine::mode::Dim,
+    main_tail: crate::engine::mode::Looked<crate::engine::mode::Last>,
+    main_depth: crate::engine::mode::Looked<crate::engine::mode::Dim>,
     wild: Wild,
     quantity: crate::analysis::observe::Quantities,
     noexpanded: Option<Token>,

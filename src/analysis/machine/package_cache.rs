@@ -135,10 +135,17 @@ const RECENT_SITES: &str = "recent call sites";
 /// The root part of the `\write18` access: most packages never ask, and a build file that grants
 /// it rebuilt every one of them.
 const SHELL_ESCAPE: &str = "shell escape";
+/// The root part for the files written and the streams open on them: a file asked for by its name
+/// keys the segment alone ([`Node::written`]).
+const WRITTEN: &str = "files written";
+/// The root part for the writes that wait for the shipout: a load adds to them.
+const HELD_WRITES: &str = "deferred writes";
+/// The root part for the conditionals the load stands in.
+const OPEN_CONDS: &str = "the conditionals open";
 /// Whether the run kept its calls' arguments: stored open ([`ANY`]) by a run that did.
 const ARGUMENTS: &str = "arguments";
 /// Root parts a recording that never looked at them leaves open, in [`Machine::open_counts`] order.
-const OPENABLE: [&str; 4] = [STREAMS, OUTER_CALLS, RECENT_SITES, SHELL_ESCAPE];
+const OPENABLE: [&str; 7] = [STREAMS, OUTER_CALLS, RECENT_SITES, SHELL_ESCAPE, WRITTEN, HELD_WRITES, OPEN_CONDS];
 
 /// Whether a tree keyed `stored` serves a load whose state is `root`: every
 /// part equal, or left open.
@@ -601,7 +608,7 @@ struct Scalars {
     /// File spans yielded back (lookahead from files); before are the run's own.
     recent_file_spans: Vec<Span>,
     /// The modes and lists at the load's start and segment's end: a replay holds only
-    /// where the lists start alike.
+    /// where the lists it looked at start alike, and leaves the others as they are.
     builder: (super::ListsState, super::ListsState),
     /// The counters names are made of ([`Machine::digits_in`]) where the load changed them.
     names: NameCounters,
@@ -635,6 +642,9 @@ struct Lists {
     streams: Keyed<i64, Vec<StreamText>>,
     outputs: Keyed<String, Option<String>>,
     pending: Vec<Vec<super::Whatsit>>,
+    /// What the load added to each list that waits, `pending` left out: `None` in a snapshot and
+    /// where the load changed them otherwise.
+    held: Option<Vec<super::Whatsit>>,
     aliases: Keyed<Sym, Sym>,
     wild: crate::analysis::machine::Wild,
 }
@@ -673,8 +683,22 @@ impl Lists {
         self.streams = changed(&from.streams, &self.streams);
         self.outputs = changed(&from.outputs, &self.outputs);
         self.aliases = changed(&from.aliases, &self.aliases);
+        self.held = added(&from.pending, &self.pending);
+        if self.held.is_some() {
+            self.pending.clear();
+        }
         self
     }
+}
+
+/// The one text at the end of each list of `now` past the same list of `from`. No list is an empty one.
+fn added<T: PartialEq + Clone>(from: &[Vec<T>], now: &[Vec<T>]) -> Option<Vec<T>> {
+    let none = [Vec::new()];
+    let from = if from.is_empty() { &none[..] } else { from };
+    let now = if now.is_empty() { &none[..] } else { now };
+    let mut rests = now.iter().zip(from).map(|(now, from)| now.strip_prefix(&from[..]));
+    let first = rests.next()??;
+    (now.len() == from.len() && rests.all(|rest| rest == Some(first))).then(|| first.to_vec())
 }
 
 /// One cached diagnostic: severity, code, message, span, gap if any, count, and
@@ -1012,6 +1036,9 @@ struct Node<'a> {
     lookups: Vec<(String, LoadKind, Option<PathBuf>)>,
     names: Texts,
     paths: Vec<String>,
+    /// The files it asked for by name among those the run writes, and a digest of what the run had
+    /// written there ([`Machine::written_digest`]).
+    written: Vec<(String, u64)>,
     /// The `\scantokens` levels open around the load: they count to TeX's input limit.
     pseudo: u16,
     /// Via `serde_bytes` for bulk copy (postcard's derived visit is per-byte).
@@ -1066,6 +1093,8 @@ pub(super) struct Log {
     origins: Vec<((RegKind, u16), u8)>,
     identifications: Vec<(usize, Option<String>)>,
     opened: Vec<String>,
+    /// Files the segment asked for among those the run writes ([`Machine::note_written`]).
+    written: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// Set if the package changed pre-segment state (cannot be expressed): stops recording.
     spoiled: Option<&'static str>,
     /// Definitions with text from before the segment: position and length.
@@ -1328,6 +1357,11 @@ pub(super) struct Recorder {
     /// Initial segment state; reads of load changes compare against it.
     seg_gaps: HashSet<(&'static str, Sym)>,
     seg_vertices: NodeId,
+    /// The files written and the looks at the lists ([`Machine::list_looks`]) at segment start.
+    seg_outputs: super::Outputs,
+    seg_looks: [u64; 2],
+    /// The conditionals the load stands in.
+    conds: Rc<Vec<super::CondFrame>>,
     /// Shape being read at segment start; completion finishes this run's shape.
     pub(super) seg_call: Option<(Sym, Span)>,
     seg_call_finished: bool,
@@ -1349,7 +1383,7 @@ pub(super) struct Recorder {
     /// again; there the recording makes way.
     until: Option<u32>,
     /// [`Machine::open_counts`] when the recording began.
-    open_from: [u64; 4],
+    open_from: [u64; OPENABLE.len()],
     /// [`Machine::site_progress`] when the recording began: a site at it counts repeats from before.
     progress: u64,
     /// [`Machine::stream_writes`] when the recording began.
@@ -1549,8 +1583,6 @@ fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> 
     if kinds & VALUE != 0 {
         hash.put(&binding.map_or(&Value::Unknown, |b| &b.value));
     }
-    // What assigning a value keeps: an empty slot becomes a new register
-    // slot.
     if kinds & DEFS != 0 {
         hash.put(&binding.is_some_and(|b| !b.defs.is_empty()));
     }
@@ -1573,11 +1605,11 @@ fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> 
     if kinds & COPY != 0 {
         hash.put(&binding.is_some_and(|b| crate::engine::env::copied_text(&b.meaning).is_some()));
     }
+    // What assigning a value keeps: an empty slot becomes a new register slot. The definition
+    // sites are stored as the ones found.
     if kinds & KEPT != 0 {
-        match binding {
-            Some(b) => hash.put(&(&b.meaning, b.defs.is_empty(), b.certain)),
-            None => hash.put(&(&Meaning::Unknown, true, true)),
-        }
+        let (meaning, certain) = binding.map_or((&Meaning::Unknown, true), |b| (&b.meaning, b.certain));
+        hash.put(&(meaning, certain));
     }
     hash.0
 }
@@ -1780,8 +1812,90 @@ impl Machine<'_> {
     }
 
     /// How often the state each of [`OPENABLE`] keys on was looked at.
-    fn open_counters(&self) -> [&std::cell::Cell<u64>; 4] {
-        [&self.streams_used, &self.outer_calls_used, &self.recent_sites_used, &self.shell_escape_used]
+    fn open_counters(&self) -> [&std::cell::Cell<u64>; OPENABLE.len()] {
+        let used = &self.state_used;
+        [
+            &self.streams_used,
+            &self.outer_calls_used,
+            &self.recent_sites_used,
+            &self.shell_escape_used,
+            &used.outputs,
+            &used.pending,
+            &used.conds,
+        ]
+    }
+
+    /// Whether a load is being recorded.
+    pub(crate) fn recording_load(&self) -> bool {
+        self.package_capture.is_some()
+    }
+
+    /// All files written were looked at, or a stream open on one ([`WRITTEN`]).
+    pub(crate) fn note_outputs(&self) {
+        self.state_used.outputs.set(self.state_used.outputs.get() + 1);
+    }
+
+    /// The file written as `name` was asked for: the segment holds where the run wrote the same there.
+    pub(crate) fn note_written(&self, name: &str) {
+        if let Some(rec) = &self.package_capture {
+            rec.log.written.borrow_mut().insert(name.to_string());
+        }
+    }
+
+    /// The writes held for the shipout were looked at ([`HELD_WRITES`]). Adding one is no look.
+    pub(super) fn note_held_writes(&self) {
+        self.state_used.pending.set(self.state_used.pending.get() + 1);
+    }
+
+    /// The conditionals open were looked at ([`OPEN_CONDS`]), `last`: the innermost alone, which may
+    /// be the load's own.
+    pub(crate) fn note_conds(&self, last: bool) {
+        if self.package_capture.as_ref().is_some_and(|rec| !last || self.conds.len() <= rec.conds.len()) {
+            self.state_used.conds.set(self.state_used.conds.get() + 1);
+        }
+    }
+
+    /// Two paths meet: what they wrote apart joins with what stood there.
+    pub(super) fn note_parted(
+        &self,
+        a: &super::Outputs,
+        b: &super::Outputs,
+        held: &super::Pending,
+        other: &super::Pending,
+    ) {
+        if self.package_capture.is_none() {
+            return;
+        }
+        if !Rc::ptr_eq(a, b) {
+            a.keys().chain(b.keys()).filter(|n| a.get(*n) != b.get(*n)).for_each(|n| self.note_written(n));
+        }
+        if !Rc::ptr_eq(held, other) && held != other {
+            self.note_held_writes();
+        }
+    }
+
+    /// What `outputs` hold for the file `name` ([`Machine::written_text`]).
+    fn written_digest(&self, outputs: &super::Outputs, name: &str) -> u64 {
+        let mut hash = Digest::new();
+        hash.put(&(self.entry_in(outputs, name), outputs.get(super::ANY_OUTPUT)));
+        hash.0
+    }
+
+    /// The looks at the list being built and at the main vertical list's tail: a segment that made
+    /// none holds on any ([`Scalars::builder`]).
+    pub(crate) fn list_looks(&self) -> [u64; 2] {
+        [
+            self.natural.looks() + self.natural.ends() + self.material.looks(),
+            self.main_tail.looks() + self.main_depth.looks(),
+        ]
+    }
+
+    /// The list put aside at `looks` looks is back as it was ([`Machine::box_set_aside`]).
+    pub(super) fn list_set_aside(&mut self, looks: u64) {
+        let now = self.list_looks()[0];
+        if let Some(rec) = self.package_capture.as_mut().filter(|rec| rec.seg_looks[0] == looks) {
+            rec.seg_looks[0] = now;
+        }
     }
 
     /// The `\write18` access in effect, counted as looked at ([`SHELL_ESCAPE`]).
@@ -1790,7 +1904,7 @@ impl Machine<'_> {
         self.out.plugins.shell_escape()
     }
 
-    fn open_counts(&self) -> [u64; 4] {
+    fn open_counts(&self) -> [u64; OPENABLE.len()] {
         self.open_counters().map(|c| c.get())
     }
 
@@ -1831,16 +1945,15 @@ impl Machine<'_> {
             // by name past the job's own (`\jobname.aux`): a package loaded once the aux is open
             // replays in any document
             let job = format!("{}.", self.job_name());
-            let mut outputs: Vec<_> = self
-                .outputs
-                .iter()
-                .map(|(n, t)| (n.strip_prefix(&job).map_or(n.clone(), |rest| format!("\\jobname.{rest}")), t))
-                .collect();
+            let named = |n: &str| n.strip_prefix(&job).map_or(n.to_string(), |rest| format!("\\jobname.{rest}"));
+            let mut outputs: Vec<_> = self.outputs.iter().map(|(n, t)| (named(n), t)).collect();
             outputs.sort();
-            hash.put(&outputs);
-            parts.push(("files written".into(), std::mem::replace(&mut hash, Digest::new()).0));
+            let mut streams: Vec<_> = self.stream_files.iter().map(|(n, file)| (*n, named(file))).collect();
+            streams.sort();
+            hash.put(&(outputs, streams));
+            parts.push((WRITTEN.into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&super::plain_pending(&self.pending));
-            parts.push(("deferred writes".into(), std::mem::replace(&mut hash, Digest::new()).0));
+            parts.push((HELD_WRITES.into(), std::mem::replace(&mut hash, Digest::new()).0));
             // By name: symbol numbers follow the interning order, which a
             // replay changes (pdfescape missed every warm run on it).
             let name = |sym: &Sym| self.out.interner.name(*sym);
@@ -1871,7 +1984,7 @@ impl Machine<'_> {
             let conds: Vec<(u8, Option<i8>, Span)> =
                 self.conds.iter().map(|c| (c.limit as u8, c.kind, span_out(c.at, site))).collect();
             hash.put(&conds);
-            parts.push(("the conditionals open".into(), std::mem::replace(&mut hash, Digest::new()).0));
+            parts.push((OPEN_CONDS.into(), std::mem::replace(&mut hash, Digest::new()).0));
             // Counter namespace known: decides whether package's first counter probes.
             hash.put(&self.counter_namespace);
             parts.push(("the counter namespace".into(), std::mem::replace(&mut hash, Digest::new()).0));
@@ -1938,6 +2051,7 @@ impl Machine<'_> {
             streams: self.stream_texts(),
             outputs: keyed(self.outputs.iter().map(|(n, t)| (n.clone(), t.clone()))),
             pending: super::plain_pending(&self.pending),
+            held: None,
             aliases: keyed(self.env.aliases.iter().map(|(k, v)| (*k, *v))),
         }
     }
@@ -2159,6 +2273,7 @@ impl Machine<'_> {
             outer_calls_used: _,
             recent_sites_used: _,
             shell_escape_used: _,
+            state_used: _,
             stream_writes: _,
             streams_written: _,
             scratch: _,
@@ -2547,7 +2662,9 @@ impl Machine<'_> {
         // suspends it. After a nested load on its line it is no load of its own yet: a
         // read resumes it only where the next line starts.
         let parent = self.package_capture.as_ref().map(|rec| rec.file);
-        if parent.is_some() && self.cacheable_load == parent {
+        // A replay that reads a line no segment is over ([`Machine::replay_chain`]) leaves its load here too.
+        let around = parent.or_else(|| self.suspended.last().map(|load| load.file));
+        if around.is_some() && self.cacheable_load == around {
             self.unnoted(Self::end_cacheable_load);
         }
         self.cacheable_load = Some(id);
@@ -2774,8 +2891,11 @@ impl Machine<'_> {
             self.suspended.push(load);
             return;
         }
-        self.cacheable_load = Some(load.file);
-        self.guard.held = (std::mem::take(&mut self.guard.lines), std::mem::take(&mut self.guard.forks));
+        // The line read between two segments opened no load: this one never ended.
+        if self.cacheable_load != Some(load.file) {
+            self.cacheable_load = Some(load.file);
+            self.guard.held = (std::mem::take(&mut self.guard.lines), std::mem::take(&mut self.guard.forks));
+        }
         if let Some((end, _)) = self.replay_from(load, Some(mark.line), 0)
             && let Some(Frame::File { mouth, .. }) = self.input.last_mut()
         {
@@ -3017,9 +3137,6 @@ impl Machine<'_> {
         // one was recorded in another state: the line is recorded again, and the chain resumes
         // where it does ([`Recorder::until`]). Neither means the load is stale.
         if gap.is_some() && reason.is_none() {
-            if self.cacheable_load == Some(id) {
-                self.end_cacheable_load();
-            }
             let (file, name, site) = (id, name.to_string(), span);
             self.suspended.push(Suspended {
                 file,
@@ -3076,6 +3193,9 @@ impl Machine<'_> {
             lookups,
             seg_gaps: self.gaps.clone(),
             seg_vertices: NodeId(0),
+            seg_outputs: self.outputs.clone(),
+            seg_looks: self.list_looks(),
+            conds: Rc::clone(&self.conds),
             seg_call: None,
             seg_call_finished: false,
             seg_start: HashMap::default(),
@@ -3141,6 +3261,9 @@ impl Machine<'_> {
             if self.resolver.search_uncached(looked, *kind, base) != found {
                 return Err(format!("lookup changed: {looked}"));
             }
+        }
+        if let Some((name, _)) = node.written.iter().find(|(n, was)| self.written_digest(&self.outputs, n) != *was) {
+            return Err(format!("the run wrote otherwise: {name}"));
         }
         let reads = self.decode_reads(node).map_err(|e| format!("cannot decode it: {e}"))?;
         let here = |sym: Sym| node.names.get(sym.0 as usize).and_then(|n| self.out.interner.lookup(n));
@@ -3217,6 +3340,7 @@ impl Machine<'_> {
         for (looked, kind, _) in &node.lookups {
             let _ = self.resolver.resolve(looked, *kind, base);
         }
+        node.written.iter().for_each(|(name, _)| self.note_written(name));
         let Ok(reads) = self.decode_reads(node) else {
             return self.spoil_recording("a nested segment cannot be decoded");
         };
@@ -3416,7 +3540,8 @@ impl Machine<'_> {
             texts.into_iter().for_each(|sym| self.env.note_read(sym, ReadKind::Meaning));
             self.env.pause_reads(paused);
         }
-        if st.scalars.builder.0 != before.builder {
+        let ((modes, list, tail), now) = (st.scalars.builder.0, before.builder);
+        if modes != now.0 || list.is_some() && list != now.1 || tail.is_some() && tail != now.2 {
             return Err(("the lists differ", false));
         }
         // Texts the segment copied, as this run has them at segment start.
@@ -3984,7 +4109,16 @@ impl Machine<'_> {
             self.streams =
                 Rc::new(streams.iter().map(|(n, texts)| (*n, Rc::new(texts.iter().map(at).collect()))).collect());
             self.outputs = Rc::new(patched(&from.outputs, &lists.outputs).into_iter().collect());
-            self.pending = super::pending_of(&lists.pending);
+            self.pending = match &lists.held {
+                Some(held) if held.is_empty() => super::pending_of(&from.pending),
+                Some(held) => {
+                    let mut lists = from.pending.clone();
+                    lists.resize(lists.len().max(1), Vec::new());
+                    lists.iter_mut().for_each(|list| list.extend(held.iter().cloned()));
+                    super::pending_of(&lists)
+                }
+                None => super::pending_of(&lists.pending),
+            };
             self.env.aliases = patched(&from.aliases, &lists.aliases).into_iter().collect();
         }
         // Changes count from the load's start, like the scalars.
@@ -4227,6 +4361,7 @@ impl Machine<'_> {
         let _ = self.env.take_read_marks();
         let dirty = self.env.take_dirty();
         self.env.begin_segment();
+        let (outputs, looks) = (self.outputs.clone(), self.list_looks());
         let seg_start = self.env.carrying().into_iter().map(|sym| (sym, self.env.slot(sym).cloned())).collect();
         let Some(rec) = self.package_capture.as_mut() else { return };
         let assigned: Vec<Sym> =
@@ -4235,6 +4370,9 @@ impl Machine<'_> {
             rec.seg_prior.insert(sym, self.env.slot(sym).cloned());
         }
         rec.seg_start = seg_start;
+        rec.seg_outputs = outputs;
+        rec.seg_looks = looks;
+        rec.log.written.get_mut().clear();
         rec.seg_copies.clear();
         rec.marks = marks;
         rec.seg_gaps = seg_gaps;
@@ -4610,6 +4748,11 @@ impl Machine<'_> {
         if self.pressure > 0 {
             return self.spoil_recording(DEGRADED);
         }
+        // A `\fi` for an outer `\if` and another conditional in its place: no replay does that.
+        let outer = self.package_capture.as_ref().map(|rec| rec.conds.clone()).unwrap_or_default();
+        if !Rc::ptr_eq(&outer, &self.conds) && !self.conds.iter().take(outer.len()).eq(outer.iter()) {
+            return self.spoil_recording("it closed a conditional open around it");
+        }
         if matches!(self.input.last(), Some(Frame::File { mouth, .. }) if mouth.position().0 < mark.line)
             && let Some(Frame::File { mouth, .. }) = self.input.last_mut()
         {
@@ -4976,6 +5119,13 @@ impl Machine<'_> {
                             })
                             .collect();
                         defs.dedup();
+                        // A value set in a slot no definition had made: the sites it has where it is replayed.
+                        let bare = own.is_none_or(|own| own.is_empty())
+                            && bits & MEANING == 0
+                            && !self.env.written_part(*sym, ReadKind::Meaning);
+                        if defs.is_empty() && bare {
+                            defs.push(VRef::Before(*sym));
+                        }
                         defs
                     },
                     certain: b.certain,
@@ -5198,6 +5348,10 @@ impl Machine<'_> {
             .collect();
         lists.streams.extend(set.into_iter().map(|n| (n, streams.iter().find(|e| e.0 == n).and_then(|e| e.1.clone()))));
         lists.streams.sort_by_key(|e| e.0);
+        // Changed otherwise than by adding: the writes held are the state it began in.
+        if lists.held.is_none() {
+            self.note_held_writes();
+        }
         let lists = (rec.lists.as_ref() != Some(&lists)).then_some(lists);
         let identifying = self.identifying.map(|i| i as i64 - before.loads as i64);
         let scalars = Scalars {
@@ -5235,7 +5389,14 @@ impl Machine<'_> {
                 })
                 .collect(),
             last_named_cs: self.last_named_cs,
-            builder: (rec.before.builder, self.lists_state()),
+            builder: {
+                let looks = self.list_looks();
+                let looked = |(modes, list, tail): super::ListsState| {
+                    let [of_list, of_tail] = [0, 1].map(|i| looks[i] != rec.seg_looks[i]);
+                    (modes, list.filter(|_| of_list), tail.filter(|_| of_tail))
+                };
+                (looked(rec.before.builder), looked(self.lists_state()))
+            },
             names: self.names_out(&rec.before, site),
             errors: self.tex_errors,
             page: (
@@ -5424,6 +5585,8 @@ impl Machine<'_> {
                 (name.clone(), *kind, found.as_ref().map(|f| PathBuf::from(roots.encode(&f.display().to_string()))))
             })
             .collect();
+        let written = rec.log.written.borrow();
+        let written = written.iter().map(|name| (name.clone(), self.written_digest(&rec.seg_outputs, name))).collect();
         let steps = self.out.steps - m.steps;
 
         let encode = || Mode::Encode {
@@ -5454,6 +5617,7 @@ impl Machine<'_> {
             pseudo: self.pseudo_levels(),
             names,
             paths,
+            written,
             reads: Cow::Owned(reads.ok()?),
             effect: Cow::Owned(effect.ok()?),
         };
@@ -5689,6 +5853,7 @@ mod tests {
             lookups: Vec::new(),
             names: Texts::default(),
             paths: Vec::new(),
+            written: Vec::new(),
             pseudo: 0,
             reads: Cow::Owned(Vec::new()),
             effect: Cow::Owned(vec![steps as u8]),

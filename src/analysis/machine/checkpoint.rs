@@ -1862,7 +1862,17 @@ impl<'a> Checkpoints<'a> {
     fn analyze_at(&mut self, source: &str, path: Option<&Path>) -> Analysis {
         let (_run, _entered) = crate::analysis::budget::Run::start();
         let at = path.unwrap_or(Path::new(crate::project::overlay::NO_FILE));
-        let setup = Some((at.to_path_buf(), setup_key(self.cfg, source, at)));
+        let found = Machine::discovered(self.cfg, &Machine::base_of(path));
+        let key = setup_key(self.cfg, source, at, &found);
+        let mut analysis = self.analyze_in(source, path, (at.to_path_buf(), key));
+        // A run resumed holds the files the project had when its states were kept.
+        analysis.plugins.discovery = found;
+        analysis
+    }
+
+    /// [`Checkpoints::analyze_at`] in the `setup` the run has ([`setup_key`]).
+    fn analyze_in(&mut self, source: &str, path: Option<&Path>, setup: (PathBuf, u64)) -> Analysis {
+        let setup = Some(setup);
         // The last run's end depends on what its log saw: forgotten with the log.
         if setup != self.setup {
             (self.list, self.log, self.end) = (Vec::new(), Vec::new(), None);
@@ -2526,8 +2536,9 @@ fn first_changed_line(was: &str, now: &str) -> Option<u32> {
 }
 
 /// A hash of what a run reads before the document's first line, besides the configuration: the
-/// project around it, magic comments, the requested kernel, and a `%&` format line.
-pub(crate) fn setup_key(cfg: &Config, source: &str, path: &Path) -> u64 {
+/// project's build files, magic comments, the requested kernel, a `%&` format line, and what the run
+/// takes from the files `found` around it. Who serves a kept run puts today's `found` into it.
+pub(crate) fn setup_key(cfg: &Config, source: &str, path: &Path, found: &crate::plugins::Discovery) -> u64 {
     let base = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -2535,10 +2546,14 @@ pub(crate) fn setup_key(cfg: &Config, source: &str, path: &Path) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     // Not its folder, which the caller keys: a folder without build files is like any other.
     let project = crate::project::build_files::Project::discover_with(&base, &cfg.l3build);
-    format!("{:?}", (project.files, project.l3build)).hash(&mut hasher);
-    if cfg.plugins.discovery {
-        format!("{:?}", crate::plugins::discovery::scan_with(&base, cfg.limits.walkers(), cfg)).hash(&mut hasher);
+    // Of the files found: the source of a dumped format, by its name or a build command's, and the databases,
+    // searched for each name a document gives.
+    let commands = project.files.iter().flat_map(|f| &f.settings).map(|(_, value)| Some(value.as_str()));
+    for command in std::iter::once(None).chain(commands) {
+        format!("{:?}", crate::plugins::Preload::detect(source, command, &base, found)).hash(&mut hasher);
     }
+    found.bibliographies.hash(&mut hasher);
+    format!("{:?}", (project.files, project.l3build)).hash(&mut hasher);
     format!("{:?}", crate::plugins::magic::scan_with(source, &cfg.magic)).hash(&mut hasher);
     format!("{:?}", crate::plugins::Kernel::detect_job(source, &base)).hash(&mut hasher);
     format!("{:?}", crate::project::config::Profile::of_name(Some(path))).hash(&mut hasher);

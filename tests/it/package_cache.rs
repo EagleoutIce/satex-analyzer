@@ -897,6 +897,79 @@ fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     same_facts(&run_cold(&dir, &other), &warm);
 }
 
+/// Intuition: what a document did before a package is part of the package's key only as far as the
+/// package looks at it. Files the run writes, writes that wait for the shipout, the conditional the
+/// load stands in, the last item of the page and a parameter set before it assigns it are passed by:
+/// another document's cache serves. A package that asks for a written file, writes on, ships or asks
+/// for the level or the last item is read, and sees this document's state.
+/// Bug: each of the five keyed every package after it, so `\makeindex` between two packages rebuilt
+/// 24 of 38 packages of a thesis whose cache other documents had filled.
+#[test]
+fn the_state_a_package_passes_by_does_not_key_its_cache() {
+    // package text, the lines before and after its load, whether the plain document's cache serves,
+    // a macro and its body
+    let open = "\\immediate\\openout3=aside";
+    let read_back = "\\immediate\\closeout3 \\input{aside}";
+    let held = "\\immediate\\openout3=aside \\write3{\\def\\string\\held{yes}}";
+    let table: [(&str, &str, &str, &str, bool, &str, &str); 10] = [
+        ("quiet-file", "\\def\\M{q}", open, "", true, "M", "q"),
+        ("quiet-held", "\\def\\M{q}", "\\write3{held}", "", true, "M", "q"),
+        ("quiet-conditional", "\\def\\M{q}", "\\iftrue", "\\fi", true, "M", "q"),
+        ("quiet-tail", "\\def\\M{q}", "\\kern3pt", "\\edef\\N{\\the\\lastkern}", true, "N", "3.0pt"),
+        ("assigns", "\\parindent=5pt", "\\parindent=2pt", "\\edef\\N{\\the\\parindent}", true, "N", "5.0pt"),
+        (
+            "asks",
+            "\\def\\M{none}\n\\InputIfFileExists{aside}{}{}",
+            "\\immediate\\openout3=aside \\immediate\\write3{\\def\\string\\M{own}}\\immediate\\closeout3",
+            "",
+            false,
+            "M",
+            "own",
+        ),
+        ("writes", "\\immediate\\write3{\\def\\string\\M{line}}", open, read_back, false, "M", "line"),
+        ("ships", "\\shipout\\hbox{x}", held, read_back, false, "held", "yes"),
+        ("level", "\\edef\\M{\\the\\currentiflevel}", "\\iftrue", "\\fi", false, "M", "*"),
+        ("last-item", "\\edef\\M{\\the\\lastkern}", "\\kern3pt", "", false, "M", "3.0pt"),
+    ];
+    for (name, text, before, after, serves, sym, body) in table {
+        let dir = project(&format!("passed-{name}"));
+        std::fs::write(dir.join("passer.sty"), format!("\\ProvidesPackage{{passer}}\n{text}\n")).expect("passer.sty");
+        let document = |before: &str, after: &str| {
+            format!(
+                "\\documentclass{{article}}\n{before}\n\\usepackage{{passer}}\n{after}\n\\begin{{document}}x\\end{{document}}\n"
+            )
+        };
+        assert_eq!(served(&run(&dir, &document("", "")), "passer"), Some(false), "{name}: the first run stores");
+        let other = document(before, after);
+        let (warm, cold) = (run(&dir, &other), run_cold(&dir, &other));
+        assert_eq!(served(&warm, "passer"), Some(serves), "{name}: {:?}", warm.package_caches);
+        same_facts(&cold, &warm);
+        let found = crate::support::last_body(&warm, sym).replace(' ', "");
+        assert_eq!(found, crate::support::last_body(&cold, sym).replace(' ', ""), "{name}");
+        assert!(body == "*" || found == body, "{name}: \\{sym} is {found}");
+        // Kept for both: neither document's state takes the other's place.
+        for source in [document("", ""), other] {
+            assert_eq!(served(&run(&dir, &source), "passer"), Some(true), "{name}: kept for both documents");
+        }
+    }
+}
+
+/// Intuition: a `\\fi` in a package closes whatever conditional is open around the load, so its cache
+/// holds only where the same ones are. Served across the two, the `\\iftrue` of the document would stay
+/// open, or an extra `\\fi` go unsaid.
+#[test]
+fn a_package_that_closes_a_conditional_around_it_is_not_served_past_that() {
+    let dir = project("closes");
+    std::fs::write(dir.join("closer.sty"), "\\ProvidesPackage{closer}\n\\def\\A{a}\n\\fi\n\\def\\M{q}\n")
+        .expect("closer.sty");
+    let document = |open: &str| {
+        format!("\\documentclass{{article}}\n{open}\n\\usepackage{{closer}}\n\\begin{{document}}x\\end{{document}}\n")
+    };
+    for source in [document(""), document("\\iftrue"), document("\\iftrue\\iftrue"), document("")] {
+        same_facts(&run_cold(&dir, &source), &run(&dir, &source));
+    }
+}
+
 /// Intuition: the `\\write18` access is state only for a package that asks for it. A build file
 /// granting it (`-shell-escape` in a latexmkrc) is no reason to read every package again: the
 /// cache serves the load, and reports as a read does. The one package that tests `\\pdfshellescape`
@@ -2801,15 +2874,22 @@ fn a_package_whose_lua_holds_a_register_number_is_not_served_where_it_moves() {
 }
 
 /// Intuition: a random number, the environment and a run cut by a limit are not the same again, so a load that
-/// uses one is kept only up to the line before and read on from there in each run. Pins a replay of a draw
-/// the run did not make.
+/// uses one is kept only up to the line before and read on from there in each run. A variable `lua.environment`
+/// withholds is unknown in every run, so its load is no such case, and a run that may see it is keyed apart.
+/// Pins a replay of a draw the run did not make.
 #[test]
 fn a_package_whose_lua_is_not_the_same_again_is_never_served() {
     if !installed() {
         return;
     }
-    for chunk in ["kept = math.random(100)", "kept = os.getenv('HOME')", "while true do kept = 1 end"] {
-        let (dir, cfg) = lua_project("lua-refused", &format!("\\directlua{{{chunk}}}"));
+    let shown = "kept = os.getenv('HOME')";
+    for chunk in ["kept = math.random(100)", "kept = os.getenv('LANG')", shown, "while true do kept = 1 end"] {
+        let (dir, mut cfg) = lua_project("lua-refused", &format!("\\directlua{{{chunk}}}"));
+        if chunk == shown {
+            // what a run that may not see it stored is no answer for one that may
+            analyze(&dir, &lua_document(""), &cfg);
+            cfg.lua.environment.push("HOME".into());
+        }
         for _ in 0..3 {
             let run = analyze(&dir, &lua_document(""), &cfg);
             assert_ne!(cache_state(&run, "luapkg"), Some("cached"), "{chunk}: {:?}", run.package_caches);

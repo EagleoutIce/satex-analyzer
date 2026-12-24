@@ -1404,6 +1404,7 @@ impl Machine<'_> {
             // An `\else` after a test's true arm, or an `\else` or `\or` after a case's arm: the rest
             // up to `\fi` is passed (§ 500).
             P::Else | P::Or => {
+                self.note_conds(true);
                 let ors = match self.conds.last().map(|c| c.limit) {
                     Some(CondLimit::Else) if p == P::Else => false,
                     Some(CondLimit::Or) => true,

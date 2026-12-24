@@ -69,9 +69,9 @@ impl Machine<'_> {
         // A penalty in a horizontal list breaks a line, not the list (§ 1103).
         let forced = matches!(item, Item::Penalty(p) if p.is_none_or(|p| p <= EJECT_PENALTY));
         if matches!(item, Item::Unknown) || forced && self.mode.meets(Modes::ANY_VERTICAL) {
-            self.material |= BREAKS;
+            *self.material |= BREAKS;
         }
-        self.material |=
+        *self.material |=
             if matches!(item, Item::Box(_) | Item::Rule { .. } | Item::Unknown) { MATERIAL | BOXED } else { MATERIAL };
         if self.mode.meets(Modes::VERTICAL) {
             self.page_so_far_moved(false);
@@ -81,7 +81,7 @@ impl Machine<'_> {
                 let waiting = self.fixed_engine_int("page.shrink").unwrap_or(0);
                 self.set_engine("page.shrink", Value::Int(waiting + 1), true);
             }
-            self.main_tail = match (self.mode == Modes::VERTICAL, &item) {
+            *self.main_tail = match (self.mode == Modes::VERTICAL, &item) {
                 (false, _) | (_, Item::Unknown | Item::Glue(_, None)) => Last::UNKNOWN,
                 (_, Item::Glue(w, spec)) => Last::Glue(*w, *spec, false),
                 (_, Item::Kern(Some(k))) => Last::Kern(*k),
@@ -90,13 +90,13 @@ impl Machine<'_> {
                 _ => Last::Other,
             };
             // § 669: a box sets the depth, glue and kerns clear it.
-            self.main_depth = match (self.mode == Modes::VERTICAL, &item) {
+            *self.main_depth = match (self.mode == Modes::VERTICAL, &item) {
                 (false, _) | (_, Item::Unknown) => Dim::ANY,
                 (_, Item::Box([_, _, d])) => *d,
                 (_, Item::Rule { depth: Some(Some(d)), .. }) => Dim::exact(*d),
                 (_, Item::Rule { .. }) => Dim::ANY,
                 (_, Item::Glue(..) | Item::Kern(_)) => Dim::exact(0),
-                (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) => self.main_depth,
+                (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) => *self.main_depth,
             };
         }
         // tex.web § 1001: the page's first box gets `\topskip` glue. A whatsit before it is a legal break (§ 973).
@@ -681,7 +681,7 @@ impl Machine<'_> {
     /// unknown number character `c` (typed digits).
     pub(crate) fn append_chars(&mut self, c: u32, count: (u32, u32)) {
         self.spaces_followed();
-        self.material = MATERIAL | BOXED;
+        *self.material = MATERIAL | BOXED;
         // Lines a paragraph breaks into are boxes: a character outside a box reaches the page.
         self.touch_page();
         if self.natural.is_none() {

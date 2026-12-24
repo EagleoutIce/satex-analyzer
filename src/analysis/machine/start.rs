@@ -268,6 +268,7 @@ impl<'a> Machine<'a> {
             outer_calls_used: Default::default(),
             recent_sites_used: Default::default(),
             shell_escape_used: Default::default(),
+            state_used: Default::default(),
             stream_writes: 0,
             streams_written: Rc::default(),
             outputs: Rc::default(),
@@ -452,7 +453,7 @@ impl<'a> Machine<'a> {
             ending_output: false,
             probe: None,
             command_text: None,
-            material: 0,
+            material: Default::default(),
             page_touched: false,
             page_grew: false,
             // tex.web § 991: the job starts with an empty page.
@@ -465,8 +466,8 @@ impl<'a> Machine<'a> {
                 n.para.items = Some(0);
                 n
             })),
-            main_tail: crate::engine::mode::Last::UNKNOWN,
-            main_depth: crate::engine::mode::Dim::ANY,
+            main_tail: crate::engine::mode::Looked::new(crate::engine::mode::Last::UNKNOWN),
+            main_depth: crate::engine::mode::Looked::new(crate::engine::mode::Dim::ANY),
             wild: Wild::default(),
             trace_full: false,
             traced: 0,
@@ -1301,6 +1302,14 @@ impl<'a> Machine<'a> {
         Some((at, Some(text)))
     }
 
+    /// What the project around `base` holds, empty where discovery is off.
+    pub(crate) fn discovered(cfg: &Config, base: &Path) -> crate::plugins::Discovery {
+        match cfg.plugins.discovery {
+            true => crate::plugins::discovery::scan_with(base, cfg.limits.walkers(), cfg),
+            false => Default::default(),
+        }
+    }
+
     /// The directory a run of the file at `path` reads from. `-f doc.tex`
     /// has an empty parent, not a missing one, so the filter is what keeps
     /// a bare name rooted at the working directory.
@@ -1385,9 +1394,7 @@ impl<'a> Machine<'a> {
         if kind.is_package() {
             m.catcodes.at_letter(true);
         }
-        if m.cfg.plugins.discovery {
-            m.out.plugins.discovery = crate::plugins::discovery::scan_with(&m.base, m.cfg.limits.walkers(), &m.cfg);
-        }
+        m.out.plugins.discovery = Self::discovered(&m.cfg, &m.base);
         m.read_plugins(source, path);
         // `Plugins::resolve` ran before the source was read, so a magic
         // comment may have named a different engine than the table installed

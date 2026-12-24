@@ -3556,7 +3556,7 @@ impl Machine<'_> {
         if x.parted_by != y.parted_by {
             x.parted_by = None;
         }
-        x.material |= y.material;
+        *x.material |= *y.material;
         Self::join_call_recs(&mut x.call_recs, &y.call_recs);
         x.learn_forks = x.learn_forks.max(y.learn_forks);
         x.approximated |= y.approximated;
@@ -3583,6 +3583,7 @@ impl Machine<'_> {
         x.page_touched |= y.page_touched;
         x.page_grew |= y.page_grew;
         // The files may hold what either path wrote (tex.web § 1370).
+        self.note_parted(&x.outputs, &y.outputs, &x.pending, &y.pending);
         x.outputs = super::join_outputs(&x.outputs, &y.outputs, usize::from(self.limits.meaning_set));
         x.pending = super::join_pending(&x.pending, &y.pending, usize::from(self.limits.meaning_set));
         // A word still being set on one path and finished on the other: settle
@@ -3605,8 +3606,8 @@ impl Machine<'_> {
                 n.para.along = crate::engine::mode::Dim::ANY;
             }
         }
-        x.main_tail = x.main_tail.merge(y.main_tail);
-        x.main_depth =
+        *x.main_tail = x.main_tail.merge(*y.main_tail);
+        *x.main_depth =
             crate::engine::mode::Dim::range(x.main_depth.lo.min(y.main_depth.lo), x.main_depth.hi.max(y.main_depth.hi));
         // The length of the list a pass built is state like a binding. A join
         // that grew it (a page with one more rule) runs another pass, so the

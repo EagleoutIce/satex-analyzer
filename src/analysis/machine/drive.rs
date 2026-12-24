@@ -500,6 +500,7 @@ impl<'a> Machine<'a> {
 
     #[cold]
     fn progress_due(&mut self, steps: u64) {
+        crate::caches::format::still_building();
         // Progress shows regardless of `--verbose`: of the one-time caching
         // work, or else of the document. A written line replayed for what
         // it names is no part of that.
@@ -692,7 +693,11 @@ impl<'a> Machine<'a> {
         // What the run writes is listed in `written` only once it ends.
         let (path, main) = (self.out.file_path(file), self.out.file_path(self.out.main_file));
         let dir = crate::project::paths::dir_of(main.unwrap_or(Path::new("")));
-        self.out.project_file(file) && !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name, p)))
+        if !self.out.project_file(file) {
+            return false;
+        }
+        self.note_outputs();
+        !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name, p)))
     }
 
     /// Notes the lines every file being read has read to their end so far.
@@ -1097,6 +1102,9 @@ impl<'a> Machine<'a> {
             }
         }
         let n = self.conds.len();
+        if lost > 0 {
+            self.note_conds(false);
+        }
         if lost == 0 || n == 0 {
             return;
         }

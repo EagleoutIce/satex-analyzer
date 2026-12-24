@@ -232,13 +232,22 @@ fn own(path: &Path, asked: Asked) -> bool {
     asked == Asked::Own || !matches!(asked, Asked::Variable | Asked::Zone) && holds(path)
 }
 
+/// Notes a question in the logs that are open. Its print is taken before a log is held: taking it may ask in turn.
 fn push(path: &Path, asked: Asked, print: impl FnOnce() -> u64) {
-    let print = std::cell::LazyCell::new(print);
-    let read = || Read { path: path.to_path_buf(), asked, print: *print };
-    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && own(path, asked) {
-        OWN.set(true);
+    let logged = LOG.with_borrow(Option::is_some);
+    let outside = recording() && !own(path, asked);
+    if !logged && !outside {
+        return;
     }
-    if recording() && !own(path, asked) {
+    let print = print();
+    let read = || Read { path: path.to_path_buf(), asked, print };
+    if logged {
+        LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
+        if own(path, asked) {
+            OWN.set(true);
+        }
+    }
+    if outside {
         OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
     }
 }
@@ -624,6 +633,34 @@ mod tests {
     /// Intuition: a resumed run asks about every file it read, and a name no entry has is told apart
     /// without resolving its directory (`held_key`). Pins that a same-named file elsewhere is not held,
     /// while every spelling of the held file is.
+    /// Intuition: every question a run asks of the disk is noted while it is recorded, so each is asked here with
+    /// both logs open. Bug pinned: the print of `other_case` asked in turn while the log was held, and every
+    /// document with a missing `\input` ended in "satex hit a bug".
+    #[test]
+    fn every_question_may_be_asked_while_a_run_is_recorded() {
+        let dir = scratch("asked-recorded");
+        std::fs::write(dir.join("Mark.tex"), "x").unwrap();
+        let recorder = Recorder::start();
+        log(true);
+        for path in [dir.join("Mark.tex"), dir.join("mark.tex"), dir.join("none.tex"), dir.clone()] {
+            probed_own(&path);
+            probed(&path);
+            (is_file(&path), exists(&path), sized(&path), len(&path));
+            walked(&path);
+            other_case(&path);
+            folders(&path);
+            dated(&path);
+            (read_to_string(&path).ok(), read_bytes(&path).ok(), peek(&path));
+        }
+        variable("PATH");
+        zone();
+        let asked = log(false);
+        assert!(asked.iter().any(|r| r.asked == Asked::OtherCase), "{asked:?}");
+        let outside = recorder.reads();
+        assert!(asked.iter().chain(&outside).all(Read::holds), "nothing changed meanwhile");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_file_named_like_no_entry_is_told_apart_and_the_entry_still_found() {
         let dir = scratch("named");

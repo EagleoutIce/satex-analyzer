@@ -17,7 +17,8 @@ impl Machine<'_> {
         let unlist = matches!(p, Primitive::Typeset(crate::engine::builtins::Typeset::Plain));
         let taken = unlist && self.page_took_all();
         // § 1105: `\unskip` takes waiting glue back before the page builder sees it (§ 1004).
-        if let (true, crate::engine::mode::Last::Glue(_, Some(g), _)) = (unlist, self.main_tail)
+        if unlist
+            && let crate::engine::mode::Last::Glue(_, Some(g), _) = *self.main_tail
             && self.mode == crate::engine::mode::Modes::VERTICAL
             && crate::engine::mode::infinite_shrink(&g)
             && self.name(self.env.identity(by)) == "unskip"
@@ -52,7 +53,7 @@ impl Machine<'_> {
             || matches!(p, Primitive::Mode(cmd) if cmd != crate::engine::builtins::ModeCmd::Par)
         {
             use crate::engine::builtins::PdfOp;
-            self.material |= match p {
+            *self.material |= match p {
                 // Objects and settings add no node (pdfTeX manual).
                 Primitive::Pdf(PdfOp::Object | PdfOp::Variable) => 0,
                 // Glue, kerns and penalties are no box (§ 1000). Whatsits are not counted either.
@@ -96,7 +97,9 @@ impl Machine<'_> {
         if p == Primitive::DimenParameter {
             let which = self.env.identity(by);
             let (prevdepth, boxmaxdepth) = (self.intern("prevdepth"), self.intern("boxmaxdepth"));
-            if let Some(n) = &mut *self.natural {
+            if (which == prevdepth || which == boxmaxdepth)
+                && let Some(n) = &mut *self.natural
+            {
                 n.prior |= which == prevdepth;
                 n.capped |= which == boxmaxdepth;
             }

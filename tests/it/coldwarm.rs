@@ -26,7 +26,11 @@ pub fn said(analysis: &Analysis) -> Vec<String> {
         .expansions
         .iter()
         .map(|e| format!("use|{}|{}|{}|{:?}|{:?}", name(e.name), at(analysis, e.span), e.count, e.meaning, e.mode));
-    let occurrences = f.occurrences.iter().map(|o| format!("occ|{:?}|{}|{}", o.kind, o.key, at(analysis, o.span)));
+    let from = |span: Option<_>| span.map_or("-".into(), |s| at(analysis, s));
+    let occurrences = f.occurrences.iter().map(|o| {
+        let places = [o.expanded, o.call.map(|c| c.1), o.site.map(|s| s.1)].map(from).join("|");
+        format!("occ|{:?}|{}|{}|{places}", o.kind, o.key, at(analysis, o.span))
+    });
     let summary = [format!("steps|{}", analysis.tex_steps()), format!("typeset|{}", analysis.typeset)];
     diagnostics.chain(defs).chain(uses).chain(occurrences).chain(summary).collect()
 }
@@ -208,6 +212,49 @@ fn a_let_copy_of_a_cached_definition_replays_kept_calls_built_and_served() {
     let served = Machine::analyze(text, Some(&main), &cfg);
     assert_eq!(difference(&said(&built), &said(&served)), "", "packages built vs served");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first run that reads an outer package reads its nested ones too, so no segment is stored over the
+/// line that loads them. The next run reads that line between two served parts, and must take what it
+/// says there to the same call.
+/// Pins: before the nested load the served run had already forgotten the document's `\usepackage`, so
+/// `expanded` was null for what the line itself did (`\RequirePackage`'s `\makeatletter`).
+#[test]
+fn a_line_read_between_served_parts_names_the_same_calls() {
+    let deep = "\\RequirePackage{leaf}\n\\def\\midmade{}\n";
+    for (tag, outer) in [
+        ("first", "\\RequirePackage{mid}\n\\catcode`\\!=13\n"),
+        ("later", "\\def\\before{}\n\\catcode`\\|=13\n\\RequirePackage{mid}\n\\catcode`\\!=13\n"),
+        ("two", "\\def\\before{}\n\\RequirePackage{mid}\\RequirePackage{side}\n\\catcode`\\!=13\n"),
+    ] {
+        // Outside the document's folder, so that the project's last call stays `\\usepackage`.
+        let dir = crate::support::tmp_root().join(format!("coldwarm-between-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (doc, lib) = (dir.join("doc"), dir.join("lib"));
+        std::fs::create_dir_all(&doc).unwrap();
+        std::fs::create_dir_all(&lib).unwrap();
+        for (name, text) in
+            [("outer", outer), ("mid", deep), ("side", deep), ("leaf", "\\def\\leafmade{}\n\\catcode`\\?=13\n")]
+        {
+            std::fs::write(lib.join(format!("{name}.sty")), text).unwrap();
+        }
+        let text = "\\documentclass{article}\n\\usepackage{outer}\n\\begin{document}\nx\n\\end{document}\n";
+        let main = doc.join("main.tex");
+        std::fs::write(&main, text).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.search_paths.push(lib);
+        cfg.cache.dir = Some(dir.join("cache"));
+        crate::support::seed_kernel(&cfg);
+        cfg.cache.document = false;
+        let runs = [(); 3].map(|()| said(&Machine::analyze(text, Some(&main), &cfg)));
+        let place = |row: &&String| row.starts_with("occ|Catcode|@|") && row.contains("outer.sty");
+        let first = runs[0].iter().find(place).expect("the line that loads the package changes `@`");
+        assert!(first.contains("main.tex:2:1"), "{tag}: {first}");
+        for (n, run) in runs.iter().enumerate().skip(1) {
+            assert_eq!(difference(&runs[0], run), "", "{tag}: read against run {n} from the cache");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// A build reruns the document from a checkpoint of its first run, but the Lua state has gone on to

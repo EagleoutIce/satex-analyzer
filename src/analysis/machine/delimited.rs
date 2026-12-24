@@ -352,7 +352,11 @@ impl<'a> Machine<'a> {
                     unknown_at = unknown_at.or(Some(out.len()));
                 }
             }
-            if nesting.feed(self.cond_prim(t)).is_some()
+            let closes = nesting.feed(self.cond_prim(t)).is_some();
+            if closes {
+                self.note_conds(true);
+            }
+            if closes
                 && !self.conds.is_empty()
                 && let Some(k) = joined_at.or(unknown_at)
             {

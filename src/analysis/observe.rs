@@ -952,7 +952,7 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
     // no `\@auxout` opens, so a fragment's writes there stand for `.aux` lines, as a
     // probe's do (it starts where the run ended, its files closed). A package writing
     // to a closed stream (`\typeout` to `\@unused`) only logs.
-    match m.stream_files.get(&stream).cloned() {
+    match m.stream_file(stream).cloned() {
         Some(file) => {
             m.out.facts.written_files.insert(file);
         }

@@ -350,6 +350,57 @@ fn a_project_file_is_looked_for_on_one_path() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a run takes little from the files around its document: the build files, the source of a dumped
+/// format, the databases. Any other file that comes leaves the stored run and the states kept of it standing, and
+/// the served run lists the files there are now.
+/// Bug pinned: the key held the whole listing, so one new `.tex` in the folder threw both away.
+#[test]
+fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
+    if !installed() {
+        return;
+    }
+    let bib = "@misc{k, title={T}, author={A}, year={2000}}\n";
+    let formatted = "%&own\n\\begin{document}\nx\n\\end{document}\n";
+    let plain = "\\documentclass{article}\n\\begin{document}\nx\n\n\\cite{k}\\bibliography{refs}\n\\end{document}\n";
+    let sub = "\\documentclass{article}\n\\begin{document}\ny\n\\end{document}\n";
+    // the document, the file that comes, its text, and whether the runs stand
+    let cases = [
+        ("other", plain, "other.tex", sub, true),
+        ("chapter", plain, "parts/chapter.tex", "Text.\n", true),
+        ("package", plain, "parts/a.sty", "\\def\\a{}\n", true),
+        // satex's own folder is no part of the project, whatever it is named like
+        ("cached", plain, "cache/index/refs.bib", bib, true),
+        ("database", plain, "parts/refs.bib", bib, false),
+        ("engine", plain, "latexmkrc", "$pdf_mode = 4;\n", false),
+        ("format", formatted, "parts/own.tex", "\\documentclass{article}\n\\endofdump\n", false),
+    ];
+    for (name, source, came, text, stands) in cases {
+        let dir = project(&format!("beside-{name}"));
+        let cfg = config(&dir);
+        let doc = dir.join("doc.tex");
+        let put = |text: &str| {
+            std::fs::create_dir_all(dir.join(came).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(came), text).unwrap();
+        };
+        // the folder stands before, so that only the file comes
+        put("");
+        std::fs::remove_file(dir.join(came)).unwrap();
+        assert!(!served(&analyze(&doc, source, &cfg)), "{name}: a first run");
+        let mut kept = satex::analysis::machine::Checkpoints::new(&cfg);
+        kept.analyze(source, &doc);
+        put(text);
+        let second = analyze(&doc, source, &cfg);
+        assert_eq!(served(&second), stands, "{name}: the stored run");
+        let again = kept.analyze(source, &doc);
+        assert_eq!(kept.ran.0 == 0, stands, "{name}: the states kept in the process ran {:?}", kept.ran);
+        let listed = |a: &Analysis| format!("{:?}", a.plugins.discovery);
+        assert_eq!(listed(&second), listed(&again), "{name}");
+        let shown = !came.starts_with("cache/");
+        assert_eq!(listed(&second).contains(came), shown, "{name}: the files there are now");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// Intuition: `limits.seconds` ends a build between two runs when another run as long as the last
 /// would not fit. How many runs a build takes then depends on the machine's load, and each count is
 /// another state of the build. `--stats-json` names the limit that stopped it, so a benchmark does not
@@ -1356,7 +1407,10 @@ fn a_package_probe_is_kept_between_processes() {
     assert_eq!(warm, cold, "the kept verdicts give other findings");
     // A file the probe looked for and now finds: the project's own xcolor.
     std::fs::write(dir.join("xcolor.sty"), "\\ProvidesPackage{xcolor}\n").expect("the package");
-    assert!(lint().1 > 0, "a kept verdict outlived a file its run looked for");
+    let (own, own_probes) = lint();
+    assert!(own_probes > 0, "a kept verdict outlived a file its run looked for");
+    // color's `\textcolor` is still there, the project's xcolor has none.
+    assert!(own.contains("load `color`") && !own.contains("load `xcolor`"), "{own}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1407,12 +1461,14 @@ fn a_package_installed_since_is_found_by_a_resumed_run() {
     let tree = Tree::new("installed-since");
     let lint = |word: &str| {
         let body: String = (0..400).map(|i| format!("\\count1={i} \\advance\\count1 1 \\relax\n")).collect();
-        let head = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\input mark\n\\mark\n";
+        // without the file, `\mark` is TeX's own and takes a text
+        let head = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\input mark\n\\mark{}\n";
         std::fs::write(tree.0.join("doc.tex"), format!("{head}{body}{word}\n\\end\n")).unwrap();
         said(&mut in_tree(&tree.0, &["--set", "texmf.bundle=texmf", "-vv", "lint", "-f", "doc.tex"]))
     };
-    let missing = |out: &str| out.contains("mark.tex") && !out.contains("fromlatex");
-    assert!(missing(&lint("one")));
+    let missing = |out: &str| out.contains("C039") && !out.contains("fromlatex");
+    let first = lint("one");
+    assert!(missing(&first), "{first}");
     let resumed = lint("two");
     assert!(missing(&resumed) && resumed.contains("resuming at"), "nothing installed, the states stand: {resumed}");
     tree.put("latex/base", "fromlatex");
@@ -1616,20 +1672,21 @@ fn a_run_built_on_earlier_parts_stands_on_their_reads() {
 }
 
 /// Intuition: what a run asks of the process is an input like a file. Bug pinned: Lua's `os.getenv` answered from
-/// the stored run whatever the variable was, and so did the search path of the bibliography.
+/// the stored run whatever the variable was, and so did the search path of the bibliography. The variable is one
+/// `lua.environment` shows.
 #[test]
 fn a_variable_a_run_asked_for_is_part_of_what_it_stands_on() {
     if !installed() {
         return;
     }
     let dir = project("variable");
-    let text = "\\documentclass{article}\n\\directlua{if os.getenv('ZZFLAG') then tex.print('\\string\\\\zzflagged') end}\n\
+    let text = "\\documentclass{article}\n\\directlua{if os.getenv('LC_ZZFLAG') then tex.print('\\string\\\\zzflagged') end}\n\
                 \\begin{document}x\\end{document}\n";
     std::fs::write(dir.join("main.tex"), text).unwrap();
     let lint = |flag: Option<&str>, other: &str| {
         let mut cmd = crate::support::satex();
         cmd.args(["--set", "engine=luatex", "-v", "lint", "-f", "main.tex"]).env("ZZOTHER", other);
-        flag.map(|f| cmd.env("ZZFLAG", f));
+        flag.map(|f| cmd.env("LC_ZZFLAG", f));
         said(cmd.env("SATEX_CACHE", dir.join("cache")).current_dir(&dir))
     };
     assert!(!lint(None, "1").contains("zzflagged"));
@@ -1640,8 +1697,11 @@ fn a_variable_a_run_asked_for_is_part_of_what_it_stands_on() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a document is run from its own folder, wherever satex was started. Bug pinned: the folder satex
-/// was started in was part of the key, so a lint from the repository and one from the chapter ran it anew.
+/// Intuition: a document is run from its own folder, wherever satex was started. A run says the names of files as
+/// the document's was given, so one named in full serves every folder, one named from a folder serves that folder,
+/// and the two stand beside each other. Bugs pinned: the folder satex was started in was part of the key, so an
+/// editor's document ran anew for each; a shell's run (`-f main.tex`) and an editor's (the full path) took each
+/// other's place, and each ran anew after the other.
 #[test]
 fn a_stored_run_is_served_from_every_folder() {
     let dir = project("folders");
@@ -1652,8 +1712,14 @@ fn a_stored_run_is_served_from_every_folder() {
         cmd.args(["--no-packages", "--no-classes", "--set", "load.format=false", "-v", "lint", "-f", name]);
         said(cmd.env("SATEX_CACHE", dir.join("cache")).current_dir(from))
     };
-    assert!(lint(&dir, "main.tex").contains("document cache not used"));
-    let served = lint(&dir.join("sub"), "../main.tex");
-    assert!(!served.contains("document cache not used"), "{served}");
+    let full = dir.join("main.tex").display().to_string();
+    let sub = dir.join("sub");
+    let kept = |said: String| !said.contains("document cache not used");
+    assert!(!kept(lint(&dir, &full)), "the first run of the full name");
+    assert!(kept(lint(&sub, &full)), "the full name from another folder");
+    assert!(!kept(lint(&dir, "main.tex")), "the first run of the name from its folder");
+    assert!(kept(lint(&dir, "main.tex")), "the name from its folder again");
+    assert!(kept(lint(&dir, &full)), "the full name, after a run of the other");
+    assert!(!kept(lint(&sub, "../main.tex")), "this run's names start with `../`");
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -123,7 +123,7 @@ impl Machine<'_> {
     /// correction, nothing where the tail is no character or ligature. In math it is a kern of 0.
     pub(super) fn italic_correction(&mut self) {
         crate::analysis::observe::close_overhang(self);
-        self.material = MATERIAL | BOXED;
+        *self.material = MATERIAL | BOXED;
         self.end_word();
         if self.mode.within(Modes::ANY_MATH) {
             return self.append_item(Item::Kern(Some(0)));
@@ -303,7 +303,9 @@ impl Machine<'_> {
 
     pub(crate) fn forget_main_tail(&mut self, p: crate::engine::builtins::Primitive) {
         use crate::engine::builtins::Primitive as P;
-        if !self.mode.meets(Modes::VERTICAL) || matches!(self.main_tail, Last::Unknown(_)) {
+        // An unknown tail stays so, which a load being recorded still does to a known one.
+        let unknown = matches!(self.main_tail.peek(), Last::Unknown(_)) && !self.recording_load();
+        if !self.mode.meets(Modes::VERTICAL) || unknown {
             return;
         }
         use crate::engine::tex::RegKind as K;
@@ -351,8 +353,8 @@ impl Machine<'_> {
                 | P::Mode(ModeCmd::Vertical(crate::engine::builtins::Material::Glue | crate::engine::builtins::Material::Fil(_)))
             );
         if !quiet && !self.appends_nothing(p) {
-            self.main_tail = Last::UNKNOWN;
-            self.main_depth = Dim::ANY;
+            *self.main_tail = Last::UNKNOWN;
+            *self.main_depth = Dim::ANY;
         }
     }
 
@@ -461,7 +463,7 @@ impl Machine<'_> {
         // The main vertical list: its last item, whether or not the page builder took it.
         // A penalty may have been the page break, 10000 (tex.web § 1013): `\lastpenalty` stays unknown.
         if self.mode == Modes::VERTICAL {
-            return match (removed, self.main_tail) {
+            return match (removed, *self.main_tail) {
                 (Removed::Penalty, Last::Penalty(_) | Last::Unknown(_)) => None,
                 (_, tail) => tail.reads().value(removed),
             };

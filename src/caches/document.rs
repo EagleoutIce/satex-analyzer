@@ -9,7 +9,7 @@
 //! starts from files on disk. It ends when a run writes what it read, the same test as for a
 //! build from nothing, mostly after one run.
 
-use crate::analysis::machine::{Analysis, BuildPending, Unfinished};
+use crate::analysis::machine::{Analysis, BuildPending, Machine, Unfinished};
 use crate::caches::distribution::Installation;
 use crate::caches::format::{self, Digest};
 use crate::project::config::{Clock, Config};
@@ -74,8 +74,9 @@ fn own_name(name: &str) -> bool {
 }
 
 /// `document-⟨file name⟩-⟨hash of the whole path and the settings⟩.postcard`: one per document and settings, so a
-/// query and a lint keep their runs beside each other, named so a listing can say which. Each file docstrip
-/// makes of a `.dtx` (`load.product`) is a document of its own.
+/// query and a lint keep their runs beside each other, and so do a shell and an editor that name the document
+/// otherwise. Named so a listing can say which. Each file docstrip makes of a `.dtx` (`load.product`) is a
+/// document of its own.
 fn file_for(dir: &Path, absolute: Option<&Path>, product: &str, settings: u64) -> PathBuf {
     let name = absolute.and_then(Path::file_name).map_or("text".into(), |n| n.to_string_lossy());
     let name = if product.is_empty() { name.into_owned() } else { format!("{name}-{product}") };
@@ -145,15 +146,23 @@ pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
 /// server's rule, `lsp::output_fresh`). Not set, every edit makes a run.
 pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 
-/// The cache directory, the document's path, the key of the settings, and the whole key a run of `source` at
-/// `path` is stored under, which leaves the text out. `None`: nothing is served or stored. `anywhere`: a run that
+/// Where a run is stored.
+struct Slot {
+    /// The cache directory.
+    dir: PathBuf,
+    /// The document's path.
+    document: Option<PathBuf>,
+    /// The key of the settings, and of the folder a relative name is given from.
+    settings: u64,
+    /// The files of the project now: a served run gets them, its key holds only what a run takes of them.
+    found: crate::plugins::Discovery,
+    /// The whole key, which leaves the text out.
+    key: Digest,
+}
+
+/// The slot of a run of `source` at `path`. `None`: nothing is served or stored. `anywhere`: a run that
 /// is the same from any folder ([`folder_free`]).
-fn slot(
-    source: &str,
-    path: Option<&Path>,
-    cfg: &Config,
-    anywhere: bool,
-) -> Option<(PathBuf, Option<PathBuf>, u64, Digest)> {
+fn slot(source: &str, path: Option<&Path>, cfg: &Config, anywhere: bool) -> Option<Slot> {
     use crate::project::overlay;
     // `satex cache build` prepares packages; another run's files in the overlay
     // (`lint --fix`, the language server) are no input a key holds. `--stats`
@@ -165,19 +174,20 @@ fn slot(
     let dir = crate::caches::format::cache_dir(cfg)?;
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let settings = cfg.analysis_key();
+    // Only a text without a file, or one named from here, is run from here.
+    let here = (!anywhere && path.is_none_or(Path::is_relative)).then(|| std::env::current_dir().ok());
     let mut key = Digest::new();
-    key.put(&(
-        VERSION,
-        format::cache_key(),
-        &absolute,
-        // Only a text without a file, or one named from here, is run from here.
-        (!anywhere && path.is_none_or(Path::is_relative)).then(|| std::env::current_dir().ok()),
-        crate::caches::ambient(),
-        &settings,
-    ));
-    // The project around it: build files, plugin discovery, magic comments.
-    key.put(&crate::analysis::machine::setup_key(cfg, source, path.unwrap_or(Path::new(""))));
-    Some((dir, absolute, format::digest(settings.as_bytes()), key))
+    key.put(&(VERSION, format::cache_key(), &absolute, &here, crate::caches::ambient(), &settings));
+    // The project around it: build files, magic comments, what the run takes from the files found.
+    let found = Machine::discovered(cfg, &Machine::base_of(path));
+    key.put(&crate::analysis::machine::setup_key(cfg, source, path.unwrap_or(Path::new("")), &found));
+    Some(Slot {
+        dir,
+        document: absolute,
+        settings: format::digest(format!("{here:?} {settings}").as_bytes()),
+        found,
+        key,
+    })
 }
 
 /// What a caller keeps of a run of a text without a file, in place of the run: a verdict of
@@ -215,8 +225,9 @@ impl Kept {
         cfg: &Config,
         here: Option<PathBuf>,
     ) -> Result<(T, Vec<Read>), Option<Kept>> {
-        let Some((dir, .., mut key)) = slot(source, None, cfg, here.is_some()) else { return Err(None) };
-        key.put(source);
+        let Some(Slot { dir, mut key, .. }) = slot(source, None, cfg, here.is_some()) else { return Err(None) };
+        // The caller's own code gives the value (a rule, a trial's judge), which `cache_key` leaves out.
+        key.put(&(env!("SATEX_SOURCE_ID"), source));
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
             let (installation, mut reads, value): (Installation, Vec<Read>, T) = super::kept(&file)?;
@@ -366,7 +377,9 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     if crate::project::overlay::recording() {
         return Lookup::Off;
     }
-    let Some((dir, absolute, run, key)) = slot(source, path, cfg, false) else { return Lookup::Off };
+    let Some(Slot { dir, document: absolute, settings: run, found, key }) = slot(source, path, cfg, false) else {
+        return Lookup::Off;
+    };
     crate::util::progress::phase("looking up the stored run");
     let mut text = Digest::new();
     text.put(source);
@@ -374,11 +387,13 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     let mut pending = None;
     if !cfg.cache.rebuild && !cfg.cache.index.refresh {
         match serve(&file, (key.0, text.0), cfg, path.is_some()) {
-            Ok((analysis, None)) => {
+            Ok((mut analysis, None)) => {
+                analysis.plugins.discovery = found;
                 format::touch(&file);
                 return Lookup::Served(Box::new(analysis));
             }
             Ok((mut analysis, Some(build))) => {
+                analysis.plugins.discovery = found;
                 if cfg.verbose >= 1 {
                     crate::util::progress::note!("satex: the build goes on after its run {}", build.run);
                 }

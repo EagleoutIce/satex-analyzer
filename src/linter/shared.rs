@@ -669,14 +669,25 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     let proposed = index.proposed(name, pick.as_deref());
     // and must load clean under the document's class: beamer's `beamerbasetheorems` defines `theorem`, which an
     // article cannot load.
-    let defines = |p: &String| {
-        let run = probe(analysis, &[], p, "");
-        (run.clean && run.own.contains(name), run.timed)
-    };
+    let defines = |p: &String| defines(analysis, p, name);
     // A proposal needs its run's word. The index's pick stands unless its run refutes it: one the clock stopped
     // refutes nothing.
     let found = first_defining(proposed.into_iter().take(tries).map(|p| (defines(&p), p)));
     found.or_else(|| pick.filter(|p| matches!(defines(p), (true, _) | (_, true))))
+}
+
+/// Whether `package` loads clean and then holds a `name` of its own, and whether the clock stopped its run, which
+/// leaves that open.
+fn defines(analysis: &Analysis, package: &str, name: &str) -> (bool, bool) {
+    let run = probe(analysis, &[], package, "");
+    (run.clean && run.own.contains(name), run.timed)
+}
+
+/// Whether the index's word that `package` defines `name` stands: its own run does not refute it. The index knows
+/// the installed file, and the project may have one of that name.
+pub fn defines_still(analysis: &Analysis, package: &str, name: &str) -> bool {
+    // one that could not be tried refutes nothing
+    defines(analysis, package, name).0 || probe(analysis, &[], package, "").absent
 }
 
 /// The first of `runs`, each `((defines, timed), package)`, that defines the name. None where the clock stopped one

@@ -44,12 +44,12 @@ impl<'a> Machine<'a> {
         share loaded: loaded;
         copy mode: mode;
         copy list: list;
-        copy material: material;
+        share material: material;
         copy page_touched: page_touched;
         copy page_grew: page_grew;
         share natural: natural;
-        copy main_tail: main_tail;
-        copy main_depth: main_depth;
+        share main_tail: main_tail;
+        share main_depth: main_depth;
         share wild: wild;
         own quantity: quantity;
         copy noexpanded: noexpanded;
@@ -185,12 +185,12 @@ impl<'a> Machine<'a> {
         self.loaded = state.loaded;
         self.mode = state.mode;
         self.list = state.list;
-        self.material = state.material;
+        self.material.adopt(&state.material);
         self.page_touched = state.page_touched;
         self.page_grew = state.page_grew;
         self.natural.adopt(&state.natural);
-        self.main_tail = state.main_tail;
-        self.main_depth = state.main_depth;
+        self.main_tail.adopt(&state.main_tail);
+        self.main_depth.adopt(&state.main_depth);
         self.wild = state.wild;
     }
 

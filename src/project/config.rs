@@ -150,8 +150,8 @@ pub struct Limits {
         /// Wall-clock seconds a run may take before it stops and says so; 0 for no limit. Like
         /// `memory`, it never changes where a path is cut before that stop.
     pub seconds: u64 = 600,
-        /// Seconds a run waits for another process building the same cache before it builds the
-        /// cache itself. The wait counts toward no step budget, so it is bounded here.
+        /// Seconds a run waits after the last sign of life of another process building the same
+        /// cache before it builds the cache itself. The wait counts toward no step budget, so it is bounded here.
     pub lock_seconds: u64 = 60,
         /// Wall-clock seconds one probe document may take (a package tried for a command the run
         /// lacks), a backstop past `provider_steps`. A stopped probe counts as untried and is

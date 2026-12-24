@@ -17,7 +17,7 @@ impl Machine<'_> {
     /// An unknown command may have started or ended a paragraph.
     /// `breaks`: it may have added a forced break (tex.web § 970).
     pub(crate) fn widen_mode(&mut self, breaks: bool) {
-        self.material |= MATERIAL | BOXED | if breaks { BREAKS } else { 0 };
+        *self.material |= MATERIAL | BOXED | if breaks { BREAKS } else { 0 };
         self.set_badness(None);
         *self.natural = None;
         let mut mode = self.mode;
@@ -73,7 +73,7 @@ impl Machine<'_> {
             outer
         });
         self.env.set_nest(Nest { graf, ..self.nest_here(code, true, part) });
-        self.material = 0;
+        *self.material = 0;
         // tex.web § 1083: a box's horizontal list starts at 1000. A
         // vertical list's items are recorded for `\vsplit`.
         let para = Para { items: (modes == Modes::INTERNAL_VERTICAL).then_some(0), ..Para::default() };
@@ -90,7 +90,7 @@ impl Machine<'_> {
 
     /// What a group opened here saves of the nest: the modes, the list and its natural size, nothing to shift, pack or fill.
     pub(super) fn nest_here(&self, code: Option<u8>, level: bool, part: u8) -> Nest {
-        let looks = Looks(self.natural.looks());
+        let looks = Looks(self.natural.looks(), self.list_looks()[0]);
         Nest {
             mode: self.mode,
             list: self.list,
@@ -100,7 +100,7 @@ impl Machine<'_> {
             target: None,
             shift: Dim::exact(0),
             to: Packing::Natural,
-            material: self.material,
+            material: *self.material,
             natural: *self.natural,
             placed: false,
             from: self.out.facts.text.at.len() as u32,
@@ -267,7 +267,7 @@ impl Machine<'_> {
         }
         self.mode = nest.mode;
         self.list = nest.list;
-        let material = std::mem::replace(&mut self.material, nest.material);
+        let material = std::mem::replace(&mut *self.material, nest.material);
         self.end_word();
         let natural = std::mem::replace(&mut *self.natural, nest.natural);
         if nest.target.is_some() {
@@ -726,7 +726,7 @@ impl Machine<'_> {
         if self.horizontal_material(token) {
             return;
         }
-        self.material = MATERIAL | BOXED;
+        *self.material = MATERIAL | BOXED;
         self.end_word();
         // tex.web § 1138: `$$` is display math only in unrestricted horizontal mode.
         let display = kind.unwrap_or_else(|| self.mode.meets(Modes::HORIZONTAL) && self.take_math_shift());

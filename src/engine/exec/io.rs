@@ -244,7 +244,7 @@ impl Machine<'_> {
     /// `\newlinechar` (tex.web § 58): the line's first token read from a file line by line, moved back by the
     /// characters written before it (a copied line), else its first token.
     fn note_origins(&mut self, w: &WriteText) {
-        let Some(name) = w.stream.and_then(|s| self.stream_files.get(&s)).map(|n| Self::output_name(n)) else { return };
+        let Some(name) = w.stream.and_then(|s| self.stream_file(s)).map(|n| Self::output_name(n)) else { return };
         if self.out.origins.is_none() || w.stream.is_some_and(|s| self.write_open(s) != Some(true)) {
             return;
         }

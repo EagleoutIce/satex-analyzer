@@ -662,7 +662,8 @@ impl Drop for BuildLock {
 /// Held while this process builds `target`; others missing it wait, then read what this one stored.
 /// `None` where the file system has no locks, or this process already holds it: a second open would wait on itself forever.
 ///
-/// The wait is bounded by `wait`, after which the run builds itself. No step budget sees a wait, so an unbounded one could hang.
+/// The wait ends `wait` after the last sign of life of the build ([`still_building`]), and the run builds itself. No step
+/// budget sees a wait, so one for a hung build could last forever.
 pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<BuildLock> {
     let path = target.with_extension("building.lock");
     if !crate::util::lock(&HELD).insert(path.clone()) {
@@ -673,7 +674,31 @@ pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<Bui
         return None;
     };
     let lock = BuildLock(file, path);
-    wait_lock(&lock.0, wait, std::time::Duration::from_millis(100)).ok().map(|()| lock)
+    let began = std::time::Instant::now();
+    loop {
+        let quiet = lock.0.metadata().and_then(|m| m.modified()).map(|at| at.elapsed().unwrap_or_default());
+        match lock.0.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if quiet.unwrap_or(wait).min(began.elapsed()) < wait => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done.ok().map(|()| lock),
+        }
+    }
+}
+
+/// A build goes on: the runs waiting for it see its lock file touched, once a second at most.
+pub(crate) fn still_building() {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = crate::util::lock(&LAST);
+    if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1)) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    for path in crate::util::lock(&HELD).iter() {
+        if let Ok(file) = crate::util::open_rw(path, false) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
+    }
 }
 
 /// Locks `file`, trying every `poll` while another holds it, for at most `wait`.
@@ -1259,6 +1284,28 @@ mod tests {
 
     /// A build lock this process holds is never waited on: the second take returns at once.
     /// Bug pinned: chemfig's manual probe hung when a second build run took the lock its first still held.
+    /// Intuition: a kernel takes longer than `limits.lock_seconds`, so a run waits as long as the build it
+    /// waits for shows that it goes on, and is served its result. Bug: the wait ended after that time whatever
+    /// the build did, so each of several LuaTeX runs started at once built the kernel (over a minute) again.
+    #[test]
+    fn a_build_that_goes_on_is_waited_for_past_the_bound() {
+        let dir = scratch("build-lock-alive");
+        let target = dir.join("k.cache");
+        let wait = std::time::Duration::from_secs(1);
+        let held = crate::util::open_rw(&target.with_extension("building.lock"), true).unwrap();
+        held.lock().unwrap();
+        let build = std::thread::spawn(move || {
+            let began = std::time::Instant::now();
+            while began.elapsed() < 3 * wait {
+                held.set_modified(std::time::SystemTime::now()).unwrap();
+                std::thread::sleep(wait / 20);
+            }
+        });
+        assert!(build_lock(&target, wait).is_some(), "the build ended, and its lock with it");
+        build.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_build_lock_this_process_holds_is_not_waited_on() {
         let dir = scratch("build-lock");

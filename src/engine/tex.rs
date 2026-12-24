@@ -1433,8 +1433,9 @@ pub struct CatcodeTable {
     /// The categories those writes may have stored, one bit each: a character in reach is its known category or one of these.
     reach_cats: u16,
     known: Rc<std::collections::BTreeSet<char>>,
-    /// Characters given their category globally in a group: surely, or on some path only.
-    global: Rc<std::collections::BTreeMap<char, bool>>,
+    /// Characters given their category globally in a group: surely, or on some path only. Changed one at a time while a
+    /// copy is kept (`load-unicode-data.tex` names a hundred thousand), so a change copies only its way down the tree.
+    global: Rc<rpds::RedBlackTreeMap<char, bool>>,
 }
 
 /// A character's category as the save stack keeps it (tex.web § 276).
@@ -1720,9 +1721,9 @@ impl CatcodeTable {
         if self.global.get(&c).copied() != global {
             let map = Rc::make_mut(&mut self.global);
             match global {
-                Some(sure) => map.insert(c, sure),
-                None => map.remove(&c),
-            };
+                Some(sure) => map.insert_mut(c, sure),
+                None => _ = map.remove_mut(&c),
+            }
         }
     }
 
@@ -4147,6 +4148,23 @@ mod text_since_tests {
 #[cfg(test)]
 mod quick_test_tests {
     use super::*;
+
+    /// Each character of a plane gets its category globally in a group, a copy of the table kept over every change
+    /// (as a line's start is, to run it again): the kept copy says what it said, and the group's end undoes nothing.
+    /// Pins: the marks were copied whole at every change, so `load-unicode-data.tex` took minutes in LuaTeX's kernel.
+    #[test]
+    fn a_plane_of_global_catcodes_leaves_the_kept_copies_alone() {
+        let plane = || ('\u{20000}'..='\u{2ffff}').step_by(2);
+        let mut table = CatcodeTable::latex();
+        for c in plane() {
+            let (kept, old) = (table.clone(), table.saved(c));
+            table.set_global(c, Some(true));
+            table.set(c, Catcode::Letter);
+            assert_eq!(kept.saved(c), old, "the copy");
+            table.end_group(c, old);
+        }
+        assert!(plane().all(|c| table.saved(c).global == Some(true)));
+    }
 
     /// Intuition: saved starts and kept calls compare whole tables, all entries at once. Pins that a table differing
     /// in one entry, at either end or between, is not taken for equal: a path would run with another's catcodes.

@@ -192,16 +192,28 @@ fn here(root: &Path) -> &Path {
     if root.as_os_str().is_empty() { Path::new(".") } else { root }
 }
 
-/// A walk of `root` down to `depth`. A project outside a repository (a playground) keeps its `.gitignore`.
-fn walker(root: &Path, depth: usize) -> ignore::WalkBuilder {
+/// satex's own cache folder under `cfg`: what lies in it is no part of a project around it.
+fn own_cache(cfg: &crate::project::config::Config) -> Option<PathBuf> {
+    crate::caches::format::enabled_cache_dir(cfg).and_then(|d| std::path::absolute(d).ok())
+}
+
+/// A walk of `root` down to `depth`, past [`own_cache`]. A project outside a repository (a playground) keeps
+/// its `.gitignore`.
+fn walker(root: &Path, depth: usize, cfg: &crate::project::config::Config) -> ignore::WalkBuilder {
     let mut builder = ignore::WalkBuilder::new(root);
     builder.max_depth(Some(depth)).require_git(false);
+    if let Some(cache) = own_cache(cfg) {
+        builder.filter_entry(move |entry| {
+            let folder = entry.depth() > 0 && entry.file_type().is_some_and(|kind| kind.is_dir());
+            !folder || std::path::absolute(entry.path()).ok().as_ref() != Some(&cache)
+        });
+    }
     builder
 }
 
 fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth: usize) -> Discovery {
     let root = here(root);
-    let mut builder = walker(root, depth);
+    let mut builder = walker(root, depth, cfg);
     builder.threads(threads.max(1));
     let mut files = match threads > 1 {
         true => {
@@ -269,11 +281,12 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
     let mut watched = crate::project::build_files::Project::places(root, &cfg.l3build);
     watched.extend(crate::project::config::Config::places(root));
     let mut names = Vec::new();
-    let cache = crate::caches::format::enabled_cache_dir(cfg).and_then(|d| std::path::absolute(d).ok());
+    // The folder itself may be the cache.
+    let cache = own_cache(cfg);
     let cached = |path: &Path| {
         cache.is_some() && std::path::absolute(path).ok().as_deref().and_then(Path::parent) == cache.as_deref()
     };
-    for entry in walker(root, MAX_DEPTH).build().flatten() {
+    for entry in walker(root, MAX_DEPTH, cfg).build().flatten() {
         let path = entry.path();
         if entry.file_type().is_some_and(|kind| kind.is_dir()) {
             watched.extend([path.to_path_buf(), path.join(".gitignore"), path.join(".ignore")]);
@@ -294,8 +307,8 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
 /// The project files under `root` (the walk's depth and ignores) that `hit`
 /// accepts. Read only when asked, so files a build writes never change what discovery found. The folders
 /// walked are noted as listed.
-pub fn files_where(root: &Path, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
-    walker(here(root), MAX_DEPTH)
+pub fn files_where(root: &Path, cfg: &crate::project::config::Config, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    walker(here(root), MAX_DEPTH, cfg)
         .build()
         .flatten()
         .inspect(|e| {

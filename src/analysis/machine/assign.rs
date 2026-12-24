@@ -72,6 +72,10 @@ impl<'a> Machine<'a> {
         let mut binding = self.env.kept(name).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
         self.env.resume_noting(noting);
         self.env.note_read(name, crate::engine::env::ReadKind::Kept);
+        // The sites it had stay possible only beside an arm not taken ([`Machine::def_sites`]).
+        if !self.cds.is_empty() {
+            self.env.note_read(name, crate::engine::env::ReadKind::Defs);
+        }
         if derived {
             let defs = binding.defs.clone();
             self.link_reads(node, name, &defs);
@@ -208,30 +212,21 @@ impl<'a> Machine<'a> {
     /// `\lastnodetype` and the page builder read.
     pub(super) fn lists_state(&self) -> ListsState {
         (
-            self.mode,
-            self.par_inserted,
-            self.list,
-            self.material,
-            self.page_touched,
-            self.page_grew,
-            *self.natural,
-            self.main_tail,
-            self.main_depth,
+            (self.mode, self.par_inserted, self.list, self.page_touched, self.page_grew),
+            Some((*self.material.peek(), *self.natural.peek())),
+            Some((*self.main_tail.peek(), *self.main_depth.peek())),
         )
     }
 
-    pub(super) fn set_lists_state(&mut self, state: ListsState) {
-        (
-            self.mode,
-            self.par_inserted,
-            self.list,
-            self.material,
-            self.page_touched,
-            self.page_grew,
-            *self.natural,
-            self.main_tail,
-            self.main_depth,
-        ) = state;
+    /// What `state` leaves out stands as it is.
+    pub(super) fn set_lists_state(&mut self, (modes, list, tail): ListsState) {
+        (self.mode, self.par_inserted, self.list, self.page_touched, self.page_grew) = modes;
+        if let Some(list) = list {
+            (*self.material, *self.natural) = list;
+        }
+        if let Some(tail) = tail {
+            (*self.main_tail, *self.main_depth) = tail;
+        }
     }
 
     /// Steps a cached segment replayed at once are not spent in the region,

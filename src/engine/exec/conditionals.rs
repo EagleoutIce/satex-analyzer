@@ -1117,6 +1117,7 @@ impl Machine<'_> {
 
     /// `\else` and `\or` (`or`): the taken arm is over.
     pub(super) fn conditional_else(&mut self, span: Span, or: bool) {
+        self.note_conds(true);
         self.unfold_conditional(span);
         if self.closes_before_output(span) {
             return;
@@ -1200,6 +1201,7 @@ impl Machine<'_> {
 
     /// `\fi` ends the level.
     pub(crate) fn conditional_fi(&mut self, span: Span) {
+        self.note_conds(true);
         self.unfold_conditional(span);
         if self.closes_before_output(span) {
             return;

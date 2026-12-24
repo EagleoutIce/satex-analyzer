@@ -372,8 +372,8 @@ impl Machine<'_> {
         };
         self.set_box_dims(Some(OUTPUT_BOX), [width.at_least_zero(), height, depth]);
         if penalty <= EJECT_PENALTY {
-            self.set_box_natural(Some(OUTPUT_BOX), Dim::range(0, natural.hi.max(0)), [natural, self.main_depth]);
-            let list = page_list.and_then(|list| self.page_box_list(list, penalty, [natural, self.main_depth]));
+            self.set_box_natural(Some(OUTPUT_BOX), Dim::range(0, natural.hi.max(0)), [natural, *self.main_depth]);
+            let list = page_list.and_then(|list| self.page_box_list(list, penalty, [natural, *self.main_depth]));
             self.set_box_slot(Some(OUTPUT_BOX), "vl", crate::engine::linebreak::list_value(list));
         }
         // § 1005: the page ends at its first forced break.
@@ -544,7 +544,7 @@ impl Machine<'_> {
     /// so nothing can be taken off its end.
     pub(crate) fn page_took_all(&mut self) -> bool {
         self.mode == Modes::VERTICAL
-            && matches!(self.main_tail, Last::HBox(_) | Last::VBox | Last::Box | Last::Penalty(_))
+            && matches!(*self.main_tail, Last::HBox(_) | Last::VBox | Last::Box | Last::Penalty(_))
             && self.page_wait() == Some(None)
             && self.fixed_engine_int("page.rule") == Some(0)
     }

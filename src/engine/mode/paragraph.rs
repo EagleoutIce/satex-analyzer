@@ -95,11 +95,11 @@ impl Machine<'_> {
     /// Horizontal material in a vertical mode starts a paragraph (tex.web § 1090:
     /// `back_input; new_graf`). `true` when it did, `false` to obey `token` as is.
     pub(crate) fn horizontal_material(&mut self, token: Token) -> bool {
-        self.material = MATERIAL | BOXED;
+        *self.material = MATERIAL | BOXED;
         // A paragraph the main vertical list gets the lines of.
         if self.mode.meets(Modes::VERTICAL) {
-            self.main_tail = Last::UNKNOWN;
-            self.main_depth = Dim::ANY;
+            *self.main_tail = Last::UNKNOWN;
+            *self.main_depth = Dim::ANY;
         }
         self.align_cell(false);
         let vertical = self.mode.and(Modes::ANY_VERTICAL);
@@ -844,7 +844,7 @@ impl Machine<'_> {
         };
         // the main vertical list ends as the paragraph's list does: `\lastskip` reads its last line
         if only && to == Modes::VERTICAL {
-            self.main_tail = tail[0];
+            *self.main_tail = tail[0];
         }
         // tex.web § 1096: a null paragraph makes no line; else the last
         // line is set (§ 816) and the lines go onto the vertical list (§ 890).
@@ -879,7 +879,7 @@ impl Machine<'_> {
         }
         // § 890: the penalty between two lines may force a break.
         if n.para.lines.1 > 1 && self.line_penalty_may_force() {
-            self.material |= BREAKS;
+            *self.material |= BREAKS;
         }
         // A hyphen is set only at a line's end (§ 902): one line, none.
         self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost);
@@ -933,7 +933,7 @@ impl Machine<'_> {
         *self.natural = Some(if only { after } else { after.join(n) });
         // § 669: the main list's depth is its last line's.
         if only && to == Modes::VERTICAL {
-            self.main_depth = after.depth;
+            *self.main_depth = after.depth;
         }
         // tex.web § 889: `\vadjust` material follows the lines on the
         // vertical list, so its forced breaks (a float's) reach the page
