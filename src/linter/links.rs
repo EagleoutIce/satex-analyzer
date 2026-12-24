@@ -30,9 +30,9 @@ prefix or an escaped slash (`10.1000%2Fxyz`) becomes a link that leads
 nowhere.
 
 Fix by writing the DOI bare. The quick fix does so, keeping its case: DOIs
-ignore it.",
+ignore it. It changes what is printed.",
         references: &[Ref { source: Source::Biblatex, at: "§2.2.2" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: malformed_doi,
     },
@@ -86,12 +86,12 @@ style prints comes from the run: biblatex's `doi` and `url` options (global,
 per type through `\\ExecuteBibliographyOptions[type]`, per entry through
 `options`), or the fields the `.bst`'s function for the type reads.
 
-The quick fix deletes the `url` and its `urldate`.",
+The quick fix deletes the `url` and its `urldate`. The page then has one link.",
         references: &[
             Ref { source: Source::Biblatex, at: "§3.1.2.1" },
             Ref { source: Source::Bibtex, at: "The entries" },
         ],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: redundant_url,
     },
@@ -395,7 +395,7 @@ fn malformed_doi(report: &mut Report) {
                     w.span,
                     &w.command,
                     message,
-                    Fix::new(format!("write `{bare}`"), Applicability::Safe, edits),
+                    Fix::new(format!("write `{bare}`"), Applicability::Unsafe, edits),
                 );
             }
             None => report.add(w.span, &w.command, message, Some("correct the DOI".into())),

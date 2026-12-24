@@ -50,7 +50,7 @@ pub(crate) fn fix_files(name: &str, files: &[(&str, &str)], code: &str, unsafe_f
     assert!(!records.is_empty(), "{code} reports nothing");
     assert!(records.iter().any(|r| r.get("edits").is_some()), "{code} has no edits: {records:?}");
     let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = apply::fixpoint(&main, &cfg, records, &keep, unsafe_fixes);
+    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, unsafe_fixes);
     apply::write(&outcome).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     Fixed { dir, text, remaining: outcome.remaining }
@@ -128,9 +128,8 @@ fn a_fix_never_deletes_the_label_a_reference_fix_names() {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let keep = |r: &Record| r["origin"] == "document";
-    let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
     let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = apply::fixpoint(&main, &cfg, records, &keep, true);
+    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
     let (_, text) = outcome.changed.values().next().expect("a fix applied");
     assert!(text.contains("\\label{sec:intro}") && text.contains("ref{sec:intro}"), "{text}");
     assert!(!outcome.remaining.iter().any(|r| r["code"] == "undefined-reference"), "{text}");
@@ -335,8 +334,8 @@ fn option_clash_moves_the_options_to_the_first_load() {
     let keep = |r: &Record| {
         matches!(r["code"].as_str(), Some("option-clash" | "duplicate-package")) && r["origin"] == "document"
     };
-    let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
-    let outcome = apply::fixpoint(analysis.file_name(analysis.main_file), &cfg, records, &keep, true);
+    let outcome =
+        apply::fixpoint(analysis.file_name(analysis.main_file), &cfg, satex::linter::lint(&analysis), &keep, true);
     apply::write(&outcome).unwrap();
     let fixed = Fixed { text: std::fs::read_to_string(&path).unwrap(), dir, remaining: outcome.remaining };
     assert_eq!(outcome.rounds, 2);
@@ -479,9 +478,9 @@ pub(crate) fn lint_codes(name: &str, source: &str, code: &str) -> (Vec<Record>, 
 }
 
 fix_cases! {
-    stray_space_fires_and_is_fixed_by_appending_percent("stray-space", "\\documentclass{article}\n\\def\\x{a\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n", "stray-space", false, "\\documentclass{article}\n\\def\\x{a%\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n");
+    stray_space_fires_and_is_fixed_by_appending_percent("stray-space", "\\documentclass{article}\n\\def\\x{a\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n", "stray-space", true, "\\documentclass{article}\n\\def\\x{a%\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n");
     /// A body whose `}` starts the next line gets it moved up, with trailing blanks.
-    stray_space_before_a_closing_brace_moves_the_brace_up("stray-brace", "\\documentclass{article}\n\\def\\x{\\textbf{b}  \n  }\n\\begin{document}\n\\x z\n\\end{document}\n", "stray-space", false, "\\documentclass{article}\n\\def\\x{\\textbf{b}}\n\\begin{document}\n\\x z\n\\end{document}\n");
+    stray_space_before_a_closing_brace_moves_the_brace_up("stray-brace", "\\documentclass{article}\n\\def\\x{\\textbf{b}  \n  }\n\\begin{document}\n\\x z\n\\end{document}\n", "stray-space", true, "\\documentclass{article}\n\\def\\x{\\textbf{b}}\n\\begin{document}\n\\x z\n\\end{document}\n");
 }
 
 #[test]
@@ -744,9 +743,8 @@ fn typography_fixes_introduce_nothing_new() {
         let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
         let analysis = Machine::analyze(&source, Some(&path), &cfg);
         let select = |record: &Record| record["origin"] == "document";
-        let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| select(r)).collect();
         let main = analysis.file_name(analysis.main_file).to_string();
-        let outcome = apply::fixpoint(&main, &cfg, records, &select, true);
+        let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &select, true);
         assert!(
             outcome.rounds < apply::MAX_ROUNDS,
             "{name}: fixing never settled in {} rounds, so two rules cycle",
@@ -844,7 +842,7 @@ fn math_command_in_plain_tex_takes_dollars() {
     if !installed() {
         return;
     }
-    let fixed = fix("err-plain", "% !TeX program = tex\nLook at \\sum here.\n\\bye\n", "raised-error", false);
+    let fixed = fix("err-plain", "% !TeX program = tex\nLook at \\sum here.\n\\bye\n", "raised-error", true);
     assert_eq!(fixed.text, "% !TeX program = tex\nLook at $\\sum$ here.\n\\bye\n");
 }
 
@@ -882,9 +880,9 @@ fix_cases! {
     script_inside_a_word_is_escaped("err-underscore", article("The variable my_value is set once.\n"), "raised-error", true, &article("The variable my\\_value is set once.\n"));
     /// A math-only command in text becomes a formula with the arguments the run reads; the text around stays text.
     /// Pins "Let's look at an example \sum" (pdfTeX's `Missing $ inserted`) and `\frac{1}{2}` wrapped without its arguments.
-    math_command_in_text_is_a_safe_formula("err-sum", article("Let's look at an example \\sum here, \\frac{1}{2} too.\n"), "raised-error", false, &article("Let's look at an example \\(\\sum\\) here, \\(\\frac{1}{2}\\) too.\n"));
+    math_command_in_text_becomes_a_formula("err-sum", article("Let's look at an example \\sum here, \\frac{1}{2} too.\n"), "raised-error", true, &article("Let's look at an example \\(\\sum\\) here, \\(\\frac{1}{2}\\) too.\n"));
     /// A file that sets its formulas with `$` and never `\(` gets `$`: the project's own style.
-    math_command_follows_a_dollar_file("err-sum-dollar", article("We have $x$ and \\alpha here.\n"), "raised-error", false, &article("We have $x$ and $\\alpha$ here.\n"));
+    math_command_follows_a_dollar_file("err-sum-dollar", article("We have $x$ and \\alpha here.\n"), "raised-error", true, &article("We have $x$ and $\\alpha$ here.\n"));
     /// A command whose arguments the run cannot tell (`\sqrt` hands on through `\protect`) takes the
     /// `[…]` and `{…}` right after it, for a review. Pins `\(\sqrt\)[3]{x}`, a new error.
     math_command_with_unknown_arguments_takes_its_groups("err-sqrt", article("Roots \\sqrt[3]{x} here.\n"), "raised-error", true, &article("Roots \\(\\sqrt[3]{x}\\) here.\n"));
@@ -1043,9 +1041,8 @@ fn fixes_of_one_round_that_clash_go_in_one_at_a_time() {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let keep = |r: &Record| r["origin"] == "document";
-    let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
     let main = analysis.file_name(analysis.main_file).to_string();
-    let outcome = apply::fixpoint(&main, &cfg, records, &keep, true);
+    let outcome = apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true);
     apply::write(&outcome).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\\label{s:a}") && text.contains("\\ref{s:a}"), "{text}");
@@ -1237,9 +1234,8 @@ fn missing_end_fix_is_idempotent() {
     let cfg = crate::support::config();
     let analysis = Machine::analyze(&std::fs::read_to_string(&path).unwrap(), Some(&path), &cfg);
     let keep = |_: &Record| true;
-    let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().collect();
     let main = analysis.file_name(analysis.main_file).to_string();
-    apply::write(&apply::fixpoint(&main, &cfg, records, &keep, true)).unwrap();
+    apply::write(&apply::fixpoint(&main, &cfg, satex::linter::lint(&analysis), &keep, true)).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(text.matches("\\bye").count() <= 1, "{text}");
@@ -1395,4 +1391,87 @@ fn a_swallowed_ending_is_not_appended_again() {
     }
     let found = told("swallowed", "", "$\\frac{1 and text.", "missing-end");
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// What a rule says of prose, by body: each part must stand in the only finding, none means the rule is silent.
+/// Pins the smaller findings of the review of 2026-12-24: `,,` that T1 sets as `„` was a doubled comma before a word
+/// and an unmatched quote, the word before a `\ref` was not seen on the line above, `1 quotation marks`, `$\sin{} x$`,
+/// and spaces called safe to delete that keep two words apart.
+#[test]
+fn prose_rules_read_ligatures_lines_and_neighbours() {
+    if !installed() {
+        return;
+    }
+    let t1 = "\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}\n";
+    let fig =
+        |before: &str| format!("{before}\\ref{{f:a}}.\n\\begin{{figure}}\\caption{{A}}\\label{{f:a}}\\end{{figure}}");
+    let german = "Er sagte ,,deutsch`` und <<franz>> und !`Hola!";
+    let spc = "\\newcommand{\\spc}{\n  word}\n";
+    let rows: Vec<(&str, &str, String, &str, &[&str])> = vec![
+        ("low-space", t1, german.into(), "space-before-punctuation", &[]),
+        ("low-double", t1, german.into(), "doubled-punctuation", &[]),
+        ("low-quote", t1, german.into(), "quote-direction", &[]),
+        ("ot1-double", "", "Hello,, there.".into(), "doubled-punctuation", &["`,,`"]),
+        ("spaced-comma", "", "Hello , there.".into(), "space-before-punctuation", &["unsafe"]),
+        ("line-bare", "", fig("In Table\n"), "bare-reference", &[]),
+        ("line-name", "", fig("In Table\n"), "reference-name-mismatch", &["\"line\": Number(3)", "\"col\": Number(4)"]),
+        ("bare", "", fig("As in "), "bare-reference", &["f:a"]),
+        ("one-mark", "", "He said ``one once.".into(), "csquotes-available", &["1 quotation mark by hand"]),
+        ("operator", "", "We have $sin x$.".into(), "math-operator-name", &["\"replacement\": String(\"\\\\sin\")"]),
+        (
+            "operator-joined",
+            "",
+            "We have $sinx$ and $sin2$.".into(),
+            "math-operator-name",
+            &["\"replacement\": String(\"\\\\sin\")"],
+        ),
+        ("apart", spc, "A\\spc{} b".into(), "stray-space", &["unsafe"]),
+        ("beside", spc, "A \\spc{} b".into(), "stray-space", &["\"safe\""]),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(name, preamble, body, code, want)| {
+            let found = told(&format!("prose-{name}"), preamble, body, code);
+            let ok = found.len() == usize::from(!want.is_empty())
+                && want.iter().all(|w| found.iter().all(|(m, r)| m.contains(w) || r.contains(w)));
+            (!ok).then(|| format!("{code} wants {want:?}: {found:?}"))
+        },
+    );
+}
+
+/// Two colors of one value are two names: the fix changes the one the text was set in. Pins the unsafe fix of
+/// `low-contrast-color` writing the new value into `same`, which only fills a box, and then into `mine` too.
+#[test]
+fn a_pale_color_is_changed_by_the_name_that_set_it() {
+    if !installed() {
+        return;
+    }
+    let source = |mine: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{xcolor}}\n\\definecolor{{mine}}{{rgb}}{{{mine}}}\n\\definecolor{{same}}{{rgb}}{{0,1,0}}\n\\begin{{document}}\nText \\textcolor{{mine}}{{m}} \\colorbox{{same}}{{box}}\n\\end{{document}}\n"
+        )
+    };
+    let fixed = fix("pale-name", &source("0,1,0"), "low-contrast-color", true);
+    let _ = std::fs::remove_dir_all(&fixed.dir);
+    assert_eq!(fixed.text, source("0,0.5412,0"));
+    assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
+}
+
+/// Intuition: LaTeX hands the options of a second request to a package that declares keys, so the request does
+/// something. Pins `\usepackage[table]{xcolor}` called a duplicate, its options unrecorded, though it loads colortbl
+/// (2026-12-24). Without options a second request does nothing.
+#[test]
+fn a_second_load_whose_options_run_is_no_duplicate() {
+    if !installed() || !crate::support::installed_file_has("xcolor.sty", "\\ProcessKeyOptions") {
+        return;
+    }
+    let of = |second: &str, code: &str| {
+        let preamble = format!("\\usepackage[dvipsnames]{{xcolor}}\n\\usepackage{second}{{xcolor}}\n");
+        told(&format!("again-{}-{code}", second.len()), &preamble, "x", code).len()
+    };
+    for code in ["duplicate-package", "option-clash", "redundant-package-load"] {
+        assert_eq!(of("[table]", code), 0, "{code}");
+    }
+    assert_eq!(of("", "duplicate-package"), 1);
 }

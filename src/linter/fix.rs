@@ -14,8 +14,9 @@ use crate::engine::tex::{Catcode, CatcodeTable, FileId, Interner, Mouth, Span, S
 
 pub use crate::text::{Edit, Pos, Text};
 
-/// Whether a fix can be applied unchecked. `Safe` keeps what the document means. `Unsafe` usually does,
-/// but may not (a package deleted for its side effects, say).
+/// Whether a fix can be applied unchecked. `Safe` keeps what the page reads, its words apart as before
+/// (`tests/it/safe_fixes.rs` compares the pages). `Unsafe`
+/// may not, or may change what the document means (a package deleted for its side effects, say).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Applicability {
     Safe,

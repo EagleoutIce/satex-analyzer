@@ -21,7 +21,9 @@ counts itself: an item added or moved leaves the numbers wrong, and
 and drops the labels.  Labels of another shape (`(a)`, `iii)`) or a count
 that does not start at 1 keep their look with
 [enumitem](https://ctan.org/pkg/enumitem)'s `label` and `start` keys, and a
-count that goes on from the list before with its `resume`.  A list of fewer
+count that goes on from the list before with its `resume`.  A list that holds
+another one needs a review: the inner list is then one level less deep and its
+labels change.  A list of fewer
 items than `lints.itemize-numbered.items` (2) is left alone.",
         references: &[],
         fixes: &[Applicability::Safe, Applicability::Unsafe],
@@ -272,6 +274,10 @@ fn numbered(report: &mut Report) {
         }
         let mut applicability = Applicability::Safe;
         let mut edits = Some(edits);
+        // A list inside counts how deep it stands: its labels change with this one's kind.
+        if holds_list(report.analysis(), &list) {
+            applicability = Applicability::Unsafe;
+        }
         // keys without the package that reads them would not compile
         if !keys.is_empty() {
             applicability = Applicability::Unsafe;
@@ -324,6 +330,14 @@ fn labels(list: &List, least: usize) -> Option<Vec<(String, Pos, Pos)>> {
 /// The edits that name both ends of `list` `name`.
 fn rename(list: &List, path: &str, name: &str) -> Vec<Edit> {
     list.names.iter().map(|&(start, end)| Edit { path: path.into(), start, end, replacement: name.into() }).collect()
+}
+
+/// Whether the run began another `itemize` or `enumerate` before the `\end` of `list`, in whatever file.
+fn holds_list(analysis: &crate::analysis::machine::Analysis, list: &List) -> bool {
+    let counts = |o: &&crate::analysis::facts::Occurrence| matches!(o.key.as_str(), "itemize" | "enumerate");
+    let after = analysis.facts.occurrences.iter().skip_while(|o| o.span != list.begin).filter(counts).skip(1);
+    let next = after.map(|o| o.kind).find(|k| matches!(k, OccKind::BeginEnvironment | OccKind::EndEnvironment));
+    next == Some(OccKind::BeginEnvironment)
 }
 
 /// Whether `inner` stands inside `outer`.

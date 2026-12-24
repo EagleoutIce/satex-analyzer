@@ -133,6 +133,8 @@ enum Kind {
     Right,
     /// A run holding both.
     Mixed,
+    /// `„`, which the font makes of `,,`: German opens with it and closes with ``` `` ```.
+    Low,
     Straight,
     /// An acute accent, U+00B4.
     Acute,
@@ -216,10 +218,18 @@ fn side(report: &Report, start: usize, end: usize) -> Side {
     }
 }
 
+/// The width of an open `„`, no run's.
+const LOW: usize = usize::MAX;
+
 /// `the boys' toys` closes nothing: a `'` closes only a `` ` `` run of its width
 /// still open. `open` holds the unmatched widths.
 fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
     match (mark.kind, mark.side) {
+        (Kind::Low, Side::Open) => open.push(LOW),
+        (Kind::Left, Side::Close) if open.last() == Some(&LOW) => {
+            open.pop();
+            mark.side = Side::Inside;
+        }
         (Kind::Left, Side::Open) => open.push(mark.len()),
         // The quotation it closes says how wide the mark should have been.
         (Kind::Left, Side::Close) => mark.closes = open.pop(),
@@ -238,7 +248,7 @@ fn marks(report: &Report) -> Vec<Mark> {
     let mut out = Vec::new();
     let (mut open, mut closers): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut done = 0;
-    for (i, c) in view.find(|c| matches!(c, '`' | '\'' | '"' | '\u{b4}')) {
+    for (i, c) in view.find(|c| matches!(c, '`' | '\'' | '"' | '\u{b4}' | ',')) {
         // A quotation character in code or typewriter text is no quotation.
         if i < done || !view.text_mode(i) || !view.is_text(i) {
             continue;
@@ -267,6 +277,15 @@ fn marks(report: &Report) -> Vec<Mark> {
                 pair(&mut open, &mut mark);
                 out.push(mark);
                 done = end;
+                continue;
+            }
+            ',' if view.char_at(i + 1) != Some(',') || !view.in_ligature(i + 1) => continue,
+            ',' => {
+                let side = if side(report, i, i + 2) == Side::Open { Side::Open } else { Side::Inside };
+                let mut mark = Mark { start: i, end: i + 2, kind: Kind::Low, side, closes: None };
+                pair(&mut open, &mut mark);
+                out.push(mark);
+                done = i + 2;
                 continue;
             }
             '"' => Kind::Straight,
@@ -493,11 +512,12 @@ fn csquotes_available(report: &mut Report) {
         Some(package) => format!(", and `\\enquote` sets the marks {package} asks for in the language in force"),
         None => String::new(),
     };
+    let marks = if count == 1 { "mark" } else { "marks" };
     let edits = report.edits().ensure_package("csquotes");
     report.add_fix(
         span,
         "csquotes",
-        format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation marks by hand{follows}"),
+        format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation {marks} by hand{follows}"),
         Fix::new("load `\\usepackage{csquotes}`", Applicability::Unsafe, edits),
     );
 }

@@ -219,6 +219,11 @@ impl<'a> Fonts<'a> {
         Some(metrics.char_box(c as u32, size)?.italic)
     }
 
+    /// Whether the font has a ligature or a kern for `a` before `b`, or its program is not known.
+    pub(crate) fn joins(&mut self, state: &crate::analysis::facts::FontState, a: char, b: char) -> bool {
+        self.metrics(state.font).is_none_or(|(m, size)| m.lig_kern(a as u32, b as u32, size).is_some())
+    }
+
     pub(crate) fn name(&self, state: &crate::analysis::facts::FontState) -> String {
         match self.analysis.fonts.get(&u32::from(state.font)) {
             Some(used) => format!("{} ({})", state.nfss(), used.name),

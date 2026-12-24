@@ -55,13 +55,14 @@ reads the correction out of that font's TFM.  That is a measurement, where
 chktex decides from a list of command names.  In math, and after a space, the
 kern is zero whatever the font.
 
-Fix by deleting the `\\/`.",
+Fix by deleting the `\\/`.  It needs a review where the kern stands between two
+characters the font joins or kerns (`shelf\\/ful` keeps `ff` apart).",
         references: &[
             Ref { source: Source::Chktex, at: "4" },
             Ref { source: Source::TeXWeb, at: "1113" },
             Ref { source: Source::TeXbook, at: "chapter 4" },
         ],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Safe, Applicability::Unsafe],
         engines: &[],
         run: zero_italic_correction,
     },
@@ -273,7 +274,11 @@ fn zero_italic_correction(report: &mut Report) {
                 span,
                 name: "math",
                 message: "in math mode \\/ appends a kern of zero (tex.web § 1113)".into(),
-                applicability: Applicability::Safe,
+                // the atoms' families are not followed: any character right behind it may kern with the one before
+                applicability: match next_char(&spots, span) {
+                    Some((_, at)) if view.math(at) => Applicability::Unsafe,
+                    _ => Applicability::Safe,
+                },
             });
             continue;
         }
@@ -300,7 +305,12 @@ fn zero_italic_correction(report: &mut Report) {
                 )
             }
         };
-        findings.push(Stray { span, name, message: why, applicability: Applicability::Safe });
+        // A kern of zero still keeps two characters from the ligature or kern their font has for the pair.
+        let next = view.char_at(at + 1).filter(|b| *b != ' ' && view.beside(at + 1));
+        let same = view.font(at).zip(view.font(at + 1)).filter(|(x, y)| x == y);
+        let parted = next.is_some_and(|b| same.is_none_or(|(font, _)| fonts.joins(font, c, b)));
+        let applicability = if parted { Applicability::Unsafe } else { Applicability::Safe };
+        findings.push(Stray { span, name, message: why, applicability });
     }
     strays(report, findings);
 }

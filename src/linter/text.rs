@@ -17,6 +17,7 @@ use crate::engine::mode::Modes;
 use crate::engine::tex::{FileId, Span};
 use crate::linter::Severity;
 use crate::linter::fix::{Applicability, Edit, Pos, Sources};
+use crate::queries::query::{Ligatures, Set};
 
 /// The punctuation the typographic rules follow, as chktex lists it.
 pub const PUNCTUATION: &str = ".,;:!?";
@@ -45,6 +46,7 @@ pub struct View<'a> {
     analysis: &'a Analysis,
     /// What each font state of the run makes of its slots. Built on first use.
     glyphs: OnceCell<crate::queries::query::Glyphs<'a>>,
+    ligatures: std::cell::RefCell<Ligatures<'a>>,
 }
 
 impl<'a> View<'a> {
@@ -83,6 +85,7 @@ impl<'a> View<'a> {
             at_span: OnceCell::new(),
             analysis,
             glyphs: OnceCell::new(),
+            ligatures: Ligatures::of(analysis).into(),
         }
     }
 
@@ -297,6 +300,20 @@ impl<'a> View<'a> {
         self.spot(index).is_some_and(|spot| !spot.broken)
     }
 
+    /// Whether the font joins the character with the one before or after it into another
+    /// (tex.web § 1035): `,,` is `„` in T1, `` !` `` is `¡`.
+    pub fn in_ligature(&self, index: usize) -> bool {
+        let mut fonts = self.ligatures.borrow_mut();
+        let mut pair = |a: usize, b: usize| {
+            let (Some(x), Some(y)) = (self.char_at(a), self.char_at(b).filter(|_| self.joined(b))) else {
+                return false;
+            };
+            let font = self.font(b).filter(|f| self.font(a) == Some(f)).map(|f| f.font);
+            font.is_some_and(|f| matches!(fonts.set(f, Some((&x.to_string(), x as u32)), y), Set::Joins(..)))
+        };
+        index.checked_sub(1).is_some_and(|before| pair(before, index)) || pair(index, index + 1)
+    }
+
     /// Whether the character follows the one before it on the page ([`crate::analysis::facts::Spot::apart`]).
     pub fn beside(&self, index: usize) -> bool {
         self.spot(index).is_some_and(|spot| !spot.apart)
@@ -436,16 +453,18 @@ pub fn replace(
     let (path, _) = edits.text(first.file)?;
     let start = Pos::new(first.line, first.col);
     let end = Pos::new(last.line, last.col + 1);
-    let replacement = delimited(with, view.char_at(range.end));
+    let replacement = delimited(with, view.char_at(range.end), view.math(range.start));
     Some(vec![Edit { path, start, end, replacement }])
 }
 
 /// A control word swallows the space after it and reads on into a letter, so one that ends the
-/// replacement needs `{}` before either (tex.web § 354).
-fn delimited(with: &str, next: Option<char>) -> String {
+/// replacement needs `{}` before either (tex.web § 354). In math a space sets nothing: one ends the name.
+fn delimited(with: &str, next: Option<char>, math: bool) -> String {
     let word = with.trim_end_matches(|c: char| c.is_ascii_alphabetic());
     let ends_in_word = word.len() < with.len() && word.ends_with('\\') && !word.ends_with("\\\\");
     match next {
+        Some(c) if ends_in_word && math && c.is_alphabetic() => format!("{with} "),
+        _ if math => with.to_string(),
         Some(c) if ends_in_word && (c.is_alphabetic() || c.is_whitespace()) => format!("{with}{{}}"),
         _ => with.to_string(),
     }
@@ -499,11 +518,6 @@ impl Rewrite {
 
     pub fn fix(self, description: impl Into<String>) -> Rewrite {
         Rewrite { fix: Some(description.into()), ..self }
-    }
-
-    /// The edit keeps what the run set, so it applies without asking.
-    pub fn safe(self) -> Rewrite {
-        Rewrite { applicability: Applicability::Safe, ..self }
     }
 
     pub fn at(self, severity: Severity) -> Rewrite {

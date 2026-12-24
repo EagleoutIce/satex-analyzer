@@ -133,7 +133,7 @@ fn biblatex_prints_doi_and_url_twice_only_when_both_options_are_on() {
     }
     assert_eq!(messages(&on, "redundant-url").len(), 1, "{on:#?}");
     let fix = on.iter().find(|r| r["code"] == "redundant-url").unwrap();
-    assert_eq!(fix["applicability"], "safe");
+    assert_eq!(fix["applicability"], "unsafe");
     for (name, preamble) in [
         ("bl-url", biblatex("url=false")),
         ("bl-doi", biblatex("doi=false")),

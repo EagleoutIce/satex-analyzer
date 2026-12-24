@@ -8,13 +8,15 @@ use std::path::Path;
 use serde_json::Value as Json;
 
 use crate::analysis::machine::Machine;
-use crate::linter::fix::{Applicability, Edit, Text};
+use crate::linter::fix::{Applicability, Edit, Pos, Text};
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
 /// Fix rounds at most. Fixes settle in two or three: a clashing option moved
 /// to the first load leaves a duplicate load the next round deletes.
 pub const MAX_ROUNDS: usize = 8;
+/// Rounds undone at most, each one analysis for nothing.
+const MAX_UNDONE: usize = 16;
 
 /// One finding's fix, as its record carries it.
 #[derive(Clone)]
@@ -24,6 +26,18 @@ struct Planned {
     code: String,
     place: String,
     edits: Vec<Edit>,
+    /// What tells its finding from others ([`site`]).
+    site: Site,
+}
+
+/// A finding's rule, message (its numbers aside: they move), file and place.
+type Site = (String, String, String, Pos);
+
+fn site(record: &Record) -> Site {
+    let field = |k: &str| record.get(k).and_then(Json::as_str).unwrap_or_default().to_string();
+    let message = field("message").chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    let number = |k: &str| record.get(k).and_then(Json::as_u64).unwrap_or_default() as u32;
+    (field("code"), message, field("path"), Pos::new(number("line"), number("col")))
 }
 
 fn place(record: &Record) -> String {
@@ -63,6 +77,7 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
                 code: record.get("code").and_then(Json::as_str).unwrap_or_default().to_string(),
                 place: place(record),
                 edits: edits.filter(|edits| !edits.is_empty())?,
+                site: site(record),
             })
         })
         .collect();
@@ -74,11 +89,11 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
     out
 }
 
-/// A fix left out because its edits overlap one applied before it.
+/// A fix left out: its edits overlap one applied before it, or applying it did not help.
 pub struct Skipped {
     pub code: String,
     pub place: String,
-    pub by: String,
+    pub why: String,
 }
 
 fn overlaps(a: &Edit, b: &Edit) -> bool {
@@ -87,21 +102,12 @@ fn overlaps(a: &Edit, b: &Edit) -> bool {
     a.path == b.path && ((a.start < b.end && b.start < a.end) || same_insertion)
 }
 
-/// Whether the lines `inserted` at byte `at` already stand there. A fix whose
-/// finding outlives it (the run cannot see what it wrote) would write them every round.
-fn standing(body: &str, at: usize, inserted: &str) -> bool {
-    let lines = inserted.trim();
-    inserted.contains('\n')
-        && !lines.is_empty()
-        && (body[..at].trim_end().strip_suffix(lines).is_some_and(|b| b.is_empty() || b.ends_with('\n'))
-            || body[at..].trim_start().strip_prefix(lines).is_some_and(|a| a.is_empty() || a.starts_with(['\n', '\r'])))
-}
-
 /// Apply each fix whose edits overlap no earlier one, gravest first and then in order of where they
 /// start, so the result does not depend on rule order. `texts` holds every touched file's current text.
-fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skipped: &mut Vec<Skipped>) -> usize {
+/// Gives the fixes applied.
+fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skipped: &mut Vec<Skipped>) -> Vec<Planned> {
     let mut taken: Vec<(Edit, String)> = Vec::new();
-    let mut applied = 0;
+    let mut applied = Vec::new();
     for fix in fixes {
         for edit in &fix.edits {
             if !texts.contains_key(&edit.path)
@@ -114,7 +120,7 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
             texts.get(&edit.path).is_some_and(|body| {
                 let text = Text::new(body.clone());
                 match (text.offset(edit.start), text.offset(edit.end)) {
-                    (Some(a), Some(b)) => a <= b && !(a == b && standing(body, a, &edit.replacement)),
+                    (Some(a), Some(b)) => a <= b,
                     _ => false,
                 }
             })
@@ -128,12 +134,13 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
             outer.or_else(|| inner.then(|| format!("{} at {}", fix.code, fix.place)))
         });
         if let Some(by) = clash {
-            skipped.push(Skipped { code: fix.code, place: fix.place, by });
+            let why = format!("overlaps {by} and was left for the next round");
+            skipped.push(Skipped { code: fix.code, place: fix.place, why });
             continue;
         }
         let owner = format!("{} at {}", fix.code, fix.place);
-        taken.extend(fix.edits.into_iter().map(|edit| (edit, owner.clone())));
-        applied += 1;
+        taken.extend(fix.edits.iter().map(|edit| (edit.clone(), owner.clone())));
+        applied.push(fix);
     }
     let mut by_file: BTreeMap<String, Vec<(usize, Edit)>> = BTreeMap::new();
     for (index, (edit, _)) in taken.into_iter().enumerate() {
@@ -156,18 +163,13 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
 }
 
 /// The findings of the document with `texts` in place of the files.
-fn analyze(
-    main: &str,
-    cfg: &Config,
-    texts: &BTreeMap<String, String>,
-    select: &dyn Fn(&Record) -> bool,
-) -> Option<Vec<Record>> {
+fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>) -> Option<Vec<Record>> {
     for (path, text) in texts {
         crate::project::overlay::set(Path::new(path), text.clone());
     }
     let source = crate::project::overlay::read_to_string(Path::new(main)).ok()?;
     let analysis = Machine::analyze(&source, Some(Path::new(main)), cfg);
-    Some(crate::linter::lint(&analysis).into_iter().filter(|r| select(r)).collect())
+    Some(crate::linter::lint(&analysis))
 }
 
 /// Whether `after` holds an error or warning, by rule and message, that `before` lacks.
@@ -180,6 +182,52 @@ fn new_errors(before: &[Record], after: &[Record]) -> bool {
     after.iter().filter_map(key).any(|k| !old.contains(&k))
 }
 
+fn errors(records: &[Record]) -> usize {
+    records.iter().filter(|r| r.get("severity").and_then(Json::as_str) == Some("error")).count()
+}
+
+/// The line that `at` of the file at `path` stands on once `fixes` are applied.
+fn moved(fixes: &[Planned], path: &str, at: Pos) -> u32 {
+    let before = fixes.iter().flat_map(|f| &f.edits).filter(|e| e.path == path && e.start < at);
+    let by = |e: &Edit| {
+        let made = if e.end <= at { e.replacement.matches('\n').count() } else { 0 };
+        made as i64 - i64::from(e.end.line.min(at.line)) + i64::from(e.start.line)
+    };
+    u32::try_from(i64::from(at.line) + before.map(by).sum::<i64>()).unwrap_or(1).max(1)
+}
+
+/// Which of `fixes` left their finding standing: after them its place holds as many of its kind as before, less one
+/// for each fix it got.
+fn outlived(before: &[Record], after: &[Record], fixes: &[Planned]) -> Vec<bool> {
+    let on = |(code, message, path, _): Site, line| (code, message, path, Pos::new(line, 1));
+    let moved = |s: Site| {
+        let line = moved(fixes, &s.2, s.3);
+        on(s, line)
+    };
+    let mut left: BTreeMap<Site, i64> = BTreeMap::new();
+    let sites: Vec<Site> = fixes.iter().map(|f| moved(f.site.clone())).collect();
+    sites.iter().for_each(|s| *left.entry(s.clone()).or_default() += 1);
+    let was = before.iter().map(|r| (moved(site(r)), -1));
+    let is = after.iter().map(site).map(|s| {
+        let line = s.3.line;
+        (on(s, line), 1)
+    });
+    for (s, by) in was.chain(is) {
+        left.entry(s).and_modify(|n| *n += by);
+    }
+    sites.iter().map(|s| left[s] > 0).collect()
+}
+
+/// What tells a fix undone once from others in later rounds: its rule, and each edit with the text of its line.
+type Identity = (String, Vec<(String, String, String)>);
+
+fn identity(fix: &Planned, texts: &BTreeMap<String, String>) -> Identity {
+    let line = |e: &Edit| texts.get(&e.path).and_then(|t| t.lines().nth(e.start.line.max(1) as usize - 1));
+    let edits = fix.edits.iter();
+    let edits = edits.map(|e| (e.path.clone(), e.replacement.clone(), line(e).unwrap_or_default().to_string()));
+    (fix.code.clone(), edits.collect())
+}
+
 /// What fixing the document came to.
 pub struct Outcome {
     /// Every file changed, with its text before and after.
@@ -189,29 +237,33 @@ pub struct Outcome {
     pub skipped: Vec<Skipped>,
     /// The findings of the last analysis, of the fixed text.
     pub remaining: Vec<Record>,
+    /// Safe fixes, and all, the rounds left unapplied, those undone aside.
+    pub open: [usize; 2],
 }
 
 /// Fix and re-analyze until no fix applies, none changes anything, or
-/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it.
-/// `select` keeps the findings in scope.
+/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `found` all of its findings.
+/// `select` keeps those to fix.
+///
+/// A round stands only if each of its fixes removed its finding and the document has no more errors than before.
+/// Else its text goes back and the fixes at fault are out, or, with none known, fewer of them go in together: each
+/// holds for the text before the round, not for the others' results (one deletes a `\label` another's `\ref` names).
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
-    first: Vec<Record>,
+    mut found: Vec<Record>,
     select: &dyn Fn(&Record) -> bool,
     unsafe_fixes: bool,
 ) -> Outcome {
     let mut texts: BTreeMap<String, String> = BTreeMap::new();
     let mut originals: BTreeMap<String, String> = BTreeMap::new();
-    let mut records = first;
-    let mut applied = 0;
-    let mut rounds = 0;
+    let (mut applied, mut rounds, mut undone) = (0, 0, 0);
     let mut skipped = Vec::new();
-    while rounds < MAX_ROUNDS {
-        let fixes = planned(&records, unsafe_fixes);
-        if fixes.is_empty() {
-            break;
-        }
+    let mut refused: std::collections::BTreeSet<Identity> = Default::default();
+    let open =
+        |found: &[Record], all: bool| planned(&found.iter().filter(|r| select(r)).cloned().collect::<Vec<_>>(), all);
+    'rounds: while rounds < MAX_ROUNDS {
+        let mut fixes = open(&found, unsafe_fixes);
         for edit in fixes.iter().flat_map(|fix| &fix.edits) {
             if !originals.contains_key(&edit.path)
                 && let Ok(text) = crate::project::overlay::read_to_string(Path::new(&edit.path))
@@ -220,33 +272,61 @@ pub fn fixpoint(
                 texts.insert(edit.path.clone(), text);
             }
         }
-        let before = texts.clone();
-        // The fix of the gravest finding alone, should the round's fixes clash.
-        let first = fixes.first().cloned();
-        let count = apply_round(&mut texts, fixes, &mut skipped);
-        rounds += 1;
-        if count == 0 || texts == before {
+        fixes.retain(|fix| !refused.contains(&identity(fix, &texts)));
+        if fixes.is_empty() {
             break;
         }
-        let mut next = analyze(main, cfg, &texts, select);
-        // Each fix holds for the text before the round, not for the others'
-        // results (one deletes a `\label` another's `\ref` names). A new finding
-        // undoes the round, and the gravest fix goes in alone.
-        if count > 1
-            && let Some(first) = first
-            && next.as_ref().is_some_and(|n| new_errors(&records, n))
-        {
-            texts = before;
-            apply_round(&mut texts, vec![first], &mut skipped);
-            next = analyze(main, cfg, &texts, select);
-            applied += 1;
-        } else {
-            applied += count;
+        rounds += 1;
+        let before = texts.clone();
+        loop {
+            let mut put_off = Vec::new();
+            let mut done = apply_round(&mut texts, std::mem::take(&mut fixes), &mut put_off);
+            if done.is_empty() || texts == before {
+                break 'rounds;
+            }
+            let Some(next) = analyze(main, cfg, &texts) else {
+                texts = before;
+                break 'rounds;
+            };
+            let stays = outlived(&found, &next, &done);
+            let more = errors(&next).saturating_sub(errors(&found));
+            if more == 0 && !stays.contains(&true) && (done.len() == 1 || !new_errors(&found, &next)) {
+                applied += done.len();
+                skipped.append(&mut put_off);
+                found = next;
+                break;
+            }
+            texts = before.clone();
+            undone += 1;
+            let alone = done.len() == 1;
+            let mut stays = stays.into_iter();
+            // With errors more, whose fault a finding left is stays open.
+            let (out, kept): (Vec<Planned>, Vec<Planned>) =
+                done.drain(..).partition(|_| stays.next() == Some(true) && more == 0 || alone);
+            let refuse = !out.is_empty();
+            for fix in out {
+                refused.insert(identity(&fix, &before));
+                let why = match more {
+                    0 => "was undone: its finding stays".to_string(),
+                    n => format!("was undone: {} more", crate::util::plural(n, "error")),
+                };
+                skipped.push(Skipped { code: fix.code, place: fix.place, why });
+            }
+            fixes = kept;
+            if !refuse {
+                fixes.truncate(fixes.len() / 2);
+            }
+            if undone == MAX_UNDONE {
+                break 'rounds;
+            }
+            if fixes.is_empty() {
+                break;
+            }
         }
-        let Some(next) = next else { break };
-        records = next;
     }
     crate::project::overlay::clear();
+    let open =
+        [false, true].map(|all| open(&found, all).iter().filter(|f| !refused.contains(&identity(f, &texts))).count());
     let changed = texts
         .into_iter()
         .filter_map(|(path, text)| {
@@ -254,7 +334,8 @@ pub fn fixpoint(
             (original != text).then_some((path, (original, text)))
         })
         .collect();
-    Outcome { changed, applied, rounds, skipped, remaining: records }
+    let remaining = found.into_iter().filter(|r| select(r)).collect();
+    Outcome { changed, applied, rounds, skipped, remaining, open }
 }
 
 /// Write the fixed files: the project's, never the installation's (see
@@ -416,7 +497,6 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linter::fix::Pos;
 
     #[test]
     fn unified_diff_marks_the_changed_line() {
@@ -458,25 +538,32 @@ mod tests {
         };
         let mut texts = BTreeMap::from([("virtual.tex".to_string(), "abcdef\n".to_string())]);
         let fixes = vec![
-            Planned { rank: 0, code: "one".into(), place: "1".into(), edits: vec![edit(2, 4, "X")] },
-            Planned { rank: 0, code: "two".into(), place: "2".into(), edits: vec![edit(3, 5, "Y")] },
-            Planned { rank: 0, code: "three".into(), place: "3".into(), edits: vec![edit(5, 5, "+")] },
+            Planned {
+                rank: 0,
+                code: "one".into(),
+                place: "1".into(),
+                edits: vec![edit(2, 4, "X")],
+                site: Default::default(),
+            },
+            Planned {
+                rank: 0,
+                code: "two".into(),
+                place: "2".into(),
+                edits: vec![edit(3, 5, "Y")],
+                site: Default::default(),
+            },
+            Planned {
+                rank: 0,
+                code: "three".into(),
+                place: "3".into(),
+                edits: vec![edit(5, 5, "+")],
+                site: Default::default(),
+            },
         ];
         let mut skipped = Vec::new();
-        assert_eq!(apply_round(&mut texts, fixes, &mut skipped), 2);
+        assert_eq!(apply_round(&mut texts, fixes, &mut skipped).len(), 2);
         assert_eq!(texts["virtual.tex"], "aXd+ef\n");
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].code, "two");
-    }
-
-    /// A fix whose finding outlives it must not insert its line twice.
-    #[test]
-    fn a_line_already_at_the_insertion_point_is_not_inserted_again() {
-        let at = Pos::new(2, 1);
-        let edit = crate::linter::fix::insert("virtual.tex", at, "\\bye\n");
-        let mut texts = BTreeMap::from([("virtual.tex".to_string(), "x\n\\bye\n".to_string())]);
-        let fixes = vec![Planned { rank: 0, code: "missing-end".into(), place: "1".into(), edits: vec![edit] }];
-        assert_eq!(apply_round(&mut texts, fixes, &mut Vec::new()), 0);
-        assert_eq!(texts["virtual.tex"], "x\n\\bye\n");
     }
 }

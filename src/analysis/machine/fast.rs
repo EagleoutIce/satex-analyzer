@@ -154,6 +154,8 @@ enum Event {
     Ended(End),
     /// A name read for its value.
     Reference(crate::engine::tex::Sym, Span),
+    /// A test read the name's meaning ([`Machine::note_tested`]).
+    Tested(crate::engine::tex::Sym),
     /// The token begins a quantity of the kind.
     Scans(Token, &'static str),
     /// A `\csname` formed a name.
@@ -1208,6 +1210,10 @@ impl Machine<'_> {
                     self.reference(sym, span);
                     continue;
                 }
+                Event::Tested(sym) => {
+                    self.note_tested(sym);
+                    continue;
+                }
                 Event::Scans(t, what) => {
                     self.probe_scans(t, what);
                     continue;
@@ -1464,6 +1470,9 @@ impl Machine<'_> {
                         };
                         if a.tok != b.tok {
                             self.note_compared([a, b], [&ma, &mb]);
+                            if lists.record {
+                                lists.events.extend([a, b].iter().filter_map(|x| x.cs()).map(Event::Tested));
+                            }
                         }
                         lists.align += brace(&a) + brace(&b);
                         (same, c2, 13, 2)
@@ -1560,7 +1569,7 @@ impl Machine<'_> {
         // `\@ifl@aded` and `\@expandtwoargs` are noted by name, an argument between `<` and `>` is typed.
         let angle = |i: &ParamItem| matches!(i, ParamItem::Lit(Tok::Chr('<', Catcode::Other)));
         if !text.items.is_empty()
-            && (text.items.iter().any(angle) || matches!(self.name(sym), "@ifl@aded" | "@expandtwoargs"))
+            && (text.items.iter().any(angle) || matches!(self.name(sym), "@ifl@aded" | "@expandtwoargs" | "@nameuse"))
         {
             return false;
         }
@@ -1933,6 +1942,7 @@ impl Machine<'_> {
         *steps += 1;
         let mut taken = lists.taken();
         lists.testing += 1;
+        let mut tested = None;
         let holds = (|| {
             match cond {
                 // e-TeX: the next token unexpanded, defined unless its meaning is undefined.
@@ -1946,6 +1956,7 @@ impl Machine<'_> {
                     lists.cut(at);
                     *steps += 1;
                     taken.toks.push(x);
+                    tested = Some(sym);
                     return self.fast_defined(sym);
                 }
                 // e-TeX: a name read as `\csname` reads it, looked up (the full machine interns it too).
@@ -1954,6 +1965,7 @@ impl Machine<'_> {
                     crate::analysis::observe::tested(self, &name, Span::default());
                     let sym = self.intern(&name);
                     self.last_named_cs = Some(sym);
+                    tested = Some(sym);
                     return self.fast_defined(sym);
                 }
                 _ => {}
@@ -2008,6 +2020,7 @@ impl Machine<'_> {
             Some(_) => {
                 *steps -= 1;
                 lists.recycle(taken.toks);
+                lists.events.extend(tested.filter(|_| lists.record).map(Event::Tested));
             }
         }
         holds

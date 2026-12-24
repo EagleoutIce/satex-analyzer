@@ -1411,13 +1411,79 @@ pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     out
 }
 
-/// How a font sets a character after the one held for it.
+/// How a font sets a character after the text held for it.
 #[derive(PartialEq)]
-enum Set {
-    /// Joined onto character `.0`, which now shows `.1`; `.2` is the glyph a ligature set.
-    Joins(usize, String, Option<u32>),
+pub(crate) enum Set {
+    /// Joined onto that text, which now shows `.0`; `.1` is the glyph a ligature set.
+    Joins(String, Option<u32>),
     /// By itself, shown as `.0` where the font's mapping replaces it.
     Own(Option<String>),
+}
+
+/// Runs of characters and what a font's mapping replaces each with.
+type Mapping = std::rc::Rc<HashMap<String, String>>;
+
+/// The fonts' ligature programs: a TFM's, or a native font's TECkit mapping (`tex-text`).
+pub(crate) struct Ligatures<'a> {
+    analysis: &'a Analysis,
+    fonts: crate::plugins::typeset::Fonts<'a>,
+    maps: HashMap<String, Option<Mapping>>,
+    mapped: HashMap<u16, Option<Mapping>>,
+}
+
+impl<'a> Ligatures<'a> {
+    pub(crate) fn of(analysis: &'a Analysis) -> Self {
+        let fonts = crate::plugins::typeset::Fonts::of(analysis);
+        Ligatures { analysis, fonts, maps: Default::default(), mapped: Default::default() }
+    }
+
+    fn mapping(&mut self, font: u16) -> Option<Mapping> {
+        let (analysis, maps) = (self.analysis, &mut self.maps);
+        let read = |name: &String| {
+            let base = crate::project::paths::dir_of(analysis.main_path());
+            let path = crate::engine::tfm::locate(&base, &analysis.distribution.roots, name, "map")?;
+            let pairs = crate::engine::native::mapping_pairs(&std::fs::read_to_string(path).ok()?)?;
+            let spell = |s: Vec<u32>| s.into_iter().filter_map(char::from_u32).collect::<String>();
+            Some(Mapping::new(pairs.into_iter().map(|(from, to)| (spell(from), spell(to))).collect()))
+        };
+        let of = || {
+            let name = crate::engine::native::font_mapping(&analysis.fonts.get(&u32::from(font))?.name)?.to_string();
+            maps.entry(name).or_insert_with_key(read).clone()
+        };
+        self.mapped.entry(font).or_insert_with(of).clone()
+    }
+
+    /// How `font` sets `c` after `held`: the characters TeX joined so far and the glyph they set.
+    pub(crate) fn set(&mut self, font: u16, held: Option<(&str, u32)>, c: char) -> Set {
+        // The mapping replaces the longest run it names; a run it only begins stays as it is.
+        if let Some(map) = self.mapping(font) {
+            let run = held.filter(|(run, _)| !run.is_empty()).map(|(run, _)| format!("{run}{c}"));
+            return match run.filter(|run| map.keys().any(|k| k.starts_with(run))) {
+                Some(run) => Set::Joins(map.get(&run).cloned().unwrap_or(run), None),
+                None => Set::Own(map.get(&c.to_string()).cloned()),
+            };
+        }
+        if let Some((run, left)) = held
+            && let Some((metrics, size)) = self.fonts.metrics(font)
+            && let Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) = metrics.lig_kern(left, c as u32, size)
+        {
+            let shown = match format!("{run}{c}").as_str() {
+                "--" => "–",
+                "---" => "—",
+                "``" => "“",
+                "''" => "”",
+                "!`" => "¡",
+                "?`" => "¿",
+                ",," => "„",
+                "<<" => "«",
+                ">>" => "»",
+                s => s,
+            }
+            .to_string();
+            return Set::Joins(shown, Some(char));
+        }
+        Set::Own(None)
+    }
 }
 
 /// Each character as set: an `\unskip`ed space and a ligature's joined-in character (tex.web § 1035)
@@ -1425,8 +1491,8 @@ enum Set {
 /// first character: what the font joined and the glyph set.
 fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     let text = &analysis.facts.text;
-    let mut fonts = crate::plugins::typeset::Fonts::of(analysis);
-    let glyphs = Glyphs::with(analysis, &mut fonts);
+    let mut ligatures = Ligatures::of(analysis);
+    let glyphs = Glyphs::with(analysis, &mut ligatures.fonts);
     let shown = |c: char, spot: &crate::analysis::facts::Spot| glyphs.char(spot.font_state, c);
     let mut out: Vec<String> = text.chars.chars().zip(&text.at).map(|(c, spot)| public(shown(c, spot))).collect();
     for &(at, accent) in &text.accents {
@@ -1446,22 +1512,6 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
         .map(|(c, shown)| if shown.is_empty() { String::new() } else { c.to_string() })
         .collect();
     let mut held: Option<(usize, u32)> = None;
-    // A native font's TECkit mapping (`tex-text`): its runs of characters and what replaces each.
-    let base = crate::project::paths::dir_of(analysis.main_path());
-    let mut maps: HashMap<String, Option<HashMap<String, String>>> = HashMap::default();
-    let mut map_of = |font: u16| {
-        let name = crate::engine::native::font_mapping(&analysis.fonts.get(&u32::from(font))?.name)?.to_string();
-        let roots = &analysis.distribution.roots;
-        maps.entry(name)
-            .or_insert_with_key(|m| {
-                let path = crate::engine::tfm::locate(&base, roots, m, "map")?;
-                let pairs = crate::engine::native::mapping_pairs(&std::fs::read_to_string(path).ok()?)?;
-                let spell = |s: Vec<u32>| s.into_iter().filter_map(char::from_u32).collect::<String>();
-                Some(pairs.into_iter().map(|(from, to)| (spell(from), spell(to))).collect())
-            })
-            .clone()
-    };
-    let mut mapped: HashMap<u16, Option<HashMap<String, String>>> = HashMap::default();
     // the fonts an unknown current font may be: any that sets characters
     let any: Vec<u16> = analysis.fonts.keys().filter_map(|&f| u16::try_from(f).ok()).filter(|&f| f != 0).collect();
     for (i, (c, spot)) in text.chars.chars().zip(&text.at).enumerate() {
@@ -1470,38 +1520,8 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
             let prev = &text.at[j];
             prev.font_state == spot.font_state && prev.certain && spot.certain && !spot.broken
         });
-        let mut set_in = |font: u16| {
-            // The mapping replaces the longest run it names; a run it only begins stays as it is.
-            if let Some(map) = mapped.entry(font).or_insert_with(|| map_of(font)) {
-                let run = joined.map(|(j, _)| (j, format!("{}{c}", seq[j])));
-                return match run {
-                    Some((j, run)) if run.chars().count() > 1 && map.keys().any(|k| k.starts_with(&run)) => {
-                        Set::Joins(j, map.get(&run).cloned().unwrap_or_else(|| run.clone()), None)
-                    }
-                    _ => Set::Own(map.get(&seq[i]).cloned()),
-                };
-            }
-            if let Some((j, left)) = joined
-                && let Some((metrics, size)) = fonts.metrics(font)
-                && let Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) = metrics.lig_kern(left, c as u32, size)
-            {
-                let shown = match format!("{}{c}", seq[j]).as_str() {
-                    "--" => "–",
-                    "---" => "—",
-                    "``" => "“",
-                    "''" => "”",
-                    "!`" => "¡",
-                    "?`" => "¿",
-                    ",," => "„",
-                    "<<" => "«",
-                    ">>" => "»",
-                    s => s,
-                }
-                .to_string();
-                return Set::Joins(j, shown, Some(char));
-            }
-            Set::Own(None)
-        };
+        let held_run = joined.map(|(j, glyph)| (seq[j].as_str(), glyph));
+        let mut set_in = |font: u16| ligatures.set(font, held_run, c);
         let set = match any.split_first() {
             Some((&first, rest)) if state == UNKNOWN_FONT => {
                 let set = set_in(first);
@@ -1510,7 +1530,8 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
             _ => Some(set_in(state)),
         };
         match set {
-            Some(Set::Joins(j, shown, glyph)) => {
+            Some(Set::Joins(shown, glyph)) => {
+                let Some((j, _)) = joined else { continue };
                 seq[j].push(c);
                 out[j] = shown;
                 out[i].clear();

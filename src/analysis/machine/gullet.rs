@@ -28,7 +28,7 @@ impl Machine<'_> {
         // `\@ifl@aded` and `\@expandtwoargs` are noted by name ([`Machine::note_repeated_load`]),
         // an argument between `<` and `>` is typed ([`crate::analysis::observe::between_angles`]).
         let angle = |i: &ParamItem| matches!(i, ParamItem::Lit(Tok::Chr('<', Catcode::Other)));
-        if text.items.iter().any(angle) || matches!(self.name(sym), "@ifl@aded" | "@expandtwoargs") {
+        if text.items.iter().any(angle) || matches!(self.name(sym), "@ifl@aded" | "@expandtwoargs" | "@nameuse") {
             return false;
         }
         self.end_used_up_lists();

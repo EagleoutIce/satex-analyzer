@@ -60,11 +60,12 @@ const SITE: &str = "<site>";
 
 const TAGS: [VertexTag; 5] =
     [VertexTag::Value, VertexTag::Use, VertexTag::MacroCall, VertexTag::VariableDefinition, VertexTag::MacroDefinition];
-const STATUSES: [LoadStatus; 8] = [
+const STATUSES: [LoadStatus; 9] = [
     LoadStatus::Read,
     LoadStatus::NotFollowed,
     LoadStatus::Skipped,
     LoadStatus::AlreadyLoaded,
+    LoadStatus::Reconfigured,
     LoadStatus::TooDeep,
     LoadStatus::NotFound,
     LoadStatus::Unreadable,

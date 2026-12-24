@@ -445,7 +445,7 @@ the line where the reader gives up, which may be after the slip.
 Fix by repairing the entry. The quick fix adds the comma a field lacks before
 it, and the one after a lone key.",
         references: &[],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: malformed_entry,
     },
@@ -494,7 +494,7 @@ A value with a macro or braces in it is not judged.
 The quick fix drops stray `and`s and closing commas, and unbraces a month
 constant.",
         references: &[Ref { source: Source::Bibtex, at: "The entries" }, Ref { source: Source::Biblatex, at: "§2.3" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: field_value,
     },
@@ -593,7 +593,7 @@ where the style reads `journal`). A field no part of the style knows (`abstract`
 Fix by deleting the field or by changing the type. The quick fix renames a
 field to the name the style reads.",
         references: &[Ref { source: Source::Bibtex, at: "The entries" }, Ref { source: Source::Biblatex, at: "§2.1" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: ignored_field,
     },
@@ -777,11 +777,11 @@ struct Found {
 }
 
 /// What a check says of one entry: the message after the entry's name, the advice, the
-/// edits of its fix and whether they keep the meaning.
+/// edits of its fix and whether they keep the page: a check that knows they do says so.
 pub(crate) type Verdict = (Severity, String, String, Vec<Edit>, Applicability);
 
 pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<String>) -> Verdict {
-    (severity, message, advice.into(), Vec::new(), Applicability::Safe)
+    (severity, message, advice.into(), Vec::new(), Applicability::Unsafe)
 }
 
 /// Runs `check` on the entries the reader reads in full (the cited ones, or every one with `all`) and
@@ -1278,6 +1278,7 @@ fn duplicate_field(report: &mut Report) {
             let message = format!("gives `{}` twice. {} reads the {read}", f.0, reader(&bib.model));
             let mut v = verdict(Severity::Warning, message, format!("delete the `{}` that is not read", f.0));
             v.3.push(drop_field(db, e, unread));
+            v.4 = Applicability::Safe;
             out.push(v);
         }
         out

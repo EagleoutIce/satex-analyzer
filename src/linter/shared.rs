@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::analysis::facts::{Load, Occurrence, Rest};
 use crate::analysis::machine::{Analysis, Recursion};
-use crate::engine::builtins::OccKind;
+use crate::engine::builtins::{OccKind, Primitive};
 use crate::engine::tex::{FileId, Span, Sym};
 
 /// Whether the author can write `name` as a command: its characters are letters in the document (catcode 11),
@@ -264,6 +264,7 @@ pub struct Index<'a> {
     sites: OnceCell<Sites>,
     origins: RefCell<Vec<Option<bool>>>,
     live: OnceCell<Vec<bool>>,
+    looked: OnceCell<HashSet<crate::engine::env::NodeId>>,
     objects: OnceCell<Vec<(Span, Span, &'static str)>>,
     /// The `.bib` databases and the style's model, for the rules on them.
     pub(crate) bib: OnceCell<crate::linter::bibdb::Bib>,
@@ -294,6 +295,7 @@ impl<'a> Index<'a> {
             sites: OnceCell::new(),
             origins: RefCell::new(vec![None; analysis.files.len()]),
             live: OnceCell::new(),
+            looked: OnceCell::new(),
             objects: OnceCell::new(),
             bib: OnceCell::new(),
         }
@@ -318,10 +320,12 @@ impl<'a> Index<'a> {
     }
 
     /// Each package load after that package's first, with the options the
-    /// first load gave, where it stands, and that load itself.
+    /// first load gave, where it stands, and that load itself. Not one whose options the package acted on
+    /// again (xcolor's `table` loads colortbl then): that is neither a repetition nor a clash.
     pub fn reloads(&'a self) -> impl Iterator<Item = (&'a Load, &'a [String], Span, Option<&'a Load>)> {
         let loads = &self.analysis.facts.loads;
-        loads.iter().filter(|load| load.kind.is_package()).filter_map(|load| {
+        let acted = |l: &&Load| l.status == crate::analysis::facts::LoadStatus::Reconfigured && !l.options.is_empty();
+        loads.iter().filter(|load| load.kind.is_package() && !acted(load)).filter_map(|load| {
             let (options, at) = self.first_loads().get(load.name.as_str()).filter(|(_, at)| *at != load.span)?;
             let first = loads.iter().find(|l| l.span == *at && l.name == load.name);
             Some((load, options.as_slice(), *at, first))
@@ -458,6 +462,19 @@ impl<'a> Index<'a> {
         live.get(def.node.index()).copied().unwrap_or(true)
     }
 
+    /// Whether anything read the meaning of `def` without running it: a test, `\meaning`, a `\let`.
+    pub fn looked_at(&self, def: &crate::analysis::facts::Definition) -> bool {
+        use crate::analysis::graph::{EdgeKind, VertexTag};
+        let graph = &self.analysis.graph;
+        let read = self.looked.get_or_init(|| {
+            let uses = (0..graph.len()).map(crate::engine::env::NodeId::at);
+            let uses = uses.filter(|&v| graph.vertex(v).is_some_and(|v| v.tag == VertexTag::Use));
+            let reads = uses.flat_map(|v| graph.outgoing(v)).filter(|(_, kind)| kind.intersects(EdgeKind::READS));
+            reads.map(|&(to, _)| to).collect()
+        });
+        read.contains(&def.node)
+    }
+
     /// Whether another name the same call defined calls `def`, which makes
     /// `def` that name's implementation rather than a definition of its own:
     /// `\newcommand` writes both `\fe` and its `\\fe`.
@@ -507,11 +524,20 @@ impl Sites {
 /// mentions it reads, and for `\let` the read of the meaning it copies.  A
 /// definition the document did not write is live whatever reads it, since
 /// the package that made it may read it later (`\lstset`'s literate text).
+/// The check a definer makes of the name it redefines (`\renewcommand`) is no use of it.
 fn live_vertices(index: &Index) -> Vec<bool> {
     use crate::analysis::graph::{EdgeKind, VertexTag};
     let graph = &index.analysis.graph;
     let own: HashSet<crate::engine::env::NodeId> =
         index.analysis.facts.defs.iter().filter(|def| index.own_definition(def)).map(|def| def.node).collect();
+    let env = &index.analysis.env;
+    let checked: HashSet<(Span, Sym)> = (index.analysis.facts.defs.iter())
+        .filter(|def| own.contains(&def.node) && !matches!(env.meaning(def.by).prim(), Some(Primitive::Def { .. })))
+        .map(|def| (def.span, def.name))
+        .collect();
+    let own_check = |v: crate::engine::env::NodeId| {
+        graph.vertex(v).is_some_and(|v| v.tag == VertexTag::Use && checked.contains(&(v.span, v.name)))
+    };
     let tag = |v: crate::engine::env::NodeId| graph.vertex(v).map(|v| v.tag);
     let definition = |v: crate::engine::env::NodeId| tag(v) == Some(VertexTag::VariableDefinition);
     // The reads a definition is made of: live only with it.
@@ -529,7 +555,7 @@ fn live_vertices(index: &Index) -> Vec<bool> {
         .filter(|&v| match tag(v) {
             Some(VertexTag::VariableDefinition) => !own.contains(&v),
             Some(VertexTag::MacroDefinition) | None => false,
-            Some(_) => !made_of[v.index()],
+            Some(_) => !made_of[v.index()] && !own_check(v),
         })
         .collect();
     for &v in &work {

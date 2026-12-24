@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span};
-use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text, insert, replace};
+use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, Text, insert, replace};
 use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -298,6 +298,17 @@ struct Site {
 }
 
 impl Site {
+    /// [`name_before`] the reference, on the line above where it begins its own: the line, the name's start, the name.
+    fn name(&self, edits: &Edits) -> Option<(u32, usize, String)> {
+        if self.line[..self.at].iter().any(|c| !c.is_whitespace()) {
+            return name_before(&self.line, self.at).map(|(start, word)| (self.span.line, start, word));
+        }
+        let above = self.span.line.checked_sub(1).filter(|l| *l > 0)?;
+        let mut line: Vec<char> = edits.text(self.span.file)?.1.line(above).trim_end().chars().collect();
+        line.push(' ');
+        name_before(&line, line.len()).map(|(start, word)| (above, start, word))
+    }
+
     /// The place of character `k` of the line.
     fn place(&self, k: usize) -> Pos {
         Pos::new(self.span.line, crate::engine::source::columns(&String::from_iter(&self.line[..k])) as u32 + 1)
@@ -702,7 +713,7 @@ fn bare_reference(report: &mut Report) {
         }
         // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
         // (`Lemma~\ref` of a lemma that counts as a theorem).
-        if name_before(&site.line, site.at).is_some_and(|(_, w)| {
+        if site.name(&edits).is_some_and(|(_, _, w)| {
             kinds.iter().any(|c| names_label(analysis, cleveref, c, &site.label, &w))
                 || learned.names(&w)
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
@@ -765,7 +776,7 @@ fn kind_name(analysis: &Analysis, cleveref: bool, kind: &str, word: &str) -> Str
 
 fn reference_name_mismatch(report: &mut Report) {
     use crate::linter::shared::{loaded, macro_text};
-    let analysis = report.analysis();
+    let (analysis, edits) = (report.analysis(), report.edits());
     let counters = label_counters(analysis);
     let cleveref = loaded(analysis, "cleveref");
     let comparable: Vec<&str> = SECTIONING.iter().copied().chain(["figure", "table"]).collect();
@@ -778,7 +789,7 @@ fn reference_name_mismatch(report: &mut Report) {
         let Some(kind) = counters.get(site.label.as_str()).filter(|k| comparable.contains(&k.as_str())) else {
             continue;
         };
-        let Some((start, word)) = name_before(&site.line, site.at) else { continue };
+        let Some((line, start, word)) = site.name(&edits) else { continue };
         if names_label(analysis, cleveref, kind, &site.label, &word) {
             continue;
         }
@@ -799,14 +810,16 @@ fn reference_name_mismatch(report: &mut Report) {
         if general || (!from_counter && said == kind.as_str()) {
             continue;
         }
-        found.push((site, start, word, said, kind.clone(), from_counter));
+        found.push((site, (line, start), word, said, kind.clone(), from_counter));
     }
-    for (site, start, word, said, kind, names_it) in found {
+    for (site, (line, start), word, said, kind, names_it) in found {
         let right = kind_name(analysis, cleveref, &kind, &word);
         let a = if said.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
         let message = format!("`{word}` names {a} {said}, but `{}` labels a {kind}", site.label);
-        let (from, to) = (site.place(start), site.place(start + word.chars().count()));
-        let at = Span { col: from.col, ..site.span };
+        let text = edits.text(site.span.file).map(|(_, t)| t.line(line).to_string()).unwrap_or_default();
+        let col = |k: usize| crate::engine::source::columns(&text.chars().take(k).collect::<String>()) as u32 + 1;
+        let (from, to) = (Pos::new(line, col(start)), Pos::new(line, col(start + word.chars().count())));
+        let at = Span { line, col: from.col, ..site.span };
         let edit = replace(site.path, from, to, right.clone());
         // A word only learned from the document may be no name at all: report it, never rewrite it.
         if !names_it {

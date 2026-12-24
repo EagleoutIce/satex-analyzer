@@ -129,12 +129,13 @@ pub fn run(
     let found =
         timings.around(crate::util::timing::Phase::Lint, || lint::lint_products(context.analysis, context.source));
     super::known_fields(&filter, &found, "finding")?;
-    let records: Vec<Record> = found.into_iter().filter(|r| select(r)).collect();
-    if style {
+    let fixes = (fixing.fix || fixing.diff) && !style;
+    if !fixes {
+        let records: Vec<Record> = found.into_iter().filter(|r| select(r)).collect();
+        if !style {
+            return Ok(Output::Lint(records));
+        }
         return Ok(Output::Records(lint::style_candidates(&records, &context.analysis.settings.lints.style_prompt)));
-    }
-    if !fixing.fix && !fixing.diff {
-        return Ok(Output::Lint(records));
     }
     let analysis = context.analysis;
     let main = analysis.file_name(analysis.main_file).to_string();
@@ -142,7 +143,7 @@ pub fn run(
         return Err("`--fix` and `--diff` change files: name the document with -f".into());
     }
     let outcome = timings.around(crate::util::timing::Phase::Fix, || {
-        apply::fixpoint(&main, &analysis.settings, records, &select, fixing.unsafe_fixes)
+        apply::fixpoint(&main, &analysis.settings, found, &select, fixing.unsafe_fixes)
     });
     let summary = summary(&outcome, fixing);
     if fixing.diff {
@@ -174,20 +175,16 @@ fn summary(outcome: &Outcome, fixing: Fixing) -> String {
         if outcome.rounds == 1 { "round" } else { "rounds" },
         outcome.remaining.len()
     );
-    let fixable = |unsafe_fixes| outcome.remaining.iter().filter(|r| apply::applicable(r, unsafe_fixes)).count();
-    let safe = fixable(false);
-    let more = fixable(true) - safe;
+    let [safe, all] = outcome.open;
+    let more = all - safe;
     if safe > 0 {
-        text.push_str(&format!(", {safe} still fixable after {} rounds", apply::MAX_ROUNDS));
+        text.push_str(&format!(", {safe} still fixable after {} rounds", outcome.rounds));
     }
     if more > 0 && !fixing.unsafe_fixes {
         text.push_str(&format!(" ({more} more with --unsafe-fixes)"));
     }
     for skipped in &outcome.skipped {
-        text.push_str(&format!(
-            "\n{} at {} overlaps {} and was left for the next round",
-            skipped.code, skipped.place, skipped.by
-        ));
+        text.push_str(&format!("\n{} at {} {}", skipped.code, skipped.place, skipped.why));
     }
     text
 }

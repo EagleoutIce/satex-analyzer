@@ -234,7 +234,7 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     let (after, claims) = fixed(&bl, code, bib);
     assert!(after.ends_with("@misc{lone,}\n"), "{after}");
     // one finding per broken entry, each with its own fix
-    assert_eq!(claims, ["safe", "safe"]);
+    assert_eq!(claims, ["unsafe", "unsafe"]);
     // the comma a field lacks before it is added, after a value or a key; an open brace is not guessed at
     let (after, _) = fixed(&bst, code, bib);
     assert!(after.contains("author={A. Uthor}, title={T}, journal") && after.contains("{A. {Uthor}, title"), "{after}");
@@ -242,7 +242,7 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     let (after, claims) = fixed(&lint("malformed-key", true, &cite(&["k9"]), lone), code, lone);
     assert_eq!(
         (after.as_str(), claims),
-        ("@article{k9,\n  author = {Ng, Li},\n  title = {T}\n}\n", vec!["safe".to_string()])
+        ("@article{k9,\n  author = {Ng, Li},\n  title = {T}\n}\n", vec!["unsafe".to_string()])
     );
 }
 
@@ -375,7 +375,7 @@ fn biber_values_fit_their_datatypes() {
     assert_eq!(what[6].1, "has the `gender` `xx`, which the data model's pattern `(?:sf|sm|sn|pf|pm|pn|pp)` rejects");
     // the month constant loses its braces
     let (after, claims) = fixed(&bl, code, bib);
-    assert!(after.contains("year={2001}, month=jan}") && claims == ["safe"], "{after} {claims:?}");
+    assert!(after.contains("year={2001}, month=jan}") && claims == ["unsafe"], "{after} {claims:?}");
 }
 
 /// Intuition: fields that say one thing twice, by the style's own pairs. BibTeX: `can't
@@ -452,7 +452,7 @@ fn a_field_the_style_never_reads_of_the_type() {
     assert!(bst.iter().chain(&bl).filter(|r| r["code"] == code).all(|r| r["severity"] == "info"));
     let (after, claims) = fixed(&bst, code, bib);
     assert!(after.contains("@article{jt, author={A. Uthor}, title={T}, journal={J}, year=2001}"), "{after}");
-    assert_eq!(claims, ["safe"]);
+    assert_eq!(claims, ["unsafe"]);
 }
 
 /// Intuition: a type is the style's to define. BibTeX: `Warning--entry type for "web" isn't

@@ -37,7 +37,7 @@ Fix by writing `\\TeX{} ok`, or `\\TeX\\ ok` where a space belongs.  Where the
 joined word is meant (`\\TeX book` for TeXbook), write `\\TeX{}book`: no space
 is swallowed there, so the rule stays silent and the intent shows.",
         references: &[Ref { source: Source::Chktex, at: "1" }, Ref { source: Source::TeXbook, at: "chapter 3" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: command_terminated_space,
     },
@@ -157,9 +157,12 @@ The rule reports only a real space token that became glue in horizontal mode
 from that package's own code, which the run keeps out of the text, so French
 typography is not reported.
 
+A mark the font joins with another one is none: under T1 `,,` sets `„` and
+`` !` `` sets `¡`.
+
 Fix by deleting the space.",
         references: &[Ref { source: Source::Chktex, at: "26" }, Ref { source: Source::TeXWeb, at: "1043" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: space_before_punctuation,
     },
@@ -395,7 +398,7 @@ fn command_terminated_space(report: &mut Report) {
             at,
             "swallowed",
             format!("space eaten after {name}: the run set `{set}`. If `{set}` is meant, write `{name}{{}}{next}`"),
-            Fix::new(format!("write `{name}{{}}` so the space survives"), Applicability::Safe, Some(edits)),
+            Fix::new(format!("write `{name}{{}}` so the space survives"), Applicability::Unsafe, Some(edits)),
         );
     }
 }
@@ -711,11 +714,11 @@ fn space_before_punctuation(report: &mut Report) {
         if mark == ':' && matches!(view.char_at(i + 2), Some(':' | '=')) {
             continue;
         }
-        if !plain_space(report, i) || !view.is_word_prose(i + 1) {
+        if !plain_space(report, i) || !view.is_word_prose(i + 1) || view.in_ligature(i + 1) {
             continue;
         }
         let message = format!("space before `{mark}`: it stands between the word and the mark");
-        findings.push(Rewrite::new(i..i + 1, "punctuation", message, "").fix("delete the space").safe());
+        findings.push(Rewrite::new(i..i + 1, "punctuation", message, "").fix("delete the space"));
     }
     for finding in findings {
         report.rewrite(finding);

@@ -696,6 +696,20 @@ impl<'a> Machine<'a> {
         Some(self.site_vertex(VertexTag::Use, sym, span, &defs))
     }
 
+    /// A test read the meaning of `sym` without running it (`\ifdefined`, `\ifcsname`, `\ifx`): a use where the
+    /// document's call stands, however the name reached the test. Only of a definition the document's files hold: what
+    /// becomes of a package's no rule asks.
+    pub(crate) fn note_tested(&mut self, sym: Sym) {
+        if self.unrecorded {
+            return;
+        }
+        let made = |n: NodeId| self.out.graph.vertex(n).map(|v| v.span.file);
+        let files: smallvec::SmallVec<[FileId; 2]> = self.env.link_defs(sym).iter().filter_map(|&n| made(n)).collect();
+        if files.into_iter().any(|f| self.own_file(f)) {
+            self.reference(sym, self.file_call.map_or(Span::default(), |c| c.1));
+        }
+    }
+
     /// Make `node` depend on whatever currently defines `sym`.
     pub fn reads_definition_of(&mut self, node: NodeId, sym: Sym) {
         let defs = self.env.link_defs(sym);

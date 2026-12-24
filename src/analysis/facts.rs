@@ -183,10 +183,14 @@ pub enum LoadStatus {
     NotFollowed,
     Skipped,
     AlreadyLoaded,
+    /// Already loaded, and the package's own key handler ran on the request's options (`\ProcessKeyOptions`).
+    Reconfigured,
     TooDeep,
     NotFound,
     Unreadable,
-    CaseMismatch { on_disk: Sym },
+    CaseMismatch {
+        on_disk: Sym,
+    },
 }
 
 impl LoadStatus {
@@ -195,7 +199,7 @@ impl LoadStatus {
             LoadStatus::Read => "read",
             LoadStatus::NotFollowed => "not-followed",
             LoadStatus::Skipped => "skipped",
-            LoadStatus::AlreadyLoaded => "already-loaded",
+            LoadStatus::AlreadyLoaded | LoadStatus::Reconfigured => "already-loaded",
             LoadStatus::TooDeep => "too-deep",
             LoadStatus::NotFound => "not-found",
             LoadStatus::Unreadable => "unreadable",

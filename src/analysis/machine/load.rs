@@ -622,6 +622,18 @@ impl<'a> Machine<'a> {
                     load.options = options;
                 }
             }
+            // A package that declares keys is given the options instead: `\@nameuse{opt@handler@⟨name⟩.⟨ext⟩}`.
+            "@nameuse" if matches!(arguments, [a] if self.text_of(a).starts_with("opt@handler@")) => {
+                let Some((name, ext)) = self.macro_text("@currname").zip(self.macro_text("@currext")) else { return };
+                let options = self.macro_text(&format!("opt@{name}.{ext}")).unwrap_or_default();
+                if let Some(load) = self.out.facts.loads.last_mut()
+                    && load.status == LoadStatus::AlreadyLoaded
+                    && load.name == name
+                {
+                    load.options = crate::engine::tex::comma_split(&options);
+                    load.status = LoadStatus::Reconfigured;
+                }
+            }
             _ => {}
         }
     }

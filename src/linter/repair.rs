@@ -9,10 +9,12 @@ use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, insert};
 type Repair = fn(&Edits, Span, &str) -> Option<Vec<Fix>>;
 
 /// Each headline TeX (`print_err`) or LaTeX (`\@latex@error`) starts an error with, and its repair.
-const REPAIRS: [(&str, Repair); 16] = [
+const REPAIRS: [(&str, Repair); 17] = [
     ("File ended while scanning use of", close_argument),
     ("Paragraph ended before", close_argument),
     ("Too many }'s", drop_brace),
+    // this `$` closes a formula: the token it stands before is no part of one
+    ("Missing $ inserted before", |_, _, _| None),
     ("Missing $ inserted", wrap_math),
     ("Extra alignment tab", add_column),
     ("Misplaced alignment tab character", escape_tab),
@@ -195,15 +197,14 @@ fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
 /// A math-only token in text (tex.web § 1047 `insert_dollar_sign`): the token with its nucleus and its
 /// scripts, or the command with its arguments, set as a formula in the delimiters of
 /// [`crate::linter::shared::inline_math`]. A command whose arguments are all `*`, `[…]` and `{…}` that the
-/// run knows it reads is set alone: the text around it is left text, safe. A nucleus found in the source
-/// needs a review.
+/// run knows it reads is set alone. TeX's recovery sets the rest of the paragraph as a formula too, so
+/// either needs a review.
 fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     use crate::engine::tex::ArgType as A;
     let (path, text) = edits.text(span.file)?;
     let mut scan = Scan::at(&text, Pos::of(span), edits.cats(span.file))?;
     let first = scan.advance()?;
     let mut end = first.end;
-    let mut safety = Applicability::Unsafe;
     let start = match first.tok {
         // the nucleus: the atom right before the script (tex.web § 1176)
         Tok::Chr(_, Catcode::Sup | Catcode::Sub) => {
@@ -228,9 +229,6 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
                 .filter(|items| !items.is_empty() || mac.is_none_or(|m| ends(m)))
                 .or_else(|| mac.filter(|m| ends(m)).map(|_| Vec::new()))
                 .filter(|items| items.iter().all(|i| matches!(i, A::Star | A::Optional(_) | A::Mandatory)));
-            if known.is_some() || matches!(meaning, Meaning::Register(..)) {
-                safety = Applicability::Safe;
-            }
             let guess = known.is_none();
             for item in known.unwrap_or_else(|| vec![A::Mandatory; mac.map_or(0, |m| m.arity().into())]) {
                 match item {
@@ -282,7 +280,7 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     }
     let (open, close) = crate::linter::shared::inline_math(edits.analysis, body);
     let edits = vec![insert(&path, start, open), insert(&path, end, close)];
-    one(format!("set it as a formula, `{open}…{close}`"), safety, edits)
+    one(format!("set it as a formula, `{open}…{close}`"), Applicability::Unsafe, edits)
 }
 
 /// The table environment last begun before `span` in its file, when it has not ended there.

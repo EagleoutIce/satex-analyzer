@@ -62,6 +62,10 @@ impl Machine<'_> {
         let relating = self.relating.take();
         self.testing_kind.pop();
         self.testing.pop();
+        // The names behind the conditional's own.
+        if matches!(cond, Cond::Defined | Cond::Csname | Cond::IfX) {
+            operands[1..].iter().for_each(|&sym| self.note_tested(sym));
+        }
         // A test read straight from a file depends on what it compares.
         if self.at_top_level() {
             let node = self.force_reference(by, span);

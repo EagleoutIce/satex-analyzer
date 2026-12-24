@@ -122,13 +122,15 @@ The glue that ends a paragraph goes (§ 816), and glue before it only widens
 the end of the last line. A space that an `\\unskip` removes is gone too (§ 1105), as
 at `\\end{center}`.
 
-Fix by writing `%` at the end of that line.",
+Fix by writing `%` at the end of that line.  That is safe where every use sets
+another space beside this one: the words stay apart.  Elsewhere the space may be the
+one between two words (`See\\spc here`), so the fix needs a review.",
         references: &[
             Ref { source: Source::TeXWeb, at: "347" },
             Ref { source: Source::TeXWeb, at: "816" },
             Ref { source: Source::TeXWeb, at: "1043" },
         ],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Safe, Applicability::Unsafe],
         engines: &[],
         run: stray_space,
     },
@@ -150,14 +152,16 @@ Macros of packages and classes, `\\let` copies and commands with an argument
 specification are not reported.
 
 The fix drops the `\\long` before `\\def`, or writes `*` after `\\newcommand`,
-`\\renewcommand` or `\\providecommand`.",
+`\\renewcommand` or `\\providecommand`.  It needs a review where the run read the
+macro's meaning (`\\ifx`, `\\let`, `\\meaning`): `\\long\\def\\empty{}` may be there to
+equal an argument stored with `\\long\\def`.",
         references: &[
             Ref { source: Source::TeXWeb, at: "1211" },
             Ref {
                 source: Source::LatexNews, at: "issue 42, “Ensure that commands without arguments are not \\long”"
             },
         ],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Safe, Applicability::Unsafe],
         engines: &[],
         run: long_without_arguments,
     },
@@ -208,15 +212,17 @@ fn long_without_arguments(report: &mut Report) {
         );
         // expl3's definers say it in their names: `\cs_new_nopar:Npn` is the one that is not `\long`.
         let nopar = report.analysis.interner.name(def.by).split_once(':').map(|(f, args)| format!("{f}_nopar:{args}"));
+        // Whatever read the meaning may have seen the `\long`.
+        let applicability = if index.looked_at(def) { Applicability::Unsafe } else { Applicability::Safe };
         let fix = match nopar.filter(|n| report.analysis.defined(n)) {
             Some(nopar) => Fix::new(
                 format!("write `\\{nopar}`"),
-                Applicability::Safe,
+                applicability,
                 report.edits().rename_command(def.span, |_| Some(nopar.clone())),
             ),
             None => Fix::new(
                 "drop `\\long`, or write `*` after the command",
-                Applicability::Safe,
+                applicability,
                 report.edits().unlong(def.span),
             ),
         };
@@ -241,6 +247,7 @@ fn stray_space(report: &mut Report) {
         })
         .map(|d| d.name)
         .collect();
+    let mut found: Vec<(Span, String, String, bool)> = Vec::new();
     let mut texts: crate::fixed::HashMap<crate::engine::tex::FileId, Option<std::rc::Rc<crate::linter::fix::Text>>> =
         crate::fixed::HashMap::default();
     for def in &analysis.facts.defs {
@@ -275,22 +282,35 @@ fn stray_space(report: &mut Report) {
                 // A body whose `}` starts the next line closes on this one.
                 let closes = i + 1 == body.len()
                     && text.as_deref().is_some_and(|t| t.line(tok.span.line + 1).trim_start().starts_with('}'));
-                let fix = if closes {
-                    Fix::new(
-                        "move the `}` up to this line",
-                        Applicability::Safe,
-                        report.edits().join_next_line(tok.span),
-                    )
-                } else {
-                    Fix::new(
-                        "write % at the end of this line",
-                        Applicability::Safe,
-                        report.edits().insert_percent(tok.span),
-                    )
-                };
-                report.add_fix(tok.span, &name, message, fix);
+                found.push((tok.span, name, message, closes));
             }
         }
+    }
+    // Another space, itself no finding, beside each one: what the fix leaves between the words.
+    let view = report.text();
+    let stray: crate::fixed::HashSet<Span> = found.iter().map(|f| f.0).collect();
+    let taken: crate::fixed::HashSet<u32> = analysis.facts.text.taken().into_iter().collect();
+    let space = |i: usize| {
+        view.char_at(i) == Some(' ')
+            && view.span(i).is_some_and(|s| !stray.contains(&s))
+            && !taken.contains(&(i as u32))
+    };
+    let mut spaced: crate::fixed::HashMap<Span, bool> = Default::default();
+    for (i, _) in view.find(|c| c == ' ') {
+        let Some(span) = view.span(i).filter(|s| stray.contains(s)) else { continue };
+        let beside = i > 0 && space(i - 1) && view.beside(i) || space(i + 1) && view.beside(i + 1);
+        spaced.entry(span).and_modify(|all| *all &= beside).or_insert(beside);
+    }
+    for (span, name, message, closes) in found {
+        let applicability = match spaced.get(&span) {
+            Some(true) => Applicability::Safe,
+            _ => Applicability::Unsafe,
+        };
+        let fix = match closes {
+            true => Fix::new("move the `}` up to this line", applicability, report.edits().join_next_line(span)),
+            false => Fix::new("write % at the end of this line", applicability, report.edits().insert_percent(span)),
+        };
+        report.add_fix(span, &name, message, fix);
     }
 }
 
@@ -745,13 +765,11 @@ fn dead_definition(report: &mut Report) {
             let (first, second) = (pair[0], pair[1]);
             // Whatever reads the first definition reads it before the second replaces it.
             // A `\providecommand`-family definition is a fallback that yields on purpose.
-            let by = analysis.interner.name(first.by).to_ascii_lowercase();
-            let fallback = by.starts_with("provide");
-            // A name declared empty, then defined: `\newcommand\x{}` checks it is free, and expl3 wants `\tl_new:N` before `\tl_set:Nn`.
-            // `\seq_new:N`, `\fp_new:N`: their variables start non-empty, and interface3 wants the declaration.
-            let declared = by.ends_with("_new:n")
-                || by.ends_with("_new:c")
-                || by.contains("new") && first.mac.as_ref().is_some_and(|m| m.replacement_text.is_empty());
+            let fallback = analysis.interner.name(first.by).starts_with("provide");
+            // A name declared, then defined: the document wrote no text for it (`\newcommand\x{}`, `\tl_new:N`, and
+            // `\seq_new:N`, whose variables start with a text of expl3's).
+            let declared =
+                first.mac.as_ref().is_some_and(|m| !m.replacement_text.iter().any(|t| index.own(t.span.file)));
             if first.span == second.span
                 || first.depth != second.depth
                 || fallback

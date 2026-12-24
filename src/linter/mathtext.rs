@@ -939,7 +939,7 @@ fn doubled_punctuation(report: &mut Report) {
         if a == '.' && alnum(i.checked_sub(1)) && alnum(Some(i + 2)) {
             continue;
         }
-        if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) {
+        if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) || view.in_ligature(i) {
             continue;
         }
         findings.push((i + extra, format!("{a}{b}")));

@@ -411,6 +411,19 @@ fn color_value(analysis: &Analysis, name: &str) -> Option<Rgb> {
     analysis.facts.colors.iter().rev().find(|d| d.name == name)?.value.as_ref()?.rgb()
 }
 
+/// The name the text at `at` got its color `c` by: of the names with that value, the one the document's calls used
+/// last before it.
+fn color_name(analysis: &Analysis, at: Span, c: Rgb) -> Option<&str> {
+    let before = |u: &&crate::analysis::facts::ColorUse| {
+        // the call's start: `span` is where it had been read to
+        let call = u.call.unwrap_or(u.span);
+        matches!(u.role, CsnameRole::Use) && call.file == at.file && (call.line, call.col) <= (at.line, at.col)
+    };
+    let uses = analysis.facts.color_uses.iter().filter(before);
+    let same = uses.filter(|u| color_value(analysis, &u.name).is_some_and(|v| same_color(v, c)));
+    same.max_by_key(|u| u.call.unwrap_or(u.span)).map(|u| u.name.as_str())
+}
+
 /// The definition a color is read back from: the document's own last one with exactly that
 /// value, else a package's.
 fn definition(analysis: &Analysis, c: Rgb) -> Option<&ColorDef> {
@@ -566,7 +579,8 @@ fn low_contrast_color(report: &mut Report) {
     for Pale { fg, bg, page, large, certain, span, more } in pairs {
         let (need, ratio) = (need(large), contrast(fg, bg));
         // never pgf's `pgffillcolor`
-        let name = shown_color(&chosen, fg);
+        let named = color_name(analysis, span, fg).filter(|n| chosen.iter().any(|(c, _)| c == n));
+        let name = named.map_or_else(|| shown_color(&chosen, fg), |n| format!("`{n}`"));
         let on = if page { "the page".to_string() } else { shown_color(&chosen, bg) };
         let places = match more {
             0 => String::new(),
@@ -579,7 +593,9 @@ fn low_contrast_color(report: &mut Report) {
         match reaching(fg, bg, need) {
             Some(better) => {
                 let description = format!("change {name} to {} ({:.1}:1)", hex(better), contrast(better, bg));
-                let fix = match definition(analysis, fg) {
+                let defs = &analysis.facts.colors;
+                let of_name = named.and_then(|n| defs.iter().rev().find(|d| d.name == n));
+                let fix = match of_name.or_else(|| definition(analysis, fg)) {
                     Some(def) => respec(report, def, better, description),
                     None => Fix::new(description, Applicability::Unsafe, None),
                 };

@@ -134,6 +134,7 @@ mod quick_fixes;
 mod reference_learned_names;
 mod rename;
 mod roots;
+mod safe_fixes;
 mod semantics;
 mod semantics_coverage;
 mod slice;
