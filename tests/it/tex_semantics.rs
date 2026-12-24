@@ -917,6 +917,71 @@ fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     assert_eq!(said(&format!("\\ignoreprimitiveerror1 {paragraph}")), 1, "a paragraph");
 }
 
+/// Fails for each row whose `\R` satex says is never one of the texts TeX gives it. A row: name, source, texts.
+fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
+    crate::support::table(
+        rows,
+        |r| r.0,
+        |(_, source, texts)| {
+            let possible = |text: &&&str| {
+                let source = format!(r"{setup}{source}\def\W{{{text}}}\ifx\R\W\def\Hit{{}}\fi");
+                crate::support::maybe_defined(&analyze_plain(&source), "Hit")
+            };
+            let missed: Vec<_> = texts.iter().filter(|text| !possible(text)).collect();
+            (!missed.is_empty()).then(|| format!("ruled out {missed:?}"))
+        },
+    );
+}
+
+/// Intuition: an `\ifcase` nobody can decide takes each arm some value picks, read as if the others were not there.
+/// Bugs pinned: the values that pick the letter arms were bounded by the last letter although they also pick `\else`;
+/// an arm was read with the categories from before its own `\catcode`; an `\else` of the conditional still open in the
+/// number counted as the `\ifcase`'s. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
+    let rows: [(&str, String, &[&str]); 9] = [
+        (
+            "past the last letter",
+            r"\advance\n by-3 \edef\a{\ifcase\n a\or b\or c\else d\fi}\edef\R{\ifnum\n>2 1\else0\fi}".into(),
+            &["0", "1"],
+        ),
+        (
+            "below the first letter",
+            r"\advance\n by-3 \edef\a{\ifcase\n a\or b\or c\else d\fi}\edef\R{\ifnum\n<0 1\else0\fi}".into(),
+            &["0", "1"],
+        ),
+        (
+            "past the last letter from 0",
+            r"\edef\a{\ifcase\n a\or b\else d\fi}\edef\R{\ifnum\n>2 1\else0\fi}".into(),
+            &["0", "1"],
+        ),
+        (
+            "an arm makes a comment character",
+            r"\def\R{n}\ifcase\n \relax\catcode`\!=14 \edef\R{a!b
+}\catcode`\!=12 \or \count3=1 \fi ".into(),
+            &["a", "n"],
+        ),
+        (
+            "a second arm makes a letter",
+            r"\def\a@{x}\def\R{n}\ifcase\n \count3=1 \or\catcode`\@=11 \def\a@{y}\edef\R{\a@}\catcode`\@=12 \fi ".into(),
+            &["y", "n"],
+        ),
+        (
+            "an arm of pseudo text makes a comment character",
+            r"\newlinechar=`\| \def\R{n}\scantokens{\ifcase\n \relax\catcode`\!=14 \edef\R{a!b|}\catcode`\!=12 \or \count3=1 \fi}".into(),
+            &["a", "n"],
+        ),
+        (
+            "a test open in the number, commands",
+            r"\def\R{n}\ifcase\n\if aa\count3=1 \fi\or\def\R{1}\else\def\R{2}\fi".into(),
+            &["n", "1", "2"],
+        ),
+        ("a test open in the number, letters", r"\edef\R{\ifcase\n\if aax\fi\or b\else c\fi}".into(), &["x", "b", "c"]),
+        ("the number's test takes its else", r"\edef\R{\ifcase\n\if ab \else y\fi\or b\else c\fi}".into(), &["y", "b", "c"]),
+    ];
+    texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
+}
+
 /// Intuition: a mark of a class satex does not know may be in every class, so each text TeX reads for some class
 /// must stay possible, in all commands that read marks. A row lists what pdfTeX gives as `\n` runs over 0 to 3.
 #[test]
@@ -951,22 +1016,7 @@ fn a_mark_of_unknown_class_may_be_in_every_class() {
         ("a page of rows", page(r"\halign{#\cr\marks\n{a}\cr}", r"\firstmarks3"), &["", "a"]),
         ("a page of rows, class known", page(r"\halign{#\cr\marks3{a}\cr}", r"\botmarks3"), &["a"]),
     ];
-    crate::support::table(
-        &rows,
-        |r| r.0,
-        |(_, source, texts)| {
-            let missed: Vec<_> = texts
-                .iter()
-                .filter(|text| {
-                    let source = format!(
-                        r"\vsize=100pt \countdef\n=20 \n=\pdfuniformdeviate 4 {source}\def\W{{{text}}}\ifx\R\W\def\Hit{{}}\fi"
-                    );
-                    !crate::support::maybe_defined(&analyze_plain(&source), "Hit")
-                })
-                .collect();
-            (!missed.is_empty()).then(|| format!("ruled out {missed:?}"))
-        },
-    );
+    texts_stay_possible(r"\vsize=100pt \countdef\n=20 \n=\pdfuniformdeviate 4 ", &rows);
 }
 
 /// Intuition: the rows of an `\halign` on the page are boxes on it (tex.web § 812), so they freeze the page goal and

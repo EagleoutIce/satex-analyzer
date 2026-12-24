@@ -4916,7 +4916,7 @@ enum OneOfScan {
 }
 
 /// A file's place before a scan read from it ([`Machine::give_back`]).
-struct SourceMark {
+pub(crate) struct SourceMark {
     at: usize,
     level: usize,
     mouth: Rc<Mouth>,

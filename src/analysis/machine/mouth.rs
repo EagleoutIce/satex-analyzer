@@ -1067,35 +1067,48 @@ impl<'a> Machine<'a> {
         if tokens.len() < LONG { self.unread_all(tokens) } else { self.push_tokens(tokens.into()) }
     }
 
-    /// The position of the file the next read takes from, when no token list
-    /// is left above it, with `at` tokens of the scan read.
-    pub(super) fn source_mark(&self, at: usize) -> Option<SourceMark> {
+    /// The position of the file or `\scantokens` text the next read takes from, when no token
+    /// list is left above it, with `at` tokens of the scan read.
+    pub(crate) fn source_mark(&self, at: usize) -> Option<SourceMark> {
         let level = self.input.iter().rposition(|f| !read_out(f))?;
-        let Frame::File { mouth, eof_seen, .. } = &self.input[level] else { return None };
-        let (mouth, eof_seen) = (mouth.clone(), *eof_seen);
+        let (mouth, eof_seen) = match &self.input[level] {
+            Frame::File { mouth, eof_seen, .. } => (mouth.clone(), *eof_seen),
+            Frame::Pseudo { mouth, pos: 0, .. } => (mouth.clone(), false),
+            _ => return None,
+        };
         Some(SourceMark { at, level, mouth, eof_seen, progress: self.source_progress, lines: self.lines_read })
     }
 
     /// Puts back what an abandoned scan read from `out[k]` on. File text read
     /// since `mark` is reread from the file instead, so the path ends up where
     /// a path that never read it would be.
-    pub(super) fn give_back(&mut self, out: &mut Vec<Token>, k: usize, mark: Option<&SourceMark>) {
+    pub(crate) fn give_back(&mut self, out: &mut Vec<Token>, k: usize, mark: Option<&SourceMark>) {
         let tail = out.split_off(k);
         let read = mark.map_or(0, |m| (k + tail.len()).saturating_sub(m.at).min(tail.len()));
         let split = tail.len() - read;
         let rewinds = mark.is_some_and(|m| {
+            let progress = self.source_progress - m.progress;
             read > 0
-                && self.source_progress - m.progress == read as u64
                 && self.input.iter().rposition(|f| !read_out(f)) == Some(m.level)
-                && matches!(&self.input[m.level], Frame::File { mouth, .. } if mouth.file == m.mouth.file)
-                && tail[split..].iter().all(|t| t.span.file == m.mouth.file)
+                && match &self.input[m.level] {
+                    Frame::File { mouth, .. } => {
+                        progress == read as u64
+                            && mouth.file == m.mouth.file
+                            && tail[split..].iter().all(|t| t.span.file == m.mouth.file)
+                    }
+                    // Its reads are no progress of a file's. `\everyeof` text is not the mouth's.
+                    Frame::Pseudo { pos, .. } => progress == 0 && *pos == 0,
+                    _ => false,
+                }
         });
         let Some(m) = mark.filter(|_| rewinds) else { return self.unread_all(&tail) };
         for t in &tail[split..] {
             self.count_brace(t, -1);
         }
-        if let Frame::File { mouth, eof_seen, .. } = &mut self.input[m.level] {
-            (*mouth, *eof_seen) = (m.mouth.clone(), m.eof_seen);
+        match &mut self.input[m.level] {
+            Frame::File { mouth, eof_seen, .. } => (*mouth, *eof_seen) = (m.mouth.clone(), m.eof_seen),
+            Frame::Pseudo { mouth, .. } => *mouth = m.mouth.clone(),
+            _ => {}
         }
         (self.source_progress, self.lines_read) = (m.progress, m.lines);
         self.unread_all(&tail[..split]);

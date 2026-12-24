@@ -40,7 +40,7 @@ impl Machine<'_> {
                 Some(num) if num.hi < 0 => Some(-1),
                 Some(num) if num.lo == num.hi => Some(num.lo),
                 // All past the last `\or`: the `\else` (tex.web § 509), as `\@alph` of 27..29.
-                Some(num) if num.lo > 0 && self.case_arms().is_some_and(|ors| num.lo > ors as i64) => Some(num.lo),
+                Some(num) if num.lo > 0 && self.case_arms(base).is_some_and(|ors| num.lo > ors as i64) => Some(num.lo),
                 _ => None,
             };
             return match selector.or(decided) {
@@ -567,7 +567,7 @@ impl Machine<'_> {
         let (lo, hi) = range.map_or((0, i64::MAX), |n| (n.lo.max(-1), n.hi));
         // A path per arm the selector may reach: the values past the last
         // `\or` (or below 0) all take the same one.
-        let ors = self.case_arms();
+        let ors = self.case_arms(base);
         let selectors: Option<crate::engine::value::Exacts> = ors.map(|ors| {
             let last = ors as i64;
             let mut values: crate::engine::value::Exacts = (lo.max(0)..=hi.min(last)).collect();
@@ -582,11 +582,10 @@ impl Machine<'_> {
         // it (l3int's `\exp_after:wN \exp_after:wN \if_case:w` expands the
         // closer next). Other arms (commands, an empty arm, several
         // characters) stay paths: a token for them would take one place where
-        // TeX has none or several.
-        let ors_of = |values: &[i64]| ors.map_or(i64::MAX, |o| o as i64).min(values.iter().copied().max().unwrap_or(0));
+        // TeX has none or several. Nor where the selector's own test is still open.
         let mut selectors = selectors;
-        if let Some(values) = &selectors
-            && let Some((read, arms)) = self.character_arms(values)
+        if let Some(values) = selectors.as_ref().filter(|_| self.conds.len() <= base)
+            && let Some((mut read, mark, arms)) = self.character_arms(values)
         {
             let (text, rest): (Vec<_>, Vec<_>) =
                 arms.into_iter().partition(|(_, t)| t.as_ref().is_some_and(|t| t.len() == 1));
@@ -595,13 +594,16 @@ impl Machine<'_> {
                 match joined {
                     Some(0) => {
                         if let (Some(range), false) = (range, self.scratch.assumed_arm) {
-                            // the hull of the values whose arm is text: past the
-                            // last `\or` a value stands for all values there
-                            let lo = text.iter().map(|(v, _)| *v).min().unwrap_or(range.lo);
-                            let hi = text.iter().map(|(v, _)| *v).max().unwrap_or(range.hi);
-                            let lo = if lo < 0 { range.lo } else { lo };
-                            let hi = if hi > ors_of(values) { range.hi } else { hi };
-                            self.refine_from(from, Num::range(lo.max(range.lo), hi.min(range.hi)));
+                            // the hull of the values whose arm is text: one value stands for the
+                            // `\else` arm, which takes all below 0 and all past the last `\or`
+                            let last = ors.map_or(i64::MAX, |o| o as i64);
+                            let (arms, other): (Vec<i64>, Vec<i64>) =
+                                text.iter().map(|(v, _)| *v).partition(|v| (0..=last).contains(v));
+                            let below = range.lo < 0 && !other.is_empty();
+                            let past = range.hi > last && !other.is_empty();
+                            let lo = if below { range.lo } else { arms.first().copied().unwrap_or(last + 1) };
+                            let hi = if past { range.hi } else { arms.last().copied().unwrap_or(-1) };
+                            self.refine_from(from, Num::range(lo, hi));
                         }
                         let mut texts: Vec<Rc<[Token]>> = Vec::new();
                         for t in text.into_iter().filter_map(|(_, t)| t) {
@@ -618,7 +620,7 @@ impl Machine<'_> {
                         return self.unread(token);
                     }
                     Some(_) | None => {
-                        self.unread_all(&read);
+                        self.give_back(&mut read, 0, mark.as_ref());
                         if joined.is_none() {
                             return self.widen_conditional(by, span, base);
                         }
@@ -628,7 +630,7 @@ impl Machine<'_> {
                 let arm = joined.expect("taken") - 1;
                 selectors = Some(smallvec::smallvec![rest[arm].0]);
             } else {
-                self.unread_all(&read);
+                self.give_back(&mut read, 0, mark.as_ref());
             }
         }
         let arms = selectors.as_ref().map_or(usize::MAX, crate::engine::value::Exacts::len);
@@ -656,15 +658,17 @@ impl Machine<'_> {
     }
 
     /// How many `\or`s the `\ifcase` about to be read has at its own level
-    /// (tex.web § 509), read without expansion and put back. `None` when a
-    /// name of unknown meaning may be a conditional, or no `\fi` is found.
-    pub(super) fn case_arms(&mut self) -> Option<usize> {
-        let mut read: Vec<Token> = Vec::new();
-        let (mut nesting, mut ors) = (crate::analysis::machine::CondDepth::default(), 0usize);
+    /// (tex.web § 509), read without expansion and given back: a file's text as text, since an arm
+    /// may change how it reads. The selector's test may have left conditionals open above `base`.
+    /// `None` when a name of unknown meaning may be a conditional, or no `\fi` is found.
+    pub(super) fn case_arms(&mut self, base: usize) -> Option<usize> {
+        let (mut read, mut mark) = (Vec::new(), None);
+        let (mut nesting, mut ors) = (crate::analysis::machine::CondDepth(self.conds.len().saturating_sub(base)), 0);
         let found = loop {
             if read.len() >= self.cfg.limits.conditional_tokens {
                 break false;
             }
+            mark = mark.or_else(|| self.source_mark(read.len()));
             let Some(t) = self.next_token() else { break false };
             read.push(t);
             let Some(sym) = t.cs().or_else(|| self.active_cs(t)) else { continue };
@@ -677,7 +681,7 @@ impl Machine<'_> {
                 },
             }
         };
-        self.unread_all(&read);
+        self.give_back(&mut read, 0, mark.as_ref());
         found.then_some(ors)
     }
 
@@ -685,16 +689,20 @@ impl Machine<'_> {
     /// the last `\or`: the `\else` arm, empty without one). `None` for an arm holding
     /// more than letters, other characters and spaces: such text only assigns,
     /// defines or tests nothing, so its whole effect is its text. Read through `\fi`
-    /// and returned with the tokens read, which the caller puts back where it does not
-    /// join. `None` for a name of unknown meaning (maybe a conditional) or no `\fi`.
+    /// and returned with the tokens read and their place in a file, by which the caller gives them
+    /// back where it does not join. `None` for a name of unknown meaning (maybe a conditional) or no `\fi`.
     #[allow(clippy::type_complexity)]
-    pub(super) fn character_arms(&mut self, values: &[i64]) -> Option<(Vec<Token>, Vec<(i64, Option<Rc<[Token]>>)>)> {
-        let (mut read, mut arms) = (Vec::new(), vec![Some(Vec::new())]);
+    pub(super) fn character_arms(
+        &mut self,
+        values: &[i64],
+    ) -> Option<(Vec<Token>, Option<SourceMark>, Vec<(i64, Option<Rc<[Token]>>)>)> {
+        let (mut read, mut mark, mut arms) = (Vec::new(), None, vec![Some(Vec::new())]);
         let (mut nesting, mut other) = (crate::analysis::machine::CondDepth::default(), None::<usize>);
         let found = loop {
             if read.len() >= self.cfg.limits.conditional_tokens {
                 break false;
             }
+            mark = mark.or_else(|| self.source_mark(read.len()));
             let Some(t) = self.next_token() else { break false };
             read.push(t);
             let arm = arms.last_mut().expect("one arm");
@@ -724,7 +732,7 @@ impl Machine<'_> {
             }
         };
         if !found {
-            self.unread_all(&read);
+            self.give_back(&mut read, 0, mark.as_ref());
             return None;
         }
         let ors = other.unwrap_or(arms.len());
@@ -739,7 +747,7 @@ impl Machine<'_> {
                 (v, text)
             })
             .collect();
-        Some((read, texts))
+        Some((read, mark, texts))
     }
 
     /// When a skip crosses into another file (SEMANTICS.md § 14): one path

@@ -10,7 +10,7 @@ use crate::engine::env::{Binding, GroupKind};
 use crate::analysis::facts::Severity;
 use crate::analysis::graph::ControlDep;
 use crate::analysis::graph::EdgeKind;
-use crate::analysis::machine::{Accum, CondFrame, CondLimit, Machine, Narrowed, Step, Unit, Unk};
+use crate::analysis::machine::{Accum, CondFrame, CondLimit, Machine, Narrowed, SourceMark, Step, Unit, Unk};
 use crate::engine::scan::glue_of;
 use crate::engine::tex::TextClass;
 use crate::engine::tex::{Body, Catcode, MacroDef, Meaning, ParameterText, RegKind, Span, Sym, Tok, Token};
