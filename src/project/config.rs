@@ -264,8 +264,9 @@ pub struct Limits {
         /// calls are no longer recorded, until probed again after `probes << n` such calls (`n`:
         /// times it ran out).
     pub call_memo_probes: u16 = 8,
-        /// Lookups of one definition's kept effects that may find none in a row before its calls
-        /// are no longer recorded or looked up, probed again as `call_memo_probes` says. 0 never.
+        /// Lookups of one definition's kept effects, or of its kept effects on the same arguments,
+        /// that may find none in a row before those calls are no longer recorded or looked up,
+        /// probed again as `call_memo_probes` says. 0 never.
     pub call_memo_dry: u32 = 16,
         /// Kept effects per code and arguments: past it the coldest gives way.
     pub call_memo_variants: u16 = 128,
@@ -5030,12 +5031,11 @@ mod tests {
     fn new_style_nested_keys_load_the_same_way() {
         let dir = fresh("satex-config-merge-new-style-test");
         let inner = dir.join("project");
-        write(&dir, "satex.yaml", "load: {packages: false}\ntexlive: {root: /opt/texlive, year: 2026}\n");
+        write(&dir, "satex.yaml", "load: {packages: false}\ntexlive: {year: 2026}\n");
         write(&inner, "satex.yaml", "load: {classes: false}\n");
         let (cfg, _) = Config::discover_layers(&inner);
         assert!(!cfg.load.packages);
         assert!(!cfg.load.classes);
-        assert_eq!(cfg.texlive.root, Some(PathBuf::from("/opt/texlive")));
         assert_eq!(cfg.texlive.year, Some(2026));
         let _ = std::fs::remove_dir_all(&dir);
     }

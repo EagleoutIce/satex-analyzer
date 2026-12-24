@@ -1982,6 +1982,46 @@ fn kept_effects_that_never_stand_stop_being_recorded() {
     assert!(dry.call_memo[0] * 2 < wet.call_memo[0], "{:?} kept with, {:?} without", dry.call_memo, wet.call_memo);
 }
 
+/// Intuition: whether a kept effect ever stands again hangs on the arguments, not on the definition
+/// alone. `\work s` leaves the same each time and replays. `\work n` counts on, so each run meets a
+/// state no kept one stood in. Bug pinned: the replays of the first reset the definition's dry count
+/// ([`kept_effects_that_never_stand_stop_being_recorded`]), so every `\work n` was recorded, kept and
+/// looked up for nothing: a table package's cell machine, where the kept effects cost a quarter more
+/// than they saved. Those arguments now run dry by themselves and are probed again after
+/// geometrically more calls. The other calls replay as before, and what is left is the same.
+#[test]
+fn arguments_whose_kept_effects_never_stand_stop_being_recorded() {
+    let calls = 200;
+    let source = format!(
+        "{}\\countdef\\n=10 \\countdef\\k=11 \\countdef\\m=12 \\k=0
+\\def\\work#1{{{{\\n=0 {}\\if#1s\\global\\m=\\n \\else\\global\\advance\\k 1 \\xdef\\got{{\\the\\k}}\\fi}}}}
+{}
+\\def\\all{{{calls}}}\\ifx\\got\\all\\def\\Done{{}}\\else\\def\\Lost{{}}\\fi
+",
+        crate::support::PRELUDE,
+        "\\advance\\n 1 ".repeat(50),
+        "\\work s\\work n".repeat(calls)
+    );
+    let run = |dry: u32| {
+        let mut cfg = cfg(1_000_000_000);
+        cfg.limits.call_memo_steps = 100;
+        cfg.limits.call_memo_dry = dry;
+        Machine::analyze(&source, None, &cfg)
+    };
+    let (dry, wet) = (run(8), run(0));
+    for a in [&dry, &wet] {
+        assert!(crate::support::defined(a, "Done") && !crate::support::maybe_defined(a, "Lost"));
+        // Met once, kept at the second call, replayed from the third on.
+        assert!(a.call_memo[1] as usize + 4 > calls, "{:?} kept, replayed, saved", a.call_memo);
+    }
+    assert_eq!(dry.call_memo[1], wet.call_memo[1], "only `\\work s` replays, bounded or not");
+    assert_eq!((dry.tex_steps(), expansion_counts(&dry)), (wet.tex_steps(), expansion_counts(&wet)));
+    // Without the bound every `\work n` from the second on keeps a state that never stands.
+    assert!(wet.call_memo[0] as usize >= calls - 2, "{:?} kept, replayed, saved", wet.call_memo);
+    // With it: 8 lookups, then 8, 16, 32 and 64 calls unrecorded with 4 lookups after each, so 24 of 200.
+    assert!(dry.call_memo[0] * 4 < wet.call_memo[0], "{:?} kept with, {:?} without", dry.call_memo, wet.call_memo);
+}
+
 /// A run is a function of what it read, also where a value it read is only known to lie in an
 /// interval: it met no choice, so what it wrote holds for each value in the interval. Such runs
 /// kept nothing ("vague read"), and in a thesis whose box sizes, marks and page numbers are unknown

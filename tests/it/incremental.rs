@@ -3483,6 +3483,73 @@ fn a_replayed_call_gets_the_edges_of_its_run() {
     assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }
 
+/// Intuition: a kept effect is exact, so it is only ever a matter of cost: a document says the same with kept effects
+/// and without, down to each expansion's count, the typeset text, TeX's steps and the graph's edges. The rows are the
+/// packages that run a macro machine per cell, number, character or citation, where most calls meet a state no kept
+/// effect stood in and those that replay do so inside the machine's own records.
+/// Guards: every rule on what is recorded, kept, merged or no longer looked up (`limits.call_memo_dry` per
+/// arguments, the prints a merge compares first) may change which calls replay, never what the run says.
+#[test]
+fn package_machines_say_the_same_with_kept_effects_and_without() {
+    if !installed() {
+        return;
+    }
+    let lines = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<Vec<_>>().join("\n");
+    let rows = [
+        (
+            "tabularray.sty",
+            r"\usepackage{tabularray}\usepackage{siunitx}\usepackage{xcolor}",
+            format!(
+                "\\begin{{tblr}}{{colspec={{rlrl}}, row{{odd}}={{bg=gray!10}}}}\nA & B & C & D \\\\\n{}\n\\end{{tblr}}",
+                lines(8, &|i| format!("{i} & {} & name{i} & \\num{{{i}.5}} \\\\", 3 * i))
+            ),
+        ),
+        (
+            "siunitx.sty",
+            r"\usepackage{siunitx}",
+            format!(
+                "\\begin{{tabular}}{{rlrS}}\nA & B & C & {{D}} \\\\\n{}\n\\end{{tabular}}",
+                lines(12, &|i| format!("{i} & {} & name{i} & {i}.5 \\\\", 3 * i))
+            ),
+        ),
+        (
+            "listings.sty",
+            r"\usepackage{listings}",
+            format!(
+                "\\begin{{lstlisting}}\n{}\n\\end{{lstlisting}}",
+                lines(12, &|i| format!("int x{i} = {i}; // line {i} of the listing"))
+            ),
+        ),
+        (
+            "biblatex.sty",
+            r"\usepackage[style=authoryear]{biblatex}",
+            format!(
+                "{}\n\\printbibliography",
+                lines(12, &|i| format!("See \\cite{{key{}}} and \\parencite{{key{i}}}.", i / 2))
+            ),
+        ),
+    ];
+    for (package, preamble, body) in rows {
+        if !crate::support::installed_file_has(package, "") {
+            continue;
+        }
+        let text = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let run = |steps| {
+            let mut cfg = crate::support::config();
+            cfg.limits.call_memo_steps = steps;
+            Machine::analyze(&text, None, &cfg)
+        };
+        let (on, off) = (run(crate::support::config().limits.call_memo_steps), run(0));
+        assert!(on.call_memo[1] > 0, "{package}: no call replays, the row compares nothing: {:?}", on.call_memo);
+        assert_eq!(off.call_memo[..3], [0; 3], "{package}: kept effects are off");
+        assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None, "{package}");
+        assert_eq!(on.tex_steps(), off.tex_steps(), "{package}: TeX's steps whichever calls replayed");
+        let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+        let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+        assert_eq!((more, less), (vec![], vec![]), "{package}: edges only with kept effects, only without");
+    }
+}
+
 /// Intuition: a run's vertices stand at its call, at its arguments' tokens, or in the code it ran; only the last are
 /// the same at another call. A replay's edges hang on those a run there would make. Bug class pinned: a replay's edge
 /// led to a vertex of the call the effect was kept at: a definition made there, a use at an argument's token (also of a

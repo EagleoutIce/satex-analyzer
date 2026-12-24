@@ -5326,7 +5326,7 @@
         },
         "call_memo_dry": {
           "default": 16,
-          "description": "lookups of a definition's kept effects that may find none in a row before its calls are no longer recorded. 0 = never stop",
+          "description": "lookups of a definition's kept effects, or of its kept effects on the same arguments, that may find none in a row before those calls are no longer recorded. 0 = never stop",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

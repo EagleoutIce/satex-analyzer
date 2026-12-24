@@ -505,9 +505,10 @@ pub(crate) struct Memo {
 }
 
 /// The facts of a kept effect's expansion sites as last found, one per use: a fact names its
-/// site, so it is read again instead of looked up ([`Machine::met_fact`]). A copy starts anew.
+/// site, so it is read again instead of looked up ([`Machine::met_fact`]). And [`Memo::wrote`],
+/// once asked (0: not yet). A copy starts anew.
 #[derive(Debug, Default)]
-struct Met(std::cell::OnceCell<Box<[std::cell::Cell<u32>]>>);
+struct Met(std::cell::OnceCell<Box<[std::cell::Cell<u32>]>>, std::cell::Cell<u64>);
 
 impl Clone for Met {
     fn clone(&self) -> Self {
@@ -593,6 +594,19 @@ fn stay(was: &[Vec<Token>], now: &[Vec<Token>]) -> bool {
 type Places = crate::fixed::HashMap<Span, Span>;
 
 impl Memo {
+    /// A print of all it assigned ([`read_print`]): equal wherever [`merged`] finds the same
+    /// assignments, so a variant that wrote otherwise is passed over uncompared.
+    fn wrote(&self) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let known = &self.met.1;
+        if known.get() == 0 {
+            let mut h = crate::engine::tex::NameHash.build_hasher();
+            self.writes.iter().for_each(|(sym, b, global)| (sym, global, read_print(true, Some(b))).hash(&mut h));
+            known.set(h.finish() | 1);
+        }
+        known.get()
+    }
+
     fn said(&self) -> &[SaidAgain] {
         self.told.as_ref().map_or(&[], |t| &t.said)
     }
@@ -808,8 +822,11 @@ fn same_tokens(a: &[Token], b: &[Token]) -> bool {
 /// than `values` values. A guard over two differing reads would admit pairs neither run met.
 fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<Memo> {
     use crate::engine::env::same_part;
+    // The prints first: a key's variants mostly write and read the same names, and comparing
+    // equal texts costs their length.
     let part = |a: &Option<Part>, b: &Option<Part>, value| {
         a.as_ref().is_some_and(|p| p.0.made) == b.as_ref().is_some_and(|p| p.0.made)
+            && a.as_ref().map(|p| p.print(value)) == b.as_ref().map(|p| p.print(value))
             && same_part(a.as_deref(), b.as_deref(), value)
     };
     // Cheap checks first: they tell most variants apart (on a thesis, 9 in 10 differ in the stand).
@@ -817,7 +834,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         m.rest.as_ref().map(|(c, r)| (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>()))
     };
     let size = |m: &Memo| (m.args.len(), m.reads.len(), m.writes.len(), m.uses.len(), m.names.len(), m.kinds.len());
-    if size(e) != size(n) || e.stand != n.stand || (e.end, &e.ops) != (n.end, &n.ops) {
+    if size(e) != size(n) || e.wrote() != n.wrote() || e.stand != n.stand || (e.end, &e.ops) != (n.end, &n.ops) {
         return None;
     }
     let same_writes = e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
@@ -1214,8 +1231,9 @@ pub(super) enum Worth {
     Elsewhere,
 }
 
-/// Whether a definition's calls are still recorded for kept effects.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+/// Whether a definition's calls are still recorded for kept effects. Also kept per call on given
+/// arguments ([`memo_key`]), for `dry` and the probing alone: one definition may stand on some and never on others.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoCode {
     misses: u16,
     kept: u32,
@@ -2838,13 +2856,27 @@ impl Machine<'_> {
     /// probed again after geometrically more calls. Counted once per call, by the full machine or
     /// the fast tier, whichever runs it: so what is kept does not hang on the tier.
     pub(super) fn memo_refused(&mut self, code: &Rc<crate::engine::tex::MacroDef>) {
+        self.memo_refused_at(code_id(code, &self.out.files), 0);
+    }
+
+    /// [`Self::memo_refused`] for a definition, or for its calls on given arguments ([`MemoCode`]),
+    /// which are probed again with `dry` lookups counted as found nothing.
+    fn memo_refused_at(&mut self, id: u64, dry: u32) {
         let probes = u64::from(self.limits.call_memo_probes);
-        let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) else { return };
+        let Some(c) = self.memo_codes.get_mut(&id) else { return };
         c.refused += 1;
         // Capped so the shift drops no bit of `probes`, a `u16`.
         if c.refused >= probes << c.rounds.min(40) {
-            (c.refused, c.misses, c.dry, c.rounds) = (0, 0, 0, c.rounds.saturating_add(1));
+            (c.refused, c.misses, c.dry, c.rounds) = (0, 0, dry, c.rounds.saturating_add(1));
         }
+    }
+
+    /// Whether the kept effects of a call on given arguments ([`memo_key`]) stood for none of its last
+    /// `limits.call_memo_dry` lookups: each further one would cost a record, a kept effect and a
+    /// lookup, where another state is met every time (a counter, a row, a growing list).
+    fn memo_dry(&self, key: u64) -> bool {
+        let (dry, probes) = (self.limits.call_memo_dry, self.limits.call_memo_probes);
+        dry > 0 && probes > 0 && self.memo_codes.get(&key).is_some_and(|c| c.dry >= dry)
     }
 
     /// Whether a call of `code` on `args` was met before: only a repeated
@@ -2852,7 +2884,8 @@ impl Machine<'_> {
     fn memo_seen(&mut self, code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>]) -> bool {
         let key = memo_key(code, args, &self.out.files);
         if self.memos.map.contains_key(&key) {
-            return true;
+            // Not where its lookups ran dry: [`Self::replay_memo`] counts those calls and probes again.
+            return !self.memo_dry(key);
         }
         // `limits.call_memo_carry` 2: a build's first run keeps calls met once for its rerun.
         if self.limits.call_memo_carry >= 2 && self.memo_carry.is_none() && super::IN_BUILD.get() {
@@ -3147,14 +3180,7 @@ impl Machine<'_> {
 
     /// Counts a recorded run of `code` as kept or missed ([`Self::memo_records`]).
     fn memo_verdict(&mut self, code: &Rc<crate::engine::tex::MacroDef>, kept: bool, forked: bool) {
-        let entry = self.memo_codes.entry(code_id(code, &self.out.files)).or_insert_with(|| MemoCode {
-            misses: 0,
-            kept: 0,
-            refused: 0,
-            rounds: 0,
-            dry: 0,
-            forked: false,
-        });
+        let entry = self.memo_codes.entry(code_id(code, &self.out.files)).or_default();
         entry.forked |= forked;
         match kept {
             true => entry.kept += 1,
@@ -3796,10 +3822,21 @@ impl Machine<'_> {
         if args.iter().flatten().chain(code.replacement_text.iter()).any(|t| t.span.tag().is_some()) {
             return false;
         }
+        // Half the lookups that ran these arguments dry are forgotten at a probe: a state that
+        // comes back shows in few calls, and one that never does costs a kept effect per lookup.
+        if self.memo_dry(key) {
+            self.memo_refused_at(key, self.limits.call_memo_dry / 2);
+            return false;
+        }
         let memo = self.native_memo(key, args, call.1);
-        // A lookup that stands is what the records are for: the probing starts over.
-        if let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) {
-            (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
+        // A lookup that stands is what the records are for: the probing starts over. Counted for the
+        // definition and for these arguments, the latter from their first miss on, while there is room.
+        let room = self.memo_codes.len() < self.limits.call_memo_entries as usize;
+        for (id, new) in [(code_id(code, &self.out.files), false), (key, memo.is_none() && room)] {
+            let c = if new { Some(self.memo_codes.entry(id).or_default()) } else { self.memo_codes.get_mut(&id) };
+            if let Some(c) = c {
+                (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
+            }
         }
         let Some((memo, places)) = memo else { return false };
         // Its color uses stand at the document's call: a replay with none makes the call.
