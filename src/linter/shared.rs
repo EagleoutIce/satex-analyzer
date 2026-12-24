@@ -613,8 +613,14 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     };
     // A proposal needs its run's word. The index's pick stands unless its run refutes it: one the clock stopped
     // refutes nothing.
-    let found = proposed.into_iter().take(tries).find(|p| defines(p).0);
+    let found = first_defining(proposed.into_iter().take(tries).map(|p| (defines(&p), p)));
     found.or_else(|| pick.filter(|p| matches!(defines(p), (true, _) | (_, true))))
+}
+
+/// The first of `runs`, each `((defines, timed), package)`, that defines the name. None where the clock stopped one
+/// before it: that one was preferred and its verdict is open, so the machine's load never changes a pick.
+fn first_defining(mut runs: impl Iterator<Item = ((bool, bool), String)>) -> Option<String> {
+    runs.find(|&((defines, timed), _)| defines || timed).and_then(|((defines, _), p)| defines.then_some(p))
 }
 
 /// The installed packages that define `name` and all that `package` defines ([`Exports::wider`]).
@@ -1067,6 +1073,17 @@ mod probe_tests {
         };
         std::thread::Builder::new().stack_size(STACK).spawn(run).expect("a thread");
         ended.recv_timeout(LIMIT).expect("the probes end in time, without a panic");
+    }
+
+    /// A trial run the clock stopped says nothing about its package. Bug pinned: on a busy machine the next proposal won,
+    /// and `\mathbb` loaded amstex instead of amsfonts.
+    #[test]
+    fn no_package_wins_over_a_preferred_one_the_clock_stopped() {
+        let first = |runs: &[(bool, bool)]| {
+            super::first_defining(runs.iter().enumerate().map(|(i, &run)| (run, i.to_string())))
+        };
+        assert_eq!(first(&[(false, false), (true, false)]).as_deref(), Some("1"));
+        assert_eq!(first(&[(false, true), (true, false)]), None);
     }
 
     /// Intuition: which package a fix loads must not depend on how busy the machine was. Pins CI's
