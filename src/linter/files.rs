@@ -7,6 +7,7 @@ use crate::analysis::machine::{Analysis, Machine};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::project::config::Engine;
 use crate::project::paths::{dir_of, within};
 use crate::queries::query::Record;
 
@@ -86,7 +87,47 @@ Fix by deleting the character.",
         engines: &[],
         run: hidden_characters,
     },
+    Rule {
+        code: "unread-lua",
+        since: "0.2.11",
+        category: Category::Security,
+        severity: Severity::Info,
+        summary: "Lua that satex cannot judge",
+        explanation: "\
+satex runs the document's Lua to see what it does.  Two things it does not see.  A
+function handed to a callback (`luatexbase.add_to_callback`) runs later, when TeX ships a
+page or ends the run.  A call of the `socket` library talks to another machine: a
+warning, as LuaTeX has that library only with `-shell-escape` (or `--socket`).
+
+Fix by reading the function if you did not write the document.",
+        references: &[Ref { source: Source::Luatex, at: "Callbacks" }],
+        fixes: &[],
+        engines: &[Engine::LuaTeX],
+        run: unread_lua,
+    },
 ];
+
+/// What the document's own Lua hands on or does that satex does not follow. A package's callbacks are its business.
+fn unread_lua(report: &mut Report) {
+    let analysis = report.analysis();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua) {
+        let (at, via) = report.site(o);
+        if !report.index().own(o.span.file) {
+            continue;
+        }
+        let (severity, message) = match o.detail.as_deref() {
+            Some("callback") => {
+                (Severity::Info, format!("Lua sets the callback `{}`, a function satex does not run", o.key))
+            }
+            Some("socket") => {
+                (Severity::Warning, format!("Lua calls `socket.{}`, which talks to other machines", o.key))
+            }
+            _ => continue,
+        };
+        let help = Some("read what it does if you did not write it".to_string());
+        report.add_as(severity, at, &o.key, message + &via.unwrap_or_default(), help);
+    }
+}
 
 /// Whether `c` has no width and joins nothing, so a name with it looks like one without.
 fn unseen(c: char) -> bool {
@@ -260,6 +301,7 @@ fn changes(report: &Report) -> Vec<Change> {
         let verb = match o.detail.as_deref() {
             Some("os.remove" | "lfs.rmdir") => "removes",
             Some("latelua") | None => continue,
+            Some(what) if crate::plugins::lua::UNREAD.contains(&what) => continue,
             Some(_) => "writes",
         };
         add(verb, o.key.clone(), Some(report.site(o).0).filter(|at| report.index().own(at.file)));

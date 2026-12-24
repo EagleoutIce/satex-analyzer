@@ -383,3 +383,22 @@ fn a_project_sets_no_bound_of_the_machine() {
         assert!(satex::project::config::user_key(key), "{key}");
     }
 }
+
+/// What a build leaves out and what the lint reads come from one list, so a kind of file added to one is in both.
+#[test]
+fn the_lint_and_the_build_know_the_same_files() {
+    use satex::project::{build_files::Project, trust::brought};
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-brought"));
+    let files =
+        ["latexmkrc", ".latexmkrc", "Makefile", "Tectonic.toml", "arararc.yaml", "mine.xdy", "doc.xdy", "doc.mmz"];
+    files.iter().for_each(|f| std::fs::write(dir.join(f), "").unwrap());
+    let text = "% arara: pdflatex\n\\documentclass{article}\\begin{document}x\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), text).unwrap();
+    let project = Project::discover_with(&dir, &Default::default());
+    let magic = [satex::plugins::magic::Magic { key: "arara".into(), value: "pdflatex".into(), line: 1 }];
+    let names: Vec<String> = brought(&project, &magic, &dir.join("doc.tex")).iter().map(|b| b.name()).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    let wanted =
+        ["arara lines", "arararc.yaml", "latexmkrc", ".latexmkrc", "Makefile", "Tectonic.toml", "mine.xdy", "doc.mmz"];
+    assert_eq!(names, wanted);
+}

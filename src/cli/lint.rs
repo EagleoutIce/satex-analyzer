@@ -35,6 +35,7 @@ pub fn failure(records: &[Record], analysis: &crate::analysis::machine::Analysis
     let count = |severities: &[&str]| {
         records
             .iter()
+            .filter(|r| !lint::suppressed(r))
             .filter(|r| r.get("severity").and_then(|v| v.as_str()).is_some_and(|v| severities.contains(&v)))
             .count()
     };
@@ -140,6 +141,7 @@ pub fn run(
         }
         return Ok(Output::Records(lint::style_candidates(&records, &context.analysis.settings.lints.style_prompt)));
     }
+    let (hidden, found): (Vec<Record>, Vec<Record>) = found.into_iter().partition(lint::suppressed);
     let analysis = context.analysis;
     let main = analysis.file_name(analysis.main_file).to_string();
     if !std::path::Path::new(&main).is_file() {
@@ -164,7 +166,8 @@ pub fn run(
     apply::write(&outcome)?;
     let changed = !outcome.changed.is_empty();
     // the caller ends it like every lint: listing, verdict, exit code
-    Ok(Output::Fixed { remaining: outcome.remaining, summary, changed })
+    let remaining = outcome.remaining.into_iter().chain(hidden.into_iter().filter(&select)).collect();
+    Ok(Output::Fixed { remaining, summary, changed })
 }
 
 /// `fixed 3 in 2 rounds, 4 remaining (1 more with --unsafe-fixes)`, and a

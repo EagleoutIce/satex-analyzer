@@ -798,13 +798,25 @@ impl<'a> Report<'a> {
     /// A finding in a file the run did not read as TeX: a build
     /// configuration beside the document.
     pub fn add_in(&mut self, path: &std::path::Path, line: u32, name: &str, message: String, fix: Option<String>) {
+        self.add_in_as(self.rule.severity, path, line, name, message, fix);
+    }
+
+    pub fn add_in_as(
+        &mut self,
+        severity: Severity,
+        path: &std::path::Path,
+        line: u32,
+        name: &str,
+        message: String,
+        fix: Option<String>,
+    ) {
         let short = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let mut record = serde_json::Map::new();
         record.insert("file".into(), json!(short));
         record.insert("path".into(), json!(path.display().to_string()));
         record.insert("line".into(), json!(line));
         record.insert("col".into(), json!(1));
-        self.stamp(&mut record, self.rule.severity, name);
+        self.stamp(&mut record, severity, name);
         record.insert("origin".into(), json!("build"));
         record.insert("message".into(), json!(message));
         record.insert("fix".into(), json!(fix));
@@ -843,7 +855,7 @@ fn said_unchecked(
 /// [`lint`] for a caller that keeps only what `filter` accepts: the rules that cannot give or change such a finding
 /// need not run.
 fn lint_asked(analysis: &Analysis, filter: &Filter) -> Vec<Record> {
-    let Some(rules) = deciding(filter) else { return lint(analysis) };
+    let Some(rules) = deciding(filter) else { return lint_all(analysis) };
     // the findings of all rules, where they are kept
     if let Some(found) = keeping(analysis, "", || None) {
         return found;
@@ -856,7 +868,7 @@ fn lint_asked(analysis: &Analysis, filter: &Filter) -> Vec<Record> {
         // which finding a raised error goes to is decided among all rules
         (!left.beside_raised).then_some(records)
     };
-    keeping(analysis, &of, run).unwrap_or_else(|| lint(analysis))
+    keeping(analysis, &of, run).unwrap_or_else(|| lint_all(analysis))
 }
 
 /// The rules whose findings `filter` may accept and those that decide on such a finding. `None`: all of them.
@@ -894,9 +906,35 @@ const RAISED: &str = "raised-error";
 /// the second rule's finding there is part of it.
 const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
 
+/// Who switched a security finding off: `document` by a comment, `project` by its `satex.yaml`. The user's own config
+/// and command line are the user's word, and what they switch off is gone. One the document or its project
+/// switched off stays among the findings with this field: no document hides what it does.
+pub const SUPPRESSED: &str = "suppressed";
+
+pub fn suppressed(record: &Record) -> bool {
+    record.contains_key(SUPPRESSED)
+}
+
+fn is_security(record: &Record) -> bool {
+    record.get("category").and_then(|v| v.as_str()) == Some(Category::Security.as_str())
+}
+
+/// `records` without the [`suppressed`] ones.
+fn standing(mut records: Vec<Record>) -> Vec<Record> {
+    records.retain(|r| !suppressed(r));
+    records
+}
+
 /// The findings of every rule.
 pub fn lint(analysis: &Analysis) -> Vec<Record> {
-    let run = || Some(crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true)));
+    standing(lint_all(analysis))
+}
+
+/// [`lint`] with the [`suppressed`] security findings.
+fn lint_all(analysis: &Analysis) -> Vec<Record> {
+    let all = |_: &Rule| true;
+    let lint = || lint_kept(analysis, false, all, None, &mut Kept::of(analysis));
+    let run = || Some(crate::analysis::probe::within_run(analysis.started, lint));
     keeping(analysis, "", run).unwrap_or_default()
 }
 
@@ -907,7 +945,9 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
 fn keeping(analysis: &Analysis, of: &str, lint: impl FnOnce() -> Option<Vec<Record>>) -> Option<Vec<Record>> {
     use crate::caches::document::Kept;
     let Some(stored) = analysis.stored else { return lint().map(|records| served(analysis, records)) };
-    let key = format!("lint of {stored:016x}{of}");
+    // what the user switched off is no part of the settings in effect
+    let users = analysis.settings.user.as_ref().map(|u| (&u.lint_off, &u.project.frozen, &u.lints.links.commands));
+    let key = format!("lint of {stored:016x}{of}{}", users.map_or_else(String::new, |u| format!(" but {u:?}")));
     let kept = match Kept::find::<String>(&key, &analysis.settings, None) {
         Ok((json, _)) => match serde_json::from_str(&json) {
             Ok(records) => {
@@ -1105,7 +1145,7 @@ pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kep
     let mut kept = Kept::of(analysis);
     let lint = || lint_kept(analysis, true, |_| true, prior, &mut kept);
     let records = crate::analysis::probe::within_run(analysis.started, lint);
-    (served(analysis, records), kept)
+    (standing(served(analysis, records)), kept)
 }
 
 /// [`lint_document`] of a run's prefix ([`crate::analysis::machine::streaming`]), for the lines read so far.
@@ -1198,7 +1238,7 @@ fn rules_deadline(started: Option<std::time::Instant>, now: std::time::Instant, 
 }
 
 pub(crate) fn lint_run(analysis: &Analysis, document: bool, wanted: impl Fn(&Rule) -> bool) -> Vec<Record> {
-    lint_kept(analysis, document, wanted, None, &mut Kept::of(analysis))
+    standing(lint_kept(analysis, document, wanted, None, &mut Kept::of(analysis)))
 }
 
 fn lint_kept(
@@ -1222,9 +1262,15 @@ fn lint_kept(
     // For a kernel satex does not read (ConTeXt) only the file text is known: not verbatim spans, special
     // characters or command meanings.
     let unread = analysis.plugins.kernel.is_experimental();
+    let off = |rule: &Rule, by: &crate::project::config::Config| {
+        by.lint_off.iter().any(|c| c == rule.code || c == rule.number())
+    };
+    let user = analysis.settings.users();
+    // off by the project's word alone
+    let hushed = |rule: &Rule| rule.category == Category::Security && off(rule, &analysis.settings) && !off(rule, user);
     let rules: Vec<&Rule> = all()
         .filter(|rule| !unread || rule.needs() <= Needs::Text)
-        .filter(|rule| wanted(rule) && !analysis.settings.lint_off.iter().any(|c| c == rule.code || c == rule.number()))
+        .filter(|rule| wanted(rule) && (hushed(rule) || !off(rule, &analysis.settings)))
         .collect();
     // The rules share the run's `limits.seconds`: those past it are not run, and said so.
     let seconds = analysis.settings.limits.seconds;
@@ -1289,6 +1335,9 @@ fn lint_kept(
                     analysis.settings.off_in_file(std::path::Path::new(path), rule.code, rule.number())
                 })
             });
+        }
+        if hushed(rule) {
+            report.out.iter_mut().for_each(|r| _ = r.insert(SUPPRESSED.into(), json!("project")));
         }
         let start = out.len();
         out.append(&mut report.out);
@@ -1413,12 +1462,19 @@ fn lint_kept(
     out.iter_mut().for_each(|r| _ = r.remove(POSSIBLE));
     // A file the run writes holds what LaTeX, BibTeX or makeindex wrote: only an error in it, which still stops
     // the build, concerns the document.
+    // A security finding there is kept unless the document's own text has it too: a document can write what it reads.
+    let generated = |r: &Record| r.get("path").and_then(|v| v.as_str()).is_some_and(written_by_run);
+    let fact = |r: &Record| (r.get("code").cloned(), r.get("name").cloned());
+    let told: Vec<_> = out.iter().filter(|r| is_security(r) && !generated(r)).map(fact).collect();
     out.retain(|r| {
         r.get("severity").and_then(|v| v.as_str()) == Some("error")
-            || !r.get("path").and_then(|v| v.as_str()).is_some_and(written_by_run)
+            || !generated(r)
+            || is_security(r) && !told.contains(&fact(r))
     });
     let main = analysis.main_path();
     let frozen = Frozen::new(&analysis.settings.project, &[crate::project::paths::dir_of(main)]);
+    // the globs alone: another repository in the project is no reason to hide what it does
+    let [listed, users] = [&analysis.settings, user].map(|by| Frozen::new(&by.project, &[]));
     // A frozen file is not the author's to fix, but an error raised there still stops the build:
     // it stays, without edits (a template's title page given a missing image by the document).
     out.retain_mut(|r| {
@@ -1426,7 +1482,19 @@ fn lint_kept(
             return true;
         }
         ["edits", "applicability", "alternatives"].iter().for_each(|k| _ = r.remove(*k));
-        r.get("severity").and_then(|v| v.as_str()) == Some("error")
+        if r.get("severity").and_then(|v| v.as_str()) == Some("error") {
+            return true;
+        }
+        let by = |frozen: &Frozen| {
+            r.get("path").and_then(|v| v.as_str()).is_some_and(|p| frozen.holds(std::path::Path::new(p)))
+        };
+        if !is_security(r) || by(&users) {
+            return false;
+        }
+        if by(&listed) {
+            r.insert(SUPPRESSED.into(), json!("project"));
+        }
+        true
     });
     // Reports stop where TeX stopped: nothing past its fatal stop was read, and the run had no end.
     if !analysis.stopped.is_empty() {

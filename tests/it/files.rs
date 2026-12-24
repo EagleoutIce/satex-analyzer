@@ -123,15 +123,15 @@ fn a_written_file_that_programs_run_is_reported() {
         ("main.tex", "a source of the project"),
     ];
     let tex = tex.map(|(file, why)| (Engine::PdfTeX, write(file), why));
-    let lua = [
+    let calls = [
         ("io.open('Makefile','w'):write('x')", "programs run as code"),
         ("local o=io.open local f=o('la'..'texmkrc','wb') f:write('x') f:close()", "programs run as code"),
         ("os.rename('own','../up')", "outside the project"),
         ("os.remove('OUTSIDE/secret')", "outside the project"),
         ("load('os.remove(\"main.tex\")')()", "a source of the project"),
     ];
-    let lua = lua.map(|(code, why)| (Engine::LuaTeX, lua(code), why));
-    for (i, (engine, body, why)) in tex.into_iter().chain(lua).enumerate() {
+    let calls = calls.map(|(code, why)| (Engine::LuaTeX, lua(code), why));
+    for (i, (engine, body, why)) in tex.into_iter().chain(calls).enumerate() {
         let found = of(&format!("write-{i}"), engine, &["runnable-write"], &body);
         assert_eq!(found.len(), 1, "{body}: {found:?}");
         assert!(found[0].1 == 4 && found[0].2.contains(why), "{body}: {found:?}");
@@ -285,4 +285,41 @@ fn characters_that_hide_text_are_reported() {
         let found = whole(&format!("shows-{i}"), &["hidden-characters"], &body);
         assert!(found.is_empty(), "{text:?}: {found:?}");
     }
+}
+
+/// A callback runs when TeX ships a page, which satex does not follow, and a socket reaches another machine: the note says
+/// so where the document asks for it. A package's callbacks and a callback taken away are no news.
+#[test]
+fn lua_that_satex_cannot_judge_is_said_to_be_so() {
+    if !crate::support::installed() {
+        return;
+    }
+    let open = [
+        (
+            "\\directlua{luatexbase.add_to_callback('stop_run', function() os.execute('touch x') end, 'x')}",
+            "`stop_run`",
+        ),
+        (
+            "\\directlua{luatexbase.add_to_callback('process_input_buffer', function(l) return l end, 'x')}",
+            "`process_input_buffer`",
+        ),
+    ];
+    for (i, (body, says)) in open.into_iter().enumerate() {
+        let found = of(&format!("unread-{i}"), Engine::LuaTeX, &["unread-lua"], body);
+        assert!(found.len() == 1 && found[0].1 == 3 && found[0].2.contains(says), "{body}: {found:?}");
+    }
+    for (i, body) in
+        ["\\directlua{luatexbase.callback_descriptions('stop_run')}", "\\directlua{tex.print(socket and 'x' or 'y')}"]
+            .iter()
+            .enumerate()
+    {
+        let found = of(&format!("read-{i}"), Engine::LuaTeX, &["unread-lua", "runnable-write"], body);
+        assert!(found.is_empty(), "{body}: {found:?}");
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\directlua{local s = socket.tcp() s:send('x')}\n\\end{document}\n";
+    let shell_escape = Some(satex::project::config::ShellEscape::Full);
+    let cfg = Config { engine: Some(Engine::LuaTeX), shell_escape, ..crate::support::config() };
+    let found = satex::linter::lint(&Machine::analyze(source, None, &cfg));
+    let found: Vec<_> = found.iter().filter(|r| r["code"] == "unread-lua").collect();
+    assert!(found.len() == 1 && found[0]["message"].to_string().contains("`socket.tcp`"), "{found:?}");
 }

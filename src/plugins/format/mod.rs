@@ -59,7 +59,11 @@ impl Format {
     /// `columns` are the ones a table shows ([`crate::queries::query::Query::columns`]), none the usual ones.
     pub fn render_owned(self, records: Vec<Record>, links: Links, version: &str, columns: &[&'static str]) -> String {
         // LSP counts UTF-16 units from the engine's columns, every other format code points.
-        let records = if self == Format::Lsp { records } else { render::shown(records) };
+        let mut records = if self == Format::Lsp { records } else { render::shown(records) };
+        // these two have a place for a finding the document switched off, the others would show it as one that stands
+        if !matches!(self, Format::Json | Format::Sarif) {
+            records.retain(|r| !crate::linter::suppressed(r));
+        }
         let records = records.as_slice();
         match self {
             Format::Text => render::table(records, links, columns),

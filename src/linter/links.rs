@@ -196,7 +196,7 @@ fn shown_host(text: &str, like: &str) -> Option<String> {
 
 fn misleading_link(report: &mut Report) {
     let sources = report.edits().sources;
-    for w in written(report).into_iter().filter(|w| !w.doi && w.command != "url") {
+    for w in linked(report).into_iter().filter(|w| !w.doi && w.command != "url") {
         let Some(source) = sources.get(&w.path) else { continue };
         let Some((from, to)) = bibdb::argument(source.body(), w.to + 1) else { continue };
         let Some(target) = net::host(&w.link()) else { continue };
@@ -251,21 +251,33 @@ impl Written {
 
 /// Every address the document's own calls link, with its call.
 pub(super) fn addresses(report: &Report) -> Vec<(Span, String)> {
-    written(report).into_iter().map(|w| (w.span, w.raw)).collect()
+    linked(report).into_iter().map(|w| (w.span, w.raw)).collect()
 }
 
 /// The links of the calls `lints.links` names, in the document's own files.
 fn written(report: &Report) -> Vec<Written> {
+    written_by(report, &[&report.analysis().settings.lints.links])
+}
+
+/// [`written`] for a security rule: a project adds commands to the user's list, and takes none away.
+fn linked(report: &Report) -> Vec<Written> {
+    let settings = &report.analysis().settings;
+    written_by(report, &[&settings.lints.links, &settings.users().lints.links])
+}
+
+fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
     let analysis = report.analysis();
-    let cfg = &analysis.settings.lints.links;
     let sources = report.edits().sources;
     let macros = macro_text(report);
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for x in &analysis.facts.expansions {
         let name = analysis.interner.name(x.name);
-        let doi = cfg.doi_commands.iter().any(|c| c == name);
-        if !(doi || cfg.commands.iter().any(|c| c == name)) || !report.wanted(x.span) || !seen.insert(x.span) {
+        let doi = cfgs.iter().any(|cfg| cfg.doi_commands.iter().any(|c| c == name));
+        if !(doi || cfgs.iter().any(|cfg| cfg.commands.iter().any(|c| c == name)))
+            || !report.wanted(x.span)
+            || !seen.insert(x.span)
+        {
             continue;
         }
         // the document's own calls, not a package's or a style's (`\url{#1}` in a definition)

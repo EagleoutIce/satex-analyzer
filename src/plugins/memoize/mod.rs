@@ -115,12 +115,11 @@ pub fn may_load(source: &str, log: &Path) -> bool {
     source.contains("memoize") || std::fs::read(log).is_ok_and(|l| l.windows(sty.len()).any(|w| w == sty))
 }
 
-/// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`) whose file is missing: path, page, width, height.
-/// Each becomes a file name and TeX text of a run, and a project may bring a `.mmz`: only a plain path below `at`,
-/// a number and two lengths, as memoize writes them, are taken.
-fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
-    let args = |line: &str| -> Option<[String; 4]> {
-        let mut rest = line.trim().strip_prefix(r"\mmzNewExtern")?;
+/// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`): path, page, width, height. `None` for
+/// an entry that is not as memoize writes them. Each becomes a file name and TeX text of a run, and a project may bring a
+/// `.mmz`: only a plain path below `at`, a number and two lengths are taken.
+fn listed<'a>(mmz: &'a str, at: &'a Path) -> impl Iterator<Item = Option<[String; 4]>> + 'a {
+    let args = |mut rest: &str| -> Option<[String; 4]> {
         let mut arg = || {
             let (value, after) = rest.trim_start().strip_prefix('{')?.split_once('}')?;
             rest = after;
@@ -128,7 +127,7 @@ fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
         };
         Some([arg()?, arg()?, arg()?, arg()?])
     };
-    let known = |[path, page, width, height]: &[String; 4]| {
+    let known = move |[path, page, width, height]: &[String; 4]| {
         let length = |l: &String| l.strip_suffix("pt").is_some_and(|n| n.parse::<f64>().is_ok_and(f64::is_finite));
         let absolute = std::path::absolute(at).unwrap_or_else(|_| at.to_path_buf()).join(path);
         plain(path)
@@ -139,7 +138,19 @@ fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
             && length(width)
             && length(height)
     };
-    mmz.lines().filter_map(args).filter(known).filter(|[path, ..]| !at.join(path).is_file()).collect()
+    let entries = mmz.lines().filter_map(|line| line.trim().strip_prefix(r"\mmzNewExtern"));
+    entries.map(move |entry| args(entry).filter(&known))
+}
+
+/// The [`listed`] externs whose file is missing.
+fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
+    listed(mmz, at).flatten().filter(|[path, ..]| !at.join(path).is_file()).collect()
+}
+
+/// The first line of `mmz`, a `.mmz` in the folder `at`, that is no extern as memoize writes one.
+pub fn odd(mmz: &str, at: &Path) -> Option<u32> {
+    let lines = mmz.lines().zip(1..).filter(|(line, _)| line.trim().starts_with(r"\mmzNewExtern"));
+    lines.zip(listed(mmz, at)).find(|(_, extern_)| extern_.is_none()).map(|((_, n), _)| n)
 }
 
 /// Whether TeX reads the file name `name` as its characters: letters, digits and what names join them with.

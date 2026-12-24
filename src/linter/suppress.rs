@@ -179,7 +179,8 @@ fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
     (sup, warnings)
 }
 
-/// `records` with what magic comments suppressed removed, plus a warning for each code such a comment
+/// `records` with what magic comments suppressed removed (a security finding is marked
+/// [`SUPPRESSED`](crate::linter::SUPPRESSED) instead), plus a warning for each code such a comment
 /// named that no rule has.
 pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
     let mut by_file: HashMap<String, FileSuppressions> = HashMap::default();
@@ -203,20 +204,26 @@ pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
         out.extend(extra);
         return out;
     }
-    let mut out: Vec<Record> = records
-        .into_iter()
-        .filter(|r| {
-            let path = r.get("path").and_then(|v| v.as_str());
-            let code = r.get("code").and_then(|v| v.as_str());
-            let line = r.get("line").and_then(|v| v.as_u64());
-            match (path, code, line) {
-                (Some(path), Some(code), Some(line)) => {
-                    !by_file.get(path).is_some_and(|s| s.suppressed(line as u32, code))
-                }
-                _ => true,
-            }
-        })
-        .collect();
+    let quiet = |r: &Record| {
+        let path = r.get("path").and_then(|v| v.as_str());
+        let code = r.get("code").and_then(|v| v.as_str());
+        let line = r.get("line").and_then(|v| v.as_u64());
+        match (path, code, line) {
+            (Some(path), Some(code), Some(line)) => by_file.get(path).is_some_and(|s| s.suppressed(line as u32, code)),
+            _ => false,
+        }
+    };
+    let mut out = records;
+    out.retain_mut(|r| {
+        if !quiet(r) {
+            return true;
+        }
+        let kept = crate::linter::is_security(r);
+        if kept {
+            r.insert(crate::linter::SUPPRESSED.into(), json!("document"));
+        }
+        kept
+    });
     out.extend(extra);
     out
 }

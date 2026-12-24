@@ -326,8 +326,13 @@ pub fn lint(
                         crate::util::progress::note!("satex: {e}");
                     }
                     let (new, gone) = (
-                        records.iter().filter(|r| !last.iter().any(|l| key(l) == key(r))).collect::<Vec<_>>(),
-                        last.iter().filter(|l| !records.iter().any(|r| key(r) == key(l))).collect::<Vec<_>>(),
+                        records
+                            .iter()
+                            .filter(|r| !crate::linter::suppressed(r) && !last.iter().any(|l| key(l) == key(r)))
+                            .collect::<Vec<_>>(),
+                        last.iter()
+                            .filter(|l| !crate::linter::suppressed(l) && !records.iter().any(|r| key(r) == key(l)))
+                            .collect::<Vec<_>>(),
                     );
                     let count = crate::util::plural(files.len(), "file");
                     let status = format!("watching {count}, round {rounds}: {seconds:.1} s");

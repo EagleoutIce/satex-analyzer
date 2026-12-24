@@ -71,14 +71,19 @@ A document can run programs, read your files and write outside its folder, and t
 | `shell-escape` | A program started by `\write18`, by a file name with a `\|` in front, or by Lua. It is an error where the build refuses the program, a warning where the build runs any program, and a note where TeX Live allows this one to every document. |
 | `foreign-read` | A file outside the project and the TeX installation. The message says when its text is on the page, as anyone who gets the PDF then has it. |
 | `runnable-write` | A file written, moved or removed outside the project, over a source of the project, as a hidden file, or under a name other programs run as code. |
-| `build-runs-code` | A `latexmkrc` that does more than set values, or an arara configuration that names rules of its own. |
+| `build-runs-code` | A `latexmkrc` that does more than set values, an arara configuration that names rules of its own, a `Tectonic.toml` that allows every program. A Makefile, a `build.lua` and an xindy style get a note, as satex cannot judge what they do. So do the settings of the project's `satex.yaml` that only your own config may set. |
+| `unread-lua` | A function given to a Lua callback, which satex does not run, and a call of the `socket` library. |
 | `pdf-action` | A PDF object that starts a program, runs JavaScript, sends form fields or opens a local path. |
 | `misleading-link` | A link whose text is the address of another host. |
 | `hidden-characters` | Characters nobody sees that turn a line around in the editor or make two names look alike. |
 
 Do not turn on `-shell-escape` for a document you did not read, as it allows every program. `build-shell-escape-missing` names only the programs the document runs.
 
-The rules see what the run does. They do not see a Lua callback that only runs when TeX ships a page, or what a program does once it runs. A document can also silence a rule with a [comment](#suppressing-findings), so look for `satex-disable` in a document you do not trust.
+The rules see what the run does, not what a program does once it runs.
+
+A document cannot hide a security finding. Where a [comment](#suppressing-findings), or `lint_off` or `project.frozen` in the project's `satex.yaml`, switches one off, the list leaves it out, but the first lines still count it and say `2 security findings are switched off by the document itself`. JSON keeps the finding with `suppressed` set to `document` or `project`, SARIF as a suppressed result. It does not count for `lints.fail-on`. What you switch off in your own config, with `--config` or with `--set` is gone without a word.
+
+`satex compile` leaves out the files `build-runs-code` reads unless you trust the folder with `--trust` or name the tool.
 
 ## Exit status
 

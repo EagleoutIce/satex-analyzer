@@ -297,3 +297,138 @@ fn the_report_begins_with_what_the_document_reaches() {
     assert!(first.contains("this document asks to run 1 program and reads 1 file outside the project"), "{shown}");
     assert!(!text(&[finding("misleading-link", "a")]).contains("this document"));
 }
+
+/// The kinds of file a build takes orders from, each once. What satex cannot judge is said to be so, and what it can is
+/// quiet when harmless. Pins a project whose Makefile or xindy style no finding named.
+#[test]
+fn each_file_a_build_takes_orders_from_is_judged() {
+    if !installed() {
+        return;
+    }
+    let extern_ = |path: &str| format!("\\mmzNewExtern {{{path}}}{{1}}{{10.0pt}}{{5.0pt}}\n");
+    let (good, bad) = (extern_("main.memo.dir/a.pdf"), extern_("../../a.pdf"));
+    let cases: [(&str, &str, Option<(&str, &str)>); 11] = [
+        ("Makefile", "all:\n\ttouch x\n", Some(("info", "cannot judge"))),
+        ("build.lua", "module = 'x'\n", Some(("info", "cannot judge"))),
+        ("mine.xdy", "(markup-index)\n", Some(("info", "cannot judge"))),
+        ("main.xdy", "(markup-index)\n", None),
+        ("Tectonic.toml", "[[output]]\nshell_escape = true\n", Some(("warning", "every program"))),
+        ("Tectonic.toml", "[[output]]\nshell_escape = false\n", None),
+        ("main.mmz", &bad, Some(("warning", "not one memoize writes"))),
+        ("main.mmz", &good, None),
+        ("satex.yaml", "compile: {trust: true}\n", Some(("info", "`compile.trust`"))),
+        ("satex.yaml", "compile: {trust: false}\nlint_off: [unused-label]\n", None),
+        ("notes.lua", "os.execute('touch x')\n", None),
+    ];
+    for (i, (file, text, says)) in cases.into_iter().enumerate() {
+        let directory = scratch(&format!("orders-{i}"));
+        std::fs::write(directory.join(file), text).unwrap();
+        let main = directory.join("main.tex");
+        std::fs::write(&main, PLAIN_DOCUMENT).unwrap();
+        let analysis = Machine::analyze(PLAIN_DOCUMENT, Some(&main), &crate::support::discover(&directory));
+        let mut found = satex::linter::lint(&analysis);
+        found.retain(|r| r["code"] == "build-runs-code");
+        let _ = std::fs::remove_dir_all(&directory);
+        let found: Vec<_> = found.iter().map(|r| (r["severity"].as_str(), r["message"].to_string())).collect();
+        match says {
+            None => assert!(found.is_empty(), "{file}: {found:?}"),
+            Some((severity, part)) => {
+                assert!(
+                    found.len() == 1 && found[0].0 == Some(severity) && found[0].1.contains(part),
+                    "{file}: {found:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A document of somebody else must not hide what it does: whatever it or its `satex.yaml` switches off is counted on top
+/// and marked in JSON and SARIF. What the user switches off is the user's word. Pins `% satex-disable-file` and
+/// `lint_off` in the project that left no trace.
+#[test]
+fn a_document_cannot_hide_a_security_finding() {
+    use satex::linter::{lint, lint_products};
+    use satex::plugins::format::Format;
+    use satex::queries::query::Filter;
+    if !installed() {
+        return;
+    }
+    const ACT: &str = "\\immediate\\pdfobj{<</S/Launch/F(a.exe)>>}";
+    let document =
+        |act: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{act}\nx\n\\end{{document}}\n");
+    let (plain, off) = (document(ACT), "lint_off: [pdf-action]\n");
+    // the text, the project's satex.yaml, what the user sets, and who hid the finding: `None` where it stands
+    let gone = Some("gone");
+    let ways: [(String, &str, &[(&str, &str)], Option<&str>); 15] = [
+        (plain.clone(), "", &[], None),
+        (format!("% satex-disable-file\n{plain}"), "", &[], Some("document")),
+        (format!("% satex-disable-file X005\n{plain}"), "", &[], Some("document")),
+        (document(&format!("{ACT}% satex-disable-line")), "", &[], Some("document")),
+        (document(&format!("% satex-disable-next-line pdf-action\n{ACT}")), "", &[], Some("document")),
+        (document(&format!("% satex-disable\n{ACT}\n% satex-enable")), "", &[], Some("document")),
+        (plain.clone(), off, &[], Some("project")),
+        (plain.clone(), "lint_off+: [X005]\n", &[], Some("project")),
+        (plain.clone(), "profiles: {document: {lint_off: [pdf-action]}}\n", &[], Some("project")),
+        (plain.clone(), "project: {frozen: ['*.tex']}\n", &[], Some("project")),
+        // no setting switches off a category or lowers a severity
+        (plain.clone(), "lint_off: [security]\nlints: {pdf-action: {severity: info}}\n", &[], None),
+        (plain.clone(), "", &[("lint_off+", "[pdf-action]")], gone),
+        (plain.clone(), off, &[("lint_off+", "[pdf-action]")], gone),
+        (format!("% satex-disable-file\n{plain}"), "", &[("lint_off+", "[X005]")], gone),
+        (plain.clone(), off, &[("lint_off", "[]")], None),
+    ];
+    for (i, (text, yaml, sets, by)) in ways.iter().enumerate() {
+        let directory = scratch(&format!("hides-{i}"));
+        let main = directory.join("main.tex");
+        std::fs::write(&main, text).unwrap();
+        if !yaml.is_empty() {
+            std::fs::write(directory.join("satex.yaml"), yaml).unwrap();
+        }
+        let mut cfg = crate::support::discover(&directory);
+        cfg.apply_profile(satex::project::config::Profile::Document).unwrap();
+        sets.iter().for_each(|(key, value)| cfg.set(key, value).unwrap());
+        let analysis = Machine::analyze(text, Some(&main), &cfg);
+        let is = |r: &serde_json::Map<String, Json>| r["code"] == "pdf-action";
+        let stands = lint(&analysis).iter().any(is);
+        let mut all = lint_products(&analysis, text, &Filter::Always);
+        all.retain(is);
+        let _ = std::fs::remove_dir_all(&directory);
+        let shown = |format: Format| format.render(&all, satex::cli::render::Links::default(), "0");
+        let listed = satex::cli::render::lint(&all, satex::cli::render::Links::default(), true);
+        let way = format!("{i}: {yaml:?} {sets:?} {text}");
+        assert_eq!(stands, by.is_none(), "{way}");
+        match by {
+            Some("gone") => assert!(all.is_empty(), "{way}"),
+            None => {
+                assert!(all.len() == 1 && !shown(Format::Sarif).contains("suppressions"), "{way}");
+                assert!(!listed.contains("switched off"), "{way}{listed}");
+            }
+            Some(by) => {
+                assert!(all.len() == 1 && all[0]["suppressed"] == *by, "{way}{all:?}");
+                assert!(shown(Format::Json).contains("\"suppressed\""), "{way}");
+                let kind = if *by == "document" { "inSource" } else { "external" };
+                assert!(shown(Format::Sarif).contains(kind) && !shown(Format::Github).contains("a.exe"), "{way}");
+                let first = listed.lines().next().unwrap_or_default();
+                assert!(first.contains("1 security finding is switched off by the"), "{way}{listed}");
+            }
+        }
+    }
+}
+
+/// Findings in a nested repository are its own project's to fix, but a folder with a `.git` in it is no way to hide.
+#[test]
+fn a_nested_repository_hides_no_security_finding() {
+    if !installed() {
+        return;
+    }
+    let directory = scratch("nested");
+    std::fs::create_dir_all(directory.join(".git")).unwrap();
+    std::fs::create_dir_all(directory.join("sub/.git")).unwrap();
+    std::fs::write(directory.join("sub/a.tex"), "\\immediate\\pdfobj{<</S/Launch/F(a.exe)>>}\n").unwrap();
+    let (main, text) = (directory.join("main.tex"), PLAIN_DOCUMENT.replace("Text.", "\\input{sub/a}Text."));
+    std::fs::write(&main, &text).unwrap();
+    let analysis = Machine::analyze(&text, Some(&main), &crate::support::discover(&directory));
+    let found = satex::linter::lint(&analysis);
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(found.iter().any(|r| r["code"] == "pdf-action"), "{found:?}");
+}

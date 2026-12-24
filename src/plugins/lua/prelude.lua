@@ -202,6 +202,7 @@ for _, n in ipairs {
 local registered, numbers, count = {}, {}, 0
 callback = partly({
   register = function(name, f)
+    if type(f) == "function" then satex.note("callback", name) end
     if not harmless[name] then unknown() end
     registered[name] = f or nil
     if not numbers[name] then count = count + 1 numbers[name] = count end
@@ -365,6 +366,12 @@ setmetatable(_G, { __index = function(_, k)
       return t
     end
     return nil
+  end
+  -- LuaSocket, there with `-shell-escape` alone: each call is noted.
+  if k == "socket" and status.shell_escape == 1 then
+    return setmetatable({}, { __index = function(_, f)
+      return function() satex.note("socket", f) unknown() end
+    end })
   end
   if tainted(k) then unknown() end
 end })

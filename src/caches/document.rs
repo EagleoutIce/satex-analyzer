@@ -268,7 +268,7 @@ pub(crate) fn probing(cfg: &Config) -> Config {
     settings.plugins.discovery = false;
     // Nor do the project's reports, which a run of its own text never asks: one verdict serves every project.
     let defaults = Config::default();
-    (settings.source, settings.project) = (None, defaults.project);
+    (settings.source, settings.user, settings.project) = (None, None, defaults.project);
     let early = std::mem::take(&mut settings.lints.early);
     settings.lints = crate::project::config::Lints { early, ..defaults.lints };
     (settings.lint_off, settings.lsp) = (Vec::new(), defaults.lsp);
@@ -473,7 +473,7 @@ fn serve(
     analysis.stored = Some(format::digest(&bytes[at..]));
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
-    analysis.settings.source = cfg.source.clone();
+    (analysis.settings.source, analysis.settings.user) = (cfg.source.clone(), cfg.user.clone());
     // the run that stored it may have built the kernel: this one built nothing
     if let Some(format) = &mut analysis.format {
         format.rebuilt = None;

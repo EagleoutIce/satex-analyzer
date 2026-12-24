@@ -804,7 +804,9 @@ pub fn report(line: &str) -> String {
 
 /// `satex lint`'s text output: findings grouped by category, with build costs and unresolved cases kept apart.
 pub fn lint(records: &[Record], links: Links, group: bool) -> String {
-    let records = &shown(records.to_vec());
+    let (hidden, records): (Vec<Record>, Vec<Record>) =
+        shown(records.to_vec()).into_iter().partition(crate::linter::suppressed);
+    let records = &records;
     let mut document: Vec<&Record> = Vec::new();
     let mut performance: Vec<&Record> = Vec::new();
     let mut precision: Vec<&Record> = Vec::new();
@@ -840,8 +842,10 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let suggestions = count("info");
 
     let (mut out, mut sources) = (String::new(), Sources::default());
-    if let Some(line) = reaches(&document) {
-        let _ = writeln!(out, "{WARNING}{line}{WARNING:#}\n");
+    let all: Vec<&Record> = document.iter().copied().chain(&hidden).collect();
+    let lines: Vec<String> = reaches(&all).into_iter().chain(switched_off(&hidden)).collect();
+    if !lines.is_empty() {
+        let _ = writeln!(out, "{WARNING}{}{WARNING:#}\n", lines.join("\n"));
     }
     for category in ["correctness", "security", "style"] {
         let these: Vec<&Record> =
@@ -889,6 +893,19 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     out
 }
 
+/// How many security findings the document or its project hides, and which of them does.
+fn switched_off(hidden: &[Record]) -> Option<String> {
+    let by = |who: &str| hidden.iter().any(|r| field(r, crate::linter::SUPPRESSED) == who);
+    let who = match (by("document"), by("project")) {
+        (true, true) => "the document itself and its satex.yaml",
+        (true, false) => "the document itself",
+        (false, true) => "the project's satex.yaml",
+        (false, false) => return None,
+    };
+    let is = if hidden.len() == 1 { "is" } else { "are" };
+    Some(format!("{} {is} switched off by {who}", plural(hidden.len(), "security finding")))
+}
+
 /// What the document does beyond its own project, in one line for who did not write it, counted from the findings.
 fn reaches(findings: &[&Record]) -> Option<String> {
     let counted = |code: &str, says: &dyn Fn(usize) -> String| {
@@ -902,7 +919,8 @@ fn reaches(findings: &[&Record]) -> Option<String> {
         counted("shell-escape", &|n| format!("asks to run {}", plural(n, "program"))),
         counted("foreign-read", &|n| format!("reads {} outside the project", plural(n, "file"))),
         counted("runnable-write", &|n| format!("writes {} outside the project or run as code", plural(n, "file"))),
-        counted("build-runs-code", &|n| format!("brings {} with code", plural(n, "build file"))),
+        counted("build-runs-code", &|n| format!("brings {} to read first", plural(n, "build file"))),
+        counted("unread-lua", &|n| format!("has {} satex cannot judge", plural(n, "Lua call"))),
     ]
     .into_iter()
     .flatten()
@@ -1752,6 +1770,12 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             });
             if let Some(fixes) = sarif_fixes(record) {
                 result["fixes"] = fixes;
+            }
+            // § 3.35: `inSource` a comment, `external` a file beside it
+            if let Some(by) = record.get(crate::linter::SUPPRESSED).and_then(Json::as_str) {
+                let (kind, whose) = if by == "document" { ("inSource", "document") } else { ("external", "project") };
+                let why = format!("switched off by the {whose} itself, not by the user");
+                result["suppressions"] = serde_json::json!([{ "kind": kind, "justification": why }]);
             }
             if let Some(related) = record.get("related").and_then(Json::as_array) {
                 let place = |r: &Json| {

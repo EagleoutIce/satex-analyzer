@@ -380,6 +380,7 @@ const OPS: &[(&str, Op)] = &[
     ("satex.getenv", getenv),
     ("satex.program", program),
     ("satex.file", file),
+    ("satex.note", note),
     ("token.scan_string", scan_string),
     ("token.scan_argument", scan_argument),
     ("token.scan_int", scan_int),
@@ -2053,11 +2054,15 @@ fn called_at(run: &Run, lua: &State) -> Span {
 /// A word of a command, or a file name, the run does not know.
 const UNNAMED: char = '…';
 
-/// Records what a call of `satex.program` or `satex.file` asks for: the function's Lua name, then the command or file.
+/// The kinds of a `satex.note`: a function handed to a callback, which satex does not run, and a call of LuaTeX's
+/// `socket` library.
+pub const UNREAD: [&str; 2] = ["callback", "socket"];
+
+/// Records what a call of `satex.program`, `satex.note` or `satex.file` asks for: the function's Lua name, then the command or file.
 fn deed(run: &mut Run, lua: &State, op: &str, args: &MultiValue) -> Option<(String, String, Span)> {
     let kind = match op {
         "satex.program" => OccKind::ShellEscape,
-        "satex.file" => OccKind::Lua,
+        "satex.file" | "satex.note" => OccKind::Lua,
         _ => return None,
     };
     let word = |v: &LV| match v {
@@ -2089,6 +2094,12 @@ fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     if let Some((_, command, _)) = deed(&mut run, lua, "satex.program", &args) {
         run.m.run_shell(&command);
     }
+    ret(lua, ())
+}
+
+/// `satex.note(what, name)`: Lua does something satex cannot follow ([`UNREAD`]).
+fn note<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    deed(&mut run.borrow_mut(), lua, "satex.note", &args);
     ret(lua, ())
 }
 

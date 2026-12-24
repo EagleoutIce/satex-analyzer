@@ -612,10 +612,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     };
     let installed = |p: &str| crate::project::paths::which(p).is_ok();
     let arara = analysis.plugins.magic.iter().any(|m| m.key == "arara");
-    // the project's own rc is code of the project's, the user's own is not
     let own_rc = crate::project::paths::latexmkrc();
-    let rc = project.files.iter().find(|f| f.tool == "latexmk" && Some(&f.path) != own_rc.as_ref());
-    let rc = rc.filter(|_| !trusted).and_then(|f| f.path.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let brought = trust::brought(project, &analysis.plugins.magic, &main);
+    // the project's own rc is code of the project's, the user's own is not
+    let rc = brought.iter().find(|b| b.tool == "latexmk").filter(|_| !trusted);
     let asked = system.unwrap_or(&analysis.settings.compile.system);
     // satex's own build yields to a build the project configures itself
     let configured = arara || project.files.iter().any(|f| f.tool == "latexmk" || f.tool == "tectonic");
@@ -652,8 +652,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     // a first line at once: what builds, before any check or tool runs
     Board::new().say("build", &format!("{chosen} {file}"));
     if !trusted {
-        let arara = (arara && asked == "auto").then(|| "arara lines".to_string());
-        let left: Vec<String> = arara.into_iter().chain(rc).collect();
+        let would = |b: &&trust::Brought| b.tool == "latexmk" || b.tool == "arara" && arara && asked == "auto";
+        let left: Vec<String> = brought.iter().filter(would).map(trust::Brought::name).collect();
         if !left.is_empty() {
             untrusted(&left.join(" and "));
         }

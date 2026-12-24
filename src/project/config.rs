@@ -2378,6 +2378,9 @@ area! {
         /// The `satex.yaml` this came from, when one was read.
         #[serde(skip)]
         pub source: Option<PathBuf> = None,
+        /// These settings as they are without any project's `satex.yaml` ([`Config::users`]), where one is in effect.
+        #[serde(skip)]
+        pub user: Option<std::sync::Arc<Config>> = None,
         /// What a run follows from the document.
         pub load: Load = Load::default(),
         pub search_paths: Vec<PathBuf> = Vec::new(),
@@ -3721,7 +3724,7 @@ impl Config {
     /// do, and `shell_escape` is the `\write18` access in effect.
     pub fn interpretation(&self, local: &dyn Fn(&PathBuf) -> PathBuf, shell_escape: ShellEscape) -> Config {
         let mut settings = self.clone();
-        settings.source = None;
+        (settings.source, settings.user) = (None, None);
         // One value on every target, whose defaults differ (`kernel_build`): the browser reads the caches a
         // native build shipped.
         settings.cache = crate::project::config::Cache { kernel_build: true, ..Default::default() };
@@ -3876,6 +3879,7 @@ impl Config {
     /// which is translated first, with a warning on stderr.
     pub fn set(&mut self, path: &str, value: &str) -> Result<(), String> {
         use serde_yaml_ng::Value;
+        self.both(|cfg| cfg.set(path, value))?;
         let migrated = migrate_set_path(path);
         if migrated != path {
             warn(format!("{FILE_NAME}: --set {path}: this is now --set {migrated}"));
@@ -3911,10 +3915,20 @@ impl Config {
         if let Value::Mapping(map) = &mut tree {
             spell_options(map, &format!("--set {path}"));
         }
-        let source = self.source.take();
+        let (source, user) = (self.source.take(), self.user.take());
         *self = read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?;
-        self.source = source;
+        (self.source, self.user) = (source, user);
         Ok(())
+    }
+
+    /// The settings by the user's word alone: the built-in ones, the user's own config, `--config` and `--set`.
+    pub fn users(&self) -> &Config {
+        self.user.as_deref().unwrap_or(self)
+    }
+
+    /// A change the user makes, on [`Config::users`] too.
+    fn both(&mut self, change: impl Fn(&mut Config) -> Result<(), String>) -> Result<(), String> {
+        self.user.as_mut().map_or(Ok(()), |user| change(std::sync::Arc::make_mut(user)))
     }
 
     /// Every file [`Config::discover_layers`] may take settings from for `dir`, there or not.
@@ -3962,10 +3976,12 @@ impl Config {
         if let Some(global) = global_config_file().filter(|p| p.is_file()) {
             merge_file(&mut value, &global, &mut files, if rooted { Layer::UserOnly } else { Layer::User });
         }
+        let user = (!layers.is_empty()).then(|| serde_yaml_ng::from_value(value.clone()).unwrap_or_default());
         for candidate in layers.into_iter().rev() {
             merge_file(&mut value, &candidate, &mut files, Layer::Project);
         }
         let mut cfg: Config = serde_yaml_ng::from_value(value).unwrap_or_default();
+        cfg.user = user.map(std::sync::Arc::new);
         cfg.source = files.last().cloned();
         (cfg, files)
     }
@@ -3975,6 +3991,7 @@ impl Config {
     /// by default) changes nothing else. Runs after the discovered `satex.yaml` layers and before
     /// `--config`/`--set` ([`crate::project::config`] module docs), so those still win.
     pub fn apply_profile(&mut self, profile: Profile) -> Result<(), String> {
+        self.both(|cfg| cfg.apply_profile(profile))?;
         let mut overlay = self.profiles.get(profile).clone();
         if !matches!(overlay, serde_yaml_ng::Value::Mapping(_)) {
             self.profile = Some(profile);
@@ -3983,9 +4000,9 @@ impl Config {
         migrate_legacy(&mut overlay, &format!("profiles.{}", profile.as_str()));
         let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
         merge_value(&mut value, &overlay);
-        let source = self.source.take();
+        let (source, user) = (self.source.take(), self.user.take());
         *self = serde_yaml_ng::from_value(value).map_err(|e| format!("profiles.{}: {e}", profile.as_str()))?;
-        self.source = source;
+        (self.source, self.user) = (source, user);
         self.profile = Some(profile);
         Ok(())
     }
@@ -4020,8 +4037,10 @@ impl Config {
         }
         let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
         merge_file(&mut value, path, &mut Vec::new(), Layer::User);
-        let source = self.source.take();
+        self.both(|cfg| cfg.merge(path))?;
+        let (source, user) = (self.source.take(), self.user.take());
         *self = read_checked(value).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.user = user;
         self.source = source.or_else(|| Some(path.to_path_buf()));
         Ok(())
     }
@@ -4213,6 +4232,12 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
     let mut refused = Vec::new();
     walk(tree, ("", ""), Some(base), &mut refused, (base, layer == Layer::UserOnly));
     refused
+}
+
+/// The settings the project file at `path` holds that only the user's own config sets, which satex ignores there.
+pub fn refused(path: &Path) -> Vec<String> {
+    let Ok(base) = serde_yaml_ng::to_value(Config::default()) else { return Vec::new() };
+    read_config_value(path).map_or_else(|_| Vec::new(), |mut tree| part_user_keys(&mut tree, &base, Layer::Project))
 }
 
 /// Merges `path` onto `base` with `merge_value` and records it in `files`, but only when the

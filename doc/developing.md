@@ -254,6 +254,7 @@ Write the documentation in American English, in short sentences.
 - The pages are the README, `SEMANTICS.md`, `doc/chktex-coverage.md`, this file and `doc/wiki/*.md`, rendered by pandoc into `doc/site/template.html`.
   The side navigation is `doc/wiki/_Sidebar.md`. The version comes from `Cargo.toml`.
 - The logo is `doc/logo/logo.tex`, typeset and converted with `pdftocairo`, its white page removed. Page 3 is the wordmark.
+  After a change, make the three pictures in `doc/wiki/img` anew from its first three pages: `pdftocairo -svg -f 1 -l 1 logo.pdf ../wiki/img/satex.svg`, and the same for `satex-wide.svg` (2) and `satex-wordmark.svg` (3).
   Pages 4 and 5 are the tagline's lines. The landing page sets them beside the wordmark, as page 2 does, and animates them. Page 6 is the plain name for the header and the favicon.
   In dark mode a CSS filter inverts the logo's lightness and keeps its hues.
 - `doc/site/examples/*.tex` are the landing page's examples. `examples/commands.txt` names the command of each one that does not run `lint`.

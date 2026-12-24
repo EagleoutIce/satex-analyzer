@@ -207,11 +207,16 @@ Fix by adding them to the command, e.g.
         explanation: "\
 Some files beside a document look like settings and are code for the build.  latexmk runs
 `latexmkrc` and `.latexmkrc` as Perl as soon as it starts, whatever document it is given.
-arara runs the rules an `arararc.yaml` of the project points to.  So building a document you were sent can run a
+arara runs the rules an `arararc.yaml` of the project points to, and a `Tectonic.toml` can
+let the document run every program.  So building a document you were sent can run a
 program although its `.tex` files are harmless.
 
 Reported once per file, at the first line that does more than set a value, name a file
-ending or start a program of TeX's own (`makeglossaries`, `makeindex`).
+ending or start a program of TeX's own (`makeglossaries`, `makeindex`).  A Makefile, a
+`build.lua` and an xindy style (`.xdy`) are programs throughout.  satex cannot judge
+them, and a note says so.  Another note names the settings of the project's `satex.yaml`
+that only your own config may set.  `satex compile` runs none of these files unless you
+trust the folder or name the tool.
 
 Fix by reading the file before you build, or build without it: `latexmk -norc`.",
         references: &[
@@ -349,47 +354,84 @@ fn setting_runs(analysis: &Analysis, s: &Setting) -> bool {
 }
 
 fn runs_code(report: &mut Report) {
+    const READ: &str = "read the file before you build, or build without it";
     let analysis = report.analysis();
-    let root = &analysis.project.root;
-    let read = |path: &Path| crate::project::overlay::read_to_string(path).ok();
-    let mut found: Vec<(PathBuf, u32, String, &str)> = Vec::new();
-    // the project's own, not the user's `~/.latexmkrc`
-    for rc in latexmkrcs(analysis).iter().filter(|rc| rc.path.parent() == Some(root.as_path())) {
-        let Some(text) = read(&rc.path) else { continue };
-        let options = |s: &Setting| !tex_command(analysis, &format!("latex {}", s.value));
-        let set = |n: u32| {
-            rc.settings.iter().any(|s| s.line == n && setting_runs(analysis, s))
-                || rc.tex_cmds.as_ref().is_some_and(|s| s.line == n && options(s))
-        };
-        let own: Vec<&str> = text
-            .lines()
-            .filter_map(|line| {
-                line.trim_start().strip_prefix("sub ")?.split(|c: char| c != '_' && !c.is_alphanumeric()).next()
-            })
-            .collect();
-        let mut lines = text.lines().zip(1..);
-        if let Some((line, n)) = lines.find(|(line, n)| set(*n) || perl_runs(analysis, &own, perl_code(line))) {
-            found.push((rc.path.clone(), n, line.trim().to_string(), "latexmk runs this line"));
+    let main = analysis.main_path();
+    let brought = crate::project::trust::brought(&analysis.project, &analysis.plugins.magic, main);
+    let rcs = latexmkrcs(analysis);
+    // each file once: the line, how sure it is, and what it does
+    let mut say = |path: &Path, severity: Severity, line: u32, message: String| {
+        report.add_in_as(severity, path, line, &file_name(path), message, Some(READ.into()));
+    };
+    for file in &brought {
+        let Ok(text) = crate::project::overlay::read_to_string(&file.path) else { continue };
+        let quoted = |line: &str| super::correctness::shortened(line.trim()).to_string();
+        let first = |runs: &dyn Fn(&str) -> bool| text.lines().zip(1..).find(|(line, _)| runs(line));
+        let unjudged =
+            |tool: &str, how: &str| format!("{tool} runs this file{how}, and satex cannot judge what it does");
+        match &*file.tool {
+            "latexmk" => {
+                let Some(rc) = rcs.iter().find(|rc| rc.path == file.path) else { continue };
+                if let Some((n, line)) = rc_runs(analysis, rc, &text) {
+                    say(&file.path, Severity::Warning, n, format!("latexmk runs this line: `{}`", quoted(line)));
+                }
+            }
+            // the document's own lines name rules: arara's, or those its configuration here points to
+            "arara" => {
+                if file.path != main
+                    && let Some((line, n)) = first(&|line| line.trim_start().starts_with("paths:"))
+                {
+                    let message = format!("arara runs the rules this names: `{}`", quoted(line));
+                    say(&file.path, Severity::Warning, n, message);
+                }
+            }
+            "tectonic" => {
+                let open = |line: &str| {
+                    line.split_once('=')
+                        .is_some_and(|(k, v)| k.trim() == "shell_escape" && v.trim().starts_with("true"))
+                };
+                if let Some((_, n)) = first(&open) {
+                    let message = "tectonic lets the document run every program".to_string();
+                    say(&file.path, Severity::Warning, n, message);
+                }
+            }
+            "xindy" => say(&file.path, Severity::Info, 1, unjudged("xindy", " as Lisp")),
+            "memoize" => {
+                if let Some(n) = crate::plugins::memoize::odd(&text, &analysis.project.root) {
+                    let message =
+                        "this entry is not one memoize writes, and its tools use it as a file name".to_string();
+                    say(&file.path, Severity::Warning, n, message);
+                }
+            }
+            "l3build" => say(&file.path, Severity::Info, 1, unjudged("l3build", " as Lua")),
+            tool => say(&file.path, Severity::Info, 1, unjudged(tool, "")),
         }
     }
-    // the names arara looks for beside the document (its manual, "Configuration file")
-    for name in [".araraconfig.yaml", "araraconfig.yaml", ".arararc.yaml", "arararc.yaml"] {
-        let path = root.join(name);
-        let Some(text) = read(&path) else { continue };
-        if let Some((line, n)) = text.lines().zip(1..).find(|(line, _)| line.trim_start().starts_with("paths:")) {
-            found.push((path, n, line.trim().to_string(), "arara runs the rules this names"));
+    let settings = analysis.project.root.join(crate::project::config::FILE_NAME);
+    if crate::project::overlay::read_to_string(&settings).is_ok() {
+        let refused = crate::project::config::refused(&settings);
+        if !refused.is_empty() {
+            let message = format!("sets `{}`, which only your own config may: satex ignores it", refused.join("`, `"));
+            say(&settings, Severity::Info, 1, message);
         }
     }
-    for (path, line, code, does) in found {
-        let help = "read the file before you build, or build without it".to_string();
-        report.add_in(
-            &path,
-            line,
-            &file_name(&path),
-            format!("{does}: `{}`", super::correctness::shortened(&code)),
-            Some(help),
-        );
-    }
+}
+
+/// The first line of the latexmkrc `rc`, whose text is `text`, that runs something.
+fn rc_runs<'a>(analysis: &Analysis, rc: &Latexmkrc, text: &'a str) -> Option<(u32, &'a str)> {
+    let options = |s: &Setting| !tex_command(analysis, &format!("latex {}", s.value));
+    let set = |n: u32| {
+        rc.settings.iter().any(|s| s.line == n && setting_runs(analysis, s))
+            || rc.tex_cmds.as_ref().is_some_and(|s| s.line == n && options(s))
+    };
+    let own: Vec<&str> = text
+        .lines()
+        .filter_map(|line| {
+            line.trim_start().strip_prefix("sub ")?.split(|c: char| c != '_' && !c.is_alphanumeric()).next()
+        })
+        .collect();
+    let mut lines = text.lines().zip(1..);
+    lines.find(|(line, n)| set(*n) || perl_runs(analysis, &own, perl_code(line))).map(|(line, n)| (n, line))
 }
 
 /// The engine command variables latexmk knows (latexmk(1)), each with the engine it runs.

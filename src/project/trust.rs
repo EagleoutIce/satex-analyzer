@@ -20,6 +20,60 @@ pub fn known(dir: &Path) -> bool {
     said.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| Some(d) == real))
 }
 
+/// A file a project brings that a build tool runs, or that tells one what to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brought {
+    /// The tool that takes it.
+    pub tool: String,
+    pub path: PathBuf,
+}
+
+impl Brought {
+    /// What a build says it left out.
+    pub fn name(&self) -> String {
+        let file = self.path.file_name().unwrap_or_default().to_string_lossy();
+        // arara's own files are its configuration, any other holds its lines
+        if self.tool == "arara" && !file.ends_with(".yaml") { "arara lines".into() } else { file.into_owned() }
+    }
+}
+
+/// Everything of the kind that comes with the document `main`, in the order a build meets it. The one list of it:
+/// `satex compile` leaves out what of it an untrusted folder's build would run and names it, and the lint rule
+/// `build-runs-code` judges each, so neither knows a kind the other does not.
+pub fn brought(
+    project: &crate::project::build_files::Project,
+    magic: &[crate::plugins::magic::Magic],
+    main: &Path,
+) -> Vec<Brought> {
+    use crate::project::overlay;
+    let mut out = Vec::new();
+    let mut add = |tool: &str, path: PathBuf| out.push(Brought { tool: tool.to_string(), path });
+    if magic.iter().any(|m| m.key == "arara") {
+        add("arara", main.to_path_buf());
+    }
+    // the names arara looks for beside the document (its manual, "Configuration file")
+    let names = [".araraconfig.yaml", "araraconfig.yaml", ".arararc.yaml", "arararc.yaml"];
+    names.iter().map(|n| project.root.join(n)).filter(|p| overlay::is_file(p)).for_each(|p| add("arara", p));
+    // the user's own rc is no code of the project's
+    let own = crate::project::paths::latexmkrc();
+    for file in project.files.iter().filter(|f| Some(&f.path) != own.as_ref()) {
+        add(&file.tool, file.path.clone());
+    }
+    let job = main.file_stem().unwrap_or_default();
+    // `JOB.xdy` is what glossaries writes anew
+    let mut styles: Vec<PathBuf> = overlay::names(&project.root)
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "xdy") && p.file_stem() != Some(job))
+        .collect();
+    styles.sort();
+    styles.into_iter().for_each(|p| add("xindy", p));
+    let memos = project.root.join(format!("{}.mmz", job.to_string_lossy()));
+    if overlay::is_file(&memos) {
+        add("memoize", memos);
+    }
+    out
+}
+
 /// Records that the user trusts `dir`.
 pub fn remember(dir: &Path) -> std::io::Result<()> {
     if known(dir) {
