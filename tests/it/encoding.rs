@@ -132,13 +132,13 @@ fn a_unicode_engine_reads_a_multi_byte_character_as_one_token() {
         let read = tokens(&format!("a{TAU}b"), engine);
         assert_eq!(read.len(), 3, "{engine:?}");
         assert_eq!(read[0], ('a', Catcode::Letter as u8, 1), "{engine:?}");
-        // Past 255 the LaTeX table makes a character a letter.
+        // Past 255 the LaTeX table makes a letter of what Unicode calls one.
         assert_eq!(read[1], ('\u{3a4}', Catcode::Letter as u8, 2), "{engine:?}");
         assert_eq!(read[2], ('b', Catcode::Letter as u8, 3), "{engine:?}");
 
         let read = tokens(&format!("a{DASH}b"), engine);
         assert_eq!(read.len(), 3, "{engine:?}");
-        assert_eq!(read[1], ('\u{2014}', Catcode::Letter as u8, 2), "{engine:?}");
+        assert_eq!(read[1], ('\u{2014}', Catcode::Other as u8, 2), "{engine:?}");
         assert_eq!(read[2], ('b', Catcode::Letter as u8, 3), "{engine:?}");
     }
 }
@@ -630,4 +630,27 @@ fn a_raw_font_switch_is_seen() {
         return;
     }
     assert_eq!(typeset("font-raw", "\\font\\t=cmtt10\n", "x \\t a--b"), ["x a--b"]);
+}
+
+/// Intuition: a command name ends at the first character that is no letter, so a wrong category cuts the name short
+/// or makes it too long. Bug pinned: under XeLaTeX `\\définir` was read as `\\d` and `\\LaTeX–based` as one name.
+/// The categories are the installed xetex's own.
+#[test]
+fn xelatex_letters_beyond_ascii_are_the_kernels() {
+    if !installed() {
+        return;
+    }
+    let probe = ['é', 'ÿ', 'ª', '×', '«', '–', '„', 'я', '中', '\u{301}', '、', 'ⅷ', '€'];
+    let ask: Vec<String> = probe.iter().map(|&c| format!("\\the\\catcode\"{:X}", u32::from(c))).collect();
+    let source = format!(
+        "\\documentclass{{article}}\\begin{{document}}\\def\\définir{{y}}\\edef\\x{{{},\\définir,\\TeX–}}\\end{{document}}",
+        ask.join(",")
+    );
+    let cfg = Config { engine: Some(Engine::XeTeX), ..crate::support::config() };
+    let read = body(&Machine::analyze(&source, None, &cfg), "x");
+    let read: Vec<&str> = read.split(',').take(probe.len() + 1).collect();
+    let ask = format!("\\edef\\out{{{}}}", ask.join(","));
+    let Some(want) = crate::support::engine_out("xetex", &ask) else { return };
+    assert_eq!(read[..probe.len()], want.split(',').take(probe.len()).collect::<Vec<_>>()[..]);
+    assert_eq!(read[probe.len()], "y", "`\\définir` is one name");
 }

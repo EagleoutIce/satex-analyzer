@@ -531,10 +531,9 @@ impl<'a> Machine<'a> {
             }
         };
         // latex.ltx's own loops set the codes it dumps: `^^@` 15, `^^L` and 1-31 active on
-        // pdfTeX, the bytes 128-255 too, which utf8.def reads characters from.
-        let bytes = !crate::engine::source::reads_unicode();
-        let own = |c: char| c.is_ascii() || bytes && u32::from(c) <= 0xFF;
-        let kernel: Vec<(char, u8)> = self.catcodes.diff(&plain).into_iter().filter(|(c, _)| own(*c)).collect();
+        // pdfTeX, the bytes 128-255 too, which utf8.def reads characters from. `load-unicode-data.tex`
+        // sets the letters of an engine that reads Unicode: what differs from the table's own is few.
+        let kernel = self.catcodes.diff(&plain);
         *self.catcodes = self.format_catcodes(&kernel);
         let preload_truncated = self.run_preload();
         let sites: Vec<(u32, u16, u32, u32)> = {

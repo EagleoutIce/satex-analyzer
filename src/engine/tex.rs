@@ -1420,9 +1420,9 @@ pub struct CatcodeTable {
     #[serde(with = "crate::fixed::array")]
     ascii: [Catcode; 256],
     wide: Rc<HashMap<char, Catcode>>,
-    /// A character past 255 not in `wide`: 12 in INITEX, 11 once a format
-    /// has classified the letters.
-    wide_default: Catcode,
+    /// Whether a format has classified the letters (`load-unicode-data.tex`): a character past 255 not in
+    /// `wide` is 11 where Unicode calls it a letter, else 12 as in INITEX.
+    letters: bool,
     /// Characters whose category satex could not pin down, each with its possible categories, one bit each (all for
     /// the top). tex.web has no such state. [`CatcodeTable::get`] answers with the last known one: a guess, so check [`CatcodeTable::is_unknown`] first.
     unknown: Rc<std::collections::BTreeMap<char, u16>>,
@@ -1470,7 +1470,7 @@ impl PartialEq for CatcodeTable {
     fn eq(&self, other: &Self) -> bool {
         // Every entry, with no early end: the compiler compares sixteen at once.
         self.ascii.iter().zip(&other.ascii).fold(true, |same, (a, b)| same & (a == b))
-            && self.wide_default == other.wide_default
+            && self.letters == other.letters
             && (Rc::ptr_eq(&self.wide, &other.wide) || self.wide == other.wide)
             && (Rc::ptr_eq(&self.unknown, &other.unknown) || self.unknown == other.unknown)
             && self.reach == other.reach
@@ -1489,8 +1489,8 @@ impl Default for CatcodeTable {
 impl CatcodeTable {
     /// Becomes a copy of `live`, keeping the shared maps it already holds.
     pub fn refresh(&mut self, live: &CatcodeTable) {
-        let CatcodeTable { ascii, wide, wide_default, unknown, reach, reach_cats, known, global } = self;
-        (*ascii, *wide_default, *reach, *reach_cats) = (live.ascii, live.wide_default, live.reach, live.reach_cats);
+        let CatcodeTable { ascii, wide, letters, unknown, reach, reach_cats, known, global } = self;
+        (*ascii, *letters, *reach, *reach_cats) = (live.ascii, live.letters, live.reach, live.reach_cats);
         if !Rc::ptr_eq(wide, &live.wide) {
             *wide = live.wide.clone();
         }
@@ -1521,7 +1521,7 @@ impl CatcodeTable {
         Self {
             ascii,
             wide: Rc::default(),
-            wide_default: Catcode::Other,
+            letters: false,
             unknown: Rc::default(),
             reach: None,
             reach_cats: 0,
@@ -1530,7 +1530,7 @@ impl CatcodeTable {
         }
     }
 
-    /// INITEX defaults plus the assignments `latex.ltx` makes.
+    /// INITEX defaults plus the assignments `latex.ltx` makes. An engine that reads Unicode has its letters.
     pub fn latex() -> Self {
         let mut table = Self::initex();
         for (c, cat) in [
@@ -1546,7 +1546,12 @@ impl CatcodeTable {
         ] {
             table.set(c, cat);
         }
-        table.wide_default = Catcode::Letter;
+        table.letters = true;
+        if crate::engine::source::reads_unicode() {
+            for c in ('\u{80}'..='\u{ff}').filter(|c| c.is_alphabetic()) {
+                table.set(c, Catcode::Letter);
+            }
+        }
         table
     }
 
@@ -1577,15 +1582,24 @@ impl CatcodeTable {
 
     pub fn get(&self, c: char) -> Catcode {
         let n = c as u32;
-        if n < 256 { self.ascii[n as usize] } else { *self.wide.get(&c).unwrap_or(&self.wide_default) }
+        if n < 256 { self.ascii[n as usize] } else { self.wide.get(&c).copied().unwrap_or_else(|| self.plain(c)) }
+    }
+
+    /// The category of a character past 255 that nothing gave one. Unicode calls a number letter (`ⅷ`)
+    /// alphabetic, the loader does not.
+    fn plain(&self, c: char) -> Catcode {
+        if self.letters && c.is_alphabetic() && !c.is_numeric() { Catcode::Letter } else { Catcode::Other }
     }
 
     pub fn set(&mut self, c: char, cat: Catcode) {
         let n = c as u32;
         if n < 256 {
             self.ascii[n as usize] = cat;
-        } else if self.wide.get(&c) != Some(&cat) {
-            Rc::make_mut(&mut self.wide).insert(c, cat);
+        } else if self.get(c) != cat {
+            match self.plain(c) == cat {
+                true => Rc::make_mut(&mut self.wide).remove(&c),
+                false => Rc::make_mut(&mut self.wide).insert(c, cat),
+            };
         }
         // An assignment satex could follow makes the category known again.
         if self.unknown.contains_key(&c) {
@@ -1724,10 +1738,9 @@ impl CatcodeTable {
                 out.push((c, *cat as u8));
             }
         }
-        for (c, cat) in self.wide.iter() {
-            if other.get(*c) != *cat {
-                out.push((*c, *cat as u8));
-            }
+        if !Rc::ptr_eq(&self.wide, &other.wide) {
+            let named: std::collections::BTreeSet<char> = self.wide.keys().chain(other.wide.keys()).copied().collect();
+            out.extend(named.into_iter().filter(|&c| self.get(c) != other.get(c)).map(|c| (c, self.get(c) as u8)));
         }
         out
     }
