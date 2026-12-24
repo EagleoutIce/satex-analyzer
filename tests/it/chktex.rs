@@ -948,6 +948,17 @@ fn a_space_in_front_of_a_reference_after_a_non_ascii_letter_is_reported() {
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
+/// Intuition: a pdfTeX column counts bytes, so four `é` move what follows by four columns more than by characters.
+/// Bug pinned: `bare-reference` cut the line by characters at that column and quoted `{q} and` for `\ref{q}`.
+#[test]
+fn a_bare_reference_after_non_ascii_letters_is_quoted_whole() {
+    let source = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{q}\n\
+                  éééé see \\ref{q} and more.\n\\end{document}\n";
+    let Some(doc) = on_disk("bare-ref-bytes", source, true) else { return };
+    let found = findings(&doc.analysis, "bare-reference");
+    assert!(found.iter().any(|m| m.contains("`\\ref{q}` sets")), "{found:?}");
+}
+
 /// `\Cref` and `\autoref` typeset the name themselves, so the space is right.
 #[test]
 fn a_space_in_front_of_a_naming_reference_is_not_reported() {

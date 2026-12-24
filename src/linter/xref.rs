@@ -261,8 +261,7 @@ fn refer_to_item(
     // The label goes right after `\item`; never into `\item[…]`.
     let label_edit = edits.text(item.span.file).and_then(|(path, source)| {
         let line = source.line(item.span.line);
-        let rest: String = line.chars().skip(item.span.col as usize - 1).collect();
-        let after = rest.strip_prefix(r"\item")?;
+        let after = line[crate::engine::source::byte_of_col(line, item.span.col)..].strip_prefix(r"\item")?;
         if after.starts_with(|c: char| c.is_alphabetic() || c == '@') || after.trim_start().starts_with('[') {
             return None;
         }
@@ -531,15 +530,15 @@ fn hand_written_author(report: &mut Report) {
         let Some(author) = authors.get(*key) else { continue };
         let Some((path, source)) = edits.text(span.file) else { continue };
         let line = source.line(span.line);
-        let Some(call) = line.char_indices().nth(span.col as usize - 1).map(|(b, _)| b) else { continue };
+        let call = crate::engine::source::byte_of_col(line, span.col);
         let rest = &line[call..];
         // The span may start after the call (`Hä~\cite{…}` in a caption), so check before slicing.
         let Some(word) = rest.strip_prefix('\\') else { continue };
         let name_len = word.find(|c: char| !c.is_ascii_alphabetic()).map_or(rest.len(), |k| k + 1);
         let name = &rest[1..name_len];
         // The arguments as written, up to the delimiter closing the key's.
-        let close = line.char_indices().nth(close.col as usize - 1).map(|(b, _)| b + 1 - call);
-        let Some(args) = close.and_then(|close| rest.get(name_len..close)) else { continue };
+        let close = (crate::engine::source::byte_of_col(line, close.col) + 1).saturating_sub(call);
+        let Some(args) = rest.get(name_len..close) else { continue };
         let close = name_len + args.len();
         let before = line[..call].trim_end_matches([' ', '~']);
         let (before, open) = match before.strip_suffix(['[', '(']) {
@@ -554,7 +553,7 @@ fn hand_written_author(report: &mut Report) {
             }
         }
         let names = last_names(author);
-        let col = |byte: usize| line[..byte].chars().count() as u32 + 1;
+        let col = |byte: usize| crate::engine::source::col_of_byte(line, byte);
         // Prose the document set, not math, verbatim or a heading's argument read twice.
         let prose = |from: usize| {
             let at = Span { file: span.file, line: span.line, col: col(from) };
@@ -656,12 +655,12 @@ fn et_al(report: &mut Report) {
         let Some(at) = view.span(i).filter(|s| seen.insert(*s)) else { continue };
         let Some((path, source)) = edits.text(at.file) else { continue };
         let line = source.line(at.line);
-        let Some(byte) = line.char_indices().nth((at.col as usize).saturating_sub(1)).map(|(b, _)| b) else { continue };
+        let byte = crate::engine::source::byte_of_col(line, at.col);
         let Some(c) = form.captures(&line[byte..]) else { continue };
         let (dot, gap, al, (al_start, end)) = (&c[2], &c[3], &c[4], c.get(4).map_or((0, 0), |m| (m.start(), m.end())));
         let words = line[..byte].chars().last().is_some_and(char::is_alphanumeric)
             || line[byte + end..].chars().next().is_some_and(char::is_alphanumeric);
-        let col = |k: usize| at.col + line[byte..byte + k].chars().count() as u32;
+        let col = |k: usize| crate::engine::source::col_of_byte(line, byte + k);
         let prose = |k: usize| view.at_span(Span { col: col(k), ..at }).is_some_and(|v| view.is_word_prose(v));
         // a macro after `al` may make the period (`et~al\\adddot`): the run reads `et al.`
         let made = al == "al" && dot.is_empty() && {

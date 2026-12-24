@@ -44,7 +44,7 @@ pub struct View<'a> {
     at_span: OnceCell<HashMap<Span, usize>>,
     analysis: &'a Analysis,
     /// What each font state of the run makes of its slots. Built on first use.
-    glyphs: OnceCell<crate::queries::query::Glyphs>,
+    glyphs: OnceCell<crate::queries::query::Glyphs<'a>>,
 }
 
 impl<'a> View<'a> {

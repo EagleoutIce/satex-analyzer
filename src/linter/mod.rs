@@ -927,8 +927,12 @@ pub fn with_products(
             continue;
         }
         cfg.load.product = name;
-        let run = crate::analysis::machine::Machine::analyze(source, Some(main), &cfg);
-        for record in lint(&run) {
+        let (run, records) = crate::engine::source::with(crate::engine::source::encoding(), || {
+            let run = crate::analysis::machine::Machine::analyze(source, Some(main), &cfg);
+            let records = lint(&run);
+            (run, records)
+        });
+        for record in records {
             if !found.contains(&record) {
                 found.push(record);
             }

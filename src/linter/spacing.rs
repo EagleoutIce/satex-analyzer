@@ -303,6 +303,10 @@ fn command_terminated_space(report: &mut Report) {
         // skipped it on the way to an argument: `"Haus" und` sets `Hausünd` under ngerman.
         if analysis.interner.name(expansion.name).starts_with(crate::engine::tex::ACTIVE) {
             let at = Span { col: span.col + 1, ..span };
+            // it stopped the run with an error of its own (a byte that is no UTF-8): that is the finding
+            if report.index().error_spans().contains(&span) {
+                continue;
+            }
             let Some(&before) = eaten.get(&at).filter(|_| !analysis.facts.spaces.contains_key(&at)) else { continue };
             // a letter `\accent` builds is measured in a box first, which never reaches the page
             let Some(i) = (before..view.len()).find(|j| view.on_page(*j)) else { continue };

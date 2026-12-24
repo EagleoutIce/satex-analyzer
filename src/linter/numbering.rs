@@ -290,11 +290,18 @@ const SECTIONING: [&str; 7] =
 struct Site {
     span: Span,
     path: String,
-    /// The source line, and the columns (0-based) of the call's `\` and after the `}` that closes its label.
+    /// The source line's characters, and where in it the call's `\` stands and the `}` that closes its label ends.
     line: Vec<char>,
     at: usize,
     end: usize,
     label: String,
+}
+
+impl Site {
+    /// The place of character `k` of the line.
+    fn place(&self, k: usize) -> Pos {
+        Pos::new(self.span.line, crate::engine::source::columns(&String::from_iter(&self.line[..k])) as u32 + 1)
+    }
 }
 
 fn ref_sites(report: &Report) -> Vec<Site> {
@@ -303,11 +310,14 @@ fn ref_sites(report: &Report) -> Vec<Site> {
         number_refs(report.analysis()).into_iter().filter(|r| view.prose_at(r.span) && r.close.line == r.span.line);
     refs.filter_map(|r| {
         let (path, text) = edits.text(r.span.file)?;
-        let line: Vec<char> = text.line(r.span.line).chars().collect();
-        let (at, end) = (r.span.col as usize - 1, r.close.col as usize);
+        let text = text.line(r.span.line);
+        let chars_to = |col| text[..crate::engine::source::byte_of_col(text, col)].chars().count();
+        let (at, end) = (chars_to(r.span.col), chars_to(r.close.col + 1));
+        let line: Vec<char> = text.chars().collect();
         // The word before it decides: one set in math, code or typewriter type (`\texttt{see \ref{a}}`) is no prose.
         let before = line.get(..at)?.iter().rposition(|c| !c.is_whitespace() && *c != '~');
-        let set = before.and_then(|k| view.at_span(Span { col: k as u32 + 1, ..r.span }));
+        let col = |k: usize| crate::engine::source::columns(&String::from_iter(&line[..k])) as u32 + 1;
+        let set = before.and_then(|k| view.at_span(Span { col: col(k), ..r.span }));
         let prose = !set.is_some_and(|i| !view.is_text(i)) && end <= line.len();
         prose.then(|| Site { span: r.span, path, line, at, end, label: r.label.to_string() })
     })
@@ -731,12 +741,8 @@ fn bare_reference(report: &mut Report) {
             report.add(site.span, "bare", message, Some(format!("write the name of the {kind} before it")));
             continue;
         };
-        let edit = replace(
-            site.path,
-            Pos::new(site.span.line, site.at as u32 + 1),
-            Pos::new(site.span.line, site.end as u32 + 1),
-            call.clone(),
-        );
+        let (from, to) = (site.place(site.at), site.place(site.end));
+        let edit = replace(site.path, from, to, call.clone());
         let fix = Fix::new(format!("write `{call}`"), Applicability::Unsafe, Some(vec![edit]));
         report.add_fix(site.span, "bare", message, fix);
     }
@@ -799,13 +805,9 @@ fn reference_name_mismatch(report: &mut Report) {
         let right = kind_name(analysis, cleveref, &kind, &word);
         let a = if said.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
         let message = format!("`{word}` names {a} {said}, but `{}` labels a {kind}", site.label);
-        let edit = replace(
-            site.path,
-            Pos::new(site.span.line, start as u32 + 1),
-            Pos::new(site.span.line, (start + word.chars().count()) as u32 + 1),
-            right.clone(),
-        );
-        let at = Span { col: start as u32 + 1, ..site.span };
+        let (from, to) = (site.place(start), site.place(start + word.chars().count()));
+        let at = Span { col: from.col, ..site.span };
+        let edit = replace(site.path, from, to, right.clone());
         // A word only learned from the document may be no name at all: report it, never rewrite it.
         if !names_it {
             report.add(at, "mismatch", message, None);

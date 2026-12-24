@@ -705,8 +705,9 @@ impl<'a> Edits<'a> {
     /// name, else the `\long` before a removed `\def`. `None` where another prefix stands between.
     pub fn unlong(&self, span: Span) -> Option<Vec<Edit>> {
         let (path, text, _, cs) = self.command(span)?;
-        let before: String = text.line(cs.start.line).chars().take(cs.start.col as usize - 1).collect();
-        let at = |kept: &str| Pos::new(cs.start.line, kept.chars().count() as u32 + 1);
+        let line = text.line(cs.start.line);
+        let before = &line[..crate::engine::source::byte_of_col(line, cs.start.col)];
+        let at = |kept: &str| Pos::new(cs.start.line, crate::engine::source::columns(kept) as u32 + 1);
         let edit = |start, end, new: &str| Some(vec![Edit { path, start, end, replacement: new.to_string() }]);
         let maker = before.trim_end_matches([' ', '{']);
         if maker.ends_with("command") {

@@ -2,6 +2,7 @@
 //! Each rule checks itself against the run: a bracket in math is not structure,
 //! a pattern in a comment is not text, and a verbatim tail is reported only where the run set none of it.
 
+use crate::engine::source::{byte_of_col, col_of_byte};
 use crate::fixed::{HashMap, HashSet};
 
 use regex::Regex;
@@ -189,16 +190,6 @@ fn by_line(view: &View) -> HashMap<(FileId, u32), Vec<(u32, usize)>> {
     out
 }
 
-/// The byte offset a 1-based column starts at.
-fn byte_of(line: &str, col: u32) -> usize {
-    line.char_indices().nth(col as usize - 1).map_or(line.len(), |(at, _)| at)
-}
-
-/// The 1-based column a byte offset falls in.
-fn col_of(line: &str, byte: usize) -> u32 {
-    line[..byte.min(line.len())].chars().count() as u32 + 1
-}
-
 // ---- chktex 17 -------------------------------------------------------------
 
 /// Pairs TeX gives no meaning to, but a document uses for structure (chktex warning 17).
@@ -365,7 +356,7 @@ fn user_pattern(report: &mut Report) {
         for (i, line) in file.text.body().lines().enumerate() {
             let at_line = i as u32 + 1;
             for found in patterns.find(line) {
-                let col = col_of(line, found.at);
+                let col = col_of_byte(line, found.at);
                 if bodies.holds(file.id, at_line, col) {
                     continue;
                 }
@@ -487,12 +478,12 @@ fn is_mark(c: char) -> bool {
 
 /// Whether the character before the 1-based `col` ends a control word.
 fn ends_a_word(line: &str, col: u32) -> bool {
-    col >= 2 && line[..byte_of(line, col)].chars().next_back().is_some_and(char::is_alphabetic)
+    col >= 2 && line[..byte_of_col(line, col)].chars().next_back().is_some_and(char::is_alphabetic)
 }
 
 /// Whether a space then a word, or the line end, follows the mark at the 1-based `col`.
 fn opens_a_word(line: &str, col: u32) -> bool {
-    let rest = &line[byte_of(line, col + 2).min(line.len())..];
+    let rest = &line[byte_of_col(line, col + 2).min(line.len())..];
     let trimmed = rest.trim_start();
     trimmed.is_empty() || (trimmed.len() < rest.len() && trimmed.starts_with(char::is_alphabetic))
 }
@@ -509,7 +500,7 @@ fn unescaped_percent(report: &mut Report) {
                 let at = crate::engine::tex::comment_start(line)?;
                 let lost = line[at + 1..].trim();
                 (line[..at].ends_with(|c: char| c.is_ascii_digit()) && !lost.is_empty())
-                    .then(|| (file.id, i as u32 + 1, col_of(line, at), lost.to_string()))
+                    .then(|| (file.id, i as u32 + 1, col_of_byte(line, at), lost.to_string()))
             })
         })
         .collect();
@@ -551,13 +542,13 @@ fn comment_marker(report: &mut Report) {
         for (i, line) in file.text.body().lines().enumerate() {
             let at_line = i as u32 + 1;
             let Some(start) = crate::engine::tex::comment_start(line) else { continue };
-            if bodies.holds(file.id, at_line, col_of(line, start)) {
+            if bodies.holds(file.id, at_line, col_of_byte(line, start)) {
                 continue;
             }
             let comment = &line[start + 1..];
             for marker in &markers {
                 let Some(at) = whole_word(comment, marker) else { continue };
-                let col = col_of(line, start + 1 + at);
+                let col = col_of_byte(line, start + 1 + at);
                 let note = comment[at + marker.len()..].trim_start_matches([':', ' ', '\t', '-']).trim_end();
                 findings.push((Span { file: file.id, line: at_line, col }, marker.clone(), note.to_string()));
             }
@@ -581,7 +572,7 @@ fn misspelled_magic_comment(report: &mut Report) {
         for (i, line) in file.text.body().lines().enumerate() {
             let Some((head, key)) = crate::plugins::magic::head_and_key(line) else { continue };
             // the head's own place, then the key's: whichever is the typo
-            let col = |word: &str| col_of(line, line.find(word).unwrap_or(0));
+            let col = |word: &str| col_of_byte(line, line.find(word).unwrap_or(0));
             let known = prefixes.iter().any(|p| p.eq_ignore_ascii_case(head));
             let fix = match known {
                 false => crate::util::nearest::closest(head, &prefixes).map(|p| (head, p.to_string())),
@@ -631,7 +622,7 @@ fn ignored_verbatim_tail(report: &mut Report) {
     for v in &verbatims.bodies {
         let Some(file) = files.iter().find(|f| f.id == v.file) else { continue };
         let line = file.text.line(v.to);
-        let start = byte_of(line, v.after);
+        let start = byte_of_col(line, v.after);
         let end = crate::engine::tex::comment_start(line).unwrap_or(line.len()).max(start);
         let tail = line[start..end].trim();
         if tail.is_empty() {

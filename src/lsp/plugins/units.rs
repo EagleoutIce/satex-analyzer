@@ -109,8 +109,7 @@ const NOTE: &str = "TeX stores a length in scaled points (sp), the 65536th part 
 
 /// The literal under the cursor, in the source text.
 fn literal(cx: &Cx) -> Option<Literal> {
-    let line = cx.doc.line(cx.pos.line);
-    let chars: Vec<char> = line.chars().collect();
+    let chars = cx.doc.columns(cx.pos.line);
     let at = (cx.pos.col as usize).checked_sub(1)?.min(chars.len().saturating_sub(1));
     let number = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
     let letter = |c: char| c.is_ascii_alphabetic();

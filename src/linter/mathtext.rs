@@ -659,7 +659,7 @@ fn opening_dollar(report: &Report, end: Span) -> Option<Span> {
     let last = view.ours().rev().find(before).filter(|i| view.math(*i)).and_then(|i| view.span(i))?;
     let (_, text) = report.edits().text(last.file)?;
     for line in (1..=last.line).rev() {
-        let chars: Vec<char> = text.line(line).chars().collect();
+        let chars = text.columns(line);
         if line < last.line && chars.iter().all(|c| c.is_whitespace()) {
             return None;
         }
