@@ -754,10 +754,10 @@
     // nothing the user does waits for a run: a hover, a `soon` question and the echo's (TeX's hyphenation and line
     // breaking, whether the PDF shown holds) go to the mailbox, answered at the run's pauses from the last finished
     // run: a provisional answer, never kept here, asked again once the run landed
-    // so do the offers of a place: with the text they are asked of, which the run does not have (it began before the key)
-    const offers = method === 'textDocument/completion' && running > 0 && mailbox && params.textDocument.uri === uri();
+    // so do an item's documentation and what is asked of a place: with the text it is asked of, which the run does not have (it began before the key)
+    const placed = running > 0 && mailbox && /^textDocument\/(completion|hover|signatureHelp|definition)$/.test(method), offers = placed && params.textDocument.uri === uri();
     if (offers) message.params = { ...params, text: editor.text() };
-    if (!notify && running > 0 && mailbox && (read && (soon || method === 'textDocument/hover') || offers || params?.data?.fill || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
+    if (!notify && running > 0 && mailbox && (read && soon || placed && read || offers || method === 'completionItem/resolve' || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
@@ -1304,6 +1304,8 @@
   const REFINE_MS = 120;
   /** How long a `\\` waits for the server before a root's first run ended. */
   const FIRST_MS = 600;
+  /** `answer` where it comes in FIRST_MS, else null: nothing a person waits on waits longer. */
+  const inTime = (answer) => Promise.race([answer, new Promise((late) => setTimeout(late, FIRST_MS, null))]);
   /** The server's list of one place of one text (`asked`'s key), once answered: what an open list is refreshed with. */
   let served = null, refineTimer = 0, restedAt = -1;
   /** The caret has not moved and nothing was typed since `at`. */
@@ -1364,7 +1366,7 @@
     // built or a run between two pauses holds no list
     const soon = () => {
       const answer = ask(), at = { v: version, file, head: editor.cursor()[1] };
-      return Promise.race([answer, new Promise((late) => setTimeout(late, FIRST_MS, null))]).then((r) => {
+      return inTime(answer).then((r) => {
         if (r?.length) return r;
         keptShown = answerKept = true;
         if (r == null) answer.then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); });
@@ -2020,8 +2022,10 @@
       if (!w || w[3] || resolves.has(l.from + w[0])) return;
       resolves.set(l.from + w[0], false);
       if (fileArg(l.text, pos - l.from)) { resolves.set(l.from + w[0], true); return underline(under(e)); }
+      const during = running > 0;
       definitionAt(doc().toString(), position(doc(), pos)).then((r) => {
-        if (!(Array.isArray(r) ? r.length : r)) return;
+        // none known yet is not none: asked again
+        if (!(Array.isArray(r) ? r.length : r)) { if (during) resolves.delete(l.from + w[0]); return; }
         resolves.set(l.from + w[0], true);
         underline(under(e));
       });
@@ -3795,12 +3799,13 @@
     const text = editor.text(), at = editor.position(), w = wordAt(text.split('\n', at.line + 1)[at.line] ?? '', at.character);
     // a lookup that takes a moment shows a spinner where its list will stand
     let wait = setTimeout(() => { wait = null; showMenu([['Looking up the definitions…', '', null]], x, y); }, 150);
-    const r = await definitionAt(text, at);
+    const during = running > 0, r = await inTime(definitionAt(text, at));
     if (wait) clearTimeout(wait); else if (ctxMenu.querySelector('.ctx-wait')) { ctxMenu.hidden = true; ctxMenu.innerHTML = ''; }
     const locs = (Array.isArray(r) ? r : r ? [r] : []).map((l) => /** @type {[URL, any]} */ ([new URL(l.uri ?? l.targetUri), (l.range ?? l.targetSelectionRange).start]));
     if (!locs.length) {
       // while packages download their commands are not defined yet: the answer comes with the next run
       if (loadingFor) { whenRun('Packages are still loading: the definition opens once the check ran again', () => definition(x, y)); return; }
+      if (during || running > 0) return toast('No definition known yet: the document is still being analyzed');
       return toast('No definition found');
     }
     const open = ([url, start]) => url.protocol === 'file:' ? openPlace(decodeURIComponent(url.pathname), start) : window.open(url.href, '_blank', 'noopener');
@@ -3881,7 +3886,8 @@
     if (state.file in state.ro) return;
     sync();
     const position = editor.position();
-    const where = await lsp('textDocument/prepareRename', { textDocument: { uri: uri() }, position }).catch(() => null);
+    const where = await inTime(lsp('textDocument/prepareRename', { textDocument: { uri: uri() }, position }).catch(() => null));
+    if (!where && running > 0) return toast('Still analyzing: rename once the check is done');
     if (!where) return toast('Put the cursor on a command or label to rename it');
     const c = editor.coords() ?? { left: 40, bottom: 80 };
     const box = Object.assign(document.createElement('input'), { className: 'renamebox', value: where.placeholder ?? editor.word()?.[2] ?? '', spellcheck: false });

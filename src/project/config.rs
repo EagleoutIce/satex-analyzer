@@ -847,8 +847,9 @@ area! {
         /// How long a run goes on at most before it pauses to answer the editor's requests
         /// from the last finished run.
         pub pause_ms: u64 = 10,
-        /// How long a completion waits for the engine at most. Then it lists what is known without it: the lists given
-        /// before, the last run's names and the text's own words. 0 waits for the engine, however long.
+        /// How long a question someone waits on (completion, hover, signature, definition, code action, start of a
+        /// rename) waits for the engine at most. Then what is known without it answers: a completion lists the lists
+        /// given before, the last run's names and the text's own words. 0 waits for the engine, however long.
         pub answer_ms: u64 = 600,
         /// A build's run that another run follows publishes all its findings, each one a later run
         /// may change marked provisional: the editor shows them before the build's fixpoint.

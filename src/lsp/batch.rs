@@ -122,13 +122,11 @@ impl Batch {
 }
 
 fn answer(engine: &mut super::Engine, req: lsp_server::Request) -> Response {
-    respond(
-        &mut |m| {
-            engine.step(m);
-            true
-        },
-        req,
-    )
+    let mut send = |m| {
+        engine.step(m);
+        true
+    };
+    respond(&mut super::Asker { send: &mut send, until: None }, req, |_, _| Ok(serde_json::Value::Null))
 }
 
 /// Whether `req` only asks about the texts: the requests the page's worker drops once a newer

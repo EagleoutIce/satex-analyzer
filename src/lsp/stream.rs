@@ -63,6 +63,8 @@ impl Engine {
                 let undecided = |d: &Diagnostic| {
                     let rule = d.data.as_ref().and_then(|data| data["rule"].as_str()).unwrap_or_default();
                     may.contains(&(rule, u64::from(d.range.start.line) + 1))
+                        // nor one of a rule that did not run
+                        || crate::linter::explanation(rule).is_some_and(|r| !crate::linter::prefix_reads(&prefix, r))
                 };
                 let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
                 for mut p in publish(&mut HashMap::default(), &prefix, records, &root, &open) {

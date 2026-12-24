@@ -1207,14 +1207,28 @@ pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kep
 
 /// [`lint_document`] of a run's prefix ([`crate::analysis::machine::streaming`]), for the lines read so far.
 /// Only what [`decided`] holds for is a finding. The files the rules read are not the run's: no checkpoint or
-/// rerun depends on them ([`crate::project::overlay::aside`]).
+/// rerun depends on them ([`crate::project::overlay::aside`]). Of one handed on for an error only the rules
+/// [`prefix_reads`] names run.
 pub fn lint_prefix(prefix: &Analysis) -> Vec<Record> {
     let read = |r: &Record| {
         let path = r.get("path").and_then(|v| v.as_str()).unwrap_or_default();
         let line = r.get("line").and_then(|v| v.as_u64()).unwrap_or_default();
         prefix.read_line(std::path::Path::new(path), line as u32)
     };
-    crate::project::overlay::aside(|| lint_document(prefix).into_iter().filter(read).collect())
+    let lint = || match prefix.prefix_for_error() {
+        true => served(
+            prefix,
+            crate::analysis::probe::within_run(prefix.started, || lint_run(prefix, true, |r| prefix_reads(prefix, r))),
+        ),
+        false => lint_document(prefix),
+    };
+    crate::project::overlay::aside(|| lint().into_iter().filter(read).collect())
+}
+
+/// Whether [`lint_prefix`] runs `rule`: on a prefix handed on for an error the rules of errors alone, as all of them
+/// take as long as the rest of a run resumed near the edit.
+pub fn prefix_reads(prefix: &Analysis, rule: &Rule) -> bool {
+    rule.severity == Severity::Error || !prefix.prefix_for_error()
 }
 
 /// Whether a prefix's record is final. Precision notes ([`Report::unread`]) and `performance` costs (shares of

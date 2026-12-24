@@ -3845,6 +3845,69 @@ fn a_completion_never_waits_for_a_cold_start() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: whatever a person waits on answers in time, with a part that holds or with nothing, and the engine drops
+/// the question its asker gave up. Here an empty cache holds the engine with the kernel. A rename says why it cannot
+/// start: an empty answer would say that the name cannot be renamed. Bug pinned: only completions had a bound, so a
+/// hover or the light bulb's code actions waited out the kernel's build, one behind the other.
+#[test]
+fn no_question_waits_for_a_cold_start() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\newcommand{\\own}[1]{#1}\n\\begin{document}\n\\own{x}\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-cold-all-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let wait = Duration::from_millis(300);
+    let set = ["--set", "limits.seconds=0", "--set", &format!("lsp.answer_ms={}", wait.as_millis())];
+    let mut server = Server::start_with(&dir.join(".cache"), &dir, &set);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let uri = fixture_uri(&dir.join("main.tex"));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    let at = json!({ "line": 3, "character": 2 });
+    let place = json!({ "textDocument": { "uri": uri }, "position": at });
+    let action = json!({ "textDocument": { "uri": uri }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let item = json!({ "label": "own", "data": { "uri": uri } });
+    let asked = [
+        ("textDocument/hover", &place, Value::Null),
+        ("textDocument/signatureHelp", &place, Value::Null),
+        ("textDocument/definition", &place, Value::Null),
+        ("textDocument/prepareRename", &place, Value::Null),
+        ("textDocument/codeAction", &action, json!([])),
+        ("completionItem/resolve", &item, item.clone()),
+    ];
+    let start = std::time::Instant::now();
+    let ids: Vec<i64> = asked.iter().map(|(method, params, _)| server.request(method, (*params).clone())).collect();
+    // each on its own thread: their answers come in any order
+    let mut answers = std::collections::HashMap::new();
+    while answers.len() < ids.len() {
+        let msg = server.read();
+        if let Some(id) = msg["id"].as_i64().filter(|id| ids.contains(id)) {
+            answers.insert(id, msg);
+        }
+    }
+    let took = start.elapsed();
+    assert!(took < crate::support::under_load(Duration::from_secs(1)), "{took:?}");
+    for (id, (method, _, known)) in ids.iter().zip(&asked) {
+        let answer = &answers[id];
+        if *method == "textDocument/prepareRename" {
+            let why = answer["error"]["message"].as_str().unwrap_or_default();
+            assert!(why.contains("still being analyzed"), "{method}: {answer}");
+        } else {
+            assert_eq!(answer["result"], *known, "{method}: {answer}");
+        }
+    }
+    // the kernel is still being built: the server ends with it
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A request the engine holds until the run ends (a code action: its edits are of the new text) never holds the
 /// requests sent after it: a widget list and a completion asked meanwhile answer from the last finished run. Bug
 /// pinned: the connection thread waited for each answer in turn, so "Open widget" and every completion waited for the
@@ -7583,10 +7646,12 @@ fn a_run_sends_the_findings_of_the_lines_it_read_while_it_goes_on() {
 }
 
 /// An error on a line just edited shows as soon as the run read the line, not after `stream.after_ms`, and the run's end
-/// keeps it. An edit that errs nowhere gets no such set. Bug pinned: `\\usepack` typed in a thesis was marked seconds later.
+/// keeps it. An edit that errs nowhere gets no such set. A finding of a rule that such a set does not ask (only those
+/// of errors) stands in it. Bugs pinned: `\\usepack` typed in a thesis was marked seconds later; then each key of such a
+/// name waited for every rule on the text before it.
 #[test]
 fn an_error_on_an_edited_line_shows_before_the_run_ends() {
-    let text = "\\documentclass{article}\n\\begin{document}\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\\end{document}\n";
+    let text = "\\documentclass{article}\n\\newcommand{\\idle}{x}\n\\begin{document}\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\\end{document}\n";
     let dir = crate::support::tmp_root().join(format!("satex-lsp-stream-edited-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.tex"), text).unwrap();
@@ -7627,6 +7692,8 @@ fn an_error_on_an_edited_line_shows_before_the_run_ends() {
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(partial.first().is_some_and(has) && has(&last), "{partial:?} then {last}");
+    let idle = |set: &Value| set.as_array().unwrap().iter().any(|d| d["data"]["rule"] == "unused-definition");
+    assert!(idle(&last) && partial.first().is_some_and(idle), "{partial:?} then {last}");
     assert!(calm.is_empty(), "{calm:?}");
 }
 

@@ -369,8 +369,8 @@ fn main_loop(
                         let (handed, reached) = crossbeam_channel::bounded::<()>(1);
                         let (engine, out) = (engine_tx.clone(), client.out.clone());
                         let within = Duration::from_millis(setup.lsp.answer_ms);
-                        let offers = (req.method == "textDocument/completion" && !within.is_zero())
-                            .then(|| (hovers.clone(), asked_text(&req, &texts)));
+                        let waited = (!within.is_zero() && WAITED_FOR.contains(&req.method.as_str()))
+                            .then(|| (hovers.clone(), asked_text(&req, &texts), std::time::Instant::now() + within));
                         std::thread::spawn(move || {
                             let mut handed = Some(handed);
                             let mut send = |m| {
@@ -378,9 +378,13 @@ fn main_loop(
                                 handed.take().map(|h| h.send(()));
                                 sent
                             };
-                            let response = match offers {
-                                Some((hovers, text)) => offered(&mut send, req, within, &hovers, &text),
-                                None => respond(&mut send, req),
+                            let response = match waited {
+                                Some((hovers, text, until)) => {
+                                    respond(&mut Asker { send: &mut send, until: Some(until) }, req, |method, params| {
+                                        known(method, params, &text, &hovers)
+                                    })
+                                }
+                                None => respond(&mut Asker { send: &mut send, until: None }, req, |_, _| Ok(Json::Null)),
                             };
                             let _ = out.send(Message::Response(with_cards(response, cards)).into());
                         });
@@ -624,9 +628,15 @@ fn kept_hover(req: &Request, texts: &HashMap<Uri, String>, hovers: &Hovers) -> O
         return None;
     }
     let p: HoverParams = serde_json::from_value(req.params.clone()).ok()?;
-    let uri = p.text_document_position_params.text_document.uri;
-    let text = read(texts.get(&uri)?);
-    let pos = handlers::to_pos(&text, p.text_document_position_params.position);
+    let at = p.text_document_position_params;
+    let text = texts.get(&at.text_document.uri)?;
+    hover_known(at.text_document.uri, at.position, text, hovers)
+}
+
+/// The kept hover of the control sequence at `at` of `text`, without the cursor's part.
+fn hover_known(uri: Uri, at: Position, text: &str, hovers: &Hovers) -> Option<Json> {
+    let text = read(text);
+    let pos = handlers::to_pos(&text, at);
     let (name, true) = handlers::word_at(text.line(pos.line), pos.col)? else { return None };
     // Primitives: the engine adds the syntax the name still means, so it answers.
     if crate::knowledge::primitives::positional(&name) {
@@ -698,11 +708,15 @@ fn params_of<T: serde::de::DeserializeOwned>(params: Json) -> Result<T, Failure>
     serde_json::from_value(params).map_err(|e| Failure(ErrorCode::InvalidParams, format!("wrong parameters: {e}")))
 }
 
-/// `req` answered through `send`, which hands a message to the engine.
-fn respond(send: Send<'_>, req: Request) -> Response {
-    let id = req.id.clone();
-    let method = req.method.clone();
-    match dispatch(send, req) {
+/// `req` answered by the engine, or by `known` (of its method and parameters) where the engine does not in time.
+fn respond(engine: &mut Asker<'_>, req: Request, known: impl FnOnce(&str, Json) -> Result<Json, Failure>) -> Response {
+    let Request { id, method, params } = req;
+    let asked = engine.until.map(|_| params.clone());
+    let answer = match (dispatch(engine, &method, params), asked) {
+        (Err(Failure(ErrorCode::ServerCancelled, _)), Some(params)) => known(&method, params),
+        (answer, _) => answer,
+    };
+    match answer {
         // Moves the value in: `new_ok` would build a second copy.
         Ok(value) => Response { id, response_result: Ok(value) },
         Err(Failure(code, why)) => Response::new_err(id, code as i32, format!("{method}: {why}")),
@@ -715,35 +729,84 @@ fn asked_text(req: &Request, texts: &HashMap<Uri, String>) -> String {
     uri.and_then(|uri| texts.get(&uri).cloned()).unwrap_or_default()
 }
 
-/// A completion's answer: the engine's if it comes `within`, else what is known without it ([`offers`]). No lock,
-/// cache or build the engine waits for holds it longer.
-fn offered(send: Send<'_>, req: Request, within: Duration, hovers: &Hovers, text: &str) -> Response {
-    let p: CompletionParams = match serde_json::from_value(req.params.clone()) {
-        Ok(p) => p,
-        Err(_) => return respond(send, req),
-    };
-    let (uri, at) = (p.text_document_position.text_document.uri, p.text_document_position.position);
-    let until = std::time::Instant::now() + within;
-    let (reply, answer) = crossbeam_channel::bounded(1);
-    send(EngineMsg::Completion(uri.clone(), at, Some(until), reply));
-    match answer.recv_deadline(until) {
-        Ok(list) => Response::new_ok(req.id, list),
-        Err(_) => Response::new_ok(req.id, crate::util::lock(&hovers.offers).known(&uri, text, at)),
+/// The questions a person waits on: each is answered within `lsp.answer_ms`, by the engine or else by [`known`]. No
+/// lock, cache or build the engine waits for holds one longer.
+const WAITED_FOR: &[&str] = &[
+    "textDocument/completion",
+    "completionItem/resolve",
+    "textDocument/hover",
+    "textDocument/signatureHelp",
+    "textDocument/definition",
+    "textDocument/codeAction",
+    "textDocument/prepareRename",
+];
+
+/// What is known of a question of [`WAITED_FOR`] without the engine: a part that holds for `text`, or nothing. An edit is
+/// never among it.
+fn known(method: &str, params: Json, text: &str, hovers: &Hovers) -> Result<Json, Failure> {
+    let at = |p: lsp_types::TextDocumentPositionParams| (p.text_document.uri, p.position);
+    Ok(match method {
+        "textDocument/completion" => {
+            let (uri, pos) = at(params_of(params)?);
+            serde_json::to_value(crate::util::lock(&hovers.offers).known(&uri, text, pos)).unwrap_or_default()
+        }
+        "textDocument/hover" => {
+            let (uri, pos) = at(params_of(params)?);
+            hover_known(uri, pos, text, hovers).unwrap_or_default()
+        }
+        // as it was listed
+        "completionItem/resolve" => params,
+        "textDocument/codeAction" => Json::Array(Vec::new()),
+        // nothing would say that the name cannot be renamed
+        "textDocument/prepareRename" => {
+            return Err(Failure(ErrorCode::RequestFailed, "the document is still being analyzed".into()));
+        }
+        _ => Json::Null,
+    })
+}
+
+/// The engine as one request asks it: `send` hands it a message (a channel to its thread, or the engine itself), and
+/// the request waits for answers until `until`, if not for ever.
+struct Asker<'a> {
+    send: &'a mut dyn FnMut(EngineMsg) -> bool,
+    until: Option<std::time::Instant>,
+}
+
+impl Asker<'_> {
+    /// Hands the engine a message. Its answers come through the receiver: the engine answers from its own thread, so
+    /// this is the only way to read its `Analysis`.
+    fn send<T>(&mut self, build: impl FnOnce(Sender<T>) -> EngineMsg) -> Result<Receiver<T>, Failure> {
+        // two: what is known at once, then all of it (a code action)
+        let (reply, answers) = crossbeam_channel::bounded(2);
+        let msg = match self.until {
+            Some(until) => EngineMsg::Until(until, Box::new(build(reply))),
+            None => build(reply),
+        };
+        if (self.send)(msg) { Ok(answers) } else { Err(stopped()) }
+    }
+
+    /// The next answer, or a [`ErrorCode::ServerCancelled`] once `until` has passed.
+    fn next<T>(&self, answers: &Receiver<T>) -> Result<T, Failure> {
+        let Some(until) = self.until else { return answers.recv().map_err(|_| stopped()) };
+        answers.recv_deadline(until).map_err(|e| match e {
+            RecvTimeoutError::Timeout => Failure(ErrorCode::ServerCancelled, "not answered in time".into()),
+            // a message whose time was up is dropped, too
+            RecvTimeoutError::Disconnected if std::time::Instant::now() >= until => {
+                Failure(ErrorCode::ServerCancelled, "not answered in time".into())
+            }
+            RecvTimeoutError::Disconnected => stopped(),
+        })
     }
 }
 
-/// Hands one message to the engine: a channel to its thread, or the engine itself.
-type Send<'a> = &'a mut dyn FnMut(EngineMsg) -> bool;
+fn stopped() -> Failure {
+    "the analysis engine has stopped".to_string().into()
+}
 
-/// Sends `msg` to the engine and waits for its one-shot reply. The engine answers from its own thread, so this is the
-/// only way to read its `Analysis`.
-fn ask<T>(engine_tx: Send<'_>, build: impl FnOnce(Sender<T>) -> EngineMsg) -> Result<T, String> {
-    let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-    let stopped = || "the analysis engine has stopped".to_string();
-    if !engine_tx(build(reply_tx)) {
-        return Err(stopped());
-    }
-    reply_rx.recv().map_err(|_| stopped())
+/// The engine's answer to the message `build` makes.
+fn ask<T>(engine: &mut Asker<'_>, build: impl FnOnce(Sender<T>) -> EngineMsg) -> Result<T, Failure> {
+    let answers = engine.send(build)?;
+    engine.next(&answers)
 }
 
 /// A request with just a document: `{textDocument: {uri}}`.
@@ -755,7 +818,7 @@ struct DocParams {
 
 /// `params` read as `P`, `msg` asked of the engine, its answer as JSON.
 fn call<P: serde::de::DeserializeOwned, T: serde::Serialize>(
-    engine_tx: Send<'_>,
+    engine_tx: &mut Asker<'_>,
     params: Json,
     msg: impl FnOnce(P, Sender<T>) -> EngineMsg,
 ) -> Result<Json, Failure> {
@@ -782,10 +845,9 @@ const READ_ONLY: &[&str] = &[
     "satex/caches",
 ];
 
-fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
-    let params = req.params;
+fn dispatch(engine_tx: &mut Asker<'_>, method: &str, params: Json) -> Result<Json, Failure> {
     let wrong = |why: &str| Failure(ErrorCode::InvalidParams, why.to_string());
-    match req.method.as_str() {
+    match method {
         // What the document's paragraphs set, as `satex query typeset` has it.
         "satex/typeset" => call(engine_tx, params, |p: DocParams, r| EngineMsg::Typeset(p.doc.uri, r)),
         // Typesetting plugins (`crate::plugins::typeset`), from the last finished run; never waits for a run.
@@ -824,7 +886,7 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
         }),
         "textDocument/completion" => call(engine_tx, params, |p: CompletionParams, r| {
             let q = p.text_document_position;
-            EngineMsg::Completion(q.text_document.uri, q.position, None, r)
+            EngineMsg::Completion(q.text_document.uri, q.position, r)
         }),
         "completionItem/resolve" => {
             call(engine_tx, params, |item: lsp_types::CompletionItem, r| EngineMsg::Resolve(Box::new(item), r))
@@ -883,8 +945,15 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
         "textDocument/codeAction" => {
             let p: CodeActionParams = params_of(params)?;
             let uri = p.text_document.uri;
-            let (fixes, typed) = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
-            let dialogs = ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Actions(uri, p.range), reply))??;
+            let answers = engine_tx.send(|reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
+            let first = engine_tx.next(&answers)?;
+            // answered while the engine looks for the loads the second answer adds
+            let dialogs = ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Actions(uri, p.range), reply));
+            let dialogs = match dialogs {
+                Err(Failure(ErrorCode::ServerCancelled, _)) => Json::Null,
+                dialogs => dialogs??,
+            };
+            let (fixes, typed) = engine_tx.next(&answers).unwrap_or(first);
             let actions = fixes.iter().chain(&typed).chain(dialogs.as_array().into_iter().flatten());
             Ok(Json::Array(actions.filter_map(|a| action_for(a, &p.range, &p.context)).collect()))
         }
@@ -1022,8 +1091,7 @@ enum EngineMsg {
     Hover(Uri, Position, Sender<Option<Hover>>),
     Definition(Uri, Position, Sender<Option<lsp_types::GotoDefinitionResponse>>),
     References(Uri, Position, bool, Sender<Option<Vec<Location>>>),
-    /// Until when its asker waits, if not for ever ([`offered`]).
-    Completion(Uri, Position, Option<std::time::Instant>, Sender<lsp_types::CompletionResponse>),
+    Completion(Uri, Position, Sender<lsp_types::CompletionResponse>),
     /// A completion item's documentation, asked once it is selected.
     Resolve(Box<lsp_types::CompletionItem>, Sender<lsp_types::CompletionItem>),
     SignatureHelp(Uri, Position, Sender<Option<lsp_types::SignatureHelp>>),
@@ -1034,7 +1102,8 @@ enum EngineMsg {
     PrepareRename(Uri, Position, Sender<Option<lsp_types::PrepareRenameResponse>>),
     Rename(Uri, Position, String, Sender<Result<lsp_types::WorkspaceEdit, String>>),
     WorkspaceSymbol(String, Sender<Vec<lsp_types::SymbolInformation>>),
-    /// The lint fixes of a document, and the type plugins' actions at a position.
+    /// The lint fixes of a document, and the type plugins' actions at a position. Answered twice: with those known, then
+    /// with the loads missing names need among them.
     CodeAction(Uri, Position, Sender<(std::sync::Arc<Vec<Json>>, Vec<Json>)>),
     Dialog(Ask, Sender<Result<Json, String>>),
     View(Uri, Option<Position>, Option<String>, Sender<Vec<Json>>),
@@ -1053,6 +1122,9 @@ enum EngineMsg {
     Caches(Uri, Sender<Vec<String>>),
     /// A build's texts against the document's: `satex/holds`.
     Holds(Uri, Holds, Sender<Json>),
+    /// A message whose asker goes on without it at the time given ([`WAITED_FOR`]): dropped after it, so those behind it
+    /// wait for nothing.
+    Until(std::time::Instant, Box<EngineMsg>),
     Shutdown,
 }
 
@@ -1337,6 +1409,7 @@ impl EngineMsg {
             | EngineMsg::Caches(uri, ..)
             | EngineMsg::Holds(uri, ..) => Some(uri),
             EngineMsg::Dialog(ask, _) => Some(ask.uri()),
+            EngineMsg::Until(_, msg) => msg.uri(),
             _ => None,
         }
     }
@@ -2284,7 +2357,7 @@ impl Engine {
                     });
                     true
                 };
-                let out = respond(&mut send, req);
+                let out = respond(&mut Asker { send: &mut send, until: None }, req, |_, _| Ok(Json::Null));
                 // What needs the engine itself is asked again in the worker's order.
                 wasm::reply(&match out.response_result {
                     Ok(_) => out,
@@ -2580,6 +2653,20 @@ impl Engine {
         }
     }
 
+    /// [`EngineMsg::CodeAction`]'s answer from the runs there are.
+    fn fixes(&self, uri: &Uri, pos: Position) -> (std::sync::Arc<Vec<Json>>, Vec<Json>) {
+        let fixes = self.actions.get(uri).map(Fixes::actions).unwrap_or_default();
+        let path = path_of(&self.docs, uri);
+        let docs = &self.docs;
+        let typed = with_doc(docs, uri, |analysis, text| {
+            snapshot::with_open(root_open(docs, analysis, &path), || {
+                plugins::actions(analysis, text, &path, handlers::to_pos(text, pos))
+            })
+        });
+        let typed = typed.into_iter().flatten().map(|a| serde_json::to_value(a).unwrap_or_default());
+        (fixes, typed.collect())
+    }
+
     /// `uri` to run next: the document last opened, edited or shown goes first.
     fn first(&mut self, uri: &Uri) {
         self.dirty.retain(|d| d != uri);
@@ -2651,7 +2738,13 @@ impl Engine {
     }
 
     fn serve(&mut self, msg: EngineMsg) {
-        self.heard = Some(std::time::Instant::now());
+        let now = std::time::Instant::now();
+        self.heard = Some(now);
+        let msg = match msg {
+            EngineMsg::Until(until, _) if until <= now => return,
+            EngineMsg::Until(_, msg) => *msg,
+            msg => msg,
+        };
         if let EngineMsg::CodeAction(uri, at, _)
         | EngineMsg::Highlight(uri, at, _)
         | EngineMsg::Completion(uri, at, ..)
@@ -2663,7 +2756,7 @@ impl Engine {
             self.taken += 1;
         }
         match msg {
-            EngineMsg::Shutdown => {}
+            EngineMsg::Shutdown | EngineMsg::Until(..) => {}
             EngineMsg::Files => self.unlooked = true,
             EngineMsg::Open(uri, path, text, version) => {
                 handlers::VIEW.with_borrow_mut(|view| view.add(&path));
@@ -2799,10 +2892,7 @@ impl Engine {
             }
             EngineMsg::PrepareRename(uri, pos, reply) => {
                 self.fresh(&uri);
-                let path = path_of(&self.docs, &uri);
-                let result =
-                    with_doc(&self.docs, &uri, |analysis, text| handlers::prepare_rename(analysis, text, &path, pos));
-                let _ = reply.send(result.flatten());
+                let _ = reply.send(prepared(&self.docs, &uri, pos));
             }
             EngineMsg::Rename(uri, pos, new_name, reply) => {
                 self.fresh(&uri);
@@ -2815,18 +2905,11 @@ impl Engine {
             }
             EngineMsg::CodeAction(uri, pos, reply) => {
                 self.fresh(&uri);
-                // the load a missing name needs is among them
-                while self.search() {}
-                let fixes = self.actions.get(&uri).map(Fixes::actions).unwrap_or_default();
-                let path = path_of(&self.docs, &uri);
-                let docs = &self.docs;
-                let typed = with_doc(docs, &uri, |analysis, text| {
-                    snapshot::with_open(root_open(docs, analysis, &path), || {
-                        plugins::actions(analysis, text, &path, handlers::to_pos(text, pos))
-                    })
-                });
-                let typed = typed.into_iter().flatten().map(|a| serde_json::to_value(a).unwrap_or_default());
-                let _ = reply.send((fixes, typed.collect()));
+                let _ = reply.send(self.fixes(&uri, pos));
+                if !self.searches.is_empty() {
+                    while self.search() {}
+                    let _ = reply.send(self.fixes(&uri, pos));
+                }
             }
             EngineMsg::Style(code, choice, reply) => {
                 let _ = reply.send(self.answer_style(code, choice));
@@ -2895,6 +2978,9 @@ fn held_query(docs: &HashMap<Uri, Doc>, body: &Json) -> Option<Vec<Json>> {
 /// answered from that document's run. A completion never waits where the installation's names are known (`blank`):
 /// they are in force in every document, and the list says that it is not all of them.
 fn awaits_run(docs: &HashMap<Uri, Doc>, blank: bool, msg: &EngineMsg) -> bool {
+    if let EngineMsg::Until(_, msg) = msg {
+        return awaits_run(docs, blank, msg);
+    }
     matches!(
         msg,
         EngineMsg::Hover(..)
@@ -2938,9 +3024,26 @@ fn path_of(docs: &HashMap<Uri, Doc>, uri: &Uri) -> String {
     docs.get(uri).map(|d| d.path.display().to_string()).unwrap_or_default()
 }
 
+/// [`EngineMsg::PrepareRename`]'s answer from the run there is.
+fn prepared(docs: &HashMap<Uri, Doc>, uri: &Uri, pos: Position) -> Option<lsp_types::PrepareRenameResponse> {
+    let path = path_of(docs, uri);
+    with_doc(docs, uri, |analysis, text| handlers::prepare_rename(analysis, text, &path, pos)).flatten()
+}
+
 /// Answers `msg` from the analyses in `docs` if it only reads; any other message comes back.
 fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, msg: EngineMsg) -> Option<EngineMsg> {
     match msg {
+        // an asker that has gone on hears nothing: what only reads is not made for it
+        EngineMsg::Until(until, _) if until <= std::time::Instant::now() => {}
+        EngineMsg::Until(until, msg) => {
+            return answer(docs, hovers, blank, *msg).map(|msg| EngineMsg::Until(until, Box::new(msg)));
+        }
+        // its key may lie with the place, so only of the text the run read
+        EngineMsg::PrepareRename(uri, pos, reply)
+            if docs.get(&uri).is_none_or(|d| d.analysis.is_some() && d.analyzed.as_ref() == Some(&d.text)) =>
+        {
+            let _ = reply.send(prepared(docs, &uri, pos));
+        }
         EngineMsg::Hover(uri, pos, reply) => {
             let path = path_of(docs, &uri);
             let result = with_readers(docs, &uri, |analysis, text| {
@@ -3007,9 +3110,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             });
             let _ = reply.send(result.flatten());
         }
-        // its asker has gone on with what is known: those behind it wait for nothing
-        EngineMsg::Completion(_, _, Some(until), _) if until <= std::time::Instant::now() => {}
-        EngineMsg::Completion(uri, pos, _, reply) => {
+        EngineMsg::Completion(uri, pos, reply) => {
             let path = path_of(docs, &uri);
             let result = crate::util::progress::because("completion", || {
                 with_doc_or(docs, blank, &uri, |analysis, text| {

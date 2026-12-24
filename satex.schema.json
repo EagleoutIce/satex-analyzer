@@ -7630,7 +7630,7 @@
         },
         "answer_ms": {
           "default": 600,
-          "description": "how long a completion waits at most. Then it lists what is known so far, and the next key asks again. 0 always waits for the full list",
+          "description": "how long an answer someone waits for takes at most: a completion, a hover, a signature, a definition, a code action, the start of a rename. Then what is known so far answers. 0 always waits for the full answer",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

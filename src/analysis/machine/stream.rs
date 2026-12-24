@@ -38,8 +38,9 @@ pub fn streaming<T>(then: Stream, f: impl FnOnce() -> T) -> T {
 }
 
 /// A run handing on prefixes: its main file and text, when the next is due, the last prefix's line,
-/// the step the clock was last read at before it was due, the step the run began or resumed at, and the lines
-/// edited since the last run, and [`ARMED`] for as long as it hands them on.
+/// the step the clock was last read at before it was due, the step the run began or resumed at, the lines
+/// edited since the last run, whether the next is due for an error on one ([`Analysis::prefix_for_error`]), and
+/// [`ARMED`] for as long as it hands them on.
 pub(super) struct Streaming(
     crate::engine::tex::FileId,
     Rc<str>,
@@ -48,6 +49,7 @@ pub(super) struct Streaming(
     u64,
     u64,
     Option<Edited>,
+    bool,
     // held, not read
     #[allow(dead_code)] Held<bool, std::thread::LocalKey<std::cell::Cell<bool>>>,
 );
@@ -66,6 +68,12 @@ impl Analysis {
         self.limits.iter().any(|hit| hit.key == PREFIX)
     }
 
+    /// Whether it was handed on for TeX's error on an edited line: its reader waits for that error, and the run for
+    /// the reader.
+    pub fn prefix_for_error(&self) -> bool {
+        self.limits.iter().any(|hit| hit.key == PREFIX && hit.value == 1)
+    }
+
     /// Whether the run read line `line` of the project file it names `path` to its end.
     pub fn read_line(&self, path: &std::path::Path, line: u32) -> bool {
         let file = self.files.iter().position(|f| std::path::Path::new(&f.path) == path);
@@ -82,7 +90,7 @@ impl Machine<'_> {
         let steps = self.out.steps;
         self.checkpoints.stream = on.then(|| {
             let armed = Held::new(&ARMED, true);
-            Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, steps, edited, armed))
+            Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, steps, edited, false, armed))
         });
     }
 
@@ -96,7 +104,7 @@ impl Machine<'_> {
                 && files.get(usize::from(at.file)).is_some_and(|f| std::path::Path::new(&f.path) == path)
         };
         if stream.6.as_ref().is_some_and(here) {
-            (stream.5, stream.6) = (0, None);
+            (stream.5, stream.6, stream.7) = (0, None, true);
             (stream.2, stream.3) = (Instant::now(), (at.file, at.line));
             stream.4 = self.out.steps.wrapping_sub(super::CHECK_INTERVAL);
         }
@@ -143,7 +151,8 @@ impl Machine<'_> {
         self.settle_sites();
         let mut prefix = self.clone();
         prefix.stop_run();
-        prefix.out.limits.push(LimitHit { key: PREFIX, value: 0, at: self.position_span(), count: 1 });
+        let value = u64::from(std::mem::take(&mut stream.7));
+        prefix.out.limits.push(LimitHit { key: PREFIX, value, at: self.position_span(), count: 1 });
         then(prefix.conclude(stream.0, &stream.1));
         STREAM.set(Some(then));
         let (took, cfg) = (clock.elapsed(), &self.cfg.stream);
