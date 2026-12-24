@@ -4,7 +4,7 @@
 use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::CodeTable;
-use crate::engine::tex::{Catcode, Tok, Token};
+use crate::engine::tex::{Catcode, Meaning, RegKind, Tok, Token};
 use crate::engine::value::{Num, Value};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -49,45 +49,55 @@ impl Patterns {
 
 impl Machine<'_> {
     /// `\patterns` or `\hyphenation` (§§ 934, 960) appends its lowercased text to the
-    /// current language's. Text that is not plain characters makes it unknown.
-    pub(crate) fn store_hyphenation(&mut self, patterns: bool, text: &[Token]) {
-        let Some(lang) = self.hyph_language() else {
-            self.set_engine("hyph.lost", Value::Unknown, true);
-            return;
+    /// current language's. Text that is not plain characters makes it unknown, and TeX still checks the rest.
+    pub(crate) fn store_hyphenation(&mut self, patterns: bool, text: Vec<Token>) {
+        let key = self.hyph_language().map(|l| format!("{}.{l}", if patterns { "patterns" } else { "hyphenation" }));
+        // `None` once the list is not known
+        let mut out = match key.as_deref().map(|k| (self.engine_value(k), self.engine_value_set(k))) {
+            Some((Value::Chars(t), _)) => Some(format!("{t} ")),
+            None | Some((Value::Unknown, true)) => None,
+            _ => Some(" ".to_string()),
         };
-        let key = format!("{}.{lang}", if patterns { "patterns" } else { "hyphenation" });
-        let mut out = match self.engine_value(&key) {
-            Value::Chars(t) => t.to_string(),
-            Value::Unknown if self.engine_value_set(&key) => return,
-            _ => String::new(),
-        };
-        out.push(' ');
+        // § 935 expands it. Patterns are characters already.
+        let text = if patterns { text } else { self.expand_tokens(Rc::from(text)) };
+        let engine = self.out.plugins.engine;
         for t in text {
             let c = match t.tok {
-                Tok::Chr(_, Catcode::Space) => ' ',
+                Tok::Chr(_, Catcode::Space) => Some(' '),
+                Tok::Chr(c, _) if crate::engine::tex::is_unknown_char(c) => None,
                 Tok::Chr(c, Catcode::Letter | Catcode::Other)
                     if c == '.' && patterns || c == '-' && !patterns || c.is_ascii_digit() && patterns =>
                 {
-                    c
+                    Some(c)
                 }
                 Tok::Chr(c, Catcode::Letter | Catcode::Other) => match self.char_code_known(CodeTable::Lower, c) {
                     // § 937: skipped. LuaTeX takes any character.
-                    Some(0) if !patterns && !self.out.plugins.engine.has_luatex() => {
+                    Some(0) if !patterns && !engine.has_luatex() => {
                         self.mode_error(t.span, "Not a letter".into());
                         continue;
                     }
-                    Some(lc) if lc > 0 => char::from_u32(lc as u32).unwrap_or(crate::engine::tex::UNKNOWN_CHAR),
-                    _ => crate::engine::tex::UNKNOWN_CHAR,
+                    // A byte past ASCII is a place in the font's encoding, not the letter the text shows.
+                    lc => lc
+                        .filter(|&lc| lc > 0 && (lc < 128 || patterns || engine.has_unicode_math()))
+                        .and_then(|lc| char::from_u32(lc as u32)),
                 },
-                _ => crate::engine::tex::UNKNOWN_CHAR,
+                _ => None,
             };
-            if c == crate::engine::tex::UNKNOWN_CHAR {
-                self.set_engine(&key, Value::Unknown, true);
-                return;
+            match (&mut out, c) {
+                (Some(out), Some(c)) => out.push(c),
+                _ => out = None,
             }
-            out.push(c);
+            // What a command left standing reads after it is not known.
+            let reads = |sym| !matches!(self.env.meaning(sym), Meaning::Register(RegKind::Char, _));
+            if t.is_cat(Catcode::Active) || t.cs().is_some_and(reads) {
+                out = None;
+                break;
+            }
         }
-        self.set_engine(&key, Value::Chars(out.into()), true);
+        match key {
+            Some(key) => self.set_engine(&key, out.map_or(Value::Unknown, |t| Value::Chars(t.into())), true),
+            None => self.set_engine("hyph.lost", Value::Unknown, true),
+        }
     }
 
     /// `\language` as § 934 reads it: 0 outside 1..255, `None` if unknown.

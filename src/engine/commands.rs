@@ -2738,7 +2738,7 @@ impl Machine<'_> {
                 if patterns && !self.reading_format() && !self.out.plugins.engine.has_luatex() {
                     self.mode_error(span, "Patterns can be loaded only by INITEX".into());
                 } else {
-                    self.store_hyphenation(patterns, &text);
+                    self.store_hyphenation(patterns, text);
                 }
             }
             // `\marks`, the only command of this syntax.

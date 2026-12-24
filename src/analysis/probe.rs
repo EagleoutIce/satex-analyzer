@@ -880,31 +880,55 @@ fn call_fault(
     reads: &mut Reads,
     files: &mut Vec<Read>,
 ) -> Result<Option<String>, (&'static str, bool)> {
-    let mut call = |items: &[ArgType]| {
+    let mut shaped = Reads::default();
+    let mut call = |sym: Sym, items: &[ArgType], then: Option<Sym>| {
         let mut machine = body.beside();
-        let args = spelled(&mut machine, items)?;
+        let mut args = spelled(&mut machine, items)?;
+        args.extend(then.map(|sym| Token::new(crate::engine::tex::Tok::Cs(sym), Default::default())));
         let watch = machine.run_call(sym, &args, ".");
         reads.add(base.analysis, &machine);
         Some(watch)
     };
-    if plain_items(body, sym).and_then(|items| call(&items)).is_some_and(|w| runs_clean(&w)) {
+    if plain_items(body, sym).and_then(|items| call(sym, &items, None)).is_some_and(|w| runs_clean(&w)) {
         return Ok(None);
     }
-    let shape = probe_on(base.analysis, sym, base).filter(|p| p.complete);
-    let shape = shape.ok_or(("what it takes could not be found", false))?;
-    let watch = call(&shape.spec.items).ok_or(("an argument it takes has no unknown spelling", false))?;
-    // the shape's own reads: it may have been known before
-    if let Some(kept) = crate::util::lock(&base.analysis.probes).get(&(sym, base.at))
-        && let Some(read) = &kept.reads
-    {
-        reads.join(read);
-        files.extend(kept.files.iter().cloned());
+    let mut takes = |sym| {
+        let shape = probe_on(base.analysis, sym, base).filter(|p| p.complete);
+        // the shape's own reads: it may have been known before
+        if let Some(kept) = crate::util::lock(&base.analysis.probes).get(&(sym, base.at))
+            && let Some(read) = &kept.reads
+        {
+            shaped.join(read);
+            files.extend(kept.files.iter().cloned());
+        }
+        shape.map(|p| p.spec.items).ok_or(("what it takes could not be found", false))
+    };
+    const SPELLING: (&str, bool) = ("an argument it takes has no unknown spelling", false);
+    const STOPPED: (&str, bool) = ("limits.probe_steps stopped the call", true);
+    let watch = call(sym, &takes(sym)?, None).ok_or(SPELLING)?;
+    // `\end⟨x⟩` closes what `\⟨x⟩` opened (latex.ltx `\end`): only what it raises after its other half too is its own
+    let after = match watch.raised.is_empty() && watch.error.is_none() {
+        true => None,
+        false => {
+            other_half(body, sym).map(|begin| call(begin, &takes(begin)?, Some(sym)).ok_or(SPELLING)).transpose()?
+        }
+    };
+    reads.join(&shaped);
+    if watch.exhausted || after.as_ref().is_some_and(|w| w.exhausted) {
+        return Err(STOPPED);
     }
-    if watch.exhausted {
-        return Err(("limits.probe_steps stopped the call", true));
-    }
-    let certain = watch.raised.into_iter().find(|(_, c)| *c).map(|(t, _)| t);
-    Ok(certain.or(watch.error.filter(|e| !e.contains('\u{2}'))))
+    let own = |error: &String| {
+        let raised = |w: &Watch| w.error.as_ref() == Some(error) || w.raised.iter().any(|(t, _)| t == error);
+        after.as_ref().is_none_or(raised)
+    };
+    let certain = watch.raised.iter().find(|(t, c)| *c && own(t)).map(|(t, _)| t.clone());
+    Ok(certain.or(watch.error.filter(|e| !e.contains('\u{2}') && own(e))))
+}
+
+/// The command that opens the environment `sym` closes: `\⟨x⟩` for `\end⟨x⟩`.
+fn other_half(body: &Machine, sym: Sym) -> Option<Sym> {
+    let begin = body.out.interner.lookup(body.name(sym).strip_prefix("end")?)?;
+    body.env.meaning(begin).as_macro().map(|_| begin)
 }
 
 /// A call's arguments for `items`: unknown text for the mandatory and required ones, the others left out. `None`

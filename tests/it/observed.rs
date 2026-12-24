@@ -162,6 +162,42 @@ fn every_unknown_key_of_one_cite_is_named() {
     cleanup("cites");
 }
 
+/// Intuition: LaTeX drops the blank before a key and keeps the one after it (latex.ltx `\\@citex`, `\\@firstofone`),
+/// so `\\cite{dye }` asks for `b@dye `, which no entry defines (pdflatex: "Citation `dye ' undefined"). A key and its
+/// use that both end in a blank agree.
+#[test]
+fn a_blank_after_a_key_is_part_of_it() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_in(
+        "blank-key",
+        r"\documentclass{article}
+\begin{document}
+\cite{dye } \cite{ ink}
+\cite{dye, wax }
+\section{A}\label{same }\label{plain}\label{ early}
+\ref{same } \ref{plain} \ref{ early}
+\ref{plain }
+\ref{same}
+\ref{ plain}
+\bibliography{refs}
+\end{document}",
+        &[("refs.bib", "@book{dye, title={A}}\n@book{ink, title={B}}\n@book{wax, title={C}}\n")],
+    );
+    let undefined: Vec<String> = findings(&analysis, "undefined-citation").into_iter().map(|(m, _)| m).collect();
+    assert_eq!(undefined.len(), 2, "{undefined:?}");
+    assert!(undefined[0].contains("`dye `") && undefined[1].contains("`wax `"), "{undefined:?}");
+    assert!(!undefined[1].contains("`dye"), "{undefined:?}");
+    // `\\ref` drops neither blank (pdflatex: "Reference ` plain' undefined")
+    let lost: Vec<String> = findings(&analysis, "undefined-reference").into_iter().map(|(m, _)| m).collect();
+    assert_eq!(lost.len(), 3, "{lost:?}");
+    for (message, key) in lost.iter().zip(["`plain `", "`same`", "` plain`"]) {
+        assert!(message.contains(key), "{key}: {lost:?}");
+    }
+    cleanup("blank-key");
+}
+
 #[test]
 fn an_unreadable_database_keeps_citations_unjudged() {
     if !installed() {

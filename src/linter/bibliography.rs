@@ -238,7 +238,8 @@ fn undefined_citation(report: &mut Report) {
     let sources = report.edits().sources;
     let first = bib.dbs.first();
     for (span, (via, keys)) in missing {
-        let named = keys.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
+        let quoted = |k: &String| format!("`{k}`{}", crate::linter::correctness::blank_in(k));
+        let named = keys.iter().map(quoted).collect::<Vec<_>>().join(", ");
         let (entry, key) = if keys.len() > 1 { ("entries", "keys") } else { ("an entry", "key") };
         let message = format!("no bibliography entry declares {named}{}", via.unwrap_or_default());
         if let Some(note) = &gap {
@@ -246,7 +247,9 @@ fn undefined_citation(report: &mut Report) {
             continue;
         }
         let advice = format!("add {entry} {named}, or correct the {key}");
-        let stub = first.filter(|db| sources.editable(analysis, &db.path)).map(|db| {
+        // no entry's key has a blank
+        let fits = keys.iter().all(|k| k.trim() == k);
+        let stub = first.filter(|db| fits && sources.editable(analysis, &db.path)).map(|db| {
             let stubs: String = keys.iter().map(|k| format!("\n@misc{{{k},\n  title = {{TODO}}\n}}\n")).collect();
             vec![crate::linter::fix::append(db.path.clone(), &db.text, &stubs)]
         });

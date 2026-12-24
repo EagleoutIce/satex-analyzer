@@ -51,6 +51,10 @@ fn a_tex_extension_is_sniffed_from_what_it_starts_with() {
     assert_eq!(Profile::detect(Some(Path::new("demo.tex")), PACKAGE), Profile::Package);
     assert_eq!(Profile::detect(Some(Path::new("demo.tex")), PLAIN), Profile::Plain);
     assert_eq!(Profile::detect(None, PLAIN), Profile::Plain);
+    // the body of a `filecontents` above `\\documentclass` is another file. Pins: such a document was linted as a package
+    let carried =
+        format!("\\begin{{filecontents*}}[overwrite]{{demo.sty}}\n{PACKAGE}\\end{{filecontents*}}\n{DOCUMENT}");
+    assert_eq!(Profile::detect(Some(Path::new("demo.tex")), &carried), Profile::Document);
 }
 
 #[test]
@@ -223,6 +227,22 @@ fn a_package_command_failing_on_every_call_is_reported() {
         findings.iter().filter(|r| r["code"] == "package-call-error").map(|r| r["message"].to_string()).collect();
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("\\\\bad") && found[0].contains("Undefined control sequence"), "{found:?}");
+}
+
+/// Intuition: a document never calls `\\endboxy` alone. latex.ltx's `\\end` runs it after `\\boxy`, in the group that opened,
+/// so only an error it raises there as well is its own. Pins: every environment that closes a group or a list
+/// was reported with "Extra \\endgroup".
+#[test]
+fn the_end_of_an_environment_is_called_after_its_beginning() {
+    let source = "\\newenvironment{boxy}{\\begingroup\\itshape}{\\par\\endgroup}\n\
+                  \\newenvironment{steps}[1]{\\begin{itemize}}{\\end{itemize}}\n\
+                  \\newenvironment{broken}{\\begingroup}{\\undefinedthing\\endgroup}\n";
+    let analysis = analyze_as(Profile::Package, source, "halves.sty");
+    let findings = satex::linter::lint(&analysis);
+    let found: Vec<String> =
+        findings.iter().filter(|r| r["code"] == "package-call-error").map(|r| r["message"].to_string()).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("\\\\endbroken") && found[0].contains("Undefined control sequence"), "{found:?}");
 }
 
 /// Intuition: the package check runs each command in one probe machine, each call with steps from

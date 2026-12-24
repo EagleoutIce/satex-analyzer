@@ -493,9 +493,10 @@ impl OccContext {
     /// its extension on the way (`pic` for `pic.png`).
     pub fn arg(&self, key: &str, from: Span) -> Option<(Span, Span)> {
         let place = |p: &Part| (p.at.line, p.at.col);
-        let spells = |p: &&Part| p.text == key || key.strip_prefix(p.text.as_str()).is_some_and(|e| e.starts_with('.'));
+        let spells =
+            |p: &&Part| p.text == key.trim() || key.strip_prefix(p.text.as_str()).is_some_and(|e| e.starts_with('.'));
         let found = self.parts.iter().filter(|p| p.at.file == from.file && place(p) >= (from.line, from.col));
-        found.filter(spells).min_by_key(|p| (p.text != key, place(p))).map(|p| (p.at, p.close))
+        found.filter(spells).min_by_key(|p| (p.text != key.trim(), place(p))).map(|p| (p.at, p.close))
     }
 }
 
@@ -541,7 +542,7 @@ impl WrittenLine {
     /// writing call kept as what expanded it. amsmath defers a display's
     /// `\label` to the `\end`, so the write is not where the key stands.
     fn at(&self, key: &str) -> (Span, OccContext) {
-        let Some(span) = self.keys.iter().find(|(k, _)| k == key).map(|(_, s)| *s) else {
+        let Some(span) = self.keys.iter().find(|(k, _)| k == key.trim()).map(|(_, s)| *s) else {
             return (self.span, self.context.clone());
         };
         let mut context = self.context.clone();
@@ -778,6 +779,18 @@ fn within<S: AsRef<str>>(name: &str, args: &[S]) -> Option<(String, String, Stri
         .min_by_key(|(_, p, s)| p.len() + s.len())
 }
 
+/// A hit of [`within`] with the blanks around the key as part of it: `\cite{k }` asks for `b@k `, which `k` does not
+/// declare. latex.ltx's `\@citex` drops the blank before a key alone, `\ref` none.
+fn with_blanks((key, prefix, suffix): (String, String, String)) -> (String, String, String) {
+    let (before, after) = (prefix.trim_end(), suffix.trim_start());
+    // a robust command's inner name is the command and a blank, and words side by side are no key
+    if before.is_empty() || before.ends_with(char::is_alphanumeric) || after.starts_with(char::is_alphanumeric) {
+        return (key, prefix, suffix);
+    }
+    let blanks = (&prefix[before.len()..], &suffix[..suffix.len() - after.len()]);
+    (format!("{}{key}{}", blanks.0, blanks.1), before.to_string(), after.to_string())
+}
+
 /// A name a body call read, used, tested, or taken by `\let`: matched
 /// against what written lines define once the run has ended.
 pub fn read_name(m: &mut Machine, name: &str) {
@@ -813,7 +826,7 @@ pub fn warned(m: &mut Machine, text: &str, span: Span) {
         return;
     }
     let at = m.own_site(span);
-    m.occurrence(OccKind::Ref, key.trim().to_string(), None, at);
+    m.occurrence(OccKind::Ref, key.to_string(), None, at);
 }
 
 /// The environment the kernel is in: `\begin{x}` sets `\@currenvir` to `x`
@@ -1416,7 +1429,7 @@ pub fn relate(m: &mut Machine) {
         let mut found: Vec<(String, String, String)> = Vec::new();
         let keys = line.keys();
         for name in &line.defined {
-            if let Some(hit) = within(name, &keys) {
+            if let Some(hit) = within(name, &keys).map(with_blanks) {
                 match found.iter_mut().find(|f| f.0 == hit.0) {
                     Some(f) if f.1.len() + f.2.len() <= hit.1.len() + hit.2.len() => {}
                     Some(f) => *f = hit,
@@ -1498,8 +1511,8 @@ pub fn relate(m: &mut Machine) {
         let reads = reads_at.get(&line.span).into_iter().flatten();
         for read in reads.filter(|r| !m.is_unknown_name(r.name)) {
             let name = m.name(read.name).to_string();
-            if let Some((key, prefix, suffix)) = within(&name, &keys).filter(|(_, p, s)| !p.is_empty() || !s.is_empty())
-            {
+            let hit = within(&name, &keys).filter(|(_, p, s)| !p.is_empty() || !s.is_empty());
+            if let Some((key, prefix, suffix)) = hit.map(with_blanks) {
                 let at = shape(&mut shapes, &prefix, &suffix);
                 shapes[at].3.get_or_insert_with(|| line.head.clone());
                 let written = line.at(&key).0;
@@ -1586,7 +1599,7 @@ pub fn relate(m: &mut Machine) {
         let again = !running(&key, &shape) && first_shapes.contains(&(key.clone(), shape.clone()));
         let kind = if again || first(&key, &shape).is_some_and(|f| f.0 == line.span) {
             if shapes[at].3.is_some() { OccKind::BibItem } else { OccKind::Label }
-        } else if line.context.parts.iter().any(|p| p.text == key) {
+        } else if line.context.parts.iter().any(|p| p.text == key.trim()) {
             use_kind(&key, &shape)
         } else {
             continue;
@@ -1596,13 +1609,13 @@ pub fn relate(m: &mut Machine) {
     // A call that writes a key and one that reads it late (amsmath's display `\label`) name it once.
     let placed: crate::fixed::HashSet<(OccKind, &str, Option<Span>)> = kinds
         .iter()
-        .filter(|(_, key, i)| lines[*i].keys.iter().any(|(k, _)| k == key))
+        .filter(|(_, key, i)| lines[*i].keys.iter().any(|(k, _)| k == key.trim()))
         .map(|(kind, key, i)| (*kind, key.as_str(), lines[*i].context.call.map(|c| c.1)))
         .collect();
     for (kind, key, i) in &kinds {
         let line = &lines[*i];
         let call = line.context.call.map(|c| c.1);
-        let own = line.keys.iter().any(|(k, _)| k == key);
+        let own = line.keys.iter().any(|(k, _)| k == key.trim());
         if !own && placed.contains(&(*kind, key.as_str(), call)) {
             continue;
         }
@@ -1644,8 +1657,9 @@ pub fn relate(m: &mut Machine) {
             // A declared key is told by the shape alone: a body that builds it (`\\ref{sec:#1}` in
             // `\\body{1}`) does not spell it in the file. An undeclared one must stand in the call;
             // only a key a written line declares is read by code that walks them all (acro's `\\begin{document}`).
+            let typed = if *run { key } else { key.trim() };
             let told =
-                first(key, shape).is_some_and(|f| !f.1) || read.context.parts.iter().any(|part| part.text == key);
+                first(key, shape).is_some_and(|f| !f.1) || read.context.parts.iter().any(|part| part.text == typed);
             (!key.is_empty() && told).then(|| (key.to_string(), first(key, shape), *run))
         });
         let Some((key, declared, run)) = key else { continue };

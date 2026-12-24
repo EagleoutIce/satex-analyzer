@@ -879,11 +879,16 @@ impl Machine<'_> {
     #[allow(clippy::type_complexity)]
     pub(super) fn read_register(&mut self, op: Arith) -> Option<(Option<Sym>, Option<Sym>, RegKind, Option<Vec<Num>>)> {
         // tex.web § 1237 reads the register with `get_x_token`, so
-        // `\advance\csname c@page\endcsname` reaches the register.
+        // `\advance\csname c@page\endcsname` reaches the register. An undefined name is an
+        // error and expands to nothing (§ 370), and the token after it is taken.
         let token = loop {
             self.skip_spaces();
             let token = self.peek()?;
             match token.cs().or_else(|| self.active_cs(token)) {
+                Some(sym) if self.undefined_name(sym) => {
+                    self.next_token();
+                    self.undefined(sym, token.span, true);
+                }
                 Some(sym) if self.expandable(sym) => {
                     if !self.step() {
                         return None;

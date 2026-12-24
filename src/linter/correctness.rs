@@ -469,7 +469,9 @@ those that resolved to it then resolve to the first, so it needs a check.",
         explanation: "\
 `\\catcode` is local, so a change made inside a group is undone by the closing
 brace.  One still in force at the end of the document was made at the outer
-level, and everything read after it is tokenized differently.
+level, and everything read after it is tokenized differently.  Only a
+`\\catcode` of the document is reported: a package's command that sets one
+(`\\MakeShortVerb`) does what the document asked for.
 
 Fix by wrapping the change in `{…}` or `\\begingroup…\\endgroup`, or by restoring
 the old value explicitly.  `satex query catcodes` shows the current table.",
@@ -1600,8 +1602,8 @@ fn undefined_reference(report: &mut Report) {
             report.add(span, &key, message, Some("drop the `[…]` before the label".to_string()));
             continue;
         }
-        if key.is_empty() {
-            report.add(span, &key, "the reference names no label".to_string(), None);
+        if key.trim().is_empty() {
+            report.add(span, key.trim(), "the reference names no label".to_string(), None);
             continue;
         }
         match at.get(&span).map(|&i| &mut sites[i].2) {
@@ -1622,7 +1624,7 @@ fn undefined_reference(report: &mut Report) {
             continue;
         };
         // What the run defines, not what the text types: amsmath drops a `\\label` in `align*`.
-        let message = format!("the run defines no label `{key}`{}", via.unwrap_or_default());
+        let message = format!("the run defines no label `{key}`{}{}", blank_in(key), via.unwrap_or_default());
         let fix = respell_fix(report, span, key, &keys);
         match fix.filter(|_| report.unread("defined").is_none()) {
             Some(fix) => report.add_fix(span, key, message, fix),
@@ -1637,10 +1639,16 @@ fn undefined_reference(report: &mut Report) {
     }
 }
 
+/// Why a key that looks declared is not: LaTeX keeps the blank after a key (before it, `\cite` alone drops one).
+pub(crate) fn blank_in(key: &str) -> &'static str {
+    if key.trim() == key { "" } else { " (the blank is part of the key)" }
+}
+
 /// The key a typo misspells, among the `known` ones, written at the call at `span`:
 /// a reference or citation then points at an existing target, which may not be the meant one.
 pub(crate) fn respell_fix(report: &Report, span: Span, key: &str, known: &[String]) -> Option<Fix> {
-    let near = closest(key, known).filter(|near| *near != key)?;
+    let blank = known.iter().map(String::as_str).find(|k| k.trim() == key.trim());
+    let near = blank.or_else(|| closest(key, known)).filter(|near| *near != key)?;
     let edits = report.edits().replace_item(span, key, near)?;
     Some(Fix::new(format!("did you mean `{near}`?"), Applicability::Unsafe, Some(edits)))
 }
@@ -1707,20 +1715,26 @@ fn catcode_escapes_group(report: &mut Report) {
     }
     let base = crate::analysis::machine::FormatInfo::table(report.analysis.format.as_ref());
     let changed = report.analysis.catcodes.diff(&base);
-    let sites: Vec<(Span, String)> = report
-        .analysis
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::Catcode)
-        .map(|o| (o.span, o.key.clone()))
-        .collect();
+    let analysis = report.analysis;
+    let assigns = |sym| analysis.env.meaning(sym).prim() == Some(crate::engine::builtins::Primitive::CatcodeAssign);
+    let typed: crate::fixed::HashSet<Span> =
+        analysis.facts.expansions.iter().filter(|x| assigns(x.name)).map(|x| x.span).collect();
+    let set: Vec<_> = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode).collect();
     for (character, code) in changed {
         if character == '@' {
             continue;
         }
-        let at = sites.iter().find(|(_, key)| key.starts_with(character)).map(|(span, _)| *span).unwrap_or_default();
-        // A package's own character that the document never writes after it changes nothing there.
+        let of = || set.iter().rev().filter(|o| o.key.starts_with(character));
+        // Only a `\catcode` in the document's text is its slip: what a package's command sets (`\MakeShortVerb`,
+        // `\setmathfont`) the document asked for.
+        let slip = of().find(|o| {
+            typed.contains(&o.expanded.unwrap_or(o.span)) && o.detail.as_ref().is_some_and(|d| *d == code.to_string())
+        });
+        if slip.is_none() && of().next().is_some() {
+            continue;
+        }
+        let at = slip.map(|o| o.span).unwrap_or_default();
+        // A character the document never writes after it changes nothing there.
         if !written_after(report, character, at) {
             continue;
         }

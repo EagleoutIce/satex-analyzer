@@ -1038,7 +1038,16 @@ impl<'a> Edits<'a> {
         let (path, _, mut scan, _) = self.command(span)?;
         scan.star();
         while scan.optional().is_some() {}
-        let (start, end, _) = list_items(&scan.group()?)?.into_iter().find(|(_, _, item)| item == old)?;
+        let group = scan.group()?;
+        let (mut start, mut end, _) = list_items(&group)?.into_iter().find(|(_, _, item)| item == old.trim())?;
+        // the blanks around the item are part of `old`
+        let mut dense = group.inner.iter().filter(|l| !matches!(l.tok, Tok::Chr(_, SPACE)));
+        if old.starts_with(' ') {
+            start = dense.clone().rfind(|l| l.end <= start).map_or(group.inner_start, |l| l.end);
+        }
+        if old.ends_with(' ') {
+            end = dense.find(|l| l.start >= end).map_or(group.inner_end, |l| l.start);
+        }
         Some(vec![Edit { path, start, end, replacement: new.to_string() }])
     }
 

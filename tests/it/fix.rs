@@ -799,15 +799,24 @@ fn a_context_document_is_not_held_to_latex_conventions() {
 }
 
 /// A category code left changed matters where the character is read later. Bug pinned: every unicode-math document
-/// was warned about `⨽`, which the package sets and no document writes.
+/// was warned about `⨽`, which the package sets and no document writes. What a package's command sets is what
+/// it is for (shortvrb: `\\MakeShortVerb` holds until `\\DeleteShortVerb`), the document's own `\\catcode` is a slip
+/// wherever it runs from.
 #[test]
 fn a_category_code_left_changed_is_reported_where_it_is_read() {
     if !installed() {
         return;
     }
-    for (name, after, found) in [("read", "a|b", 1), ("unread", "a b", 0)] {
-        let source =
-            format!("\\documentclass{{article}}\n\\catcode`\\|=11\n\\begin{{document}}\n{after}\n\\end{{document}}\n");
+    let own = "\\catcode`\\|=11";
+    for (name, set, after, found) in [
+        ("read", own, "a|b", 1),
+        ("unread", own, "a b", 0),
+        ("macro", "\\def\\bar{\\catcode`\\|=11 }\\bar", "a|b", 1),
+        ("hook", "\\AtBeginDocument{\\catcode`\\|=11 }", "a|b", 1),
+        ("package", "\\usepackage{shortvrb}\\MakeShortVerb{\\|}", "|a|", 0),
+        ("wrapped", "\\usepackage{shortvrb}\\newcommand\\bar[1]{\\MakeShortVerb{#1}}\\bar{\\|}", "|a|", 0),
+    ] {
+        let source = format!("\\documentclass{{article}}\n{set}\n\\begin{{document}}\n{after}\n\\end{{document}}\n");
         let (records, dir) = lint_codes(&format!("catcode-{name}"), &source, "catcode-escapes-group");
         assert_eq!(records.len(), found, "{name}: {records:?}");
         let _ = std::fs::remove_dir_all(&dir);

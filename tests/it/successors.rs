@@ -76,11 +76,15 @@ fn old_packages_are_continued_by_their_successors() {
     if !installed() {
         return;
     }
-    let stub = |name: &str| (format!("{name}.sty"), format!("\\ProvidesPackage{{{name}}}\n"));
-    for (old, new) in
-        [("here", "float"), ("fancyheadings", "fancyhdr"), ("caption2", "caption"), ("scrpage2", "scrlayer-scrpage")]
-    {
-        let (file, body) = stub(old);
+    let stub = |name: &str, body: &str| (format!("{name}.sty"), format!("\\ProvidesPackage{{{name}}}\n{body}\n"));
+    // the real here and fancyheadings load their successor themselves. Pins: that load silenced the rule
+    for (old, new, body) in [
+        ("here", "float", "\\RequirePackage{float}"),
+        ("fancyheadings", "fancyhdr", "\\RequirePackage{fancyhdr}"),
+        ("caption2", "caption", ""),
+        ("scrpage2", "scrlayer-scrpage", ""),
+    ] {
+        let (file, body) = stub(old, body);
         let found = found(&format!("pair-{old}"), &format!("\\usepackage{{{old}}}\n"), &[(&file, &body)]);
         assert_eq!(found.len(), 1, "{old}: {found:?}");
         assert!(found[0].0.starts_with(&format!("`{old}` is continued by `{new}`: ")), "{found:?}");
@@ -154,6 +158,22 @@ fn a_redefinition_the_use_does_not_read_is_no_load_order() {
     assert!(load_order("restores", "\\def\\greet{A}", restores, "\\greet").is_empty());
     let babel = "\\usepackage{amsmath}\n\\usepackage[english]{babel}\n";
     let found = lint("babel", &["package-load-order"], babel, "Text \\[x\\]", &[]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// Intuition: a later package can only replace what is there. babel's `\let\[` holds inside one group and is gone when
+/// amsmath makes its `\[`, which replaces the kernel's. A `\gdef` in a group stays, and is replaced. Pins: the first
+/// definition of the name anywhere counted as the one that was lost.
+#[test]
+fn a_definition_gone_with_its_group_is_not_replaced() {
+    if !installed() {
+        return;
+    }
+    let order = |name, a| load_order(name, a, "\\def\\greet{B}", "\\greet").len();
+    assert_eq!(order("local", "\\begingroup\\def\\greet{A}\\endgroup"), 0);
+    assert_eq!(order("lasting", "\\begingroup\\gdef\\greet{A}\\endgroup"), 1);
+    let babel = "\\usepackage[ngerman]{babel}\n\\usepackage{amsmath}\n";
+    let found = lint("babel-first", &["package-load-order"], babel, "Text \\[x\\]", &[]);
     assert!(found.is_empty(), "{found:?}");
 }
 

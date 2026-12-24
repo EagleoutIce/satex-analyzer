@@ -56,8 +56,8 @@ example, the LaTeX team recommends `enumitem` over `enumerate`, `amsthm` over
 what changes.  Its fix loads the successor instead, unless the document uses
 a command that the successor lacks.  It stays quiet where the
 switch would break something: when another package also loads the old one
-(wrapfig2 refuses to load next to wrapfig), when the successor is loaded
-already, or when it is not installed.
+(wrapfig2 refuses to load next to wrapfig), when something other than the old
+package loads the successor already, or when it is not installed.
 
 The pairs are data, not code: `lints.package-successor.successors` lists
 each package, its successor and what changes, and a project adds its own or
@@ -138,7 +138,11 @@ Fix by loading the installed package the finding names.",
 fn package_successors(report: &mut Report) {
     let analysis = report.analysis();
     let loads = &analysis.facts.loads;
-    let loaded = |name: &str| loads.iter().any(|l| l.kind.is_package() && l.name == name);
+    // a wrapper that loads its successor (epsfig, fancyheadings) is no reason to keep the wrapper
+    let loaded = |name: &str, but: &str| {
+        let own = |l: &Load| !requesters(loads, &analysis.interner, l).any(|r| r.name == but);
+        loads.iter().filter(|l| l.kind.is_package() && l.name == name).any(own)
+    };
     let installed = |name: &str| {
         crate::caches::distribution::tex_file(&analysis.distribution.roots, &format!("{name}.sty")).is_some()
     };
@@ -148,7 +152,7 @@ fn package_successors(report: &mut Report) {
         let by_package = |l: &&crate::analysis::facts::Load| l.by.is_some() || l.depth > 0;
         let Some(load) = own.clone().find(|l| !by_package(l)) else { continue };
         // a package that loads the old one keeps it loaded next to the successor
-        if own.any(|l| by_package(&l)) || loaded(to) || !installed(to) {
+        if own.any(|l| by_package(&l)) || loaded(to, from) || !installed(to) {
             continue;
         }
         let lost =
@@ -277,17 +281,19 @@ fn redundant_package_load(report: &mut Report) {
     }
 }
 
-/// The load a package came in by at the top: its own, or the first load of
-/// the package that requested it, and so on up.
-fn root_load<'a>(loads: &'a [Load], interner: &crate::engine::tex::Interner, load: &'a Load) -> &'a Load {
-    let mut at = load;
-    for _ in 0..loads.len() {
-        match at.by.and_then(|by| loads.iter().find(|l| l.name == interner.name(by))) {
-            Some(parent) if !std::ptr::eq(parent, at) => at = parent,
-            _ => break,
-        }
-    }
-    at
+/// `load`, the first load of the package that requested it, and so on up.
+fn requesters<'a>(
+    loads: &'a [Load],
+    interner: &'a crate::engine::tex::Interner,
+    load: &'a Load,
+) -> impl Iterator<Item = &'a Load> {
+    let parent = move |l: &&'a Load| l.by.and_then(|by| loads.iter().find(|p| p.name == interner.name(by)));
+    std::iter::successors(Some(load), parent).take(loads.len())
+}
+
+/// The load a package came in by at the top.
+fn root_load<'a>(loads: &'a [Load], interner: &'a crate::engine::tex::Interner, load: &'a Load) -> &'a Load {
+    requesters(loads, interner, load).last().unwrap_or(load)
 }
 
 /// The remedy for a package's own order check, `Package P Error: P must be loaded after Q`
@@ -346,22 +352,29 @@ fn package_load_order(report: &mut Report) {
         .collect();
     let mut defs: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| used.contains(&d.name)).collect();
     defs.sort_by_key(|d| d.node);
-    let mut first: HashMap<Sym, &Definition> = HashMap::default();
+    // what outlives the group it was made in, in order
+    let mut lasting: HashMap<Sym, Vec<&Definition>> = HashMap::default();
     let mut seen = HashSet::new();
     // by the later package's load, then the earlier one's: their places in `loads`
-    let mut pairs: BTreeMap<(usize, usize), Vec<Sym>> = BTreeMap::new();
+    let mut pairs: BTreeMap<(usize, usize), Vec<&Definition>> = BTreeMap::new();
     let place = |l: &Load| loads.iter().position(|x| std::ptr::eq(x, l)).unwrap_or_default();
     // A name the document defines itself is its own by the time it uses it: a scratch name
     // (`\\@tempa`, `\\do`) every file defines before use.
     let here = |d: &&Definition| d.package.is_none() && index.own(d.span.file);
     let defined_here: HashSet<Sym> = analysis.facts.defs.iter().filter(here).map(|d| d.name).collect();
     for def in defs {
-        let made = *first.entry(def.name).or_insert(def);
+        let earlier = lasting.entry(def.name).or_default();
+        // the one it replaced: babel's `\let\[` for a moment, in a group, made nothing amsmath could lose
+        let made = earlier.iter().rev().find(|d| d.package != def.package).copied();
+        if def.global || def.depth == 0 {
+            earlier.push(def);
+        }
+        let Some(made) = made else { continue };
         let (Some(a), Some(b)) = (own(made), own(def)) else { continue };
         // The same meaning again changes nothing (`\\Gin@driver` by xcolor and by graphics).
         let changes = made.mac != def.mac && read.contains(&def.node) && !defined_here.contains(&def.name);
         if a.name != b.name && def.redefines && def.certain && changes && seen.insert(def.name) {
-            pairs.entry((place(b), place(a))).or_default().push(def.name);
+            pairs.entry((place(b), place(a))).or_default().push(made);
         }
     }
     let mut read: HashMap<&str, String> = HashMap::default();
@@ -382,13 +395,12 @@ fn package_load_order(report: &mut Report) {
             continue;
         }
         // what the kernel loads (`\DocumentMetadata`) comes before every package: no order to choose
-        let parent = |l: &&Load| l.by.and_then(|by| loads.iter().find(|p| p.name == interner.name(by)));
-        let mut chain = std::iter::successors(Some(a), parent).take(loads.len());
+        let mut chain = requesters(loads, interner, a);
         let called = |at| crate::linter::tagging::metadata_calls(report).any(|call| call == at);
         if chain.any(|l| called(l.span) || crate::queries::query::is_kernel_file(analysis, l.span.file)) {
             continue;
         }
-        let made = first[&found[0]];
+        let made = found[0];
         let name = interner.name(made.name);
         let more = match found.len() - 1 {
             0 => String::new(),

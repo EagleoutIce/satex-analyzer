@@ -2747,7 +2747,15 @@ impl Profile {
         if let Some(profile) = Self::of_name(path) {
             return profile;
         }
-        let lines = || source.lines().map(uncommented);
+        // a `filecontents` body is another file: a document may carry its own package above `\documentclass`
+        let lines = || {
+            let mut carried = false;
+            source.lines().map(uncommented).filter(move |line| {
+                let within = std::mem::replace(&mut carried, line.contains("\\begin{filecontents"));
+                carried |= within && !line.contains("\\end{filecontents");
+                !within
+            })
+        };
         // `\documentstyle{amsppt}` after `\input amstex` (or run by `amstex`) is AMS-TeX, not LaTeX 2.09
         let named = crate::plugins::magic::scan(source)
             .iter()

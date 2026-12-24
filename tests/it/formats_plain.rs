@@ -158,8 +158,16 @@ const MODE_ERRORS: &[(&str, Option<&str>)] = &[
     (r"x\pdfstartthread num 1", Some("pdfTeX error (ext4): \\pdfstartthread ended up in hlist")),
     (r"\pdfstartthread num 1 x\par\pdfendthread", None),
     (r"x\pdfsnaprefpoint\par\pdfsnapy 2pt plus 1pt\pdfsnapycomp5 \pdfspacefont{cmr10}", None),
+    // §§ 370, 1237: the undefined name goes, and the next token is no register. It was taken for a count in silence.
+    (r"\advance\undefinedzz 1", Some("You can't use `the character 1' after \\advance")),
+    (r"\global\multiply\undefinedzz by 2", Some("You can't use `the letter b' after \\multiply")),
     // §§ 937, 1252
     (r"\hyphenation{a1b}", Some("Not a letter")),
+    // the list is not known after a character by number or a language satex cannot tell, the letters are checked still
+    (r"\hyphenation{a\char98 c}\hyphenation{a1b}", Some("Not a letter")),
+    (r"\language=\pdfuniformdeviate 2 \hyphenation{a1b}", Some("Not a letter")),
+    (r"\def\x{q-1w}\hyphenation{\x}", Some("Not a letter")),
+    (r"\hyphenation{a\char98 c}", None),
     (r"\patterns{ab1c}", Some("Patterns can be loaded only by INITEX")),
 ];
 
