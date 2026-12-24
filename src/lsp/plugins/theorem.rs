@@ -80,6 +80,14 @@ struct Kind {
     body: BTreeSet<String>,
 }
 
+/// The counters the run defined.
+fn counter_names(a: &Analysis) -> BTreeSet<String> {
+    (a.facts.defs.iter())
+        .filter(|d| d.tag == "counter")
+        .filter_map(|d| a.interner.name(d.name).strip_prefix("c@").map(String::from))
+        .collect()
+}
+
 /// Every environment a document call defined with a `\the⟨env⟩`, and every
 /// other environment the same command defined (unnumbered ones).
 fn kinds(cx: &Cx) -> Vec<Kind> {
@@ -100,10 +108,7 @@ fn kinds(cx: &Cx) -> Vec<Kind> {
         a.facts.defs.iter().any(|t| at_call(t, d.span) && name(t.name) == the)
     };
     let heads: BTreeSet<&str> = envs.iter().filter(|d| numbered(d)).map(|d| a.interner.name(d.by)).collect();
-    let counters: BTreeSet<String> = (a.facts.defs.iter())
-        .filter(|d| d.tag == "counter")
-        .filter_map(|d| name(d.name).strip_prefix("c@").map(String::from))
-        .collect();
+    let counters = counter_names(a);
     let text = cx.doc.body();
     let mut out: Vec<Kind> = Vec::new();
     for d in envs.iter().filter(|d| heads.contains(a.interner.name(d.by))) {
@@ -201,13 +206,7 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
         }
     }
     // the counters a document names: a package's internal ones (`pgf@counta`) not
-    let counters: Vec<String> = (a.facts.defs.iter())
-        .filter(|d| d.tag == "counter")
-        .filter_map(|d| a.interner.name(d.name).strip_prefix("c@").map(String::from))
-        .filter(|c| !c.contains('@'))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let counters: Vec<String> = counter_names(a).into_iter().filter(|c| !c.contains('@')).collect();
     let envs: Vec<&str> = all.iter().map(|k| k.env.as_str()).collect();
     let file_name = |s: Span| a.files.get(usize::from(s.file)).map_or(cx.path, |f| f.path.as_str());
     let mut items = Vec::new();

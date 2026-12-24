@@ -1021,6 +1021,13 @@ enum Ask {
     Apply(Uri, Json),
 }
 
+impl Ask {
+    fn uri(&self) -> &Uri {
+        let (Ask::Actions(uri, _) | Ask::Open(uri, _) | Ask::Apply(uri, _)) = self;
+        uri
+    }
+}
+
 #[derive(Clone)]
 struct Doc {
     text: String,
@@ -1256,7 +1263,7 @@ impl EngineMsg {
             | EngineMsg::Written(uri, ..)
             | EngineMsg::Caches(uri, ..)
             | EngineMsg::Holds(uri, ..) => Some(uri),
-            EngineMsg::Dialog(Ask::Actions(uri, _) | Ask::Open(uri, _) | Ask::Apply(uri, _), _) => Some(uri),
+            EngineMsg::Dialog(ask, _) => Some(ask.uri()),
             _ => None,
         }
     }
@@ -1353,7 +1360,7 @@ impl Engine {
         let (path, text) = (doc.path.clone(), doc.text.clone());
         // Versions the run reads. Its diagnostics name these.
         self.survey(self.searched(&path));
-        let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
+        let versions = self.versions();
         // Every open buffer is read for its file, so an `\input` sees its unsaved text too (`crate::project::overlay`).
         for doc in self.docs.values() {
             crate::project::overlay::set(&doc.path, doc.text.clone());
@@ -1379,9 +1386,7 @@ impl Engine {
         // A newer text came while it ran: it stopped silently. Its run follows.
         if self.cancelled {
             crate::util::progress::note!("satex: a run stopped for a newer text");
-            if !self.dirty.contains(uri) {
-                self.dirty.push(uri.clone());
-            }
+            self.mark_dirty(uri);
             return;
         }
         self.dirty.retain(|d| d != uri);
@@ -1424,9 +1429,7 @@ impl Engine {
             if published.is_none() {
                 crate::util::progress::note!("satex: findings stopped for a newer text");
                 self.cancelled = true;
-                if !self.dirty.contains(uri) {
-                    self.dirty.push(uri.clone());
-                }
+                self.mark_dirty(uri);
                 return;
             }
             if !cfg!(target_os = "emscripten") {
@@ -1499,7 +1502,7 @@ impl Engine {
             return;
         }
         let path = doc.path.clone();
-        let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
+        let versions = self.versions();
         self.publish_run(&analysis, &path, &versions, None);
     }
 
@@ -1550,7 +1553,7 @@ impl Engine {
         let orphan = self.orphans.contains(&canonical(path));
         // A file no root reads runs in a root's preamble. The other open files it reads are context; their findings
         // belong to their own root's run.
-        let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).filter(|_| !orphan).collect();
+        let open: Vec<PathBuf> = if orphan { Vec::new() } else { self.open_paths() };
         let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
         // the lint of the run this one may be apart from an edit: its findings stand where the edit left them
         let root = canonical(analysis.main_path());
@@ -1658,13 +1661,11 @@ impl Engine {
                 return false;
             }
             if doc.shift == Some(shift) {
-                if !self.dirty.contains(uri) {
-                    self.dirty.push(uri.clone());
-                }
+                self.mark_dirty(uri);
                 return true;
             }
         }
-        let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
+        let versions = self.versions();
         // The run no longer stands for its texts: back at them, it runs again.
         self.runs.values_mut().filter(|r| Rc::ptr_eq(&r.analysis, &analysis)).for_each(|r| r.texts = 0);
         // The rules read the text the run's positions are of, then everything the new one.
@@ -1715,8 +1716,8 @@ impl Engine {
     /// cover the whole run, so none is known to stand.
     fn between_runs(&self, root: &Path, cfg: &Config, shows: stream::Shows) -> crate::analysis::machine::BetweenRuns {
         let (outbox, silenced, root) = (self.outbox.clone(), self.silenced.clone(), root.to_path_buf());
-        let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).collect();
-        let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
+        let open = self.open_paths();
+        let versions = self.versions();
         let (lsp, runs) = (&self.cfg.lsp, cfg.limits.build_runs);
         let (wanted, after) = (lsp.provisional, std::time::Duration::from_millis(lsp.provisional_after_ms));
         let since = std::cell::Cell::new(std::time::Instant::now());
@@ -1797,6 +1798,21 @@ impl Engine {
         notify_to(&self.outbox, note);
     }
 
+    fn versions(&self) -> Vec<(PathBuf, i32)> {
+        self.docs.values().map(|d| (d.path.clone(), d.version)).collect()
+    }
+
+    fn open_paths(&self) -> Vec<PathBuf> {
+        self.docs.values().map(|d| d.path.clone()).collect()
+    }
+
+    /// Queues `uri` for a run.
+    fn mark_dirty(&mut self, uri: &Uri) {
+        if !self.dirty.contains(uri) {
+            self.dirty.push(uri.clone());
+        }
+    }
+
     fn send_diagnostics(&self, published: Vec<PublishDiagnosticsParams>) {
         for params in published {
             let _ = self.outbox.send(Notification::new("textDocument/publishDiagnostics".into(), params));
@@ -1823,14 +1839,14 @@ impl Engine {
         let path = crate::project::config::record_style_choice(&self.root, &code, choice)?;
         if choice == crate::project::config::StyleChoice::Off {
             self.silenced.push(code);
-            let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).collect();
+            let open = self.open_paths();
             let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
             let analyzed: Vec<(PathBuf, Rc<Analysis>)> =
                 self.docs.values().filter_map(|d| Some((d.path.clone(), d.analysis.clone()?))).collect();
+            let versions = self.versions();
             for (path, analysis) in analyzed {
                 let records = unsilenced(&self.silenced, handlers::findings(&analysis));
                 let mut published = publish(&mut self.actions, &analysis, &records, &path, &open);
-                let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
                 for p in &mut published {
                     p.version = version_of(&versions, &p.uri);
                     self.published.insert(p.uri.clone(), (Rc::downgrade(&analysis), p.clone()));
@@ -2476,21 +2492,21 @@ impl Engine {
             }
             EngineMsg::Highlight(uri, pos, reply) => {
                 self.fresh(&uri);
-                let path = self.docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+                let path = path_of(&self.docs, &uri);
                 let result =
                     with_doc(&self.docs, &uri, |analysis, text| handlers::highlights(analysis, text, &path, pos));
                 let _ = reply.send(result.flatten());
             }
             EngineMsg::PrepareRename(uri, pos, reply) => {
                 self.fresh(&uri);
-                let path = self.docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+                let path = path_of(&self.docs, &uri);
                 let result =
                     with_doc(&self.docs, &uri, |analysis, text| handlers::prepare_rename(analysis, text, &path, pos));
                 let _ = reply.send(result.flatten());
             }
             EngineMsg::Rename(uri, pos, new_name, reply) => {
                 self.fresh(&uri);
-                let path = self.docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+                let path = path_of(&self.docs, &uri);
                 let result = with_doc(&self.docs, &uri, |analysis, text| {
                     handlers::rename(analysis, text, &path, pos, &new_name)
                 })
@@ -2500,7 +2516,7 @@ impl Engine {
             EngineMsg::CodeAction(uri, pos, reply) => {
                 self.fresh(&uri);
                 let mut out = self.actions.get(&uri).cloned().unwrap_or_default();
-                let path = self.docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+                let path = path_of(&self.docs, &uri);
                 let docs = &self.docs;
                 let typed = with_doc(docs, &uri, |analysis, text| {
                     snapshot::with_open(root_open(docs, analysis, &path), || {
@@ -2589,11 +2605,16 @@ fn awaits_run(docs: &HashMap<Uri, Doc>, msg: &EngineMsg) -> bool {
         .is_some_and(|uri| docs.get(uri).is_some_and(|d| d.analysis.is_none()) && readers(docs, uri).next().is_none())
 }
 
+/// The path of the open document `uri`, empty when it is not open.
+fn path_of(docs: &HashMap<Uri, Doc>, uri: &Uri) -> String {
+    docs.get(uri).map(|d| d.path.display().to_string()).unwrap_or_default()
+}
+
 /// Answers `msg` from the analyses in `docs` if it only reads; any other message comes back.
 fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, msg: EngineMsg) -> Option<EngineMsg> {
     match msg {
         EngineMsg::Hover(uri, pos, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_readers(docs, &uri, |analysis, text| {
                 let at = handlers::to_pos(text, pos);
                 // a directive's name is no control sequence: its card
@@ -2640,12 +2661,12 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             let _ = reply.send(result.flatten());
         }
         EngineMsg::Definition(uri, pos, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_readers(docs, &uri, |analysis, text| handlers::definition(analysis, text, &path, pos));
             let _ = reply.send(result.flatten());
         }
         EngineMsg::References(uri, pos, decls, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result =
                 with_readers(docs, &uri, |analysis, text| handlers::references(analysis, text, &path, pos, decls));
             let _ = reply.send(result.flatten());
@@ -2657,7 +2678,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             let _ = reply.send(result.flatten());
         }
         EngineMsg::Completion(uri, pos, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = crate::util::progress::because("completion", || {
                 with_doc_or(docs, blank, &uri, |analysis, text| {
                     match bib::completion(analysis, text, &path, handlers::to_pos(text, pos)) {
@@ -2800,10 +2821,8 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             let _ = reply.send(with_doc(docs, &uri, |analysis, _| report(analysis)).unwrap_or_default());
         }
         EngineMsg::Dialog(ask, reply) => {
-            let uri = match &ask {
-                Ask::Actions(u, _) | Ask::Open(u, _) | Ask::Apply(u, _) => u.clone(),
-            };
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let uri = ask.uri().clone();
+            let path = path_of(docs, &uri);
             let result = with_doc(docs, &uri, |analysis, text| {
                 snapshot::with_open(root_open(docs, analysis, &path), || match ask {
                     Ask::Actions(_, range) => {
@@ -2832,29 +2851,29 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             let _ = reply.send(result.unwrap_or(Ok(Json::Null)));
         }
         EngineMsg::Colors(uri, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_doc_moved(docs, &uri, |analysis, text| plugins::colors(analysis, text, &path));
             let _ = reply.send(result.unwrap_or_default());
         }
         EngineMsg::Inlays(uri, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_doc_moved(docs, &uri, |analysis, text| plugins::inlays(analysis, text, &path));
             let _ = reply.send(result.unwrap_or_default());
         }
         EngineMsg::Lenses(uri, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_doc_moved(docs, &uri, |analysis, text| plugins::lenses(analysis, text, &path));
             let _ = reply.send(result.unwrap_or_default());
         }
         EngineMsg::Presentation(uri, range, color, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_doc(docs, &uri, |analysis, text| {
                 plugins::color_presentations(analysis, text, &path, range, color)
             });
             let _ = reply.send(result.unwrap_or_default());
         }
         EngineMsg::View(uri, pos, plugin, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_doc(docs, &uri, |analysis, text| match (pos, plugin) {
                 (None, Some(name)) => plugins::manager(analysis, text, &path, &name).into_iter().collect(),
                 (pos, _) => plugins::views(analysis, text, &path, handlers::to_pos(text, pos.unwrap_or_default())),
@@ -2862,7 +2881,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             let _ = reply.send(result.unwrap_or_default());
         }
         EngineMsg::Links(uri, reply) => {
-            let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
+            let path = path_of(docs, &uri);
             let result = with_doc(docs, &uri, |analysis, text| handlers::document_links(analysis, text, &path));
             let _ = reply.send(result.unwrap_or_default());
         }

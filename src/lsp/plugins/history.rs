@@ -82,6 +82,12 @@ fn same_path(a: &[crate::analysis::graph::ControlDep], b: &[crate::analysis::gra
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.on == y.on && x.taken == y.taken)
 }
 
+/// The earlier definition of another name that the alias `d` copies.
+fn copied<'a>(a: &'a Analysis, d: &Definition) -> Option<&'a Definition> {
+    let earlier = a.facts.defs.iter().filter(|s| s.name != d.name && s.node < d.node && s.tag != "alias" && same(s, d));
+    earlier.max_by_key(|s| s.node)
+}
+
 fn same(a: &Definition, b: &Definition) -> bool {
     match (&a.mac, &b.mac) {
         (Some(x), Some(y)) => Rc::ptr_eq(&x.replacement_text, &y.replacement_text),
@@ -194,12 +200,7 @@ fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
     }
     // a copy: the definition of another name it holds
     if d.tag == "alias"
-        && let Some(src) = a
-            .facts
-            .defs
-            .iter()
-            .filter(|s| s.name != d.name && s.node < d.node && s.tag != "alias" && same(s, d))
-            .max_by_key(|s| s.node)
+        && let Some(src) = copied(a, d)
     {
         let mut c = Json::Object(crate::queries::query::place(a, src.span));
         c["name"] = json!(a.interner.cs(src.name));
@@ -216,13 +217,7 @@ fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
         }
         let mut c = json!({ "name": name });
         let held = a.facts.defs.iter().filter(|x| x.name == s && x.node < d.node).max_by_key(|x| x.node);
-        if let Some(src) = held.filter(|h| h.tag == "alias").and_then(|h| {
-            a.facts
-                .defs
-                .iter()
-                .filter(|x| x.name != s && x.node < h.node && x.tag != "alias" && same(x, h))
-                .max_by_key(|x| x.node)
-        }) {
+        if let Some(src) = held.filter(|h| h.tag == "alias").and_then(|h| copied(a, h)) {
             c["holds"] = json!(a.interner.cs(src.name));
             c["at"] = json!(format!("{}:{}", a.short_name(src.span.file), src.span.line));
         }

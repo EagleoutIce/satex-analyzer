@@ -154,11 +154,9 @@ fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
     let text = cx.doc.body();
     let rendered = cx.analysis.metadata.iter().find(|m| m.field == "title").map(|m| m.text.clone());
     let lab = crate::analysis::machine::loaded(cx.analysis, "latex-lab-testphase-title");
-    let target = match lab {
-        true => page::calls(text, "title", 0, text.len()).into_iter().next().map(|c| (c.0, "pdftitle")),
-        false => page::calls(text, "hypersetup", 0, text.len()).into_iter().next().map(|c| (c.0, "pdftitle")),
-    };
-    let node = target.and_then(|(at, _)| snapshot::read(cx.doc, at, &[0], lab));
+    let command = if lab { "title" } else { "hypersetup" };
+    let target = page::calls(text, command, 0, text.len()).into_iter().next().map(|c| c.0);
+    let node = target.and_then(|at| snapshot::read(cx.doc, at, &[0], lab));
     let value = node.as_ref().and_then(|n| snapshot::list(n).iter().find(|k| k.key == "pdftitle")?.value.clone());
     let missing = t.title == Val::Empty;
     let mut forms = Vec::new();
@@ -181,7 +179,7 @@ fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
         "badge": (missing && t.ua().is_some()).then_some("no title"),
         "search": "title pdftitle metadata",
         "facets": { "kind": "metadata" },
-        "sites": super::sites(target.map(|(at, _)| (cx.path, cx.doc.pos(at).line))),
+        "sites": super::sites(target.map(|at| (cx.path, cx.doc.pos(at).line))),
         "forms": forms,
         "why": why,
     }))
@@ -214,24 +212,21 @@ fn figure(cx: &Cx, described: &[(Span, Span, Span)], (at, end, file): (usize, us
                             "placeholder": "what the figure shows", "long": true, "check": ["tex"] });
         forms.push(json!({ "title": "Save", "fields": [field], "print": snapshot::form(std::slice::from_ref(&n), &[("alt", 0, Some(0), Some("alt"))]),
                            "note": "Screen readers read this out in place of the figure." }));
-        if !decorative {
+        // the call with `key` in place of its `alt`
+        let with_key = |key: &str, value: Option<String>| {
             let mut d = n.clone();
             if let Some(list) = d.args.iter_mut().find_map(|a| a.keys.as_mut()) {
                 list.retain(|k| k.key != "alt");
-                list.push(Key { key: "artifact".into(), value: None });
+                list.push(Key { key: key.into(), value });
             }
-            let edits = snapshot::edits(cx.analysis, cx.doc, cx.file(), &[d]);
-            actions.push(json!({ "title": "Mark as decoration (artifact)", "edit": super::edit_of(cx.path, edits) }));
+            super::edit_of(cx.path, snapshot::edits(cx.analysis, cx.doc, cx.file(), &[d]))
+        };
+        if !decorative {
+            actions.push(json!({ "title": "Mark as decoration (artifact)", "edit": with_key("artifact", None) }));
         }
         if let Some(text) = &description {
-            let mut d = n.clone();
-            if let Some(list) = d.args.iter_mut().find_map(|a| a.keys.as_mut()) {
-                list.retain(|k| k.key != "alt");
-                list.push(Key { key: "alt".into(), value: Some(text.clone()) });
-            }
-            let edits = snapshot::edits(cx.analysis, cx.doc, cx.file(), &[d]);
-            actions
-                .push(json!({ "title": "Use the \\Description as alt text", "edit": super::edit_of(cx.path, edits) }));
+            let edit = with_key("alt", Some(text.clone()));
+            actions.push(json!({ "title": "Use the \\Description as alt text", "edit": edit }));
         }
     }
     let why = (!plain).then_some("The options come from a macro: edit them in the source.");

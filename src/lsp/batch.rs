@@ -48,24 +48,10 @@ impl Batch {
                 // as the page answers a question it dropped.
                 _ if read_only(&req) => {
                     let (id, stale) = (req.id.clone(), engine.newer_text());
-                    let answer = crate::analysis::probe::abandonable(stale, || {
-                        respond(
-                            &mut |m| {
-                                engine.step(m);
-                                true
-                            },
-                            req,
-                        )
-                    });
+                    let answer = crate::analysis::probe::abandonable(stale, || answer(engine, req));
                     answer.unwrap_or_else(|| Response::new_ok(id, serde_json::Value::Null))
                 }
-                _ => respond(
-                    &mut |m| {
-                        engine.step(m);
-                        true
-                    },
-                    req,
-                ),
+                _ => answer(engine, req),
             })],
             // `{"files": true}`: files outside the documents changed, so all run again.
             // `{"first": URI}`: the document the page shows, analyzed before the others if edited;
@@ -122,6 +108,16 @@ impl Batch {
     }
 }
 
+fn answer(engine: &mut super::Engine, req: lsp_server::Request) -> Response {
+    respond(
+        &mut |m| {
+            engine.step(m);
+            true
+        },
+        req,
+    )
+}
+
 /// Whether `req` only asks about the texts: the requests the page's worker drops once a newer
 /// text came (doc/site/worker.ts `readOnly`).
 fn read_only(req: &lsp_server::Request) -> bool {
@@ -147,10 +143,9 @@ pub fn lines(
     use std::io::{BufRead, Write};
     use std::sync::atomic::Ordering::Relaxed;
     let mut batch = Batch::new(cfg, configure, root, main);
-    let kept = batch.engine.hovers.clone();
     // Counted as they come, taken in turn (`Engine::step`): a run is stale once more came.
     let (tx, rx) = crossbeam_channel::unbounded::<String>();
-    let reader = kept.clone();
+    let reader = batch.engine.hovers.clone();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let method = serde_json::from_str::<serde_json::Value>(&line).ok().map(|m| m["method"].clone());

@@ -6,7 +6,7 @@
 use crate::util::lock;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionResponse, DocumentHighlight, DocumentHighlightKind,
@@ -143,7 +143,7 @@ fn record_location(record: &Record, sources: &Sources, word: Option<(&str, bool)
         Some(text) => to_lsp(&text, Pos::new(line, col)),
         None => Position { line: line.saturating_sub(1), character: col.saturating_sub(1) },
     };
-    Some(Location { uri: path_uri(path), range: Range { start: position, end: position } })
+    Some(Location { uri: path_uri(path), range: Range::new(position, position) })
 }
 
 /// `textDocument/hover`: a load's file ([`load_hover`]), or for a command the
@@ -234,9 +234,9 @@ fn math_delimited(body: &str, at: usize) -> Option<(usize, usize)> {
 
 /// The inside of the innermost environment around byte `at` but `document`.
 fn environment_around(body: &str, at: usize) -> Option<(usize, usize)> {
-    let marks = regex::Regex::new(r"\\(begin|end)\s*\{([^}]*)\}").expect("valid regex");
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(begin|end)\s*\{([^}]*)\}").expect("valid regex"));
     let mut open: Vec<(&str, usize)> = Vec::new();
-    for m in marks.captures_iter(body) {
+    for m in MARKS.captures_iter(body) {
         let (whole, name) = (m.get(0)?, m.get(2)?.as_str());
         if &m[1] == "begin" {
             open.push((name, whole.end()));
@@ -253,10 +253,15 @@ fn environment_around(body: &str, at: usize) -> Option<(usize, usize)> {
     None
 }
 
+/// `line` before and after the satex column `col`.
+fn split_col(line: &str, col: u32) -> (&str, &str) {
+    line.split_at(crate::engine::source::byte_of_col(line, col))
+}
+
 /// The key under column `col` of a command's option list: its family and package,
 /// type, default and choices as the run stored them ([`query::options`]), and its manual entry.
 pub(super) fn key_hover(analysis: &Analysis, line: &str, col: u32) -> Option<String> {
-    let at = crate::engine::source::byte_of_col(line, col).min(line.len());
+    let at = crate::engine::source::byte_of_col(line, col);
     // the group the cursor stands in, still open there: a `[…]` closed before it holds no key here
     let open = argument_at(&line[..at])?;
     let from = at - open.inside.len();
@@ -396,8 +401,9 @@ fn key_does(r: &Record) -> Option<String> {
         return None;
     }
     let body = r.get("value")?.as_str()?.trim();
-    let set = regex::Regex::new(r"^\\[gex]?def\s*(\\[A-Za-z@]+)\s*\{#1\}$").expect("valid regex");
-    Some(match set.captures(body) {
+    static SET: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\\[gex]?def\s*(\\[A-Za-z@]+)\s*\{#1\}$").expect("valid regex"));
+    Some(match SET.captures(body) {
         _ if body.is_empty() => "Its code is empty: the value is read and dropped.".into(),
         Some(c) => format!("Sets {} to the value.", code(&c[1])),
         None => format!("Runs {} on the value `#1`.", code(&crate::util::elide(body, 161))),
@@ -955,7 +961,7 @@ fn argument_of(before: &str) -> Option<(String, u32)> {
 pub fn signature_help(analysis: &Analysis, doc: &Text, position: Position) -> Option<lsp_types::SignatureHelp> {
     let pos = to_pos(doc, position);
     let line = doc.line(pos.line);
-    let (name, done) = argument_of(&line[..crate::engine::source::byte_of_col(line, pos.col)])?;
+    let (name, done) = argument_of(split_col(line, pos.col).0)?;
     let (records, _) = query::explain(analysis, std::slice::from_ref(&name), false).ok()?;
     let record = records.iter().find(|r| r.get("signature").and_then(Json::as_str).is_some_and(|s| !s.is_empty()))?;
     let label = format!("\\{name}{}", usage(record.get("signature").and_then(Json::as_str)?));
@@ -1123,25 +1129,27 @@ fn bib_style_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Opt
 
 pub(super) use crate::plugins::bib::model::style_file;
 
-/// A package or class name in `\usepackage`, `\RequirePackage` or
-/// `\documentclass`: its file and `\Provides…` line, the options it offers
-/// and the ones passed, what it defines, what it loads, and the run's
-/// diagnostics inside it.
+/// The loads on line `line` of the file at `path`.
+fn loads_on_line<'a>(
+    analysis: &'a Analysis,
+    path: &'a str,
+    line: u32,
+) -> impl Iterator<Item = &'a crate::analysis::facts::Load> {
+    analysis.facts.loads.iter().filter(move |l| l.span.line == line && analysis.file_name(l.span.file) == path)
+}
+
 /// An option of a load on this line (`\usepackage[draft]{graphicx}`): its declaration and manual entry.
 fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<String> {
     let line = doc.line(pos.line);
-    let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+    let before = split_col(line, pos.col).0;
     let arg = argument_at(before).filter(|a| a.open == '[')?;
-    let item = arg.inside.rsplit(',').next().unwrap_or_default().trim_start();
     // on a value (`style=ieee`): the value's own hover
-    if item.contains('=') {
+    if arg.item().contains('=') {
         return None;
     }
-    let rest: String = line[before.len()..].chars().take_while(|c| !matches!(c, ',' | '=' | ']')).collect();
-    let option = format!("{item}{rest}");
+    let option = arg.whole_item(&line[before.len()..], &[',', '=', ']']);
     let option = option.trim();
-    let load = (analysis.facts.loads.iter())
-        .find(|l| l.span.line == pos.line && analysis.file_name(l.span.file) == path && l.kind.is_package())?;
+    let load = loads_on_line(analysis, path, pos.line).find(|l| l.kind.is_package())?;
     let mut md = format!("### Option {} of {}\n\n", code(option), code(&load.name));
     let mined = load.path.as_deref().filter(|_| analysis.settings.plugins.docs).and_then(|p| {
         crate::plugins::docs::index(&analysis.settings.docs)
@@ -1174,12 +1182,12 @@ fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option
     Some(md)
 }
 
+/// A package or class name in `\usepackage`, `\RequirePackage` or
+/// `\documentclass`: its file and `\Provides…` line, the options it offers
+/// and the ones passed, what it defines, what it loads, and the run's
+/// diagnostics inside it.
 pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<String> {
-    let load = analysis
-        .facts
-        .loads
-        .iter()
-        .find(|l| l.name == word && l.span.line == pos.line && analysis.file_name(l.span.file) == path)?;
+    let load = loads_on_line(analysis, path, pos.line).find(|l| l.name == word)?;
     let mut md = heading(load.kind.as_str(), &load.name);
     let path_of = load.path.as_deref().map(std::path::Path::new);
     if let Some(about) = path_of.and_then(|p| crate::plugins::docs::about(&analysis.settings.docs, p)) {
@@ -1250,20 +1258,13 @@ fn typed_target(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, word: &st
     let sources = Sources::default();
     let at = |span: crate::engine::tex::Span| record_location(&query::place(analysis, span), &sources, None);
     let line = doc.line(pos.line);
-    let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+    let before = split_col(line, pos.col).0;
     let arg = argument_at(before);
     // an option of a load on this line: where the loaded file declares it
     if let Some(arg) = arg.as_ref().filter(|a| a.open == '[') {
-        let item = arg.inside.rsplit(',').next().unwrap_or_default().trim_start();
-        let rest: String = line[before.len()..].chars().take_while(|c| !matches!(c, ',' | '=' | ']')).collect();
-        let key = format!("{item}{rest}");
+        let key = arg.whole_item(&line[before.len()..], &[',', '=', ']']);
         let key = key.split('=').next().unwrap_or_default().trim();
-        let file = analysis
-            .facts
-            .loads
-            .iter()
-            .filter(|l| l.span.line == pos.line && analysis.file_name(l.span.file) == path)
-            .find_map(|l| l.file)?;
+        let file = loads_on_line(analysis, path, pos.line).find_map(|l| l.file)?;
         let def = analysis.facts.defs.iter().find(|d| {
             d.span.file == file
                 && ((d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == key))
@@ -1288,17 +1289,11 @@ fn typed_target(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, word: &st
 /// The file the load under the cursor resolved to (`analysis.facts.loads`), for
 /// `\input`, `\include`, `\usepackage` and `\documentclass`. `None` off a load or unresolved.
 fn load_target(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<GotoDefinitionResponse> {
-    let candidates: Vec<_> = analysis
-        .facts
-        .loads
-        .iter()
-        .filter(|l| l.span.line == pos.line && analysis.file_name(l.span.file) == path)
-        .collect();
+    let candidates: Vec<_> = loads_on_line(analysis, path, pos.line).collect();
     let single = if let [one] = candidates.as_slice() { Some(one) } else { None };
     let load = *candidates.iter().find(|l| l.name == word).or(single)?;
-    let zero = Position { line: 0, character: 0 };
     let uri = path_uri(load.path.as_deref()?);
-    Some(GotoDefinitionResponse::Array(vec![Location { uri, range: Range { start: zero, end: zero } }]))
+    Some(GotoDefinitionResponse::Array(vec![Location { uri, range: Range::default() }]))
 }
 
 /// The file an argument typed [`crate::analysis::roles::Ty::File`] names under the
@@ -1306,7 +1301,7 @@ fn load_target(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<
 /// databases, with the extensions of its kind.
 fn file_target(analysis: &Analysis, doc: &Text, pos: Pos) -> Option<GotoDefinitionResponse> {
     let line = doc.line(pos.line);
-    let (before, after) = line.split_at(crate::engine::source::byte_of_col(line, pos.col).min(line.len()));
+    let (before, after) = split_col(line, pos.col);
     let arg = argument_at(before).filter(|a| a.open == '{')?;
     let at = crate::analysis::roles::braced_groups(arg.groups).len();
     let roles = crate::analysis::roles::roles(analysis, arg.cmd);
@@ -1315,11 +1310,7 @@ fn file_target(analysis: &Analysis, doc: &Text, pos: Pos) -> Option<GotoDefiniti
         .filter(|r| r.arg == at)
         .map(|r| r.kind.ty())
         .find(|t| matches!(t, crate::analysis::roles::Ty::File(_)))?;
-    let name = format!(
-        "{}{}",
-        arg.inside.rsplit(',').next().unwrap_or_default().trim_start(),
-        after.split([',', '}']).next().unwrap_or_default().trim_end()
-    );
+    let name = format!("{}{}", arg.item(), after.split([',', '}']).next().unwrap_or_default().trim_end());
     let (exts, _) = file_exts(analysis, ty)?;
     let main = analysis
         .files
@@ -1333,11 +1324,8 @@ fn file_target(analysis: &Analysis, doc: &Text, pos: Pos) -> Option<GotoDefiniti
     let found = beside
         .chain(crate::plugins::bib::resolve(analysis, &name).filter(|_| exts.iter().any(|e| e == "bib")))
         .find(|p| p.is_file())?;
-    let zero = Position { line: 0, character: 0 };
-    Some(GotoDefinitionResponse::Array(vec![Location {
-        uri: path_uri(&found.to_string_lossy()),
-        range: Range { start: zero, end: zero },
-    }]))
+    let uri = path_uri(&found.to_string_lossy());
+    Some(GotoDefinitionResponse::Array(vec![Location { uri, range: Range::default() }]))
 }
 
 /// `textDocument/definition`: the load target ([`load_target`]) if the cursor is on one;
@@ -1355,11 +1343,9 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
     let sources = Sources::default();
     // a key in an option list (`\draw[above]`, `\tikzset{x/.style=…}`): where its code is defined
     let line = doc.line(pos.line);
-    let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+    let before = split_col(line, pos.col).0;
     if !is_command && let Some(arg) = argument_at(before) {
-        let item = arg.inside.rsplit(',').next().unwrap_or_default().trim_start();
-        let rest: String = line[before.len()..].chars().take_while(|c| !matches!(c, ',' | '=' | ']' | '}')).collect();
-        let key = format!("{item}{rest}").trim().to_string();
+        let key = arg.whole_item(&line[before.len()..], &[',', '=', ']', '}']).trim().to_string();
         let resolved = key_list_owner(&arg).and_then(|owner| query::resolve_key(analysis, &owner, &key));
         let found = resolved.or_else(|| {
             query::pgfkeys(analysis, None).into_iter().find(|r| {
@@ -1425,7 +1411,7 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
         for site in super::unreached::sites(analysis, path, &name).into_iter().filter(|s| !shown(s)) {
             eprintln!("satex: \\{name} at {}:{} not reached by the analysis (source scan)", site.path, site.pos.line);
             let position = to_lsp(&site.text, site.pos);
-            locations.push(Location { uri: path_uri(&site.path), range: Range { start: position, end: position } });
+            locations.push(Location { uri: path_uri(&site.path), range: Range::new(position, position) });
         }
     }
     // A primitive has no line: its documentation answers, else the format's source.
@@ -1604,6 +1590,21 @@ pub fn rename(
     Ok(WorkspaceEdit { changes: Some(changes), ..Default::default() })
 }
 
+/// The symbol an occurrence of `kind` makes, if any.
+fn symbol_kind(kind: &str) -> Option<SymbolKind> {
+    match kind {
+        "section" => Some(SymbolKind::NAMESPACE),
+        "label" => Some(SymbolKind::CONSTANT),
+        "begin-environment" => Some(SymbolKind::MODULE),
+        _ => None,
+    }
+}
+
+#[allow(deprecated)]
+fn symbol(name: String, kind: SymbolKind, location: Location) -> SymbolInformation {
+    SymbolInformation { name, kind, tags: None, deprecated: None, location, container_name: None }
+}
+
 /// `workspace/symbol`: the document's macros, sections, labels and environments whose name
 /// contains `query`, case-insensitively.
 #[allow(deprecated)]
@@ -1616,23 +1617,11 @@ pub fn workspace_symbols(analysis: &Analysis, query_text: &str) -> Vec<SymbolInf
             && name.to_lowercase().contains(&needle)
             && let Some(location) = record_location(record, &sources, None)
         {
-            out.push(SymbolInformation {
-                name: name.to_string(),
-                kind,
-                tags: None,
-                deprecated: None,
-                location,
-                container_name: None,
-            });
+            out.push(symbol(name.to_string(), kind, location));
         }
     };
     for record in query::run(analysis, Query::Occurrences, &Filter::Always) {
-        let kind = match record.get("kind").and_then(Json::as_str) {
-            Some("section") => SymbolKind::NAMESPACE,
-            Some("label") => SymbolKind::CONSTANT,
-            Some("begin-environment") => SymbolKind::MODULE,
-            _ => continue,
-        };
+        let Some(kind) = record.get("kind").and_then(Json::as_str).and_then(symbol_kind) else { continue };
         if let Some(key) = record.get("key").and_then(Json::as_str) {
             add(&record, key, kind);
         }
@@ -1679,7 +1668,7 @@ pub fn completion(analysis: &Analysis, doc: &Text, path: &str, position: Positio
 fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position) -> CompletionResponse {
     let pos = to_pos(doc, position);
     let line = doc.line(pos.line);
-    let (before, after) = line.split_at(crate::engine::source::byte_of_col(line, pos.col).min(line.len()));
+    let (before, after) = split_col(line, pos.col);
     if let Some(items) = super::directive::completion(before) {
         return CompletionResponse::Array(items);
     }
@@ -1718,7 +1707,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             let arg = place.arg();
             let mut items = items;
             // A braced name replaces the word typed and the rest of it, and closes the brace.
-            let typed = arg.inside.rsplit(',').next().unwrap_or_default().trim_start();
+            let typed = arg.item();
             if arg.open == '{' && !typed.contains('=') {
                 let typed = &at.item.typed;
                 let rest = after.chars().take_while(|c| c.is_alphanumeric() || ":-_./*".contains(*c)).count();
@@ -1842,6 +1831,18 @@ pub(super) struct Arg<'a> {
     pub(super) inside: &'a str,
 }
 
+impl Arg<'_> {
+    /// The list item at the cursor, as far as typed.
+    pub(super) fn item(&self) -> &str {
+        self.inside.rsplit(',').next().unwrap_or_default().trim_start()
+    }
+
+    /// [`Arg::item`] and the rest of it in `after`, up to one of `stops`.
+    fn whole_item(&self, after: &str, stops: &[char]) -> String {
+        format!("{}{}", self.item(), after.split(stops).next().unwrap_or_default())
+    }
+}
+
 pub(super) fn argument_at(before: &str) -> Option<Arg<'_>> {
     static HEAD: OnceLock<Regex> = OnceLock::new();
     let head = HEAD
@@ -1871,8 +1872,14 @@ pub(super) fn argument_at(before: &str) -> Option<Arg<'_>> {
 /// How many name characters precede the cursor on its line.
 fn before_word(doc: &Text, pos: Pos) -> u32 {
     let line = doc.line(pos.line);
-    let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+    let before = split_col(line, pos.col).0;
     before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '*').count() as u32
+}
+
+/// Appends the `items` whose labels `out` does not list yet.
+fn extend_new(out: &mut Vec<CompletionItem>, items: impl IntoIterator<Item = CompletionItem>) {
+    let new: Vec<_> = items.into_iter().filter(|i| !out.iter().any(|o| o.label == i.label)).collect();
+    out.extend(new);
 }
 
 fn item(label: String, kind: CompletionItemKind, detail: Option<String>, rank: usize) -> CompletionItem {
@@ -1917,7 +1924,7 @@ fn typed_items(
             if (keyed && valued) || hit.value {
                 return (items, false);
             }
-            out.extend(items.into_iter().filter(|i| !out.iter().any(|o| o.label == i.label)).collect::<Vec<_>>());
+            extend_new(&mut out, items);
             continue;
         }
         let items = match (hit.ty, &arg) {
@@ -1971,7 +1978,7 @@ fn typed_items(
             }
             _ => Vec::new(),
         };
-        out.extend(items.into_iter().filter(|i| !out.iter().any(|o| o.label == i.label)).collect::<Vec<_>>());
+        extend_new(&mut out, items);
     }
     (out, searched)
 }
@@ -1992,7 +1999,7 @@ pub(super) fn package_options(analysis: &Analysis, arg: &Arg, after: &str) -> Ve
     else {
         return Vec::new();
     };
-    if let Some((key, typed)) = arg.inside.rsplit(',').next().and_then(|o| o.split_once('=')) {
+    if let Some((key, typed)) = arg.item().split_once('=') {
         let mut items: Vec<CompletionItem> = query::option_values(analysis, &package, key.trim())
             .into_iter()
             .filter(|v| v.starts_with(typed.trim()))
@@ -2007,19 +2014,14 @@ pub(super) fn package_options(analysis: &Analysis, arg: &Arg, after: &str) -> Ve
 }
 
 /// A `[…]` key list: after `key=` the values pgf takes for it; else the keys, or an optional argument's default.
-pub(super) fn bracket_keys(analysis: &Analysis, doc: &Text, arg: &Arg) -> Vec<CompletionItem> {
-    let _ = doc;
+pub(super) fn bracket_keys(analysis: &Analysis, arg: &Arg) -> Vec<CompletionItem> {
     let target = key_list_owner(arg).unwrap_or_else(|| arg.cmd.to_string());
-    if let Some((key, _)) = arg.inside.rsplit(',').next().and_then(|o| o.split_once('=')) {
+    if let Some((key, _)) = arg.item().split_once('=') {
         let options = query::options(analysis, &target);
         let family = options.iter().find_map(|r| r.get("family")?.as_str().filter(|f| f.starts_with('/')));
         if let Some(family) = family {
             let path = format!("{}/{}", family.trim_end_matches('/'), key.trim());
-            let drawn = drawn_items(
-                analysis,
-                &path,
-                &[Stroke::Arrows, Stroke::Pattern, Stroke::Color, Stroke::Node, Stroke::NodeOf],
-            );
+            let drawn = drawn_items(analysis, &path, &DRAWN);
             if !drawn.is_empty() {
                 return drawn;
             }
@@ -2112,6 +2114,15 @@ fn environment_items(
     let fresh = close || !after.starts_with(|c: char| c.is_alphanumeric() || ":-_./*@".contains(c));
     let here = open.iter().rev().enumerate().filter(|_| !snippet);
     out.extend(here.map(|(i, e)| item(e.clone(), CompletionItemKind::MODULE, Some("open here".into()), i)));
+    // from the name typed so far through a `}` the editor already closed
+    let snippet_edit = |it: &mut CompletionItem, typed: u32, new_text: String| {
+        let range = Range {
+            start: to_lsp(doc, Pos::new(pos.line, pos.col - typed)),
+            end: to_lsp(doc, Pos::new(pos.line, pos.col + close as u32)),
+        };
+        it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
+        it.insert_text_format = Some(InsertTextFormat::SNIPPET);
+    };
     for (env, items) in environments(analysis, pos) {
         if !snippet && open.contains(&env) {
             continue;
@@ -2119,12 +2130,6 @@ fn environment_items(
         let mut it = item(env.clone(), CompletionItemKind::MODULE, None, 100);
         if snippet && fresh {
             let body = if items { "\t\\item $0" } else { "\t$0" };
-            // From the name typed so far through a `}` the editor already closed.
-            let typed = before_word(doc, pos);
-            let range = Range {
-                start: to_lsp(doc, Pos::new(pos.line, pos.col - typed)),
-                end: to_lsp(doc, Pos::new(pos.line, pos.col + close as u32)),
-            };
             // Arguments already written stay; the `\end` goes after them, on the next line.
             let written = after[close as usize..].trim_start().starts_with(['{', '[']);
             let new_text = if written {
@@ -2137,15 +2142,14 @@ fn environment_items(
                 let args: String = (1..=environment_arguments(analysis, &env)).map(|i| format!("{{${i}}}")).collect();
                 format!("{env}}}{args}\n{body}\n\\end{{{env}}}")
             };
-            it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
-            it.insert_text_format = Some(InsertTextFormat::SNIPPET);
+            snippet_edit(&mut it, before_word(doc, pos), new_text);
         }
         out.push(it);
     }
     // an environment a package not loaded yet defines (`tikzpicture` before tikz), last, loading it when taken
     let typed: String = {
         let line = doc.line(pos.line);
-        let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+        let before = split_col(line, pos.col).0;
         before.rsplit('{').next().unwrap_or_default().to_string()
     };
     for (mut it, env) in unloaded_items(analysis, doc, path, &typed, true) {
@@ -2153,13 +2157,8 @@ fn environment_items(
             continue;
         }
         if snippet && fresh {
-            let range = Range {
-                start: to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(&typed) as u32)),
-                end: to_lsp(doc, Pos::new(pos.line, pos.col + close as u32)),
-            };
             let new_text = format!("{env}}}\n\t$0\n\\end{{{env}}}");
-            it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
-            it.insert_text_format = Some(InsertTextFormat::SNIPPET);
+            snippet_edit(&mut it, crate::engine::source::columns(&typed) as u32, new_text);
         }
         out.push(it);
     }
@@ -2243,6 +2242,9 @@ fn with_preview(mut it: CompletionItem, preview: Option<crate::queries::preview:
     }
     it
 }
+
+/// The kinds of key value drawn as a picture beside their name.
+const DRAWN: [Stroke; 5] = [Stroke::Arrows, Stroke::Pattern, Stroke::Color, Stroke::Node, Stroke::NodeOf];
 
 /// What `path`'s code hands a setter of `kinds` that TeX draws: the arrow
 /// specs or pattern names the run declared, each with its picture.
@@ -2434,8 +2436,11 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
         out
     };
     let children = |dir: &str| below(dir, 1);
-    let detail = key_detail;
     let owner = key_list_owner(arg).unwrap_or_default();
+    let entry = |key: &str, r: &Record, rank: usize| {
+        let it = item(key.to_string(), CompletionItemKind::PROPERTY, Some(key_detail(r)), rank);
+        key_item(analysis, it, &owner, key, r)
+    };
     let under = |key: &str| -> Vec<String> {
         match key.starts_with('/') {
             true => vec![format!("{key}/")],
@@ -2453,11 +2458,7 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
             out.extend(
                 children(&dir).into_iter().map(|(n, _)| item(n, CompletionItemKind::ENUM_MEMBER, Some(path.into()), 0)),
             );
-            out.extend(drawn_items(
-                analysis,
-                path,
-                &[Stroke::Arrows, Stroke::Pattern, Stroke::Color, Stroke::Node, Stroke::NodeOf],
-            ));
+            out.extend(drawn_items(analysis, path, &DRAWN));
         }
         let values = query::key_values(analysis, arg.cmd, key.trim());
         out.extend(values.into_iter().map(|v| item(v, CompletionItemKind::ENUM_MEMBER, Some(key.trim().into()), 0)));
@@ -2471,14 +2472,7 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
             .into_iter()
             .map(|(name, r)| {
                 let key = format!("{dir}{name}");
-                let rank = name.matches('/').count();
-                let mut it = key_item(
-                    analysis,
-                    item(key.clone(), CompletionItemKind::PROPERTY, Some(detail(&r)), rank),
-                    &owner,
-                    &key,
-                    &r,
-                );
+                let mut it = entry(&key, &r, name.matches('/').count());
                 let new_text = it.insert_text.take().unwrap_or(key);
                 it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
                 it
@@ -2503,17 +2497,7 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
         used.dedup();
         let absolute = |dir: &str, depth| -> Vec<CompletionItem> {
             (below(dir, depth).into_iter())
-                .map(|(name, r)| {
-                    let key = format!("{dir}{name}");
-                    let rank = name.matches('/').count();
-                    key_item(
-                        analysis,
-                        item(key.clone(), CompletionItemKind::PROPERTY, Some(detail(&r)), rank),
-                        &owner,
-                        &key,
-                        &r,
-                    )
-                })
+                .map(|(name, r)| entry(&format!("{dir}{name}"), &r, name.matches('/').count()))
                 .collect()
         };
         if !used.is_empty() {
@@ -2532,31 +2516,14 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
                 .into_iter()
                 .filter(|(n, _)| n.contains('/'))
         });
-        keys.extend(deeper.map(|(name, r)| {
-            key_item(
-                analysis,
-                item(name.clone(), CompletionItemKind::PROPERTY, Some(detail(&r)), 99_999),
-                &owner,
-                &name,
-                &r,
-            )
-        }));
+        keys.extend(deeper.map(|(name, r)| entry(&name, &r, 99_999)));
         return keys;
     }
     dirs.iter()
         .flat_map(|d| {
             below(&format!("{}/", d.trim_end_matches('/')), analysis.settings.conventions.completion.key_depth)
         })
-        .map(|(name, r)| {
-            let rank = name.matches('/').count();
-            key_item(
-                analysis,
-                item(name.clone(), CompletionItemKind::PROPERTY, Some(detail(&r)), rank),
-                &owner,
-                &name,
-                &r,
-            )
-        })
+        .map(|(name, r)| entry(&name, &r, name.matches('/').count()))
         .collect()
 }
 
@@ -2999,12 +2966,15 @@ pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)>
         if !user(begin) || !user(end) || later(begin) {
             continue;
         }
-        let items = list.is_some_and(|l| body_reach(analysis, base, 400, true).contains(&l));
+        let items = list.is_some_and(|l| body_reach(analysis, base, REACH, true).contains(&l));
         out.push((base.to_string(), items));
     }
     out.sort();
     out
 }
+
+/// How many macros [`body_reach`] expands to see what code calls.
+pub(super) const REACH: usize = 400;
 
 /// The names `name`'s code reaches (also those built with `\csname`), breadth-first through the
 /// final meanings, up to `limit` macros. A name a body assigns is not reached, nor a saved
@@ -3073,7 +3043,7 @@ pub(super) fn body_reach(
 /// specific first (an alignment preamble, a list, a trivlist, a float); `None`: no kind.
 pub(super) fn material(analysis: &Analysis, name: &str) -> Option<usize> {
     const BUILDERS: [&[&str]; 4] = [&["@mkpream"], &["list"], &["@trivlist"], &["@float", "@dblfloat"]];
-    let reach = body_reach(analysis, name, 400, true);
+    let reach = body_reach(analysis, name, REACH, true);
     BUILDERS
         .iter()
         .position(|names| names.iter().any(|n| analysis.interner.lookup(n).is_some_and(|s| reach.contains(&s))))
@@ -3286,7 +3256,7 @@ fn command_items(
             });
         }
     }
-    items.extend(signature.into_iter().filter(|s| !items.iter().any(|i| i.label == s.label)).collect::<Vec<_>>());
+    extend_new(&mut items, signature);
     (items, more)
 }
 
@@ -3438,11 +3408,7 @@ fn in_math(doc: &Text, pos: Pos, environments: &[String]) -> bool {
     let mut lines = Vec::new();
     for l in (pos.line.saturating_sub(200).max(1)..=pos.line).rev() {
         let line = doc.line(l);
-        let line = if l == pos.line {
-            &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())]
-        } else {
-            line
-        };
+        let line = if l == pos.line { split_col(line, pos.col).0 } else { line };
         if l != pos.line && line.trim().is_empty() {
             break;
         }
@@ -3678,36 +3644,23 @@ pub fn typeset_patch(old: &[RowAt], new: &Analysis, path: &str, lo: u32, hi: u32
 /// [`query::Query::Occurrences`], and this file's own macro/environment
 /// definitions — a flat list (`SymbolInformation`), which needs no nesting
 /// logic to stay a thin wrapper over the query records.
-#[allow(deprecated)]
 pub fn document_symbols(analysis: &Analysis, path: &str, doc: &Text) -> Option<Vec<SymbolInformation>> {
-    let symbol = |name: String, kind: SymbolKind, line: u32, col: u32| SymbolInformation {
-        name,
-        kind,
-        tags: None,
-        deprecated: None,
-        location: Location {
-            uri: path_uri(path),
-            range: Range { start: to_lsp(doc, Pos::new(line, col)), end: to_lsp(doc, Pos::new(line, col)) },
-        },
-        container_name: None,
+    let symbol_at = |name: String, kind: SymbolKind, line: u32, col: u32| {
+        let at = to_lsp(doc, Pos::new(line, col));
+        symbol(name, kind, Location { uri: path_uri(path), range: Range::new(at, at) })
     };
     let mut out = Vec::new();
     // the facts of this file only: no record is built for the rest of the run
     let here = |f| analysis.file_name(f) == path;
     for occ in analysis.facts.occurrences.iter().filter(|o| here(o.span.file)) {
-        let symbol_kind = match occ.kind.as_str() {
-            "section" => SymbolKind::NAMESPACE,
-            "label" => SymbolKind::CONSTANT,
-            "begin-environment" => SymbolKind::MODULE,
-            _ => continue,
-        };
+        let Some(kind) = symbol_kind(occ.kind.as_str()) else { continue };
         if !occ.key.is_empty() {
-            out.push(symbol(occ.key.clone(), symbol_kind, occ.span.line, occ.span.col));
+            out.push(symbol_at(occ.key.clone(), kind, occ.span.line, occ.span.col));
         }
     }
     for def in analysis.facts.defs.iter().filter(|d| here(d.span.file)) {
         if analysis.project_file(def.span.file) {
-            out.push(symbol(analysis.interner.cs(def.name), SymbolKind::FUNCTION, def.span.line, def.span.col));
+            out.push(symbol_at(analysis.interner.cs(def.name), SymbolKind::FUNCTION, def.span.line, def.span.col));
         }
     }
     (!out.is_empty()).then_some(out)

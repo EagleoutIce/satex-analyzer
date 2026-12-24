@@ -111,6 +111,8 @@ struct Entry {
     span: crate::engine::tex::Span,
     /// Each use: line, its file, and the bytes of the key in the open file.
     uses: Vec<(u32, String, Option<std::ops::Range<usize>>)>,
+    /// [`stored`], read on first use.
+    stored: std::cell::OnceCell<Vec<(String, String)>>,
 }
 
 /// Every key a document call declared, but the databases a bibliography reads.
@@ -146,7 +148,17 @@ fn entries(cx: &Cx) -> Vec<Entry> {
         let file = &cx.analysis.files[usize::from(o.span.file)].path;
         let elsewhere = here.is_none().then(|| (file.clone(), o.span.line));
         let (at, (_, groups, end)) = here.unwrap_or((0, (0, Vec::new(), 0)));
-        out.push(Entry { key: o.key.clone(), head, at, end, groups, elsewhere, span: o.span, uses: Vec::new() });
+        out.push(Entry {
+            key: o.key.clone(),
+            head,
+            at,
+            end,
+            groups,
+            elsewhere,
+            span: o.span,
+            uses: Vec::new(),
+            stored: Default::default(),
+        });
     }
     out.retain(|e| e.elsewhere.is_none() || !other.contains(&e.head));
     for o in occ.iter().filter(|o| o.kind == OccKind::KeyUse) {
@@ -172,7 +184,7 @@ fn key_in(text: &str, at: usize, key: &str) -> Option<std::ops::Range<usize>> {
 /// the one other entries leave empty most often: the field only this command sets.
 fn fields(cx: &Cx, e: &Entry, all: &[Entry]) -> Vec<(String, std::ops::Range<usize>)> {
     let text = cx.doc.body();
-    let others: Vec<Vec<(String, String)>> = all.iter().filter(|o| o.key != e.key).map(|o| stored(cx, o)).collect();
+    let others: Vec<&[(String, String)]> = all.iter().filter(|o| o.key != e.key).map(|o| stored(cx, o)).collect();
     let empty = |f: &str| others.iter().filter(|s| s.iter().any(|(n, v)| n == f && v.trim().is_empty())).count();
     let stored = stored(cx, e);
     let mut out = Vec::new();
@@ -200,7 +212,11 @@ fn fields(cx: &Cx, e: &Entry, all: &[Entry]) -> Vec<(String, std::ops::Range<usi
 
 /// The macros the declaring call defined with the key in their name, by the rest of the name,
 /// and their replacement text: what the run stored of the entry.
-fn stored(cx: &Cx, e: &Entry) -> Vec<(String, String)> {
+fn stored<'e>(cx: &Cx, e: &'e Entry) -> &'e [(String, String)] {
+    e.stored.get_or_init(|| read_stored(cx, e))
+}
+
+fn read_stored(cx: &Cx, e: &Entry) -> Vec<(String, String)> {
     let a = cx.analysis;
     let mut out: Vec<(String, String)> = Vec::new();
     // the call's lines: its definitions stand at its arguments

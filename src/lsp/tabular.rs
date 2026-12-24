@@ -150,7 +150,7 @@ fn skip_ws(s: &str, mut i: usize) -> usize {
 pub(super) fn is_table(analysis: &crate::analysis::machine::Analysis, name: &str, calls: &Calls) -> bool {
     let Some(array) = analysis.interner.lookup("@array") else { return false };
     let code = analysis.env.meaning(array);
-    let reached = super::handlers::body_reach(analysis, name, 400, false);
+    let reached = super::handlers::body_reach(analysis, name, super::handlers::REACH, false);
     // only a macro's code: an undefined `\@array` would equal every undefined name reached
     let copy = |s: &crate::engine::tex::Sym| code.as_macro().is_some() && analysis.env.meaning(*s) == code;
     reached.contains(&array) || reached.iter().any(copy) || splits_at_tabs(analysis, name, calls)

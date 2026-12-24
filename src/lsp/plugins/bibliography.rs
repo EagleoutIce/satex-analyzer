@@ -155,16 +155,7 @@ fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
     let mut constants = Vec::new();
     for db in dbs {
         for c in &db.constants {
-            let uses: Vec<&str> = all
-                .iter()
-                .filter(|e| {
-                    e.fields.iter().any(|f| {
-                        e.bare.contains(&f.0)
-                            && crate::linter::bibdb::words(&f.1).iter().any(|w| w.eq_ignore_ascii_case(&c.name))
-                    })
-                })
-                .map(|e| e.key.as_str())
-                .collect();
+            let uses: Vec<&str> = all.iter().filter(|e| uses_constant(e, &c.name)).map(|e| e.key.as_str()).collect();
             constants.push(json!({ "name": c.name, "value": c.value, "file": db.path, "line": c.line, "uses": uses }));
         }
     }
@@ -477,12 +468,30 @@ fn changes(sources: &Sources, edits: &[crate::linter::fix::Edit], into: &mut ser
     for e in edits {
         let Some(text) = sources.get(&e.path) else { continue };
         let range = lsp_types::Range::new(to_lsp(&text, e.start), to_lsp(&text, e.end));
-        let edit = json!(lsp_types::TextEdit::new(range, e.replacement.clone()));
-        if let Some(a) = into.entry(path_uri(&e.path).as_str().to_string()).or_insert_with(|| json!([])).as_array_mut()
-        {
-            a.push(edit);
-        }
+        push_edit(into, &e.path, json!(lsp_types::TextEdit::new(range, e.replacement.clone())));
     }
+}
+
+/// Adds `edit` to those of the file at `path` in a WorkspaceEdit's `changes`.
+fn push_edit(into: &mut serde_json::Map<String, Json>, path: &str, edit: Json) {
+    if let Some(a) = into.entry(path_uri(path).as_str().to_string()).or_insert_with(|| json!([])).as_array_mut() {
+        a.push(edit);
+    }
+}
+
+/// Adds `n` to the nodes to print into the database at `path`.
+fn push_node(nodes: &mut Vec<(String, Vec<snapshot::Node>)>, path: &str, n: snapshot::Node) {
+    match nodes.iter_mut().find(|x| x.0 == path) {
+        Some(x) => x.1.push(n),
+        None => nodes.push((path.to_string(), vec![n])),
+    }
+}
+
+/// Whether a bare field of `e` names the `@string` constant `name`.
+fn uses_constant(e: &Entry, name: &str) -> bool {
+    e.fields.iter().any(|f| {
+        e.bare.contains(&f.0) && crate::linter::bibdb::words(&f.1).iter().any(|w| w.eq_ignore_ascii_case(name))
+    })
 }
 
 /// `nodes` printed into the database `file`, the citations of a renamed key with them.
@@ -681,13 +690,9 @@ fn constant(
     let mut edit = |db: &Db, e: &Entry, f: &dyn Fn(&mut snapshot::Arg) -> bool| {
         let Some(mut n) = node_of(&db.text, e) else { return };
         if n.args.get_mut(1).is_some_and(f) {
-            match nodes.iter_mut().find(|x| x.0 == db.path) {
-                Some(x) => x.1.push(n),
-                None => nodes.push((db.path.clone(), vec![n])),
-            }
+            push_node(&mut nodes, &db.path, n);
         }
     };
-    let words_of = |v: &str| crate::linter::bibdb::words(v);
     if let Some(value) = p["make"].as_str() {
         if !snapshot::bib_bare(name) || name.bytes().all(|b| b.is_ascii_digit()) {
             return Err(format!("`{name}` is no constant name"));
@@ -723,22 +728,14 @@ fn constant(
             at: Some(span(&db.text, at, at).start),
             ..snapshot::Node::default()
         };
-        match nodes.iter_mut().find(|x| x.0 == db.path) {
-            Some(x) => x.1.push(def),
-            None => nodes.push((db.path.clone(), vec![def])),
-        }
+        push_node(&mut nodes, &db.path, def);
     } else {
         let def = dbs
             .iter()
             .find_map(|d| d.constants.iter().find(|c| c.name == name).map(|c| (d, c)))
             .ok_or_else(|| format!("no constant `{name}`"))?;
-        let used = |e: &Entry| {
-            e.fields
-                .iter()
-                .any(|f| e.bare.contains(&f.0) && words_of(&f.1).iter().any(|w| w.eq_ignore_ascii_case(name)))
-        };
         let users: Vec<&str> =
-            dbs.iter().flat_map(|d| &d.entries).filter(|e| used(e)).map(|e| e.key.as_str()).collect();
+            dbs.iter().flat_map(|d| &d.entries).filter(|e| uses_constant(e, name)).map(|e| e.key.as_str()).collect();
         let to = p["rename"].as_str();
         if to.is_none() && !users.is_empty() {
             return Err(format!("`{name}` is used by {}", users.join(", ")));
@@ -755,15 +752,13 @@ fn constant(
                 put(&d.text, line, close, "")
             }
         };
-        if let Some(a) = out.entry(path_uri(&d.path).as_str().to_string()).or_insert_with(|| json!([])).as_array_mut() {
-            a.push(json!(edit_def));
-        }
+        push_edit(out, &d.path, json!(edit_def));
         if let Some(to) = to {
             if !snapshot::bib_bare(to) {
                 return Err(format!("`{to}` is no constant name"));
             }
             for db in dbs {
-                for e in db.entries.iter().filter(|e| used(e)) {
+                for e in db.entries.iter().filter(|e| uses_constant(e, name)) {
                     edit(db, e, &|a: &mut snapshot::Arg| {
                         let bare = a.bare.clone();
                         for k in a.keys.iter_mut().flatten().filter(|k| bare.contains(&k.key)) {

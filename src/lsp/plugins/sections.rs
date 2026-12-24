@@ -43,8 +43,8 @@ fn moves(text: &str, line: std::ops::Range<usize>, ran: &HashSet<usize>) -> Vec<
     let hs = heads(text, ran);
     let Some(i) = hs.iter().position(|h| line.contains(&h.0)).filter(|&i| hs[i].1 >= 0) else { return Vec::new() };
     let lvl = hs[i].1;
-    let end = |i: usize| hs[i + 1..].iter().find(|h| h.1 <= lvl).map_or(text.len(), |h| h.0);
     let next = |i: usize| hs[i + 1..].iter().position(|h| h.1 <= lvl).map(|k| i + 1 + k);
+    let end = |i: usize| next(i).map_or(text.len(), |j| hs[j].0);
     // sections `a` and `b` (adjacent) swapped, the blank lines after each kept where they were
     let swap = |a: usize, b: usize| {
         let (from, mid, to) = (hs[a].0, hs[b].0, end(b));

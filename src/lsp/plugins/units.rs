@@ -210,7 +210,7 @@ fn card(cx: &Cx, head: &str, num: Num, lit: Option<&Literal>) -> String {
         }
         let per = UNIT as f64 * n as f64 / d as f64;
         let v = |sp: i64| trimmed(sp as f64 / per, places);
-        Some(if exact { (v(num.lo), true) } else { (format!("{} … {}", v(num.lo), v(num.hi)), false) })
+        Some((format!("{} … {}", v(num.lo), v(num.hi)), false))
     };
     let link = |u: &str, shown: &str, text: &str, same: bool| match lit {
         Some(l) if exact => apply_link(cx, range(cx.doc, l.line, l.from, l.to), shown, &format!("{text}{u}"), same),

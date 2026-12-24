@@ -88,7 +88,7 @@ pub(super) struct At {
 /// there. Nothing in a comment, a control sequence's name, or text the run set verbatim.
 pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> At {
     let line = doc.line(pos.line);
-    let cut = crate::engine::source::byte_of_col(line, pos.col).min(line.len());
+    let cut = crate::engine::source::byte_of_col(line, pos.col);
     let (before, after) = line.split_at(cut);
     let typed: String =
         before.chars().rev().take_while(|c| !ENDS.contains(*c)).collect::<Vec<_>>().into_iter().rev().collect();
@@ -262,7 +262,7 @@ fn place(doc: &Text, pos: Pos) -> Option<Place> {
     }
     starts.push((text.len(), pos.line));
     let line = doc.line(pos.line);
-    text.push_str(&line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())]);
+    text.push_str(&line[..crate::engine::source::byte_of_col(line, pos.col)]);
     let arg = argument_at(&text)?;
     // the `\`'s line and column, from its offset in the window
     let off = text.len() - arg.inside.len() - 1 - arg.groups.len();

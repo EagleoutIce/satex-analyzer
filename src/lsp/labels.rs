@@ -72,7 +72,7 @@ impl Labels {
     /// What `label` points at, in a line: `figure 2: A caption`, `§1.2: Intro`, `equation 3`.
     pub fn about(&self, label: &Occurrence) -> Option<String> {
         let groups = self.written.get(&label.key);
-        let number = groups.and_then(|g| g.first()).filter(|n| !n.is_empty());
+        let number = self.number(&label.key);
         let named = groups.and_then(|g| g.get(2)).filter(|t| !t.is_empty());
         let at = |s: &Span| (s.line, s.col);
         let mut around: Vec<&(Span, Span, String)> = (self.environments.iter())
@@ -83,7 +83,7 @@ impl Labels {
         around.sort_by_key(|(b, ..)| std::cmp::Reverse(at(b)));
         // the environment whose list entry has this number (a figure around a `center`), else the innermost
         let listed = number.and_then(|n| {
-            around.iter().find_map(|(.., e)| Some((e.as_str(), self.contents.get(&(e.clone(), n.clone()))?)))
+            around.iter().find_map(|(.., e)| Some((e.as_str(), self.contents.get(&(e.clone(), n.to_string()))?)))
         });
         let (kind, title) = match (listed, around.first()) {
             (Some((e, t)), _) => (e.to_string(), Some(t.clone())),

@@ -25,7 +25,7 @@ impl TypePlugin for Keys {
 
     fn hover(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         let line = cx.doc.line(cx.pos.line);
-        let at = crate::engine::source::byte_of_col(line, cx.pos.col).min(line.len());
+        let at = crate::engine::source::byte_of_col(line, cx.pos.col);
         let again = repeats(line, at);
         match (handlers::key_hover(cx.analysis, line, cx.pos.col), again) {
             (Some(h), Some(a)) => Some(format!("{h}\n\n{a}")),
@@ -45,11 +45,11 @@ impl TypePlugin for Keys {
         let arg = cx.at.place.as_ref()?.arg();
         let after = {
             let line = cx.doc.line(cx.pos.line);
-            &line[crate::engine::source::byte_of_col(line, cx.pos.col).min(line.len())..]
+            &line[crate::engine::source::byte_of_col(line, cx.pos.col)..]
         };
         let mut items = match hit.ty {
             Ty::Options => handlers::package_options(cx.analysis, &arg, after),
-            _ if arg.open == '[' => handlers::bracket_keys(cx.analysis, cx.doc, &arg),
+            _ if arg.open == '[' => handlers::bracket_keys(cx.analysis, &arg),
             _ => handlers::key_items(cx.analysis, cx.doc, &arg, cx.pos),
         };
         if cx.cfg().keys.family_continue {

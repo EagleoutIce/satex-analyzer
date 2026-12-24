@@ -289,14 +289,14 @@ pub fn entry(doc: &Text, at: usize) -> Option<Node> {
 /// `options` gives a call an unwritten `[…]` first when it has none.
 pub fn read(doc: &Text, at: usize, keyed: &[usize], options: bool) -> Option<Node> {
     let text = doc.body();
+    let (name_end, groups, args_end) = call_at(text, at)?;
     let (env, end) = match text[at..].strip_prefix("\\begin{") {
         Some(rest) => {
             let name = &rest[..rest.find('}')?];
             (Some(name.to_string()), super::tabular::extent(text, at, name)?.1)
         }
-        None => (None, call_at(text, at)?.2),
+        None => (None, args_end),
     };
-    let (name_end, groups, args_end) = call_at(text, at)?;
     let mut node = Node {
         range: Some(span(doc, at, end)),
         text: text[at..end].to_string(),
@@ -578,10 +578,10 @@ fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
         after = e + 1;
         match &a.keys {
             // a dropped argument or emptied `[…]` goes with its delimiters
-            _ if a.drop => out.push((s - 1, e + 1, String::new())),
-            _ if a.open == '['
-                && a.empty()
-                && a.keys.as_ref().map_or(s < e, |_| !items(text, s..e, false).is_empty()) =>
+            _ if a.drop
+                || a.open == '['
+                    && a.empty()
+                    && a.keys.as_ref().map_or(s < e, |_| !items(text, s..e, false).is_empty()) =>
             {
                 out.push((s - 1, e + 1, String::new()))
             }
@@ -1381,10 +1381,7 @@ mod tests {
         assert_eq!(keys[0].value.as_deref(), Some("Knuth, D. E."));
         assert_eq!(keys[2].value.as_deref(), Some("http://x.org/a%20b"));
         assert_eq!(n.args[1].bare, ["month", "year"]);
-        let printed = |n: &Node| {
-            let (edits, _) = printed_bib(&d, n);
-            write(bib, &edits)
-        };
+        let printed = |n: &Node| write(bib, &printed_bib(&d, n));
         assert_eq!(printed(&n), bib, "untouched");
         let mut e = n.clone();
         let fields = e.args[1].keys.as_mut().unwrap();
@@ -1429,9 +1426,9 @@ mod tests {
         );
     }
 
-    fn printed_bib(d: &Text, n: &Node) -> (Vec<Edit>, Vec<String>) {
-        let (mut edits, notes) = (edits_of(d, n).expect("edits"), Vec::new());
+    fn printed_bib(d: &Text, n: &Node) -> Vec<Edit> {
+        let mut edits = edits_of(d, n).expect("edits");
         edits.sort();
-        (edits, notes)
+        edits
     }
 }
