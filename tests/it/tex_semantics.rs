@@ -913,3 +913,117 @@ fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     assert_eq!(said(&format!("\\ignoreprimitiveerror1 {split}")), 0, "a split box, ignored");
     assert_eq!(said(&format!("\\ignoreprimitiveerror1 {paragraph}")), 1, "a paragraph");
 }
+
+/// Intuition: a mark of a class satex does not know may be in every class, so each text TeX reads for some class
+/// must stay possible, in all commands that read marks. A row lists what pdfTeX gives as `\n` runs over 0 to 3.
+#[test]
+fn a_mark_of_unknown_class_may_be_in_every_class() {
+    const SPLIT: &str = r"\setbox2\vsplit1 to 100pt ";
+    const TWO: &str = r"\marks\n{a}\hbox{}\marks3{b}\hbox{}";
+    let split = |list: &str, read: &str| format!(r"\setbox1\vbox{{{list}}}{SPLIT}\edef\R{{{read}}}");
+    let page = |list: &str, read: &str| {
+        format!(r"\output={{\xdef\R{{{read}}}\setbox0\box255 \deadcycles=0 }}{list}\penalty-10000 ")
+    };
+    let rows: [(&str, String, &[&str]); 14] = [
+        ("splitfirstmarks", split(TWO, r"\splitfirstmarks3"), &["a", "b"]),
+        ("splitbotmarks", split(r"\marks3{b}\hbox{}\marks\n{a}\hbox{}", r"\splitbotmarks3"), &["a", "b"]),
+        ("splitfirstmark", split(TWO, r"\splitfirstmark"), &["", "a"]),
+        ("the class read", split(r"\marks3{b}\marks2{a}\hbox{}", r"\splitfirstmarks\n"), &["", "a", "b"]),
+        ("a mark out of an hbox", split(r"\hbox{\marks\n{a}}", r"\splitfirstmarks3"), &["", "a"]),
+        ("a mark out of a cell", split(r"\halign{#\cr\marks\n{a}\cr}", r"\splitfirstmarks3"), &["", "a"]),
+        ("firstmarks", page(TWO, r"\firstmarks3"), &["a", "b"]),
+        ("botmarks", page(r"\marks3{b}\hbox{}\marks\n{a}\hbox{}", r"\botmarks3"), &["a", "b"]),
+        ("firstmark", page(TWO, r"\firstmark"), &["", "a"]),
+        ("topmarks", page(TWO, r"\topmarks3"), &[""]),
+        (
+            "topmarks of the next page",
+            page(r"\marks\n{a}\hbox{}", r"\topmarks3") + r"\hbox{}\penalty-10000 ",
+            &["", "a"],
+        ),
+        (
+            "firstmarks of the next page",
+            page(r"\marks\n{a}\hbox{}", r"\firstmarks3") + r"\hbox{}\penalty-10000 ",
+            &["", "a"],
+        ),
+        ("a page of rows", page(r"\halign{#\cr\marks\n{a}\cr}", r"\firstmarks3"), &["", "a"]),
+        ("a page of rows, class known", page(r"\halign{#\cr\marks3{a}\cr}", r"\botmarks3"), &["a"]),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(_, source, texts)| {
+            let missed: Vec<_> = texts
+                .iter()
+                .filter(|text| {
+                    let source = format!(
+                        r"\vsize=100pt \countdef\n=20 \n=\pdfuniformdeviate 4 {source}\def\W{{{text}}}\ifx\R\W\def\Hit{{}}\fi"
+                    );
+                    !crate::support::maybe_defined(&analyze_plain(&source), "Hit")
+                })
+                .collect();
+            (!missed.is_empty()).then(|| format!("ruled out {missed:?}"))
+        },
+    );
+}
+
+/// Intuition: the rows of an `\halign` on the page are boxes on it (tex.web § 812), so they freeze the page goal and
+/// a forced break after them fires the output routine. An alignment with no row and no box starts no page, and one
+/// in a `\vbox` is not on the page. Each row: the list, the pages pdfTeX fires, `\pagegoal` after the list.
+#[test]
+fn the_rows_of_an_alignment_start_the_page() {
+    const EMPTY: &str = "16383.99998pt";
+    let rows = [
+        ("a row", r"\halign{#\cr x\cr}", "1", "100.0pt"),
+        ("an empty row", r"\halign{#\cr\cr}", "1", "100.0pt"),
+        ("a box between rows", r"\halign{#\cr\noalign{\hbox{}}}", "1", "100.0pt"),
+        ("a rule between rows", r"\halign{#\cr\noalign{\hrule}}", "1", "100.0pt"),
+        ("no row", r"\halign{#\cr}", "0", EMPTY),
+        ("a kern between rows", r"\halign{#\cr\noalign{\kern2pt}}", "0", EMPTY),
+        ("in a vbox", r"\setbox1\vbox{\halign{#\cr x\cr}}", "0", EMPTY),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, list, pages, goal)| {
+            let source = format!(
+                r"\vsize=100pt \count1=0 \output={{\global\advance\count1 by 1 \setbox0\box255 \deadcycles=0 }}{list}\edef\G{{\the\pagegoal}}\penalty-10000 \edef\N{{\the\count1}}"
+            );
+            let analysis = analyze_plain(&source);
+            let got = ["N", "G"].map(|name| crate::support::last_body(&analysis, name));
+            (got != [pages, goal]).then(|| format!("{got:?}, expected {:?}", [pages, goal]))
+        },
+    );
+}
+
+/// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
+/// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
+#[test]
+fn a_forced_break_is_not_forgotten() {
+    let rows = [
+        ("before a paragraph and rows", r"\hbox{}\penalty-10000 x\par\halign{#\cr\cr}"),
+        ("between rows", r"\halign{#\cr\cr\noalign{\penalty-10000}\cr}"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, list)| {
+            let source = format!(
+                r"\hsize=50pt \vbadness=10000 \splitmaxdepth=16383.99998pt \setbox1\vbox{{{list}}}\setbox2\vsplit1 to 16383.99998pt \ifvoid1 \else\def\Rest{{}}\fi"
+            );
+            let analysis = analyze_plain(&source);
+            (!crate::support::maybe_defined(&analysis, "Rest")).then(|| "the rest was taken for void".into())
+        },
+    );
+}
+
+/// Intuition: an output routine reads the sizes of the page that fired it (tex.web § 421), not those of the empty page
+/// that comes next. pdfTeX: a goal of 100.0pt, a total of 2.0pt. satex read `\maxdimen` and 0pt.
+#[test]
+fn an_output_routine_reads_the_page_that_fired_it() {
+    let source = r"\vsize=100pt \topskip=0pt \output={\xdef\G{\the\pagegoal}\xdef\T{\the\pagetotal}\setbox0\box255 \deadcycles=0 }\hrule height2pt\penalty-10000
+        \def\W{100.0pt}\ifx\G\W\def\Goal{}\fi\def\W{2.0pt}\ifx\T\W\def\Total{}\fi";
+    let analysis = analyze_plain(source);
+    for name in ["Goal", "Total"] {
+        assert!(crate::support::maybe_defined(&analysis, name), "\\{name}");
+    }
+}

@@ -95,7 +95,7 @@ impl Machine<'_> {
     /// Horizontal material in a vertical mode starts a paragraph (tex.web § 1090:
     /// `back_input; new_graf`). `true` when it did, `false` to obey `token` as is.
     pub(crate) fn horizontal_material(&mut self, token: Token) -> bool {
-        *self.material = MATERIAL | BOXED;
+        *self.material |= MATERIAL | BOXED;
         // A paragraph the main vertical list gets the lines of.
         if self.mode.meets(Modes::VERTICAL) {
             *self.main_tail = Last::UNKNOWN;

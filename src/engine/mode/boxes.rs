@@ -192,6 +192,23 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web § 812: an alignment's rows and `\noalign` material went onto the list around it as one, then the
+    /// page builder runs. On the page they start it, as a box does.
+    pub(super) fn rows_appended(&mut self) {
+        if self.mode.meets(Modes::VERTICAL) {
+            if self.page_empty() {
+                // § 1001: what stood before the first box is dropped, and `\topskip` glue stands there instead.
+                let top = self.topskip().max(Dim::exact(0));
+                self.set_page_length(Dim::exact(0).join(self.page_length().extended_by(top)));
+            }
+            // § 1000: glue or a kern a last `\noalign` left still waits, how much is not followed.
+            self.set_engine("page.wait", Value::Unknown, true);
+            *self.main_tail = Last::UNKNOWN;
+            *self.main_depth = Dim::ANY;
+        }
+        self.touch_page();
+    }
+
     /// tex.web § 1245 `alter_page_so_far`: a page dimension assigned since the
     /// page builder last set it. Global, as the array is.
     pub(crate) fn page_assigned(&mut self, named: Sym) -> Option<Value> {

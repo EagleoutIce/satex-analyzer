@@ -972,6 +972,8 @@ impl Machine<'_> {
     /// the row's height and depth are maxima from zero.
     pub(super) fn end_row(&mut self, nest: &mut Nest) {
         self.end_word();
+        // The row is a box, an empty one too (§ 799).
+        *self.material |= MATERIAL | BOXED;
         crate::analysis::observe::align(self, crate::analysis::facts::Align::Row);
         let Some(mut align) = nest.align else { return };
         let size = self.natural.map_or([Dim::ANY; 3], |n| [n.along, n.height.at_least_zero(), n.depth.at_least_zero()]);

@@ -590,7 +590,7 @@ impl Machine<'_> {
             // tex.web § 986: while the page is empty the page builder has
             // not frozen its dimensions, so the read is the empty page's
             // whatever was assigned.
-            Owned::PageSoFar { empty } if self.page_empty() => {
+            Owned::PageSoFar { empty } if self.page_empty() && !self.output_active() => {
                 self.scratch.page_asked = Some(self.position_span());
                 Some(Value::Dimen(empty))
             }
@@ -604,6 +604,10 @@ impl Machine<'_> {
                     return (v != Value::Unknown).then_some(v);
                 }
                 self.scratch.page_asked = Some(self.position_span());
+                // § 421: an output routine reads the page that fired it, whose sizes are not kept.
+                if self.output_active() {
+                    return None;
+                }
                 self.page_dimension(named)
             }
         }

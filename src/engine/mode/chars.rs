@@ -123,7 +123,7 @@ impl Machine<'_> {
     /// correction, nothing where the tail is no character or ligature. In math it is a kern of 0.
     pub(super) fn italic_correction(&mut self) {
         crate::analysis::observe::close_overhang(self);
-        *self.material = MATERIAL | BOXED;
+        *self.material |= MATERIAL | BOXED;
         self.end_word();
         if self.mode.within(Modes::ANY_MATH) {
             return self.append_item(Item::Kern(Some(0)));

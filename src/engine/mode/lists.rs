@@ -685,7 +685,7 @@ impl Machine<'_> {
     /// unknown number character `c` (typed digits).
     pub(crate) fn append_chars(&mut self, c: u32, count: (u32, u32)) {
         self.spaces_followed();
-        *self.material = MATERIAL | BOXED;
+        *self.material |= MATERIAL | BOXED;
         // Lines a paragraph breaks into are boxes: a character outside a box reaches the page.
         self.touch_page();
         if self.natural.is_none() {

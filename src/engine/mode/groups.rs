@@ -580,8 +580,13 @@ impl Machine<'_> {
         } else if nest.align.is_some() {
             // §§ 800-812: the finished rows go onto the enclosing list, their
             // text with them.
+            // What a row or `\noalign` put on the alignment's list is on the one around it, forced breaks too.
+            *self.material |= material;
             if nest.code == Some(group::ALIGN) {
                 self.place_chars(vec![(nest.from, now)], inside);
+                if material & BOXED != 0 {
+                    self.rows_appended();
+                }
                 if nest.mode.meets(Modes::ANY_VERTICAL) {
                     self.block_ended();
                 }
@@ -726,7 +731,7 @@ impl Machine<'_> {
         if self.horizontal_material(token) {
             return;
         }
-        *self.material = MATERIAL | BOXED;
+        *self.material |= MATERIAL | BOXED;
         self.end_word();
         // tex.web § 1138: `$$` is display math only in unrestricted horizontal mode.
         let display = kind.unwrap_or_else(|| self.mode.meets(Modes::HORIZONTAL) && self.take_math_shift());
