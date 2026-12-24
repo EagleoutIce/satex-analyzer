@@ -1,6 +1,7 @@
 //! Appending items, unpackaging, spaces and characters.
 
 use super::*;
+use crate::engine::tfm::LigKern;
 
 /// A rule's dimension: not given, known, or any.
 fn length(d: Option<Option<Scaled>>) -> Option<Dim> {
@@ -250,7 +251,7 @@ impl Machine<'_> {
         if n.para.items.is_some() {
             use crate::engine::linebreak::Kp;
             // § 679: interline glue above a box on a vertical list.
-            if let (false, Item::Box([_, h, _]), Some(d)) = (horizontal, &item, n.prev_depth) {
+            if let (false, Item::Box([_, h, _]), Some(d)) = (horizontal, &item, n.above()) {
                 match self.interline_spec(d, *h) {
                     Some(g) => self.kp_push(&mut n.para.items, Kp::glue(g)),
                     None => n.para.items = None,
@@ -336,7 +337,7 @@ impl Machine<'_> {
             Item::Box(dims) => {
                 // tex.web § 679: interline glue comes before a box on a vertical list,
                 // unless `\prevdepth` is `ignore_depth` or less.
-                if let (false, Some(d)) = (horizontal, n.prev_depth) {
+                if let (false, Some(d)) = (horizontal, n.above()) {
                     let spec = self.interline_spec(d, dims[1]);
                     let width = spec.map_or_else(|| n.interline_glue(dims[1], skips), |g| Dim::exact(g.width));
                     let glue = Last::Glue(width, spec.map(|g| GlueHull::exact(&g)), false);
@@ -557,7 +558,7 @@ impl Machine<'_> {
     /// Adjusts the natural size before a primitive that may put an item on the list is obeyed.
     /// Primitives that scan their size first (kerns, penalties, glue, rules, boxes) add it after.
     pub(crate) fn natural_before(&mut self, p: Primitive, by: Sym, at: Span) {
-        use crate::engine::builtins::{PdfOp, Syntax, Typeset};
+        use crate::engine::builtins::{LuaOp, PdfOp, Syntax, Typeset};
         // tex.web § 1113: `\/` is a kern, not nothing, so it is no zero-size command.
         if p == Primitive::Command(Syntax::ItalicCorrection) {
             return self.italic_correction();
@@ -614,7 +615,12 @@ impl Machine<'_> {
             Primitive::Mode(ModeCmd::NoAlign) if self.between_rows() => return,
             // These can't be `\immediate`, so they always add a whatsit.
             Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
+            | Primitive::Lua(LuaOp::Late | LuaOp::LateCall)
             | Primitive::Command(Syntax::PdfColorStack | Syntax::PdfStartLink | Syntax::Whatsit) => Item::Node(WHATSIT),
+            // What ends a cell or is misplaced, or keeps a catcode table, adds nothing.
+            Primitive::AlignTab
+            | Primitive::AlignMark
+            | Primitive::Lua(LuaOp::Def | LuaOp::InitCatcodes | LuaOp::SaveCatcodes | LuaOp::SelectCatcodes) => return,
             // tex.web §§ 732, 1171: `\nonscript` is sizeless glue in math, cancelling the next glue in
             // script styles. Elsewhere it is "Missing $" (§ 1046).
             Primitive::Command(Syntax::NonScript)
@@ -629,7 +635,7 @@ impl Machine<'_> {
             // otherwise a file operation is a whatsit (tex.web §§ 1350-1352)
             Primitive::Write | Primitive::Command(Syntax::OpenOut | Syntax::CloseOut) => Item::Node(WHATSIT),
             // LuaTeX's `\pdfextension` adds a whatsit or nothing (LuaTeX manual § 3.2.2): no size.
-            Primitive::Pdf(PdfOp::Object | PdfOp::Resources | PdfOp::Extension) => Item::Zero,
+            Primitive::Pdf(PdfOp::Object | PdfOp::Extension) => Item::Zero,
             // Commands append no size, except math material and images or forms placed as boxes
             // (tex.web § 1058; pdfTeX, XeTeX and LuaTeX manuals).
             Primitive::Command(Syntax::Fraction { .. }) if self.mode.within(Modes::ANY_MATH) => {
@@ -707,26 +713,34 @@ impl Machine<'_> {
             Some((_, left)) if within => {
                 let apart = self.natural.as_mut().is_some_and(|n| std::mem::take(&mut n.no_boundary));
                 let step = metrics.lig_kern(left, c, size);
-                step.filter(|s| !apart || matches!(s, crate::engine::tfm::LigKern::Kern(_)))
+                step.filter(|s| !apart || matches!(s, LigKern::Kern(_)))
             }
             // A word starts at the font's left boundary.
             _ => {
                 self.end_word();
+                let open = self.open_word(font);
                 let Some(n) = self.natural.as_mut() else { return };
-                match std::mem::take(&mut n.no_boundary) {
-                    true => None,
-                    false => metrics.left_boundary(c, size),
+                let apart = std::mem::take(&mut n.no_boundary);
+                match open {
+                    Some((left, whole)) => metrics.lig_kern(left, c, size).map(|step| match step {
+                        LigKern::Kern(k) if whole => LigKern::Kern(k),
+                        // Not followed: `u8::MAX` is none of § 545's operations.
+                        LigKern::Kern(_) => LigKern::Lig { op: u8::MAX, char: c },
+                        LigKern::Lig { char, .. } => LigKern::Lig { op: u8::MAX, char },
+                    }),
+                    None if apart => None,
+                    None => metrics.left_boundary(c, size),
                 }
             }
         };
         // tex.web § 1039: a character equal to `\hyphenchar` is followed by a discretionary.
         let bump = !matches!(hyph, Value::Int(h) if h != i64::from(c));
         let kern = match step {
-            Some(crate::engine::tfm::LigKern::Lig { .. }) => None,
-            Some(crate::engine::tfm::LigKern::Kern(k)) => Some(k),
+            Some(LigKern::Lig { .. }) => None,
+            Some(LigKern::Kern(k)) => Some(k),
             None => None,
         };
-        let settles = !matches!(step, Some(crate::engine::tfm::LigKern::Lig { .. }));
+        let settles = !matches!(step, Some(LigKern::Lig { .. }));
         let mut items = None;
         if settles {
             // Nothing written since this character read its font: the one before settles with it.
@@ -744,13 +758,13 @@ impl Machine<'_> {
         }
         match step {
             // The boundary and the first character make one ligature node.
-            Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) if !within && metrics.has_char(char) => {
+            Some(LigKern::Lig { op: 0, char }) if !within && metrics.has_char(char) => {
                 n.pending = Some((font, char));
                 n.pushed(Last::Char(None));
                 n.ligature = Some(crate::engine::linebreak::lig_letter(crate::engine::linebreak::LIG_NONE, c));
             }
             // The ligature replaces the character before it, so the tail is still one node.
-            Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) if metrics.has_char(char) => {
+            Some(LigKern::Lig { op: 0, char }) if metrics.has_char(char) => {
                 use crate::engine::linebreak::{LIG_NONE, LIG_OPEN, lig_letter};
                 let left = n.pending.map_or(0, |(_, l)| l);
                 let had = match n.ligature {
@@ -762,7 +776,7 @@ impl Machine<'_> {
                 n.ligature = Some(lig_letter(had, c));
             }
             // Other ligature operations keep or repeat characters. Their size is not followed.
-            Some(crate::engine::tfm::LigKern::Lig { .. }) => {
+            Some(LigKern::Lig { .. }) => {
                 n.pending = None;
                 n.para.items = None;
                 let sf = n.space_factor;
@@ -785,6 +799,20 @@ impl Machine<'_> {
         }
         if let Some(sf) = sf {
             n.space_factor = sf;
+        }
+    }
+
+    /// LuaTeX kerns and ligates when the list is packed (manual, "Ligatures and kerning"), so a word a command or group
+    /// ended goes on until a node comes (`A{}V`, `f\relax i`), and through a discretionary (`false`).
+    fn open_word(&self, font: u32) -> Option<(u32, bool)> {
+        let n = self.natural.peek().as_ref().filter(|_| self.out.plugins.engine.has_luatex())?;
+        let (last, whole) = match n.tail {
+            [Last::Node(DISC), last, ..] => (last, false),
+            [last, ..] => (last, true),
+        };
+        match last {
+            Last::Char(Some((f, left))) if f == font => Some((left, whole)),
+            _ => None,
         }
     }
 
@@ -824,6 +852,20 @@ impl Machine<'_> {
             }
             None => {
                 self.end_word();
+                let next = self.open_word(font).map(|(left, whole)| (shaping.step(left, c), whole));
+                let kern = match next {
+                    Some((Step::Next { kern, left_loose: false, .. }, true)) => {
+                        self.font_size(font).map(|z| shaping.item(kern, z))
+                    }
+                    Some(_) => None,
+                    None => Some(Dim::exact(0)),
+                };
+                if let Some(n) = self.natural.as_mut() {
+                    match kern {
+                        Some(k) => n.along = n.along.extended_by(k),
+                        None => n.widen(true),
+                    }
+                }
                 Some(c)
             }
         };
@@ -870,6 +912,10 @@ impl Machine<'_> {
                 n.along = n.along.extended_by(size.map_or(Dim::ANY, |z| shaping.word(n.word.0, z, n.word.1)));
             }
             n.word = (0, false);
+            // Where the next character goes on with it ([`Machine::open_word`]).
+            if shaping.per_glyph() && n.tail[0] == Last::Char(None) {
+                n.tail[0] = Last::Char(Some((font, t)));
+            }
         }
         n.para.items = None;
         *self.natural = Some(n);

@@ -4,7 +4,7 @@
 //! are still consumed, keeping the input in step with the engine's.
 
 use crate::analysis::machine::Machine;
-use crate::engine::builtins::Primitive;
+use crate::engine::builtins::{Primitive, Special};
 use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
     Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, MAX_INT_DIGITS, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN,
@@ -480,6 +480,20 @@ impl Machine<'_> {
     /// its value, if known.
     fn scan_internal(&mut self, token: Token) -> Option<(RegKind, Option<Value>)> {
         let sym = token.cs().or_else(|| self.active_cs(token))?;
+        match self.env.meaning(sym).prim() {
+            // scanning.c: LuaTeX's named directions are read, as 0, and its hyphenation codes are no number here:
+            // only `\the` reads those.
+            Some(Primitive::Special(Special::Direction { named: true } | Special::BoxDirection { named: true })) => {
+                self.internal_quantity(sym, token.span);
+                return Some((RegKind::Count, Some(Value::Int(0))));
+            }
+            Some(Primitive::Special(Special::HjCode | Special::HyphenationMin)) => {
+                self.unread(token);
+                self.missing_number(Some(token));
+                return Some((RegKind::Dimen, Some(Value::Dimen(0))));
+            }
+            _ => {}
+        }
         let level = self.read_level(sym)?;
         // tex.web § 413: a token list where a number is due is "Missing
         // number", a zero dimension, and the token is read again.
@@ -1941,6 +1955,16 @@ impl Machine<'_> {
         if negative { -MAX_DIMEN } else { MAX_DIMEN }
     }
 
+    fn is_attribute(&self, token: Token) -> bool {
+        let meaning = self.name_of(token).map(|sym| self.env.meaning(sym));
+        matches!(
+            meaning,
+            Some(
+                Meaning::Register(RegKind::Attribute, _) | Meaning::Primitive(Primitive::Register(RegKind::Attribute))
+            )
+        )
+    }
+
     /// ⟨glue⟩ or, with `mu`, ⟨muglue⟩ (tex.web § 461, `scan_glue`): one
     /// interval per component, the interval a scan left where its amount is
     /// not known, else any.
@@ -1953,6 +1977,15 @@ impl Machine<'_> {
                 self.mixed_glue(kind == RegKind::MuSkip, mu, token.span);
                 let hull = value.as_ref().and_then(GlueHull::of).unwrap_or_else(GlueHull::full);
                 return Some(if negative { hull.neg() } else { hull });
+            }
+            // scanning.c: an attribute is a width in sp, no unit follows.
+            Some((RegKind::Count, value)) if self.is_attribute(token) => {
+                let sign = |n: i64| if negative { -n } else { n };
+                value
+                    .and_then(|v| v.as_int())
+                    .map(sign)
+                    .map(Num::exact)
+                    .or_else(|| Some(Num::range(crate::engine::value::WORD_MIN, crate::engine::value::WORD_MAX)))
             }
             // The count's interval goes in signed, and comes out so.
             Some((RegKind::Count, value)) => {

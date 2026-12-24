@@ -340,10 +340,17 @@ pub enum Syntax {
     /// (tex.web § 1264).
     Interaction(u8),
     GeneralText,
+    /// `\hyphenation` and `\patterns`, assignments (tex.web § 1210).
+    Hyphenation {
+        patterns: bool,
+    },
     NumberText,
     FontText,
     TwoTexts,
-    Font,
+    /// A font. With `ligatures`, `\pdfnoligatures`: an assignment to its ligatures.
+    Font {
+        ligatures: bool,
+    },
     /// `\show⟨token⟩`.
     Token,
     /// `\showthe⟨internal quantity⟩`.
@@ -744,9 +751,6 @@ pub enum PdfOp {
     Extension,
     /// LuaTeX's `\pdfvariable ⟨name⟩ ⟨equals⟩ ⟨value⟩`.
     Variable,
-    /// `\pdfpageresources`, where a page's `/Properties` name what its
-    /// marked content refers to.
-    Resources,
 }
 
 /// What a typesetting primitive scans before the material it sets. It matters when
@@ -982,6 +986,8 @@ pub enum ModeCmd {
 pub enum Material {
     /// `\char⟨number⟩`.
     Char,
+    /// `\XeTeXglyph⟨number⟩`: a glyph of an OpenType or AAT font by its place there.
+    Glyph,
     /// `\unhbox`, `\unhcopy`, `\unvbox`, `\unvcopy`: a register number;
     /// `take` for the forms that leave it void.
     Unpackage { take: bool },
@@ -1217,8 +1223,11 @@ pub fn assignment(p: Primitive) -> bool {
             | P::Special(_)
             | P::FontParam(_)
             | P::FontIdent(_)
-            | P::Lua(LuaOp::Def)
+            | P::Lua(LuaOp::Def | LuaOp::SelectCatcodes)
+            | P::Pdf(PdfOp::Variable)
             | P::Command(Syntax::CombineToks(_) | Syntax::LetCharCode)
+            | P::Command(Syntax::Interaction(_) | Syntax::Hyphenation { .. } | Syntax::Font { ligatures: true })
+            | P::Command(Syntax::UMathCharDef { .. } | Syntax::SetFontId)
             | P::Command(Syntax::SetBox | Syntax::FamilyFont | Syntax::CopyFont { .. } | Syntax::ReadLine)
     )
 }
@@ -1611,7 +1620,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         // name: one parameter ([`primitive_aliases`]).
         put(it, "pdfoptionpdfminorversion", P::IntegerParameter);
         // Takes a font, not a number, so it sits with `\pdfnoligatures`, not the integer parameters.
-        put(it, "pdfnobuiltintounicode", P::Command(Syntax::Font));
+        put(it, "pdfnobuiltintounicode", P::Command(Syntax::Font { ligatures: false }));
         // pdfTeX manual: read-only "last" integers; an assignment is an engine error.
         // The value (0 until the run makes annotations, objects, forms or links) needs
         // the PDF writer satex does not run, so it widens.
@@ -1698,7 +1707,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "XeTeXpicfile", P::Command(Syntax::PicFile));
         put(it, "XeTeXpdffile", P::Command(Syntax::PicFile));
         put(it, "XeTeXpdfpagecount", P::LastItem(LastItem::PdfPageCount));
-        put(it, "XeTeXglyph", P::Mode(ModeCmd::Horizontal(Material::Char)));
+        put(it, "XeTeXglyph", P::Mode(ModeCmd::Horizontal(Material::Glyph)));
         put(it, "XeTeXcharclass", P::Special(Special::CharClass));
         put(it, "XeTeXinterchartoks", P::Special(Special::InterCharToks));
         use XeQuery as Q;
@@ -1925,7 +1934,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "setfontid", P::Command(Syntax::SetFontId));
         put(it, "copyfont", P::Command(Syntax::CopyFont { amount: false }));
         put(it, "expandglyphsinfont", P::Command(Syntax::FontExpand));
-        put(it, "ignoreligaturesinfont", P::Command(Syntax::Font));
+        put(it, "ignoreligaturesinfont", P::Command(Syntax::Font { ligatures: true }));
         // LuaTeX manual, "Font expansion" and "Character protrusion":
         // pdfTeX's `\pdfadjustspacing` and `\pdfprotrudechars` renamed.
         put(it, "adjustspacing", P::IntegerParameter);
@@ -2084,9 +2093,10 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     put(it, "unhcopy", P::Mode(ModeCmd::Horizontal(Material::Unpackage { take: false })));
     put(it, "unvcopy", P::Mode(ModeCmd::Vertical(Material::Unpackage { take: false })));
     put(it, "insert", P::Mode(ModeCmd::Insert { vadjust: false }));
-    for n in "mark hyphenation patterns showtokens".split_whitespace() {
-        put(it, n, P::Command(Syntax::GeneralText));
-    }
+    put(it, "mark", P::Command(Syntax::GeneralText));
+    put(it, "showtokens", P::Command(Syntax::GeneralText));
+    put(it, "hyphenation", P::Command(Syntax::Hyphenation { patterns: false }));
+    put(it, "patterns", P::Command(Syntax::Hyphenation { patterns: true }));
     put(it, "marks", P::Command(Syntax::NumberText));
     put(it, "show", P::Command(Syntax::Token));
     put(it, "showthe", P::Command(Syntax::Internal));
@@ -2115,6 +2125,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     if engine.has_pdftex() {
         put(it, "pdfpageattr", P::TokensParameter);
         put(it, "pdfpagesattr", P::TokensParameter);
+        put(it, "pdfpageresources", P::TokensParameter);
         put(it, "pdfpkmode", P::TokensParameter);
         for n in "pdfadjustspacing pdfcompresslevel pdfdecimaldigits pdfdraftmode
             pdfgentounicode pdfminorversion pdfobjcompresslevel pdfprotrudechars
@@ -2155,7 +2166,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "pdfglyphtounicode", P::Command(Syntax::TwoTexts));
         put(it, "pdffontattr", P::Command(Syntax::FontText));
         put(it, "pdfincludechars", P::Command(Syntax::FontText));
-        put(it, "pdfnoligatures", P::Command(Syntax::Font));
+        put(it, "pdfnoligatures", P::Command(Syntax::Font { ligatures: true }));
         put(it, "pdfcopyfont", P::Command(Syntax::CopyFont { amount: false }));
         put(it, "pdffontexpand", P::Command(Syntax::FontExpand));
         put(it, "pdfannot", P::Command(Syntax::PdfAnnot));
@@ -2234,7 +2245,6 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     if matches!(engine, Engine::PdfTeX) {
         put(it, "pdfliteral", P::Pdf(PdfOp::Literal));
         put(it, "pdfobj", P::Pdf(PdfOp::Object));
-        put(it, "pdfpageresources", P::Pdf(PdfOp::Resources));
     }
     if matches!(engine, Engine::LuaTeX) {
         put(it, "pdfextension", P::Pdf(PdfOp::Extension));
@@ -2984,6 +2994,9 @@ fn syntax_verdict(s: Syntax) -> Judgment {
             at!(V::Approximated, "no operand. Where the scripts go is not followed, so the formula's size widens")
         }
         S::UMath(UMath::Script { .. }) => at!(V::Exact, "read as `^` or `_`"),
+        S::UMath(UMath::Shift { display: true, .. }) => {
+            at!(V::Approximated, "opens and closes a formula as `$$` does. The line's width is known up to `\\hsize`")
+        }
         S::UMath(UMath::Shift { .. }) => at!(V::Exact, "opens and closes a formula as `$` and `$$` do"),
         S::UMath(UMath::Radical { root: false }) => {
             at!(V::Approximated, "`\\radical` with no large variant. A slot no TFM font has widens the size")
@@ -2991,7 +3004,8 @@ fn syntax_verdict(s: Syntax) -> Judgment {
         S::UMath(_) => at!(V::Approximated, "scanned as texmath.c does. The size of what it builds widens"),
         S::LetCharCode => at!(V::Approximated, "`\\let` of the active character. An unknown number is a gap"),
         S::ClearMarks => at!(V::Approximated, "every class loses its order, and may be empty or hold an earlier text"),
-        S::Font => at!(
+        S::Hyphenation { .. } => at!(V::Exact, "stored for `\\language`"),
+        S::Font { .. } => at!(
             V::Approximated,
             "the font is read. Without its ligatures (`\\ignoreligaturesinfont`, `\\pdfnoligatures`) its text has no known size",
         ),
@@ -3165,6 +3179,7 @@ fn material_verdict(m: Material) -> Judgment {
             V::Approximated,
             "etex.ch: the items the page builder or `\\vsplit` discarded while `\\savingvdiscards` was positive. Unknown where those are not known",
         ),
+        M::Glyph => at!(V::Approximated, "a glyph of unknown size. An error in a TFM font"),
         M::Align => at!(V::Approximated, "cells set by their templates (tex.web §§ 777-791), `\\valign` size unknown"),
     }
 }

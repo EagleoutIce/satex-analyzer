@@ -975,7 +975,7 @@ impl Machine<'_> {
             _ => return None,
         };
         let pens = self.line_penalties(lines.len())?;
-        let mut prev = before.prev_depth;
+        let mut prev = before.above();
         for (k, &(h, d, line, disc)) in lines.iter().enumerate() {
             if let Some(pd) = prev {
                 let g = self.interline_spec(pd, Dim::exact(h))?;

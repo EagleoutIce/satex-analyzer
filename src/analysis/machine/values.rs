@@ -371,10 +371,9 @@ impl<'a> Machine<'a> {
         found
     }
 
-    /// What skipped text sees of `t` (tex.web § 494): only control sequences, by [`Env::skip_prim`].
+    /// What skipped text sees of `t` (tex.web § 494): only what names a meaning, by [`Env::skip_prim`].
     pub(crate) fn cond_prim(&self, t: Token) -> Option<Primitive> {
-        let Tok::Cs(sym) = t.tok else { return None };
-        self.env.skip_prim(sym)
+        self.env.skip_prim(self.name_of(t)?)
     }
 
     /// Skipping expands nothing, so it reads only the input stack or a file, and no token budget cuts it short.

@@ -54,7 +54,7 @@ impl Machine<'_> {
             use crate::engine::builtins::PdfOp;
             self.material |= match p {
                 // Objects and settings add no node (pdfTeX manual).
-                Primitive::Pdf(PdfOp::Object | PdfOp::Resources | PdfOp::Variable) => 0,
+                Primitive::Pdf(PdfOp::Object | PdfOp::Variable) => 0,
                 // Glue, kerns and penalties are no box (§ 1000). Whatsits are not counted either.
                 Primitive::Typeset(_)
                 | Primitive::Write
@@ -315,7 +315,7 @@ impl Machine<'_> {
             // pdfTeX's `\expanded` scans while expanding, so `\expanded{{#1\iffalse}}\fi …}`
             // passes the `}` a test skips (expl3's key paths).
             P::Expanded => {
-                if self.scan_left_brace() {
+                if self.open_text() {
                     let result = self.scan_expanded_body(false);
                     self.push_tokens(Rc::from(result));
                 }
@@ -338,15 +338,10 @@ impl Machine<'_> {
                 }
             }
             P::LastNamedCs => {
-                let sym = match self.last_named_cs {
-                    Some(sym) => sym,
-                    None => {
-                        let relax = self.intern(&format!("{}relax", crate::engine::tex::FROZEN));
-                        self.env.set(relax, Binding::builtin(Meaning::Primitive(Primitive::Relax)), true);
-                        relax
-                    }
-                };
-                self.unread(Token::new(Tok::Cs(sym), span));
+                // Before the first name it leaves nothing.
+                if let Some(sym) = self.last_named_cs {
+                    self.unread(Token::new(Tok::Cs(sym), span));
+                }
             }
             // tex.web § 1135: "Extra \endcsname", ignored.
             P::Endcsname => {
@@ -450,7 +445,7 @@ impl Machine<'_> {
                     && let Some(n) = &mut *self.natural
                 {
                     n.prev_depth = match value {
-                        Some(d) if d <= crate::engine::builtins::IGNORE_DEPTH => None,
+                        Some(crate::engine::builtins::IGNORE_DEPTH) => None,
                         d => Some(d.map_or(crate::engine::mode::Dim::ANY, crate::engine::mode::Dim::exact)),
                     };
                 }

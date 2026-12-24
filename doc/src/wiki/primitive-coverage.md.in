@@ -24,4 +24,6 @@ Five answers in the **how** column repeat over many rows. They are written out o
 
 A primitive that scans its operands and drops their effect with neither of the last two is a bug, not a fourth kind. satex never leaves a construct "unsupported" without a diagnostic ([Domains § Soundness invariant](domains.md#soundness-invariant)). Such cases are fixed, not documented.
 
+The small number behind a primitive is in how many contexts its answer is compared with the engine's (modes, alignments, expansion, prefixes, copies, ends of files, missing operands, category codes, edge values). [Its probe](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/probes.txt), [the contexts](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/contexts.txt) and [what runs before what](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/combinations.txt) are data, the engines' answers are kept beside them, and an exact primitive is compared for equality.
+
 {{primitives}}

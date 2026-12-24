@@ -451,14 +451,7 @@ impl Machine<'_> {
                 let text = value.render();
                 self.text_tokens(&text, span)
             }
-            None if matches!(
-                self.env.meaning(sym),
-                Meaning::Char(..) | Meaning::Primitive(Primitive::Relax | Primitive::Mode(_))
-            ) =>
-            {
-                self.the_nothing(Token::new(Tok::Cs(sym), span))
-            }
-            None => Vec::new(),
+            None => self.the_nothing(Token::new(Tok::Cs(sym), span)),
         }
     }
 

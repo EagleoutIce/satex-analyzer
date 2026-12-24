@@ -1,0 +1,137 @@
+% The contexts of tests/it/compliance_matrix.rs, each crossed with every probe: `TAG FLAGS :: LINE` or `TAG FLAGS :: LINE :: FILE`.
+% `%B%` is the probe's body, `%A%` and `%Z%` what stands before and after the primitive's first use, `%BB%` the body as a
+% replacement text (`##`), `%FILE%` a file holding FILE, `%W%` where the witnesses are read (else at the line's end).
+% FLAGS: `widen` satex may lose precision here, `outside` the answer is not made on the line, `as=X` the body spells the
+% primitive X, `I=`, `S=`, `T=`, `N=`, `D=` fill the body's operands (then only bodies
+% with one of them run; `_` is a space), `seeds` one engine run per random seed, `own` the case needs a document of its own,
+% `all` every primitive runs it, not three of each kind in turns.
+
+plain all :: %B%
+meaning all :: \edef\zR{[\meaning\cs]}
+
+% What TeX does before it: the group, the path, the value, the source of the tokens, the mode.
+undecided widen :: \ifnum%R% 1=0 %B%\else\def\zR{no}\fi
+globaldefs :: \begingroup\globaldefs=1 %B%\endgroup
+group outside :: \begingroup%B%\endgroup
+file :: \input %FILE% :: %B%
+expansion :: \def\zm{%BB%}\zm
+argument :: \def\zm#1#2{#2}\zm{x}{%B%}
+rescan :: \scantokens{%B%}
+unexpanded :: \edef\zm{\unexpanded{%B%}}\zm
+toks :: \toks9={%B%}\the\toks9
+everyhbox outside :: \everyhbox={%B%}\setbox1=\hbox{}
+lowercase :: \lowercase{%B%}
+skipped :: \iffalse%B%\fi\ifcase1 %B%\or\def\zR{or}\else%B%\fi
+hmode :: \setbox1=\hbox{%B%%W%}
+vmode :: \setbox1=\vbox{%B%%W%}
+math :: \setbox1=\hbox{$%B%%W%$}
+display :: \setbox1=\vbox{\hsize=100pt \noindent$$%B%%W%$$}
+subformula :: \setbox1=\hbox{$A^{%B%%W%}$}
+leftright :: \setbox1=\hbox{$\left(%B%%W%\right)$}
+cell :: \setbox1=\vbox{\halign{#&#\cr A&%B%%W%\cr}}
+column :: \setbox1=\hbox{\valign{#\cr%B%%W%\cr}}
+preamble :: \setbox1=\vbox{\halign{%B%%W%#\cr A\cr}}
+firstcell :: \setbox1=\vbox{\halign{#\cr %B%%W%\cr}}
+noalign :: \setbox1=\vbox{\halign{#\cr A\cr\noalign{%B%%W%}}}
+insert :: \insert100{%B%%W%}
+discretionary :: \setbox1=\hbox{\discretionary{%B%%W%}{}{}}
+output own :: \output={\global\setbox1=\box255 %B%%W%\global\deadcycles=0 }\hbox{}\penalty-10000 
+
+% As the tokens another primitive reads.
+edef :: \edef\zc{%B%}
+csname :: \expandafter\let\expandafter\zc\csname%B%\endcsname
+number :: \edef\zc{\number%B%}
+the :: \edef\zc{\the%B%}
+count :: \count9=%B%\edef\zc{\the\count9}
+dimen :: \dimen9=%B%\edef\zc{\the\dimen9}
+glue :: \skip9=%B%\edef\zc{\the\skip9}
+tokens :: \toks9=%B%\edef\zc{\the\toks9}
+setbox :: \setbox9=%B%\edef\zc{\the\wd9}
+write outside :: \immediate\write9{%B%}
+ifx :: %A%\ifx\cs\relax\def\zc{T}\else\def\zc{F}\fi\ifx\relax\cs%Z%\def\zc{T}\else\def\zc{F}\fi
+if :: %A%\if A\cs%Z%\def\zc{T}\else\def\zc{F}\fi
+ifcat :: %A%\ifcat\relax\cs%Z%\def\zc{T}\else\def\zc{F}\fi
+ifnum :: %A%\ifnum1<\cs%Z%\def\zc{T}\else\def\zc{F}\fi
+ifdefined :: \ifdefined\cs\def\zc{T}\else\def\zc{F}\fi%B%
+string :: \edef\zc{\string\cs\noexpand\cs\expandafter\string\csname\expandafter\gobble\string\cs\endcsname}%B%
+expandafter :: %A%\expandafter\relax\cs%Z%
+expandnext :: %A%\expandafter\cs%Z%
+noexpand :: %A%\noexpand\cs%Z%
+afterassignment :: \def\zw{\edef\zc{\meaning\zR,\the\inputlineno}}%A%\afterassignment\zw\cs%Z%
+aftergroup outside :: \begingroup\aftergroup\relax%B%\aftergroup\zempty\endgroup
+futurelet :: %A%\futurelet\zc\zempty\cs%Z%
+
+% Behind a prefix, wanted or not.
+global :: %A%\global\cs%Z%
+long :: %A%\long\cs%Z%
+outer :: %A%\outer\cs%Z%\begingroup\endgroup 
+protected :: %A%\protected\cs%Z%
+immediate :: %A%\immediate\cs%Z%
+unless :: %A%\unless\cs%Z%
+
+% Under another name.
+let as=\zc :: \let\zc=\cs %B%
+named as=\csname_%M%\endcsname :: %B%
+active as=~ :: \catcode126=13 \let~=\cs %B%
+frozen as=\zc :: \let\zc=\cs \let\cs=\relax %B%\let\cs=\zc 
+
+% At an end: the file's, with the operands after it or none, or a conditional it leaves open.
+fileend :: %A%\input %FILE%%Z% :: \cs
+fileif :: \input %FILE%\fi :: \iftrue%B%
+everyeof :: \everyeof={\relax}\input %FILE%\relax :: %B%
+
+% Missing and malformed operands.
+bare outside :: {%A%\cs}
+relax outside :: {%A%\cs\relax}
+undefined outside :: {%A%\cs\zabsent}
+letter outside :: {%A%\cs X}
+minus outside :: {%A%\cs-\relax}
+equals outside :: {%A%\cs=\relax}
+empty outside :: {%A%\cs{}}
+par outside :: {%A%\cs\par}
+parameter outside :: {%A%\cs#}
+else outside :: {\iftrue%A%\cs\else\fi}
+huge outside :: {%A%\cs99999999999 }
+doubled outside :: {%A%\cs\cs}
+
+% Changed category codes and line ends.
+spaceother outside :: {\catcode32=12 \input %FILE% \relax} :: %B%
+spaceless outside :: {\catcode32=9 \input %FILE% \relax} :: %B%
+digitletter outside :: {\catcode55=11 \input %FILE% \relax} :: %B%
+equalsactive outside :: {\catcode61=13 \input %FILE% \relax} :: %B%
+lineend outside :: {\endlinechar=65 \input %FILE% \relax} :: %B%
+
+% The boundaries tex.web names: zero and its neighbours, the ends `scan_int` checks (§ 445), \maxdimen (§ 421),
+% the register and stream ranges (§ 433), the rounding of scaled points (§§ 448-460).
+0 all N=0 :: %B%
+1 all N=1 :: %B%
+-1 all N=-1 :: %B%
+15 all N=15 :: %B%
+16 all N=16 :: %B%
+255 all N=255 :: %B%
+256 all N=256 :: %B%
+32767 all N=32767 :: %B%
+2^30-1 all N=1073741823 :: %B%
+2^30 all N=1073741824 :: %B%
+2^31-1 all N=2147483647 :: %B%
+-2^31 all N=-2147483648 :: %B%
+-0 all N=-0 :: %B%
+0pt all D=0pt :: %B%
+1sp all D=1sp :: %B%
+-1sp all D=-1sp :: %B%
+halfsp all D=0.00000762939453125pt :: %B%
+belowhalfsp all D=0.0000076293945312pt :: %B%
+maxdimen all D=16383.99998pt :: %B%
+roundsover all D=16383.99999pt :: %B%
+toolarge all D=16384pt :: %B%
+toosmall all D=-16384pt :: %B%
+1073741823sp all D=1073741823sp :: %B%
+index0 I=0 S=0 T=0 :: %B%
+index15 I=15 S=15 T=15 :: %B%
+index16 I=16 :: %B%
+index255 I=255 :: %B%
+badstream S=99 :: %B%
+
+% Operands satex cannot know: a register in {0, 1}, and all of them drawn, the engine run once per seed.
+unpinned widen I=%R%1_ S=%R%1_ T=%R%1_ :: %B%
+random widen seeds I=\zI_ S=\zI_ T=\zI_ N=\zN_ D=\zD_ :: \edef\zI{%R%3 }\edef\zN{-%R%40 }\edef\zD{%R%900000sp }%B%

@@ -1,0 +1,349 @@
+% The probes of tests/it/compliance_matrix.rs: `KEY :: BODY`. KEY is `\name …` or a kind of
+% `builtins::Primitive` as Debug prints it, `*` for any text. A primitive's name lines win over its kind's lines.
+% BODY sets `\zR`. `\cs` is the primitive, `%I%` a register, `%S%` a stream, `%T%` a stream \read may take, `%N%` a number,
+% `%D%` a dimension, `%C%` a character. `h:`, `v:`, `m:` build BODY in an hbox, a vbox, a formula and read its size, the badness
+% and the list's tail. `!` gives the reason there is no probe.
+
+% Definitions and expansion.
+Def { expand: true* :: \cs\zq#1{[#1]a\noexpand\relax}\zq{x}\edef\zR{\meaning\zq}
+Def { expand: false* :: \cs\zq#1{[#1]a\relax}\zq{x}\edef\zR{\meaning\zq}
+Let { global: false, future: true } :: \cs\zq\relax\relax\edef\zR{\meaning\zq}
+Let * :: \cs\zq=\relax \edef\zR{\meaning\zq}
+Prefix(Global) :: \begingroup\cs\count%I%=%N% \endgroup\edef\zR{\the\count%I%}
+Prefix(Immediate) :: \cs\write9{im}\edef\zR{done}
+Prefix(*) :: \cs\def\zq#1{[#1]}\edef\zR{\meaning\zq}
+ExpandAfter :: \def\za{\zb}\def\zb{X}\edef\zR{[\cs\meaning\za]}
+NoExpand :: \def\za{X}\edef\zR{[\cs\za\za]}
+Csname :: \expandafter\def\cs zqq\endcsname{Y}\edef\zR{[\cs zqq\endcsname]}
+Endcsname :: \expandafter\def\csname zqq\cs{Y}\edef\zR{[\csname zqq\cs]}
+BeginCsname :: \edef\zR{[\cs zabsent\endcsname]}
+LastNamedCs :: \ifcsname relax\endcsname\edef\zR{[\expandafter\string\cs]}\fi
+Text(String) :: \edef\zR{[\cs\relax][\cs A]}
+Text(Meaning) :: \edef\zR{[\cs\relax][\cs\victim][\cs\zabsent][\cs\count]}
+Text(The) :: \count%I%=%N% \edef\zR{[\cs\count%I%][\cs\catcode`\@]}
+Text(Number) :: \edef\zR{[\cs%N%][\cs\count%I%]}
+Text(Roman) :: \edef\zR{[\cs1984][\cs0]}
+Text(Detokenize) :: \edef\zR{[\cs{\foo a \relax}]}
+Text(JobName) :: \edef\zR{[\cs]}
+Reinject :: \def\za{X}\edef\zR{[\cs{\za}]}
+ScanTokens * :: \cs{\def\zR{S}}
+Expanded :: \def\za{X}\edef\zR{[\cs{\za}]}
+
+% Conditionals.
+If(True) :: \cs\def\zR{T}\else\def\zR{F}\fi
+If(False) :: \cs\def\zR{T}\else\def\zR{F}\fi
+If(IfX) :: \def\za{x}\def\zb{x}\cs\za\zb\def\zR{T}\else\def\zR{F}\fi
+If(Defined) :: \cs\zabsent\def\zR{T}\else\def\zR{F}\fi
+If(Csname) :: \cs relax\endcsname\def\zR{T}\else\def\zR{F}\fi
+If(Num) :: \cs-%N%>0 \def\zR{T}\else\def\zR{F}\fi
+If(AbsNum) :: \cs-%N%>0 \def\zR{T}\else\def\zR{F}\fi
+If(Dim) :: \cs-%D%>0pt \def\zR{T}\else\def\zR{F}\fi
+If(AbsDim) :: \cs-%D%>0pt \def\zR{T}\else\def\zR{F}\fi
+If(Odd) :: \cs%N% \def\zR{T}\else\def\zR{F}\fi
+If(Chars) :: \cs AB\def\zR{T}\else\def\zR{F}\fi
+If(Catcodes) :: \cs AB\def\zR{T}\else\def\zR{F}\fi
+If(Case) :: \cs%N% \def\zR{a}\or\def\zR{b}\or\def\zR{c}\else\def\zR{d}\fi
+If(Eof) :: \openin%S%=zprobe \cs%S% \def\zR{T}\else\def\zR{F}\fi
+If(Box) :: \setbox%I%=\hbox{}\cs%I% \def\zR{T}\else\def\zR{F}\fi
+If(FontChar) :: \cs\nullfont 65 \def\zR{T}\else\def\zR{F}\fi\cs\zrm65 \def\zR{T}\fi
+If(Primitive) :: \cs\relax\def\zR{T}\else\def\zR{F}\fi
+If(Condition) :: \cs\iftrue\def\zR{T}\else\def\zR{F}\fi
+If(*) :: \cs\def\zR{T}\else\def\zR{F}\fi
+Else :: \iffalse\def\zR{A}\cs\def\zR{B}\fi
+Or :: \ifcase1 \def\zR{a}\cs\def\zR{b}\else\def\zR{c}\fi
+Fi :: \iftrue\def\zR{T}\cs
+Unless :: \cs\ifnum1=2 \def\zR{T}\else\def\zR{F}\fi
+BeginGroup :: \cs\count%I%=%N% \endgroup\edef\zR{\the\count%I%}
+EndGroup :: \begingroup\count%I%=%N% \cs\edef\zR{\the\count%I%}
+Defer(Group) :: \def\za{\def\zR{A}}\begingroup\cs\za\endgroup
+Defer(Assignment) :: \def\za{\def\zR{B}}\cs\za\count%I%=%N% 
+
+% Registers, parameters and codes.
+Register(Box) :: \setbox%I%=\hbox{}\setbox1=\cs%I% \edef\zR{\ifvoid%I% V\else N\fi\ifvoid1 V\else N\fi}
+Register(Dimen) :: \cs%I%=%D% \edef\zR{\the\cs%I%}
+Register(Skip) :: \cs%I%=%D% plus 1fil\edef\zR{\the\cs%I%}
+Register(MuSkip) :: \cs%I%=3mu\edef\zR{\the\cs%I%}
+Register(Toks) :: \cs%I%={ab}\edef\zR{\the\cs%I%}
+Register(*) :: \cs%I%=%N% \edef\zR{\the\cs%I%}
+RegisterDef(*) :: \cs\zq=%N% \edef\zR{\meaning\zq}
+FontDef :: \cs\zq=cmr10 \edef\zR{\fontname\zq,\meaning\zq}
+FontIdent(*) :: \edef\zR{\fontname\cs,\meaning\cs}
+OpenIn :: \cs%S%=zprobe \edef\zR{\ifeof%S% E\else N\fi}
+CloseIn :: \openin%S%=zprobe \cs%S% \edef\zR{\ifeof%S% E\else N\fi}
+Read :: \openin%T%=zprobe \cs%T% to\zq \edef\zR{[\zq]}
+Command(ReadLine) :: \openin%T%=zprobe \cs%T% to\zq \edef\zR{[\zq]}
+Arith(Divide) :: \count%I%=6 \cs\count%I% by 2 \edef\zR{\the\count%I%}
+Arith(*) :: \count%I%=6 \cs\count%I% by 3 \edef\zR{\the\count%I%}
+IntegerParameter :: \cs=%N% \edef\zR{\the\cs}
+DimenParameter :: \cs=%D% \edef\zR{\the\cs}
+GlueParameter { mu: false } :: \cs=%D% plus 1fil minus 2pt \edef\zR{\the\cs}
+GlueParameter { mu: true } :: \cs=3mu plus 1fil \edef\zR{\the\cs}
+TokensParameter :: \cs={ab\relax}\edef\zR{[\the\cs]}
+CatcodeAssign :: \cs%C%=11 \edef\zR{\the\cs%C%,\the\cs`\B}
+CharCode(*) :: \cs%C%=%N% \edef\zR{\the\cs%C%,\the\cs`\B}
+CaseShift(Lower) :: \lccode`\B=`\c \cs{\def\zR{XBY}}
+CaseShift(Upper) :: \uccode`\b=`\C \cs{\def\zR{xby}}
+Expr(Count) :: \edef\zR{\the\cs 7*3/2\relax}
+Expr(Dimen) :: \edef\zR{\the\cs %D%*3/4\relax}
+Expr(Skip) :: \edef\zR{\the\cs %D% plus 2fil-3pt\relax}
+Expr(MuSkip) :: \edef\zR{\the\cs 3mu*3/2\relax}
+Special(BoxDimen) :: \setbox%I%=\hbox{}\cs%I%=%D% \edef\zR{\the\cs%I%}
+Special(ParShape) :: \cs=2 1pt 2pt 3pt 4pt \edef\zR{\the\cs,\the\parshapelength2}
+Special(Penalties) :: \cs=2 100 200 \edef\zR{\the\cs0,\the\cs1,\the\cs2}
+Special(CharClass) :: \cs%C%=3 \edef\zR{\the\cs%C%}
+Special(InterCharToks) :: \cs1 2={ab}\edef\zR{[\the\cs1 2]}
+Special(UCode { math: true, num: false }) :: \cs%C%=0 1 65 \edef\zR{\the\cs%C%}
+Special(UCode { math: false, num: false }) :: \cs%C%=1 65 \edef\zR{\the\cs%C%}
+Special(UCode *) :: \cs%C%=%N% \edef\zR{\the\cs%C%}
+Special(Direction { named: true }) :: \cs TRT \edef\zR{\the\cs}
+Special(Direction *) :: \cs1 \edef\zR{\the\cs}
+Special(BoxDirection { named: true }) :: \setbox%I%=\hbox{}\cs%I%=TRT \edef\zR{\the\cs%I%}
+Special(BoxDirection *) :: \setbox%I%=\hbox{}\cs%I%=1 \edef\zR{\the\cs%I%}
+Special(HjCode) :: \cs%C%=%N% \edef\zR{\the\cs%C%}
+Special(HyphenationMin) :: \cs=%N% \edef\zR{\the\cs}
+\Umathradicaldegreeraise :: \cs\textstyle=%N% \edef\zR{\the\cs\textstyle,\the\cs\crampedtextstyle,\the\cs\scriptstyle}
+\Umath*spacing :: \cs\textstyle=3mu plus 1fil \edef\zR{\the\cs\textstyle,\the\cs\crampedtextstyle,\the\cs\scriptstyle}
+Special(MathParam(*)) :: \cs\textstyle=%D% \edef\zR{\the\cs\textstyle,\the\cs\crampedtextstyle,\the\cs\scriptstyle}
+FontParam(Dimen) :: \cs1\nullfont=%D% \edef\zR{\the\cs1\nullfont}
+FontParam(CharCode(*)) :: \cs\zrm 65=5 \edef\zR{\the\cs\zrm 65,\the\cs\zrm 66}
+% The TFM's tag is read first: `A` has a lig/kern program, `B` none.
+FontParam(TagCode *) :: \edef\zA{\the\cs\zrm 65,\the\cs\zrm 66}\cs\zrm 66=5 \cs\zrm 97=-7 \edef\zR{\zA;\the\cs\zrm 66,\the\cs\zrm 97}
+FontParam(*) :: \cs\nullfont=%N% \edef\zR{\the\cs\nullfont}
+Command(FamilyFont) :: \cs0=\nullfont \edef\zR{\fontname\cs0}
+Command(SetBox) :: \cs%I%=\hbox{}\edef\zR{\ifvoid%I% V\else N\fi,\the\wd%I%}
+Command(UMathCharDef { num: false }) :: \cs\zq=0 1 65 \edef\zR{\meaning\zq}
+Command(UMathCharDef *) :: \cs\zq=%N% \edef\zR{\meaning\zq}
+Command(CombineToks(*)) :: \toks%I%={a}\cs%I%{b}\edef\zR{[\the\toks%I%]}
+Command(LetCharCode) :: \cs65=\relax \begingroup\lccode`\~=65 \lowercase{\endgroup\edef\zR{\meaning~}}
+
+% Files, streams and the terminal.
+Load(Input) :: \cs zin \edef\zR{[\zin]}
+Endinput :: \input zend \edef\zR{[\zend]}
+End :: ! ends the run: `end_stops_the_run` gives it documents of its own
+Message { error: false } :: \cs{hi}\edef\zR{done}
+Message { error: true } :: \errhelp={}\cs{hi}\edef\zR{done}
+Write :: \immediate\cs9{w}\edef\zR{done}
+Command(OpenOut) :: \immediate\cs5=zw \immediate\write5{x}\immediate\closeout5 \edef\zR{done}
+Command(CloseOut) :: \immediate\openout5=zw \immediate\cs5 \edef\zR{done}
+% `\errorstopmode` would ask the terminal at the next error: batch mode is put back.
+Command(Interaction(*)) :: \cs\edef\zR{\the\interactionmode}\batchmode
+Command(Token) :: \cs\relax\edef\zR{done}
+Command(Internal) :: \count%I%=%N% \cs\count%I% \edef\zR{done}
+Relax :: \cs\edef\zR{done}
+IgnoreSpaces :: \def\za{ }\cs\za\edef\zR{done}
+\showbox :: h:A\setbox3=\hbox{B}\cs3 V
+\showgroups \showifs \showlists :: h:A\cs V
+\showtokens :: h:A\cs{x\relax}V
+
+% Text and numbers the engine makes.
+Convert(MathCodePart(*)) :: \edef\zR{[\cs`A ]}
+Convert(NoBackend) :: \edef\zR{[\cs page ]}
+Convert(Assign { many: true }) :: \edef\zR{\cs{\count%I%=%N% }\the\count%I%}
+Convert(Assign *) :: \edef\zR{\cs\count%I%=%N% \the\count%I%}
+Convert(UniformDeviate) :: \edef\zR{[\cs 1]}
+Convert(Feedback) :: \edef\zR{[\cs lastobj]}
+Convert(FontName) :: \edef\zR{[\cs\nullfont][\cs\zrm]}
+Convert(FontId) :: \edef\zR{[\cs\nullfont]}
+Convert(StrCmp) :: \edef\zR{[\cs{ab}{ac}]}
+Convert(EscapeHex) :: \edef\zR{[\cs{AB}]}
+Convert(UnescapeHex) :: \edef\zR{[\cs{4142}]}
+Convert(EscapeString) :: \edef\zR{[\cs{a(b}]}
+Convert(EscapeName) :: \edef\zR{[\cs{a b}]}
+Convert(FileSize) :: \edef\zR{[\cs{zprobe.tex}]}
+Convert(FileModDate) :: \edef\zR{[\cs{zprobe.tex}]}
+Convert(FileDump) :: \edef\zR{[\cs offset 0 length 2 {zprobe.tex}]}
+Convert(MdFiveSum) :: \edef\zR{[\cs{abc}]}
+Convert(Match) :: \edef\zR{[\cs{b+}{abbbc}]}
+Convert(LastMatch) :: \edef\zR{[\pdfmatch{b+}{abbbc}][\cs0]}
+Convert(PdfFont*) :: \edef\zR{[\cs\zrm]}
+Convert(InsertHt) :: \edef\zR{[\cs 1]}
+Convert(ColorStackInit) :: \edef\zR{[\cs{0 g}]}
+Convert(Marks(*)) :: \edef\zR{[\cs0]}
+Convert(Primitive) :: \def\string{oops}\edef\zR{[\cs\string A]}
+Convert(Uchar { catcode: false }) :: \edef\zR{[\cs 65]}
+Convert(Uchar *) :: \edef\zR{[\cs 65 12]}
+Convert(PageRef) :: \pdfoutput=1 \edef\zR{[\cs1]}
+Convert(XFormName) :: \pdfoutput=1 \setbox3=\hbox{\vrule}\immediate\pdfxform3 \edef\zR{[\cs\pdflastxform]}
+Convert(ImageBBox) :: \pdfoutput=1 \immediate\pdfximage{zimage.png}\edef\zR{[\cs\pdflastximage 3]}
+Convert(MarginKern) :: \setbox3=\hbox{\zrm A}\edef\zR{[\cs3]}
+Convert(LeftMarginKern) :: \setbox3=\hbox{\zrm A}\edef\zR{[\cs3]}
+Convert(Xetex(*)) :: \font\zo="[lmroman10-regular.otf]" \edef\zR{[\cs\zo 1]}
+Convert(*) :: \edef\zR{[\cs]}
+LastItem(GroupLevel) :: \iftrue\edef\zR{[\the\cs\fi]}
+LastItem(GroupType) :: \iftrue\edef\zR{[\the\cs\fi]}
+LastItem(If*) :: \iftrue\edef\zR{[\the\cs\fi]}
+LastItem(Glue*) :: \skip%I%=%D% plus 2fil minus 3pt \edef\zR{[\the\cs\skip%I%]}
+LastItem(EtexGlueOrder *) :: \skip%I%=%D% plus 2fil minus 3pt \edef\zR{[\the\cs\skip%I%]}
+LastItem(MuToGlue) :: \muskip%I%=3mu plus 2fil \edef\zR{[\the\cs\muskip%I%]}
+LastItem(FontChar*) :: \edef\zR{[\the\cs\zrm 65 ]}
+LastItem(ParShape*) :: \parshape=2 1pt 2pt 3pt 4pt \edef\zR{[\the\cs2 ]}
+LastItem(PdfPageCount) :: \edef\zR{[\the\cs"zimage.pdf" ]}
+LastItem(Xetex(*)) :: \font\zo="[lmroman10-regular.otf]" \edef\zR{[\the\cs\zo 1 1 ]}
+LastItem(*) :: \edef\zR{[\the\cs]}
+
+% Horizontal and vertical material.
+\- :: h:\hyphenchar\zrm=45 A\cs B
+\  :: h:A\cs B
+\/ :: h:\zmi f\cs A\cs
+\char :: h:\cs65 \cs86 A\cs`\f\cs`\i
+\discretionary :: h:A\cs{B}{C}{DD}V
+\automaticdiscretionary \explicitdiscretionary :: h:A\cs V
+\noboundary :: h:\cs AV\cs
+\boundary \protrusionboundary :: h:A\cs%N% V
+\wordboundary :: h:A\cs V
+\leftghost \rightghost :: h:A\cs65 V
+\localleftbox \localrightbox :: h:\cs{B}V
+\XeTeXglyph :: h:\font\zo="[lmroman10-regular.otf]" \zo\cs%N% A
+\accent :: h:\cs18 A\cs94 a\cs%N% b\zmi\cs127 A\zrm\cs18\char65 \cs18 \kern3pt
+\leaders \gleaders :: h:\cs\hrule\hskip%D%\cs\hbox{A}\hskip 5pt plus 1fil
+\cleaders :: h:\cs\hbox{AB}\hskip%D%
+\xleaders :: v:\cs\vbox{\hbox{A}}\vskip%D%
+\lastbox :: \setbox%I%=\hbox{\zrm\hbox{A}\hbox to%D%{}\global\setbox2=\cs}\edef\zR{\the\wd%I%,\the\ht%I%;\the\wd2}
+\halign :: v:\cs{#\tabskip%D%&\hfil#\cr A&BB\cr AV\cr}
+\valign :: h:\cs{#\vfil\tabskip%D%&\hbox{#}\cr\hbox{A}&B\cr\noalign{\kern2pt}\hbox{BB}\cr}
+\alignmark :: v:\halign{\cs\cr A\cr}
+\aligntab :: v:\halign{#\cs[#]\cr A\cs B\cr}
+\noalign :: v:\halign{#\cr A\cr\cs{\kern%D%}B\cr}
+\cr :: v:\halign{#\cs A\cs}
+\crcr :: v:\halign{#\cs A\cr\cs}
+\omit :: v:\halign{[#]&#\cr\cs A&\cs B\cr}
+\span :: v:\halign{#&#\cr A\cs B\cr}
+\insert :: v:\hbox{A}\cs100{\hbox{B}\kern%D%}
+\vadjust :: h:A\cs{\kern%D%}
+\mark :: h:A\cs{x}
+\marks :: h:A\cs3{x}
+\clearmarks :: h:A\cs3 V
+\vsplit :: \setbox3=\vbox{\zrm\hbox{A}\penalty0\hbox{B}}\setbox%I%=\cs3 to%D%\edef\zR{\the\wd%I%,\the\ht%I%,\the\dp%I%;\the\ht3,\the\dp3,\the\badness}
+\pagediscards :: v:\cs
+\splitdiscards :: v:\savingvdiscards=1 \setbox3=\vbox{\hbox{A}\penalty0\kern%D%\hbox{B}}\setbox4=\vsplit3 to1pt \cs
+\shipout :: \setbox%I%=\hbox{\zrm A}\cs\box%I%\edef\zR{\ifvoid%I% V\else N\fi,\the\deadcycles}
+\beginL \beginR \endL \endR :: h:\TeXXeTstate=1 A\beginR B\endR\beginL C\endL
+\setlanguage :: h:A\cs3 B
+\hyphenation :: h:\cs{a-b}A
+\patterns :: h:\cs{a1b}A
+Typeset(Number) :: \setbox%I%=\hbox{\cs%N% }\edef\zR{\the\wd%I%}
+\kern :: \setbox%I%=\hbox{\cs%D% }\edef\zR{\the\wd%I%,\the\lastkern}
+\unskip \unkern \unpenalty :: \setbox%I%=\hbox{\kern3pt\cs}\edef\zR{\the\wd%I%}
+Mode(Box(HBox)) :: \setbox%I%=\cs to %D%{}\edef\zR{\the\wd%I%,\the\ht%I%,\the\dp%I%}
+Mode(Box(VBox)) :: \setbox%I%=\cs to %D%{}\edef\zR{\the\wd%I%,\the\ht%I%,\the\dp%I%}
+Mode(Box(VTop)) :: \setbox%I%=\cs to %D%{}\edef\zR{\the\wd%I%,\the\ht%I%,\the\dp%I%}
+Mode(Box(Copy)) :: \setbox%I%=\hbox{}\setbox1=\cs%I% \edef\zR{\ifvoid%I% V\else N\fi\ifvoid1 V\else N\fi}
+Mode(Horizontal(Unpackage *)) :: \setbox%I%=\hbox{}\setbox1=\hbox{\cs%I% }\edef\zR{\ifvoid%I% V\else N\fi,\the\wd1}
+Mode(Vertical(Unpackage *)) :: \setbox%I%=\vbox{}\setbox1=\vbox{\cs%I% }\edef\zR{\ifvoid%I% V\else N\fi,\the\ht1}
+Mode(Par) :: \cs\edef\zR{\ifhmode H\else\ifvmode V\else M\fi\fi,\ifinner I\else O\fi}
+Mode(StartPar *) :: \cs\edef\zR{\ifhmode H\else\ifvmode V\else M\fi\fi,\ifinner I\else O\fi}
+Mode(QuitVMode) :: \cs\edef\zR{\ifhmode H\else\ifvmode V\else M\fi\fi,\ifinner I\else O\fi}
+Mode(Horizontal(Glue)) :: \setbox%I%=\hbox{\cs%D% }\edef\zR{\the\wd%I%,\the\lastskip}
+Mode(Vertical(Glue)) :: \setbox%I%=\vbox{\cs%D% }\edef\zR{\the\ht%I%}
+Mode(Horizontal(Fil(*))) :: h:A\cs V
+Mode(Vertical(Fil(*))) :: v:\hbox{A}\cs
+Mode(*(Rule *)) :: \setbox%I%=\vbox{\cs height %D% width %D% }\edef\zR{\the\ht%I%,\the\wd%I%}
+Mode(Shift { vertical: true }) :: h:\cs%D%\hbox{A}
+Mode(Shift *) :: v:\cs%D%\hbox{A}
+
+% Math.
+\displaystyle \textstyle \scriptstyle \scriptscriptstyle :: m:A\cs A^A
+\crampeddisplaystyle \crampedtextstyle \crampedscriptstyle \crampedscriptscriptstyle :: m:A\cs A^A
+\mathchoice :: m:\cs{A}{BB}{C}{D}^{\cs{A}{BB}{C}{DDD}}
+\vcenter :: m:\cs{\hbox{A}\kern3pt}
+\left :: m:\cs(A\over B\right)
+\middle :: m:\left(A\cs/B\right.
+\right :: m:\left.A\cs)
+\Uleft :: m:\cs 2 40 A\Uright 2 41
+\Umiddle :: m:\Uleft 2 40 A\cs 2 41 B\Uright 2 41
+\Uright :: m:\Uleft 2 40 A\cs 2 41
+\mkern :: m:A\cs18mu B\cs-3mu
+\mskip :: m:A\cs18mu plus 2mu B^{A\cs18mu B}
+\nonscript :: m:A\cs\mskip18mu B^{A\cs\mskip18mu B}
+\eqno \leqno :: v:\hsize=100pt \noindent$$A\cs B$$
+\above :: m:{A\cs%D% B}
+\abovewithdelims :: m:{A\cs()%D% B}
+\atop \over :: m:{A\cs B}
+\atopwithdelims \overwithdelims :: m:{A\cs() B}
+\delimiter :: m:\cs"4162301 A
+\mathchar :: m:\cs"141 A
+\mathaccent :: m:\cs"17F A\cs"7016 f
+\radical :: m:\cs"270370 A
+\overline \underline :: m:\cs{A}B
+\mathord \mathop \mathbin \mathrel \mathopen \mathclose \mathpunct \mathinner :: m:A\cs{B}A
+\limits \nolimits \displaylimits :: m:\displaystyle\mathop{A}\cs^B_C
+\Umathchar \XeTeXmathchar :: m:\cs 0 1 65 A
+\Umathcharnum \XeTeXmathcharnum :: m:\cs%N% A
+\Umathaccent \XeTeXmathaccent :: m:\cs 0 1 127 A
+\Udelimiter \XeTeXdelimiter :: m:\cs 4 2 40 A
+\Uradical \XeTeXradical :: m:\cs 3 112{A}
+\Uroot :: m:\cs 3 112{B}{A}
+\Uoverdelimiter \Uunderdelimiter \Udelimiterover \Udelimiterunder :: m:\cs 3 122{A}
+\Uhextensible :: m:\cs width%D% 3 122 A
+\Uvextensible :: m:\cs height%D% 3 48 A
+\Ustack :: m:\cs{A\over B}
+\Uskewed :: m:{A\cs/ B}
+\Uskewedwithdelims :: m:{A\cs/() B}
+\Usuperscript \Usubscript :: m:A\cs{B}
+\Unosuperscript \Unosubscript :: m:A\cs{B}
+\Ustartmath :: h:\cs A\Ustopmath
+\Ustopmath :: h:\Ustartmath A\cs
+\Ustartdisplaymath :: v:\hsize=100pt \noindent\cs A\Ustopdisplaymath
+\Ustopdisplaymath :: v:\hsize=100pt \noindent\Ustartdisplaymath A\cs
+\mathoption :: m:\cs noitaliccompensation 1 A
+
+% The PDF: the list keeps its size and, but for a whatsit, its tail.
+\special :: h:A\cs{x}
+\pdfobj :: \pdfoutput=1 \immediate\cs{<<>>}\edef\zR{\ifnum\pdflastobj>0 T\else F\fi}
+\pdfrefobj :: h:\pdfoutput=1 \immediate\pdfobj{1}A\cs\pdflastobj
+\pdfextension :: h:\outputmode=1 A\cs literal{q}
+\pdfvariable :: \cs compresslevel=3 \edef\zR{\the\cs compresslevel}
+\pdfliteral :: h:\pdfoutput=1 A\cs{q}
+\pdfannot :: h:\pdfoutput=1 A\cs width%D%{/Subtype/Text}
+\pdfcolorstack :: h:\pdfoutput=1 A\cs0 push{0 g}
+\pdfdest :: h:\pdfoutput=1 A\cs name{a} xyz
+\pdfstartlink \pdfendlink :: h:\pdfoutput=1 \pdfstartlink goto name{a}A\pdfendlink
+\pdfstartthread \pdfendthread :: v:\pdfoutput=1 \pdfstartthread name{a}\hbox{A}\pdfendthread
+\pdfthread :: h:\pdfoutput=1 A\cs name{a}
+\pdfsave \pdfrestore :: h:\pdfoutput=1 \pdfsave A\pdfrestore
+\pdfsetmatrix :: h:\pdfoutput=1 A\cs{1 0 0 1}
+\pdffakespace \pdfinterwordspaceoff \pdfinterwordspaceon \pdfrunninglinkoff \pdfrunninglinkon \pdfsavepos :: h:\pdfoutput=1 A\cs
+\savepos :: h:A\cs
+\pdfsnaprefpoint :: h:\pdfoutput=1 A\cs
+\pdfsnapy :: v:\pdfoutput=1 \hbox{A}\cs%D% 
+\pdfsnapycomp :: v:\pdfoutput=1 \hbox{A}\cs%N% 
+\pdfcatalog \pdfinfo \pdfnames \pdftrailer \pdftrailerid \pdfmapfile \pdfmapline \pdfspacefont :: h:\pdfoutput=1 A\cs{}
+\pdfoutline :: h:\pdfoutput=1 A\cs goto name{a}{b}
+\pdfglyphtounicode :: h:A\cs{A}{0041}
+\pdfcopyfont \copyfont :: \cs\zq=\zrm \edef\zR{\fontname\zq,\meaning\zq}
+\letterspacefont :: \cs\zq=\zrm 100 \edef\zR{\fontname\zq,\meaning\zq}
+\pdffontattr \pdfincludechars :: h:\pdfoutput=1 A\cs\zrm{A}
+\pdffontexpand \expandglyphsinfont :: h:\cs\zss 20 20 5 A
+\pdfnoligatures \ignoreligaturesinfont :: h:\cs\zss\zss ffi
+\pdfnobuiltintounicode :: h:\pdfoutput=1 \cs\zrm A
+\setfontid :: h:\cs\fontid\zmi A
+\pdfsetrandomseed :: \cs%N% \edef\zR{\the\pdfrandomseed}
+\setrandomseed :: \cs%N% \edef\zR{\the\randomseed}
+\pdfresettimer \resettimer :: h:A\cs V
+\pdfxform :: \pdfoutput=1 \setbox%I%=\hbox{\vrule}\immediate\cs%I% \edef\zR{\ifvoid%I% V\else N\fi}
+\pdfrefxform :: h:\pdfoutput=1 \setbox3=\hbox{\vrule height3pt width2pt}\immediate\pdfxform3 A\cs\pdflastxform
+\pdfximage :: \pdfoutput=1 \immediate\cs{zimage.png}\edef\zR{\ifnum\pdflastximage>0 T\else F\fi}
+\pdfrefximage :: h:\pdfoutput=1 \immediate\pdfximage width%D%{zimage.png}A\cs\pdflastximage
+\saveboxresource :: \outputmode=1 \setbox%I%=\hbox{\vrule}\immediate\cs%I% \edef\zR{\ifvoid%I% V\else N\fi}
+\useboxresource :: h:\outputmode=1 \setbox3=\hbox{\vrule height3pt width2pt}\immediate\saveboxresource3 A\cs\lastsavedboxresourceindex
+\saveimageresource :: \outputmode=1 \immediate\cs{zimage.png}\edef\zR{\ifnum\lastsavedimageresourceindex>0 T\else F\fi}
+\useimageresource :: h:\outputmode=1 \immediate\saveimageresource width%D%{zimage.png}A\cs\lastsavedimageresourceindex
+\dviextension :: h:A\cs{x}
+\deferred :: h:A\cs\openout5=zw 
+\endlocalcontrol :: h:A\cs V
+\XeTeXdefaultencoding \XeTeXinputencoding :: \cs "utf8" \edef\zR{done}
+\XeTeXlinebreaklocale :: h:\cs "en" A
+\XeTeXpicfile :: h:A\cs "zimage.png" 
+\XeTeXpdffile :: h:A\cs "zimage.pdf" 
+
+% Lua.
+\directlua :: \cs{tex.count[%I%]=%N%}\edef\zR{\the\count%I%}
+\luaescapestring :: \edef\zR{[\cs{a"b\relax}]}
+\latelua :: h:A\cs{tex.count[7]=3}
+\lateluafunction :: h:A\cs1 
+\luafunction \luafunctioncall :: \directlua{lua.get_functions_table()[1]=function() tex.count[7]=3 end}\cs1 \edef\zR{\the\count7}
+\luabytecode \luabytecodecall :: \directlua{lua.bytecode[1]=function() tex.count[7]=3 end}\cs1 \edef\zR{\the\count7}
+\luadef :: \directlua{lua.get_functions_table()[1]=function() tex.count[7]=3 end}\cs\zq=1 \zq\edef\zR{\the\count7}
+\initcatcodetable :: \cs3 \begingroup\catcodetable3 \xdef\zR{\the\catcode64,\the\catcode123}\endgroup
+\savecatcodetable :: \catcode64=11 \cs3 \catcode64=12 \begingroup\catcodetable3 \xdef\zR{\the\catcode64}\endgroup
+\catcodetable :: \savecatcodetable3 \begingroup\cs3 \catcode64=13 \endgroup\edef\zR{\the\catcode64,\the\cs}

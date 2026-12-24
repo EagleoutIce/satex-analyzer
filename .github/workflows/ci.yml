@@ -229,14 +229,6 @@ jobs:
         if: matrix.shard == 'compliance'
         run: target/ci/satex-doc --check
 
-      # The known-divergence ledger: fails on purpose while any of its ~61
-      # entries is open.  Reported here as its own shard, non-blocking, so
-      # the count is visible on every run without turning the job red.
-      - name: Compliance ledger (known-red, non-blocking)
-        if: matrix.shard == 'compliance'
-        continue-on-error: true
-        run: bash scripts/ci-test.sh compliance
-
       # The known-red tests: the shards leave them out (an open one may hang), here they run
       # time-boxed and non-blocking, and one that passes now is named.
       - name: Known reds (non-blocking)
@@ -388,13 +380,10 @@ jobs:
           SATEX_REQUIRE_TEX: '1'
         run: "bash scripts/ci-test.sh quick differential::"
 
-      - name: Compliance ledger (known-red, non-blocking)
+      - name: The engines' stored answers
         if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         shell: bash
-        continue-on-error: true
-        env:
-          SATEX_REQUIRE_TEX: '1'
-        run: cargo test --locked --profile ci --no-fail-fast --test it -- 'compliance_matrix::'
+        run: cargo test --locked --profile ci --no-fail-fast --test it -- 'compliance_matrix::satex_answers'
 
   passed:
     name: Mark the tree as passed
@@ -412,7 +401,7 @@ jobs:
           path: passed
           retention-days: 30
 
-  # Release tier: older TeX Live versions and the full compliance cross product.
+  # Release tier: older TeX Live versions, whose engines answer the compliance cases.
   full-linux:
     name: Full ubuntu-latest ${{ matrix.tl }} (${{ matrix.shard }})
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
@@ -473,22 +462,13 @@ jobs:
           SATEX_REQUIRE_TEX: '1'
         run: bash scripts/ci-test.sh lib
 
-      # Default (~11s) on every version, for visibility of version-specific
-      # divergences.  The full cross product (~90s) only on the current
-      # version, per the brief: exactly one cell carries it.
-      - name: Compliance ledger, default (known-red, non-blocking)
-        if: matrix.shard == 'compliance' && matrix.tl != 'current'
+      # Each version's own engines answer every case. Where the version is not the stored answers', satex is held
+      # to what these engines say.
+      - name: The engines answer the compliance cases (non-blocking)
+        if: matrix.shard == 'compliance'
         continue-on-error: true
         env:
           SATEX_REQUIRE_TEX: '1'
-        run: bash scripts/ci-test.sh compliance
-
-      - name: Compliance ledger, full cross product (known-red, non-blocking)
-        if: matrix.shard == 'compliance' && matrix.tl == 'current'
-        continue-on-error: true
-        env:
-          SATEX_REQUIRE_TEX: '1'
-          SATEX_COMPLIANCE: full
         run: bash scripts/ci-test.sh compliance
 
   lint:

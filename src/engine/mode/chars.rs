@@ -289,7 +289,7 @@ impl Machine<'_> {
                 | S::CopyFont { .. }
                 | S::FontExpand
                 | S::ReadLine
-                | S::Font
+                | S::Font { .. }
                 | S::FontText
                 | S::PdfCatalog
                 | S::PdfOutline

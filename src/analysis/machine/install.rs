@@ -316,7 +316,9 @@ impl<'a> Machine<'a> {
     /// `\ifpdf` and driver test builds on.
     pub(super) fn install_output(&mut self) {
         let output = self.out.plugins.output;
-        let value = crate::engine::value::Value::Int(output.pdfoutput());
+        // INITEX starts at 0. A format's files, or the settings here, ask for PDF.
+        let format = self.out.plugins.kernel != crate::plugins::Kernel::None;
+        let value = crate::engine::value::Value::Int(if format { output.pdfoutput() } else { 0 });
         for name in ["pdfoutput", "outputmode"] {
             let sym = self.intern(name);
             if self.env.is_defined(sym) {

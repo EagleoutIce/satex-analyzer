@@ -148,8 +148,10 @@ Integration tests live in `tests/it/<area>.rs`, one module per area, collected b
 `cargo test` links one test binary and libtest schedules every test across all cores instead of running one binary per module sequentially.
 CI splits the run into shards by module (`scripts/ci-test.sh`) to keep any one job under its time limit.
 
-`compliance_matrix` fails on purpose while its ledger of known divergences
-from TeX has entries. CI reports it without blocking.
+`compliance_matrix` puts every primitive in every context, and every kind of writer before every kind of reader, against what the engines answered.
+The cases are the lines of `tests/compliance/*.txt`, the answers are kept in `tests/compliance/answers`, so a run needs no TeX.
+After a change of the cases, `SATEX_COMPLIANCE=record scripts/t.sh the_stored_answers_are_the_engines` asks the installed engines again.
+`SATEX_COMPLIANCE_ALL=1` prints every disagreement, not three of each kind.
 
 ### Regression tests
 

@@ -439,7 +439,7 @@ impl Machine<'_> {
             RegKind::Skip | RegKind::MuSkip => {
                 self.scan_glue_hull(kind == RegKind::MuSkip).value(kind == RegKind::MuSkip)
             }
-            RegKind::Toks => Value::Toks(Rc::from(self.read_general_text())),
+            RegKind::Toks => Value::Toks(Rc::from(self.read_toks_value())),
             _ => self.scan_number().map_or_else(|| self.scanned_abs(false), Value::Int),
         };
         value::trap_zero_glue(value)
@@ -464,10 +464,37 @@ impl Machine<'_> {
         }
     }
 
+    /// [`Machine::scan_left_brace`] with § 403's recovery ([`Machine::insert_left_brace`]).
+    pub(super) fn open_text(&mut self) -> bool {
+        // § 473: from here on a file's end ends the text.
+        let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Absorbing);
+        let open = self.scan_left_brace()
+            || self.next_token().is_some_and(|token| self.insert_left_brace(token) && self.next_token().is_some());
+        self.scanner = outer;
+        open
+    }
+
+    /// tex.web § 403: "Missing { inserted" before `token`, which opens no text: the text goes up to an unmatched `}`.
+    /// Not where `token` is unknown and may be a `{`. `token` is to be read again.
+    fn insert_left_brace(&mut self, token: Token) -> bool {
+        self.unread(token);
+        let known = match token.tok {
+            Tok::Cs(sym) => !matches!(self.env.meaning(sym), Meaning::Unknown),
+            Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+            _ => false,
+        };
+        if known {
+            let text = "Missing { inserted: a text in braces is expected here".into();
+            self.diagnose(Severity::Warning, "missing-left-brace", token.span, text);
+            self.unread_uncounted(Token::new(Tok::Chr('{', Catcode::Begin), token.span));
+        }
+        known
+    }
+
     /// The text of `\message` and relatives (tex.web § 1279: `scan_toks` with `xpand`), as written and expanded.
     /// Expansion may take the text's `}` or make one that ends it early (§ 477): the rest stays to be read.
     pub(super) fn read_expanded_text(&mut self) -> Option<(Vec<Token>, Vec<Token>)> {
-        if !self.scan_left_brace() {
+        if !self.open_text() {
             return None;
         }
         let at = self.position_span();
@@ -477,6 +504,19 @@ impl Machine<'_> {
         self.push_tokens(raw.iter().copied().chain([end]).collect());
         // TeX reads the text once (§ 1279)
         Some((raw, self.reread_braced(|m| m.scan_expanded_body(false))))
+    }
+
+    /// What a token register or parameter is set to. tex.web § 1226 looks for it before `scan_toks` starts
+    /// absorbing, so unlike `\message{…}`'s text it may stand behind the end of a file.
+    pub(crate) fn read_toks_value(&mut self) -> Vec<Token> {
+        loop {
+            let Some(token) = self.next_non_blank_x_token() else { break };
+            if !token.cs().is_some_and(|sym| self.env.meaning(sym).is_relax()) {
+                self.unread(token);
+                break;
+            }
+        }
+        self.read_general_text()
     }
 
     pub fn read_general_text(&mut self) -> Vec<Token> {
@@ -536,27 +576,13 @@ impl Machine<'_> {
                             return Vec::new();
                         }
                     }
-                    _ => return self.text_without_brace(token),
+                    _ if self.insert_left_brace(token) => {}
+                    _ => return vec![self.unknown_text(Unk::Any, token.span)],
                 },
-                _ => return self.text_without_brace(token),
+                _ if self.insert_left_brace(token) => {}
+                _ => return vec![self.unknown_text(Unk::Any, token.span)],
             }
         }
-    }
-
-    /// tex.web § 403: "Missing { inserted" before `token`, which opens no text. What TeX then takes
-    /// up to an unmatched `}` is unknown here.
-    fn text_without_brace(&mut self, token: Token) -> Vec<Token> {
-        self.unread(token);
-        let known = match token.tok {
-            Tok::Cs(sym) => !matches!(self.env.meaning(sym), Meaning::Unknown),
-            Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
-            _ => false,
-        };
-        if known {
-            let text = "Missing { inserted: a text in braces is expected here".into();
-            self.diagnose(Severity::Warning, "missing-left-brace", token.span, text);
-        }
-        vec![self.unknown_text(Unk::Any, token.span)]
     }
 
     /// The lists a join left a token register, as one token standing for them all ([`Machine::one_of`]), still

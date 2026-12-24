@@ -6,9 +6,8 @@
 #   scripts/ci-test.sh reds     the known-red tests, at most ${REDS_SECONDS:-1200} s
 #   scripts/ci-test.sh quick <filters>   the given modules, without the doc feature
 # Tests are dealt longest first onto the least loaded shard by the seconds in
-# tests/times.txt, so the shards end together.  The compliance ledger fails on
-# purpose while it has open entries, so it is a shard of its own, reported
-# non-blocking; being short, it also runs the unit tests (`lib`), blocking.
+# tests/times.txt, so the shards end together. `compliance` asks the installed
+# engines every case of compliance_matrix.
 # A shard fails on any failing test; the ones tests/known-red.txt lists run
 # only in `reds` (non-blocking, time-boxed: an open one may hang), where one
 # that passes is named so the list shrinks.  A red that ends the test binary (stack overflow,
@@ -81,7 +80,7 @@ if [[ "${1-}" == quick ]]; then
 fi
 if [[ "${1-}" == compliance ]]; then
     set -x
-    it compliance_matrix::
+    it compliance_matrix::the_stored_answers_are_the_engines
     exit
 fi
 if [[ "${1-}" == reds ]]; then
@@ -109,7 +108,6 @@ mapfile -t tests < <(
             FILENAME == "tests/slow.txt" { slow[$0] = 1; next }
             FILENAME == "tests/known-red.txt" || FILENAME == "/dev/fd/3" { red[$0] = 1; next }
             $0 in red { next }
-            /^compliance_matrix::/ { next }
             { print ($0 in t ? t[$0] : ($0 in slow ? 60 : 1)), $0 }
         ' tests/times.txt tests/slow.txt tests/known-red.txt /dev/fd/3 - 3<<<"$skipped"$'\n'"$tlreds" |
         LC_ALL=C sort -k1,1gr -k2,2 |

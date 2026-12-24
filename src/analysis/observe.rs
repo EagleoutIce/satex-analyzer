@@ -1893,11 +1893,6 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             }
             "object"
         }
-        // A token list parameter: `\pdfpageresources ⟨equals⟩ ⟨general text⟩`.
-        PdfOp::Resources => {
-            m.scan_keyword("=");
-            "resources"
-        }
         PdfOp::Special | PdfOp::Extension | PdfOp::Variable => "special",
     };
     let payload = m.read_general_text();
@@ -1915,7 +1910,7 @@ pub(crate) fn pdf_action(m: &mut Machine, payload: &[Token], span: Span) {
     }
 }
 
-fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) {
+pub fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) {
     // The engine expands the text when it writes it (pdfTeX manual,
     // `\pdfliteral`), which for a literal inside a box is at shipout.
     let expanded = m.expand_tokens(payload.into());

@@ -864,10 +864,15 @@ impl Natural {
         }
     }
 
+    /// The `\prevdepth` interline glue is measured from: none at `ignore_depth` or less (tex.web § 679).
+    pub fn above(&self) -> Option<Dim> {
+        self.prev_depth.filter(|d| d.hi > crate::engine::builtins::IGNORE_DEPTH)
+    }
+
     /// tex.web § 679 `append_to_vlist`: the interline glue above a box of
     /// height `h`, none after `ignore_depth` (`None`).
     fn interline_glue(&self, h: Dim, skips: Option<Interline>) -> Dim {
-        match (self.prev_depth, skips) {
+        match (self.above(), skips) {
             (None, _) => Dim::exact(0),
             (Some(d), Some(skips)) => skips.distance(d, h).reduced_by(d).reduced_by(h),
             (Some(_), None) => Dim::ANY,

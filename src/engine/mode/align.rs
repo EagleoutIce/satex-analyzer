@@ -16,6 +16,17 @@ impl Machine<'_> {
                 }
                 _ => self.append_item(Item::Unknown),
             },
+            // xetex.web: "Cannot use \XeTeXglyph with …; not a native platform font", and the number is not read.
+            Material::Glyph => match self.current_font().and_then(|font| self.font_native(font)) {
+                Some(false) => {
+                    let text = "Cannot use \\XeTeXglyph with a font that is no OpenType or AAT font".into();
+                    self.diagnose(Severity::Warning, "illegal-in-mode", span, text);
+                }
+                _ => {
+                    self.scan_int();
+                    self.append_item(Item::Unknown);
+                }
+            },
             // tex.web § 1110: `\unhbox` and `\unvbox` empty the register; `copy` does not.
             Material::Unpackage { take } => {
                 let n = self.scan_box_number();
@@ -423,7 +434,7 @@ impl Machine<'_> {
 
     /// A `\cr`, `\crcr`, `\span` or `\omit` primitive: its name.
     pub(super) fn align_primitive(&self, token: Token) -> Option<&str> {
-        let Tok::Cs(sym) = token.tok else { return None };
+        let sym = self.named(token)?;
         if self.env.meaning(sym) != Meaning::Primitive(Primitive::Command(crate::engine::builtins::Syntax::Nothing)) {
             return None;
         }
@@ -447,10 +458,7 @@ impl Machine<'_> {
         let outside = self.align_state;
         let ended = loop {
             let Some(t) = self.preamble_token() else { break false };
-            let meaning = match t.tok {
-                Tok::Cs(sym) => Some(self.env.meaning(sym)),
-                _ => None,
-            };
+            let meaning = self.named(t).map(|sym| self.env.meaning(sym));
             let tab = matches!(t.tok, Tok::Chr(_, Catcode::Tab))
                 || matches!(meaning, Some(Meaning::Primitive(Primitive::AlignTab) | Meaning::Char(_, Catcode::Tab)));
             let cr = matches!(self.align_primitive(t), Some("cr" | "crcr"));
@@ -740,10 +748,12 @@ impl Machine<'_> {
 
     /// An `&`, `\cr`, `\crcr` or `\span`: what ends a cell at `align_state` zero.
     pub(super) fn cell_ender(&self, token: Token) -> bool {
-        match token.tok {
-            Tok::Chr(_, Catcode::Tab) => true,
+        if matches!(token.tok, Tok::Chr(_, Catcode::Tab)) {
+            return true;
+        }
+        match self.named(token) {
             // Engine bookkeeping, as § 336's `\outer` check: not a read of the meaning.
-            Tok::Cs(sym) => match self.env.slot(sym).map(|b| &b.meaning) {
+            Some(sym) => match self.env.slot(sym).map(|b| &b.meaning) {
                 Some(Meaning::Char(_, Catcode::Tab) | Meaning::Primitive(Primitive::AlignTab)) => true,
                 Some(Meaning::Primitive(Primitive::Command(crate::engine::builtins::Syntax::Nothing))) => {
                     matches!(self.name(self.env.identity(sym)), "cr" | "crcr" | "span")
@@ -798,12 +808,11 @@ impl Machine<'_> {
         let Some(t) = self.next_nonblank_x_token() else { return };
         let end = match t.tok {
             Tok::Chr(_, Catcode::End) => true,
-            Tok::Cs(sym) => {
+            _ => self.named(t).is_some_and(|sym| {
                 matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::End))
                     || self.env.meaning(sym) == Meaning::Primitive(Primitive::Mode(ModeCmd::NoAlign))
                     || self.align_primitive(t) == Some("crcr")
-            }
-            _ => false,
+            }),
         };
         if end {
             self.unread(t);

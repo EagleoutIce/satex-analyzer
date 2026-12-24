@@ -1114,9 +1114,18 @@ impl Machine<'_> {
                 }
             }
             Special::HjCode | Special::HyphenationMin => {
-                let key = self.language_code(special, self.read_at)?;
-                let initial = if special == Special::HjCode { 0 } else { -1 };
-                Some(if self.engine_value_set(&key) { self.engine_value(&key) } else { Value::Int(initial) })
+                let (of, c) = self.language_code(special, self.read_at)?;
+                let key = format!("{of}.{c}");
+                Some(match c {
+                    _ if self.engine_value_set(&key) => self.engine_value(&key),
+                    -1 => Value::Int(-1),
+                    // texlang.c: a language given none reads `\lccode`.
+                    c if !self.engine_value_set(&format!("{of}.set")) => {
+                        let c = u32::try_from(c).ok().and_then(char::from_u32).unwrap_or('\0');
+                        self.char_code_known(CodeTable::Lower, c).map_or(Value::Unknown, Value::Int)
+                    }
+                    _ => Value::Int(0),
+                })
             }
             Special::Direction { named } => Some(self.direction_value(by, named)),
             Special::BoxDirection { named } => Some(self.box_direction(named)),
@@ -1144,14 +1153,23 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web § 1248 takes the room for all `count` lines before it reads the first: too many end the run.
+    fn shape_fits(&mut self, count: i64) -> bool {
+        let fits = usize::try_from(count).is_ok_and(|n| n < self.cfg.limits.held_tokens);
+        if !fits {
+            self.halt_capacity("main memory");
+        }
+        fits
+    }
+
     /// Where a code by language is kept, its character scanned.
-    fn language_code(&mut self, special: Special, span: Span) -> Option<String> {
+    fn language_code(&mut self, special: Special, span: Span) -> Option<(String, i64)> {
         let c = match special {
             Special::HjCode => self.scan_named(Names::Char, span)?,
             _ => -1,
         };
         let language = self.intern("language");
-        Some(format!("hj.{}.{c}", self.env.value(language).as_int()?))
+        Some((format!("hj.{}", self.env.value(language).as_int()?), c))
     }
 
     /// textoken.c `immediate_assignment_code`: the next command, or all up to `}`, run if they
@@ -1204,7 +1222,12 @@ impl Machine<'_> {
                 self.prefixes = Default::default();
                 self.set_engine("hyph.lost", Value::Unknown, true);
                 match key {
-                    Some(key) => self.set_engine(&key, value, true),
+                    Some((of, c)) => {
+                        self.set_engine(&format!("{of}.{c}"), value, true);
+                        if special == Special::HjCode {
+                            self.set_engine(&format!("{of}.set"), Value::Int(1), true);
+                        }
+                    }
                     None => self.note_gap("unknown-language-code", by, span),
                 }
             }
@@ -1235,6 +1258,9 @@ impl Machine<'_> {
                         "\\parshape was given a number satex could not pin down: its lines are unknown, and the dimensions written after it were read as them".into(),
                     );
                 };
+                if !self.shape_fits(lines) {
+                    return;
+                }
                 // Lines past `limits.parshape_lines` are read, not kept; a count the
                 // budgets stop before its end leaves the shape unknown.
                 let kept = i64::from(self.limits.parshape_lines);
@@ -1302,7 +1328,7 @@ impl Machine<'_> {
             Special::InterCharToks => {
                 let [a, b] = [0; 2].map(|_| self.scan_named(Names::CharClass, span));
                 self.scan_optional_equals();
-                let toks = self.read_general_text();
+                let toks = self.read_toks_value();
                 let global = self.take_global();
                 match (a, b) {
                     (Some(a), Some(b)) => {
@@ -1329,9 +1355,16 @@ impl Machine<'_> {
                         format!("\\{name} was given a number satex could not pin down, so its penalties were not read"),
                     );
                 };
+                if !self.shape_fits(count) {
+                    return;
+                }
                 for k in 1..=count {
                     let value = self.scan_int().map_or(Value::Unknown, Value::Int);
                     self.set_engine(&format!("{name}.{k}"), value, global);
+                    self.out.steps += 1;
+                    if self.over_budget() || self.cutting() {
+                        return self.weaken_engine(&format!("{name}."), global);
+                    }
                 }
                 self.set_engine(&format!("{name}.count"), Value::Int(count), global);
             }
@@ -2436,7 +2469,7 @@ impl Machine<'_> {
             }
             Primitive::TokensParameter => {
                 self.scan_optional_equals();
-                let mut toks = self.read_general_text();
+                let mut toks = self.read_toks_value();
                 let by = self.env.identity(by);
                 // tex.web § 1226: the output routine is stored inside its
                 // own brace pair, so `\the\output` shows it braced and
@@ -2445,6 +2478,10 @@ impl Machine<'_> {
                     let at = toks.first().map_or(span, |t| t.span);
                     toks.insert(0, Token::new(Tok::Chr('{', Catcode::Begin), at));
                     toks.push(Token::new(Tok::Chr('}', Catcode::End), toks.last().map_or(span, |t| t.span)));
+                }
+                // Its `/Properties` name what marked content refers to.
+                if self.name(by) == "pdfpageresources" {
+                    crate::analysis::observe::record_pdf(self, &toks, "resources", span);
                 }
                 self.assign_value(by, Value::Toks(Rc::from(toks)), span);
             }
@@ -2655,16 +2692,17 @@ impl Machine<'_> {
             }
             Syntax::GeneralText => {
                 let text = self.read_general_text();
-                let name = self.name(by);
-                let patterns = name == "patterns";
+                if self.name(self.env.identity(by)) == "pdfsetmatrix" {
+                    crate::analysis::observe::set_matrix(self, &text);
+                }
+            }
+            Syntax::Hyphenation { patterns } => {
+                let text = self.read_general_text();
                 // tex.web § 1252: only INITEX loads patterns.
                 if patterns && !self.reading_format() && !self.out.plugins.engine.has_luatex() {
                     self.mode_error(span, "Patterns can be loaded only by INITEX".into());
-                } else if patterns || name == "hyphenation" {
+                } else {
                     self.store_hyphenation(patterns, &text);
-                }
-                if self.name(self.env.identity(by)) == "pdfsetmatrix" {
-                    crate::analysis::observe::set_matrix(self, &text);
                 }
             }
             // `\marks`, the only command of this syntax.
@@ -2682,9 +2720,9 @@ impl Machine<'_> {
                 self.read_general_text();
             }
             // `\pdfnoligatures`, `\ignoreligaturesinfont`: what a word then measures is not followed.
-            Syntax::Font => match self.scan_font_ident() {
+            Syntax::Font { ligatures } => match self.scan_font_ident() {
                 Some(0) => {}
-                Some(_) if !self.name(self.env.identity(by)).contains("ligatures") => {}
+                Some(_) if !ligatures => {}
                 Some(font) => self.set_font_field(font, Key::Static("letterspace"), Value::Unknown),
                 None => self.note_gap("unknown-font", by, span),
             },
@@ -2778,6 +2816,7 @@ impl Machine<'_> {
             }
             Syntax::CopyFont { amount } => {
                 let Some(name_cs) = self.read_r_token() else { return };
+                self.scan_optional_equals();
                 let font = self.scan_font_ident();
                 let amount = amount.then(|| self.scan_int());
                 // pdftex.web `letter_space_font`: each width grows by the TFM quad
@@ -2825,8 +2864,9 @@ impl Machine<'_> {
                     return;
                 };
                 let meaning = Meaning::Register(RegKind::UMathChar, code as u16);
+                let global = self.prefixes.global;
                 self.define(name, meaning, by, DefMode::Declare, span);
-                self.env.set_value(name, Value::Int(code), true);
+                self.env.set_value(name, Value::Int(code), global);
             }
             Syntax::SetFontId => {
                 let font = self.scan_int();
@@ -3162,6 +3202,7 @@ impl Machine<'_> {
     /// e-TeX's `\readline⟨n⟩to⟨cs⟩` (etex_man § 3.2): the line as characters
     /// of category 12, a space as 10, with the `\endlinechar` at its end.
     fn read_line_verbatim(&mut self, by: Sym, span: Span) {
+        (self.prefixes.long, self.prefixes.outer, self.prefixes.protected) = (false, false, false);
         let stream = self.scan_int();
         self.scan_keyword("to");
         let Some(name) = self.read_r_token() else { return };

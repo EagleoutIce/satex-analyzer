@@ -2025,7 +2025,20 @@ fn display_primitive(name: &str) -> String {
 
 /// Every primitive `src/engine/builtins.rs` registers, by the engine that adds it, with `builtins::verdict`'s
 /// judgment. Runs `initial_meanings` in-process, so it never goes stale.
+/// In how many contexts `tests/compliance` holds an engine's answer for each primitive.
+fn tested_contexts() -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for engine in ["pdftex", "xetex", "luatex"] {
+        let text = fs::read_to_string(format!("tests/compliance/answers/{engine}.txt")).unwrap_or_default();
+        // `:⟨cases⟩ TAB \\⟨primitive⟩`. The other groups are combinations.
+        let groups = text.lines().filter_map(|l| l.strip_prefix(':')?.split_once("\t\\"));
+        out.extend(groups.map(|(cases, name)| (name.to_string(), cases.to_string())));
+    }
+    out
+}
+
 fn primitives_table() -> Result<String, String> {
+    let tested = tested_contexts();
     let mut it = Interner::default();
     let core_table = builtins::initial_meanings(&mut it, Engine::Tex);
     let pdftex_table = builtins::initial_meanings(&mut it, Engine::PdfTeX);
@@ -2080,7 +2093,10 @@ fn primitives_table() -> Result<String, String> {
         let mut alike: Vec<(String, Vec<String>)> = Vec::new();
         for (name, p) in map {
             total += 1;
-            let display = display_primitive(name);
+            let mut display = display_primitive(name);
+            if let Some(cases) = tested.get(name) {
+                let _ = write!(display, " <sub>{cases}</sub>");
+            }
             if let Some(reason) = bugs.get(name.as_str()) {
                 bug_notes.push((name.clone(), (*reason).to_string()));
                 let _ = writeln!(rows, "| {display} | known bug | Not modeled soundly, see below |");

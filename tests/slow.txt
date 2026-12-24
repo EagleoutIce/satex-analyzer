@@ -14,7 +14,7 @@ classes::beamer
 colors::beamers_color_lookups_are_no_undefined_colours
 compile::a_warm_engine_whose_build_directory_is_removed_still_ends
 compile::the_satex_build_equals_latexmk_across_edits
-compliance_matrix::error_recoveries_match_the_engine
+compliance_matrix::the_stored_answers_are_the_engines
 corpus::documented_sources::part_0
 corpus::documented_sources::part_1
 corpus::documented_sources::part_2

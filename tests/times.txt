@@ -279,16 +279,6 @@
 0.010 completions::install_writes_the_named_shell_file
 0.060 completions::the_command_tree_names_each_flag_with_its_help
 0.022 completions::version_hints_for_shells_without_completion
-3.780 compliance_matrix::end_stops_the_run
-20.896 compliance_matrix::error_recoveries_match_the_engine
-18.094 compliance_matrix::every_primitive_means_what_the_engine_says
-13.234 compliance_matrix::every_probed_primitive_behaves_like_the_engine
-6.473 compliance_matrix::every_probed_primitive_stays_sound_in_context
-0.000 compliance_matrix::known_divergences_are_open_bugs
-0.000 compliance_matrix::no_known_divergence_was_fixed
-8.724 compliance_matrix::numeric_primitives_agree_at_every_edge
-0.000 compliance_matrix::the_suite_skips_without_an_engine
-0.002 compliance_matrix::unprobed_primitives_are_listed_with_a_reason
 8.270 corpus::documented_sources::part_0
 8.270 corpus::documented_sources::part_1
 8.270 corpus::documented_sources::part_2

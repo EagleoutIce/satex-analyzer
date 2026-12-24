@@ -213,8 +213,7 @@ impl<'a> Machine<'a> {
                 P::Pdf(
                     crate::engine::builtins::PdfOp::Literal
                     | crate::engine::builtins::PdfOp::Special
-                    | crate::engine::builtins::PdfOp::Object
-                    | crate::engine::builtins::PdfOp::Resources,
+                    | crate::engine::builtins::PdfOp::Object,
                 )
                 | P::Command(
                     crate::engine::builtins::Syntax::PdfColorStack
@@ -298,13 +297,17 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The `\outer` macro `token` names. An active character met for the first time names none; it is not interned.
-    pub(crate) fn outer_name(&self, token: Token) -> Option<Sym> {
-        let name = match token.tok {
+    /// The name whose meaning `token` has. An active character met for the first time names none; it is not interned.
+    pub(crate) fn name_of(&self, token: Token) -> Option<Sym> {
+        match token.tok {
             Tok::Chr(c, Catcode::Active) => self.out.interner.lookup(&format!("{}{c}", crate::engine::tex::ACTIVE)),
             _ => token.cs(),
-        };
-        name.filter(|&sym| self.env.is_outer(sym))
+        }
+    }
+
+    /// The `\outer` macro `token` names.
+    pub(crate) fn outer_name(&self, token: Token) -> Option<Sym> {
+        self.name_of(token).filter(|&sym| self.env.is_outer(sym))
     }
 
     /// The same test on a meaning in hand. A name a join left with only non-expanding meanings (a font or `\relax`)

@@ -1,0 +1,561 @@
+% What one primitive writes and another reads, for tests/it/compliance_matrix.rs. A section `= NAME FLAGS :: JOIN` puts each `l`
+% line (`%L%`) before each `r` line (`%R%`): `MARK KEY :: TEXT`, KEY as in probes.txt (`-` no primitive), `\cs` the primitive.
+% Every kind on the left meets every kind on the right; the primitives of a kind take turns until each was used on its side.
+% A third field of an `l` line is what reads the state, `%Q%` on the right. `+ NAME` adds that section's `r` lines.
+% `exact`: satex may not be uncertain where both primitives are exact.
+
+% A number: what stores one or expands to one, and what scans one.
+= number exact :: %L%%R%
+l Register(Count) :: \cs9=7 :: \count9 
+l Register(Attribute) :: \cs9=7 :: \attribute9 
+l RegisterDef(Count) :: \cs\zq=9 \zq=7 :: \zq
+l RegisterDef(Attribute) :: \cs\zq=9 \zq=7 :: \zq
+l RegisterDef(Char) :: \cs\zq=65 :: \zq
+l RegisterDef(MathChar) :: \cs\zq=65 :: \zq
+l Command(UMathCharDef *) :: \cs\zq=0 0 65 :: \zq
+l IntegerParameter :: \cs=7 :: \cs
+l CharCode(*) :: \cs`\@=7 :: \cs`\@ 
+l CatcodeAssign :: \cs`\@=7 :: \cs`\@ 
+l Special(CharClass) :: \cs`\@=7 :: \cs`\@ 
+l Special(Penalties) :: \cs=2 100 200 :: \cs1 
+l Special(ParShape) :: \cs=1 1pt 2pt :: \cs
+l FontParam(CharCode(*)) :: \cs\zrm65=7 :: \cs\zrm65 
+l FontParam(HyphenChar) :: \cs\zrm=7 :: \cs\zrm
+l FontParam(SkewChar) :: \cs\zrm=7 :: \cs\zrm
+l Arith(*) :: \count9=14 \cs\count9 by 2 :: \count9 
+l Prefix(Global) :: \begingroup\cs\count9=7 \endgroup :: \count9 
+l OpenIn :: \cs3=zprobe \count9=\ifeof3 1\else7\fi :: \count9 
+l Load(Input) :: \count9=\cs zin 7 :: \count9 
+l Lua(Direct) :: \cs{tex.count[9]=7}:: \count9 
+l Lua(Direct) :: :: \cs{tex.sprint(7)} 
+l Def * :: \cs\zq{7} :: \zq 
+l Let * :: \count9=7 \cs\zq= \count \cs\zq=\count :: \zq9 
+l Csname :: \def\zq{7} :: \cs zq\endcsname 
+l BeginCsname :: \def\zq{7} :: \cs zq\endcsname 
+l LastNamedCs :: \def\zq{7}\setbox8=\hbox{\csname zq\endcsname} :: \cs 
+l ExpandAfter :: \def\zq#1{7} :: \cs\zq\relax 
+l NoExpand :: \def\zq{7} :: \cs\zq 
+l Text(Number) :: :: \cs7 
+l Text(Roman) :: :: \cs7 
+l Text(The) :: \count9=7 :: \cs\count9 
+l Text(Meaning) :: \def\zq{7} :: \cs7 
+l Text(String) :: :: \cs7 
+l Text(Detokenize) :: :: \cs{7} 
+l Text(JobName) :: :: 7\cs 
+l Reinject :: :: \cs{7} 
+l Expanded :: \def\zq{7} :: \cs{\zq} 
+l ScanTokens * :: :: \cs{7 }
+l If(Case) :: :: \cs1 6\or7\else8\fi 
+l If(True) :: :: \cs7\else8\fi 
+l If(False) :: :: \cs8\else7\fi 
+l If(Num) :: :: \cs1<2 7\else8\fi 
+l If(IfX) :: :: \cs\relax\relax7\else8\fi 
+l Unless :: :: \cs\iftrue8\else7\fi 
+l Expr(Count) :: :: \cs3+4\relax 
+l Expr(Dimen) :: :: \cs7sp\relax 
+l Convert(StrCmp) :: :: \cs{b}{a} 
+l Convert(FileSize) :: :: \cs{zprobe.tex} 
+l Convert(MdFiveSum) :: :: \cs{a} 
+l Convert(Match) :: :: \cs{a}{a} 
+l Convert(UniformDeviate) :: :: \cs1 
+l Convert(EtexRevision) :: :: 7\cs 
+l Convert(Uchar *) :: :: \cs`\7 12 
+l Convert(Assign *) :: :: \cs{\count9=1}7 
+l LastItem(GroupLevel) :: :: \cs
+l LastItem(GroupType) :: :: \cs
+l LastItem(IfLevel) :: :: \cs
+l LastItem(Badness) :: \setbox8=\hbox to1pt{} :: \cs
+l LastItem(InputLineNo) :: :: \cs
+l LastItem(EtexVersion) :: :: \cs
+l LastItem(GlueStretchOrder) :: :: \cs1pt plus1fil 
+l LastItem(ParShape*) :: \parshape1 1pt 2pt :: \cs1 
+l Register(Dimen) :: \cs9=7sp :: \dimen9 
+l Special(BoxDimen) :: \setbox9=\hbox{}\cs9=7sp :: \cs9 
+l Register(Skip) :: \cs9=7sp plus1fil :: \skip9 
+l DimenParameter :: \cs=7sp :: \cs
+l GlueParameter { mu: false } :: \cs=7sp plus1fil :: \cs
+l - :: :: `\A 
+l - :: :: "7F 
+l - :: :: '17 
+l - :: :: -\relax
+l - :: :: - - 7 
+l - :: :: \zabsent
+r Text(The) :: \edef\zR{\cs%Q%}
+r Text(Number) :: \edef\zR{\cs%Q%}
+r Text(Roman) :: \edef\zR{\cs%Q%}
+r Expr(Count) :: \edef\zR{\the\cs%Q%*3/2\relax}
+r Expr(Dimen) :: \edef\zR{\the\cs3sp*%Q%\relax}
+r Expr(Skip) :: \edef\zR{\the\cs1pt plus1fil*%Q%\relax}
+r Expr(MuSkip) :: \edef\zR{\the\cs1mu*%Q%\relax}
+r If(Num) :: \cs%Q%=7 \def\zR{T}\else\def\zR{F}\fi
+r If(AbsNum) :: \cs%Q%=7 \def\zR{T}\else\def\zR{F}\fi
+r If(Odd) :: \cs%Q%\relax\def\zR{T}\else\def\zR{F}\fi
+r If(Case) :: \cs%Q%\relax\def\zR{0}\or\def\zR{1}\else\def\zR{E}\fi
+r If(Dim) :: \cs%Q%sp=7sp\def\zR{T}\else\def\zR{F}\fi
+r If(Eof) :: \cs%Q%\relax\def\zR{T}\else\def\zR{F}\fi
+r If(Box) :: \setbox7=\hbox{}\cs%Q%\relax\def\zR{T}\else\def\zR{F}\fi
+r Register(Count) :: \cs8=-%Q%\edef\zR{\the\cs8}
+r Register(Attribute) :: \cs8=-%Q%\edef\zR{\the\cs8}
+r Register(Dimen) :: \cs8=%Q%sp\edef\zR{\the\cs8}
+r Register(Skip) :: \cs8=1pt plus%Q%fil\edef\zR{\the\cs8}
+r Register(MuSkip) :: \cs8=%Q%mu\edef\zR{\the\cs8}
+r Register(Toks) :: \cs%Q%={ab}\edef\zR{\the\cs7}
+r RegisterDef(*) :: \cs\zz=%Q%\edef\zR{\meaning\zz}
+r Command(UMathCharDef { num: false }) :: \cs\zz=0 0 %Q%\edef\zR{\meaning\zz}
+r IntegerParameter :: \cs=%Q%\edef\zR{\the\cs}
+r DimenParameter :: \cs=%Q%sp\edef\zR{\the\cs}
+r CharCode(*) :: \cs`\B=%Q%\edef\zR{\the\cs`\B}
+r Special(UCode *) :: \cs`\B=0 0 %Q%\edef\zR{\the\cs`\B}
+r FontParam(HyphenChar) :: \cs\zrm=%Q%\edef\zR{\the\cs\zrm}
+r Arith(Advance) :: \count8=1 \cs\count8 by%Q%\edef\zR{\the\count8}
+r Arith(Multiply) :: \count8=3 \cs\count8 by%Q%\edef\zR{\the\count8}
+r Arith(Divide) :: \count8=99 \cs\count8 by%Q%\edef\zR{\the\count8}
+r Convert(Uchar { catcode: false }) :: \edef\zR{[\cs%Q%]}
+r Command(SetBox) :: \cs%Q%=\hbox{}\edef\zR{\ifvoid7 V\else N\fi}
+r Mode(Horizontal(Char)) :: \setbox8=\hbox{\zrm\cs%Q%}\edef\zR{\the\wd8}
+r Typeset(Number) :: \setbox8=\hbox{\cs%Q%\xdef\zT{\the\lastpenalty}}\edef\zR{\zT}
+
+% A length or glue.
+= length exact :: %L%%R%
+l Register(Dimen) :: \cs9=7pt :: \dimen9 
+l Register(Skip) :: \cs9=7pt plus2fil minus3pt :: \skip9 
+l Register(MuSkip) :: \cs9=7mu plus2fil :: \muskip9 
+l Register(Count) :: \cs9=7 :: \count9 
+l RegisterDef(Dimen) :: \cs\zq=9 \zq=7pt :: \zq
+l RegisterDef(Skip) :: \cs\zq=9 \zq=7pt plus2fil :: \zq
+l RegisterDef(MuSkip) :: \cs\zq=9 \zq=7mu plus2fil :: \zq
+l DimenParameter :: \cs=7pt :: \cs
+l GlueParameter { mu: false } :: \cs=7pt plus2fil minus3pt :: \cs
+l GlueParameter { mu: true } :: \cs=7mu plus2fil :: \cs
+l Special(BoxDimen) :: \setbox9=\hbox{}\cs9=7pt :: \cs9 
+l Special(MathParam(*)) :: \cs\textstyle=7pt\relax :: \cs\textstyle
+l FontParam(Dimen) :: \cs2\zrm=7pt :: \cs2\zrm
+l Arith(*) :: \dimen9=14pt \cs\dimen9 by 2\count9 :: \dimen9 
+l Arith(*) :: \skip9=14pt plus2fil \cs\skip9 by 2 :: \skip9 
+l Expr(Dimen) :: :: \cs7pt*3/2\relax 
+l Expr(Skip) :: :: \cs7pt plus2fil*3/2\relax 
+l Expr(MuSkip) :: :: \cs7mu*3/2\relax 
+l LastItem(FontChar*) :: :: \cs\zrm65 
+l LastItem(GlueStretch) :: :: \cs7pt plus2pt\relax 
+l LastItem(GlueShrink) :: :: \cs7pt minus2pt\relax 
+l LastItem(GlueToMu) :: :: \cs7pt plus2fil\relax 
+l LastItem(MuToGlue) :: :: \cs7mu plus2fil\relax 
+l LastItem(ParShape*) :: \parshape1 1pt 2pt :: \cs1 
+l Text(The) :: \dimen9=7pt :: \cs\dimen9 
+l Def * :: \cs\zq{7pt } :: \zq
+l If(True) :: :: \cs7pt\else8pt\fi 
+l Expanded :: \def\zq{7} :: \cs{\zq pt} 
+l - :: :: 1.5em
+l - :: :: 7bp
+l - :: :: 2.5\dimen9 
+l - :: :: 7true cm
+l - :: :: 7
+l - :: :: .
+l - :: :: \zabsent
+r Text(The) :: \edef\zR{\cs%Q%}
+r Text(Number) :: \edef\zR{\cs%Q%}
+r Expr(Count) :: \edef\zR{\the\cs%Q%/2\relax}
+r Expr(Dimen) :: \edef\zR{\the\cs%Q%/2\relax}
+r Expr(Skip) :: \edef\zR{\the\cs%Q%/2\relax}
+r Expr(MuSkip) :: \edef\zR{\the\cs%Q%/2\relax}
+r If(Dim) :: \cs%Q%=7pt \def\zR{T}\else\def\zR{F}\fi
+r If(AbsDim) :: \cs%Q%=7pt \def\zR{T}\else\def\zR{F}\fi
+r If(Num) :: \cs%Q%>9 \def\zR{T}\else\def\zR{F}\fi
+r Register(Dimen) :: \cs8=-%Q%\relax\edef\zR{\the\cs8}
+r Register(Skip) :: \cs8=-%Q%\relax\edef\zR{\the\cs8}
+r Register(Skip) :: \cs8=1pt plus-%Q%minus%Q%\relax\edef\zR{\the\cs8}
+r Register(MuSkip) :: \cs8=%Q%\relax\edef\zR{\the\cs8}
+r Register(Count) :: \cs8=%Q%\relax\edef\zR{\the\cs8}
+r DimenParameter :: \cs=%Q%\relax\edef\zR{\the\cs}
+r GlueParameter { mu: false } :: \cs=%Q%\relax\edef\zR{\the\cs}
+r GlueParameter { mu: true } :: \cs=%Q%\relax\edef\zR{\the\cs}
+r Special(BoxDimen) :: \setbox8=\hbox{}\cs8=%Q%\relax\edef\zR{\the\cs8}
+r Special(ParShape) :: \cs=1 %Q%%Q%\relax\edef\zR{\the\parshapeindent1,\the\parshapelength1}
+r FontParam(Dimen) :: \cs2\zrm=%Q%\relax\edef\zR{\the\cs2\zrm}
+r Arith(Advance) :: \dimen8=1pt \cs\dimen8 by%Q%\relax\edef\zR{\the\dimen8}
+r Arith(Advance) :: \skip8=1pt \cs\skip8 by%Q%\relax\edef\zR{\the\skip8}
+r LastItem(GlueStretch) :: \edef\zR{\the\cs%Q%\relax}
+r LastItem(GlueShrinkOrder) :: \edef\zR{\the\cs%Q%\relax}
+r LastItem(GlueToMu) :: \edef\zR{\the\cs%Q%\relax}
+r LastItem(MuToGlue) :: \edef\zR{\the\cs%Q%\relax}
+r Typeset(Dimen) :: \setbox8=\hbox{\cs%Q%\relax}\edef\zR{\the\wd8}
+r Mode(Horizontal(Glue)) :: \setbox8=\hbox{\cs%Q%\relax\xdef\zT{\the\lastskip}}\edef\zR{\the\wd8,\zT}
+r Mode(Horizontal(Rule *)) :: \setbox8=\hbox{\cs width%Q%height%Q%\relax}\edef\zR{\the\wd8,\the\ht8}
+r Mode(Box(HBox)) :: \setbox8=\cs to%Q%{}\edef\zR{\the\wd8}
+r Mode(Box(VBox)) :: \setbox8=\cs spread%Q%{}\edef\zR{\the\ht8}
+r Mode(Shift { vertical: true }) :: \setbox8=\hbox{\cs%Q%\hbox{}}\edef\zR{\the\ht8,\the\dp8}
+
+% A token list.
+= tokens exact :: %L%%R%
+l Register(Toks) :: \cs9={a#\zq} :: \toks9 
+l RegisterDef(Toks) :: \cs\zz=9 \zz={a#\zq} :: \zz
+l TokensParameter :: \cs={a\zq} :: \cs
+l Special(InterCharToks) :: \cs0 1={a\zq} :: \cs0 1 
+l Command(CombineToks(*)) :: \toks9={a}\cs9{\zq} :: \toks9 
+l Def * :: \cs\zz{{a\zq}} :: \zz
+l Expanded :: :: \cs{{a}}
+l Reinject :: :: \cs{{a\zq}}
+l Read :: \openin3=zprobe \cs3 to\zz\toks9=\expandafter{\zz} :: \toks9 
+l - :: :: {a#\zq\iftrue}
+l - :: :: {{a}}
+l - :: \let\zz={ :: \zz a}
+l - :: :: \zabsent{a}
+l - :: :: a}
+r Register(Toks) :: \cs8=%Q%\edef\zR{[\the\cs8]}
+r TokensParameter :: \cs=%Q%\edef\zR{[\the\cs]}
+r Text(The) :: \edef\zR{[\cs%Q%]}
+r Text(Detokenize) :: \edef\zR{[\cs\expandafter{\the%Q%}]}
+r Reinject :: \edef\zR{[\cs\expandafter{\the%Q%}]}
+r Command(CombineToks(*)) :: \toks8={b}\cs8%Q%\edef\zR{[\the\toks8]}
+r Special(InterCharToks) :: \cs1 2=%Q%\edef\zR{[\the\cs1 2]}
+r CaseShift(*) :: \cs{\edef\zR{[\the%Q%]}}
+r Command(GeneralText) :: \setbox8=\hbox{\cs%Q%}\edef\zR{\the\wd8}
+r Write :: \immediate\cs9%Q%\edef\zR{done}
+r Def { global: false, expand: true } :: \cs\zR{[\the%Q%]}
+r Def { global: false, expand: false } :: \cs\zR%Q%
+
+% What a name means.
+= meaning exact :: %L%%R%
+l Def * :: \cs\zq{A}
+l Def * :: \cs\zq#1.{A#1}
+l Prefix(*) :: \cs\def\zq{A}
+l Let { global: false, future: false } :: \cs\zq=\relax
+l Let { global: false, future: false } :: \cs\zq=A
+l Let * :: \cs\zq\relax\iftrue\fi
+l FontDef :: \cs\zq=cmr10 
+l Command(CopyFont *) :: \cs\zq=\zrm 
+l RegisterDef(*) :: \cs\zq=9 
+l Command(UMathCharDef *) :: \cs\zq=0 0 9 
+l Read :: \openin3=zprobe \cs3 to\zq
+l Command(ReadLine) :: \openin3=zprobe \cs3 to\zq
+l Csname :: \expandafter\def\cs zq\endcsname{A}
+l Csname :: \setbox8=\hbox{\cs zq\endcsname}
+l BeginCsname :: \setbox8=\hbox{\cs zq\endcsname}
+l ScanTokens * :: \cs{\def\zq{A}}
+l BeginGroup :: \def\zq{A}\cs\def\zq{B}\endgroup
+l Defer(Group) :: \begingroup\cs\def\cs\zq\cs{\cs A\cs}\endgroup
+l Load(Input) :: \cs zin \let\zq\zin
+l - ::
+r Text(Meaning) :: \edef\zR{\cs\zq}
+r Text(String) :: \edef\zR{\cs\zq}
+r Text(The) :: \edef\zR{\cs\zq}
+r Text(Number) :: \edef\zR{\cs\zq}
+r Text(Detokenize) :: \edef\zR{\cs{\zq}}
+r Reinject :: \edef\zR{\cs{\zq}\zq.}
+r Expanded :: \edef\zR{\cs{\zq.}}
+r NoExpand :: \edef\zR{\cs\zq}
+r ExpandAfter :: \edef\zR{\cs\noexpand\zq.}
+r If(IfX) :: \cs\zq\relax\def\zR{T}\else\def\zR{F}\fi
+r If(IfX) :: \def\zz{A}\cs\zq\zz\def\zR{T}\else\def\zR{F}\fi
+r If(IfX) :: \cs A\zq\def\zR{T}\else\def\zR{F}\fi
+r If(Chars) :: \edef\zR{\cs A\zq. T\else F\fi}
+r If(Catcodes) :: \edef\zR{\cs A\zq. T\else F\fi}
+r If(Defined) :: \cs\zq\def\zR{T}\else\def\zR{F}\fi
+r If(Csname) :: \cs zq\endcsname\def\zR{T}\else\def\zR{F}\fi
+r If(Primitive) :: \cs\zq\def\zR{T}\else\def\zR{F}\fi
+r Csname :: \edef\zR{\cs z\string q\endcsname.}
+r BeginCsname :: \edef\zR{\cs zq\endcsname.}
+r Convert(Primitive) :: \edef\zR{\cs\zq}
+r Convert(FontName) :: \edef\zR{\cs\zq}
+r LastNamedCs :: \setbox8=\hbox{\csname zq\endcsname}\edef\zR{\expandafter\string\cs}
+r Let { global: false, future: false } :: \cs\zz=\zq\edef\zR{\meaning\zz}
+r Let { global: false, future: true } :: \cs\zz\relax\zq.\edef\zR{\meaning\zz}
+r Def { global: false, expand: true } :: \cs\zR{\zq.}
+r IntegerParameter :: \cs=\zq\edef\zR{\the\cs}
+r Load(Input) :: \cs\zq \edef\zR{\ifdefined\zin T\else F\fi}
+
+% A box register.
+= box exact :: \setbox9=\hbox{\zrm A\kern2pt}%L%%R%
+l Command(SetBox) :: \cs9=\vbox{\hrule height3pt}
+l Command(SetBox) :: \cs9=\box8 
+l Mode(Box(HBox)) :: \setbox9=\cs{\zrm f\kern1pt}
+l Mode(Box(VBox)) :: \setbox9=\cs{\hbox{\zrm f}\kern1pt}
+l Mode(Box(VTop)) :: \setbox9=\cs{\hbox{\zrm f}\kern1pt}
+l Mode(Box(Copy)) :: \setbox9=\cs9 
+l Mode(Box(VSplit)) :: \setbox9=\vbox{\hrule height3pt}\setbox7=\cs9 to1pt
+l Mode(Box(LastBox)) :: \setbox7=\hbox{\hbox{A}\global\setbox9=\cs}
+l Register(Box) :: \setbox7=\cs9 
+l Mode(Horizontal(Unpackage *)) :: \setbox7=\hbox{\cs9}
+l Mode(Vertical(Unpackage *)) :: \setbox7=\vbox{\cs9}
+l Mode(ShipOut) :: \cs\box9 
+l Special(BoxDimen) :: \cs9=5pt
+l BeginGroup :: \cs\setbox9=\hbox{}\endgroup
+l Prefix(Global) :: \begingroup\cs\setbox9=\hbox{}\endgroup
+l Mode(Leaders) :: \setbox7=\hbox{\cs\copy9\hskip9pt}
+r Special(BoxDimen) :: \edef\zR{\the\cs9}
+r If(Box) :: \cs9 \def\zR{T}\else\def\zR{F}\fi
+r Register(Box) :: \setbox8=\hbox{\cs9}\edef\zR{\the\wd8,\the\ht8}
+r Mode(Box(Copy)) :: \setbox8=\vbox{\cs9}\edef\zR{\the\wd8,\the\ht8}
+r Mode(Horizontal(Unpackage *)) :: \setbox8=\hbox{\cs9\xdef\zT{\the\lastkern}}\edef\zR{\the\wd8,\zT}
+r Mode(Vertical(Unpackage *)) :: \setbox8=\vbox{\cs9\xdef\zT{\the\lastkern}}\edef\zR{\the\ht8,\zT}
+r Mode(Box(VSplit)) :: \setbox8=\cs9 to2pt\edef\zR{\the\ht8,\ifvoid9 V\else N\fi}
+r Mode(ShipOut) :: \cs\box9 \edef\zR{\the\deadcycles,\ifvoid9 V\else N\fi}
+
+% The end of a list.
+= tail exact :: \setbox8=\hbox{\zrm A%L%%R%}\edef\zR{\the\wd8;\zT}
+l Mode(Horizontal(Glue)) :: \cs3pt plus1fil
+l Mode(Horizontal(Fil(*))) :: \cs
+l Typeset(Dimen) :: \cs3pt
+l Typeset(Number) :: \cs9 
+l Mode(Horizontal(Rule *)) :: \cs width2pt
+l Mode(Box(HBox)) :: \cs{B}
+l Mode(Box(VBox)) :: \cs{\hrule width2pt}
+l Mode(Shift { vertical: true }) :: \cs1pt\hbox{B}
+l Mode(Leaders) :: \cs\hrule\hskip3pt
+l Mode(Horizontal(Char)) :: \cs66 
+l Mode(Horizontal(Discretionary)) :: \cs{B}{C}{D}
+l Mode(Horizontal(Hyphen)) :: \cs
+l Mode(Horizontal(NoBoundary)) :: \cs
+l Mode(Horizontal(Boundary *)) :: \cs1 
+l Mode(Horizontal(ExHyphen)) :: \cs
+l Mode(LocalBox) :: \cs{B}
+l \  :: \cs
+l \accent :: \cs18 e
+l Command(ItalicCorrection) :: \zmi f\cs
+l Mode(Insert *) :: \cs9{\kern1pt}
+l Mode(Insert { vadjust: true }) :: \cs{\kern1pt}
+l Command(GeneralText) :: \cs{x}
+l Command(NumberText) :: \cs1{x}
+l Pdf(Special) :: \cs{x}
+l Write :: \cs9{}
+l Command(OpenOut) :: \cs7=zw 
+l Command(SetLanguage) :: \cs1 
+l IntegerParameter :: \cs=1 
+l Relax :: \cs
+l BeginGroup :: \cs\kern1pt\endgroup
+l Mode(Horizontal(Unpackage *)) :: \setbox9=\hbox{B\kern1pt}\cs9 
+l Defer(Group) :: {\cs\kern\cs1\cs p\cs t\cs\relax}
+l Typeset(Plain) :: \kern2pt\cs
+l - :: $B$
+l - :: \mathsurround=1pt$B$
+l - :: { }
+l - ::
+r LastItem(Skip) :: \xdef\zT{\the\cs}
+r LastItem(Kern) :: \xdef\zT{\the\cs}
+r LastItem(Penalty) :: \xdef\zT{\the\cs}
+r LastItem(NodeType) :: \xdef\zT{\the\cs}
+r Typeset(Plain) :: \cs\xdef\zT{\the\lastnodetype}
+r Mode(Box(LastBox)) :: \setbox7=\cs\xdef\zT{\the\wd7,\the\lastnodetype}
+r Mode(Horizontal(Char)) :: \cs86 \xdef\zT{}
+r Command(ItalicCorrection) :: \cs\xdef\zT{\the\lastkern}
+r Mode(Horizontal(Glue)) :: \cs1pt\xdef\zT{\the\lastskip}
+r - :: V\unhbox9 V\xdef\zT{}
+
+% The same in a vertical list.
+= vtail exact :: \setbox8=\vbox{\zrm\hbox{A}%L%%R%}\edef\zR{\the\ht8;\zT}
+l Mode(Vertical(Glue)) :: \cs3pt plus1fil
+l Mode(Vertical(Fil(*))) :: \cs
+l Typeset(Dimen) :: \cs3pt
+l Typeset(Number) :: \cs9 
+l Mode(Vertical(Rule *)) :: \cs height2pt
+l Mode(Box(HBox)) :: \cs{f}
+l Mode(Box(VTop)) :: \cs{\hbox{f}\hbox{g}}
+l Mode(Shift { vertical: false }) :: \cs1pt\hbox{B}
+l Mode(Vertical(Unpackage *)) :: \setbox9=\vbox{\hbox{B}\kern1pt}\cs9 
+l Mode(Vertical(Discards(*))) :: \cs
+l Mode(Insert { vadjust: false }) :: \cs9{\kern1pt}
+l Mode(Vertical(Align)) :: \cs{#\cr f\cr}
+l Mode(StartPar *) :: \hsize50pt\cs g\par
+l Command(GeneralText) :: \cs{x}
+l Write :: \cs9{}
+l DimenParameter :: \cs=5pt
+l GlueParameter { mu: false } :: \cs=5pt
+l Command(Internal) :: \prevdepth=2pt\cs\prevdepth
+l Typeset(Plain) :: \kern2pt\cs
+r LastItem(Skip) :: \xdef\zT{\the\cs}
+r LastItem(Kern) :: \xdef\zT{\the\cs}
+r LastItem(Penalty) :: \xdef\zT{\the\cs}
+r LastItem(NodeType) :: \xdef\zT{\the\cs}
+r Typeset(Plain) :: \cs\xdef\zT{\the\lastnodetype}
+r Mode(Box(LastBox)) :: \setbox7=\cs\xdef\zT{\the\wd7,\the\lastnodetype}
+r Mode(Box(HBox)) :: \cs{g}\xdef\zT{\the\prevdepth}
+r Mode(Vertical(Glue)) :: \cs1pt\xdef\zT{\the\lastskip}
+r Mode(StartPar *) :: \hsize50pt\cs f\par\xdef\zT{\the\prevgraf,\the\prevdepth}
+
+% An input stream.
+= stream exact :: %L%%R%
+l OpenIn :: \cs3=zprobe 
+l OpenIn :: \cs3=zabsent 
+l CloseIn :: \openin3=zprobe \cs3 
+l Read :: \openin3=zin \cs3 to\zz
+l Command(ReadLine) :: \openin3=zend \cs3 to\zz
+l BeginGroup :: \cs\openin3=zprobe \endgroup
+r If(Eof) :: \cs3 \def\zR{T}\else\def\zR{F}\fi
+r Read :: \ifeof3 \else\cs3 to\zq\edef\zR{\meaning\zq}\fi
+r Command(ReadLine) :: \ifeof3 \else\cs3 to\zq\edef\zR{\meaning\zq}\fi
+
+% Marks.
+= mark :: \setbox9=\vbox{\hrule height1pt%L%\hrule height1pt\penalty0\hrule height1pt}\setbox8=\vsplit9 to2pt\relax%R%
+l Command(GeneralText) :: \cs{a}\mark{b}
+l Command(NumberText) :: \cs1{a}\cs0{b}
+l Command(ClearMarks) :: \marks1{a}\cs1 
+r Convert(Mark(*)) :: \edef\zR{[\cs]}
+r Convert(Marks(*)) :: \edef\zR{[\cs0][\cs1]}
+
+% A category code, and what makes tokens of characters.
+= catcode exact :: %L%%R%
+l CatcodeAssign :: \cs`\@=0 
+l CatcodeAssign :: \cs`\@=5 
+l CatcodeAssign :: \cs`\@=9 
+l CatcodeAssign :: \cs`\@=10 
+l CatcodeAssign :: \cs`\@=11 
+l CatcodeAssign :: \cs`\@=13 \def@{A}
+l CatcodeAssign :: \cs`\@=14 
+l CatcodeAssign :: \cs`\@=15 
+l BeginGroup :: \cs\catcode`\@=11 \endgroup
+l Prefix(Global) :: \begingroup\cs\catcode`\@=11 \endgroup
+l Lua(SelectCatcodes) :: \savecatcodetable5 \catcode`\@=11 \cs5 
+l IntegerParameter :: \cs=`\@ 
+l - ::
+r ScanTokens * :: \edef\zR{[\cs{x@y}]}
+r Def { global: false, expand: false } :: \cs\zR{x@y}
+r Text(Meaning) :: \edef\zR{\cs@}
+r Text(String) :: \edef\zR{\cs\x@y}
+r Text(Detokenize) :: \edef\zR{\cs{x@y  \relax a}}
+r Csname :: \edef\zR{\expandafter\string\cs x\string@y\endcsname}
+r If(Catcodes) :: \cs\noexpand@a\def\zR{T}\else\def\zR{F}\fi
+r If(Chars) :: \cs\noexpand@\string@\def\zR{T}\else\def\zR{F}\fi
+r CaseShift(Lower) :: \lccode`\*=`\@ \cs{\def\zR{x*y}}
+r Write :: \immediate\cs9{x@y}\edef\zR{done}
+r Read :: \immediate\openout7=zr.tex \immediate\write7{x\string@y}\immediate\closeout7 \openin3=zr.tex \cs3 to\zR
+r Load(Input) :: \immediate\openout7=zr.tex \immediate\write7{\string\def\string\zq{x\string@y}}\immediate\closeout7 \cs zr.tex \edef\zR{\meaning\zq}
+r Convert(Uchar *) :: \edef\zR{[\cs`\* 12]}
+
+% A case code.
+= casecode exact :: %L%%R%
+l CharCode(Lower) :: \cs`\*=`\a 
+l CharCode(Upper) :: \cs`\*=`\A 
+l CharCode(Lower) :: \cs`\*=0 
+l CharCode(Upper) :: \catcode`\*=13 \cs`\*=`\~ 
+r CaseShift(Lower) :: \cs{\def\zR{x*\relax*}}
+r CaseShift(Upper) :: \cs{\edef\zR{x\noexpand*\string*}}
+r Reinject :: \lowercase{\edef\zR{\cs{*}}}
+
+% What opens a group, and what closes one. The engine's recovery where they do not fit.
+= group :: %L%\count8=5 %R%\edef\zR{\the\count8,\the\currentgrouplevel,\the\currentgrouptype}
+l BeginGroup :: \cs
+l - :: {
+l - :: \setbox7=\hbox{
+l - :: \setbox7=\vbox{
+l - :: \setbox7=\vbox\bgroup
+l - :: \setbox7=\hbox{$
+l - :: \setbox7=\hbox{$\left(
+l - :: \setbox7=\vbox{\halign{#\cr
+l - :: \setbox7=\hbox{\discretionary{
+l - :: \setbox7=\hbox{\vadjust{
+l - :: \iftrue
+l - :: \begingroup\iftrue
+r EndGroup :: \cs
+r Fi :: \cs
+r Else :: \cs\fi
+r - :: }
+r - :: }}
+r - :: $}
+r - :: \right)$}
+r - :: \cr}}
+r - :: \par}
+r - :: \endgroup}
+
+% A conditional inside another, taken and skipped.
+= nested exact :: %L%\def\zR{A}%R%\def\zR{B}\else\def\zR{C}\fi\fi
+l If(True) :: \cs
+l If(False) :: \cs
+l If(Case) :: \cs1 \or
+l If(Num) :: \cs1<2 
+l Unless :: \cs\iffalse
+l If(IfX) :: \cs\if\fi
+r If(True) :: \cs
+r If(False) :: \cs
+r If(Case) :: \cs1 \def\zR{0}\or
+r If(Dim) :: \cs1pt<2pt 
+r If(IfX) :: \cs\else\or
+r If(Defined) :: \cs\else
+r If(Csname) :: \cs relax\endcsname
+r Unless :: \cs\iftrue
+r If(Chars) :: \cs aa\iffalse\else\fi
+
+% Chains real packages build.
+= chain exact :: \def\za#1{(#1)}\def\zb{b}\def\zc{\zb}\toks9={\zb\zc}%R%
+l - ::
+r ExpandAfter :: \edef\zR{\cs\cs\cs\noexpand\cs\cs\zb\zc}
+r ExpandAfter :: \cs\cs\cs\def\cs\cs\cs\zR\cs\cs\cs{\zc}
+r ExpandAfter :: \cs\def\cs\zR\cs{\the\toks9}
+r ExpandAfter :: \cs\let\cs\zR\csname zb\endcsname\edef\zR{\meaning\zR}
+r ExpandAfter :: \cs\edef\csname zR\endcsname{\cs\noexpand\csname zb\endcsname}
+r ExpandAfter :: \edef\zR{\cs\za\cs{\number\count255}}
+r ExpandAfter :: \edef\zR{\cs\cs\cs\za\csname z\ifnum1<2 b\else c\fi\endcsname}
+r ExpandAfter :: \cs\ifx\csname zabsent\endcsname\relax\def\zR{T}\else\def\zR{F}\fi
+r ExpandAfter :: \iftrue\cs\def\cs\zR\else\cs\def\cs\zc\fi{x}
+r Text(Roman) :: \edef\zR{\cs0\csname zb\endcsname}
+r Text(Roman) :: \edef\zR{\cs-`0\zc}
+r Text(Roman) :: \expandafter\def\expandafter\zR\expandafter{\cs-`\0\ifnum1=1 \expandafter\zb\else\zc\fi}
+r Text(Roman) :: \edef\zR{\ifnum0=0\cs0\iffalse 1\fi T\else F\fi}
+r Reinject :: \edef\zR{\cs\expandafter{\the\toks9}\cs{\zc}\zc}
+r Reinject :: \edef\zR{\cs{#}\cs\expandafter{\za}}
+r Text(Detokenize) :: \edef\zR{\cs\expandafter{\zc}\cs{#}}
+r Text(Detokenize) :: \ifcat\relax\cs{\relax}\relax\def\zR{T}\else\def\zR{F}\fi
+r Let { global: false, future: true } :: \def\zd{\ifx\zt[\def\zR{B}\else\edef\zR{\meaning\zt}\fi}\cs\zt\zd[
+r Let { global: false, future: true } :: \def\zd{\ifcat\noexpand\zt a\def\zR{L}\else\def\zR{O}\fi}\cs\zt\zd q
+r Let { global: false, future: true } :: \def\zd{\edef\zR{\meaning\zt}\afterassignment\relax\let\zn= }\cs\zt\zd z
+r Defer(Assignment) :: \def\zd{\edef\zR{\the\count9}}\cs\zd\count9=4\relax
+r Defer(Assignment) :: \def\zd#1\relax{\def\zR{#1}}\cs\zd\dimen9=4pt x\relax
+r Defer(Assignment) :: \def\zd{\edef\zR{\meaning\zn}}\cs\zd\let\zn= {
+r Defer(Group) :: {\cs\def\cs\zR\cs{\cs x\cs}}
+r CaseShift(Lower) :: \begingroup\catcode126=13 \lccode`\~=`\; \cs{\endgroup\def\zR{\string~}}
+r CaseShift(Lower) :: \begingroup\lccode`\A=`\x \cs{\endgroup\edef\zR{A}}
+r Text(Meaning) :: \def\zd#1:#2->#3\zd{\def\zR{#2/#3}}\expandafter\zd\cs\zc\zd
+r Text(String) :: \begingroup\escapechar=-1 \xdef\zR{\cs\zc}\endgroup
+r ScanTokens * :: \everyeof{\noexpand}\edef\zR{\cs{\zc ##}}
+r ScanTokens * :: \begingroup\catcode`\@=11 \cs{\endgroup\def\zR{@}}
+r If(Csname) :: \edef\zR{\cs zb\endcsname\csname zb\endcsname\else N\fi}
+r Expanded :: \cs{\noexpand\def\noexpand\zR{\zc}}
+r Expr(Count) :: \edef\zR{\number\cs(1+2)*\ifodd3 4\else5\fi-\count255\relax}
+r Expr(Dimen) :: \edef\zR{\number\cs3pt/2*3\relax sp}
+
+% Errors TeX recovers from by inserting or dropping a token.
+= recovery :: \zrm\setbox7=%L%\edef\zR{\the\wd7,\the\ht7,\the\dp7,\the\currentgrouplevel,\ifmmode M\else N\fi}
+r - ::
+% tex.web §§ 1046-1047: math material outside math inserts a `$`.
+l - :: \hbox{A_B$}
+l - :: \hbox{A^B$}
+l - :: \hbox{A\mathchar"141$}
+l - :: \hbox{A\displaystyle B$}
+l - :: \hbox{A\mkern18mu B$}
+l - :: \hbox{A\left(B\right)$}
+l - :: \hbox{A\over B$}
+l - :: \hbox{A\radical"270370 B$}
+l - :: \hbox{\vcenter{\hbox{A}}$}
+% Vertical material and `\par` in math end it first.
+l - :: \hbox{$A\par B$$}
+l - :: \hbox{$A\vskip3pt B$$}
+l - :: \hbox{$A\hrule B$$}
+l - :: \vbox{\hsize100pt\noindent$A\par B$}
+l - :: \vbox{\hsize100pt\noindent$A\vskip3pt B}
+% tex.web § 1128: `&` outside an alignment is dropped.
+l - :: \hbox{A&B}
+l - :: \vbox{A&B}
+% tex.web §§ 1068-1069: a `}` that closes no group of its kind.
+l - :: \hbox{A\begingroup B}\endgroup C}
+l - :: \hbox{$A}B$}
+l - :: \hbox{$A\left(B}C\right)$}
+% tex.web §§ 1064-1065: the wrong closer for a group.
+l - :: \hbox{A\begingroup B$C$\endgroup}
+l - :: \hbox{A{B\endgroup C}}
+l - :: \hbox{$A\right)B$}
+% tex.web §§ 1049-1050: a command the mode forbids is ignored.
+l - :: \hbox{$A\eqno B$}
+l - :: \hbox{$A\halign{#\cr B\cr}$}
+l - :: \hbox{A\moveleft3pt\hbox{B}C}
+l - :: \vbox{\hsize100pt\raise3pt\hbox{B}}
+l - :: \hbox{$A\moveleft3pt\hbox{B}$}
+l - :: \hbox{A\lastskip B}
+l - :: \hbox{$A&B$}
+l - :: \hbox{$A#B$}
+l - :: \hbox{A#B}
+l - :: \hbox{A\endcsname B}
+% Vertical material, `\unvbox` and `\end` in a box or in math.
+l - :: \hbox{$A\unvbox1 B$$}
+l - :: \hbox{A\vfil B}
+l - :: \hbox{A\end B}
+l - :: \hbox{$A\end B$$}
+l - :: \vbox{\hsize100pt A\end B}
