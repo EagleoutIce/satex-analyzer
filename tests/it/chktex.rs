@@ -2406,9 +2406,10 @@ fn doubled_punctuation_is_reported_and_the_extra_mark_deleted() {
     let found = records("doubled", &math_document(body), "doubled-punctuation");
     let messages: Vec<&str> = found.iter().filter_map(|r| r["message"].as_str()).collect();
     assert_eq!(messages.len(), 5, "{messages:?}");
-    // The typed period after `\etc` goes, and the comma before `.` in `;.` is the slip.
+    // The typed period after `\etc` goes, and the comma before `.` in `;.` is the slip. After a control word the
+    // deletion leaves `{}`: TeX skips the space behind `\etc` (TeXbook chapter 8), so `\etc Really` would join them.
     let fixes: Vec<String> = found.iter().flat_map(replacements).collect();
-    assert!(fixes.iter().all(String::is_empty), "{found:?}");
+    assert_eq!(fixes, ["", "{}", "", "", ""], "{found:?}");
 }
 
 /// A bare `\ref` to a section: `\autoref` with hyperref, `\cref` with cleveref (`\Cref` opening a sentence), and the
