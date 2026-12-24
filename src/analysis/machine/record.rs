@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Whether `file` is the one a trace's lines refer to: the one `name` names, else the main file.
+pub(super) fn is_trace_file(name: Option<&str>, out: &Analysis, file: FileId) -> bool {
+    match name {
+        None => file == out.main_file,
+        Some(name) => out.files.get(file as usize).is_some_and(|f| crate::project::config::names_file(&f.path, name)),
+    }
+}
+
 impl<'a> Machine<'a> {
     /// Appends to the execution trace when `trace` is on. The kernel is not traced: a cached one brings no events, so the
     /// trace is the document's whatever state the cache was in.
@@ -11,11 +19,7 @@ impl<'a> Machine<'a> {
 
     /// Whether the innermost file being read lies outside the main file's directory: a package or kernel file.
     pub(crate) fn reading_library(&self) -> bool {
-        let file = self.input.iter().rev().find_map(|f| match f {
-            Frame::File { mouth, .. } => Some(mouth.here().file),
-            _ => None,
-        });
-        file.is_some_and(|file| self.of_library(file))
+        self.innermost_file().is_some_and(|file| self.of_library(file))
     }
 
     /// Whether `file` is a package or kernel file.
@@ -28,12 +32,7 @@ impl<'a> Machine<'a> {
 
     /// The file a trace's line and position range refers to.
     pub(super) fn is_trace_file(&self, file: FileId) -> bool {
-        match &self.cfg.trace_file {
-            None => file == self.out.main_file,
-            Some(name) => {
-                self.out.files.get(file as usize).is_some_and(|f| crate::project::config::names_file(&f.path, name))
-            }
-        }
+        is_trace_file(self.cfg.trace_file.as_deref(), &self.out, file)
     }
 
     /// Whether `--lines`/`--steps` keep an event at `span`: a line range keeps the main file's tokens on those lines and
@@ -194,12 +193,11 @@ impl<'a> Machine<'a> {
             names.into_iter().map(|sym| (sym, self.meaning_text(sym).chars().take(inspect::TEXT).collect())).collect();
         let queued = queued
             .iter()
-            .map(|t| match t.tok {
-                Tok::Chr(_, cat) => {
-                    (crate::engine::tex::detokenize(std::slice::from_ref(t), &self.out.interner).into(), cat as u8)
-                }
-                _ => {
-                    (crate::engine::tex::detokenize(std::slice::from_ref(t), &self.out.interner).trim_end().into(), 16)
+            .map(|t| {
+                let text = crate::engine::tex::detokenize(std::slice::from_ref(t), &self.out.interner);
+                match t.tok {
+                    Tok::Chr(_, cat) => (text.into(), cat as u8),
+                    _ => (text.trim_end().into(), 16),
                 }
             })
             .collect();

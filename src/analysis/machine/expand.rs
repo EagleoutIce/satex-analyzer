@@ -357,7 +357,6 @@ impl<'a> Machine<'a> {
         }
         let made = fact(self, 1, arguments);
         let fact = self.out.facts.expansions.len();
-        let saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
         // Unwatched, a site is met as if for the first time when the checks next watch it.
         let site = match watch {
             true => Site {
@@ -366,16 +365,21 @@ impl<'a> Machine<'a> {
                 source: self.source_progress,
                 unread: 1,
                 recent: self.env.assignments,
-                saved,
                 ..Site::fresh(fact)
             },
-            false => Site { saved, ..Site::fresh(fact) },
+            false => Site::fresh(fact),
         };
+        f(self.push_site((span, name), made, site))
+    }
+
+    /// Adds the fact `made` of a new expansion site, `site`.
+    fn push_site(&mut self, key: (Span, Sym), made: Expansion, mut site: Site) -> &mut Site {
+        site.saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
         if self.undo_mark != NO_UNDO {
-            self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
+            self.undo.push(Undo::Site(key, Site::fresh(site.fact())));
         }
         self.out.facts.expansions.push(made);
-        f(self.expansion_sites.insert_get((span, name), site))
+        self.expansion_sites.insert_get(key, site)
     }
 
     /// An expansion site a kept effect makes again ([`Machine::remake_sites`]): the fact
@@ -396,13 +400,8 @@ impl<'a> Machine<'a> {
         let made =
             // Every replayed site stands at a token of the call's arguments, tokenized before it.
             Expansion { name, span, package, node, meaning, within, arguments: Vec::new(), cds, count: 0, mode, depth, tokenized: true };
-        let fact = self.out.facts.expansions.len();
-        let saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
-        if self.undo_mark != NO_UNDO {
-            self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
-        }
-        self.out.facts.expansions.push(made);
-        self.expansion_sites.insert_get((span, name), Site { saved, ..Site::fresh(fact) });
+        let site = Site::fresh(self.out.facts.expansions.len());
+        self.push_site((span, name), made, site);
     }
 
     /// A conditional at `at` was evaluated: `taken` is the arm its test selected, `None` when undecided.
@@ -1439,9 +1438,10 @@ impl<'a> Machine<'a> {
         let dimension = TextClass::NUMBER.union(TextClass::LETTER);
         Some(match result {
             StubResult::Plain(StubKind::Nothing) => Vec::new(),
-            StubResult::Plain(StubKind::Number) => {
-                self.digits_in(crate::engine::value::Num::range(-2_147_483_647, 2_147_483_647), span)
-            }
+            StubResult::Plain(StubKind::Number) => self.digits_in(
+                crate::engine::value::Num::range(-crate::engine::value::MAX_INT, crate::engine::value::MAX_INT),
+                span,
+            ),
             StubResult::Number { number: [lo, hi] } => self.digits_in(crate::engine::value::Num::range(*lo, *hi), span),
             StubResult::Plain(StubKind::Dimen) => vec![self.unknown_text(Unk::Class(dimension, true, None, &[]), span)],
             StubResult::Plain(StubKind::Text) => vec![self.unknown_text(Unk::Any, span)],
@@ -1482,10 +1482,11 @@ impl<'a> Machine<'a> {
         }
         let split = text.find(|c: char| c.is_alphabetic()).unwrap_or(text.len());
         let (number, unit) = text.split_at(split);
+        let unit_pt = crate::engine::value::UNIT as f64;
         let ratio = crate::engine::value::UNITS.iter().find(|(u, _, _)| *u == unit.trim() && *u != "mu");
         let per_pt = match (unit.trim(), ratio) {
-            ("", _) => 65536.0,
-            (_, Some(&(_, n, d))) => 65536.0 * n as f64 / d as f64,
+            ("", _) => unit_pt,
+            (_, Some(&(_, n, d))) => unit_pt * n as f64 / d as f64,
             _ => return unbounded,
         };
         match number.trim().parse::<f64>() {

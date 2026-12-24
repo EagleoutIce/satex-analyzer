@@ -302,12 +302,9 @@ impl SaidAgain {
                 (a, b, s, v, p) == (c, d, t, w, q)
             }
             (Self::Did(Deed::Write(a), v, p), Self::Did(Deed::Write(b), w, q)) => {
-                let same = |a: &[Token], b: &[Token]| {
-                    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
-                };
                 (v, p, a.stream, &a.line, &a.lines, a.span) == (w, q, b.stream, &b.line, &b.lines, b.span)
-                    && same(&a.text, &b.text)
-                    && same(a.later.as_deref().unwrap_or_default(), b.later.as_deref().unwrap_or_default())
+                    && same_tokens(&a.text, &b.text)
+                    && same_tokens(a.later.as_deref().unwrap_or_default(), b.later.as_deref().unwrap_or_default())
             }
             _ => false,
         }
@@ -794,6 +791,11 @@ enum Held {
     Evicted,
 }
 
+/// The same tokens at the same places.
+fn same_tokens(a: &[Token], b: &[Token]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
+}
+
 /// `e` widened to stand for `n` too, where both made the same effect and read the same names
 /// alike but for one, which `e` may already hold several values of: its guard is then exactly
 /// the two guards' union. `None` where they differ otherwise, or that read would hold more
@@ -803,9 +805,6 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
     let part = |a: &Option<Part>, b: &Option<Part>, value| {
         a.as_ref().is_some_and(|p| p.0.made) == b.as_ref().is_some_and(|p| p.0.made)
             && same_part(a.as_deref(), b.as_deref(), value)
-    };
-    let tokens = |a: &[Token], b: &[Token]| {
-        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
     };
     // Cheap checks first: they tell most variants apart (on a thesis, 9 in 10 differ in the stand).
     let rest = |m: &Memo| {
@@ -843,7 +842,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         && e.kinds == n.kinds
         && e.logged == n.logged
         && e.names == n.names
-        && e.args.iter().zip(n.args.iter()).all(|(a, b)| tokens(a, b))
+        && e.args.iter().zip(n.args.iter()).all(|(a, b)| same_tokens(a, b))
         && e.uses == n.uses
         && e.vars == n.vars
         && e.said().len() == n.said().len()
@@ -860,7 +859,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
                     (x, y) => x.is_none() && y.is_none(),
                 }
         })
-        && tokens(e.after(), n.after())
+        && same_tokens(e.after(), n.after())
         && rest(e) == rest(n)
         && e.edges.alike(&n.edges, graph);
     if !same_effect {
@@ -1434,6 +1433,13 @@ fn frame_mark(frame: &super::Frame) -> FrameMark {
     }
 }
 
+impl Run {
+    /// The names it wrote, in order.
+    fn names(&self) -> Vec<Sym> {
+        self.writes.iter().map(|w| w.0).collect()
+    }
+}
+
 /// What the recorded runs of one call did.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallRuns {
@@ -1480,6 +1486,14 @@ const HANDED: &str = "\u{2}handed argument:";
 /// The key under which a definition's learned runs are stored.
 fn learned_key(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::FileInfo]) -> CallKey {
     (NodeId::default(), Span::default(), code_id(code, files))
+}
+
+impl CallRuns {
+    /// Never summarized from here on.
+    fn give_up(&mut self) {
+        self.leaky = true;
+        self.runs.clear();
+    }
 }
 
 impl Machine<'_> {
@@ -1704,9 +1718,8 @@ impl Machine<'_> {
         // Runs that wrote different names chose them from data, so a third
         // run may write yet another name. A call refused here, or by the shape
         // checks, is never summarized.
-        let names = |r: &Run| r.writes.iter().map(|w| w.0).collect::<Vec<_>>();
         let checked = runs.shaped == Some(runs.runs.len());
-        let same = checked || runs.runs.windows(2).all(|w| names(&w[0]) == names(&w[1]));
+        let same = checked || runs.runs.windows(2).all(|w| w[0].names() == w[1].names());
         if !same
             || !checked
                 && (runs.runs.iter().any(|r| self.rewrote(r))
@@ -1715,9 +1728,7 @@ impl Machine<'_> {
                         .windows(2)
                         .any(|w| accumulates(&w[0], &w[1]) || updates(&w[0], &w[1]) || self.folds_code(&w[0], &w[1])))
         {
-            let runs = self.runs_of(key);
-            runs.leaky = true;
-            runs.runs.clear();
+            self.runs_of(key).give_up();
             return false;
         }
         let len = runs.runs.len();
@@ -1806,9 +1817,7 @@ impl Machine<'_> {
         let all = std::mem::take(&mut self.runs_of(key).runs);
         // The runs that read what the call reads now: their writes, not every run's.
         let runs: Vec<Run> = all.iter().filter(|r| !self.reads_otherwise(r)).cloned().collect();
-        let mut syms: Vec<Sym> = runs.iter().flat_map(|r| r.writes.iter().map(|w| w.0)).collect();
-        syms.sort_unstable();
-        syms.dedup();
+        let syms = Self::learned_names(&runs);
         let typed_syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, typed_syms);
         let mut writes = Vec::with_capacity(syms.len());
@@ -1978,8 +1987,7 @@ impl Machine<'_> {
             let entry = self.runs_entry(rec.key);
             entry.active = entry.active.saturating_sub(1);
             if !clean {
-                entry.leaky = true;
-                entry.runs.clear();
+                entry.give_up();
                 continue;
             }
             if entry.runs.len() >= needed {
@@ -2008,9 +2016,7 @@ impl Machine<'_> {
             // A run that wrote nothing acted only through the tokens it left
             // or consumed, which a summary cannot replay.
             if writes.is_empty() {
-                let entry = self.runs_of(rec.key);
-                entry.leaky = true;
-                entry.runs.clear();
+                self.runs_of(rec.key).give_up();
                 continue;
             }
             let read_values = self.read_values(&reads, &writes);
@@ -2080,9 +2086,7 @@ impl Machine<'_> {
             .collect();
         let handed = writes.iter().any(|w| rec.args.iter().flatten().any(|t| t.cs() == Some(w.0)));
         if !whole || handed || writes.is_empty() {
-            let entry = self.runs_of(key);
-            entry.leaky = true;
-            entry.runs.clear();
+            self.runs_of(key).give_up();
             return;
         }
         // Names it read as it met them are state; the rest it wrote first.
@@ -2113,10 +2117,9 @@ impl Machine<'_> {
         });
         if entry.runs.len() == k {
             let runs = std::mem::take(&mut entry.runs);
-            let names = |r: &Run| r.writes.iter().map(|w| w.0).collect::<Vec<_>>();
             let loose = runs.iter().any(|r| r.loose);
             let alike = runs.windows(2).all(|w| {
-                (loose || names(&w[0]) == names(&w[1])) && (w[0].closes, w[0].peeks) == (w[1].closes, w[1].peeks)
+                (loose || w[0].names() == w[1].names()) && (w[0].closes, w[0].peeks) == (w[1].closes, w[1].peeks)
             }) && self.typed_effect(&runs);
             let entry = self.runs_of(key);
             entry.leaky = !alike;
@@ -2514,12 +2517,21 @@ impl Machine<'_> {
     /// stay lessons for their definitions ([`CallRec::soft`]).
     pub(crate) fn soften_call_recs(&mut self) {
         let len = self.input.len();
-        if self.call_recs.iter().any(|rec| !rec.leaky && (!rec.soft || rec.base >= len) || rec.memo.is_some()) {
-            for rec in Rc::make_mut(&mut self.call_recs) {
-                let rec = Rc::make_mut(rec);
+        self.edit_recs(
+            |rec| !rec.leaky && (!rec.soft || rec.base >= len) || rec.memo.is_some(),
+            |rec| {
                 rec.soft = true;
                 rec.leaky |= rec.base >= len;
                 rec.memo = None;
+            },
+        );
+    }
+
+    /// Edits every open record, where `needed` holds of one: else the shared list stays uncopied.
+    fn edit_recs(&mut self, needed: impl Fn(&CallRec) -> bool, edit: impl Fn(&mut CallRec)) {
+        if self.call_recs.iter().any(|rec| needed(rec)) {
+            for rec in Rc::make_mut(&mut self.call_recs) {
+                edit(Rc::make_mut(rec));
             }
         }
     }
@@ -2527,13 +2539,7 @@ impl Machine<'_> {
     /// Marks all running call recordings unusable: they read text that is not theirs, or
     /// changed state a summary cannot replay.
     pub(crate) fn leak_call_recs(&mut self) {
-        if self.call_recs.iter().any(|rec| !rec.leaky || rec.memo.is_some()) {
-            for rec in Rc::make_mut(&mut self.call_recs) {
-                let rec = Rc::make_mut(rec);
-                rec.leaky = true;
-                rec.memo = None;
-            }
-        }
+        self.edit_recs(|rec| !rec.leaky || rec.memo.is_some(), |rec| (rec.leaky, rec.memo) = (true, None));
     }
 
     /// The call records of `end`, the last run's later state, as this run would hold them there.
@@ -2587,26 +2593,22 @@ impl Machine<'_> {
     /// summaries would not hold for other calls. Kept effects compare that
     /// state themselves.
     pub(crate) fn leak_call_summaries(&mut self) {
-        if self.call_recs.iter().any(|rec| !rec.leaky) {
-            for rec in Rc::make_mut(&mut self.call_recs) {
-                Rc::make_mut(rec).leaky = true;
-            }
-        }
+        self.edit_recs(|rec| !rec.leaky, |rec| rec.leaky = true);
     }
 
     /// A category changes. Records keep their effect only where a group of
     /// their own restores it before they end.
     pub(crate) fn leak_catcode_recs(&mut self) {
         let depth = self.env.group_level();
-        if self.call_recs.iter().any(|rec| !rec.leaky || rec.memo.is_some() && rec.groups >= depth) {
-            for rec in Rc::make_mut(&mut self.call_recs) {
-                let rec = Rc::make_mut(rec);
+        self.edit_recs(
+            |rec| !rec.leaky || rec.memo.is_some() && rec.groups >= depth,
+            |rec| {
                 rec.leaky = true;
                 if rec.groups >= depth {
                     rec.memo = None;
                 }
-            }
-        }
+            },
+        );
     }
 
     /// `\\endgroup` closed the group at `level`: a recorded run begun inside it ends there.

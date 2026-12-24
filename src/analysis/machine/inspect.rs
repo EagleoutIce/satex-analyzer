@@ -34,8 +34,8 @@ fn value(v: &Value) -> Json {
         Value::GlueNum { .. } | Value::List(..) | Value::Facts(_) => json!({ "abstract": clip(format!("{v:?}")) }),
         v => json!({ "exact": v.render() }),
     };
-    let mut out = json!({ "type": ty.to_string() });
-    out.as_object_mut().into_iter().zip(known.as_object()).for_each(|(o, k)| o.extend(k.clone()));
+    let mut out = known;
+    out["type"] = json!(ty.to_string());
     out
 }
 

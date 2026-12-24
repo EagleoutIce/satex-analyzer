@@ -60,13 +60,9 @@ impl<'a> Machine<'a> {
         // Inline math whose size is followed holds only characters: any
         // other command may add atoms of unknown size.
         if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && self.natural.is_some() {
-            let plain = match token.tok {
-                Tok::Cs(sym) => self.adds_no_atom(sym),
-                Tok::Chr(c, Catcode::Active) => {
-                    let sym = self.active_sym(c);
-                    self.adds_no_atom(sym)
-                }
-                _ => matches!(
+            let plain = match token.cs().or_else(|| self.active_cs(token)) {
+                Some(sym) => self.adds_no_atom(sym),
+                None => matches!(
                     self.category_of(token),
                     Some(
                         Catcode::Letter
@@ -285,14 +281,7 @@ impl<'a> Machine<'a> {
             Some(Catcode::Letter | Catcode::Other) => {
                 // tex.web § 1151: in math, a character of the active math code
                 // is its active character
-                let c = match token.tok {
-                    Tok::Chr(c, _) => Some(c),
-                    Tok::Cs(sym) => match self.env.meaning(sym) {
-                        Meaning::Char(c, _) => Some(c),
-                        _ => None,
-                    },
-                    Tok::Param(_) => None,
-                };
+                let c = self.typeset_code(token).and_then(char::from_u32);
                 let engine = self.out.plugins.engine;
                 if self.mode.within(crate::engine::mode::Modes::ANY_MATH)
                     && let Some(c) = c

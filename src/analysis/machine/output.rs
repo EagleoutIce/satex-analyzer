@@ -309,7 +309,7 @@ impl<'a> Machine<'a> {
         let streams = Rc::make_mut(&mut self.streams);
         // Widened, an absent stream is unknown, a closed one says so.
         if !streams.contains_key(&ANY_STREAM) {
-            for s in 0..16 {
+            for s in 0..STREAMS {
                 streams.entry(s).or_insert_with(|| Rc::new(vec![At::closed()]));
             }
             streams.insert(ANY_STREAM, Rc::new(Vec::new()));
@@ -372,7 +372,7 @@ impl<'a> Machine<'a> {
     /// Whether `\read` and `\readline` take a line from the stream, not the terminal (tex.web § 484). `None` if unknown.
     pub(crate) fn stream_open(&mut self, stream: Option<i64>) -> Option<bool> {
         let n = stream?;
-        if !(0..16).contains(&n) {
+        if !(0..STREAMS).contains(&n) {
             return Some(false);
         }
         self.stream_at_end(n).map(|at_end| !at_end)

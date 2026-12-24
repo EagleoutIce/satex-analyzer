@@ -33,7 +33,7 @@ impl<'a> Machine<'a> {
                                out: &mut Vec<Token>,
                                k: usize,
                                span: Span,
-                               end: &str,
+                               ran: &str,
                                mark: &Option<SourceMark>|
          -> Vec<Token> {
             m.give_back(out, k + 1, mark.as_ref());
@@ -43,7 +43,7 @@ impl<'a> Machine<'a> {
                 Severity::Imprecision,
                 "argument-ends-in-unknown",
                 span,
-                format!("a delimited argument ran on to {end} after unknown text. It is taken to end in that text"),
+                format!("a delimited argument {ran} after unknown text. It is taken to end in that text"),
             );
             strip_braces(std::mem::take(out))
         };
@@ -134,7 +134,7 @@ impl<'a> Machine<'a> {
                     && k < out.len()
                 {
                     let span = out[k].span;
-                    return ends_in_unknown(self, &mut out, k, span, "the end of the file", &mark);
+                    return ends_in_unknown(self, &mut out, k, span, "ran on to the end of the file", &mark);
                 }
                 // Library code runs through the rest of the document only on
                 // a run TeX would stop with an error: never the document's.
@@ -180,7 +180,7 @@ impl<'a> Machine<'a> {
             {
                 out.push(t);
                 let span = out[k].span;
-                return ends_in_unknown(self, &mut out, k, span, "source text", &mark);
+                return ends_in_unknown(self, &mut out, k, span, "ran on to source text", &mark);
             }
             from_file = match self.last_file == Some(t.span.file) && self.own_file(t.span.file) {
                 true => from_file + 1,
@@ -200,7 +200,7 @@ impl<'a> Machine<'a> {
                     && k < out.len()
                 {
                     self.runaway = Runaway::No;
-                    return ends_in_unknown(self, &mut out, k, t.span, "a paragraph end", &mark);
+                    return ends_in_unknown(self, &mut out, k, t.span, "ran on to a paragraph end", &mark);
                 }
                 return self.unknown_argument(&out, t.span);
             }
@@ -348,7 +348,14 @@ impl<'a> Machine<'a> {
                 && let Some(k) = joined_at.or(unknown_at)
             {
                 out.push(t);
-                return ends_in_unknown(self, &mut out, k, t.span, "the end of a conditional open around it", &mark);
+                return ends_in_unknown(
+                    self,
+                    &mut out,
+                    k,
+                    t.span,
+                    "ran on to the end of a conditional open around it",
+                    &mark,
+                );
             }
             // One of several texts, one of which may hold the delimiter: a
             // path per text, each matched token by token (tex.web § 392).
@@ -371,16 +378,7 @@ impl<'a> Machine<'a> {
                     // text, and what was read after it goes back.
                     if let Some(k) = unknown_at {
                         out.push(t);
-                        self.give_back(&mut out, k + 1, mark.as_ref());
-                        self.unread_rest(out[k], delimiter, t.span);
-                        self.scan_abandoned = true;
-                        self.diagnose(
-                            Severity::Imprecision,
-                            "argument-ends-in-unknown",
-                            t.span,
-                            "a delimited argument ran into the end of a group after unknown text. It is taken to end in that text".into(),
-                        );
-                        return strip_braces(out);
+                        return ends_in_unknown(self, &mut out, k, t.span, "ran into the end of a group", &mark);
                     }
                     // Unknown text was read here, so this `}` may close a group that text opened. Reporting it as the
                     // engine's error would invent one.
@@ -1033,9 +1031,7 @@ impl<'a> Machine<'a> {
                     if let Some(t) = t
                         && (self.is_unknown_text(t, &[*expected]) || self.one_of_hides(t, &[*expected], None))
                     {
-                        while let Some(ParamItem::Lit(_)) = text.items.get(i) {
-                            i += 1;
-                        }
+                        i += lits_from(&text.items, i).count();
                         self.unread_rest(t, &[*expected], t.span);
                         continue;
                     }
@@ -1072,9 +1068,7 @@ impl<'a> Machine<'a> {
                         && fuzzy.is_some()
                     {
                         self.unread(t);
-                        while let Some(ParamItem::Lit(_)) = text.items.get(i) {
-                            i += 1;
-                        }
+                        i += lits_from(&text.items, i).count();
                         self.scan_abandoned = true;
                         continue;
                     }
@@ -1083,13 +1077,7 @@ impl<'a> Machine<'a> {
                     {
                         // tex.web § 398: "Use of \x doesn't match its
                         // definition". A probe learns what was wanted.
-                        let wanted: Vec<Tok> = text.items[i..]
-                            .iter()
-                            .map_while(|item| match item {
-                                ParamItem::Lit(tok) => Some(*tok),
-                                ParamItem::Param(..) => None,
-                            })
-                            .collect();
+                        let wanted: Vec<Tok> = lits_from(&text.items, i).copied().collect();
                         self.probe_wants(&[t], &wanted, crate::analysis::probe::Want::Literal);
                         // The token is gone and the call is dropped.
                         self.runaway = Runaway::Mismatch;
@@ -1098,12 +1086,8 @@ impl<'a> Machine<'a> {
                     i += 1;
                 }
                 ParamItem::Param(n, _) => {
-                    let mut delimiter = smallvec::SmallVec::<[Tok; 8]>::new();
-                    let mut j = i + 1;
-                    while let Some(ParamItem::Lit(tok)) = text.items.get(j) {
-                        delimiter.push(*tok);
-                        j += 1;
-                    }
+                    let delimiter: smallvec::SmallVec<[Tok; 8]> = lits_from(&text.items, i + 1).copied().collect();
+                    let j = i + 1 + delimiter.len();
                     let last = j == text.items.len();
                     let arg = if !delimiter.is_empty() {
                         self.scan_fuzzy = fuzzy;
@@ -1301,14 +1285,12 @@ impl<'a> Machine<'a> {
                 }
                 ArgType::TokenFlag(c) => {
                     self.skip_spaces();
-                    let seen = match self.next_token() {
-                        Some(t) if t.is_char(*c) => true,
-                        Some(t) => {
+                    let seen = self.next_token().is_some_and(|t| {
+                        t.is_char(*c) || {
                             self.unread(t);
                             false
                         }
-                        None => false,
-                    };
+                    });
                     boolean(self, seen)
                 }
                 ArgType::Optional(default) => match self.read_optional('[', ']') {

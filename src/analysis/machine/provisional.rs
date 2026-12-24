@@ -592,19 +592,20 @@ use std::collections::BTreeSet;
 members! { HashSet: std::hash::Hash, Eq; BTreeSet: Ord; }
 
 /// The last run's end `end` with this run's record up to here (`new`) in place of its own (`at`).
-/// Every field is listed: a new one must say how. Rows may differ on the edited lines of `window`,
+/// Every field is listed: a new one must say how. One bound to `_` is kept from the end: equal here, so the
+/// rest left it as the last run's end has it. Rows may differ on the edited lines of `window`,
 /// or anywhere without one ([`Machine::rejoin`]). End names are this run's where it holds them all, else must equal its own.
 #[rustfmt::skip]
 pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool, joined: bool) -> Result<(), &'static str> {
     let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
     let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
-    let Analysis { interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution,
-        document_depth, preamble_cost, justified_text, entry, format, config, settings, metadata, kernel_sites, fonts,
-        font_states, env, catcodes, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted, stopped,
-        journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
-        joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
-        cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _, stored,
+    let Analysis { interner, graph, calls, observed, files: _, main_file: _, literate: _, project: _, plugins: _, distribution: _,
+        document_depth: _, preamble_cost: _, justified_text, entry: _, format: _, config: _, settings: _, metadata: _, kernel_sites: _, fonts: _,
+        font_states: _, env: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
+        journal_size: _, held_tokens_left: _, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
+        joined_slots, memory_reported, untyped, package_caches, written: _, written_runs: _, build_runs: _, class_caches: _,
+        cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _, stored,
         role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _, origins: _ } = end;
     let crate::analysis::facts::Facts { defs, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
@@ -695,31 +696,30 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     }
     let rest = typeset.get(at.typeset.len()..).filter(|_| typeset.starts_with(&at.typeset)).map(str::to_string);
     *typeset = format!("{}{}", new.typeset, rest.ok_or("typeset")?);
-    let s = |r: &Span| span(r);
     let checks = [
-        (joined || rows(&n.defs, &a.defs, defs, |r| s(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| s(&r.span)), "vars"),
-        (rows(&n.letters, &a.letters, letters, |r| s(&r.0)), "letters"),
-        (joined || rows(&n.expansions, &a.expansions, expansions, |r| s(&r.span)), "expansions"),
-        (rows(&n.loads, &a.loads, loads, |r| s(&r.span)), "loads"),
-        (rows(&n.reads, &a.reads, reads, |r| s(&r.1)), "names read"),
+        (joined || rows(&n.defs, &a.defs, defs, |r| span(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
+        (rows(&n.letters, &a.letters, letters, |r| span(&r.0)), "letters"),
+        (joined || rows(&n.expansions, &a.expansions, expansions, |r| span(&r.span)), "expansions"),
+        (rows(&n.loads, &a.loads, loads, |r| span(&r.span)), "loads"),
+        (rows(&n.reads, &a.reads, reads, |r| span(&r.1)), "names read"),
         // Raised in a package's file by a call on an edited line: that call's place moved.
         (rows(&n.occurrences, &a.occurrences, occurrences, |r| {
-            s(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1), r.arg.map(|a| a.1)].iter().flatten().any(s)
+            span(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1), r.arg.map(|a| a.1)].iter().flatten().any(span)
         }), "occurrences"),
-        (rows(&n.literals, &at_literals, literals, |r| s(&r.at)), "literals"),
+        (rows(&n.literals, &at_literals, literals, |r| span(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.
-        (n.diagnostics.len() == a.diagnostics.len() && rows(&n.diagnostics, &a.diagnostics, diagnostics, |r| s(&r.span)), "diagnostics"),
+        (n.diagnostics.len() == a.diagnostics.len() && rows(&n.diagnostics, &a.diagnostics, diagnostics, |r| span(&r.span)), "diagnostics"),
         // Skips stand at occurrence counts: alike, so the end's stand.
         (n.skips == a.skips, "skips"), (n.touched == a.touched, "touched"),
-        (rows(&n.groups, &a.groups, groups, |r| s(&r.0)), "groups"), (rows(&n.raised, &a.raised, raised, |r| s(&r.span)), "raised"),
-        (rows(&n.conditionals, &a.conditionals, conditionals, |r| s(&r.at)), "conditionals"),
-        (rows(&n.quantities, &a.quantities, quantities, |r| s(&r.span)), "quantities"),
-        (rows(&n.colors, &a.colors, colors, |r| s(&r.span)), "colors"), (rows(&n.items, &a.items, items, |r| s(&r.span)), "items"),
+        (rows(&n.groups, &a.groups, groups, |r| span(&r.0)), "groups"), (rows(&n.raised, &a.raised, raised, |r| span(&r.span)), "raised"),
+        (rows(&n.conditionals, &a.conditionals, conditionals, |r| span(&r.at)), "conditionals"),
+        (rows(&n.quantities, &a.quantities, quantities, |r| span(&r.span)), "quantities"),
+        (rows(&n.colors, &a.colors, colors, |r| span(&r.span)), "colors"), (rows(&n.items, &a.items, items, |r| span(&r.span)), "items"),
         // Keyed by label, not place: the end keeps the last run's where they agree.
         (n.label_counters == a.label_counters, "label counters"),
-        (rows(&n.color_uses, &a.color_uses, color_uses, |r| s(&r.span)), "color uses"),
-        (rows(&n.color_stack, &a.color_stack, color_stack, |r| s(&r.span)), "color stack"),
-        (rows(&new.limits, &at.limits, limits, |r| s(&r.at)), "limits"), (rows(&new.trace, &at.trace, trace, |r| s(&r.span)), "trace"),
+        (rows(&n.color_uses, &a.color_uses, color_uses, |r| span(&r.span)), "color uses"),
+        (rows(&n.color_stack, &a.color_stack, color_stack, |r| span(&r.span)), "color stack"),
+        (rows(&new.limits, &at.limits, limits, |r| span(&r.at)), "limits"), (rows(&new.trace, &at.trace, trace, |r| span(&r.span)), "trace"),
         (members(&n.written_files, &a.written_files, written_files, unplaced(window)), "written files"),
         (members(&new.cached_files, &at.cached_files, cached_files, unplaced(window)), "files served"),
         (members(&n.absent, &a.absent, absent, unplaced(window)), "absent"), (members(&n.found, &a.found, found, unplaced(window)), "found"),
@@ -732,10 +732,5 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (keyed(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |_| true), "overfull"),
         (keyed(&n.lines, &a.lines, line_reads, line), "lines read"),
     ];
-    // Kept from the end: equal here, so the rest left them as the last run's end has them.
-    let _ = (interner, graph, files, main_file, literate, project, plugins, distribution, document_depth,
-        preamble_cost, entry, format, config, settings, metadata, kernel_sites, fonts, font_states, env, catcodes,
-        exhausted, stopped, journal_size, held_tokens_left,
-        package_caches, written, written_runs, build_runs, class_caches, cached_files, preamble, kernel);
     checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, what)| Err(what))
 }

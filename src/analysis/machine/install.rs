@@ -103,7 +103,7 @@ impl<'a> Machine<'a> {
                 self.env.set_value(leaf, crate::engine::value::Value::Int(i64::from(u32::from(c))), true);
                 shape = Some(h.wrapping_mul(31).wrapping_add(cat as i64));
             }
-            let leaf = self.intern(&format!("{name} shape"));
+            let leaf = self.ambient_shape(name);
             self.env.set_value(
                 leaf,
                 shape.map_or(crate::engine::value::Value::Unknown, crate::engine::value::Value::Int),
@@ -120,7 +120,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn ambient_text(&mut self, name: &str, span: Span) -> Option<Vec<Token>> {
         let sym = self.intern(name);
         let source = AMBIENT.iter().position(|n| *n == name);
-        let shape = self.intern(&format!("{name} shape"));
+        let shape = self.ambient_shape(name);
         if let Some(source) = source
             && self.package_capture.is_some()
             && self.env.symbolic()
@@ -134,6 +134,11 @@ impl<'a> Machine<'a> {
         }
         let text = self.env.meaning(sym).as_macro()?.replacement_text.rc();
         Some(text.iter().map(|t| Token::new(t.tok, span)).collect())
+    }
+
+    /// The parameter the shape of the ambient text `name` stands for.
+    fn ambient_shape(&mut self, name: &str) -> Sym {
+        self.intern(&format!("{name} shape"))
     }
 
     /// The parameter an ambient character's `tag` stands for: its code.
@@ -154,10 +159,7 @@ impl<'a> Machine<'a> {
             _ => false,
         };
         let leaf = match moved {
-            true => {
-                let name = ambient_name(tag);
-                self.intern(&format!("{name} shape"))
-            }
+            true => self.ambient_shape(ambient_name(tag)),
             false => self.ambient_leaf(tag),
         };
         self.env.note_read(leaf, crate::engine::env::ReadKind::Value);

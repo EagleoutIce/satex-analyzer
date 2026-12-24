@@ -775,13 +775,17 @@ impl Analysis {
         self.steps + self.call_memo[2]
     }
 
+    fn main_dir(&self) -> PathBuf {
+        let main = self.files.get(usize::from(self.main_file)).map(|f| f.path.as_str()).unwrap_or_default();
+        crate::project::paths::dir_of(Path::new(main))
+    }
+
     /// Whether `file` is the main file or lies in its directory tree.
     pub fn project_file(&self, file: FileId) -> bool {
         if file == self.main_file {
             return true;
         }
-        let main = self.files.get(usize::from(self.main_file)).map(|f| f.path.as_str()).unwrap_or_default();
-        let dir = crate::project::paths::dir_of(Path::new(main));
+        let dir = self.main_dir();
         self.files.get(usize::from(file)).is_some_and(|f| {
             let path = Path::new(&f.path);
             crate::project::paths::within(&dir, path) && !f.built && !self.built_path(&dir, path)
@@ -791,8 +795,7 @@ impl Analysis {
     /// Whether `path` is a build file (`.aux`, `.bbl`) or any the run or a program it ran
     /// writes: its own output read back, derived from the sources.
     pub fn build_file(&self, path: &Path) -> bool {
-        let main = self.files.get(usize::from(self.main_file)).map(|f| f.path.as_str()).unwrap_or_default();
-        let dir = crate::project::paths::dir_of(Path::new(main));
+        let dir = self.main_dir();
         self.built_path(&dir, path) || self.files.iter().any(|f| f.built && Path::new(&f.path) == path)
     }
 
@@ -829,6 +832,15 @@ pub fn macro_text(analysis: &Analysis, name: &str) -> Option<String> {
     }
 }
 
+/// Nothing is read from outside: no format, no installation.
+fn bare_config() -> Config {
+    Config {
+        load: crate::project::config::Load { format: false, ..Default::default() },
+        texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
+        ..Config::default()
+    }
+}
+
 impl Analysis {
     /// Macros whose expansion reached themselves, and the cycles named by the replacement texts
     /// of macros never expanded.
@@ -850,12 +862,7 @@ impl Analysis {
 
     /// For commands that read the source without interpreting it.
     pub fn empty() -> Analysis {
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
-        Machine::new(&cfg, PathBuf::new()).out
+        Machine::new(&bare_config(), PathBuf::new()).out
     }
 
     /// A run that reads nothing: `files` registered, the main one first, beside the build files and
@@ -2131,8 +2138,11 @@ impl At {
 /// (tex.web § 480).
 type Streams = Rc<HashMap<i64, Rc<Vec<At>>>>;
 
-/// The `\read` streams 0 to 15, and one slot for any other number.
-const STREAM_SLOTS: usize = 17;
+/// The `\read` and `\write` stream numbers, from 0.
+const STREAMS: i64 = 16;
+
+/// A slot per stream, and one for any other number.
+const STREAM_SLOTS: usize = STREAMS as usize + 1;
 
 /// The slot of stream `n` in [`Machine::streams_read`].
 fn stream_slot(n: i64) -> usize {
@@ -2222,7 +2232,7 @@ fn join_streams(a: &Streams, b: &Streams, widen: bool, most: usize) -> Streams {
     };
     let mut joined = HashMap::default();
     let mut unknown = a.contains_key(&ANY_STREAM) || b.contains_key(&ANY_STREAM);
-    for s in 0..16 {
+    for s in 0..STREAMS {
         let texts = state(a, s).zip(state(b, s)).map(|(x, y)| union(x, y)).filter(|t| t.len() <= most);
         match texts {
             Some(texts) => drop(joined.insert(s, Rc::new(texts))),
@@ -4546,8 +4556,7 @@ fn decode_pdf_string(text: &str) -> String {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '\\' {
-            let mut buffer = [0u8; 4];
-            bytes.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
+            bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
             continue;
         }
         match chars.next() {
@@ -4569,10 +4578,7 @@ fn decode_pdf_string(text: &str) -> String {
             Some('t') => bytes.push(b'\t'),
             Some('b') => bytes.push(8),
             Some('f') => bytes.push(12),
-            Some(other) => {
-                let mut buffer = [0u8; 4];
-                bytes.extend_from_slice(other.encode_utf8(&mut buffer).as_bytes());
-            }
+            Some(other) => bytes.extend_from_slice(other.encode_utf8(&mut [0; 4]).as_bytes()),
             None => {}
         }
     }
@@ -4661,6 +4667,11 @@ fn join_may(a: Option<&[Meaning]>, b: Option<&[Meaning]>) -> Option<Rc<[Meaning]
         }
     }
     (all.len() <= Wild::MEANINGS).then(|| all.into())
+}
+
+/// The meanings any of `patterns` may give; `None`: any.
+fn joined_may<'a>(mut patterns: impl Iterator<Item = &'a Pattern>) -> Option<Vec<Meaning>> {
+    patterns.try_fold(Vec::new(), |all, p| Some(join_may(Some(&all), p.may())?.to_vec()))
 }
 
 impl Wild {
@@ -4774,25 +4785,17 @@ impl Wild {
 
     /// The meanings `name` may have besides `\relax`; `None`: any.
     pub(crate) fn meanings(&self, name: &str) -> Option<Vec<Meaning>> {
-        let mut all: Vec<Meaning> = Vec::new();
-        for p in self.0.iter().filter(|p| p.fits(name)) {
-            all = join_may(Some(&all), p.may())?.to_vec();
-        }
-        Some(all)
+        joined_may(self.0.iter().filter(|p| p.fits(name)))
     }
 
     /// The meanings besides `\relax` some name of `prefix`, any text and `suffix` may have;
     /// `None`: any. The unknown parts may be any length, so two patterns share a name when
     /// their prefixes and suffixes agree as far as both go.
     pub(crate) fn overlap_meanings(&self, prefix: &str, suffix: &str) -> Option<Vec<Meaning>> {
-        let mut all: Vec<Meaning> = Vec::new();
-        for p in self.0.iter().filter(|p| {
+        joined_may(self.0.iter().filter(|p| {
             (p.prefix.starts_with(prefix) || prefix.starts_with(p.prefix.as_str()))
                 && (p.suffix.ends_with(suffix) || suffix.ends_with(p.suffix.as_str()))
-        }) {
-            all = join_may(Some(&all), p.may())?.to_vec();
-        }
-        Some(all)
+        }))
     }
 }
 
@@ -5122,11 +5125,7 @@ impl Machine<'_> {
             let meaning = self.env.meaning(base);
             let spelled = self.name(base).to_string();
             for k in 0..REST_SERIALS {
-                let sym = self.intern(&format!("{spelled}{REST_SERIAL}{k}"));
-                if self.env.meaning(sym) != meaning {
-                    self.env.constant(sym, Binding::builtin(meaning.clone()));
-                }
-                syms.push(sym);
+                syms.push(self.intern_bound(&format!("{spelled}{REST_SERIAL}{k}"), &meaning));
             }
         }
         // Bounded text, per class, lower bound, bound and serial.
@@ -5137,11 +5136,8 @@ impl Machine<'_> {
                 let spelled = self.name(base).to_string();
                 for len in 1..=crate::engine::env::MAX_LEN {
                     for k in 0..=REST_SERIALS {
-                        let sym =
-                            self.intern(&format!("{spelled}{REST_SERIAL}{k}{}{len}", crate::engine::env::LEN_MARK));
-                        if self.env.meaning(sym) != meaning {
-                            self.env.constant(sym, Binding::builtin(meaning.clone()));
-                        }
+                        let name = format!("{spelled}{REST_SERIAL}{k}{}{len}", crate::engine::env::LEN_MARK);
+                        let sym = self.intern_bound(&name, &meaning);
                         crate::invariant!(Some(syms.len()) == crate::engine::env::bounded_index(class, one, len, k));
                         syms.push(sym);
                     }
@@ -5162,13 +5158,18 @@ impl Machine<'_> {
         syms
     }
 
-    /// The typed text of `name`, of unknown meaning.
-    fn typed_named(&mut self, name: &str) -> Sym {
+    /// `name`, made a builtin constant of `meaning` unless it has that meaning.
+    fn intern_bound(&mut self, name: &str, meaning: &Meaning) -> Sym {
         let sym = self.intern(name);
-        if !matches!(self.env.meaning(sym), Meaning::Unknown) {
-            self.env.constant(sym, Binding::builtin(Meaning::Unknown));
+        if self.env.meaning(sym) != *meaning {
+            self.env.constant(sym, Binding::builtin(meaning.clone()));
         }
         sym
+    }
+
+    /// The typed text of `name`, of unknown meaning.
+    fn typed_named(&mut self, name: &str) -> Sym {
+        self.intern_bound(name, &Meaning::Unknown)
     }
 
     /// Interns the typed names an env call made ([`crate::engine::env::Typed::named`]),
@@ -6169,13 +6170,8 @@ impl Machine<'_> {
                 continue;
             };
             let inner = &text[i + 1..i + 1 + end];
-            let chars: Option<String> = inner
-                .iter()
-                .map(|u| match u.tok {
-                    Tok::Chr(c, _) => Some(c),
-                    _ => None,
-                })
-                .collect();
+            let chr = |u: &Token| if let Tok::Chr(c, _) = u.tok { Some(c) } else { None };
+            let chars: Option<String> = inner.iter().map(chr).collect();
             let defined = out
                 .iter()
                 .rev()
@@ -6196,17 +6192,9 @@ impl Machine<'_> {
             match chars {
                 Some(name) => out.push(Token::new(Tok::Cs(self.intern(&name)), t.span)),
                 None if defined => {
-                    let known = |part: &[Token]| -> String {
-                        part.iter()
-                            .map_while(|u| match u.tok {
-                                Tok::Chr(c, _) => Some(c),
-                                _ => None,
-                            })
-                            .collect()
-                    };
-                    let prefix = known(inner);
-                    let rev: Vec<Token> = inner.iter().rev().copied().collect();
-                    let suffix: String = known(&rev).chars().rev().collect();
+                    let prefix: String = inner.iter().map_while(chr).collect();
+                    let reversed: String = inner.iter().rev().map_while(chr).collect();
+                    let suffix: String = reversed.chars().rev().collect();
                     out.push(self.unknown_name_token(&prefix, &suffix, TextClass::ANY, None, span));
                 }
                 None => {
@@ -6337,8 +6325,16 @@ fn deferred_file(at: &At) -> Option<&str> {
 
 /// The texts a written file may hold ([`crate::engine::tex::TEXT_OR`]).
 pub(crate) fn texts_of(file: &str) -> Vec<&str> {
-    let or = format!("{}\n", crate::engine::tex::TEXT_OR);
-    file.split(or.as_str()).collect()
+    file.split(&text_or_line()).collect()
+}
+
+/// The line between two texts a file may hold.
+fn text_or_line() -> String {
+    format!("{}\n", crate::engine::tex::TEXT_OR)
+}
+
+fn join_texts(texts: &[String]) -> String {
+    texts.join(&text_or_line())
 }
 
 /// `f` applied to each text `file` may hold.
@@ -6349,7 +6345,7 @@ fn each_text(file: &mut String, mut f: impl FnMut(&mut String)) {
     }
     let mut texts: Vec<String> = texts_of(file).into_iter().map(str::to_string).collect();
     texts.iter_mut().for_each(&mut f);
-    *file = texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR));
+    *file = join_texts(&texts);
 }
 
 /// The keys ([`line_key`]) of the lines whose text changed between two texts a build wrote,
@@ -6413,7 +6409,7 @@ fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool, ordered: impl F
             }
         }
     }
-    texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR))
+    join_texts(&texts)
 }
 
 /// What the lines of a written text set, in order ([`line_key`]): two texts of one order pair
@@ -6477,7 +6473,7 @@ fn either_text(a: &str, b: &str, bound: usize) -> String {
             }
         }
     }
-    texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR))
+    join_texts(&texts)
 }
 
 /// What two paths wrote to their files, joined (tex.web § 1370): a file
@@ -7239,7 +7235,7 @@ mod written {
 
 #[cfg(test)]
 mod shape {
-    use super::{Config, Machine, REST_SERIAL, Rc};
+    use super::{Machine, REST_SERIAL, Rc, bare_config};
     use crate::engine::tex::{Tok, Token};
 
     /// A call's shape is a function of the input pending, never of what the memo of list hashes
@@ -7249,11 +7245,7 @@ mod shape {
     /// forked 462, 4.1k or 16.5k times.
     #[test]
     fn a_shape_does_not_depend_on_what_the_memo_saw() {
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
+        let cfg = bare_config();
         let shape = |seen_exact: bool| {
             let mut m = Machine::new(&cfg, std::path::PathBuf::new());
             let rest = Token { tok: Tok::Cs(m.intern(&format!("\u{2}text{REST_SERIAL}7"))), span: Default::default() };
@@ -7315,7 +7307,7 @@ mod refresh_tests {
 
 #[cfg(test)]
 mod kept_tests {
-    use super::{Frame, Input, Kept, next_save};
+    use super::{Frame, Input, Kept, bare_config, next_save};
     use crate::engine::tex::{Catcode, Span, Tok, Token};
     use std::rc::Rc;
 
@@ -7419,11 +7411,7 @@ mod kept_tests {
     /// commands, scans, reruns and restores of other paths.
     #[test]
     fn the_trail_of_every_command_rebuilds_its_start_on_a_document_with_choices() {
-        let cfg = crate::project::config::Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Default::default()
-        };
+        let cfg = bare_config();
         let source = r"\count1=\pdfuniformdeviate 1000 \count2=\pdfuniformdeviate 3
 \def\a#1{\ifnum\count1>#1 x\else yy\fi}\def\b{\a{100}\a{700}}
 \ifnum\count2>1 \def\c{\b\b}\else\def\c{\b}\fi
@@ -7466,9 +7454,8 @@ mod outputs_tests {
 /// [`Machine::kp_push`]'s recorded lists (`engine/linebreak.rs`), tested here: the engine layer has no config.
 #[cfg(test)]
 mod kp_tests {
-    use super::Machine;
+    use super::{Machine, bare_config};
     use crate::engine::linebreak::Kp;
-    use crate::project::config::Config;
 
     /// A list is named by what was pushed, never by the order lists were made: pushing a text
     /// again names every list as before, after another text branched off the same prefix, and in
@@ -7477,11 +7464,7 @@ mod kp_tests {
     /// the index's answer.
     #[test]
     fn a_pushed_list_is_named_by_its_items_alone() {
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
+        let cfg = bare_config();
         let mut m = Machine::new(&cfg, std::path::PathBuf::new());
         let text = |m: &mut Machine, items: &[i64]| {
             let mut list = Some(0);
@@ -7512,7 +7495,7 @@ mod kp_tests {
 /// [`Machine::cover`] of one-of tokens, tested here: the tokens come from joins.
 #[cfg(test)]
 mod cover_tests {
-    use super::{Binding, Config, Machine, Meaning, Rc};
+    use super::{Binding, Machine, Meaning, Rc, bare_config};
     use crate::engine::tex::{Catcode, Tok, Token};
 
     /// A one-of token's text may hold that token again (a join of loop passes) or one-of tokens
@@ -7521,11 +7504,7 @@ mod cover_tests {
     /// that overflowed the stack on a beamer document.
     #[test]
     fn the_cover_of_a_one_of_holding_itself_ends() {
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
+        let cfg = bare_config();
         let mut m = Machine::new(&cfg, std::path::PathBuf::new());
         let chr = |c| Token::new(Tok::Chr(c, Catcode::Letter), Default::default());
         let one = m.one_of(vec![Rc::from([chr('a')]), Rc::from([chr('b')])], Default::default());
@@ -7554,11 +7533,7 @@ mod cover_tests {
     #[test]
     fn a_joined_macro_that_calls_itself_expands_to_an_end() {
         let run = || {
-            let mut cfg = Config {
-                load: crate::project::config::Load { format: false, ..Default::default() },
-                texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-                ..Config::default()
-            };
+            let mut cfg = bare_config();
             // no path may part: the texts are expanded on this one
             (cfg.limits.meaning_splits, cfg.limits.choices) = (0, 0);
             let mut m = Machine::new(&cfg, std::path::PathBuf::new());
@@ -7594,11 +7569,7 @@ mod cover_tests {
     #[test]
     fn every_primitive_ends_on_a_text_that_holds_itself() {
         let run = || {
-            let cfg = Config {
-                load: crate::project::config::Load { format: false, ..Default::default() },
-                texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-                ..Config::default()
-            };
+            let cfg = bare_config();
             let mut base = Machine::new(&cfg, std::path::PathBuf::new());
             let chr = |c, cat| Token::new(Tok::Chr(c, cat), Default::default());
             let star = base.repeat_token(&[chr('a', Catcode::Letter)], Default::default());
@@ -7654,7 +7625,7 @@ mod cover_tests {
 
 #[cfg(test)]
 mod log_bound_tests {
-    use super::{Config, Machine};
+    use super::{Machine, bare_config};
 
     /// What a run logs per raise of a diagnostic serves only to retract the raises of paths still
     /// in flight, so a long run's log stays as short as its open paths. Pins `diag_raised`,
@@ -7662,11 +7633,7 @@ mod log_bound_tests {
     /// the run's end, and the allocation aborted the process.
     #[test]
     fn the_raise_log_stays_bounded_over_a_long_run() {
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
+        let cfg = bare_config();
         const PASSES: usize = 2000;
         // One stray `\endcsname` per paragraph: one row, raised every time, and the paragraph's end
         // resets TeX's error count, so the run never reaches its hundredth error.
@@ -7691,11 +7658,7 @@ mod log_bound_tests {
         // and reads no source meanwhile.
         let define = format!("\\def\\a{{{}}}", "\\count1=1 \\count2=2 ".repeat(WRITES));
         let ran = |source: &str, write_log: u64, steps: Option<u64>| {
-            let mut cfg = Config {
-                load: crate::project::config::Load { format: false, ..Default::default() },
-                texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-                ..Config::default()
-            };
+            let mut cfg = bare_config();
             cfg.limits.write_log = write_log;
             cfg.limits.steps = steps.unwrap_or(cfg.limits.steps);
             let (mut m, _) = Machine::begin(source, None, &cfg);
@@ -7717,9 +7680,8 @@ mod log_bound_tests {
 /// [`Shapes`]: the level hashes [`Machine::call_shape_hash`] keeps with the input.
 #[cfg(test)]
 mod shape_tests {
-    use super::{Frame, Machine};
+    use super::{Frame, Machine, bare_config};
     use crate::engine::tex::{Catcode, Tok, Token};
-    use crate::project::config::Config;
 
     /// A call's shape is a function of the input as it stands, however much of it an earlier call
     /// hashed. After each kind of change (a list pushed, a read on top, a token put back, a list
@@ -7730,11 +7692,7 @@ mod shape_tests {
     /// would look like progress or a progressing call like a loop.
     #[test]
     fn a_call_shape_is_the_one_of_a_fresh_copy() {
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
+        let cfg = bare_config();
         let mut m = Machine::new(&cfg, std::path::PathBuf::new());
         let list = |from: char| -> std::rc::Rc<[Token]> {
             (from..).take(4).map(|c| Token::new(Tok::Chr(c, Catcode::Letter), Default::default())).collect()
@@ -7773,7 +7731,7 @@ mod shape_tests {
 
 #[cfg(test)]
 mod undo_tests {
-    use super::{Machine, Site, UNDO_ALL, Undo};
+    use super::{Machine, Site, UNDO_ALL, Undo, bare_config};
     use crate::analysis::facts::MeaningKind;
     use crate::engine::tex::{Span, Sym};
     use crate::project::config::Config;
@@ -7794,11 +7752,7 @@ mod undo_tests {
     fn a_site_saved_once_per_command_reruns_as_one_saved_every_time() {
         const SITES: u32 = 5;
         const STEPS: u32 = 20_000;
-        let cfg = Config {
-            load: crate::project::config::Load { format: false, ..Default::default() },
-            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
-            ..Config::default()
-        };
+        let cfg = bare_config();
         let mut machines = [
             (Machine::new(&cfg, Default::default()), Vec::new()),
             (Machine::new(&cfg, Default::default()), Vec::new()),

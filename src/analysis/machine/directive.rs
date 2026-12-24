@@ -432,7 +432,7 @@ impl Machine<'_> {
             exact.map(Num::exact).or_else(|| m.abs.take())
         });
         let show = |n: i64| match dimen {
-            true => format!("{}pt", n as f64 / 65536.0),
+            true => format!("{}pt", n as f64 / crate::engine::value::UNIT as f64),
             false => n.to_string(),
         };
         match value {

@@ -214,6 +214,45 @@ pub(super) struct Taking<'a> {
     source: Rc<str>,
 }
 
+impl<'a> Taking<'a> {
+    /// Taking checkpoints from where `m` stands, with none yet and no edit.
+    fn new(m: &Machine<'a>, every: u64, least: u64, source: Rc<str>) -> Self {
+        let facts = &m.out.facts;
+        Taking {
+            list: Vec::new(),
+            log: Vec::new(),
+            every,
+            next: m.out.steps + every,
+            last: m.out.steps,
+            clock: m.env.touched.now(),
+            pinned: false,
+            toward: u32::MAX,
+            document: m.out.document_depth.is_some(),
+            after: None,
+            edit: None,
+            past: None,
+            apart: None,
+            until: None,
+            prior: Prior::default(),
+            converged: None,
+            spliced: None,
+            edited: None,
+            rows: [facts.expansions.len(), facts.occurrences.len(), facts.defs.len()],
+            tail: Vec::new(),
+            used: None,
+            since: (m.env.assignments, m.env.journal_len(), facts.text.at.len() as u32),
+            parted: (m.source_progress, m.env.group_ids().0, m.env.assignments),
+            least,
+            provisional: None,
+            rejoined: None,
+            skipped: 0,
+            met_files: 0,
+            unprobed: [0; 2],
+            source,
+        }
+    }
+}
+
 /// What a run keeps of the one before to meet its state again.
 #[derive(Default)]
 pub(super) struct Prior<'a> {
@@ -1451,18 +1490,22 @@ fn reading_file_after(input: &super::Input, tail: usize) -> Option<(&Mouth, bool
     None
 }
 
+/// The open files' mouths, the innermost last.
+fn open_mouths(input: &super::Input) -> impl DoubleEndedIterator<Item = &Rc<Mouth>> {
+    input.iter().filter_map(|f| if let Frame::File { mouth, .. } = f { Some(mouth) } else { None })
+}
+
 /// Each open file of `input` by its path, with its position and the text still to read. By path, not
 /// by number: a run numbers its files as it first reads them, so a rerun reading one earlier (a `.toc`
 /// from the run before) numbers every later one apart.
 fn files_at<'m>(input: &'m super::Input, files: &'m [super::FileInfo]) -> Vec<(&'m str, (u32, u32), &'m [char])> {
-    (input.iter())
-        .filter_map(|f| match f {
-            Frame::File { mouth, .. } => Some((
+    open_mouths(input)
+        .map(|mouth| {
+            (
                 files.get(usize::from(mouth.file)).map_or("", |f| f.path.as_str()),
                 mouth.position(),
                 &mouth.source()[mouth.offset().min(mouth.source().len())..],
-            )),
-            _ => None,
+            )
         })
         .collect()
 }
@@ -1480,11 +1523,7 @@ pub(super) fn edited_lines(
     edit: &Path,
     closed: Option<Window>,
 ) -> Option<Window> {
-    let mouths = |input: &super::Input| -> Vec<Rc<Mouth>> {
-        (input.iter())
-            .filter_map(|f| if let Frame::File { mouth, .. } = f { Some(mouth.clone()) } else { None })
-            .collect()
-    };
+    let mouths = |input: &super::Input| open_mouths(input).cloned().collect::<Vec<_>>();
     let (new, old) = (mouths(new), mouths(old));
     let same = |a: &Rc<Mouth>, b: &Rc<Mouth>| Rc::ptr_eq(a.source(), b.source()) || a.source() == b.source();
     let edited = |m: &Rc<Mouth>| files.get(usize::from(m.file)).is_some_and(|f| Path::new(&f.path) == edit);
@@ -1512,9 +1551,7 @@ pub(super) fn edited_lines(
 /// How each line of `window` differs between the file `new` reads on top and the one `old` read there
 /// ([`super::LineShape`]). `None` unless both read the window's file.
 fn line_shapes(new: &super::Input, old: &super::Input, window: Window) -> Option<Vec<super::LineShape>> {
-    let top = |input: &super::Input| {
-        input.iter().rev().find_map(|f| if let Frame::File { mouth, .. } = f { Some(mouth.clone()) } else { None })
-    };
+    let top = |input: &super::Input| open_mouths(input).next_back().cloned();
     let (now, then) = (top(new).filter(|m| m.file == window.0)?, top(old).filter(|m| m.file == window.0)?);
     let lines = |m: &Mouth, n: usize| m.source().split(|&c| c == '\n').nth(n).map(<[char]>::to_vec);
     (window.1..=window.2)
@@ -1632,16 +1669,21 @@ pub struct Checkpoints<'a> {
     pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
 }
 
+/// The overlay's entry for `path`, as it was.
+fn put_back(path: &Path, was: Option<String>) {
+    match was {
+        Some(text) => crate::project::overlay::set(path, text),
+        None => crate::project::overlay::remove(path),
+    }
+}
+
 /// Build files in the overlay for as long as it lives.
 struct Placed(Vec<(PathBuf, Option<String>)>);
 
 impl Drop for Placed {
     fn drop(&mut self) {
         for (at, was) in self.0.drain(..) {
-            match was {
-                Some(text) => crate::project::overlay::set(&at, text),
-                None => crate::project::overlay::remove(&at),
-            }
+            put_back(&at, was);
         }
     }
 }
@@ -1695,12 +1737,7 @@ impl<'a> Checkpoints<'a> {
     {
         let (first, last) = cfg.trace_lines?;
         let _files = self.placed_files();
-        let traced = |m: &Machine<'a>, f: crate::engine::tex::FileId| match &cfg.trace_file {
-            Some(name) => {
-                m.out.files.get(usize::from(f)).is_some_and(|f| crate::project::config::names_file(&f.path, name))
-            }
-            None => f == m.out.main_file,
-        };
+        let traced = |m: &Machine<'a>, f| super::record::is_trace_file(cfg.trace_file.as_deref(), &m.out, f);
         // before the lines: the file is open short of them, or not opened yet
         let before = |c: &&Checkpoint<'a>| {
             let open = c.machine.input.iter().find_map(|f| match f {
@@ -1930,25 +1967,15 @@ impl<'a> Checkpoints<'a> {
         if !self.meet && self.end.is_some() {
             self.kept.push(old.len());
         }
-        let next = m.out.steps + self.every;
         let edited = edit.as_ref().map(|(path, _)| path.clone());
         // Uses are timed as the run resumed counts them ([`crate::engine::env::LastUse`]).
         let now = m.env.touched.now().max(m.out.steps);
         let taking = Taking {
             list: std::mem::take(&mut self.list),
             log: std::mem::take(&mut self.log),
-            every: self.every,
-            next,
-            last: m.out.steps,
             clock: now,
-            pinned: false,
-            toward: u32::MAX,
-            document: m.out.document_depth.is_some(),
-            after: None,
             edit,
             past,
-            apart: None,
-            until: None,
             prior: Prior {
                 // Lines that differ one for one, known with the old text.
                 window: change.as_ref().filter(|c| c.hi.0 == c.hi.1).map(|c| (at(c), c.lo, c.hi.0)),
@@ -1960,24 +1987,8 @@ impl<'a> Checkpoints<'a> {
                 held: HashMap::default(),
                 edit: edited,
             },
-            converged: None,
-            spliced: None,
-            edited: None,
-            rows: {
-                let facts = &m.out.facts;
-                [facts.expansions.len(), facts.occurrences.len(), facts.defs.len()]
-            },
-            tail: Vec::new(),
-            used: None,
-            since: (m.env.assignments, m.env.journal_len(), m.out.facts.text.at.len() as u32),
-            parted: (m.source_progress, m.env.group_ids().0, m.env.assignments),
-            least: self.least,
             provisional: self.hooks.provisional.take().map(|then| (id, Rc::from(source), then)),
-            rejoined: None,
-            skipped: 0,
-            met_files: 0,
-            unprobed: [0; 2],
-            source: Rc::from(source),
+            ..Taking::new(&m, self.every, self.least, Rc::from(source))
         };
         m.checkpoints.on = Some(Box::new(taking));
         m.env.touched.track(std::mem::take(&mut self.used), now, m.out.steps);
@@ -2159,10 +2170,10 @@ impl<'a> Checkpoints<'a> {
         if let Some((p, _)) = &now {
             crate::project::overlay::set(p, change.was.to_string());
         }
-        let restore = || match &now {
-            Some((p, Some(text))) => crate::project::overlay::set(p, text.clone()),
-            Some((p, None)) => crate::project::overlay::remove(p),
-            None => {}
+        let restore = || {
+            if let Some((p, text)) = &now {
+                put_back(p, text.clone());
+            }
         };
         let (mut input, mut drive) = (last.machine.input.clone(), last.drive.clone());
         let source = if change.path.is_none() { &*change.was } else { self.source.as_str() };
@@ -2182,39 +2193,11 @@ impl<'a> Checkpoints<'a> {
         crate::project::overlay::log(true);
         let from = m.out.steps;
         m.checkpoints.on = Some(Box::new(Taking {
-            list: Vec::new(),
             log: self.log.clone(),
-            every: self.every,
-            next: m.out.steps + self.every,
-            last: m.out.steps,
-            clock: m.env.touched.now(),
-            pinned: false,
-            toward: u32::MAX,
-            document: m.out.document_depth.is_some(),
-            after: None,
             edit: Some((at.clone(), change.lo)),
             past: Some((at, change.hi.0, self.cfg.limits.checkpoints_after_edit)),
-            apart: None,
             until: Some(until),
-            prior: Prior::default(),
-            converged: None,
-            spliced: None,
-            edited: None,
-            rows: {
-                let facts = &m.out.facts;
-                [facts.expansions.len(), facts.occurrences.len(), facts.defs.len()]
-            },
-            tail: Vec::new(),
-            used: None,
-            since: (m.env.assignments, m.env.journal_len(), m.out.facts.text.at.len() as u32),
-            parted: (m.source_progress, m.env.group_ids().0, m.env.assignments),
-            least: self.least,
-            provisional: None,
-            rejoined: None,
-            skipped: 0,
-            met_files: 0,
-            unprobed: [0; 2],
-            source: Rc::from(source),
+            ..Taking::new(&m, self.every, self.least, Rc::from(source))
         }));
         m.run_guarded();
         crate::project::overlay::log(false);
@@ -2283,10 +2266,8 @@ impl<'a> Checkpoints<'a> {
             crate::project::overlay::set(p, edited.clone());
         }
         let (resumed, _, mut old) = self.resume(if path.is_none() { &edited } else { source });
-        match &held {
-            Some((p, Some(text))) => crate::project::overlay::set(p, text.clone()),
-            Some((p, None)) => crate::project::overlay::remove(p),
-            None => {}
+        if let Some((p, text)) = &held {
+            put_back(p, text.clone());
         }
         let change = Change { path, was, lo: at as u32 + 1, hi: (at as u32 + 1, at as u32 + 1) };
         // The time limit is the build's: this run is none of it.
@@ -2424,14 +2405,7 @@ fn reread(
     let paths: Vec<PathBuf> = out.files.iter().map(|f| PathBuf::from(&f.path)).collect();
     let main = out.main_file;
     let mut inputs: Vec<(&mut super::Input, bool)> = std::iter::once((input, true)).chain(drive.inputs()).collect();
-    let files = |input: &super::Input| -> Vec<crate::engine::tex::FileId> {
-        (input.iter())
-            .filter_map(|f| match f {
-                Frame::File { mouth, .. } => Some(mouth.file),
-                _ => None,
-            })
-            .collect()
-    };
+    let files = |input: &super::Input| open_mouths(input).map(|m| m.file).collect::<Vec<_>>();
     // Files every live path still has open are checked by prefix below. Every other file was read to
     // its end by some path, so it must be unchanged.
     let mut live = inputs.iter().filter(|(_, live)| *live).map(|(i, _)| files(i));
