@@ -396,13 +396,26 @@ fn of_bytes(b: [u8; 3]) -> Rgb {
     b.map(|v| f64::from(v) / 255.0)
 }
 
+/// Within half an 8-bit step in every channel.
+fn same_color(a: Rgb, b: Rgb) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() <= SAME)
+}
+
+/// The name the author knows `c` by: one they chose, else the value.
+fn shown_color(chosen: &[(String, Rgb)], c: Rgb) -> String {
+    chosen.iter().find(|(_, n)| same_color(*n, c)).map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
+}
+
+/// The value of the last definition of `name`.
+fn color_value(analysis: &Analysis, name: &str) -> Option<Rgb> {
+    analysis.facts.colors.iter().rev().find(|d| d.name == name)?.value.as_ref()?.rgb()
+}
+
 /// The definition a color is read back from: the document's own last one with exactly that
 /// value, else a package's.
 fn definition(analysis: &Analysis, c: Rgb) -> Option<&ColorDef> {
-    let same = |d: &&ColorDef| {
-        !internal(&d.shown)
-            && d.value.as_ref().and_then(|v| v.rgb()).is_some_and(|v| (0..3).all(|i| (v[i] - c[i]).abs() <= SAME))
-    };
+    let same =
+        |d: &&ColorDef| !internal(&d.shown) && d.value.as_ref().and_then(|v| v.rgb()).is_some_and(|v| same_color(v, c));
     let defs = &analysis.facts.colors;
     defs.iter().rev().filter(same).find(|d| d.package.is_none()).or_else(|| defs.iter().rev().find(same))
 }
@@ -414,11 +427,10 @@ fn author_colors(report: &Report) -> Vec<(String, Rgb)> {
     let analysis = report.analysis();
     let edits = report.edits();
     let spells = |at: Span, name: &str| edits.text(at.file).is_some_and(|(_, text)| text.line(at.line).contains(name));
-    let value = |name: &str| analysis.facts.colors.iter().rev().find(|d| d.name == name)?.value.as_ref()?.rgb();
     let used = (analysis.facts.color_uses.iter())
         .filter(|u| matches!(u.role, CsnameRole::Use) && u.package.is_none() && !internal(&u.name))
         .filter(|u| spells(u.span, &u.name))
-        .filter_map(|u| Some((u.name.clone(), value(&u.name)?)));
+        .filter_map(|u| Some((u.name.clone(), color_value(analysis, &u.name)?)));
     let defined = (analysis.facts.colors.iter())
         .filter(|d| d.package.is_none() && !internal(&d.shown) && spells(d.span, &d.shown))
         .filter_map(|d| Some((d.shown.clone(), d.value.as_ref()?.rgb()?)));
@@ -439,7 +451,7 @@ fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
         let model = crate::engine::value::Model::parse(text.slice(model.inner_start, model.inner_end)?.trim())?;
         let written = crate::engine::value::parse_color(model, text.slice(spec.inner_start, spec.inner_end)?)?;
         let (was, stored) = (written.rgb()?, def.value.as_ref()?.rgb()?);
-        (0..3).all(|i| (was[i] - stored[i]).abs() <= SAME).then_some(())?;
+        same_color(was, stored).then_some(())?;
         let gray = c[0] == c[1] && c[1] == c[2];
         let (_, replacement) =
             specs(c, true).into_iter().find(|(m, _)| *m == model.as_str() && (gray || *m != "gray"))?;
@@ -553,13 +565,9 @@ fn low_contrast_color(report: &mut Report) {
     }
     for Pale { fg, bg, page, large, certain, span, more } in pairs {
         let (need, ratio) = (need(large), contrast(fg, bg));
-        // a name the author knows: one they chose, else the value (never pgf's `pgffillcolor`)
-        let known = |c: Rgb| {
-            (chosen.iter().find(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME)))
-                .map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
-        };
-        let name = known(fg);
-        let on = if page { "the page".to_string() } else { known(bg) };
+        // never pgf's `pgffillcolor`
+        let name = shown_color(&chosen, fg);
+        let on = if page { "the page".to_string() } else { shown_color(&chosen, bg) };
         let places = match more {
             0 => String::new(),
             1 => ", here and in 1 more place".to_string(),
@@ -608,14 +616,13 @@ fn indistinct_colors(report: &mut Report) {
             outermost.push((begin, end));
         }
     }
-    let value = |name: &str| analysis.facts.colors.iter().rev().find(|d| d.name == name)?.value.as_ref()?.rgb();
     let mut uses: Vec<((bool, usize), Rgb, Span)> = Vec::new();
     for u in &analysis.facts.color_uses {
         if !matches!(u.role, CsnameRole::Use) || u.package.is_some() || internal(&u.name) {
             continue;
         }
         let inside = |r: &(Span, Span)| r.0.file == u.span.file && at(r.0) <= at(u.span) && at(u.span) <= at(r.1);
-        if let (Some(scope), Some(c)) = (outermost.iter().position(inside), value(&u.name)) {
+        if let (Some(scope), Some(c)) = (outermost.iter().position(inside), color_value(analysis, &u.name)) {
             uses.push(((true, scope), c, u.span));
         }
     }
@@ -636,7 +643,7 @@ fn indistinct_colors(report: &mut Report) {
             }
         }
     }
-    let mine = |c: Rgb| chosen.iter().any(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME));
+    let mine = |c: Rgb| chosen.iter().any(|(_, n)| same_color(*n, c));
     let mut reported: crate::fixed::HashSet<([u8; 3], [u8; 3])> = crate::fixed::HashSet::default();
     let mut scopes: HashMap<(bool, usize), Vec<(Rgb, Span)>> = HashMap::default();
     for (scope, c, span) in uses {
@@ -651,11 +658,7 @@ fn indistinct_colors(report: &mut Report) {
                 continue;
             }
             // the author's name for each, else the value: never a package's internal one, never one name twice
-            let known = |c: Rgb| {
-                (chosen.iter().find(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME)))
-                    .map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
-            };
-            let (first, mut second) = (known(other), known(c));
+            let (first, mut second) = (shown_color(&chosen, other), shown_color(&chosen, c));
             if first == second {
                 second = hex(c);
             }

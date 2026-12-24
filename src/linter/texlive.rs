@@ -10,6 +10,7 @@ use crate::analysis::facts::{Expansion, Load, MeaningKind};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
+use crate::linter::bibdb::file_name as base;
 use crate::linter::fix::{Edits, Pos, Scan, Sources};
 use crate::tlver::{Avail, Presence, TlDb, VerSet};
 
@@ -466,10 +467,6 @@ fn either(a: Avail, b: Avail) -> Avail {
         (Avail::No, Avail::No) => Avail::No,
         _ => Avail::Unknown,
     }
-}
-
-fn base(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// A date's digits: `2022-01-01` and `2022/01/01` alike.

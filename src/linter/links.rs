@@ -489,8 +489,10 @@ fn doi_in_url(report: &mut Report) {
         let mut v =
             verdict(Severity::Info, format!("has its DOI `{d}` in `url`. The style prints `doi`"), "move it to `doi`");
         let name = e.at[i].0;
-        (v.3, v.4) =
-            (vec![bibdb::put(db, name, name + 3, "doi"), bibdb::set_value(db, e, i, &d)], Applicability::Unsafe);
+        (v.3, v.4) = (
+            vec![bibdb::put(db, name, name + "url".len(), "doi"), bibdb::set_value(db, e, i, &d)],
+            Applicability::Unsafe,
+        );
         vec![v]
     });
 }

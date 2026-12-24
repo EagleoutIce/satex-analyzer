@@ -133,8 +133,8 @@ fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> Record {
     record.insert("col".into(), json!(col));
     record.insert("code".into(), json!(RULES[0].code));
     record.insert("number".into(), json!(RULES[0].number()));
-    record.insert("category".into(), json!(Category::Style.as_str()));
-    record.insert("severity".into(), json!(Severity::Warning.as_str()));
+    record.insert("category".into(), json!(RULES[0].category.as_str()));
+    record.insert("severity".into(), json!(RULES[0].severity.as_str()));
     record.insert("name".into(), json!(RULES[0].code));
     record.insert("origin".into(), json!("document"));
     record.insert("message".into(), json!(format!("`{code}` is not a rule satex lint --rules knows")));

@@ -8,7 +8,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{ModeCmd, Primitive};
 use crate::engine::mode::Modes;
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Meaning, Span, Sym, Tok, Token};
-use crate::linter::fix::{Applicability, Edit, Edits, Fix, Lexeme, Pos, Scan};
+use crate::linter::fix::{Applicability, Edit, Edits, Fix, Lexeme, Pos, Scan, insert, replace};
 use crate::linter::text::{PUNCTUATION, Rewrite, View};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
@@ -316,6 +316,14 @@ impl Lexed {
         self.scan.name(self.tokens.get(index)?)
     }
 
+    /// The first token from `from` on that is no space.
+    fn skip_spaces(&self, mut from: usize) -> usize {
+        while matches!(self.tokens.get(from).map(|l| l.tok), Some(Tok::Chr(_, Catcode::Space))) {
+            from += 1;
+        }
+        from
+    }
+
     /// Whether the run read the script character at `k` as one: it set no character there, and set
     /// the next one in math. A region spans the math between its ends, so a macro body's text there
     /// (`\cs_new:Npn` under `\ExplSyntaxOn`) is no formula the run read.
@@ -372,35 +380,21 @@ fn math_shift_dollars(report: &mut Report) {
             continue;
         }
         // A script's group is inner math under `$$`, so the math shift count, not the mode, tells the display.
-        if open.len() > 2 {
+        // Inline `$ … $` sets the same as `\( … \)`. Only `$$`, which ignores `fleqn` and `leqno`, is noted.
+        if open.len() != 2 {
             continue;
         }
-        let display = open.len() == 2;
-        let (want_open, want_close) = match display {
-            true => ("\\[", "\\]"),
-            false => ("\\(", "\\)"),
-        };
+        let (open_as, close_as) = ("\\[", "\\]");
         let at = lexed.tokens[open.start].start;
         let edit = closing(lexed, &region).filter(|close| close.len() == open.len()).map(|close| {
             vec![
-                Edit {
-                    path: lexed.path.clone(),
-                    start: at,
-                    end: lexed.tokens[open.end - 1].end,
-                    replacement: want_open.into(),
-                },
-                Edit {
-                    path: lexed.path.clone(),
-                    start: lexed.tokens[close.start].start,
-                    end: lexed.tokens[close.end - 1].end,
-                    replacement: want_close.into(),
-                },
+                replace(lexed.path.clone(), at, lexed.tokens[open.end - 1].end, open_as),
+                replace(lexed.path.clone(), lexed.tokens[close.start].start, lexed.tokens[close.end - 1].end, close_as),
             ]
         });
-        findings.push((span_at(region.first.file, at), display, want_open, want_close, edit));
+        findings.push((span_at(region.first.file, at), open_as, close_as, edit));
     }
-    // Inline `$ … $` sets the same as `\( … \)`. Only `$$`, which ignores `fleqn` and `leqno`, is noted.
-    for (span, _, open, close, edit) in findings.into_iter().filter(|f| f.1) {
+    for (span, open, close, edit) in findings {
         report.add_fix_as(
             Severity::Info,
             span,
@@ -525,8 +519,8 @@ fn math_script_braces(report: &mut Report) {
                 ),
                 fix: format!("write `{script}{{{spelling}}}`"),
                 edits: Some(vec![
-                    Edit { path: lexed.path.clone(), start, end: start, replacement: "{".into() },
-                    Edit { path: lexed.path.clone(), start: end, end, replacement: "}".into() },
+                    insert(lexed.path.clone(), start, "{"),
+                    insert(lexed.path.clone(), end, "}"),
                 ]),
             });
         }
@@ -562,10 +556,7 @@ fn previous_bracket(analysis: &Analysis, lexed: &Lexed, k: usize) -> Option<Stri
 
 /// The characters TeX reads one at a time after a `^` or `_`.
 fn script_run(lexed: &Lexed, from: usize) -> std::ops::Range<usize> {
-    let mut start = from;
-    while matches!(lexed.tokens.get(start).map(|l| l.tok), Some(Tok::Chr(_, Catcode::Space))) {
-        start += 1;
-    }
+    let start = lexed.skip_spaces(from);
     let mut end = start;
     while lexed.tokens.get(end).and_then(character).is_some_and(char::is_alphanumeric) {
         end += 1;
@@ -587,19 +578,16 @@ fn delimiter_not_followed(report: &mut Report) {
         }
         let Some(lexed) = files.get(&edits, expansion.span.file) else { continue };
         let Some(index) = lexed.exactly(Pos::of(expansion.span)).filter(|k| lexed.name(*k).is_some()) else { continue };
-        let mut next = index + 1;
-        while matches!(lexed.tokens.get(next).map(|l| l.tok), Some(Tok::Chr(_, Catcode::Space))) {
-            next += 1;
-        }
+        let next = lexed.skip_spaces(index + 1);
         let Some(lexeme) = lexed.tokens.get(next) else { continue };
         let (found, replacement) = match lexeme.tok {
             Tok::Chr(c @ ('{' | '}'), Catcode::Begin | Catcode::End) => (c, Some(format!("\\{c}"))),
             Tok::Chr(c, Catcode::Math) => (c, None),
             _ => continue,
         };
-        let edit = replacement.clone().map(|replacement| {
-            vec![Edit { path: lexed.path.clone(), start: lexeme.start, end: lexeme.end, replacement }]
-        });
+        let edit = replacement
+            .clone()
+            .map(|replacement| vec![replace(lexed.path.clone(), lexeme.start, lexeme.end, replacement)]);
         let name = report.cs(expansion.name);
         let fix = match replacement {
             Some(_) => format!("write `\\{found}`"),

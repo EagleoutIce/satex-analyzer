@@ -66,13 +66,13 @@ impl<'a> View<'a> {
             false => &NOTHING,
         };
         let offsets = text.chars.char_indices().map(|(at, _)| at as u32).collect();
-        let document = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
+        let document: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
         let (verbatim_at, code_at) = crate::linter::verbatim::code(analysis, sources);
         View {
             text,
             states: &analysis.font_states,
             offsets,
-            code: code_of(text, analysis, &code_at),
+            code: code_of(text, &document, &code_at),
             code_at,
             verbatim_at,
             document,
@@ -400,7 +400,7 @@ impl<'a> View<'a> {
 /// Which of `text`'s characters are [`View::code`]. Empty when none is.
 fn code_of(
     text: &crate::analysis::facts::Text,
-    analysis: &Analysis,
+    document: &[bool],
     bodies: &crate::linter::verbatim::Bodies,
 ) -> Vec<bool> {
     if text.at.is_empty() || bodies.is_empty() {
@@ -409,7 +409,6 @@ fn code_of(
     let mut out: Vec<bool> =
         text.at.iter().map(|spot| bodies.holds(spot.span.file, spot.span.line, spot.span.col)).collect();
     // An active character in a verbatim body (`\verb`'s `-`) comes from the kernel: code if the document's neighbours are.
-    let document: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
     let ours = |i: usize| document.get(text.at[i].span.file as usize).copied().unwrap_or(false);
     let mut i = 0;
     while i < out.len() {

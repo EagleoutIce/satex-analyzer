@@ -7,7 +7,7 @@ use crate::analysis::machine::Analysis;
 use crate::analysis::tagging::{self, Val};
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{Span, Sym};
-use crate::linter::fix::{Applicability, Edit, Fix, Pos};
+use crate::linter::fix::{Applicability, Edit, Fix, Pos, insert};
 use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
@@ -404,7 +404,7 @@ fn alt_edit(report: &Report, span: Span, item: &str) -> Option<Vec<Edit>> {
     match scan.optional() {
         Some(group) if text.slice(group.inner_start, group.inner_end)?.contains('%') => None,
         Some(group) => append(path, &text, &group, item),
-        None => Some(vec![Edit { path, start: cs.end, end: cs.end, replacement: format!("[{item}]") }]),
+        None => Some(vec![insert(path, cs.end, format!("[{item}]"))]),
     }
 }
 
@@ -454,7 +454,7 @@ fn title_edit(report: &Report, span: Span, title: &str) -> Option<Vec<Edit>> {
         return None;
     }
     let at = cs.end;
-    Some(vec![crate::linter::fix::insert(path, at, format!("[pdftitle={{{title}}}]"))])
+    Some(vec![insert(path, at, format!("[pdftitle={{{title}}}]"))])
 }
 
 /// Where `\DocumentMetadata` was called, in run order.
@@ -594,7 +594,7 @@ fn append(path: String, text: &crate::text::Text, group: &crate::linter::fix::Gr
         ", "
     };
     let end = text.pos(text.offset(group.inner_start)? + inner.trim_end().len());
-    Some(vec![Edit { path, start: end, end, replacement: format!("{sep}{item}") }])
+    Some(vec![insert(path, end, format!("{sep}{item}"))])
 }
 
 fn unsupported_engine(report: &mut Report) {

@@ -140,9 +140,12 @@ fn ot1_font_encoding(report: &mut Report) {
         .collect();
     let Some(accent) = accents.first() else { return };
     let span = document_start(analysis).unwrap_or(first);
-    let packages = match ot1.kernel_roman {
-        true => "\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}",
-        false => "\\usepackage[T1]{fontenc}",
+    let (packages, load) = match ot1.kernel_roman {
+        true => (
+            "\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}",
+            "load `\\usepackage[T1]{fontenc}` and `\\usepackage{lmodern}`",
+        ),
+        false => ("\\usepackage[T1]{fontenc}", "load `\\usepackage[T1]{fontenc}`"),
     };
     let edits = document_start(analysis).and_then(|begin| report.edits().insert_before(begin, packages));
     report.add_fix(
@@ -157,15 +160,7 @@ fn ot1_font_encoding(report: &mut Report) {
             accents.len(),
             report.place(accent.span)
         ),
-        Fix::new(
-            if ot1.kernel_roman {
-                "load `\\usepackage[T1]{fontenc}` and `\\usepackage{lmodern}`"
-            } else {
-                "load `\\usepackage[T1]{fontenc}`"
-            },
-            Applicability::Unsafe,
-            edits,
-        ),
+        Fix::new(load, Applicability::Unsafe, edits),
     );
 }
 

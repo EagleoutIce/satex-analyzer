@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span};
-use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
+use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text, insert, replace};
 use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -199,10 +199,7 @@ fn unreferenced_numbered_display(report: &mut Report) {
                 many.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", ")
             ),
         };
-        let mut edit = vec![
-            Edit { path: path.clone(), start: begin_star, end: begin_star, replacement: "*".into() },
-            Edit { path: path.clone(), start: end_star, end: end_star, replacement: "*".into() },
-        ];
+        let mut edit = vec![insert(path.clone(), begin_star, "*"), insert(path.clone(), end_star, "*")];
         for (at, key) in &body.labels {
             let span = Span { file: occurrence.span.file, line: at.line, col: at.col };
             edit.extend(edits.delete_command(span, key).unwrap_or_default());
@@ -554,7 +551,7 @@ fn prefer_cleveref(report: &mut Report) {
         }
         let call = format!("{command}{{{labels}}}");
         let start = Pos::new(n.line, n.start as u32 + 1);
-        let replace = Edit { path: n.path, start, end: Pos::new(n.line, n.end as u32 + 1), replacement: call.clone() };
+        let replace = replace(n.path, start, Pos::new(n.line, n.end as u32 + 1), call.clone());
         // Loaded, it asks for nothing more.
         let mut fixed = edits.ensure_package("cleveref");
         fixed.iter_mut().for_each(|e| e.push(replace.clone()));
@@ -723,7 +720,7 @@ fn bare_reference(report: &mut Report) {
         let own_any = own.iter().find(|(_, k)| k.is_none());
         let call = match (own_kind.or(own_any), cleveref, hyperref) {
             (Some((name, _)), ..) => Some(format!("\\{name}{{{key}}}")),
-            (None, true, _) => Some(format!("{}{{{key}}}", if upper { r"\Cref" } else { r"\cref" })),
+            (None, true, _) => Some(crate::linter::xref::cref_call(upper, key)),
             (None, false, true) => Some(format!("\\autoref{{{key}}}")),
             // Any other name would be text the author never wrote: only a hint then.
             _ => None,
@@ -734,12 +731,12 @@ fn bare_reference(report: &mut Report) {
             report.add(site.span, "bare", message, Some(format!("write the name of the {kind} before it")));
             continue;
         };
-        let edit = Edit {
-            path: site.path,
-            start: Pos::new(site.span.line, site.at as u32 + 1),
-            end: Pos::new(site.span.line, site.end as u32 + 1),
-            replacement: call.clone(),
-        };
+        let edit = replace(
+            site.path,
+            Pos::new(site.span.line, site.at as u32 + 1),
+            Pos::new(site.span.line, site.end as u32 + 1),
+            call.clone(),
+        );
         let fix = Fix::new(format!("write `{call}`"), Applicability::Unsafe, Some(vec![edit]));
         report.add_fix(site.span, "bare", message, fix);
     }
@@ -802,12 +799,12 @@ fn reference_name_mismatch(report: &mut Report) {
         let right = kind_name(analysis, cleveref, &kind, &word);
         let a = if said.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
         let message = format!("`{word}` names {a} {said}, but `{}` labels a {kind}", site.label);
-        let edit = Edit {
-            path: site.path,
-            start: Pos::new(site.span.line, start as u32 + 1),
-            end: Pos::new(site.span.line, (start + word.chars().count()) as u32 + 1),
-            replacement: right.clone(),
-        };
+        let edit = replace(
+            site.path,
+            Pos::new(site.span.line, start as u32 + 1),
+            Pos::new(site.span.line, (start + word.chars().count()) as u32 + 1),
+            right.clone(),
+        );
         let at = Span { col: start as u32 + 1, ..site.span };
         // A word only learned from the document may be no name at all: report it, never rewrite it.
         if !names_it {

@@ -374,9 +374,20 @@ fn list_items(group: &Group) -> Option<Vec<(Pos, Pos, String)>> {
     Some(items)
 }
 
+/// The edit that puts `text` in place of `start..end`.
+pub(crate) fn replace(path: impl Into<String>, start: Pos, end: Pos, text: impl Into<String>) -> Edit {
+    Edit { path: path.into(), start, end, replacement: text.into() }
+}
+
 /// The edit that inserts `text` at `at`.
 pub(crate) fn insert(path: impl Into<String>, at: Pos, text: impl Into<String>) -> Edit {
-    Edit { path: path.into(), start: at, end: at, replacement: text.into() }
+    replace(path, at, at, text)
+}
+
+/// The edit that appends `added` to `text`, on a line of its own.
+pub(crate) fn append(path: impl Into<String>, text: &Text, added: &str) -> Edit {
+    let lead = if text.body().ends_with('\n') || text.body().is_empty() { "" } else { "\n" };
+    insert(path, text.end(), format!("{lead}{added}"))
 }
 
 /// Builds the edits for one finding, against the analysis that produced it.
@@ -390,6 +401,11 @@ impl<'a> Edits<'a> {
     pub fn text(&self, file: FileId) -> Option<(String, Rc<Text>)> {
         let path = self.analysis.file_name(file).to_string();
         self.path(&path)
+    }
+
+    /// [`replace`] in `file`, when a fix may change it.
+    pub(crate) fn replace_in(&self, file: FileId, start: Pos, end: Pos, text: &str) -> Option<Edit> {
+        self.text(file).map(|(path, _)| replace(path, start, end, text))
     }
 
     /// Insert `%` after the last character of a line: the fix for a line end that fell into a macro body
@@ -531,7 +547,7 @@ impl<'a> Edits<'a> {
         if at.file != load.span.file {
             return None;
         }
-        let (path, text, mut scan, cs) = self.command(load.span)?;
+        let (_, text, mut scan, cs) = self.command(load.span)?;
         let options = scan.optional();
         let options = match &options {
             Some(group) => text.slice(group.start, group.end)?,
@@ -540,7 +556,6 @@ impl<'a> Edits<'a> {
         let name = scan.name(&cs)?.to_string();
         let mut edits = self.insert_before(at, &format!("\\{name}{options}{{{}}}", load.name))?;
         edits.extend(self.delete_load(load)?);
-        let _ = path;
         Some(edits)
     }
 

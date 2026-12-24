@@ -742,7 +742,12 @@ impl<'a> Report<'a> {
     /// A finding that something is absent from the whole document: a `precision` note naming the part not read,
     /// which may hold it.
     pub fn add_absent(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
-        match self.unread(later) {
+        self.add_noted(self.unread(later), span, name, message, fix);
+    }
+
+    /// A finding, or the `precision` note naming why the run cannot say.
+    fn add_noted(&mut self, note: Option<String>, span: Span, name: &str, message: String, fix: Option<String>) {
+        match note {
             Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
             None => self.add(span, name, message, fix),
         }
@@ -784,10 +789,7 @@ impl<'a> Report<'a> {
 
     /// A finding about where the run ended: a `precision` note if the run stopped early ([`Report::unended`]).
     pub fn add_at_end(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
-        match self.unended(later) {
-            Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
-            None => self.add(span, name, message, fix),
-        }
+        self.add_noted(self.unended(later), span, name, message, fix);
     }
 
     pub fn cs(&self, sym: Sym) -> String {

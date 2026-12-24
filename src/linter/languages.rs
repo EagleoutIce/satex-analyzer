@@ -35,13 +35,13 @@ fn unknown_language(report: &mut Report) {
     let analysis = report.analysis();
     let Some((langs, whole)) = listings(analysis) else { return };
     let known: HashSet<String> = langs.iter().map(|l| listings_key(&l.name)).collect();
-    let mut texts: crate::fixed::HashMap<_, Option<String>> = Default::default();
+    let mut texts: crate::fixed::HashMap<_, Option<std::rc::Rc<str>>> = Default::default();
     let mut text = |file| {
         texts
             .entry(file)
             .or_insert_with(|| {
                 let path = &analysis.files.get(usize::from(file))?.path;
-                crate::project::overlay::read_to_string(std::path::Path::new(path)).ok()
+                crate::project::overlay::read_to_string(std::path::Path::new(path)).ok().map(std::rc::Rc::from)
             })
             .clone()
     };
@@ -59,7 +59,7 @@ fn unknown_language(report: &mut Report) {
         }
     }
     let mut found: Vec<(Span, String)> = Vec::new();
-    for (s, prefix) in slots.iter().filter(|(s, _)| analysis.project_file(s.file)) {
+    for (s, prefix) in slots.iter().filter(|(s, _)| report.index().own(s.file)) {
         let Some(line) = text(s.file).and_then(|t| line_of(&t, s.line)) else { continue };
         let at = byte_of_col(&line, s.col).min(line.len());
         let rest = &line[at..];

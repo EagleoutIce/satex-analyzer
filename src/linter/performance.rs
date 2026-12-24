@@ -517,27 +517,21 @@ fn recursive_macro(report: &mut Report) {
 fn package_after_preamble(report: &mut Report) {
     let analysis = report.analysis();
     let Some(end) = report.index().document_start() else { return };
-    for load in &analysis.facts.loads {
+    let late = analysis.facts.loads.iter().filter(|load| {
         // A load at `\begin{document}` itself ran in its hooks, where LaTeX still takes one.
         let within = load.span == end || load.span.before(end.line, end.col);
-        if !load.kind.is_package() || load.span.file != end.file || within {
-            continue;
-        }
+        load.kind.is_package() && load.span.file == end.file && !within
+    });
+    let refused = refused_loads(report, end);
+    let found = late
+        .map(|load| (load, "is loaded after `\\begin{document}`"))
+        .chain(refused.iter().map(|load| (load, "is requested after `\\begin{document}`, where LaTeX refuses it")));
+    for (load, how) in found {
         let edits = report.edits().move_before(load, end);
         report.add_fix(
             load.span,
             &load.name,
-            format!("{} is loaded after `\\begin{{document}}`", load.name),
-            Fix::new("move the `\\usepackage` into the preamble", Applicability::Unsafe, edits),
-        );
-    }
-    let refused = refused_loads(report, end);
-    for load in refused {
-        let edits = report.edits().move_before(&load, end);
-        report.add_fix(
-            load.span,
-            &load.name,
-            format!("{} is requested after `\\begin{{document}}`, where LaTeX refuses it", load.name),
+            format!("{} {how}", load.name),
             Fix::new("move the `\\usepackage` into the preamble", Applicability::Unsafe, edits),
         );
     }

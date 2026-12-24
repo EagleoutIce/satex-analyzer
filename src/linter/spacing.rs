@@ -578,7 +578,8 @@ fn sentence_spacing(report: &mut Report) {
             && !ends_sentence(report, i);
         if capitals && after.is_uppercase() && !listed {
             let message = format!("wrong space after the period: `{word}.` set a word space, where a sentence ends");
-            findings.push(rewrite_space(i..i + 1, "intersentence", message, r"\@."));
+            let rewrite = Rewrite::new(i..i + 1, "intersentence", message, r"\@.");
+            findings.push(rewrite.fix(r"write `\@.`"));
         } else if listed || runs_on {
             let message =
                 format!("wrong space after the period: `{spelled}` set a sentence space, where the sentence runs on");
@@ -671,11 +672,6 @@ fn sentence_capital(report: &mut Report) {
             report.add_fix(Span { col: space.col + 1, ..space }, "lowercase", message, fix);
         }
     }
-}
-
-/// A space the document should write another way. A control word swallows the space after it, so the fix names the command alone.
-fn rewrite_space(range: std::ops::Range<usize>, name: &str, message: String, want: &str) -> Rewrite {
-    Rewrite::new(range, name, message, want).fix(format!("write `{}`", want.trim_end()))
 }
 
 fn space_before_command(report: &mut Report) {

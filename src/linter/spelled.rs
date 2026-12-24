@@ -51,10 +51,15 @@ fn distinctive(word: &str) -> bool {
             || upper == letters)
 }
 
+/// The key of a glossary entry's name macro (`\glo@cellr@name`).
+fn glossary_key(name: &str) -> Option<&str> {
+    name.strip_prefix("glo@")?.strip_suffix("@name")
+}
+
 /// The command that writes a macro's word: a glossary entry's name macro
 /// (`\glo@cellr@name`) is written `\gls{cellr}`, any other macro by its name.
 fn command(name: &str) -> String {
-    match name.strip_prefix("glo@").and_then(|k| k.strip_suffix("@name")) {
+    match glossary_key(name) {
         Some(key) => format!("\\gls{{{key}}}"),
         None => format!("\\{name}{{}}"),
     }
@@ -92,19 +97,18 @@ fn spelled_out(report: &mut Report) {
         // a command of the document's own: its name written in the document's files (`\\newcommand\\model`)
         // and writable there, never internal (`\\reserved@a`, `\\@tempa`), or a glossary entry's name,
         // which glossaries builds
-        let glossary = name.starts_with("glo@") && name.ends_with("@name");
+        let glossary = glossary_key(&name).is_some();
         if !glossary && (!d.spelled || !crate::linter::shared::writable(&name) || !used.contains(&d.name)) {
             continue;
         }
         // a glossary entry's name macro wins over its other copies (`text`, `first`)
         let k = match words.iter().position(|(w, _)| *w == same(&word)) {
-            Some(k) if !name.starts_with("glo@") || name.ends_with("@name") => {
+            Some(k) => {
                 if name.ends_with("@name") {
                     words[k].1 = name;
                 }
                 k
             }
-            Some(k) => k,
             None => {
                 words.push((same(&word), name));
                 words.len() - 1
@@ -145,7 +149,7 @@ fn spelled_out(report: &mut Report) {
         // a moving argument, where glossaries advises `\\glsentrytext` (no first-use, no link)
         let at = view.span(start).unwrap_or_default();
         let moving = written.iter().any(|(file, line, key)| *file == at.file && *line == at.line && key.contains(text));
-        let want = match (moving, words[k].1.strip_prefix("glo@").and_then(|n| n.strip_suffix("@name"))) {
+        let want = match (moving, glossary_key(&words[k].1)) {
             (true, Some(key)) => format!("\\glsentrytext{{{key}}}"),
             _ => command(&words[k].1),
         };

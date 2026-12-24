@@ -356,18 +356,15 @@ fn primitive_tex_command(report: &mut Report) {
     if analysis.plugins.kernel != crate::plugins::Kernel::Latex {
         return;
     }
-    let configured = &analysis.settings.latex_alternatives;
     // One lookup per expansion, not a table scan.
     let mut table: BTreeMap<Sym, (&str, bool)> = BTreeMap::new();
     // chktex's warning 41 (chktexrc's `Primitives`), from `conventions.alternatives`.
-    for (primitive, alternative) in &analysis.settings.conventions.alternatives {
+    // Configured ones come last and override.
+    let conventional = analysis.settings.conventions.alternatives.iter().map(|a| (a, false));
+    let configured = analysis.settings.latex_alternatives.iter().map(|a| (a, true));
+    for ((primitive, alternative), set) in conventional.chain(configured) {
         if let Some(sym) = analysis.interner.lookup(primitive) {
-            table.insert(sym, (alternative, false));
-        }
-    }
-    for (primitive, alternative) in configured {
-        if let Some(sym) = analysis.interner.lookup(primitive) {
-            table.insert(sym, (alternative.as_str(), true));
+            table.insert(sym, (alternative.as_str(), set));
         }
     }
     // `csname_alternative` and `interface` search the run: the answers repeat for every `\csname`.
@@ -685,6 +682,11 @@ fn unused_definition(report: &mut Report) {
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     let mut data: BTreeMap<crate::engine::tex::FileId, Vec<(&crate::analysis::facts::Definition, String)>> =
         BTreeMap::new();
+    let report_one = |report: &mut Report, def: &crate::analysis::facts::Definition, name: &str| {
+        let edits = report.edits().delete_definition(def);
+        let fix = Fix::new(format!("delete `{name}`"), Applicability::Unsafe, edits);
+        report.add_fix(def.span, name, format!("{name} is never used"), fix);
+    };
     for (def, name) in candidates {
         if named.has(analysis, def.name) {
             continue;
@@ -697,20 +699,9 @@ fn unused_definition(report: &mut Report) {
             report.add_absent("used", def.span, &name, format!("{name} is never used"), None);
             continue;
         }
-        let edits = report.edits().delete_definition(def);
-        report.add_fix(
-            def.span,
-            &name,
-            format!("{name} is never used"),
-            Fix::new(format!("delete `{name}`"), Applicability::Unsafe, edits),
-        );
+        report_one(report, def, &name);
     }
     for (file, unused) in data {
-        let report_one = |report: &mut Report, def: &crate::analysis::facts::Definition, name: &str| {
-            let edits = report.edits().delete_definition(def);
-            let fix = Fix::new(format!("delete `{name}`"), Applicability::Unsafe, edits);
-            report.add_fix(def.span, name, format!("{name} is never used"), fix);
-        };
         if unused.len() <= 3 {
             unused.iter().for_each(|(def, name)| report_one(report, def, name));
             continue;

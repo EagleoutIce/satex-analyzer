@@ -8,7 +8,7 @@ use regex::Regex;
 
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Span, Tok};
-use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan};
+use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::text::View;
 use crate::linter::verbatim::{Bodies, files, verbatims};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -457,9 +457,8 @@ fn unintended_escape(report: &mut Report) {
     }
     for (span, before, punct) in findings {
         let start = Pos::new(span.line, span.col);
-        let edits = report.edits().text(span.file).map(|(path, _)| {
-            vec![Edit { path, start, end: Pos::new(span.line, span.col + 1), replacement: String::new() }]
-        });
+        let edits = report.edits().replace_in(span.file, start, Pos::new(span.line, span.col + 1), "");
+        let edits = edits.map(|e| vec![e]);
         report.add_fix(
             span,
             &format!("\\{punct}"),
@@ -530,9 +529,8 @@ fn unescaped_percent(report: &mut Report) {
     }
     for (span, lost) in findings {
         let start = Pos::new(span.line, span.col);
-        let edits = (report.edits().text(span.file)).map(|(path, _)| {
-            vec![Edit { path, start, end: Pos::new(span.line, span.col + 1), replacement: "\\%".into() }]
-        });
+        let edits = report.edits().replace_in(span.file, start, Pos::new(span.line, span.col + 1), "\\%");
+        let edits = edits.map(|e| vec![e]);
         report.add_fix(
             span,
             "%",
@@ -600,9 +598,8 @@ fn misspelled_magic_comment(report: &mut Report) {
     }
     for (span, wrong, right) in findings {
         let end = Pos::new(span.line, span.col + wrong.chars().count() as u32);
-        let edits = report.edits().text(span.file).map(|(path, _)| {
-            vec![Edit { path, start: Pos::new(span.line, span.col), end, replacement: right.clone() }]
-        });
+        let edits = report.edits().replace_in(span.file, Pos::new(span.line, span.col), end, &right);
+        let edits = edits.map(|e| vec![e]);
         report.add_fix(
             span,
             &wrong,

@@ -324,6 +324,21 @@ fn advice(enquote: bool, want: &str) -> String {
     }
 }
 
+/// A finding on the mark at `range`: rewritten to `want`, only told where its side is unknown.
+fn mark_finding(
+    range: std::ops::Range<usize>,
+    name: &'static str,
+    message: String,
+    want: Option<String>,
+    enquote: bool,
+) -> Rewrite {
+    let advice = advice(enquote, want.as_deref().unwrap_or("`` … ''"));
+    match want {
+        Some(want) => Rewrite::new(range, name, message, want).fix(advice),
+        None => Rewrite::told(range, name, message, advice),
+    }
+}
+
 /// What a run of `n` marks of `kind` is, in words.
 fn named(kind: Kind, n: usize) -> String {
     let which = match kind {
@@ -356,11 +371,7 @@ fn wrong_quote_character(report: &mut Report) {
                     Side::Inside => ("", None),
                 };
                 let message = format!("{sets}{what}");
-                let advice = advice(enquote, want.unwrap_or("`` … ''"));
-                match want {
-                    Some(want) => Rewrite::new(mark.start..mark.end, "straight", message, want).fix(advice),
-                    None => Rewrite::told(mark.start..mark.end, "straight", message, advice),
-                }
+                mark_finding(mark.start..mark.end, "straight", message, want.map(String::from), enquote)
             }
             // chktex 19 is off by default: an acute accent for an apostrophe.
             Kind::Acute => Rewrite::new(
@@ -408,11 +419,7 @@ fn quote_direction(report: &mut Report) {
                 };
                 let message =
                     format!("{n} marks in a row mix the opening and the closing quote, which sets an empty quotation");
-                let advice = advice(enquote, want.as_deref().unwrap_or("`` … ''"));
-                match want {
-                    Some(want) => Rewrite::new(mark.start..mark.end, "mixed", message, want).fix(advice),
-                    None => Rewrite::told(mark.start..mark.end, "mixed", message, advice),
-                }
+                mark_finding(mark.start..mark.end, "mixed", message, want, enquote)
             }
             _ => continue,
         };
@@ -440,7 +447,7 @@ fn quote_ligature(report: &mut Report) {
             "quotes run together: {} set a double and a single quotation mark with nothing between them",
             named(mark.kind, n)
         );
-        let advice = format!("write {}", shown(&want));
+        let advice = advice(false, &want);
         findings.push(Rewrite::new(mark.start..mark.end, "ligature", message, want).fix(advice));
     }
     emit(report, findings);
@@ -458,7 +465,7 @@ fn quote_punctuation(report: &mut Report) {
         let closing = "'".repeat(mark.len());
         let want = format!("{closing}{punctuation}");
         let message = format!("punctuation inside the quote: `{punctuation}` belongs to the sentence outside it");
-        let advice = format!("write {}", shown(&want));
+        let advice = advice(false, &want);
         findings.push(Rewrite::new(at..mark.end, "punctuation", message, want).fix(advice));
     }
     emit(report, findings);

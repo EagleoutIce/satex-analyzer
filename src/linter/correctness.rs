@@ -827,13 +827,16 @@ fn scope_names(analysis: &crate::analysis::machine::Analysis) -> Vec<String> {
 /// at the request that read the file raising it.
 const END_FIX: Applicability = Applicability::Safe;
 
+/// The text between `open` and the next `close` after it.
+pub(crate) fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let rest = &text[text.find(open)? + open.len()..];
+    Some(&rest[..rest.find(close)?])
+}
+
 /// The environments of the kernel's `\begin{x} … ended by \end{y}`.
 fn ended_by(message: &str) -> Option<(String, String)> {
-    let between = |open: &str| -> Option<String> {
-        let rest = &message[message.find(open)? + open.len()..];
-        Some(rest[..rest.find('}')?].to_string())
-    };
-    message.contains(" ended by ").then(|| Some((between("\\begin{")?, between("\\end{")?)))?
+    let name = |open| between(message, open, "}").map(str::to_string);
+    message.contains(" ended by ").then(|| Some((name("\\begin{")?, name("\\end{")?)))?
 }
 
 /// The run's `missing-end`, with the ending its kernel takes appended.
@@ -926,14 +929,13 @@ fn missing_end(report: &mut Report) {
         false => "\\bye",
     };
     // `\\end{documnet}`: the ending is there and gets its name back, a second one would be too many
-    let misspelled = (analysis.facts.occurrences.iter())
-        .filter(|o| o.kind == OccKind::Message)
-        .filter_map(|o| ended_by(&o.key))
-        .find(|(open, found)| open == "document" && closest(found, std::slice::from_ref(open)).is_some());
-    let taken = (analysis.facts.occurrences.iter())
-        .filter(|o| o.kind == OccKind::Message)
-        .filter_map(|o| ended_by(&o.key))
-        .any(|(_, found)| found == "document");
+    let endings = || {
+        let messages = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message);
+        messages.filter_map(|o| ended_by(&o.key))
+    };
+    let misspelled =
+        endings().find(|(open, found)| open == "document" && closest(found, std::slice::from_ref(open)).is_some());
+    let taken = endings().any(|(_, found)| found == "document");
     for (span, message, exact) in found {
         if let Some((open, found)) = misspelled.as_ref().filter(|_| exact) {
             report.add(span, ending, message, Some(format!("`\\end{{{found}}}` misspells `\\end{{{open}}}`")));
@@ -952,11 +954,11 @@ fn missing_end(report: &mut Report) {
         }
         // A file that ends with the ending already gets no second one.
         let ends = |t: &crate::text::Text| crate::linter::shared::uncommented(t.body()).trim_end().ends_with(ending);
-        let edits = report.edits().text(span.file).filter(|(_, t)| !ends(t)).map(|(path, text)| {
-            let end = text.end();
-            let lead = if text.body().ends_with('\n') || text.body().is_empty() { "" } else { "\n" };
-            vec![crate::linter::fix::Edit { path, start: end, end, replacement: format!("{lead}{ending}\n") }]
-        });
+        let edits = report
+            .edits()
+            .text(span.file)
+            .filter(|(_, t)| !ends(t))
+            .map(|(path, text)| vec![crate::linter::fix::append(path, &text, &format!("{ending}\n"))]);
         let fix = |applicability| Fix::new(format!("append `{ending}`"), applicability, edits);
         match exact {
             true => report.add_fix(span, ending, message, fix(END_FIX)),
@@ -1204,8 +1206,7 @@ fn unresolved_files(report: &mut Report) {
     // only `\@missingfileerror`'s (its prompt names a default extension): graphics' own is `missing-graphic`'s
     let missing = kernel_errors(report, |text| {
         text.contains("Default extension").then_some(())?;
-        let rest = &text[text.find("LaTeX Error: File `")? + "LaTeX Error: File `".len()..];
-        Some(rest[..rest.find("' not found")?].to_string())
+        between(text, "LaTeX Error: File `", "' not found").map(str::to_string)
     });
     // Left to `uninstalled-package` and `unknown-package-name` only what they report: a `b.tex`
     // some package ships, never asked for by them, was said by neither rule.
@@ -1348,8 +1349,7 @@ fn new_redefines(report: &mut Report) {
 
 fn already_defined(report: &mut Report) {
     let refused = kernel_errors(report, |text| {
-        let rest = &text[text.find("Command \\")? + "Command ".len()..];
-        Some(rest[..rest.find(" already defined")?].to_string())
+        between(&text[text.find("Command \\")?..], "Command ", " already defined").map(str::to_string)
     });
     let analysis = report.analysis();
     // A name built from unknown text says nothing about the document.
@@ -1449,8 +1449,7 @@ fn renamed(report: &Report, span: Span, from: &str, to: &str) -> Option<Vec<crat
 /// undefined`.  It defines the name all the same (ltdefns).
 fn not_defined(report: &mut Report) {
     let missing = kernel_errors(report, |text| {
-        let rest = &text[text.find("Command \\")? + "Command ".len()..];
-        Some(rest[..rest.find(" undefined")?].to_string())
+        between(&text[text.find("Command \\")?..], "Command ", " undefined").map(str::to_string)
     });
     for (span, name, doubt) in missing {
         if let Some(cause) = doubt {
@@ -1904,10 +1903,6 @@ fn environment_mismatch(report: &mut Report) {
 /// `Glossary entry `⟨label⟩' has not been defined`, acro's `You've requested
 /// acronym `⟨label⟩'` and acronym's `Acronym ⟨label⟩ is not defined`.
 fn undefined_glossary_entry(report: &mut Report) {
-    let quoted = |text: &str, after: &str| -> Option<String> {
-        let rest = &text[text.find(after)? + after.len()..];
-        Some(rest[..rest.find('\'')?].to_string())
-    };
     let mut seen = crate::fixed::HashSet::default();
     let missing: Vec<(Span, String)> = report
         .analysis
@@ -1916,14 +1911,11 @@ fn undefined_glossary_entry(report: &mut Report) {
         .iter()
         .filter(|o| o.kind == OccKind::Message)
         .filter_map(|o| {
-            let key = quoted(&o.key, "Glossary entry `")
+            let key = between(&o.key, "Glossary entry `", "'")
                 .filter(|_| o.key.contains("has not been defined"))
-                .or_else(|| quoted(&o.key, "requested acronym `"))
-                .or_else(|| {
-                    let rest = &o.key[o.key.find("Acronym ")? + "Acronym ".len()..];
-                    Some(rest[..rest.find(" is not defined")?].to_string())
-                })?;
-            Some((o.span, key))
+                .or_else(|| between(&o.key, "requested acronym `", "'"))
+                .or_else(|| between(&o.key, "Acronym ", " is not defined"))?;
+            Some((o.span, key.to_string()))
         })
         .filter(|found| seen.insert(found.clone()))
         .collect();

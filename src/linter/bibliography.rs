@@ -213,15 +213,8 @@ fn undefined_citation(report: &mut Report) {
         }
         let advice = format!("add {entry} {named}, or correct the {key}");
         let stub = first.filter(|db| sources.editable(analysis, &db.path)).map(|db| {
-            let end = db.text.end();
-            let lead = if db.text.body().ends_with('\n') || db.text.body().is_empty() { "" } else { "\n" };
-            let text: String = keys.iter().map(|k| format!("\n@misc{{{k},\n  title = {{TODO}}\n}}\n")).collect();
-            vec![crate::linter::fix::Edit {
-                path: db.path.clone(),
-                start: end,
-                end,
-                replacement: format!("{lead}{text}"),
-            }]
+            let stubs: String = keys.iter().map(|k| format!("\n@misc{{{k},\n  title = {{TODO}}\n}}\n")).collect();
+            vec![crate::linter::fix::append(db.path.clone(), &db.text, &stubs)]
         });
         // every key a typo of a declared one: the respelled keys first, the stubs the other way
         let respelled: Option<Vec<Fix>> =

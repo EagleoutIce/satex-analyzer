@@ -320,13 +320,11 @@ fn call(code: &str, name: &str) -> Option<Vec<String>> {
 
 /// The latexmkrc files of the project, read.
 fn latexmkrcs(analysis: &Analysis) -> Vec<Latexmkrc> {
-    analysis
-        .project
-        .files
-        .iter()
-        .filter(|file| file.tool == "latexmk")
-        .filter_map(|file| Latexmkrc::read(&file.path))
-        .collect()
+    read_all(&analysis.project).collect()
+}
+
+fn read_all(project: &crate::project::build_files::Project) -> impl Iterator<Item = Latexmkrc> + '_ {
+    project.files.iter().filter(|file| file.tool == "latexmk").filter_map(|file| Latexmkrc::read(&file.path))
 }
 
 /// One `% arara:` directive: the rule it runs and its options.
@@ -375,8 +373,7 @@ pub(crate) fn requested_shell_escape(
     project: &crate::project::build_files::Project,
     magic: &[crate::plugins::magic::Magic],
 ) -> Option<crate::project::config::ShellEscape> {
-    let rcs = project.files.iter().filter(|file| file.tool == "latexmk").filter_map(|file| Latexmkrc::read(&file.path));
-    let latexmk = rcs.into_iter().any(|rc| rc.commands().iter().any(|(name, _)| rc.shell_escape(name).is_some()));
+    let latexmk = read_all(project).any(|rc| rc.commands().iter().any(|(name, _)| rc.shell_escape(name).is_some()));
     let arara = directives_of(magic).iter().any(|d| d.engine().is_some() && d.shell_escape());
     (latexmk || arara).then_some(crate::project::config::ShellEscape::Full)
 }
@@ -451,11 +448,7 @@ fn shell_escape_unneeded(report: &mut Report) {
         return;
     }
     for rc in latexmkrcs(analysis) {
-        let names: Vec<&str> = match rc.selected() {
-            Some((name, _)) => vec![name],
-            None => COMMANDS.iter().map(|(name, _)| *name).collect(),
-        };
-        let mut lines: Vec<u32> = names.iter().filter_map(|name| rc.shell_escape(name)).collect();
+        let mut lines: Vec<u32> = rc.commands().into_iter().filter_map(|(name, _)| rc.shell_escape(name)).collect();
         lines.sort_unstable();
         lines.dedup();
         for line in lines {

@@ -150,13 +150,13 @@ fn reader_end(text: &Text, line: u32, col: u32) -> Option<(u32, u32)> {
 /// Where the `\end{name}` that closes a body opened on `from` stands: its
 /// line, and the column just past it.
 fn closing(text: &Text, name: &str, from: u32) -> Option<(u32, u32)> {
-    let needle = format!("\\end{{{name}}}");
+    let (begin, needle) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));
     let last = text.body().lines().count() as u32;
     for line in from..=last {
         let body = text.line(line);
         // On the opening line the body starts after `\begin{name}`.
         let start = match line == from {
-            true => body.find(&format!("\\begin{{{name}}}")).map_or(0, |at| at + name.len() + 8),
+            true => body.find(&begin).map_or(0, |at| at + begin.len()),
             false => 0,
         };
         if start > body.len() {
@@ -223,27 +223,27 @@ pub(crate) fn verbatim_reader(occ: &crate::analysis::facts::Occurrence) -> bool 
     occ.kind == OccKind::Catcode && occ.key == "\\" && occ.detail.as_deref() != Some("0")
 }
 
+fn verbatim_of(analysis: &Analysis, sources: &Sources) -> Verbatims {
+    match any(analysis) {
+        true => verbatims(analysis, &files(analysis, sources)),
+        false => Verbatims::default(),
+    }
+}
+
 /// Every position the run read verbatim, built once per lint run.
 pub fn map(analysis: &Analysis, sources: &Sources) -> Bodies {
-    match any(analysis) {
-        true => Bodies::of(&verbatims(analysis, &files(analysis, sources))),
-        false => Bodies::default(),
-    }
+    Bodies::of(&verbatim_of(analysis, sources))
 }
 
 /// `name` from the kernel's message that `\begin{name}` is undefined.
 pub fn undefined_environment(message: &str) -> Option<&str> {
-    let rest = &message[message.find("LaTeX Error: Environment ")? + "LaTeX Error: Environment ".len()..];
-    Some(&rest[..rest.find(" undefined")?])
+    crate::linter::correctness::between(message, "LaTeX Error: Environment ", " undefined")
 }
 
 /// The verbatim bodies, and those plus what undefined commands and environments leave behind
 /// (unknown code, not prose: nobody knows what TeX makes of those characters).
 pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
-    let mut out = match any(analysis) {
-        true => verbatims(analysis, &files(analysis, sources)),
-        false => Verbatims::default(),
-    };
+    let mut out = verbatim_of(analysis, sources);
     let verbatim = Bodies::of(&out);
     // Undefined commands and those `lints.quiet-arguments` names: their
     // arguments are read as code, not prose.

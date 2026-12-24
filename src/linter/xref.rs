@@ -11,7 +11,7 @@ use crate::analysis::facts::ListItem;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
-use crate::linter::fix::{Applicability, Edit, Fix, Pos};
+use crate::linter::fix::{Applicability, Edit, Fix, Pos, insert};
 use crate::linter::numbering::{label_counters, names_counter, names_label};
 use crate::linter::shared::{loaded, macro_text};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -222,6 +222,16 @@ fn item_parts(label: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// A reference as typed by hand: `Step 2`, `Step (2)`.
+fn typed_text(word: &str, number: &str, paren: bool) -> String {
+    if paren { format!("{word} ({number})") } else { format!("{word} {number}") }
+}
+
+/// cleveref's call for `key`, `\Cref` where the word it replaces is capital.
+pub(crate) fn cref_call(upper: bool, key: &str) -> String {
+    format!("{}{{{key}}}", if upper { r"\Cref" } else { r"\cref" })
+}
+
 /// A typed reference to one unlabelled item: label the item, refer to it.
 fn refer_to_item(
     report: &mut Report,
@@ -232,7 +242,7 @@ fn refer_to_item(
 ) {
     let analysis = report.analysis();
     let edits = report.edits();
-    let typed = if paren { format!("{word} ({number})") } else { format!("{word} {number}") };
+    let typed = typed_text(word, number, paren);
     let key = crate::util::equiv::key(&item.label, crate::util::equiv::Level::Letters);
     let key = format!("item:{key}");
     let taken = analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Label && o.key == key);
@@ -242,7 +252,7 @@ fn refer_to_item(
         format!(r"\ref{{{key}}}")
     } else if cleveref {
         let upper = word.chars().next().is_some_and(char::is_uppercase);
-        format!("{}{{{key}}}", if upper { r"\Cref" } else { r"\cref" })
+        cref_call(upper, &key)
     } else if paren && !item.label.starts_with('(') {
         format!(r"{word}~(\ref{{{key}}})")
     } else {
@@ -257,19 +267,9 @@ fn refer_to_item(
             return None;
         }
         let col = item.span.col + r"\item".len() as u32;
-        Some(Edit {
-            path,
-            start: Pos::new(item.span.line, col),
-            end: Pos::new(item.span.line, col),
-            replacement: format!(r"\label{{{key}}}"),
-        })
+        Some(insert(path, Pos::new(item.span.line, col), format!(r"\label{{{key}}}")))
     });
-    let use_edit = edits.text(at.file).map(|(path, _)| Edit {
-        path,
-        start: Pos::new(at.line, at.col),
-        end: Pos::new(at.line, end),
-        replacement: call.clone(),
-    });
+    let use_edit = edits.replace_in(at.file, Pos::new(at.line, at.col), Pos::new(at.line, end), &call);
     let fix = match (taken, label_edit, use_edit) {
         (false, Some(label), Some(using)) => Some(vec![label, using]),
         _ => None,
@@ -439,10 +439,7 @@ fn hand_written_reference(report: &mut Report) {
             refer_to_item(report, (at, end), (&word, &number, paren), item, cleveref);
             continue;
         }
-        let typed = match paren {
-            true => format!("{word} ({number})"),
-            false => format!("{word} {number}"),
-        };
+        let typed = typed_text(&word, &number, paren);
         let [key] = labels.as_slice() else {
             let message = format!("`{typed}` is typed by hand, so the number does not follow the document");
             report.add(at, "typed", message, Some("label the target and write `\\ref` to it".into()));
@@ -451,13 +448,8 @@ fn hand_written_reference(report: &mut Report) {
         // cleveref prints the word itself: the fix writes `\cref` (`\Cref` for a capital word) and
         // loads cleveref if needed, as prefer-cleveref does.
         let upper = word.chars().next().is_some_and(char::is_uppercase);
-        let call = format!("{}{{{key}}}", if upper { r"\Cref" } else { r"\cref" });
-        let replace = edits.text(at.file).map(|(path, _)| Edit {
-            path,
-            start: Pos::new(at.line, at.col),
-            end: Pos::new(at.line, end),
-            replacement: call.clone(),
-        });
+        let call = cref_call(upper, key);
+        let replace = edits.replace_in(at.file, Pos::new(at.line, at.col), Pos::new(at.line, end), &call);
         let fix = replace.and_then(|r| {
             let mut all = edits.ensure_package("cleveref")?;
             all.push(r);
