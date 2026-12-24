@@ -2379,6 +2379,13 @@ impl Env {
         format!("{:?}{:?}", self.marks, &self.journal[from.min(self.journal.len())..])
     }
 
+    /// Whether `other` has the same open groups with the same saves.
+    pub fn saves_alike(&self, other: &Env) -> bool {
+        self.marks.len() == other.marks.len()
+            && self.journal.len() == other.journal.len()
+            && (self.journal.is_empty() && self.marks.is_empty() || self.saves(0) == other.saves(0))
+    }
+
     /// The slots `other` binds differently, in order.
     pub fn differing(&self, other: &Env) -> Vec<u32> {
         self.differing_by(other, false)

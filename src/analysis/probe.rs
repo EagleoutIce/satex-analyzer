@@ -373,12 +373,73 @@ pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
         return None;
     }
     if let Some(found) = analysis.probes.lock().ok().and_then(|p| p.get(&(sym, at)).cloned()) {
-        return found;
+        return found.found;
     }
     let cfg = sandbox_config(&analysis.settings);
-    let found = crate::util::progress::because("its arguments", || Prober::derive_in(&cfg, analysis, sym, at, None));
-    remember(&analysis.probes, &cfg, (sym, at), found.clone());
-    found
+    let kept = crate::util::progress::because("its arguments", || Prober::kept_in(&cfg, analysis, sym, at));
+    remember(&analysis.probes, &cfg, (sym, at), kept.clone());
+    kept.found
+}
+
+/// The names a probe's runs read. Its answer holds in a later run that binds them all alike.
+#[derive(Clone, Debug, Default)]
+pub struct Reads {
+    /// Names the analysis has.
+    syms: crate::fixed::HashSet<u32>,
+    /// Names the probe made up, undefined in the analysis (`\csname`).
+    made: std::collections::BTreeSet<String>,
+}
+
+impl Reads {
+    /// Adds what `machine` read since it noted its reads ([`Machine::note_reads`]), over `analysis`' names.
+    fn add(&mut self, analysis: &Analysis, machine: &Machine) {
+        let known = analysis.interner.len();
+        for (i, _) in machine.env.use_times().into_iter().enumerate().filter(|&(_, t)| t > 0) {
+            if i < known {
+                self.syms.insert(i as u32);
+            } else if i < machine.out.interner.len() {
+                self.made.insert(machine.out.interner.name(Sym(i as u32)).to_string());
+            }
+        }
+    }
+
+    fn join(&mut self, other: &Reads) {
+        self.syms.extend(&other.syms);
+        self.made.extend(other.made.iter().cloned());
+    }
+}
+
+/// An answer with the names it was read from; `None` where it also rests on more than bindings.
+#[derive(Clone, Debug)]
+pub struct Kept<T> {
+    pub found: T,
+    reads: Option<Reads>,
+}
+
+/// Hands `new` each answer about `old`'s end whose names `new` binds alike at its own.
+pub fn carry_ends(old: &Analysis, new: &Analysis) {
+    if !new.interner.holds(&old.interner)
+        || old.document_depth != new.document_depth
+        || old.catcodes != new.catcodes
+        || !old.env.saves_alike(&new.env)
+    {
+        return;
+    }
+    let differs: crate::fixed::HashSet<u32> = new.env.differing(&old.env).into_iter().collect();
+    let undefined = |name: &String| new.interner.lookup(name).is_none_or(|s| new.env.peek(s.0).is_none());
+    let stands = |reads: &Option<Reads>| {
+        reads.as_ref().is_some_and(|r| differs.is_disjoint(&r.syms) && r.made.iter().all(undefined))
+    };
+    if let (Ok(from), Ok(mut to)) = (old.probes.lock(), new.probes.lock()) {
+        for (key, kept) in from.iter().filter(|((_, at), kept)| *at == State::End && stands(&kept.reads)) {
+            to.entry(*key).or_insert_with(|| kept.clone());
+        }
+    }
+    if let (Ok(from), Ok(mut to)) = (old.faults.lock(), new.faults.lock()) {
+        for (sym, kept) in from.iter().filter(|(_, kept)| stands(&kept.reads)) {
+            to.entry(*sym).or_insert_with(|| kept.clone());
+        }
+    }
 }
 
 /// Keeps `found` under `key`. One cut by a lint's deadline is no answer for a later hover.
@@ -419,7 +480,8 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     // where the document calls it first, then the closest by code
     let tried = called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
     let found = tried.take(analysis.settings.limits.probe_contexts).find_map(inside)?;
-    remember(&analysis.probes, &cfg, (sym, State::End), Some(found.clone()));
+    // which environment answers is the document's to say, not the names'
+    remember(&analysis.probes, &cfg, (sym, State::End), Kept { found: Some(found.clone()), reads: None });
     Some(found)
 }
 
@@ -666,16 +728,27 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
 /// (a `\def`'s parameter text) gives none: no guess.
 pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
     let cfg = sandbox_config(&analysis.settings);
+    let kept = |sym: &Sym| Some(analysis.faults.lock().ok()?.get(sym)?.found.clone());
+    let mut out = Vec::new();
     let mut shapes: Vec<(Sym, Vec<ArgType>)> = Vec::new();
     for &(sym, at) in syms {
+        if let Some(known) = kept(&sym) {
+            out.extend(known.map(|error| (sym, error)));
+            continue;
+        }
         match probe(analysis, sym, State::End) {
             Some(p) if p.complete => shapes.push((sym, p.spec.items)),
             _ => unchecked_call(analysis, &cfg, sym, at, "what it takes could not be found", false),
         }
     }
-    let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) else { return Vec::new() };
+    if shapes.is_empty() {
+        return out;
+    }
+    let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) else { return out };
+    machine.note_reads();
     let state = machine.document_state();
-    let mut out = Vec::new();
+    let mut body = Reads::default();
+    body.add(analysis, &machine);
     for (sym, items) in shapes {
         let at = syms.iter().find(|s| s.0 == sym).map(|s| s.1);
         let mut args = Vec::new();
@@ -718,9 +791,16 @@ pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, Strin
             continue;
         }
         let certain = watch.raised.into_iter().find(|(_, c)| *c).map(|(t, _)| t);
-        if let Some(error) = certain.or(watch.error.filter(|e| !e.contains('\u{2}'))) {
-            out.push((sym, error));
-        }
+        let error = certain.or(watch.error.filter(|e| !e.contains('\u{2}')));
+        // the shape it was called in, the body's start, and the call
+        let shape = analysis.probes.lock().ok().and_then(|p| p.get(&(sym, State::End))?.reads.clone());
+        let reads = shape.map(|mut reads| {
+            reads.join(&body);
+            reads.add(analysis, &machine);
+            reads
+        });
+        remember(&analysis.faults, &cfg, sym, Kept { found: error.clone(), reads });
+        out.extend(error.map(|error| (sym, error)));
     }
     out
 }
@@ -848,13 +928,33 @@ struct Prober<'c, 'a> {
     spent: Spent,
     /// The reading ended at a body grab ([`Probed::body`]).
     body: std::cell::Cell<bool>,
+    reads: std::cell::RefCell<Reads>,
 }
 
 impl<'c, 'a> Prober<'c, 'a> {
     /// What `sym` takes at `at`, inside `context` if given.
     fn derive_in(cfg: &'c Config, analysis: &'a Analysis, sym: Sym, at: State, context: Option<Sym>) -> Option<Probed> {
-        let spent = Spent::of(cfg);
-        Prober { cfg, analysis, sym, at, context, seen: Default::default(), spent, body: Default::default() }.derive()
+        Prober::new(cfg, analysis, sym, at, context).derive()
+    }
+
+    fn new(cfg: &'c Config, analysis: &'a Analysis, sym: Sym, at: State, context: Option<Sym>) -> Self {
+        let (seen, body, reads) = Default::default();
+        Prober { cfg, analysis, sym, at, context, seen, spent: Spent::of(cfg), body, reads }
+    }
+
+    /// What `sym` takes at `at`, with what that was read from.
+    fn kept_in(cfg: &'c Config, analysis: &'a Analysis, sym: Sym, at: State) -> Kept<Option<Probed>> {
+        let prober = Prober::new(cfg, analysis, sym, at, None);
+        let found = prober.derive();
+        let mut reads = prober.reads.into_inner();
+        reads.syms.insert(sym.0);
+        // what [`Prober::closer`] asks for
+        let end = format!("end{}", analysis.interner.name(sym));
+        match analysis.interner.lookup(&end) {
+            Some(end) => _ = reads.syms.insert(end.0),
+            None => _ = reads.made.insert(end),
+        }
+        Kept { found, reads: Some(reads) }
     }
 
     /// Characters of `prefix` + `extra` + the `X`s the command consumed beyond `prefix`, and what the run bound; `None` if it could not say.
@@ -880,7 +980,9 @@ impl<'c, 'a> Prober<'c, 'a> {
                     .spent
                     .run(|| {
                         let mut machine = Machine::sandbox(self.cfg, self.analysis, self.at)?;
-                        Some(run_in(&mut machine, self.context, self.sym, &text))
+                        let watch = run_in(&mut machine, self.context, self.sym, &text);
+                        self.reads.borrow_mut().add(self.analysis, &machine);
+                        Some(watch)
                     })
                     .filter(|watch| !watch.exhausted)
                     .map(Rc::new);

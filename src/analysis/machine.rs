@@ -642,8 +642,15 @@ pub struct Analysis {
     pub kernel: Option<Box<Env>>,
     /// What [`crate::analysis::probe`] found per name and view, computed on demand.
     #[serde(skip)]
-    pub probes:
-        crate::fixed::Mutex<HashMap<(Sym, crate::analysis::probe::State), Option<crate::analysis::probe::Probed>>>,
+    pub probes: crate::fixed::Mutex<
+        HashMap<
+            (Sym, crate::analysis::probe::State),
+            crate::analysis::probe::Kept<Option<crate::analysis::probe::Probed>>,
+        >,
+    >,
+    /// The error calling each name on unknown arguments raises ([`crate::analysis::probe::call_faults`]).
+    #[serde(skip)]
+    pub faults: crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<String>>>>,
     /// Cache for [`crate::analysis::probe::probe_contexts`]: environments worth probing a name
     /// inside, and what that found.
     #[serde(skip)]
@@ -667,6 +674,9 @@ pub struct Analysis {
     /// What [`crate::queries::query::scope`] shows of each name: built once.
     #[serde(skip)]
     pub scope_rows: std::sync::OnceLock<crate::queries::query::ScopeRows>,
+    /// What [`crate::queries::query::explain`] reads of the whole run for each definition: built once.
+    #[serde(skip)]
+    pub explained: std::sync::OnceLock<crate::queries::query::Explained>,
     /// What [`crate::queries::said`] reads of the run: built once.
     #[serde(skip)]
     pub said: std::sync::OnceLock<crate::queries::said::Run>,
@@ -1019,6 +1029,9 @@ impl Analysis {
         if let (Ok(from), Ok(mut to)) = (prior.probes.lock(), self.probes.lock()) {
             from.iter().for_each(|(key, probed)| _ = to.entry(*key).or_insert_with(|| probed.clone()));
         }
+        if let (Ok(from), Ok(mut to)) = (prior.faults.lock(), self.faults.lock()) {
+            from.iter().for_each(|(sym, fault)| _ = to.entry(*sym).or_insert_with(|| fault.clone()));
+        }
         fn take<T: Clone>(to: &std::sync::OnceLock<T>, from: &std::sync::OnceLock<T>) {
             if let Some(built) = from.get() {
                 let _ = to.set(built.clone());
@@ -1027,6 +1040,7 @@ impl Analysis {
         take(&self.takes, &prior.takes);
         take(&self.tagging, &prior.tagging);
         take(&self.scope_rows, &prior.scope_rows);
+        take(&self.explained, &prior.explained);
         true
     }
 

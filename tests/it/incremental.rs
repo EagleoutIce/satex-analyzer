@@ -3875,3 +3875,123 @@ fn a_run_stopped_for_a_newer_key_leaves_the_last_finished_one() {
     assert_eq!(placed, 0, "states around the edit were placed again");
     assert!(ran * SHARE <= all, "ran {ran} of {all} steps");
 }
+
+/// Intuition: what a package's commands take, and what calling them raises, is read from bindings: after an edit it
+/// stands for every command whose own bindings stand, and the others are asked again. The rules then find what they
+/// find of a fresh run, whether the edit changes a body, breaks a command another one calls, mends it, or adds a name.
+/// Bug pinned: every key in a package probed all its commands again (10 s for 200 commands).
+#[test]
+fn an_edited_package_probes_only_what_the_edit_reaches() {
+    if !installed() {
+        return;
+    }
+    const COMMANDS: usize = 12;
+    let own: String =
+        (0..COMMANDS).map(|n| format!("\\newcommand\\cm{}[1]{{\\textbf{{#1}}}}\n", (b'a' + n as u8) as char)).collect();
+    let text = format!(
+        "\\NeedsTeXFormat{{LaTeX2e}}\n\\ProvidesPackage{{edited}}\n{own}\\newcommand\\low[1]{{#1}}\n\
+         \\newcommand\\high[1]{{\\low{{#1}}}}\n\\newcommand\\opt[2][x]{{#1#2}}\n\\endinput\n"
+    );
+    // the edit, and the commands it reaches
+    let edits: [(&str, &str, &[&str]); 5] = [
+        ("\\cmc[1]{\\textbf", "\\cmc[1]{\\textit", &["cmc"]),
+        ("\\low[1]{#1}", "\\low[1]{\\nosuchthing #1}", &["low", "high"]),
+        ("\\low[1]{#1}", "\\low[2]{#1#2}", &["low", "high"]),
+        ("\\newcommand\\opt[2][x]", "\\newcommand\\opt[2]", &["opt"]),
+        ("\\endinput", "\\def\\brandnew#1{#1}\n\\endinput", &["brandnew"]),
+    ];
+    let dir = crate::support::tmp_root().join("incremental-package-probes");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("edited.sty");
+    let mut cfg = crate::support::config();
+    cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
+    let errors = |a: &Analysis| {
+        let of =
+            |r: &satex::queries::query::Record| (r["code"] == "package-call-error").then(|| r["message"].to_string());
+        satex::linter::lint(a).iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let mut wrong = Vec::new();
+    for (from, to, reached) in edits {
+        let edited = text.replacen(from, to, 1);
+        // there, and back
+        for (first, second) in [(&text, &edited), (&edited, &text)] {
+            let mut checkpoints = Checkpoints::new(&cfg);
+            std::fs::write(&main, first).unwrap();
+            let old = checkpoints.analyze(first, &main);
+            errors(&old);
+            std::fs::write(&main, second).unwrap();
+            let new = checkpoints.analyze(second, &main);
+            satex::analysis::probe::carry_ends(&old, &new);
+            let kept: Vec<String> =
+                new.faults.lock().unwrap().keys().map(|s| new.interner.name(*s).to_string()).collect();
+            if kept.iter().any(|k| reached.contains(&k.as_str())) || kept.len() < COMMANDS {
+                wrong.push(format!("{to}: kept {kept:?}"));
+            }
+            let fresh = errors(&Checkpoints::new(&cfg).analyze(second, &main));
+            let found = errors(&new);
+            if found != fresh {
+                wrong.push(format!("{to}: {found:?}, a fresh run {fresh:?}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Intuition: states lie so close that the first key at a place runs no more than a small share of the document, and a
+/// state copies what the document added since the one before, not the whole record: the last costs little more than one
+/// early in the body. A run resumed near its edit hands on no prefix, whose findings show already.
+/// Bug pinned: eight states were kept, each a copy of the record, so the first key in a new place ran an eighth of a
+/// long document twice, and its run linted all before the edit again.
+#[test]
+fn the_first_key_in_a_new_place_runs_a_small_share() {
+    if !installed() {
+        return;
+    }
+    const OF: usize = 60;
+    const SHARE: u64 = 8;
+    let text = every_kind_of_line(OF);
+    let dir = crate::support::tmp_root().join("incremental-first-key");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let mut cfg = crate::support::config();
+    // as many states as a document some ten times as long has
+    cfg.limits.checkpoint_steps /= 10;
+    cfg.stream.enabled = true;
+    (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 0, 100);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    std::fs::write(&main, &text).unwrap();
+    Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+    let copies = checkpoints.copies();
+    let mut wrong = Vec::new();
+    if let (Some(early), Some(last)) = (copies.get(copies.len() / 4), copies.last())
+        && last > &(early * 3)
+    {
+        wrong.push(format!("the last state copied {last} bytes, an early one {early}: {copies:?}"));
+    }
+    for at in [55, 20, 40] {
+        let edited = text.replacen(&format!("Plain{at} "), &format!("Plain{at}x "), 1);
+        assert_ne!(edited, text);
+        std::fs::write(&main, &edited).unwrap();
+        let prefixes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = prefixes.clone();
+        let then = Box::new(move |_: Analysis| count.set(count.get() + 1));
+        let run =
+            satex::analysis::machine::streaming(then, || Machine::build(&mut checkpoints, &edited, &main, &cfg, true));
+        let ((ran, all), placed) = (checkpoints.ran, checkpoints.placed);
+        let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+        if let Some(differs) = first_difference(&said(&run), &said(&full)) {
+            wrong.push(format!("section {at}: not a fresh run's result, from {differs:?}"));
+        }
+        if (ran + placed) * SHARE > all || prefixes.get() > 0 {
+            wrong.push(format!(
+                "section {at}: ran {ran} and placed {placed} of {all} steps, {} prefixes",
+                prefixes.get()
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

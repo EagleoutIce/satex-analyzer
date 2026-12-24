@@ -266,7 +266,7 @@ pub(super) struct Prior<'a> {
     /// When it last read or wrote each slot ([`crate::engine::env::LastUse`]).
     used: Vec<u64>,
     /// Per file it read or looked for, whether that still holds ([`Prior::rest_holds`]).
-    held: HashMap<(PathBuf, crate::project::overlay::Asked, u64), bool>,
+    held: std::cell::RefCell<HashMap<(PathBuf, crate::project::overlay::Asked, u64), bool>>,
     /// The file edited since.
     pub(super) edit: Option<PathBuf>,
     /// Its edited lines, when they differ one for one: where the states meet after the file was read
@@ -307,12 +307,14 @@ impl Prior<'_> {
     /// Whether every file the last run read after its first `reads` still holds what it found. Only
     /// then did its rest read what this run's would. An edit the rest has yet to read (a file read
     /// again, a meeting line before the edited file opens) fails here.
-    pub(super) fn rest_holds(&mut self, reads: usize) -> bool {
-        let (log, held) = (&self.log, &mut self.held);
-        let holds = |r: &crate::project::overlay::Read| {
-            *held.entry((r.path.clone(), r.asked, r.print)).or_insert_with(|| r.holds())
-        };
-        log.get(reads..).unwrap_or_default().iter().all(holds)
+    pub(super) fn rest_holds(&self, reads: usize) -> bool {
+        self.log.get(reads..).unwrap_or_default().iter().all(|r| self.holds(r))
+    }
+
+    /// Whether the file of `r` still holds what that read found: looked up once a run.
+    fn holds(&self, r: &crate::project::overlay::Read) -> bool {
+        let key = (r.path.clone(), r.asked, r.print);
+        *self.held.borrow_mut().entry(key).or_insert_with(|| r.holds())
     }
 }
 
@@ -889,7 +891,7 @@ impl Machine<'_> {
                 return Err("uses not kept");
             }
             let log = taking.prior.log.get(reads..stale[i].reads).ok_or("read log")?;
-            match log.iter().find(|r| !r.holds()) {
+            match log.iter().find(|r| !taking.prior.holds(r)) {
                 None => Ok(u),
                 Some(r) => {
                     if self.cfg.verbose >= 2 {
@@ -1740,7 +1742,7 @@ impl<'a> Checkpoints<'a> {
     ///
     /// [`Installation`]: crate::caches::distribution::Installation
     pub fn installation_stands(&self) -> bool {
-        let last = self.end.as_deref().or(self.list.last().map(|c| &c.machine));
+        let last = self.end.as_deref().or(self.list.last().map(|c| &*c.machine));
         last.is_none_or(|m| m.out.distribution.installation.stands())
     }
 
@@ -1821,6 +1823,11 @@ impl<'a> Checkpoints<'a> {
     /// The files the last run read or looked for.
     pub fn looked(&self) -> Vec<PathBuf> {
         self.log.iter().map(|r| r.path.clone()).collect()
+    }
+
+    /// The bytes copying each kept state took, in run order.
+    pub fn copies(&self) -> Vec<usize> {
+        self.list.iter().filter(|c| !c.anchor).map(|c| c.bytes).collect()
     }
 
     /// How many checkpoints the last run kept, and what copying them allocated, without the anchors
@@ -2009,7 +2016,7 @@ impl<'a> Checkpoints<'a> {
                 log,
                 steps: self.steps,
                 used: self.used.clone(),
-                held: HashMap::default(),
+                held: Default::default(),
                 edit: edited,
             },
             provisional: self.hooks.provisional.take().map(|then| (id, Rc::from(source), then)),

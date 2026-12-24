@@ -105,8 +105,8 @@ impl std::ops::Deref for Kept {
     }
 }
 
-/// Names per document whose hovers are filled while the engine is idle.
-const PREFILL: usize = 400;
+/// How many lines around the last edit or question the commands stand on whose hovers are computed ahead.
+const NEAR: u32 = 8;
 
 /// Exits once the editor is gone: the `processId` from `initialize`, else the starting parent. A hard-killed editor
 /// closes no pipe, so its servers would live on.
@@ -606,7 +606,7 @@ fn kept_hover(req: &Request, texts: &HashMap<Uri, String>, hovers: &Hovers) -> O
     }
     let p: HoverParams = serde_json::from_value(req.params.clone()).ok()?;
     let uri = p.text_document_position_params.text_document.uri;
-    let text = Text::new(texts.get(&uri)?.clone());
+    let text = read(texts.get(&uri)?);
     let pos = handlers::to_pos(&text, p.text_document_position_params.position);
     let (name, true) = handlers::word_at(text.line(pos.line), pos.col)? else { return None };
     // Primitives: the engine adds the syntax the name still means, so it answers.
@@ -1051,6 +1051,17 @@ struct Holds {
     others: std::collections::BTreeMap<String, String>,
 }
 
+/// `text` with its lines, made once for the requests that ask of the same text.
+fn read(text: &str) -> Rc<Text> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Rc<Text>>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| match last {
+        Some(kept) if kept.body() == text => kept.clone(),
+        _ => last.insert(Rc::new(Text::new(text.to_string()))).clone(),
+    })
+}
+
 /// What picks the run a text is read by: an edit that changes it is no edit of one run.
 fn route(path: &Path, text: &str) -> String {
     let profile = crate::project::config::Profile::of_name(Some(path));
@@ -1205,6 +1216,8 @@ struct Engine {
     hovers: Hovers,
     /// The names whose hover the engine computes while it is idle.
     prefill: std::collections::VecDeque<(Uri, String)>,
+    /// Whether the run being installed is its document's last one apart from typeset text ([`Analysis::carry`]).
+    carried: bool,
     /// The time the hovers computed ahead since the last run took (`lsp.ahead_ms`).
     ahead: Duration,
     /// Each document's loads when its hovers were last kept. The kernel's and packages' names mean the same while these
@@ -1314,6 +1327,7 @@ impl Engine {
             silenced: Vec::new(),
             hovers: Hovers::default(),
             prefill: Default::default(),
+            carried: false,
             ahead: Duration::ZERO,
             preambles: HashMap::default(),
             preamble_texts: HashMap::default(),
@@ -1403,12 +1417,15 @@ impl Engine {
             [..crate::engine::tex::uncommented_text(&text).find("\\begin{document}").unwrap_or(text.len())]
             .to_string();
         let same = self.preamble_texts.insert(uri.clone(), preamble.clone()).is_some_and(|p| p == preamble);
+        self.carried = changed && doc.analysis.as_ref().is_some_and(|old| analysis.carry(old));
         if changed
+            && !self.carried
             && let Some(old) = &doc.analysis
-            && !analysis.carry(old)
-            && same
         {
-            carry_probes(old, &analysis);
+            crate::analysis::probe::carry_ends(old, &analysis);
+            if same {
+                carry_probes(old, &analysis);
+            }
         }
         let prior = changed.then(|| doc.analysis.clone()).flatten();
         // The `satex/typeset` rows of this run, sent before the rules run.
@@ -2137,7 +2154,7 @@ impl Engine {
     }
 
     /// After `uri` was analyzed: drop its hovers of names it defines, or all of them when its loads changed. The names
-    /// it uses most are queued for the idle engine.
+    /// near the author's line are queued for the idle engine.
     fn refresh_hovers(&mut self, uri: &Uri) {
         let Some(analysis) = self.docs.get(uri).and_then(|d| d.analysis.as_ref()) else { return };
         let name = |sym| analysis.interner.name(sym).to_string();
@@ -2155,8 +2172,17 @@ impl Engine {
             })
             .map(|d| name(d.name))
             .collect();
-        // The commands the document's own files call, not the kernel's inner ones.
+        let path = self.docs.get(uri).map(|d| d.path.clone()).unwrap_or_default();
+        let file = analysis.files.iter().position(|f| Path::new(&f.path) == path);
+        let edited = analysis.since.as_ref().and_then(|s| s.window).filter(|w| Some(usize::from(w.0)) == file);
+        let asked = || self.caret.iter().map(|c| (&c.0, c.1)).chain(self.placed.iter().map(|p| (&p.0, p.1)));
+        let line = edited.map(|w| w.2).or_else(|| asked().find(|(u, _)| *u == uri).map(|(_, line)| line));
+        let near = |s: &crate::engine::tex::Span| {
+            Some(usize::from(s.file)) == file && line.is_some_and(|l| l.abs_diff(s.line) <= NEAR)
+        };
+        // The commands the document's own files call, not the kernel's inner ones, and those near the author.
         let mut owned: HashMap<crate::engine::tex::FileId, bool> = HashMap::default();
+        let mut called: std::collections::HashSet<crate::engine::tex::Sym> = Default::default();
         let mut used: HashMap<crate::engine::tex::Sym, u32> = HashMap::default();
         for e in &analysis.facts.expansions {
             let file = e.span.file;
@@ -2164,12 +2190,14 @@ impl Engine {
                 .entry(file)
                 .or_insert_with(|| crate::project::paths::within(&dir, Path::new(analysis.file_name(file))))
             {
-                *used.entry(e.name).or_default() += e.count.max(1);
+                called.insert(e.name);
+                if near(&e.span) {
+                    *used.entry(e.name).or_default() += e.count.max(1);
+                }
             }
         }
         let mut used: Vec<(u32, String)> = used.into_iter().map(|(sym, n)| (n, name(sym))).collect();
-        // a called name's hover says what this document's calls typeset: asked again each run
-        let called: std::collections::HashSet<String> = used.iter().map(|(_, n)| n.clone()).collect();
+        let called: std::collections::HashSet<String> = called.into_iter().map(name).collect();
         used.sort_by(|a, b| b.cmp(a));
         // A run that is the last one apart from an edit read the installation's files as that
         // one did ([`crate::analysis::machine::Since`]): the store named after them stands.
@@ -2183,7 +2211,9 @@ impl Engine {
             }
         }
         let Ok(mut hovers) = self.hovers.lock() else { return };
-        hovers.retain(|(u, n), _| u != uri || same && !own.contains(n) && !called.contains(n));
+        // A called name's hover says what the run's calls showed of it: it stands where the calls do.
+        let carried = std::mem::take(&mut self.carried);
+        hovers.retain(|(u, n), _| u != uri || same && !own.contains(n) && (carried || !called.contains(n)));
         // What an earlier session kept for these same loads.
         if !same && let Some(path) = &store {
             let kept: HashMap<String, Option<String>> =
@@ -2202,7 +2232,7 @@ impl Engine {
         };
         self.prefill.retain(|(u, _)| u != uri);
         self.ahead = Duration::ZERO;
-        for (_, n) in used.into_iter().take(PREFILL) {
+        for (_, n) in used {
             if !hovers.contains_key(&(uri.clone(), n.clone())) {
                 self.prefill.push_back((uri.clone(), n));
             }
@@ -2299,7 +2329,7 @@ impl Engine {
     }
 
     fn prefill_next(&mut self) {
-        // The names used most came first: the rest is computed when asked for.
+        // The rest is computed when asked for.
         if self.ahead >= Duration::from_millis(self.cfg.lsp.ahead_ms) {
             let left: std::collections::HashSet<Uri> = self.prefill.drain(..).map(|(uri, _)| uri).collect();
             left.iter().for_each(|uri| self.store_hovers(uri));
@@ -2424,7 +2454,7 @@ impl Engine {
             EngineMsg::Open(uri, path, text, version) => {
                 handlers::VIEW.with_borrow_mut(|view| view.add(&path));
                 if self.blank.is_none() {
-                    let blank = Rc::new(Machine::analyze("", None, &self.cfg));
+                    let blank = Rc::new(Machine::analyze("", None, self.cfg));
                     self.send_names(&blank, None);
                     self.blank = Some(blank);
                 }
@@ -3156,7 +3186,7 @@ fn with_doc_moved<T: serde::Serialize + serde::de::DeserializeOwned>(
     let doc = docs.get(uri)?;
     let (Some(shift), Some(analyzed)) = (doc.shift, &doc.analyzed) else { return with_doc(docs, uri, f) };
     let analysis = doc.analysis.as_deref()?;
-    let text = Text::new(analyzed.clone());
+    let text = read(analyzed);
     let out = crate::engine::source::with(analysis.plugins.engine.encoding(), || f(analysis, &text));
     let mut value = serde_json::to_value(out).ok()?;
     shift.apply(&mut value);
@@ -3174,7 +3204,7 @@ fn with_readers<T>(
     if let Some(found) = with_doc(docs, uri, &f).flatten() {
         return Some(Some(found));
     }
-    let text = Text::new(docs.get(uri)?.text.clone());
+    let text = read(&docs.get(uri)?.text);
     let found =
         readers(docs, uri).find_map(|a| crate::engine::source::with(a.plugins.engine.encoding(), || f(a, &text)));
     Some(found)
@@ -3203,7 +3233,7 @@ fn with_doc_or<T>(
 ) -> Option<T> {
     let doc = docs.get(uri)?;
     let analysis = doc.analysis.as_deref().or(blank)?;
-    let text = Text::new(doc.text.clone());
+    let text = read(&doc.text);
     // Columns count what this document's engine reads, not what was analyzed last on this thread
     // (`crate::engine::source`).
     Some(crate::engine::source::with(analysis.plugins.engine.encoding(), || f(analysis, &text)))

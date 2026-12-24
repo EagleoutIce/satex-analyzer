@@ -1988,6 +1988,26 @@ fn hover_shows_the_active_definition_and_folds_the_others() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a name set anew in each of many environments (a loop's variable) has as many meanings. The hover shows
+/// a few and counts the rest, for `explain` to list.
+/// Bug pinned: the hover on a `\\foreach` variable built a card per value: seconds, and 112 KB.
+#[test]
+fn a_hover_counts_the_meanings_it_does_not_show() {
+    let set: String =
+        (0..30).map(|n| format!("\\begin{{center}}\\def\\each{{value {n}}}\\each\\end{{center}}\n")).collect();
+    let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{set}\\end{{document}}\n");
+    let (mut server, uri, _, dir) = open_loaded("meanings", &text);
+    let id = server.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 5, "character": 20 } }),
+    );
+    let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(hover.contains("26 more meanings"), "{hover}");
+    assert!(hover.len() < 8000, "{} bytes", hover.len());
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What a quantity is, from the knowledge base, under the hover of a command
 /// that reads one; the completion detail of a command carries the types.
 #[test]

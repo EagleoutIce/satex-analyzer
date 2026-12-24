@@ -217,8 +217,8 @@ stubs:
 | `limits.checkpoint_memory` | `1GiB` | what the saved states for later rounds and edits may copy together, past it every other one goes. Results stay the same, those runs resume further back |
 | `limits.checkpoint_disk` | `4GiB` | what the saved states kept on disk may take together, so a run from the command line resumes after an edit as one in the editor does. The least recently used document's go first |
 | `limits.checkpoint_disk_steps` | `2097152` | saved states are kept on disk for runs of at least this many steps, those served from caches counted. Writing and reading them takes longer than a shorter run. `0` keeps those of every run |
-| `limits.checkpoint_steps` | `8388608` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
-| `limits.checkpoints` | `8` | saved states a run keeps for later rounds and edits, besides the ones around the last edit and where the document begins |
+| `limits.checkpoint_steps` | `2097152` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
+| `limits.checkpoints` | `64` | saved states a run keeps for later rounds and edits, besides the ones around the last edit and where the document begins |
 | `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after `limits.checkpoint_steps` divided by this |
 | `limits.checkpoints_after_edit` | `2` | states kept on the first lines past an edit and past the next pages shipped, where the next edit's run may meet this one |
 | `limits.checkpoint_meet_steps` | `4194304` | after an edit far from every saved state the old text is run again to save states around it, at most this many steps past the edit. `0` never does |

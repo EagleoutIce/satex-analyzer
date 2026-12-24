@@ -65,7 +65,7 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     if let Some(found) = SCOPE.with(|s| s.borrow().as_ref().and_then(Clone::clone)) {
         return found;
     }
-    let found = scan(analysis, doc, path);
+    let found = scan(analysis, doc, path, None);
     SCOPE.with(|s| {
         if let Some(slot) = s.borrow_mut().as_mut() {
             *slot = Some(found.clone());
@@ -74,7 +74,8 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     found
 }
 
-fn scan(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
+/// With `on`, only those that begin on that line.
+fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Target> {
     let file = super::type_at::file_of(analysis, path);
     let mine = |i: u16| file == Some(i);
     let cfg = &analysis.settings.type_plugins;
@@ -84,7 +85,7 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     let mut tables: std::collections::HashMap<String, bool> = Default::default();
     let calls = tabular::Calls::default();
     for (begin, _, name) in crate::queries::query::environments(analysis) {
-        if !mine(begin.file) {
+        if !mine(begin.file) || on.is_some_and(|line| line != begin.line) {
             continue;
         }
         // a float: the `\begin{…}[placement]` of an environment whose code reaches `\@float`
@@ -126,8 +127,14 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
         .filter(|o| cfg.image.enabled && o.kind == OccKind::Graphics && mine(o.span.file))
         .map(|o| (o.key.as_str(), o.detail.as_ref()))
         .collect();
-    let ran = file.filter(|_| !read.is_empty()).map(|f| super::type_at::ran(analysis, doc, f)).unwrap_or_default();
-    for (start, _) in text.match_indices("\\includegraphics").filter(|(at, _)| ran.contains(at)) {
+    let calls: Vec<usize> = match read.is_empty() {
+        true => Vec::new(),
+        false => (text.match_indices("\\includegraphics").map(|(at, _)| at))
+            .filter(|&at| on.is_none_or(|line| doc.pos(at).line == line))
+            .collect(),
+    };
+    let ran = file.filter(|_| !calls.is_empty()).map(|f| super::type_at::ran(analysis, doc, f)).unwrap_or_default();
+    for start in calls.into_iter().filter(|at| ran.contains(at)) {
         let Some((img, len)) = graphic::parse(&text[start..], None) else { continue };
         let name = img.file.trim();
         let Some((_, detail)) =
@@ -211,16 +218,18 @@ fn target_at(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opti
 
 /// A hover's link to the dialog, on the first line of a table or figure.
 pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: Position) -> Option<String> {
-    let t = target_at(analysis, doc, path, pos)?;
-    let first = to_lsp(doc, doc.pos(t.start)).line;
-    (first == pos.line).then(|| {
-        let c = open_command(&t, uri, to_lsp(doc, doc.pos(t.start)));
-        let tip = format!("Open the {} dialog", t.kind.name());
-        let link = Cmd::OpenDialog.link_tip(&c.title, c.arguments.unwrap_or_default(), &tip);
-        match t.kind {
-            Kind::Float => format!("{}\n\n{link}", float_card(analysis, doc, uri, &t)),
-            _ => link,
-        }
+    let place = to_pos(doc, pos);
+    let at = doc.offset(place)?;
+    // the innermost around the caret begins on its line where any does
+    let t = (scan(analysis, doc, path, Some(place.line)).into_iter())
+        .filter(|t| t.start <= at && at < t.end && doc.pos(t.start).line == place.line)
+        .min_by_key(|t| t.end - t.start)?;
+    let c = open_command(&t, uri, to_lsp(doc, doc.pos(t.start)));
+    let tip = format!("Open the {} dialog", t.kind.name());
+    let link = Cmd::OpenDialog.link_tip(&c.title, c.arguments.unwrap_or_default(), &tip);
+    Some(match t.kind {
+        Kind::Float => format!("{}\n\n{link}", float_card(analysis, doc, uri, &t)),
+        _ => link,
     })
 }
 

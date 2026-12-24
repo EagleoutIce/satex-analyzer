@@ -514,6 +514,9 @@ fn active_at(analysis: &Analysis, name: &str, path: &str, pos: Pos) -> Option<Re
 /// The heading above the definitions that do not hold where the cursor is.
 pub const MORE_DEFINITIONS: &str = "#### More definitions";
 
+/// How many meanings by environment a hover shows: a loop variable has one per value.
+const MEANINGS: usize = 4;
+
 /// `markdown` with the primitive's syntax under its first heading, where
 /// `name` still means the primitive at `at`.
 pub fn placed(analysis: &Analysis, mut markdown: String, name: &str, path: &str, at: Pos) -> String {
@@ -575,7 +578,7 @@ fn chain_line(chain: &Json) -> String {
 }
 
 pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Record>) -> Option<String> {
-    let (mut records, _) = query::explain(analysis, &[name.to_string()], false).ok()?;
+    let (mut records, left) = query::explain_first(analysis, name, MEANINGS).ok()?;
     // The definition in force at the cursor first, the others after it.
     let place = |r: &Record| (r.get("path").cloned(), r.get("line").cloned());
     if let Some(active) = active {
@@ -770,6 +773,10 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
     if records.len() == 1 {
         markdown.push_str(&super::knowledge::about(&topics(analysis, name, &records)));
     }
+    if left > 0 {
+        let all = code(&format!("satex query explain {name}"));
+        markdown.push_str(&format!("{left} more meanings, listed by {all}.\n\n"));
+    }
     Some(markdown)
 }
 
@@ -779,37 +786,14 @@ fn typesets(analysis: &Analysis, name: &str, path: &str, at: Pos) -> String {
     // what follows a command of a kernel satex does not read may be its argument
     let read = !analysis.plugins.kernel.is_experimental();
     let Some(sym) = analysis.interner.lookup(name).filter(|_| read) else { return String::new() };
-    let mut calls: Vec<crate::engine::tex::Span> = analysis
-        .facts
-        .expansions
-        .iter()
-        .filter(|e| e.name == sym && analysis.project_file(e.span.file))
+    // the last call on the line up to the cursor
+    let call = (analysis.facts.expansions.iter())
+        .filter(|e| e.name == sym && e.span.line == at.line && e.span.col <= at.col)
+        .filter(|e| analysis.file_name(e.span.file) == path && analysis.project_file(e.span.file))
         .map(|e| e.span)
-        .collect();
-    calls.sort_by_key(|s| (s.file, s.line, s.col));
-    calls.dedup();
-    let here = calls
-        .iter()
-        .rposition(|s| analysis.file_name(s.file) == path && (s.line, s.col) <= (at.line, at.col) && s.line == at.line);
-    // each call that sets text, with the lines that set the same text together
-    let mut sets: Vec<(String, Vec<u32>, bool)> = Vec::new();
-    for (i, call) in calls.iter().enumerate() {
-        let Some(set) = query::typeset_by(analysis, *call) else { continue };
-        let mine = here == Some(i);
-        match sets.iter_mut().find(|(s, ..)| *s == set) {
-            Some((_, lines, m)) => {
-                lines.push(call.line);
-                *m |= mine;
-            }
-            None => sets.push((set, vec![call.line], mine)),
-        }
-    }
-    sets.sort_by_key(|(.., mine)| !mine);
-    // only the call at the cursor: what other calls set belongs to their own hovers
-    match sets.first() {
-        Some((set, _, true)) => format!("**Typesets {set} here**\n\n"),
-        _ => String::new(),
-    }
+        .max_by_key(|s| (s.file, s.col));
+    call.and_then(|call| query::typeset_by(analysis, call))
+        .map_or_else(String::new, |set| format!("**Typesets {set} here**\n\n"))
 }
 
 /// The knowledge-base topics a command's hover touches: the types of its

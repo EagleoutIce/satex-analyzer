@@ -49,6 +49,14 @@ impl<'a> Machine<'a> {
         self.run_call(sym, &[], text)
     }
 
+    /// Notes from here on which names this machine reads ([`crate::engine::env::Env::use_times`]), on top of
+    /// those it noted before.
+    pub(crate) fn note_reads(&mut self) {
+        let read = self.env.use_times();
+        self.env.touched.track(read, 1, self.out.steps);
+        self.env.kind_touched.track(Vec::new(), 1, self.out.steps);
+    }
+
     /// Enters the document body once (a package's run ends in its preamble),
     /// with a budget a `\begin{document}` needs, and returns the state to
     /// start each [`Machine::call_from`] in.
@@ -83,6 +91,7 @@ impl<'a> Machine<'a> {
         let file = self.register_file("\u{2}probe".into(), LoadKind::Input);
         // the call's own budget: what ran before (`\begin{document}`) is not its
         self.rebase_steps(0);
+        self.note_reads();
         (self.halted, self.out.exhausted) = (false, false);
         self.probe = Some(Box::new(crate::analysis::probe::Watch::new(file, sym)));
         self.input.push(Frame::file(Mouth::new(text, file)));

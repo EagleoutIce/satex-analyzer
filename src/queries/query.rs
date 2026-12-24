@@ -6158,20 +6158,32 @@ fn insert_expands(record: &mut Record, analysis: &Analysis, sym: Sym, mac: &crat
 /// Up to how many created names a record lists, per kind.
 const CREATED: usize = 24;
 
+/// What [`record_for_def`] reads of the whole run, alike for every definition.
+#[derive(Clone)]
+pub struct Explained {
+    /// The project's calls that load no file (what one defines is its own), in run order, with their group depth.
+    calls: Vec<(crate::engine::env::NodeId, Sym, u16)>,
+    /// [`crate::analysis::probe::all_environments`].
+    environments: Vec<Sym>,
+}
+
+fn explained(analysis: &Analysis) -> &Explained {
+    crate::util::progress::built(&analysis.explained, || {
+        let loading: BTreeSet<(FileId, u32, u32)> =
+            analysis.facts.loads.iter().filter_map(|l| l.call).map(|c| (c.file, c.line, c.col)).collect();
+        let project: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
+        let own = |file: FileId| project.get(usize::from(file)).copied().unwrap_or_else(|| analysis.project_file(file));
+        let mut calls: Vec<(crate::engine::env::NodeId, Sym, u16)> = (analysis.facts.expansions.iter())
+            .filter(|e| own(e.span.file) && !loading.contains(&(e.span.file, e.span.line, e.span.col)))
+            .filter_map(|e| Some((e.node?, e.name, e.depth)))
+            .collect();
+        calls.sort_by_key(|c| c.0);
+        Explained { calls, environments: crate::analysis::probe::all_environments(analysis) }
+    })
+}
+
 fn insert_creates(record: &mut Record, analysis: &Analysis, sym: Sym) {
-    // A call that loads files is left out: what they define is theirs.
-    let loading: BTreeSet<(FileId, u32, u32)> =
-        analysis.facts.loads.iter().filter_map(|l| l.call).map(|c| (c.file, c.line, c.col)).collect();
-    let mut calls: Vec<(crate::engine::env::NodeId, Sym, u16)> = analysis
-        .facts
-        .expansions
-        .iter()
-        .filter(|e| analysis.project_file(e.span.file))
-        .filter_map(|e| Some((e.node?, e.name, e.depth, (e.span.file, e.span.line, e.span.col))))
-        .filter(|(.., at)| !loading.contains(at))
-        .map(|(node, name, depth, _)| (node, name, depth))
-        .collect();
-    calls.sort_by_key(|c| c.0);
+    let calls = &explained(analysis).calls;
     let (mut public, mut internal) = (BTreeSet::new(), BTreeSet::new());
     for def in &analysis.facts.defs {
         let Some(&(_, call, depth)) = calls.get(calls.partition_point(|c| c.0 <= def.node).wrapping_sub(1)) else {
@@ -7205,8 +7217,7 @@ const MECHANISM_CAP: usize = 200;
 /// Environments whose static call-graph reach includes `via`: those that could run the code making a
 /// definition while `via` expands (`\list` reaches `itemize`, `enumerate`). From the run's call graph, not a name table.
 fn reaching_environments(analysis: &Analysis, via: Sym) -> Vec<Sym> {
-    crate::analysis::probe::all_environments(analysis)
-        .into_iter()
+    (explained(analysis).environments.iter().copied())
         .filter(|&env| {
             env == via
                 || crate::analysis::probe::closure_bounded(analysis, env, MECHANISM_DEPTH, MECHANISM_CAP).contains(&via)
@@ -7281,7 +7292,8 @@ fn meaning_identity(analysis: &Analysis, def: &crate::analysis::facts::Definitio
 
 /// A name's distinct meanings, by the environment each definition was made in; `None` when all were
 /// made in one place (the preamble/document split already tells those apart). Equal bodies are one meaning, shown once.
-fn context_meanings(analysis: &Analysis, sym: Sym) -> Option<Vec<Record>> {
+/// Only the first `most`, with how many more there are.
+fn context_meanings(analysis: &Analysis, sym: Sym, most: usize) -> Option<(Vec<Record>, usize)> {
     let mut defs: Vec<&crate::analysis::facts::Definition> =
         analysis.facts.defs.iter().filter(|d| d.name == sym).collect();
     if defs.is_empty() {
@@ -7306,8 +7318,10 @@ fn context_meanings(analysis: &Analysis, sym: Sym) -> Option<Vec<Record>> {
             None => groups.push((id, vec![def])),
         }
     }
+    let left = groups.len().saturating_sub(most);
     let mut records: Vec<Record> = groups
         .into_iter()
+        .take(most)
         .map(|(_, ds)| {
             let mut record = record_for_def(analysis, ds[ds.len() - 1], Window::All);
             let entries: Vec<(Vec<Sym>, Option<Sym>)> = ds.iter().map(|d| (d.context.to_vec(), d.via)).collect();
@@ -7322,7 +7336,7 @@ fn context_meanings(analysis: &Analysis, sym: Sym) -> Option<Vec<Record>> {
     if !has_outside && let Some(base) = record_for_kernel(analysis, sym, Window::All) {
         records.push(base);
     }
-    Some(records)
+    Some((records, left))
 }
 
 /// Meanings by environment context for a name without its own redefinition, when calling it differed
@@ -7426,6 +7440,22 @@ pub fn explain_at(
     all: bool,
     at: Option<&ExplainAt>,
 ) -> Result<(Vec<Record>, Vec<String>), String> {
+    explain_most(analysis, names, all, at, usize::MAX).map(|(records, hints, _)| (records, hints))
+}
+
+/// [`explain`] of one name, of its meanings by environment only the first `most`, with how many more there are.
+pub fn explain_first(analysis: &Analysis, name: &str, most: usize) -> Result<(Vec<Record>, usize), String> {
+    explain_most(analysis, &[name.to_string()], false, None, most).map(|(records, _, left)| (records, left))
+}
+
+fn explain_most(
+    analysis: &Analysis,
+    names: &[String],
+    all: bool,
+    at: Option<&ExplainAt>,
+    most: usize,
+) -> Result<(Vec<Record>, Vec<String>, usize), String> {
+    let mut left = 0;
     let mut out = Vec::new();
     let mut hints = Vec::new();
     let mut asked = BTreeSet::new();
@@ -7499,7 +7529,8 @@ pub fn explain_at(
         }
         let before = out.len();
         // Definitions made in different environments are their own axis; the preamble/document split applies only when that axis is silent.
-        if let Some(meanings) = context_meanings(analysis, sym) {
+        if let Some((meanings, more)) = context_meanings(analysis, sym, most) {
+            left += more;
             out.extend(meanings);
         } else {
             let doc_def = def_at(analysis, sym, None);

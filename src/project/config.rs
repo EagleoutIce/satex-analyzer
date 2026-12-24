@@ -394,8 +394,8 @@ pub struct Limits {
     pub checkpoint_disk_steps: u64 = 1 << 21,
         /// Steps between two checkpoints at first, and how many a run keeps: past
         /// that number every other one goes and the spacing doubles.
-    pub checkpoint_steps: u64 = 1 << 23,
-    pub checkpoints: usize = 8,
+    pub checkpoint_steps: u64 = 1 << 21,
+    pub checkpoints: usize = 64,
         /// In the body a checkpoint is also due between top-level lines after
         /// the spacing divided by this.
     pub checkpoint_body_share: u64 = 8,
@@ -819,9 +819,9 @@ area! {
         /// How often an idle server looks whether a file its results stand on changed, came or went.
         /// A client that tells of changed files is heard at once. 0 only listens to the client.
         pub files_check_ms: u64 = 2000,
-        /// How long an idle server computes hovers ahead after a run, the names used most first. The
-        /// others are computed when asked for. 0 computes none ahead.
-        pub ahead_ms: u64 = 15_000,
+        /// How long an idle server computes hovers ahead after a run, of the commands near the last edit
+        /// or question. The others are computed when asked for. 0 computes none ahead.
+        pub ahead_ms: u64 = 2_000,
     }
 }
 
@@ -4836,11 +4836,11 @@ mod tests {
     }
 
     /// Intuition: a typo in `--set` is fixed from the options where the path stops. Bug pinned:
-    /// `limits.memry` was answered with no option to try instead.
+    /// `limits.memry` was answered with no option to try instead, then with `memory`, which cannot be typed as it is.
     #[test]
     fn set_names_the_options_where_an_unknown_path_stops() {
         let e = Config::default().set("limits.memry", "1G").unwrap_err();
-        assert!(e.ends_with("Did you mean `memory`?"), "{e}");
+        assert!(e.ends_with("Did you mean `limits.memory`?"), "{e}");
         let e = Config::default().set("limits.xyzzy", "1").unwrap_err();
         assert!(e.contains("Options there:") && e.contains("memory"), "{e}");
     }

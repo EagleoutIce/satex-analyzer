@@ -37,18 +37,24 @@ pub fn streaming<T>(then: Stream, f: impl FnOnce() -> T) -> T {
 }
 
 /// A run handing on prefixes: its main file and text, when the next is due, the last prefix's line,
-/// the step the clock was last read at before it was due, and the lines edited since the last run.
+/// the step the clock was last read at before it was due, the step the run began or resumed at, and the lines
+/// edited since the last run.
 pub(super) struct Streaming(
     crate::engine::tex::FileId,
     Rc<str>,
     Instant,
     (crate::engine::tex::FileId, u32),
     u64,
+    u64,
     Option<Edited>,
 );
 
 /// The file edited since the last run, its first and last changed line.
 pub(super) type Edited = (std::path::PathBuf, u32, u32);
+
+/// A prefix costs as much as all before it, so a resumed run hands on none before it made this share of its steps
+/// itself: what stands before is the last run's, whose findings show. An error on an edited line does not wait.
+const NEW: u64 = 8;
 
 impl Analysis {
     /// Whether this is a prefix of a run that goes on.
@@ -69,7 +75,8 @@ impl Machine<'_> {
         let on = self.cfg.stream.enabled && STREAM.with_borrow(Option::is_some) && !ARMED.replace(true);
         let due = Instant::now() + Duration::from_millis(self.cfg.stream.after_ms);
         let looked = self.out.steps.wrapping_sub(super::CHECK_INTERVAL);
-        self.checkpoints.stream = on.then(|| Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, edited)));
+        self.checkpoints.stream =
+            on.then(|| Box::new(Streaming(id, Rc::from(source), due, (id, 0), looked, self.out.steps, edited)));
     }
 
     /// TeX's error at `at`. On an edited line it is what the edit's author waits for: a prefix is due once
@@ -81,8 +88,8 @@ impl Machine<'_> {
             (*lo..=*hi).contains(&at.line)
                 && files.get(usize::from(at.file)).is_some_and(|f| std::path::Path::new(&f.path) == path)
         };
-        if stream.5.as_ref().is_some_and(here) {
-            stream.5 = None;
+        if stream.6.as_ref().is_some_and(here) {
+            (stream.5, stream.6) = (0, None);
             (stream.2, stream.3) = (Instant::now(), (at.file, at.line));
             stream.4 = self.out.steps.wrapping_sub(super::CHECK_INTERVAL);
         }
@@ -100,7 +107,9 @@ impl Machine<'_> {
     pub(super) fn prefix_due(&mut self) -> bool {
         // Until it is due the clock is read as often as the budgets read it, not at every command.
         let steps = self.out.steps;
-        let waits = |s: &&mut Box<Streaming>| steps.wrapping_sub(s.4) >= super::CHECK_INTERVAL;
+        let waits = |s: &&mut Box<Streaming>| {
+            steps.wrapping_sub(s.4) >= super::CHECK_INTERVAL && steps.saturating_sub(s.5).saturating_mul(NEW) >= steps
+        };
         let Some(stream) = self.checkpoints.stream.as_mut().filter(waits) else { return false };
         if Instant::now() < stream.2 {
             stream.4 = steps;
