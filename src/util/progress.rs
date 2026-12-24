@@ -579,11 +579,11 @@ pub fn packages(dir: &Path) -> (usize, usize) {
 /// What the row says of [`packages`].
 fn packages_said((served, read): (usize, usize)) -> String {
     let all = served + read;
-    let plural = if all == 1 { "package" } else { "packages" };
+    let packages = crate::util::plural(all, "package");
     match (all, read) {
         (0, _) => String::new(),
-        (_, 0) => format!("{all} {plural}"),
-        _ => format!("{all} {plural}, {read} new"),
+        (_, 0) => packages,
+        _ => format!("{packages}, {read} new"),
     }
 }
 

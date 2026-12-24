@@ -167,10 +167,19 @@ fn arms(text: &str, switch: &str, taken: bool) -> Vec<((u32, u32), (u32, u32))> 
     out
 }
 
+/// The text of field `f`, empty where it is none.
+fn text(r: &Record, f: &str) -> String {
+    r.get(f).and_then(Json::as_str).unwrap_or_default().to_string()
+}
+
+/// `id` as a quoted name of UVL or Graphviz.
+fn quote(id: &str) -> String {
+    format!("\"{}\"", id.replace('"', "'"))
+}
+
 /// The model as UVL (the Universal Variability Language) or Graphviz: the tree of features with
 /// their types, and the constraints whose runs were exact. Those that only may hold are comments.
 pub fn render(records: &[Record], dot: bool) -> String {
-    let text = |r: &Record, f: &str| r.get(f).and_then(Json::as_str).unwrap_or_default().to_string();
     let list = |r: &Record, f: &str| -> Vec<String> {
         r.get(f).and_then(Json::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect()
     };
@@ -183,7 +192,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
             roots.push(package);
         }
     }
-    let quote = |id: &str| format!("\"{}\"", id.replace('"', "'"));
     let mut out = String::new();
     let mut constraints: Vec<(String, String, &str, bool)> = Vec::new();
     for r in records {
@@ -230,7 +238,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
     }
     fn tree(out: &mut String, children: &BTreeMap<String, Vec<&Record>>, id: &str, depth: usize) {
         let Some(kids) = children.get(id) else { return };
-        let text = |r: &Record, f: &str| r.get(f).and_then(Json::as_str).unwrap_or_default().to_string();
         let choice = kids.iter().all(|k| text(k, "kind") == "choice");
         let _ = writeln!(out, "{}{}", "    ".repeat(depth), if choice { "alternative" } else { "optional" });
         for k in kids {
@@ -253,7 +260,7 @@ pub fn render(records: &[Record], dot: bool) -> String {
                 attributes.push("unknown".into());
             }
             let attrs = if attributes.is_empty() { String::new() } else { format!(" {{{}}}", attributes.join(", ")) };
-            let _ = writeln!(out, "{}{typed}\"{}\"{attrs}", "    ".repeat(depth + 1), id.replace('"', "'"));
+            let _ = writeln!(out, "{}{typed}{}{attrs}", "    ".repeat(depth + 1), quote(&id));
             tree(out, children, &id, depth + 2);
         }
     }
@@ -293,11 +300,8 @@ pub fn render(records: &[Record], dot: bool) -> String {
                 "excludes" => format!("!({} & {})", quote(&a), quote(&b)),
                 _ => format!("// overrides: {} {}", quote(&a), quote(&b)),
             };
-            let _ = match (sure, rel) {
-                (_, "overrides") => writeln!(out, "    {rule}"),
-                (true, _) => writeln!(out, "    {rule}"),
-                (false, _) => writeln!(out, "    // may: {rule}"),
-            };
+            let may = if sure || rel == "overrides" { "" } else { "// may: " };
+            let _ = writeln!(out, "    {may}{rule}");
         }
     }
     out

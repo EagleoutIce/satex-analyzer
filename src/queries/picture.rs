@@ -17,14 +17,18 @@ use crate::engine::tex::Span;
 
 /// A color's operands as `#rrggbb`: one gray, three RGB or four CMYK values in 0..1.
 fn hex(c: &[f64]) -> String {
-    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let [r, g, b] = match c {
+    crate::util::color::hex(match c {
         [g] => [*g; 3],
         [r, g, b] => [*r, *g, *b],
         [c, m, y, k] => [(1.0 - c) * (1.0 - k), (1.0 - m) * (1.0 - k), (1.0 - y) * (1.0 - k)],
         _ => [0.0; 3],
-    };
-    format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
+    })
+}
+
+/// The box `[x0, y0, x1, y1]` widened to hold a point.
+fn grow(bounds: &mut Option<[f64; 4]>, (x, y): (f64, f64)) {
+    let b = bounds.get_or_insert([x, y, x, y]);
+    *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
 }
 
 /// A transformation `[a b c d e f]` (PDF 1.7 § 8.3.4).
@@ -181,8 +185,7 @@ struct Canvas {
 impl Canvas {
     fn point(&mut self, x: f64, y: f64) -> String {
         let (x, y) = apply(self.now.ctm, x, y);
-        let b = self.bounds.get_or_insert([x, y, x, y]);
-        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+        grow(&mut self.bounds, (x, y));
         format!("{x:.2} {:.2}", -y)
     }
 
@@ -492,10 +495,7 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
     let (x, y) = apply(canvas.now.ctm, 0.0, 0.0);
     canvas.place(x, y);
     let mut extent: Option<[f64; 4]> = None;
-    let mut hold = |(x, y): (f64, f64)| {
-        let b = extent.get_or_insert([x, y, x, y]);
-        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-    };
+    let mut hold = |p| grow(&mut extent, p);
     for p in &canvas.paths {
         let [x0, y0, x1, y1] = p.bounds;
         [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].iter().for_each(|&(x, y)| hold(apply(p.pose.matrix, x, y)));

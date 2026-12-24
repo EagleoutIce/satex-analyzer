@@ -67,7 +67,17 @@ fn offset(name: &str, key: &str) -> Option<u32> {
 }
 
 fn site(path: &str, at: Pos, key: &str) -> Site {
-    Site { path: path.to_string(), start: at, end: Pos::new(at.line, at.col + key.chars().count() as u32) }
+    Site { path: path.to_string(), start: at, end: end_of(at, key) }
+}
+
+/// Where `word` ends when it starts at `at`.
+fn end_of(at: Pos, word: &str) -> Pos {
+    Pos::new(at.line, at.col + word.chars().count() as u32)
+}
+
+/// Whether the text at `at` spells `word`.
+fn spelled_at(text: &Text, at: Pos, word: &str) -> bool {
+    text.slice(at, end_of(at, word)) == Some(word)
 }
 
 /// The definitions one declaration made, and the key it declared.
@@ -157,10 +167,7 @@ fn declaration(
     let (path, text, mut scan) = scan_at(sources, analysis, span)
         .ok_or_else(|| format!("`{key}` is declared in a file this project may not edit"))?;
     let inside = offset(name, key).unwrap_or(0);
-    let spelled = |at: Pos, text: &Text| {
-        let end = Pos::new(at.line, at.col + key.chars().count() as u32);
-        (text.slice(at, end) == Some(key)).then(|| site(&path, at, key))
-    };
+    let spelled = |at: Pos, text: &Text| spelled_at(text, at, key).then(|| site(&path, at, key));
     let head = scan.peek().cloned();
     if head.as_ref().is_some_and(|l| scan.name(l) == Some(name)) {
         let at = head.map(|l| l.start).unwrap_or(Pos::of(span));
@@ -206,8 +213,7 @@ fn uses(
         let inside = offset(spelled, key).unwrap_or(0);
         // A `\csname` site is recorded at the name's first character.
         let at = Pos::of(use_.span);
-        let end = Pos::new(at.line, at.col + spelled.chars().count() as u32);
-        if text.slice(at, end) == Some(spelled) {
+        if spelled_at(&text, at, spelled) {
             out.push(site(&path, Pos::new(at.line, at.col + inside), key));
             continue;
         }
@@ -303,9 +309,9 @@ fn keys(analysis: &Analysis, sources: &Sources, key: &str, of: OccKind) -> Keys 
         // A command that takes its argument as it is and reads it later (amsmath's `\label` in a
         // display) is recorded at the key.
         let at = Pos::of(occ.span);
-        let end = Pos::new(at.line, at.col + key.chars().count() as u32);
+        let end = end_of(at, key);
         let after = text.slice(end, Pos::new(end.line, end.col + 1)).unwrap_or_default();
-        if text.slice(at, end) == Some(key) && !after.starts_with(|c: char| c.is_alphanumeric()) {
+        if spelled_at(&text, at, key) && !after.starts_with(|c: char| c.is_alphanumeric()) {
             out.push(site(&path, at, key));
             continue;
         }
@@ -340,9 +346,9 @@ fn skip_head(scan: &mut Scan, text: &Text, span: Span, name: &str, subject: Opti
     }
     if let Some(key) = subject {
         let at = Pos::of(span);
-        let width = key.chars().count() as u32;
-        if text.slice(at, Pos::new(at.line, at.col + width)) == Some(key) {
-            while scan.peek().is_some_and(|l| l.start.line == at.line && l.start.col < at.col + width) {
+        if spelled_at(text, at, key) {
+            let end = end_of(at, key).col;
+            while scan.peek().is_some_and(|l| l.start.line == at.line && l.start.col < end) {
                 scan.advance();
             }
             return;

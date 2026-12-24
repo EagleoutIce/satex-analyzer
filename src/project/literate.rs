@@ -5,6 +5,7 @@
 //! ([`Analysis::origins`]). A [`Product`] is such a file. It is read like any file, its tokens standing where
 //! the batch run copied them from, so a finding in `my.sty` points at the line of `my.dtx`.
 
+use crate::project::paths::same_file;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -47,7 +48,7 @@ pub struct Product {
 impl Product {
     /// Whether lines of it came from `dtx`.
     pub fn of(&self, dtx: &Path) -> bool {
-        self.sources.iter().any(|s| same(s, dtx))
+        self.sources.iter().any(|s| same_file(s, dtx))
     }
 
     /// The source that stands for the product as a path: `main` if lines came from it, else the first
@@ -76,10 +77,6 @@ pub(crate) fn unpacking<T>(run: impl FnOnce() -> T) -> T {
 }
 
 pub type Products = BTreeMap<String, Arc<Product>>;
-
-fn same(a: &Path, b: &Path) -> bool {
-    a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b)
-}
 
 /// The files `run` wrote whose every line has a known origin, but those it read back itself (a batch file it
 /// generated, an `.aux`): they are part of the program that ran, not what it made.
@@ -235,7 +232,7 @@ fn runs<'a>(
     also: &'a [PathBuf],
     cfg: &'a Config,
 ) -> impl Iterator<Item = Arc<Products>> + 'a {
-    let batches = batches(dtx).into_iter().chain(also.iter().cloned()).filter(move |batch| !same(batch, dtx));
+    let batches = batches(dtx).into_iter().chain(also.iter().cloned()).filter(move |batch| !same_file(batch, dtx));
     batches
         .map(move |batch| unpack(&batch, None, cfg))
         .chain(std::iter::once_with(move || unpack(dtx, Some(source), cfg)))

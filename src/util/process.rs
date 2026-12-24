@@ -53,15 +53,14 @@ pub fn output_unless(
     lead(command);
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     // read both pipes meanwhile: a full pipe would stall the child
-    let pipe = |p: Option<Box<dyn std::io::Read + Send>>| {
+    fn pipe(p: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             p.map(|mut p| p.read_to_end(&mut bytes));
             bytes
         })
-    };
-    let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
+    }
+    let (out, err) = (pipe(child.stdout.take()), pipe(child.stderr.take()));
     let mut pause = std::time::Duration::from_millis(1);
     let status = loop {
         if let Some(status) = child.try_wait()? {

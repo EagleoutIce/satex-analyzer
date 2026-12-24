@@ -217,10 +217,10 @@ fn usage_line(line: &str) -> Option<Vec<String>> {
 /// `#1: the name`, `#2 = …`, `@param 1 …`, `arg 1 - …`, `Argument 2: …`.
 fn param(line: &str) -> Option<(u8, String)> {
     const WORDS: [&str; 6] = ["@param", "\\param", "parameter", "param", "argument", "arg"];
-    let lower = line.to_lowercase();
     let rest = match line.strip_prefix('#') {
         Some(rest) => rest,
         None => {
+            let lower = line.to_lowercase();
             let word = WORDS.iter().find(|w| lower.starts_with(*w))?;
             line[word.len()..].trim_start().trim_start_matches('#')
         }

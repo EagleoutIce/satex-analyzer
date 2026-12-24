@@ -22,6 +22,14 @@ named_enum! {
 /// Tokens, line count, and first line's text of a writing line's output.
 pub type Written = (u64, u32, String);
 
+/// The `n` items of least `key`, in its order.
+fn top<T, K: Ord>(items: impl Iterator<Item = T>, n: usize, key: impl FnMut(&T) -> K) -> Vec<T> {
+    let mut out: Vec<T> = items.collect();
+    out.sort_unstable_by_key(key);
+    out.truncate(n);
+    out
+}
+
 /// Per-[`Phase`] totals, always clocked. Token counts per file, line and macro
 /// only when enabled, as they slow every read.
 #[derive(Clone, Default)]
@@ -113,10 +121,7 @@ impl Timings {
 
     /// The `n` macros expanded most often, most first.
     pub fn top_calls(&self, n: usize) -> Vec<(Sym, u64)> {
-        let mut out: Vec<(Sym, u64)> = self.calls.iter().map(|(&s, &c)| (s, c)).collect();
-        out.sort_unstable_by_key(|&(s, c)| (std::cmp::Reverse(c), s));
-        out.truncate(n);
-        out
+        top(self.calls.iter().map(|(&s, &c)| (s, c)), n, |&(s, c)| (std::cmp::Reverse(c), s))
     }
 
     /// The project file's line read last: the tokens read next are its cost.
@@ -135,10 +140,7 @@ impl Timings {
         if let Some(site) = self.site {
             *sites.entry(site).or_default() += self.site_tokens;
         }
-        let mut out: Vec<((FileId, u32), u64)> = sites.into_iter().filter(|&(_, c)| c > 0).collect();
-        out.sort_unstable_by_key(|&(s, c)| (std::cmp::Reverse(c), s));
-        out.truncate(n);
-        out
+        top(sites.into_iter().filter(|&(_, c)| c > 0), n, |&(s, c)| (std::cmp::Reverse(c), s))
     }
 
     /// A line `site` wrote, run where it is read back, took `steps`.
@@ -150,10 +152,7 @@ impl Timings {
 
     /// The `n` writing lines whose written lines cost most, most first.
     pub fn top_written(&self, n: usize) -> Vec<((FileId, u32), Written)> {
-        let mut out: Vec<_> = self.written.iter().map(|(&s, w)| (s, w.clone())).collect();
-        out.sort_unstable_by_key(|(s, w)| (std::cmp::Reverse(w.0), *s));
-        out.truncate(n);
-        out
+        top(self.written.iter().map(|(&s, w)| (s, w.clone())), n, |(s, w)| (std::cmp::Reverse(w.0), *s))
     }
 
     /// The main file's line read last: the tokens read next are its heat.

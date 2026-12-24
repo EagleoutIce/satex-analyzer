@@ -145,9 +145,7 @@ impl Printer<'_> {
     fn arg(&self, list: &[Item], j: usize) -> usize {
         let j = self.skip(list, j);
         match list.get(j).and_then(|i| self.prim(i)) {
-            Some(P::Csname | P::BeginCsname) => {
-                (j + 1..list.len()).find(|&k| self.prim(&list[k]) == Some(P::Endcsname)).map_or(list.len(), |k| k + 1)
-            }
+            Some(P::Csname | P::BeginCsname) => self.through_endcsname(list, j + 1),
             _ => (j + 1).min(list.len()),
         }
     }

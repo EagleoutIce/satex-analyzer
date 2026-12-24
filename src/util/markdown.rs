@@ -1,18 +1,27 @@
 //! Text a document, a package or a database holds, put into Markdown satex writes (hovers,
 //! completion cards): it shows as it stands and is never a link, an image or HTML of its own.
 
+/// The length of the run of backticks at `at`.
+fn ticks_at(text: &str, at: usize) -> usize {
+    text[at..].len() - text[at..].trim_start_matches('`').len()
+}
+
+/// The length of the longest run of backticks in `text`.
+fn longest_run(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
 /// The end of the code span that opens with the backticks at `from`, as CommonMark pairs them.
 /// Only one or two backticks on one line: what every renderer here reads as a span.
 fn span(text: &str, from: usize) -> Option<usize> {
-    let run = |at: usize| text[at..].len() - text[at..].trim_start_matches('`').len();
-    let ticks = run(from);
+    let ticks = ticks_at(text, from);
     let mut at = from + ticks;
     if ticks > 2 {
         return None;
     }
     loop {
         at += text[at..].find('`')?;
-        let n = run(at);
+        let n = ticks_at(text, at);
         at += n;
         if n == ticks {
             return Some(at);
@@ -35,7 +44,7 @@ pub(crate) fn prose(text: &str) -> String {
         }
         // an unpaired run of backticks whole: part of it could pair with a later one
         if c == '`' {
-            let n = text[at..].len() - text[at..].trim_start_matches('`').len();
+            let n = ticks_at(&text, at);
             out.push_str(&"\\`".repeat(n));
             at += n;
             continue;
@@ -59,7 +68,7 @@ pub(crate) fn prose(text: &str) -> String {
 /// `text` as one code span: its fence is longer than any run of backticks in it.
 pub(crate) fn code(text: &str) -> String {
     let text = text.replace(['\n', '\r'], " ");
-    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let longest = longest_run(&text);
     if longest == 0 {
         return format!("`{text}`");
     }
@@ -69,7 +78,7 @@ pub(crate) fn code(text: &str) -> String {
 
 /// `text` as a block of TeX code, its fence longer than any run of backticks in it.
 pub(crate) fn block(text: &str) -> String {
-    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let longest = longest_run(text);
     let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}tex\n{text}\n{fence}")
 }

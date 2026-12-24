@@ -229,7 +229,7 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
     if !force {
         shards = gate(shards);
     }
-    let all = VerSet(u64::MAX >> (64 - shards.len().max(1)));
+    let all = VerSet::all(shards.len());
     let mut store = Store::new(Vec::new());
     let mut packages: BTreeMap<String, PackageFact> = BTreeMap::new();
     // per path: releases shipping it, releases whose run settled it, its newest package
@@ -554,6 +554,11 @@ fn inner(a: &crate::Analysis, body: &[crate::engine::tex::Token]) -> Vec<String>
         .collect()
 }
 
+/// Adds `name` to `file`'s blob in `out`.
+fn note(out: &mut BTreeMap<String, Blob>, file: String, status: &Status, name: &str, kind: NameKind) {
+    Blob::at(out, file, status).names.push((name.to_string(), kind, Flags::default()));
+}
+
 /// Runs `file` (none: the kernel) on the installation `root`: what each file read did, by path below `texmf-dist`.
 /// The probed file also provides every name the files it loaded define, as they are split up in that release
 /// (`babel.sty` loads `babel.def`). A run that stopped early, or read no complete kernel, settles nothing.
@@ -592,11 +597,7 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
     let mut options = std::collections::HashSet::new();
     for d in a.facts.defs.iter().filter(|d| d.tag == "option") {
         let Some(f) = rel(d.span.file as usize) else { continue };
-        Blob::at(&mut out, f.clone(), &status).names.push((
-            a.interner.name(d.name).to_string(),
-            NameKind::Option,
-            Flags::default(),
-        ));
+        note(&mut out, f.clone(), &status, a.interner.name(d.name), NameKind::Option);
         options.insert((d.name, f));
     }
     for l in &a.facts.loads {
@@ -640,18 +641,14 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
         if let crate::engine::tex::Meaning::Macro(d) = &b.meaning {
             for inner in inner(&a, &d.replacement_text) {
                 for f in &files {
-                    Blob::at(&mut out, f.clone(), &status).names.push((
-                        inner.clone(),
-                        NameKind::Inner,
-                        Flags::default(),
-                    ));
+                    note(&mut out, f.clone(), &status, &inner, NameKind::Inner);
                 }
             }
         }
         files.extend(probed.as_ref().filter(|_| loaded && !files.is_empty()).map(|(_, p)| p.clone()));
         for f in files {
             if !options.contains(&(sym, f.clone())) {
-                Blob::at(&mut out, f, &status).names.push((name.to_string(), kind, Flags::default()));
+                note(&mut out, f, &status, name, kind);
             }
         }
     }
@@ -665,7 +662,7 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
         let files =
             rel(d.span.file as usize).into_iter().chain(probed.as_ref().filter(|_| loaded).map(|(_, p)| p.clone()));
         for f in files {
-            Blob::at(&mut out, f, &status).names.push((name.to_string(), NameKind::Macro, Flags::default()));
+            note(&mut out, f, &status, name, NameKind::Macro);
         }
     }
     out.values_mut().for_each(Blob::tidy);

@@ -272,23 +272,24 @@ pub fn arrow_specs(analysis: &Analysis) -> Vec<String> {
     out
 }
 
-/// The fill patterns the run declared.
-pub fn pattern_names(analysis: &Analysis) -> Vec<String> {
+/// The names `⟨prefix⟩⟨name⟩` the run defines, `@` names aside.
+fn declared_names(analysis: &Analysis, prefix: &str, strip: &str) -> Vec<String> {
     let names = (0..analysis.interner.len() as u32).map(Sym).filter_map(|sym| {
-        let name = analysis.interner.name(sym).strip_prefix("pgf@pattern@name@")?;
-        let name = name.strip_prefix("meta@").unwrap_or(name);
+        let name = analysis.interner.name(sym).strip_prefix(prefix)?;
+        let name = name.strip_prefix(strip).unwrap_or(name);
         (analysis.env.is_defined(sym) && !name.is_empty() && !name.contains('@')).then(|| name.to_string())
     });
     names.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
+/// The fill patterns the run declared.
+pub fn pattern_names(analysis: &Analysis) -> Vec<String> {
+    declared_names(analysis, "pgf@pattern@name@", "meta@")
+}
+
 /// The node shapes the run declared: pgf defines `pgf@sh@s@⟨name⟩` for each.
 pub fn shape_names(analysis: &Analysis) -> Vec<String> {
-    let names = (0..analysis.interner.len() as u32).map(Sym).filter_map(|sym| {
-        let name = analysis.interner.name(sym).strip_prefix("pgf@sh@s@")?;
-        (analysis.env.is_defined(sym) && !name.is_empty() && !name.contains('@')).then(|| name.to_string())
-    });
-    names.collect::<BTreeSet<_>>().into_iter().collect()
+    declared_names(analysis, "pgf@sh@s@", "")
 }
 
 /// The shapes the installation's libraries declare that the run lacks, each with its load.

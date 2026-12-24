@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value as Json, json};
 
+use super::interface::stem;
 use crate::analysis::facts::{LineEnd, Load, LoadStatus, Rule};
 use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::Analysis;
@@ -158,21 +159,15 @@ fn lex_filter(text: &str) -> Vec<Lexeme> {
             out.push(Lexeme::Word(word));
             continue;
         }
-        if let Some((symbol, op)) =
-            OPERATORS.iter().find(|(symbol, _)| chars[i..].starts_with(&symbol.chars().collect::<Vec<_>>()[..]))
-        {
-            out.push(Lexeme::Operator(*op));
+        if let Some(&(symbol, op)) = operator_at(&chars[i..]) {
+            out.push(Lexeme::Operator(op));
             i += symbol.chars().count();
             continue;
         }
         let mut word = String::new();
         while i < chars.len() {
             let c = chars[i];
-            if c.is_whitespace()
-                || c == '('
-                || c == ')'
-                || OPERATORS.iter().any(|(symbol, _)| chars[i..].starts_with(&symbol.chars().collect::<Vec<_>>()[..]))
-            {
+            if c.is_whitespace() || c == '(' || c == ')' || operator_at(&chars[i..]).is_some() {
                 break;
             }
             word.push(c);
@@ -181,6 +176,11 @@ fn lex_filter(text: &str) -> Vec<Lexeme> {
         out.push(Lexeme::Word(word));
     }
     out
+}
+
+/// The operator `rest` starts with.
+fn operator_at(rest: &[char]) -> Option<&'static (&'static str, Op)> {
+    OPERATORS.iter().find(|(symbol, _)| symbol.chars().enumerate().all(|(i, c)| rest.get(i) == Some(&c)))
 }
 
 struct FilterParser {
@@ -481,6 +481,23 @@ impl Rows<'_> {
     }
 }
 
+/// Whether `modes` are a box's: a character set there and on no page is not what the reader sees.
+fn in_box(modes: crate::engine::mode::Modes) -> bool {
+    use crate::engine::mode::Modes;
+    modes.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL))
+}
+
+/// The keys of `file` from the next one not taken that stand `before`, `named` being in order of place.
+fn keys_run<T, U>(
+    named: &[(Span, T, U)],
+    next_key: &mut std::collections::HashMap<FileId, usize>,
+    file: FileId,
+    before: impl Fn((u32, u32)) -> bool,
+) -> std::ops::Range<usize> {
+    let from = *next_key.entry(file).or_insert_with(|| named.partition_point(|(s, ..)| s.file < file));
+    from..from + named[from..].iter().take_while(|(s, ..)| s.file == file && before((s.line, s.col))).count()
+}
+
 /// [`typeset`]'s rows, each handed to `sink` as soon as it is whole.
 pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let text = &analysis.facts.text;
@@ -613,6 +630,28 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         if let Some(lines) = crate::plugins::typeset::lines::of_paragraph(text, &glyphs, off, began, end) {
             record.insert("linebreaks".into(), json!(lines));
         }
+    };
+    // A paragraph's record from its line, first site, causes and keys, and from the rank, start, end
+    // and environment of its characters.
+    let finished = |(line, at, causes, keys): (&str, Span, Vec<Cause>, &mut Keys<'_>),
+                    (seg_from, began, end, env): (Option<u32>, u32, u32, Option<usize>),
+                    sketches: &mut Vec<Json>| {
+        let shown = held(line);
+        let mut record = paragraph(analysis, at, shown.as_deref().unwrap_or(line), causes, keys);
+        if shown.is_some() {
+            record.insert("held".into(), json!(true));
+        }
+        if let Some(k) = seg_from.and_then(rank) {
+            record.insert("placed".into(), json!(k));
+        }
+        par_start(text, began, &mut record);
+        linebreaks(began, end, &mut record);
+        attach_sketches(&mut record, sketches);
+        if let Some(k) = env {
+            tag_env(&mut record, k);
+            attach_picture(analysis, &mut record, &pictures);
+        }
+        record
     };
     // a paragraph's end at a character lost unused, carried to the next one kept
     let mut ended: Option<u32> = None;
@@ -781,12 +820,8 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             file: text.site.get(i).map_or(spot.span.file, |s| s.file),
             ..text.site.get(i).copied().unwrap_or(spot.span)
         };
-        let from = *next_key.entry(site.file).or_insert_with(|| named.partition_point(|(s, ..)| s.file < site.file));
-        let upto = from
-            + named[from..]
-                .iter()
-                .take_while(|(s, ..)| s.file == site.file && (s.line, s.col) < (site.line, site.col))
-                .count();
+        let run = keys_run(&named, &mut next_key, site.file, |at| at < (site.line, site.col));
+        let (from, upto) = (run.start, run.end);
         // A key read from a paragraph's start (`\ref` opening it), or in the environment it begins (`\begin{lemma}\label{l}`), is its.
         let starts = text
             .par_starts
@@ -806,14 +841,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         let read = spot.span;
         let read_keys = match read.file != site.file {
             true => {
-                let a =
-                    *next_key.entry(read.file).or_insert_with(|| named.partition_point(|(s, ..)| s.file < read.file));
-                let b = a + named[a..]
-                    .iter()
-                    .take_while(|(s, ..)| s.file == read.file && (s.line, s.col) < (read.line, read.col))
-                    .count();
-                next_key.insert(read.file, b);
-                a..b
+                let run = keys_run(&named, &mut next_key, read.file, |at| at < (read.line, read.col));
+                next_key.insert(read.file, run.end);
+                run
             }
             false => 0..0,
         };
@@ -825,10 +855,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 taken_by.push(a.2);
             }
         }
-        let boxed = !on_page[i]
-            && spot.modes.within(
-                crate::engine::mode::Modes::INTERNAL_VERTICAL.union(crate::engine::mode::Modes::RESTRICTED_HORIZONTAL),
-            );
+        let boxed = !on_page[i] && in_box(spot.modes);
         let unknown = crate::engine::tex::is_unknown_char(c);
         let mut c = if unknown { note(&text.unknown_at(i as u32)) } else { glyphs[i].clone() };
         if unknown {
@@ -882,44 +909,24 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             };
             let outer = env.map(|k| envs.iter().find(|e| inside(e, envs[k].0)).unwrap_or(&envs[k]));
             if let Some((f, t, _)) = outer.filter(|o| here.is_none_or(|h| !inside(o, envs[h].0))) {
-                let at = *next_key.entry(f.file).or_insert_with(|| named.partition_point(|(s, ..)| s.file < f.file));
-                let left = named[at..]
-                    .iter()
-                    .take_while(|(s, ..)| s.file == f.file && (s.line, s.col) <= (t.line, t.col))
-                    .count();
-                put_keys(&named[at..at + left], &mut line, &mut choice, &mut keys);
-                next_key.insert(f.file, at + left);
+                let left = keys_run(&named, &mut next_key, f.file, |at| at <= (t.line, t.col));
+                next_key.insert(f.file, left.end);
+                put_keys(&named[left], &mut line, &mut choice, &mut keys);
             }
             close(&mut line, &mut choice, &mut causes);
-            let shown = held(&line);
-            let mut record = paragraph(
-                analysis,
-                first.take().unwrap_or(site),
-                shown.as_deref().unwrap_or(&line),
-                std::mem::take(&mut causes),
-                &mut keys,
+            let end = end.unwrap_or(i as u32);
+            let mut record = finished(
+                (&line, first.take().unwrap_or(site), std::mem::take(&mut causes), &mut keys),
+                (seg_from.take(), began as u32, end, env),
+                &mut sketches,
             );
             line.clear();
             ink_off = false;
-            if shown.is_some() {
-                record.insert("held".into(), json!(true));
-            }
-            if let Some(k) = seg_from.take().and_then(rank) {
-                record.insert("placed".into(), json!(k));
-            }
-            let end = end.unwrap_or(i as u32);
             if text.kept.binary_search(&end).is_ok() {
                 record.insert("kept".into(), json!(true));
             }
             if text.open.binary_search(&end).is_ok() {
                 record.insert("open".into(), json!(true));
-            }
-            par_start(text, began as u32, &mut record);
-            linebreaks(began as u32, end, &mut record);
-            attach_sketches(&mut record, &mut sketches);
-            if let Some(k) = env {
-                tag_env(&mut record, k);
-                attach_picture(analysis, &mut record, &pictures);
             }
             out.push(record);
             push_foot(&mut out, &mut foot, site, &mut foot_keys);
@@ -1035,23 +1042,11 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         rule_note(&mut line, &mut keys, rule);
     }
     if !line.trim().is_empty() {
-        let shown = held(&line);
-        let mut record =
-            paragraph(analysis, first.unwrap_or_default(), shown.as_deref().unwrap_or(&line), causes, &mut keys);
-        if shown.is_some() {
-            record.insert("held".into(), json!(true));
-        }
-        if let Some(k) = seg_from.and_then(rank) {
-            record.insert("placed".into(), json!(k));
-        }
-        par_start(text, began as u32, &mut record);
-        linebreaks(began as u32, text.at.len() as u32, &mut record);
-        attach_sketches(&mut record, &mut sketches);
-        if let Some(k) = env {
-            tag_env(&mut record, k);
-            attach_picture(analysis, &mut record, &pictures);
-        }
-        out.push(record);
+        out.push(finished(
+            (&line, first.unwrap_or_default(), causes, &mut keys),
+            (seg_from, began as u32, text.at.len() as u32, env),
+            &mut sketches,
+        ));
     }
     push_foot(&mut out, &mut foot, first.unwrap_or_default(), &mut foot_keys);
     breaks(&mut out, usize::MAX, first.unwrap_or_default());
@@ -1168,12 +1163,7 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
         .min();
     let (on_page, _) = reach(text);
     // a box measured and never placed (`\settowidth`) is not what the reader sees
-    let boxed = |i: usize| {
-        !on_page[i]
-            && text.at[i].modes.within(
-                crate::engine::mode::Modes::INTERNAL_VERTICAL.union(crate::engine::mode::Modes::RESTRICTED_HORIZONTAL),
-            )
-    };
+    let boxed = |i: usize| !on_page[i] && in_box(text.at[i].modes);
     // What it sets: the text read right after it from this file, and all text read from other files on the way.
     let here = |i: usize| text.site[i].file == at.file;
     let n = text.site.len().min(text.at.len());
@@ -2251,30 +2241,16 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
     }
     let marked: String = marked.chars().filter(|&c| c != KEY).collect();
     let mut record = place(analysis, at);
-    if !placed.is_empty() {
-        record.insert("keys".into(), json!(placed));
-    }
-    if !lines.is_empty() {
-        record.insert("lines".into(), json!(lines));
-    }
-    if !sites.is_empty() {
-        record.insert("sites".into(), json!(sites));
-    }
-    if !origins.is_empty() {
-        record.insert("origins".into(), json!(origins));
-    }
-    if !modes.is_empty() {
-        record.insert("math".into(), json!(modes));
-    }
+    put_nonempty(&mut record, "keys", placed);
+    put_nonempty(&mut record, "lines", lines);
+    put_nonempty(&mut record, "sites", sites);
+    put_nonempty(&mut record, "origins", origins);
+    put_nonempty(&mut record, "math", modes);
     if fonts.iter().any(|f| f["style"] != "" || f.get("color").is_some()) {
         record.insert("fonts".into(), json!(fonts));
     }
-    if !aligned.is_empty() {
-        record.insert("align".into(), json!(aligned));
-    }
-    if !ligatures.is_empty() {
-        record.insert("ligatures".into(), json!(ligatures));
-    }
+    put_nonempty(&mut record, "align", aligned);
+    put_nonempty(&mut record, "ligatures", ligatures);
     record.insert("kind".into(), json!("paragraph"));
     record.insert("detail".into(), json!(unmarked(&marked)));
     record.insert("marked".into(), json!(marked));
@@ -2330,9 +2306,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
             why.push(cause);
         }
     }
-    if !why.is_empty() {
-        record.insert("causes".into(), json!(why));
-    }
+    put_nonempty(&mut record, "causes", why);
     record
 }
 
@@ -2433,10 +2407,12 @@ pub fn pair_paragraphs(computed: &[(String, bool)], set: &[String]) -> Vec<(Stri
 /// choices, so sound), or `DIFFERS` (unsound).
 pub fn typeset_verdict(computed: &str, typeset: &str) -> &'static str {
     // a number of several values, or unknown text ([`crate::analysis::facts::Text::unknown_at`])
-    let number = regex::Regex::new(r"⟨(?:any number|-?\d+ (?:or more|or less|or -?\d+|to -?\d+))⟩").expect("a pattern");
+    static NUMBER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"⟨(?:any number|-?\d+ (?:or more|or less|or -?\d+|to -?\d+))⟩").expect("a pattern")
+    });
     // Rules are drawn, not characters an engine's log lists.
     let squeeze = |s: &str| {
-        number
+        NUMBER
             .replace_all(&s.replace("⟨?⟩", "\u{10FFFA}"), "\u{10FFFF}")
             .chars()
             .filter(|c| !c.is_whitespace() && !matches!(c, '│' | '―' | '▬'))
@@ -4385,15 +4361,14 @@ pub fn option_values(analysis: &Analysis, package: &str, key: &str) -> Vec<Strin
     let mut packages = BTreeSet::from([package.to_string()]);
     packages.extend(option_handler(analysis, package).1);
     // and what those load: KOMA's `paper=` values live in typearea
-    let stem = |n: &str| n.trim_end_matches(".sty").trim_end_matches(".cls").to_string();
     loop {
         let more: Vec<String> = analysis
             .facts
             .loads
             .iter()
             .filter(|l| l.by.is_some_and(|b| packages.iter().any(|q| stem(q) == stem(analysis.interner.name(b)))))
-            .map(|l| stem(&l.name))
-            .filter(|n| !packages.iter().any(|q| stem(q) == *n))
+            .map(|l| stem(&l.name).to_string())
+            .filter(|n| !packages.iter().any(|q| stem(q) == n))
             .collect();
         if more.is_empty() {
             break;
@@ -4405,12 +4380,7 @@ pub fn option_values(analysis: &Analysis, package: &str, key: &str) -> Vec<Strin
         let Some(mac) = def.mac.as_ref() else { continue };
         let body = detokenize(&mac.replacement_text, &analysis.interner);
         let name = analysis.interner.name(def.name);
-        let ours = def.package.is_some_and(|p| {
-            packages.iter().any(|q| {
-                q.trim_end_matches(".sty").trim_end_matches(".cls")
-                    == analysis.interner.name(p).trim_end_matches(".sty").trim_end_matches(".cls")
-            })
-        });
+        let ours = def.package.is_some_and(|p| packages.iter().any(|q| stem(q) == stem(analysis.interner.name(p))));
         if !ours {
             continue;
         }
@@ -5645,27 +5615,18 @@ fn probed(
     if let Some((inner, m)) = mac.and_then(|m| robust_inner(analysis, m)).filter(|(inner, _)| *inner != sym) {
         return probed(analysis, inner, Some(&m), view);
     }
+    // What the parameter text or the declared spec reads, with no probe.
+    let unprobed =
+        |spec, complete| crate::analysis::probe::Probed { spec, complete, error: None, forms: Vec::new(), body: false };
     if let Some(spec) = mac.and_then(|m| m.arg_spec.as_ref()) {
-        return Some(crate::analysis::probe::Probed {
-            spec: spec.clone(),
-            complete: true,
-            error: None,
-            forms: Vec::new(),
-            body: false,
-        });
+        return Some(unprobed(spec.clone(), true));
     }
     let own = mac
         .and_then(|m| crate::engine::tex::ArgSpec::from_parameter_text(&m.parameter_text, &analysis.interner))
         .map(|spec| crate::engine::tex::ArgSpec { raw: crate::analysis::probe::raw_of(&spec.items), ..spec });
     let tail = mac.is_some_and(hands_on);
     let Some(at) = view else {
-        return own.map(|spec| crate::analysis::probe::Probed {
-            spec,
-            complete: !tail,
-            error: None,
-            forms: Vec::new(),
-            body: false,
-        });
+        return own.map(|spec| unprobed(spec, !tail));
     };
     // A state the run did not keep: the end of the run's.
     let kept = match at {
@@ -5675,15 +5636,7 @@ fn probed(
     };
     let at = if kept { at } else { crate::analysis::probe::State::End };
     // Where the run could not say, what the parameter text reads is certain.
-    crate::analysis::probe::probe(analysis, sym, at).or_else(|| {
-        own.map(|spec| crate::analysis::probe::Probed {
-            spec,
-            complete: false,
-            error: None,
-            forms: Vec::new(),
-            body: false,
-        })
-    })
+    crate::analysis::probe::probe(analysis, sym, at).or_else(|| own.map(|spec| unprobed(spec, false)))
 }
 
 /// Arguments a command consumes, as `{min, max}`: its mandatory items. `max` is `null` when unbounded
@@ -6039,9 +5992,7 @@ fn insert_expands(record: &mut Record, analysis: &Analysis, sym: Sym, mac: &crat
         list.push(json!(analysis.interner.cs(expansion.name)));
     }
     for (key, list) in [("expands", definite), ("may_expand", potential)] {
-        if !list.is_empty() {
-            record.insert(key.into(), json!(list));
-        }
+        put_nonempty(record, key, list);
     }
 }
 
@@ -6088,9 +6039,14 @@ fn insert_creates(record: &mut Record, analysis: &Analysis, sym: Sym) {
         };
     }
     for (key, names) in [("creates", public), ("creates_internal", internal)] {
-        if !names.is_empty() {
-            record.insert(key.into(), json!(names.into_iter().take(CREATED).collect::<Vec<_>>()));
-        }
+        put_nonempty(record, key, names.into_iter().take(CREATED).collect());
+    }
+}
+
+/// `list` under `key`, unless it is empty.
+fn put_nonempty<T: serde::Serialize>(record: &mut Record, key: &str, list: Vec<T>) {
+    if !list.is_empty() {
+        record.insert(key.into(), json!(list));
     }
 }
 
@@ -6377,9 +6333,7 @@ fn insert_comment(record: &mut Record, analysis: &Analysis, at: Span) {
     let Some(doc) = source_comment(analysis, at) else { return };
     record.insert("comment".into(), json!(doc.text));
     let args: Vec<String> = doc.params.iter().map(|(n, text)| format!("⟨arg{n}⟩ {text}")).collect();
-    if !args.is_empty() {
-        record.insert("arguments".into(), json!(args));
-    }
+    put_nonempty(record, "arguments", args);
 }
 
 /// The comment block above a definition in the project's own files, read
@@ -6459,9 +6413,7 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
         };
         step.insert("package".into(), json!(named));
         step.insert("from".into(), json!(owner));
-        if !saved.is_empty() {
-            step.insert("saved".into(), json!(saved));
-        }
+        put_nonempty(&mut step, "saved", saved);
         Json::Object(step)
     };
     let mut steps: Vec<Json> = Vec::new();
@@ -6493,9 +6445,7 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     record.insert("by".into(), json!(analysis.interner.cs(def.by)));
     insert_comment(&mut record, analysis, def.span);
     for (key, names) in ["together", "together_internal"].into_iter().zip(defined_together(analysis, def)) {
-        if !names.is_empty() {
-            record.insert(key.into(), json!(names));
-        }
+        put_nonempty(&mut record, key, names);
     }
     if analysis.facts.defs.iter().any(|d| d.name == def.name && d.via == Some(def.name) && d.node > def.node) {
         record.insert("once".into(), json!(true));
@@ -6550,9 +6500,7 @@ fn hide_helpers(record: &mut Record, analysis: &Analysis) {
         let Some(Json::Array(names)) = record.remove(key) else { continue };
         let (hidden, shown): (Vec<Json>, Vec<Json>) = names.into_iter().partition(|n| n.as_str().is_some_and(internal));
         for (key, list) in [(key.to_string(), shown), (format!("{key}_internal"), hidden)] {
-            if !list.is_empty() {
-                record.insert(key, Json::Array(list));
-            }
+            put_nonempty(record, &key, list);
         }
     }
     let head = record
@@ -6637,12 +6585,8 @@ fn insert_call_shape(
         record.insert("forms".into(), json!(p.forms.iter().map(|f| f.raw.clone()).collect::<Vec<_>>()));
     }
     let (named, types) = slot_types(analysis, sym, probe.as_ref());
-    if !named.is_empty() {
-        record.insert("roles".into(), json!(named));
-    }
-    if !types.is_empty() {
-        record.insert("types".into(), json!(types.iter().map(|(arg, t)| format!("#{arg} {t}")).collect::<Vec<_>>()));
-    }
+    put_nonempty(record, "roles", named);
+    put_nonempty(record, "types", types.iter().map(|(arg, t)| format!("#{arg} {t}")).collect());
     record.insert("effective".into(), json!(effective_of(analysis, sym, mac, view)));
     let said: Vec<(u8, String)> = (record.get("arguments").and_then(Json::as_array).into_iter().flatten())
         .filter_map(|a| {
@@ -6704,17 +6648,11 @@ fn slot_types(
         .filter_map(|(arg, t)| Some((place_of_braced(arg)?, t)))
         .collect();
     // What the run read in the `[…]` arguments, each at its optional slot.
-    let optional: Vec<usize> = slots
-        .iter()
-        .filter(|(_, i)| {
-            matches!(
-                i,
-                crate::engine::tex::ArgType::Optional(_)
-                    | crate::engine::tex::ArgType::Delimited { required: false, .. }
-            )
-        })
-        .map(|(n, _)| *n)
-        .collect();
+    let is_optional = |i: &crate::engine::tex::ArgType| {
+        use crate::engine::tex::ArgType as A;
+        matches!(i, A::Optional(_) | A::Delimited { required: false, .. })
+    };
+    let optional: Vec<usize> = slots.iter().filter(|(_, i)| is_optional(i)).map(|(n, _)| *n).collect();
     for (j, t) in crate::analysis::roles::optional_types(analysis, analysis.interner.name(sym)) {
         types.extend(optional.get(j).map(|n| (*n, t)));
     }
@@ -6726,14 +6664,7 @@ fn slot_types(
         )
     }) {
         let name = place(r.arg);
-        if let Some((n, _)) = slots.iter().rev().find(|(n, i)| {
-            *n < name
-                && matches!(
-                    i,
-                    crate::engine::tex::ArgType::Optional(_)
-                        | crate::engine::tex::ArgType::Delimited { required: false, .. }
-                )
-        }) {
+        if let Some((n, _)) = slots.iter().rev().find(|(n, i)| *n < name && is_optional(i)) {
             types.push((*n, Ty::Options));
         }
     }
@@ -7544,12 +7475,8 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
         if !body.contains(text) {
             continue;
         }
-        let mut record = place(analysis, def.span);
-        record.insert("kind".into(), json!("macro body"));
-        record.insert("tag".into(), json!(def.tag));
-        record.insert("name".into(), json!(analysis.interner.cs(def.name)));
-        record.insert("detail".into(), json!(excerpt(&body)));
-        out.push(record);
+        let name = json!(analysis.interner.cs(def.name));
+        out.push(hit(analysis, Some(def.span), "macro body", json!(def.tag), name, excerpt(&body)));
     }
     for vertex in &analysis.graph.vertices {
         if vertex.tag == crate::analysis::graph::VertexTag::VariableDefinition {
@@ -7571,15 +7498,9 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
         if !rendered.contains(text) {
             continue;
         }
-        let mut record = match sites.get(&sym) {
-            Some(span) => place(analysis, *span),
-            None => Map::new(),
-        };
-        record.insert("kind".into(), json!("value"));
-        record.insert("tag".into(), json!(analysis.env.meaning(sym).kind()));
-        record.insert("name".into(), json!(analysis.interner.cs(sym)));
-        record.insert("detail".into(), json!(rendered));
-        out.push(record);
+        let tag = json!(analysis.env.meaning(sym).kind());
+        let name = json!(analysis.interner.cs(sym));
+        out.push(hit(analysis, sites.get(&sym).copied(), "value", tag, name, rendered));
     }
     for occurrence in &analysis.facts.occurrences {
         let detail = occurrence.detail.as_deref().unwrap_or_default();
@@ -7590,12 +7511,8 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
         } else {
             continue;
         };
-        let mut record = place(analysis, occurrence.span);
-        record.insert("kind".into(), json!("occurrence"));
-        record.insert("tag".into(), json!(occurrence.kind.as_str()));
-        record.insert("name".into(), json!(occurrence.key));
-        record.insert("detail".into(), json!(excerpt(matched)));
-        out.push(record);
+        let (tag, name) = (json!(occurrence.kind.as_str()), json!(occurrence.key));
+        out.push(hit(analysis, Some(occurrence.span), "occurrence", tag, name, excerpt(matched)));
     }
     for entry in &analysis.metadata {
         if !entry.text.contains(text) && !entry.source.contains(text) {
@@ -7605,14 +7522,8 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
         // where the document said it.
         let field = entry.field;
         let site = analysis.interner.lookup(&format!("@{field}")).and_then(|sym| sites.get(&sym));
-        let mut record = match site {
-            Some(span) => place(analysis, *span),
-            None => Map::new(),
-        };
-        record.insert("kind".into(), json!("metadata"));
-        record.insert("tag".into(), json!(field));
-        record.insert("name".into(), json!(format!("\\{field}")));
-        record.insert("detail".into(), json!(excerpt(&entry.text)));
+        let name = json!(format!("\\{field}"));
+        let mut record = hit(analysis, site.copied(), "metadata", json!(field), name, excerpt(&entry.text));
         // What the text was made of, so the rendering loses nothing.
         record.insert("source".into(), json!(excerpt(&entry.source)));
         out.push(record);
@@ -7625,14 +7536,20 @@ pub fn produces(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> {
             (true, None) => name.clone(),
             (false, None) => continue,
         };
-        let mut record = place(analysis, use_.span);
-        record.insert("kind".into(), json!("expansion"));
-        record.insert("tag".into(), json!(use_.meaning.as_str()));
-        record.insert("name".into(), json!(name));
-        record.insert("detail".into(), json!(excerpt(&matched)));
-        out.push(record);
+        let tag = json!(use_.meaning.as_str());
+        out.push(hit(analysis, Some(use_.span), "expansion", tag, json!(name), excerpt(&matched)));
     }
     out
+}
+
+/// A [`produces`] row, placed where its site is known.
+fn hit(analysis: &Analysis, span: Option<Span>, kind: &str, tag: Json, name: Json, detail: String) -> Record {
+    let mut record = span.map_or_else(Map::new, |span| place(analysis, span));
+    record.insert("kind".into(), json!(kind));
+    record.insert("tag".into(), tag);
+    record.insert("name".into(), name);
+    record.insert("detail".into(), json!(detail));
+    record
 }
 
 /// Where the text stands in the source itself, in every file the run read.
@@ -7819,9 +7736,7 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
                 "is if" => vec!["true".into(), "false".into()],
                 _ => Vec::new(),
             };
-            if !choices.is_empty() {
-                record.insert("choices".into(), json!(choices));
-            }
+            put_nonempty(&mut record, "choices", choices);
             // `.value required` stores `\pgfkeysvaluerequired` as the default, `.value forbidden` adds a check to the code
             let argument = match () {
                 _ if spelled(key.default).trim() == "\\pgfkeysvaluerequired" => Json::from("required"),
@@ -8434,9 +8349,7 @@ fn keyval_rows<'a>(analysis: &'a Analysis, index: &KeyIndex<'a>, store: &str, fa
             let code = def.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner));
             // the words its code selects the value among, as a pgf or l3keys choice lists its values
             let choices = code.as_deref().map(|c| handler_values(analysis, c)).unwrap_or_default();
-            if !choices.is_empty() {
-                record.insert("choices".into(), json!(choices));
-            }
+            put_nonempty(&mut record, "choices", choices.into_iter().collect());
             record.insert("value".into(), code.map_or(Json::Null, |c| json!(c)));
             // the document writes the key alone: a family named `blx@opt@pre` does not hide `sorting`
             key_facts(analysis, index, &mut record, def.name, &key, "keyval");

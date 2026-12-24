@@ -14,6 +14,14 @@ pub const BUILD_FILES: [(&str, &str); 7] = [
     ("tectonic.toml", "tectonic"),
 ];
 
+/// Which source a setting of the build tool `tool` comes from.
+fn source_of(tool: &str) -> crate::project::paths::Source {
+    match tool {
+        "latexmk" => crate::project::paths::Source::Latexmkrc,
+        _ => crate::project::paths::Source::Make,
+    }
+}
+
 /// A build file beside the document (`latexmkrc`, `Makefile`), with the settings [`Project::discover`] could read.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BuildFile {
@@ -100,9 +108,7 @@ impl Project {
     /// `variable`'s value from the build files: `latexmkrc` (`ensure_path`, `$ENV{…}`) outranks the Makefile
     /// (`export`, inline `VAR=value`), as latexmk sets the environment up. `None` when neither sets it.
     pub fn kpse_paths(&self, variable: &str) -> Option<(Vec<String>, crate::project::paths::Source)> {
-        for (tool, source) in
-            [("latexmk", crate::project::paths::Source::Latexmkrc), ("make", crate::project::paths::Source::Make)]
-        {
+        for tool in ["latexmk", "make"] {
             let values: Vec<String> = self
                 .files
                 .iter()
@@ -110,7 +116,7 @@ impl Project {
                 .filter_map(|file| file.paths.iter().find(|(name, _)| name == variable).map(|(_, v)| v.clone()))
                 .collect();
             if !values.is_empty() {
-                return Some((values, source));
+                return Some((values, source_of(tool)));
             }
         }
         None
@@ -133,12 +139,7 @@ impl Project {
         keys.iter().find_map(|key| {
             self.files.iter().find_map(|file| {
                 let (_, value) = file.settings.iter().find(|(name, _)| name == key)?;
-                let source = if file.tool == "latexmk" {
-                    crate::project::paths::Source::Latexmkrc
-                } else {
-                    crate::project::paths::Source::Make
-                };
-                (!value.is_empty()).then(|| (value.clone(), source))
+                (!value.is_empty()).then(|| (value.clone(), source_of(file.tool)))
             })
         })
     }

@@ -601,8 +601,7 @@ fn block(text: &str, path: &[&str]) -> Option<(Vec<String>, usize, usize, String
     };
     let deeper = |l: &str, indent: &str| l.trim().is_empty() || l.starts_with(&format!("{indent} "));
     for name in path {
-        let found =
-            (from..end).find(|&i| lines[i].strip_prefix(&indent).is_some_and(|r| r.starts_with(&format!("{name}:"))));
+        let found = key_line(&lines, from..end, &indent, &[name]);
         if let Some(at) = found
             && header(&lines[at], name, &indent) != Some(true)
         {
@@ -630,12 +629,18 @@ fn block(text: &str, path: &[&str]) -> Option<(Vec<String>, usize, usize, String
     Some((lines, from, end, indent))
 }
 
+/// The first line of `within` that sets one of `keys` at `indent`.
+fn key_line(lines: &[String], mut within: std::ops::Range<usize>, indent: &str, keys: &[&str]) -> Option<usize> {
+    let sets = |rest: &str| keys.iter().any(|k| rest.strip_prefix(k).is_some_and(|r| r.starts_with(':')));
+    within.find(|&i| lines[i].strip_prefix(indent).is_some_and(sets))
+}
+
 /// `text` with `key: value` under the nested mappings `path`, replacing
 /// the key's line if there is one.
 fn with_scalar(text: &str, path: &[&str], key: &str, value: &str) -> Option<String> {
     let (mut lines, from, end, indent) = block(text, path)?;
     let line = format!("{indent}{key}: {value}");
-    match (from..end).find(|&i| lines[i].strip_prefix(&indent).is_some_and(|r| r.starts_with(&format!("{key}:")))) {
+    match key_line(&lines, from..end, &indent, &[key]) {
         Some(i) => lines[i] = line,
         None => lines.insert(end, line),
     }
@@ -647,10 +652,7 @@ fn with_scalar(text: &str, path: &[&str], key: &str, value: &str) -> Option<Stri
 /// the key is not a one-line `[…]` list, or a mapping on the path is inline.
 fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<String> {
     let (mut lines, from, end, indent) = block(text, path)?;
-    let found = (from..end).find(|&i| {
-        let rest = lines[i].strip_prefix(&indent).unwrap_or_default();
-        !rest.starts_with(' ') && (rest.starts_with(&format!("{key}:")) || rest.starts_with(&format!("{key}+:")))
-    });
+    let found = key_line(&lines, from..end, &indent, &[key, &format!("{key}+")]);
     match found {
         Some(i) => {
             let line = &lines[i];
@@ -1244,41 +1246,40 @@ pub struct DocsConfig {
 
 impl Default for DocsConfig {
     fn default() -> DocsConfig {
-        let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
         DocsConfig {
             source_root: "source".into(),
             doc_root: "doc".into(),
-            extensions: list(&["dtx", "tex", "satex-docs"]),
-            reads: list(&["\\DocInput", "\\DocInclude", "\\input", "\\include"]),
+            extensions: strs(&["dtx", "tex", "satex-docs"]),
+            reads: strs(&["\\DocInput", "\\DocInclude", "\\input", "\\include"]),
             depth: 3,
             usage_lines: 12,
-            describe: list(&["DescribeMacro", "DescribeEnv", "cmditem"]),
-            usage_environments: list(&["command", "environment", "key", "stylekey"]),
-            ltxdoc_environments: list(&["macro"]),
-            l3doc_environments: list(&["function", "variable"]),
-            declare_environments: list(&["declcs"]),
-            named_environments: [("docCommand", "command"), ("docEnvironment", "environment"), ("docKey", "key")]
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .into(),
-            usage_blocks: list(&["desc"]),
-            labels: list(&["item", "section", "subsection", "subsubsection"]),
+            describe: strs(&["DescribeMacro", "DescribeEnv", "cmditem"]),
+            usage_environments: strs(&["command", "environment", "key", "stylekey"]),
+            ltxdoc_environments: strs(&["macro"]),
+            l3doc_environments: strs(&["function", "variable"]),
+            declare_environments: strs(&["declcs"]),
+            named_environments: texts(&[
+                ("docCommand", "command"),
+                ("docEnvironment", "environment"),
+                ("docKey", "key"),
+            ]),
+            usage_blocks: strs(&["desc"]),
+            labels: strs(&["item", "section", "subsection", "subsubsection"]),
             key_commands: [("showkeyexplain", 1), ("subkeyexplain", 2), ("keyexplain", 1)]
                 .map(|(a, b)| (a.to_string(), b))
                 .into(),
-            declaration_environments: list(&["Declaration"]),
-            declaration_commands: [
+            declaration_environments: strs(&["Declaration"]),
+            declaration_commands: texts(&[
                 ("Option", "option"),
                 ("OptionVName", "option"),
                 ("OptionValue", "option"),
                 ("Macro", "command"),
                 ("Environment", "environment"),
-            ]
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .into(),
-            option_tables: list(&["Option", "Key"]),
-            option_declarers: list(&["DeclareOption", "DeclareBoolOption", "DeclareStringOption"]),
-            comment_markers: list(&["#region", "#endregion", "region", "endregion", "{{{", "}}}"]),
-            engine_manuals: list(&["doc/pdftex/manual", "doc/etex/base", "doc/plain/texbytopic"]),
+            ]),
+            option_tables: strs(&["Option", "Key"]),
+            option_declarers: strs(&["DeclareOption", "DeclareBoolOption", "DeclareStringOption"]),
+            comment_markers: strs(&["#region", "#endregion", "region", "endregion", "{{{", "}}}"]),
+            engine_manuals: strs(&["doc/pdftex/manual", "doc/etex/base", "doc/plain/texbytopic"]),
             inline: false,
         }
     }
@@ -1544,6 +1545,15 @@ fn strs(all: &[&str]) -> Vec<String> {
     all.iter().map(|s| s.to_string()).collect()
 }
 
+/// The words of `text`, split at whitespace.
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
+}
+
+fn texts(all: &[(&str, &str)]) -> BTreeMap<String, String> {
+    all.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
 fn pairs<V: Clone>(all: &[(&str, V)]) -> BTreeMap<String, V> {
     all.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
 }
@@ -1619,15 +1629,15 @@ area! {
         /// Its name before siunitx 3, used where only that is defined.
         pub legacy: String = "SI".into(),
         /// SI prefixes with siunitx's macro (SI brochure, table 7).
-        pub prefixes: BTreeMap<String, String> = pairs(&[
+        pub prefixes: BTreeMap<String, String> = texts(&[
             ("da", r"\deca"), ("q", r"\quecto"), ("r", r"\ronto"), ("y", r"\yocto"), ("z", r"\zepto"),
             ("a", r"\atto"), ("f", r"\femto"), ("p", r"\pico"), ("n", r"\nano"), ("u", r"\micro"),
             ("\u{b5}", r"\micro"), ("\u{3bc}", r"\micro"), ("m", r"\milli"), ("c", r"\centi"), ("d", r"\deci"),
             ("h", r"\hecto"), ("k", r"\kilo"), ("M", r"\mega"), ("G", r"\giga"), ("T", r"\tera"), ("P", r"\peta"),
             ("E", r"\exa"), ("Z", r"\zetta"), ("Y", r"\yotta"), ("R", r"\ronna"), ("Q", r"\quetta"),
-        ].map(|(k, v)| (k, v.to_string()))),
+        ]),
         /// Unit symbols with siunitx's macro (SI brochure, tables 1-4, § 4.1).
-        pub symbols: BTreeMap<String, String> = pairs(&[
+        pub symbols: BTreeMap<String, String> = texts(&[
             ("m", r"\metre"), ("g", r"\gram"), ("s", r"\second"), ("A", r"\ampere"), ("K", r"\kelvin"),
             ("mol", r"\mole"), ("cd", r"\candela"), ("Hz", r"\hertz"), ("N", r"\newton"), ("Pa", r"\pascal"),
             ("J", r"\joule"), ("W", r"\watt"), ("C", r"\coulomb"), ("V", r"\volt"), ("F", r"\farad"),
@@ -1637,7 +1647,7 @@ area! {
             ("t", r"\tonne"), ("L", r"\litre"), ("l", r"\litre"), ("eV", r"\electronvolt"), ("Da", r"\dalton"),
             ("Np", r"\neper"), ("B", r"\bel"), ("ha", r"\hectare"), ("bar", r"\bar"), ("\u{2126}", r"\ohm"),
             ("\u{3a9}", r"\ohm"), ("%", r"\percent"), ("\u{b0}", r"\degree"), ("\u{b0}C", r"\degreeCelsius"),
-        ].map(|(k, v)| (k, v.to_string()))),
+        ]),
         /// Symbols no prefix goes in front of.
         pub unprefixed: Vec<String> = strs(&["min", "h", "d", "ha", "%", "\u{b0}", "\u{b0}C"]),
         /// Digits from which a number before `s` is a plural (`1980s`), not seconds.
@@ -1733,9 +1743,9 @@ area! {
         /// Names whose package the installation's index cannot tell (pgf defines with `\def` in a `.code.tex`
         /// file), with the package to load: commands with their `\`, environments without. A seed, used
         /// only where that package is installed.
-        pub unloaded_seed: BTreeMap<String, String> = pairs(&[
+        pub unloaded_seed: BTreeMap<String, String> = texts(&[
             ("tikzpicture", "tikz"), (r"\tikz", "tikz"), (r"\usetikzlibrary", "tikz"),
-        ].map(|(k, v)| (k, v.to_string()))),
+        ]),
         /// Letters typed before names of packages not loaded are offered.
         pub unloaded_min: usize = 3,
         /// Expansions a command's body is followed to find math-only material, which ranks it first in math.
@@ -1850,27 +1860,24 @@ impl Default for Conventions {
             csname: Csname::default(),
             fonts: Fonts::default(),
             writing: Writing::default(),
-            alternatives: pairs(
-                &[
-                    ("above", r"`\frac`"),
-                    ("advance", r"`\addtocounter` or `\addtolength`"),
-                    ("chardef", r"`\newcommand`"),
-                    ("copy", r"`\usebox`"),
-                    ("count", r"`\newcounter` and `\value`"),
-                    ("countdef", r"`\newcounter`"),
-                    ("cr", r"`\\`"),
-                    ("crcr", r"`\\`"),
-                    ("csname", r"`\@nameuse`"),
-                    ("dimen", r"`\newlength`"),
-                    ("dimendef", r"`\newlength`"),
-                    ("divide", r"`\setlength` with calc"),
-                    ("font", r"`\newfont` or `\selectfont`"),
-                    ("hskip", r"`\hspace`"),
-                    ("vskip", r"`\vspace`"),
-                    ("openout", r"`\newwrite`"),
-                ]
-                .map(|(k, v)| (k, v.to_string())),
-            ),
+            alternatives: texts(&[
+                ("above", r"`\frac`"),
+                ("advance", r"`\addtocounter` or `\addtolength`"),
+                ("chardef", r"`\newcommand`"),
+                ("copy", r"`\usebox`"),
+                ("count", r"`\newcounter` and `\value`"),
+                ("countdef", r"`\newcounter`"),
+                ("cr", r"`\\`"),
+                ("crcr", r"`\\`"),
+                ("csname", r"`\@nameuse`"),
+                ("dimen", r"`\newlength`"),
+                ("dimendef", r"`\newlength`"),
+                ("divide", r"`\setlength` with calc"),
+                ("font", r"`\newfont` or `\selectfont`"),
+                ("hskip", r"`\hspace`"),
+                ("vskip", r"`\vspace`"),
+                ("openout", r"`\newwrite`"),
+            ]),
             completion: Completion::default(),
         }
     }
@@ -2878,19 +2885,18 @@ pub struct Early {
 
 impl Default for Early {
     fn default() -> Early {
-        let names = |n: &[&str]| n.iter().map(|s| (*s).to_string()).collect();
         Early {
             enabled: true,
-            inputs: names(&["input", "include", "subfile"]),
-            verbatim: names(&["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment"]),
-            inline_verbatim: names(&["verb", "lstinline", "mintinline"]),
-            labels: names(&["label"]),
-            references: names(&["ref", "eqref", "pageref", "autoref", "nameref", "cref", "Cref", "vref"]),
-            citations: names(&["cite", "citep", "citet", "parencite", "textcite", "autocite", "footcite", "nocite"]),
-            bibliographies: names(&["bibliography", "addbibresource"]),
-            packages: names(&["usepackage", "RequirePackage"]),
-            graphics: names(&["includegraphics"]),
-            graphic_extensions: names(&["pdf", "png", "jpg", "jpeg", "mps", "eps"]),
+            inputs: strs(&["input", "include", "subfile"]),
+            verbatim: strs(&["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment"]),
+            inline_verbatim: strs(&["verb", "lstinline", "mintinline"]),
+            labels: strs(&["label"]),
+            references: strs(&["ref", "eqref", "pageref", "autoref", "nameref", "cref", "Cref", "vref"]),
+            citations: strs(&["cite", "citep", "citet", "parencite", "textcite", "autocite", "footcite", "nocite"]),
+            bibliographies: strs(&["bibliography", "addbibresource"]),
+            packages: strs(&["usepackage", "RequirePackage"]),
+            graphics: strs(&["includegraphics"]),
+            graphic_extensions: strs(&["pdf", "png", "jpg", "jpeg", "mps", "eps"]),
         }
     }
 }
@@ -2929,7 +2935,6 @@ pub struct LinkRules {
 
 impl Default for LinkRules {
     fn default() -> LinkRules {
-        let names = |n: &[&str]| n.iter().map(|s| (*s).to_string()).collect();
         LinkRules {
             network: false,
             wait: 30,
@@ -2939,8 +2944,8 @@ impl Default for LinkRules {
             cache_days: 7,
             redirects: 5,
             doi_resolver: "https://doi.org/".into(),
-            commands: names(&["url", "href"]),
-            doi_commands: names(&["doi"]),
+            commands: strs(&["url", "href"]),
+            doi_commands: strs(&["doi"]),
             eprint: [("arxiv".to_string(), "https://arxiv.org/abs/{id}".to_string())].into(),
         }
     }
@@ -2978,7 +2983,7 @@ impl Default for ForeignRead {
     fn default() -> ForeignRead {
         let kinds = "tex ltx sty cls clo def cfg ldf fd code lua bib bbx cbx lbx bst ist tikz pgf pdf png jpg jpeg eps ps svg \
                      mps csv tsv dat tfm vf pfb otf ttf enc map fmt";
-        ForeignRead { kinds: kinds.split_whitespace().map(String::from).collect() }
+        ForeignRead { kinds: words(kinds) }
     }
 }
 
@@ -2996,13 +3001,12 @@ pub struct RunnableWrite {
 
 impl Default for RunnableWrite {
     fn default() -> RunnableWrite {
-        let list = |l: &str| l.split_whitespace().map(String::from).collect();
         RunnableWrite {
-            names: list(
+            names: words(
                 "latexmkrc .latexmkrc arararc.yaml .arararc.yaml build.lua Makefile makefile GNUmakefile .bashrc \
                  .bash_profile .profile .zshrc .zshenv .vimrc .exrc .envrc",
             ),
-            endings: list("sh bash zsh fish bat cmd ps1 vbs exe desktop"),
+            endings: words("sh bash zsh fish bat cmd ps1 vbs exe desktop"),
         }
     }
 }
@@ -3137,13 +3141,6 @@ pub struct Successor {
 impl Default for PackageSuccessor {
     fn default() -> PackageSuccessor {
         // wrapfig2's manual, § 2 and § 4 (v7.0.2, 2025-03-01).
-        let wrapfig = Successor {
-            package: "wrapfig".into(),
-            successor: "wrapfig2".into(),
-            changes: "`wrapfigure` and `wraptable` keep their arguments. A final `*` makes the line count a correction, and `wraptext` wraps framed text. wrapfig2 needs a LaTeX kernel from 2019 on, loads xparse, xfp, etoolbox, float, xcolor, pict2e and xkeyval, and redefines `\\setfontsize`".into(),
-            options: String::new(),
-            lost: Vec::new(),
-        };
         let pair = |package: &str, successor: &str, changes: &str| Successor {
             package: package.into(),
             successor: successor.into(),
@@ -3151,6 +3148,11 @@ impl Default for PackageSuccessor {
             options: String::new(),
             lost: Vec::new(),
         };
+        let wrapfig = pair(
+            "wrapfig",
+            "wrapfig2",
+            "`wrapfigure` and `wraptable` keep their arguments. A final `*` makes the line count a correction, and `wraptext` wraps framed text. wrapfig2 needs a LaTeX kernel from 2019 on, loads xparse, xfp, etoolbox, float, xcolor, pict2e and xkeyval, and redefines `\\setfontsize`",
+        );
         // here.sty (Karl Berry, 2009): `[H]` lives in float.sty, which here.sty only reads.
         let here = pair(
             "here",
@@ -3295,10 +3297,7 @@ impl Default for SentenceCapital {
         let languages = "english american british USenglish UKenglish canadian australian newzealand \
                          german ngerman austrian naustrian swissgerman nswissgerman french spanish italian dutch portuguese";
         let exceptions = "approx. resp. incl. evtl. bspw. inkl. zzgl. iPhone iPad iOS macOS pH eBay arXiv";
-        SentenceCapital {
-            languages: languages.split_whitespace().map(String::from).collect(),
-            exceptions: exceptions.split_whitespace().map(String::from).collect(),
-        }
+        SentenceCapital { languages: words(languages), exceptions: words(exceptions) }
     }
 }
 
@@ -3864,8 +3863,7 @@ impl Config {
 
     /// Every file [`Config::discover_layers`] may take settings from for `dir`, there or not.
     pub fn places(dir: &Path) -> Vec<PathBuf> {
-        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-        dir.ancestors().map(|a| a.join(FILE_NAME)).chain(global_config_file()).collect()
+        ancestor_configs(dir).into_iter().chain(global_config_file()).collect()
     }
 
     /// [`Config::discover_layers`]'s config alone.
@@ -3893,9 +3891,7 @@ impl Config {
         // (`project.ignore_other_configs: true`); the global file only when none does.
         let mut layers: Vec<PathBuf> = Vec::new();
         let mut rooted = false;
-        // `.` has no ancestors: a bare file name's directory walks up from where it is.
-        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-        for candidate in dir.ancestors().map(|a| a.join(FILE_NAME)).filter(|p| p.is_file()) {
+        for candidate in ancestor_configs(dir).into_iter().filter(|p| p.is_file()) {
             let stops = read_config_value(&candidate)
                 .ok()
                 .and_then(|v| v.get("project")?.get("ignore_other_configs")?.as_bool())
@@ -3969,6 +3965,13 @@ impl Config {
         self.source = source.or_else(|| Some(path.to_path_buf()));
         Ok(())
     }
+}
+
+/// The config file of `dir` and of each directory above it, innermost first.
+fn ancestor_configs(dir: &Path) -> Vec<PathBuf> {
+    // `.` has no ancestors: a bare file name's directory walks up from where it is.
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    dir.ancestors().map(|a| a.join(FILE_NAME)).collect()
 }
 
 /// The user's own config file in this process, instead of the platform's: no test reads the
@@ -4202,8 +4205,8 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
                 .then(|| (without, [parent, &[name.to_string()]].concat().join(".")))
         };
         let unknown = e.strip_prefix("unknown field `").and_then(|r| r.split('`').next());
-        if let Some((without, key)) = unknown
-            .and_then(|name| key_paths(&incoming, name, &mut Vec::new()).into_iter().find_map(|at| without(&at, name)))
+        if let Some((without, key)) =
+            unknown.and_then(|name| key_paths(&incoming, name).into_iter().find_map(|at| without(&at, name)))
         {
             warn(format!(
                 "satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies",
@@ -4213,7 +4216,7 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
             continue;
         }
         // a value of the wrong type: the setting whose removal changes the error is the one
-        let culprit = leaf_paths(&incoming, &mut Vec::new()).into_iter().find_map(|at| {
+        let culprit = leaf_paths(&incoming).into_iter().find_map(|at| {
             let (name, parent) = at.split_last()?;
             without(parent, name)
         });
@@ -4223,32 +4226,37 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
     }
 }
 
-/// The paths of the mappings in `value` that hold the key `name`.
-fn key_paths(value: &serde_yaml_ng::Value, name: &str, at: &mut Vec<String>) -> Vec<Vec<String>> {
-    let serde_yaml_ng::Value::Mapping(map) = value else { return Vec::new() };
-    let mut found = Vec::new();
+/// Calls `visit` on `value`, which stands at `at`, and on every value below it, outermost first.
+fn walk(value: &serde_yaml_ng::Value, at: &mut Vec<String>, visit: &mut impl FnMut(&serde_yaml_ng::Value, &[String])) {
+    visit(value, at);
+    let serde_yaml_ng::Value::Mapping(map) = value else { return };
     for (k, v) in map {
         let Some(k) = k.as_str() else { continue };
-        if k == name {
-            found.push(at.clone());
-        }
         at.push(k.to_string());
-        found.extend(key_paths(v, name, at));
+        walk(v, at, visit);
         at.pop();
     }
+}
+
+/// The paths of the mappings in `value` that hold the key `name`.
+fn key_paths(value: &serde_yaml_ng::Value, name: &str) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    walk(value, &mut Vec::new(), &mut |_, at| {
+        if let Some((_, above)) = at.split_last().filter(|(key, _)| *key == name) {
+            found.push(above.to_vec());
+        }
+    });
     found
 }
 
 /// The paths of the settings in `value`: every value that is not itself a mapping.
-fn leaf_paths(value: &serde_yaml_ng::Value, at: &mut Vec<String>) -> Vec<Vec<String>> {
-    let serde_yaml_ng::Value::Mapping(map) = value else { return vec![at.clone()] };
+fn leaf_paths(value: &serde_yaml_ng::Value) -> Vec<Vec<String>> {
     let mut found = Vec::new();
-    for (k, v) in map {
-        let Some(k) = k.as_str() else { continue };
-        at.push(k.to_string());
-        found.extend(leaf_paths(v, at));
-        at.pop();
-    }
+    walk(value, &mut Vec::new(), &mut |v, at| {
+        if !v.is_mapping() {
+            found.push(at.to_vec());
+        }
+    });
     found
 }
 
@@ -4459,18 +4467,20 @@ fn setting_line(text: &str) -> bool {
 /// The values a setting whose default is unset may take, from its type's
 /// own list of spellings.
 fn choices(path: &str) -> Option<Vec<&'static str>> {
-    let names = |all: &[&'static str]| Some(all.to_vec());
+    fn spell<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> Option<Vec<&'static str>> {
+        Some(all.iter().map(|&value| as_str(value)).collect())
+    }
     match path {
-        "engine" => names(&Engine::ALL.iter().map(|e| e.as_str()).collect::<Vec<_>>()),
-        "kernel" => names(&crate::plugins::Kernel::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>()),
-        "provider" => names(&crate::plugins::Provider::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>()),
-        "platform" => names(&crate::plugins::Platform::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>()),
-        "output" => names(&crate::plugins::Output::ALL.iter().map(|o| o.as_str()).collect::<Vec<_>>()),
-        "profile" => names(&Profile::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>()),
-        "shell_escape" => names(&ShellEscape::ALL.iter().map(|s| s.as_str()).collect::<Vec<_>>()),
-        "bib.backend" => names(&crate::plugins::bib::Backend::ALL.iter().map(|b| b.as_str()).collect::<Vec<_>>()),
-        "interaction" => names(&Interaction::ALL.iter().map(|i| i.as_str()).collect::<Vec<_>>()),
-        "lints.fail-on" => names(&FailOn::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>()),
+        "engine" => spell(Engine::ALL, Engine::as_str),
+        "kernel" => spell(crate::plugins::Kernel::ALL, crate::plugins::Kernel::as_str),
+        "provider" => spell(crate::plugins::Provider::ALL, crate::plugins::Provider::as_str),
+        "platform" => spell(crate::plugins::Platform::ALL, crate::plugins::Platform::as_str),
+        "output" => spell(crate::plugins::Output::ALL, crate::plugins::Output::as_str),
+        "profile" => spell(Profile::ALL, Profile::as_str),
+        "shell_escape" => spell(ShellEscape::ALL, ShellEscape::as_str),
+        "bib.backend" => spell(crate::plugins::bib::Backend::ALL, crate::plugins::bib::Backend::as_str),
+        "interaction" => spell(Interaction::ALL, Interaction::as_str),
+        "lints.fail-on" => spell(FailOn::ALL, FailOn::as_str),
         _ => None,
     }
 }
@@ -4835,16 +4845,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// An empty temporary directory, with an empty `project` inside.
+    fn fresh(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("project")).unwrap();
+        dir
+    }
+
     fn write(dir: &Path, name: &str, text: &str) {
         std::fs::write(dir.join(name), text).unwrap();
     }
 
     #[test]
     fn ancestor_layers_merge_outer_first_and_a_list_replaces() {
-        let dir = std::env::temp_dir().join("satex-config-merge-test");
+        let dir = fresh("satex-config-merge-test");
         let inner = dir.join("project");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&inner).unwrap();
         // Old-style flat keys, to check they still load with the same effect.
         write(&dir, "satex.yaml", "load_packages: false\nskip_packages: [a]\n");
         write(&inner, "satex.yaml", "load_classes: false\nskip_packages: [b]\n");
@@ -4860,9 +4876,7 @@ mod tests {
 
     #[test]
     fn a_project_does_not_choose_the_cache_or_reach_the_network() {
-        let dir = std::env::temp_dir().join(format!("satex-config-user-keys-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = fresh(&format!("satex-config-user-keys-{}", std::process::id()));
         write(
             &dir,
             "satex.yaml",
@@ -4878,9 +4892,7 @@ mod tests {
 
     #[test]
     fn an_unknown_key_is_dropped_and_the_rest_applies() {
-        let dir = std::env::temp_dir().join("satex-config-unknown-key-test");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = fresh("satex-config-unknown-key-test");
         write(
             &dir,
             "satex.yaml",
@@ -4917,10 +4929,8 @@ mod tests {
 
     #[test]
     fn new_style_nested_keys_load_the_same_way() {
-        let dir = std::env::temp_dir().join("satex-config-merge-new-style-test");
+        let dir = fresh("satex-config-merge-new-style-test");
         let inner = dir.join("project");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&inner).unwrap();
         write(&dir, "satex.yaml", "load: {packages: false}\ntexlive: {root: /opt/texlive, year: 2026}\n");
         write(&inner, "satex.yaml", "load: {classes: false}\n");
         let (cfg, _) = Config::discover_layers(&inner);
@@ -4933,10 +4943,8 @@ mod tests {
 
     #[test]
     fn a_trailing_plus_appends_to_the_outer_list() {
-        let dir = std::env::temp_dir().join("satex-config-merge-append-test");
+        let dir = fresh("satex-config-merge-append-test");
         let inner = dir.join("project");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&inner).unwrap();
         write(&dir, "satex.yaml", "skip_packages: [a]\n");
         write(&inner, "satex.yaml", "skip_packages+: [b]\n");
         let (cfg, _) = Config::discover_layers(&inner);
@@ -4946,9 +4954,7 @@ mod tests {
 
     #[test]
     fn a_profile_can_extend_another_with_merge_keys() {
-        let dir = std::env::temp_dir().join("satex-config-profile-extends-test");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = fresh("satex-config-profile-extends-test");
         write(
             &dir,
             "satex.yaml",
@@ -4968,10 +4974,8 @@ mod tests {
     /// A value of the wrong type drops that setting alone: the rest of its file and the outer file apply.
     #[test]
     fn a_setting_that_does_not_fit_is_dropped_and_the_rest_applies() {
-        let dir = std::env::temp_dir().join("satex-config-merge-invalid-test");
+        let dir = fresh("satex-config-merge-invalid-test");
         let inner = dir.join("project");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&inner).unwrap();
         write(&dir, "satex.yaml", "load_packages: false\n");
         write(&inner, "satex.yaml", "load: {classes: [1]}\nat_letter: true\n");
         let (cfg, files) = Config::discover_layers(&inner);

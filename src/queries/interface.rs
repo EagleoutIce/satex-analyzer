@@ -113,7 +113,7 @@ fn node(id: String, parent: String) -> Key {
     }
 }
 
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     name.trim_end_matches(".sty").trim_end_matches(".cls")
 }
 
@@ -250,8 +250,7 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
         .filter(|r| text(r, "kind").as_deref() == Some("is family"))
         .filter_map(|r| text(r, "key"))
         .collect();
-    let mine: Vec<&Record> =
-        stored.iter().copied().filter(|r| text(r, "package").is_some_and(|p| stem(&p) == root)).collect();
+    let mine: Vec<&Record> = stored.iter().copied().filter(mine).collect();
     // a choice whose values are keys below it (`.is choice`, `.choices:nn`), not a switch (`.is if`)
     let paths: BTreeSet<String> = mine.iter().filter_map(|r| text(r, "key")).collect();
     let choosers: BTreeSet<String> = (mine.iter())
@@ -682,13 +681,12 @@ fn run(m: &mut Machine, base: &State, text: &str) -> Run {
     m.catcodes.set('@', Catcode::Letter);
     let value = m.out.interner.intern(VALUE);
     let word = TextClass(TextClass::LETTER.0 | TextClass::DIGIT.0);
-    let mut body: Vec<Token> = Vec::new();
-    for t in m.tokenize(text) {
-        body.push(match t.tok == Tok::Cs(value) {
+    let body: Vec<Token> = (m.tokenize(text).into_iter())
+        .map(|t| match t.tok == Tok::Cs(value) {
             true => m.unknown_text(crate::analysis::machine::Unk::Class(word, true, None, &[]), t.span),
             false => t,
-        });
-    }
+        })
+        .collect();
     let call = m.out.interner.intern("satexfm@run");
     let mac = MacroDef {
         parameter_text: Default::default(),

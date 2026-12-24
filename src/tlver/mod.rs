@@ -25,6 +25,10 @@ impl VerSet {
     pub fn of(indices: impl IntoIterator<Item = usize>) -> Self {
         indices.into_iter().fold(Self::default(), Self::with)
     }
+    /// The set of all of `n` releases, `n` up to 64 (at least one).
+    pub fn all(n: usize) -> Self {
+        VerSet(u64::MAX >> (64 - n.max(1)))
+    }
     pub fn has(self, i: usize) -> bool {
         i < 64 && self.0 >> i & 1 == 1
     }
@@ -311,7 +315,7 @@ pub mod testdb {
         }
         pub fn store(mut self) -> Store {
             self.versions.sort_by_key(|v| v.year);
-            let all = VerSet(u64::MAX >> (64 - self.versions.len().max(1)));
+            let all = VerSet::all(self.versions.len());
             let set = |ys: &[Year]| {
                 VerSet::of(self.versions.iter().enumerate().filter(|(_, v)| ys.contains(&v.year)).map(|(i, _)| i))
             };
