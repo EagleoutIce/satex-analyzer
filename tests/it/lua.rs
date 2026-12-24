@@ -190,9 +190,11 @@ fn a_test_of_an_unknown_value_is_unknown() {
         )
     };
     assert!(defined(&primitives(&source("1 > 0")), "a"));
-    // Its type cannot be asked: the run stops, a gap.
+    // Its type cannot be asked: the run stops, a gap. Its text prints one or the other.
     let analysis = primitives(&source("type(os.clock()) == 'number'"));
-    assert!(undefined(&analysis, "a") && undefined(&analysis, "b"));
+    for name in ["a", "b"] {
+        assert!(!undefined(&analysis, name) && !defined(&analysis, name), "\\{name}");
+    }
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"));
     // A test of it has both outcomes, a run each (`status.cs_count` is not known either).
     for test in ["os.clock() + 1", "os.clock() == 0", "not os.clock()", "os.clock() < 2", "status.cs_count"] {
@@ -242,7 +244,9 @@ fn a_library_function_satex_lacks_is_not_an_error_pcall_catches() {
             "\\directlua{{if pcall({call}) then tex.print('\\string\\\\gdef\\string\\\\a{{}}') else tex.print('\\string\\\\gdef\\string\\\\b{{}}') end}}"
         );
         let analysis = primitives(&source);
-        assert!(undefined(&analysis, "a") && undefined(&analysis, "b"), "{call}");
+        for name in ["a", "b"] {
+            assert!(!undefined(&analysis, name) && !defined(&analysis, name), "{call}: \\{name}");
+        }
         assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"), "{call}");
     }
     // A field LuaTeX does not have is nil, as there.
@@ -302,8 +306,62 @@ fn lua_run_off_leaves_the_output_unknown() {
     let mut cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     cfg.lua.run = false;
     let analysis = Machine::analyze(&format!("\\catcode`\\{{=1 \\catcode`\\}}=2 {source}"), None, &cfg);
-    assert!(undefined(&analysis, "a"));
+    assert!(!undefined(&analysis, "a") && !defined(&analysis, "a"), "it may define it");
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"));
+}
+
+/// Intuition: Lua that does not run to its end did what it did in LuaTeX all the same. SaTeX reads what the code it
+/// reaches may print and set, and keeps no old value of that as sure. `luatex` runs every chunk here to its end, so each
+/// flag has its second value. Bug pinned: fontspec asks luaotfload whether a font has a script, SaTeX stopped the
+/// chunk, and the flag the answer sets kept its old value as exact.
+#[test]
+fn what_a_stopped_run_may_have_set_is_not_the_old_value() {
+    let old = |body: &str, test: &str, change: &dyn Fn(&mut Config)| {
+        let mut cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+        change(&mut cfg);
+        let source = format!(
+            r"\catcode`\{{=1 \catcode`\}}=2 \def\yes{{\let\flag\iftrue}}\let\flag\iffalse
+\count5=1 \dimen5=1pt \toks5={{a}}\countdef\n=6 \n=1 \skip5=1pt \attribute5=1 \hsize=1pt
+\directlua{{local function yes() tex.sprint('\string\\yes') end m = {{}}
+function m.ask() if node.new('glyph') then yes() end end
+function m.set() local g = node.new('glyph') tex.count[5] = 2 tex.count.n = 2 end
+lua.get_functions_table()[1] = function() m.ask() end}}
+\luadef\ask=1 {body} {test}\def\old{{}}\fi"
+        );
+        defined(&Machine::analyze(&source, None, &cfg), "old")
+    };
+    let as_is = |_: &mut Config| {};
+    let stop = "local g = node.new('glyph')";
+    for (body, test) in [
+        (r"\directlua{m.ask()}".to_string(), r"\flag\else"),
+        (r"\ask".to_string(), r"\flag\else"),
+        (r"\directlua{m['ask']()}".to_string(), r"\flag\else"),
+        (r"\directlua{m.set()}".to_string(), r"\ifnum\count5=1 "),
+        (r"\directlua{m.set()}".to_string(), r"\ifnum\n=1 "),
+        (format!(r"\directlua{{{stop} tex.setcount('global', 'n', 2)}}"), r"\ifnum\n=1 "),
+        (format!(r"\directlua{{{stop} for i = 1, 9 do tex.dimen[i] = 2 end}}"), r"\ifdim\dimen5=1pt "),
+        (format!(r"\directlua{{{stop} tex.setattribute(5, 2)}}"), r"\ifnum\attribute5=1 "),
+        (format!(r"\directlua{{{stop} tex.hsize = 2}}"), r"\ifdim\hsize=1pt "),
+        (format!(r"\directlua{{{stop} tex.setcatcode(64, 11)}}"), r"\ifnum\catcode`\@=12 "),
+    ] {
+        assert!(!old(&body, test, &as_is), "{body} {test}");
+    }
+    // Every reason to stop: not run at all, too deep, out of steps, out of memory.
+    let reasons: [(&str, &str, &dyn Fn(&mut Config)); 4] = [
+        ("run", "", &|cfg| cfg.lua.run = false),
+        ("depth", "", &|cfg| cfg.lua.depth = 0),
+        ("steps", "for i = 1, 100000000 do end", &|cfg| cfg.lua.steps = 1000),
+        ("memory", "local s = string.rep('a', 100000000)", &|cfg| cfg.lua.memory = bytesize::ByteSize::mib(8)),
+    ];
+    for (name, work, change) in reasons {
+        let body = format!(r"\directlua{{{work} tex.count[5] = 2 tex.sprint('\string\\yes')}}");
+        for test in [r"\ifnum\count5=1 ", r"\flag\else"] {
+            assert!(!old(&body, test, change), "{name}: {test}");
+        }
+    }
+    // Code not reached sets nothing, and what stands before stays.
+    assert!(old(r"\directlua{m.ask()}", r"\ifnum\count5=1 ", &as_is), "m.set is not reached");
+    assert!(old(&format!(r"\directlua{{{stop} if tex.count[5] == 3 then end}}"), r"\ifnum\count5=1 ", &as_is));
 }
 
 /// One Lua state serves every path. A global one arm of an undecided conditional sets is not

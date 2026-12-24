@@ -5,9 +5,10 @@
 //!
 //! A chunk is the expanded argument as LuaTeX hands it to Lua. It runs in the
 //! run's Lua state ([`super::lua_run`]), and its printed output is read back.
-//! A chunk that does not run to its end leaves unknown output, and the names
-//! its text defines through the token library unknown.
+//! What a chunk or function that does not run to its end may have done to TeX is
+//! unknown, as far as the code it reaches tells ([`reach`]).
 
+mod reach;
 pub mod run;
 
 use crate::fixed::HashSet;
@@ -41,6 +42,7 @@ impl Lua {
     }
 }
 
+pub(crate) use reach::{Key, Set};
 pub(crate) use run::{UNREAD, in_step};
 
 /// A job's fresh Lua state, as LuaTeX starts one after a format, whose registers it finds.
@@ -88,6 +90,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 Some(tokens) => m.push_tokens(Rc::from(tokens)),
                 None => {
                     unfinished(m, &code, span, 0);
+                    may_have_run(m, by, &code, None, span);
                     m.note_gap("lua-output", by, span);
                     let unknown = m.unknown_text(Unk::Any, span);
                     m.push_tokens(Rc::from(vec![unknown]));
@@ -378,6 +381,34 @@ fn unfinished(m: &mut Machine, code: &str, span: Span, depth: usize) {
     }
 }
 
+/// Lua `text` did not run to its end: what it and the functions it reaches may do to TeX is done, over-approximated
+/// ([`reach`]). Registers, parameters and codes hold any value, names defined through the token library any meaning, and
+/// the unknown text at `span` that stands for what it puts back may be any of the texts it may print. `home`: the file
+/// it is a function of.
+fn may_have_run(m: &mut Machine, by: Sym, text: &str, home: Option<&str>, span: Span) {
+    let reached = reach::reached(&run::sources(m, text, home), run::library);
+    for name in &reached.defines {
+        let sym = m.intern_named(name);
+        m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Unknown), true);
+    }
+    m.lua_may_have_set(&reached.sets, by, span);
+    let mut texts = Vec::new();
+    for text in &reached.texts {
+        // Read with the catcodes in force, or with LaTeX's, as packages print.
+        texts.push(m.tokenize_at(text, span));
+        let saved = std::mem::replace(&mut *m.catcodes, CatcodeTable::latex());
+        texts.push(m.tokenize_at(text, span));
+        *m.catcodes = saved;
+    }
+    for name in &reached.names {
+        let sym = m.intern_named(name);
+        if m.env.is_defined(sym) {
+            texts.push(vec![Token::new(Tok::Cs(sym), span)]);
+        }
+    }
+    m.may_stand_for(span, texts);
+}
+
 /// The names that the part `rest` of Lua text `code`, which did not run, defines
 /// through the token library may mean anything.
 pub(super) fn undefine(m: &mut Machine, code: &str, rest: &str) {
@@ -550,6 +581,9 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
     match id.and_then(|id| run::function(m, id, bytecode, span)) {
         Some(tokens) => m.push_tokens(Rc::from(tokens)),
         None => {
+            if let Some((text, (file, ..))) = id.and_then(|id| run::origin(m, id, bytecode)) {
+                may_have_run(m, by, &text, Some(&file), span);
+            }
             m.note_gap("lua-function", by, span);
             m.widen_mode(true);
             let unknown = m.unknown_text(Unk::Any, span);

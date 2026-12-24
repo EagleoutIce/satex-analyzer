@@ -7,6 +7,7 @@ use crate::engine::builtins::{CodeTable, Cond, Deferred, Prefix, Primitive, Spec
 use crate::engine::env::{Binding, join_slot};
 use crate::engine::tex::{ParamItem, RegKind};
 use crate::engine::value::Value;
+use crate::plugins::lua::{Key, Set};
 use std::borrow::Cow;
 
 /// A code table, `None` where not known, and the character and value set there.
@@ -141,13 +142,55 @@ impl<'a> Machine<'a> {
     /// The unknown token at `at` stands for what a cut dropped from an expanded text ([`Machine::may_run_dropped`]).
     pub(super) fn keep_dropped_text(&mut self, at: Span) {
         let text = std::mem::take(&mut self.scratch.dropped_text);
-        if !text.iter().any(|t| t.cs().is_some()) {
+        self.may_stand_for(at, vec![text]);
+    }
+
+    /// The unknown token at `at` may stand for any of `texts`: they run where it does.
+    pub(crate) fn may_stand_for(&mut self, at: Span, texts: Vec<Vec<Token>>) {
+        for text in texts.into_iter().filter(|text| text.iter().any(|t| t.cs().is_some())) {
+            let known = self.scratch.cut_texts.entry(at).or_default();
+            if !known.iter().any(|t| super::explore::same_text(t, &text)) {
+                known.push(text);
+            }
+        }
+    }
+
+    /// Lua that did not run to its end may have set these: each holds any value of its kind from here on.
+    pub(crate) fn lua_may_have_set(&mut self, sets: &[Set], by: Sym, span: Span) {
+        if sets.is_empty() {
             return;
         }
-        let texts = self.scratch.cut_texts.entry(at).or_default();
-        if !texts.iter().any(|t| super::explore::same_text(t, &text)) {
-            texts.push(text);
+        let mut fx = Effects { left: 1, ..Effects::default() };
+        for set in sets {
+            match set {
+                Set::Register(kind, None) => fx.register(self, *kind, None),
+                Set::Register(kind, Some(Key::Number(n))) => fx.register(self, *kind, Some(*n)),
+                Set::Register(kind, Some(Key::Name(name))) => {
+                    let sym = self.intern_named(name);
+                    match self.env.meaning(sym) {
+                        Meaning::Register(k, _) if k == *kind => {
+                            let reg = self.storage(sym);
+                            fx.regs.push((reg, k));
+                        }
+                        // `\newbox` makes a `\chardef`.
+                        Meaning::Register(RegKind::Char, n) if *kind == RegKind::Box => {
+                            fx.boxes.push(Some(i64::from(n)));
+                        }
+                        Meaning::Unknown => fx.register(self, *kind, None),
+                        // LuaTeX: "incorrect register".
+                        _ => {}
+                    }
+                }
+                Set::Parameter(name) => {
+                    let sym = self.intern_named(name);
+                    if self.env.meaning(sym).prim().is_some_and(Primitive::is_parameter) {
+                        fx.params.push((sym, true));
+                    }
+                }
+                Set::Codes(table) => fx.codes.push((*table, (None, None))),
+            }
         }
+        self.join_effects(fx, by, "Lua that did not run to its end", span);
     }
 
     /// Unknown text runs at `span`: what a cut dropped from it may run. Whether a cut dropped any.

@@ -1820,11 +1820,36 @@ impl Machine<'_> {
     }
 
     /// Where `\fontid` counts it: the how-manyth font loaded (`None`: not known).
-    fn font_order(&mut self, font: u32) -> Option<u32> {
+    pub(crate) fn font_order(&mut self, font: u32) -> Option<u32> {
         match font {
             0 => Some(0),
             _ => u32::try_from(self.font_field(font, "order").as_int()?).ok(),
         }
+    }
+
+    /// Whether luaotfload finds a script, a language of it, and a feature of that in the `k`th font loaded
+    /// (luaotfload-auxiliary.lua, `provides_script`, `provides_language`, `provides_feature`): `None` where that is not
+    /// known, as for a font that may be one of several faces that differ in it.
+    pub(crate) fn font_provides(&mut self, k: i64, asked: &[String]) -> Option<bool> {
+        let font = u32::try_from(self.engine_int(&format!("fontat.{k}"))?).ok()?;
+        // A TFM font has no tables.
+        if self.font_native(font) == Some(false) {
+            return Some(false);
+        }
+        let name = self.font_name(font).filter(|_| self.luaotfload_font(font))?;
+        // HarfBuzz (`mode=harf`) answers for the default language where it lacks the one asked. A collection's face is
+        // not told apart.
+        let read = !name.contains("mode=") || name.contains("mode=node") || name.contains("mode=base");
+        if !read || name.to_lowercase().contains(".ttc") {
+            return None;
+        }
+        let faces = match name.starts_with('[') {
+            true => vec![self.native_file(&name)?],
+            false => self.named_faces(font).iter().map(|face| face.map().clone()).collect(),
+        };
+        let mut answers = faces.iter().map(|face| face.provides(asked));
+        let first = answers.next()??;
+        answers.all(|answer| answer == Some(first)).then_some(first)
     }
 
     /// Whether a font has number `font`.

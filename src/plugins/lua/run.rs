@@ -25,6 +25,7 @@ use crate::engine::value::Value;
 use crate::util::digest::Digest;
 use mlua::chunk::ChunkMode;
 
+use super::reach::{Source, Sources};
 use super::{Module, Print};
 
 type R<T> = mlua::Result<T>;
@@ -163,6 +164,8 @@ struct Shared {
     dispatch: RefCell<Vec<mlua::Function>>,
     /// The chunks that hold a function, which may run and stop later: `[\directlua ⟨index⟩]`.
     chunks: RefCell<Vec<Rc<str>>>,
+    /// The files and kept chunks as [`super::reach`] reads them, by name.
+    sources: RefCell<crate::fixed::HashMap<String, Rc<Source>>>,
     /// The runs that made the state, in order: a fresh one that runs them again stands where this one does.
     runs: RefCell<Vec<Rc<LuaRun>>>,
     /// How many runs there were, with those that left the state as it was.
@@ -262,6 +265,63 @@ fn source_text(lua: &State, name: &str) -> Option<String> {
         }
         None => crate::project::overlay::read_to_string(name.as_ref()).ok(),
     }
+}
+
+/// What Lua `text` that did not run may reach: the files read, the chunks kept, and `home`, the one it stands in.
+pub(super) fn sources(m: &mut Machine, text: &str, home: Option<&str>) -> Sources {
+    // A chunk that holds a function is kept, so a state is made for it.
+    let lua = if text.contains("function") { state(m) } else { m.lua.state.clone() };
+    let mut names: Vec<String> = m.lua.files().iter().map(|f| f.display().to_string()).collect();
+    let mut loaded = crate::fixed::HashSet::default();
+    if let Some(lua) = &lua {
+        if home.is_none() {
+            chunk_name(lua, text);
+        }
+        let kept = lua.app_data_ref::<Shared>().map_or(0, |shared| shared.chunks.borrow().len());
+        names.extend((0..kept).map(|k| format!("{CHUNK} {k}]")));
+        let done = || lua.globals().raw_get::<Table>("package")?.raw_get::<Table>("loaded");
+        if in_step(m)
+            && let Ok(done) = done()
+        {
+            // One cut short holds the unknown value.
+            let whole = done.pairs::<String, LV>().filter_map(Result::ok).filter(|(_, v)| !is_unknown(v));
+            loaded.extend(whole.map(|(name, _)| name));
+        }
+    }
+    if let Some(home) = home {
+        names.retain(|name| name != home);
+        names.insert(0, home.to_string());
+    }
+    let read = |name: String| {
+        let shared = lua.as_ref().and_then(|lua| lua.app_data_ref::<Shared>());
+        if let Some(source) = shared.as_ref().and_then(|shared| shared.sources.borrow().get(&name).cloned()) {
+            return Some((name, source));
+        }
+        let text = match &lua {
+            Some(lua) => source_text(lua, &name)?,
+            None => crate::project::overlay::read_to_string(name.as_ref()).ok()?,
+        };
+        let source = Rc::new(Source::read(&text));
+        if let Some(shared) = shared {
+            shared.sources.borrow_mut().insert(name.clone(), source.clone());
+        }
+        Some((name, source))
+    };
+    let mut all = vec![(String::new(), Rc::new(Source::read(text)))];
+    all.extend(names.into_iter().filter_map(read));
+    Sources { all, home: home.is_some(), loaded }
+}
+
+/// What LuaTeX has: its globals and the fields of its libraries.
+const FIELDS: &str = include_str!("../../data/luatex-fields.txt");
+
+/// Whether LuaTeX's own `library` has `field`.
+pub(super) fn library(library: &str, field: &str) -> bool {
+    static KNOWN: std::sync::LazyLock<std::collections::BTreeSet<(&str, &str)>> = std::sync::LazyLock::new(|| {
+        let fields = FIELDS.lines().filter_map(|line| line.strip_prefix("F ")?.split_once(' '));
+        fields.map(|(library, rest)| (library, rest.split(' ').next().unwrap_or(rest))).collect()
+    });
+    KNOWN.contains(&(library, field))
 }
 
 /// The name that holds, per path, the last Lua run of that path: a hash of every run before it, its text and what its
@@ -419,6 +479,9 @@ const OPS: &[(&str, Op)] = &[
     ("satex.program", program),
     ("satex.file", file),
     ("satex.note", note),
+    ("satex.parameter_set", parameter_set),
+    ("satex.font_provides", font_provides),
+    ("font.id", font_id),
     ("token.scan_string", scan_string),
     ("token.scan_argument", scan_argument),
     ("token.scan_int", scan_int),
@@ -547,7 +610,7 @@ fn new_state(memory: u64, steps: u64) -> R<State> {
     }
     let satex: Table = libraries.get("satex")?;
     satex.set("marker", marker(&lua)?)?;
-    satex.set("fields", include_str!("../../data/luatex-fields.txt"))?;
+    satex.set("fields", FIELDS)?;
     let stop = lua.create_function(|lua, ()| -> R<()> { unknown(lua) })?;
     satex.set("file_of", file_of(&lua, &stop)?)?;
     satex.set("unknown", stop)?;
@@ -1187,6 +1250,16 @@ fn functions(lua: &State, bytecode: bool) -> R<Table> {
     }
 }
 
+/// The text of the function at `id`, and where it stands: its file or kept chunk, its first and its last line.
+pub(super) fn origin(m: &mut Machine, id: i64, bytecode: bool) -> Option<(String, (String, usize, usize))> {
+    let lua = state(m)?;
+    let LV::Function(f) = functions(&lua, bytecode).ok()?.raw_get::<LV>(id).ok()? else { return None };
+    let info = f.info();
+    let name = info.source?.strip_prefix(['@', '='])?.to_string();
+    let (from, to) = (info.line_defined?, info.last_line_defined?);
+    Some((lines(&lua, &name, from, to)?, (name, from, to)))
+}
+
 /// Calls the function at `id` in `lua.get_functions_table()`, as a
 /// command `token.set_lua` made does, with `id` as its argument.
 ///
@@ -1195,19 +1268,7 @@ pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> 
     // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
     // What the function may assign when it stops: its own lines.
-    let origin = state(m).and_then(|lua| {
-        let LV::Function(f) = functions(&lua, bytecode).ok()?.raw_get::<LV>(id).ok()? else { return None };
-        let info = f.info();
-        let source = info.source?;
-        let name = source.strip_prefix(['@', '='])?.to_string();
-        Some((
-            lines(&lua, &name, info.line_defined?, info.last_line_defined?)?,
-            name,
-            info.line_defined?,
-            info.last_line_defined?,
-        ))
-    });
-    let (text, origin) = origin.map(|(text, name, from, to)| (text, (name, from, to))).unzip();
+    let (text, origin) = origin(m, id, bytecode).unzip();
     let what = What::Function(id, bytecode);
     enter(m, span, what.clone(), text, origin, |lua| what.run(lua))
 }
@@ -2011,6 +2072,26 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     }
 }
 
+/// `tex.hsize = v`: a local assignment to an integer or dimension parameter. `false` for a name that is none.
+fn parameter_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    use crate::engine::builtins::Primitive;
+    let LV::String(_) = arg(&args, 0) else { return ret(lua, false) };
+    let name = text(lua, &arg(&args, 0))?;
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    let sym = run.m.intern_named(&name);
+    let meaning = run.m.env.meaning(sym);
+    let value = match (meaning.prim(), arg(&args, 1)) {
+        (Some(Primitive::IntegerParameter), LV::Integer(n)) => Value::Int(n),
+        (Some(Primitive::DimenParameter), LV::Integer(n)) => Value::Dimen(n),
+        (Some(p), _) if p.is_parameter() => return unknown(lua),
+        _ if matches!(meaning, Meaning::Unknown) => return unknown(lua),
+        _ => return ret(lua, false),
+    };
+    run.m.assign(sym, value, false, span);
+    ret(lua, true)
+}
+
 /// The register `tex.count[key]` and relatives name: a number, or the name
 /// of a register control sequence of that kind.
 fn register(run: &mut Run, lua: &State, kind: RegKind, key: &LV) -> R<crate::engine::tex::Sym> {
@@ -2286,6 +2367,30 @@ fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
 fn note<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     deed(&mut run.borrow_mut(), lua, "satex.note", &args);
     ret(lua, ())
+}
+
+/// `font.id(name)`: the number of the font control sequence `name` selects, as `\fontid` counts, -1 for any other name.
+fn font_id<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let name = text(lua, &arg(&args, 0))?;
+    let mut run = run.borrow_mut();
+    let sym = run.m.intern_named(&name);
+    let meaning = run.m.env.meaning(sym);
+    let id = match meaning {
+        _ if matches!(meaning, Meaning::Unknown) || run.m.font_may_be_null(&meaning) => None,
+        Meaning::Primitive(crate::engine::builtins::Primitive::FontIdent(font)) => {
+            run.m.font_order(font).map(i64::from)
+        }
+        _ => Some(-1),
+    };
+    ret(lua, known(lua, id)?)
+}
+
+/// `satex.font_provides(id, script [, language [, feature]])`: what luaotfload answers of the font's file.
+fn font_provides<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let id = int(lua, &arg(&args, 0))?;
+    let asked: Vec<String> = args.iter().skip(1).map(|v| text(lua, v)).collect::<R<_>>()?;
+    let answer = run.borrow_mut().m.font_provides(id, &asked);
+    ret(lua, known(lua, answer)?)
 }
 
 /// `satex.file(function, name)`: Lua writes, moves or removes a file, which holds unknown text from here on. Whether a

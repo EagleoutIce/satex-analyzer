@@ -109,14 +109,19 @@ package.searchers = {
     return function(...) return within(file, f, ...) end, path
   end,
 }
+local starts = {}
 function require(name)
   local loaded = package.loaded
   if loaded[name] ~= nil then return loaded[name] end
   for _, searcher in ipairs(package.searchers) do
     local loader, data = searcher(name)
     if type(loader) == "function" then
-      local r = loader(name, data)
+      local ok, r = rawpcall(loader, name, data)
+      -- LuaTeX loads the module satex could not run to its end.
+      if not ok and is_unknown(r) then loaded[name] = marker end
+      if not ok then error(r, 0) end
       if r ~= nil then loaded[name] = r elseif loaded[name] == nil then loaded[name] = true end
+      if starts[name] then starts[name]() end
       return loaded[name]
     end
   end
@@ -169,12 +174,17 @@ t.runtoks = function(f)
   satex.capture(false)
   if not r[1] then error(r[2], 0) end
 end
-tex = setmetatable(t, { __index = function(_, k) return satex.tex_index(k) end })
+tex = setmetatable(t, {
+  __index = function(_, k) return satex.tex_index(k) end,
+  __newindex = function(self, k, v) if not satex.parameter_set(k, v) then rawset(self, k, v) end end,
+})
 
 texio = partly({ write = function() end, write_nl = function() end }, "texio")
 lua = partly({ get_functions_table = function() return satex.functions end,
   newtable = function() return {} end, bytecode = {}, name = {},
   version = "Lua 5.3" }, "lua")
+lua.setbytecode, lua.getbytecode = function(n, f) lua.bytecode[n] = f end, function(n) return lua.bytecode[n] end
+font = partly({ id = libs.font.id }, "font")
 kpse = partly({ find_file = libs.kpse.find_file }, "kpse")
 lfs = partly({
   attributes = libs.lfs.attributes,
@@ -199,14 +209,19 @@ for _, n in ipairs {
   "finish_pdffile", "finish_pdfpage", "start_file", "stop_file", "call_edit", "finish_synctex",
   "input_level_string", "page_order_index",
 } do harmless[n] = true end
-local registered, numbers, count = {}, {}, 0
+local registered, numbers = {}, inverse("callback.register")
 callback = partly({
   register = function(name, f)
-    if type(f) == "function" then satex.note("callback", name) end
+    local number = numbers[name]
+    if not number then return nil, "No such callback exists." end
+    -- Before anything that ends the run: `find` tells of it.
+    registered[name] = marker
+    local ty = type(f)
+    if ty ~= "function" and f then unknown() end
+    registered[name] = f
+    if ty == "function" then satex.note("callback", name) end
     if not harmless[name] then unknown() end
-    registered[name] = f or nil
-    if not numbers[name] then count = count + 1 numbers[name] = count end
-    return numbers[name]
+    return number
   end,
   find = function(name) return registered[name] end,
 }, "callback")
@@ -279,11 +294,20 @@ node = partly({
 }, "node")
 
 -- The clock is unknown.
-os = partly({ date = libs.os.date, gettimeofday = function() return marker end,
+local env
+env = partly({ date = libs.os.date, gettimeofday = function() return marker end,
   clock = function() return marker end, time = function() return marker end,
   execute = function(command) if command ~= nil then satex.program("os.execute", command) end return marker end,
   spawn = runs("os.spawn"), exec = runs("os.exec"), kpsepopen = runs("os.kpsepopen"),
-  remove = changes("os.remove"), rename = changes("os.rename") }, "os")
+  remove = changes("os.remove"), rename = changes("os.rename"),
+  setenv = function(name, value)
+    -- Nothing under the restricted shell escape.
+    if status.shell_escape ~= 1 then return end
+    local get = env.getenv
+    env.getenv = function(n) if n == name then return value or nil end return get(n) end
+    return true
+  end }, "os")
+os = env
 for _, n in ipairs { "mkdir", "mkdirp", "rmdir", "touch", "link" } do lfs[n] = changes("lfs." .. n) end
 
 -- Every other library LuaTeX has, with what satex lacks of it; LuaHBTeX's
@@ -300,6 +324,35 @@ for name in pairs(fields) do
 end
 for name, ty in pairs(globals) do
   if ty == "table" and not harfbuzz[name] then package.loaded[name] = rawget(_G, name) end
+end
+
+-- `luaotfload.main`, which LuaLaTeX's `\everyjob` calls, starts the font loader: fonts and shaping are satex's own
+-- (native.rs). What Lua and TeX see of it, from TeX Live 2026: the attributes it takes, its callbacks, and what a
+-- package asks it of a font. The rest is unknown.
+local function unknown_fields(t) return setmetatable(t, { __index = function() unknown() end }) end
+function starts.luaotfload()
+  local loader = rawget(_G, "luaotfload")
+  if type(loader) ~= "table" then return end
+  loader.main = function()
+    if rawget(loader, "aux") then return end
+    for _, name in ipairs { "luaotfload@noligature", "luaotfload_color_attribute", "luaotfload.letterspace_done" } do
+      luatexbase.new_attribute(name)
+    end
+    for _, name in ipairs {
+      "define_font", "find_opentype_file", "find_truetype_file", "finish_pdffile", "glyph_info", "glyph_stream_provider",
+      "hpack_filter", "input_level_string", "post_linebreak_filter", "pre_linebreak_filter", "wrapup_run",
+    } do registered[name] = marker end
+    for _, name in ipairs { "fonts", "nodes" } do
+      if rawget(_G, name) == nil then rawset(_G, name, marker) end
+    end
+    local provides = satex.font_provides
+    loader.aux = unknown_fields {
+      provides_script = function(id, script) return provides(id, script) end,
+      provides_language = function(id, script, language) return provides(id, script, language) end,
+      provides_feature = function(id, script, language, feature) return provides(id, script, language, feature) end,
+    }
+    unknown_fields(loader)
+  end
 end
 
 -- A global no run satex finished may have set is unknown.

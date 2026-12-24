@@ -99,6 +99,32 @@ impl CharMap {
         face.and_then(|f| f.glyph_index_by_name(name)).map_or(0, |g| g.0.into())
     }
 
+    /// Whether luaotfload finds the script `asked` names, then a language of it, then a feature of that, as it reads
+    /// `GSUB` and `GPOS`: by lowercase tag, `dflt` for the default language, and a language system with no feature
+    /// counts for none. `None` where luaotfload may have more than the tables (fontloader-font-dsp.lua,
+    /// luaotfload-features.lua).
+    pub fn provides(&self, asked: &[String]) -> Option<bool> {
+        fn tag(tag: u32) -> String {
+            String::from_utf8_lossy(&tag.to_be_bytes()).trim_end().to_lowercase()
+        }
+        let script = asked.first()?.to_lowercase();
+        let language = asked.get(1).map(|l| l.to_lowercase());
+        // `+smcp`, `smcp=1`
+        let feature = asked.get(2).map(|f| f.strip_prefix(['+', '-']).unwrap_or(f).split('=').next().unwrap_or(f));
+        let mut systems = self.layout.iter().flatten().filter(|s| tag(s.tag) == script).flat_map(|s| {
+            let default = s.default.iter().map(|features| ("dflt".to_string(), features));
+            default.chain(s.languages.iter().map(|(language, features)| (tag(*language), features)))
+        });
+        let found = systems.any(|(l, features)| {
+            language.as_ref().is_none_or(|asked| l == *asked)
+                && feature.map_or(!features.is_empty(), |f| features.iter().any(|&t| tag(t) == f))
+        });
+        // A `kern` table counts as a feature of the default script, and luaotfload adds features of its own.
+        let kern = || self.face().is_none_or(|f| f.raw_face().table(ttf_parser::Tag::from_bytes(b"kern")).is_some());
+        let added = matches!(feature, Some("tlig" | "trep" | "anum" | "rot13" | "!!??")) || script == "dflt" && kern();
+        (found || !added).then_some(found)
+    }
+
     /// The font file's tables.
     pub fn face(&self) -> Option<ttf_parser::Face<'_>> {
         ttf_parser::Face::parse(&self.data, 0).ok()

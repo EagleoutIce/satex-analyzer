@@ -6429,6 +6429,41 @@ fn a_lualatex_register_allocation_stays_known() {
     assert_eq!(body(&analyze(source), "probe"), "7");
 }
 
+/// Intuition: fontspec asks luaotfload whether a font has a script or a feature, and unicode-math reads from the answer
+/// which font is the main math font. The font file on disk says it. `lualatex` (TeX Live 2026) prints
+/// `yesnoyes\attribute4,TU` and no warning. Bugs pinned: SaTeX had no `luaotfload.aux`, so the flag the answer sets kept
+/// its old value as exact and each query was "no", and the three attributes luaotfload takes were not counted, so a
+/// package's first one had number 1.
+#[test]
+fn luaotfload_answers_what_a_font_provides() {
+    if !installed()
+        || !crate::support::installed_file_has("latinmodern-math.otf", "")
+        || !crate::support::installed_file_has("texgyrepagella-math.otf", "")
+    {
+        return;
+    }
+    let analysis = analyze(
+        r"% !TeX program = lualatex
+\documentclass{article}
+\usepackage{unicode-math}
+\setmathfont{latinmodern-math.otf}
+\setmathfont[range=\mathbb]{texgyrepagella-math.otf}
+\newattribute\probe
+\begin{document}
+\ExplSyntaxOn
+\edef\main{\bool_if:NTF \g__um_main_font_defined_bool{yes}{no}}
+\fontspec{texgyrepagella-regular.otf}
+\fontspec_if_script:nTF{latn}{\def\latin{yes}}{\def\latin{no}}
+\fontspec_if_script:nTF{math}{\def\math{yes}}{\def\math{no}}
+\fontspec_if_feature:nTF{+smcp}{\def\caps{yes}}{\def\caps{no}}
+\ExplSyntaxOff
+\edef\out{\main,\latin,\math,\caps,\meaning\probe,\encodingdefault}
+\end{document}
+",
+    );
+    assert_eq!(body(&analysis, "out"), r"yes,yes,no,yes,\attribute4,TU");
+}
+
 /// Text the preamble sets is the document's error where it stands:
 /// `\everypar`'s `\@nodocument` raises `Missing \begin{document}` at the text,
 /// and a `#` in any mode is "You can't use `macro parameter character #'"

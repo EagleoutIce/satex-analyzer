@@ -129,6 +129,24 @@ fn a_stopped_function_keeps_the_other_globals() {
     assert_ne!(read(&source("n=tex.getbox(1).width"), r"\directlua{tex.sprint(n)}"), "1");
 }
 
+/// A chunk satex stops has still told LuaTeX what it told it before: a callback registered is found, by the engine's
+/// own number, and a parameter set through `tex` is TeX's. Bugs pinned:
+/// `callback.register` ended the run before it kept the name, so `callback.find` gave nil as sure, its numbers
+/// counted from 1, and `tex.hsize = 65536` wrote a Lua field and left `\hsize`.
+#[test]
+fn what_lua_told_the_engine_is_kept() {
+    let found = r#"\directlua{tex.sprint(tostring(callback.find("process_jobname")))}"#;
+    let register = r#"\directlua{callback.register("process_jobname", function(n) return n end)}"#;
+    assert_ne!(read(register, found), "nil");
+    reads(&[
+        ("", found, "nil"),
+        ("", r#"\directlua{tex.sprint(callback.register("wrapup_run", nil))}"#, "69"),
+        ("", r#"\directlua{tex.sprint(select(2, callback.register("x", nil)))}"#, "No such callback exists."),
+        (r"\directlua{tex.hsize = 65536}", r"\the\hsize", "1.0pt"),
+        (r"", r#"\directlua{lua.setbytecode(9, function() tex.sprint("b") end) lua.bytecode[9]()}"#, "b"),
+    ]);
+}
+
 /// LuaTeX leaves each `\par` out of the string it hands Lua, so a chunk may hold blank lines, and
 /// `\luaescapestring` keeps it. Bug: luatexbase.sty's chunk with blank lines was a syntax error, the names it
 /// assigns became unknown, `require` with them, and the run broke at `\begin{document}`.
