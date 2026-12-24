@@ -322,6 +322,46 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
 }
 
+/// A chapter opened alone is offered what its root's text loads, before any run, under the root's name, where the page
+/// looks. Bug pinned: its own text loads nothing, so the page had the kernel's names only.
+#[test]
+fn gui_names_a_chapter_by_its_root_before_a_run() {
+    if !crate::support::installed() {
+        return;
+    }
+    let main = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\input{part}\n\\end{document}\n";
+    let gui = Gui::start("chapter", &[("main.tex", main), ("part.tex", "text\n")]);
+    let reset = serde_json::json!({ "args": [], "cwd": gui.dir });
+    gui.page("POST", "/__satex/lsp/reset?s=t", &reset.to_string());
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    let uri = format!("file://{}", gui.dir.join("part.tex").to_string_lossy());
+    let doc = serde_json::json!({ "uri": uri, "languageId": "latex", "version": 1, "text": "text\n" });
+    let open =
+        serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } });
+    let unread = |out: Vec<serde_json::Value>| {
+        out.into_iter().find(|m| m["method"] == "satex/names" && m["params"]["unread"] == true)
+    };
+    let mut sent = unread(gui.lsp(open));
+    // natively another thread builds the index: the next edit asks again
+    let since = std::time::Instant::now();
+    for version in 2.. {
+        if sent.is_some() || since.elapsed().as_secs() > 60 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let params = serde_json::json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": format!("text {version}\n") }] });
+        sent = unread(
+            gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": params })),
+        );
+    }
+    let sent = sent.expect("names before a run");
+    assert!(sent["params"]["file"].as_str().is_some_and(|f| f.ends_with("main.tex")), "{}", sent["params"]["file"]);
+    let records = sent["params"]["records"].as_array().unwrap();
+    for name in ["\\subsection", "\\includegraphics"] {
+        assert!(records.iter().any(|r| r["name"] == name && r["load"] == false), "{name}");
+    }
+}
+
 /// The arguments of the names offered first reach the page: not with the run's findings, whose names go out at once,
 /// but in the round `satex/more` asks for once the page is quiet. Bug pinned: the server of one thread never did its
 /// idle work, so `\\includegraphics` and `\\subsection` were written without braces in the browser alone.

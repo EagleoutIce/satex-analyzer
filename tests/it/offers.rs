@@ -718,7 +718,8 @@ fn the_text_brings_its_names_before_a_run() {
     let bare = names(&blank, Some(("main.tex", "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n")));
     let color = find(&bare, "\\textcolor").expect("offered with its load");
     assert_eq!((field(&color, "package").as_deref(), color.get("load")), (Some("xcolor"), Some(&true.into())));
-    assert!(find(&bare, "\\chapter").is_none(), "another class's own");
+    let chapter = find(&bare, "\\chapter").expect("offered with its class");
+    assert_eq!((field(&chapter, "class").as_deref(), chapter.get("load")), (Some("book"), None));
     let brought: Vec<_> = before.iter().filter(|r| r.get("load") == Some(&false.into())).collect();
     let (mut gone, mut wrong) = (Vec::new(), Vec::new());
     for row in &brought {
@@ -736,4 +737,19 @@ fn the_text_brings_its_names_before_a_run() {
     eprintln!("{} names brought, {} not in force after the run: {gone:?}", brought.len(), gone.len());
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert!(gone.len() * 10 < brought.len(), "{} of {} taken back: {gone:?}", gone.len(), brought.len());
+}
+
+/// What only another class has is offered after every other name, its class said and no package loaded. Bug pinned:
+/// `\\chapte` in an article offered `\\chapter` with `\\usepackage{book}`.
+#[test]
+fn a_name_of_another_class_comes_last_with_its_class() {
+    if !support::installed() {
+        return;
+    }
+    let items = ask("class", &document(""), &document(""), "\\chapte", "");
+    let item = items.iter().find(|i| i.label == "chapter").expect("offered");
+    assert_eq!((item.detail.as_deref(), &item.additional_text_edits), (Some("(book class)"), &None));
+    let classes = |i: &&CompletionItem| i.data.as_ref().is_some_and(|d| d.get("class").is_some());
+    let last = listed(items.iter().filter(classes).cloned().collect());
+    assert!(!last.is_empty() && listed(items.clone()).ends_with(&last), "{:?}", listed(items));
 }

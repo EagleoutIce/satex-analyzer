@@ -817,7 +817,10 @@ pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
 /// The package to offer for `name` of `package`: one that has all of it and is loaded more (xcolor for color, not amstex
 /// for amsfonts), else the one it is a part of ([`whole_package`]).
 pub fn package_instead(analysis: &Analysis, package: &str, name: &str) -> Option<String> {
-    let index = exports(analysis)?;
+    instead(&exports(analysis)?, package, name)
+}
+
+fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -> Option<String> {
     let loads = |p: &str| index.load_count(&format!("{p}.sty"));
     let wider = index.wider(package, name).into_iter().find(|p| loads(p) > loads(package));
     wider.or_else(|| index.whole(package).map(str::to_string))
@@ -1194,31 +1197,63 @@ pub fn offered<K: Ord>(
     let Some(index) = exports(analysis) else { return Vec::new() };
     let mut names = index.named(keep, env);
     names.sort_by_cached_key(|n| (rank(n), std::cmp::Reverse(index.fame(n)), n.len(), n.clone()));
-    names.into_iter().filter_map(|n| Some((n.clone(), package_of(analysis, &n)?))).take(n).collect()
+    names.into_iter().filter_map(|n| Some((n.clone(), package_of(&index, &n)?))).take(n).collect()
 }
 
 /// The package to load for `name`: xcolor, not color, for `\\textcolor`, graphicx, not graphics, for
 /// `\\includegraphics` ([`package_instead`]), as the fix of `undefined-control-sequence` picks it.
-pub fn package_of(analysis: &Analysis, name: &str) -> Option<String> {
-    let index = exports(analysis)?;
+fn package_of(index: &crate::caches::exports::Exports, name: &str) -> Option<String> {
     let package = index.package_for(name)?;
-    Some(package_instead(analysis, &package, name).unwrap_or(package))
+    Some(instead(index, &package, name).unwrap_or(package))
+}
+
+/// The names `keep` takes that only a class not loaded has, the `n` best as in [`offered`], each with that class
+/// ([`crate::caches::exports::Exports::class_for`]).
+pub fn offered_classes<K: Ord>(
+    analysis: &Analysis,
+    keep: impl Fn(&str) -> bool,
+    env: bool,
+    rank: impl Fn(&str) -> K,
+    n: usize,
+) -> Vec<crate::caches::exports::Brought> {
+    let Some(index) = exports(analysis) else { return Vec::new() };
+    let mut names = index.classed(keep, env);
+    let used = |c: &str| std::cmp::Reverse(index.load_count(&format!("{c}.cls")));
+    names.sort_by_cached_key(|(n, c)| (rank(n), used(c), n.len(), n.clone()));
+    names.truncate(n);
+    names.into_iter().map(|(name, class)| of_class(&index, name, class)).collect()
+}
+
+fn of_class(index: &crate::caches::exports::Exports, name: String, class: String) -> crate::caches::exports::Brought {
+    let args = index.arguments_in(&name, &format!("{class}.cls")).map(str::to_string);
+    crate::caches::exports::Brought { name, package: class, args }
 }
 
 /// Of the names in `completion.common`, those the run did not define and `known` does not hold, each with the package
-/// to load for it: what authors type most, offered though not loaded. No environments: they are typed in `\\begin{`. No
-/// class's own names (`\\chapter`): another class has them, not a package.
-pub fn common_unloaded(analysis: &Analysis, known: impl Fn(&str) -> bool) -> Vec<(String, String)> {
-    let Some(index) = exports(analysis) else { return Vec::new() };
+/// to load for it, then those of a class (`\\chapter`): what authors type most, offered though not loaded. No
+/// environments: they are typed in `\\begin{`.
+pub fn common_unloaded(analysis: &Analysis, known: impl Fn(&str) -> bool) -> [Vec<crate::caches::exports::Brought>; 2] {
     let undefined = |n: &str| {
         let sym = analysis.interner.lookup(n);
         sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
     };
     let common = analysis.settings.conventions.completion.common.iter();
-    let new = common.filter(|n| undefined(n) && !known(n) && !index.defined(&format!("end{n}")));
-    let found = new.filter_map(|n| Some((n.clone(), package_of(analysis, n)?)));
-    let found = found.filter(|(n, p)| !index.of_class(n, p));
-    compatible(analysis, found.filter(|(_, p)| !loaded(analysis, p)).collect())
+    let mut names: Vec<String> = common.filter(|n| undefined(n) && !known(n)).cloned().collect();
+    if names.is_empty() {
+        return Default::default();
+    }
+    let ends: Vec<String> = names.iter().map(|n| format!("end{n}")).collect();
+    let asked: Vec<String> = names.iter().chain(&ends).cloned().collect();
+    let Some(index) = exports_for(analysis, &[], &asked) else { return Default::default() };
+    names.retain(|n| !index.defined(&format!("end{n}")));
+    let found = names.iter().filter_map(|n| Some((n.clone(), package_of(&index, n)?)));
+    let found = compatible(analysis, found.filter(|(_, p)| !loaded(analysis, p)).collect());
+    let packages = found.into_iter().map(|(name, package)| {
+        let args = index.arguments(&name, &package).map(str::to_string);
+        crate::caches::exports::Brought { name, package, args }
+    });
+    let classes = names.iter().filter_map(|n| Some(of_class(&index, n.clone(), index.class_for(n)?)));
+    [packages.collect(), classes.collect()]
 }
 
 /// `names` with their packages, those left out that the tagging status calls incompatible while tagging is active.
@@ -1254,6 +1289,7 @@ pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>,
             let package = file.trim_end_matches(".sty");
             let args = match name.strip_prefix('=').filter(|n| !n.is_empty()) {
                 Some(name) => e.arguments_in(name, &file),
+                None if file.ends_with(".cls") => e.arguments_in(&name, &file),
                 None => e.arguments(&name, package),
             };
             let args = args.map(str::to_string);
@@ -1305,7 +1341,7 @@ pub fn brought(
     if files.is_empty() {
         return Vec::new();
     }
-    exports(analysis).map(|e| e.brought(&files, keep, env)).unwrap_or_default()
+    exports_for(analysis, &files, &[]).map(|e| e.brought(&files, keep, env)).unwrap_or_default()
 }
 
 /// The arguments `name` reads as `package` defines it, as letters ([`crate::caches::exports::Exports::arguments`]).
@@ -1447,6 +1483,37 @@ pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::cache
         })
     };
     Some(index(analysis).get_or_init(build).clone())
+}
+
+/// The index for what loads of `files` bring and which file `names` are of: the whole one where it is there, else the
+/// shipped lines that say this ([`crate::caches::exports::Exports::of_part`]), kept for the next run. The whole takes a
+/// tenth of a second in a browser: it waits for a name typed or a quiet page.
+fn exports_for(
+    analysis: &Analysis,
+    files: &[String],
+    names: &[String],
+) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
+    type Part = (u64, Vec<String>, Vec<String>, std::sync::Arc<crate::caches::exports::Exports>);
+    static PARTS: std::sync::Mutex<Vec<Part>> = std::sync::Mutex::new(Vec::new());
+    /// One for a document's loads, one for the common names it lacks, for two documents.
+    const KEPT: usize = 4;
+    let Some(bundle) = analysis.distribution.bundle.as_ref().filter(|_| index(analysis).get().is_none()) else {
+        return exports(analysis);
+    };
+    let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
+    if let Some((.., part)) =
+        crate::util::lock(&PARTS).iter().find(|(i, f, n, _)| (*i, &f[..], &n[..]) == (id, files, names))
+    {
+        return Some(part.clone());
+    }
+    let Ok(text) = crate::project::overlay::read_to_string(&bundle.join("exports.tsv")) else {
+        return exports(analysis);
+    };
+    let part = std::sync::Arc::new(crate::caches::exports::Exports::of_part(&text, files, names));
+    let mut parts = crate::util::lock(&PARTS);
+    parts.truncate(KEPT - 1);
+    parts.insert(0, (id, files.to_vec(), names.to_vec(), part.clone()));
+    Some(part)
 }
 
 /// Reads the trees `analysis` found; apart from it, so another thread can.

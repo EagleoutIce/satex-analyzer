@@ -17,9 +17,13 @@ const KEPT: usize = 64;
 pub(super) struct Offers {
     /// The engine's last list per document and [`Place::kind`].
     lists: HashMap<(Uri, String), Arc<Vec<CompletionItem>>>,
-    /// The commands in force at the end of a document's last run, the installation's under none.
-    names: HashMap<Option<Uri>, Arc<Vec<String>>>,
+    /// The commands in force at the end of a document's last run, before one those its text brings, the installation's
+    /// under none.
+    names: HashMap<Option<Uri>, Arc<Vec<Name>>>,
 }
+
+/// A command and the arguments it reads ([`crate::queries::query::arg_letters`]), none where not known.
+pub(super) type Name = (String, Option<String>);
 
 /// Where a completion is asked.
 #[derive(Debug, PartialEq)]
@@ -109,8 +113,14 @@ impl Offers {
     }
 
     /// The commands in force at the end of the run that answers for `uri`, or in every document.
-    pub(super) fn named(&mut self, uri: Option<Uri>, names: Arc<Vec<String>>) {
+    pub(super) fn named(&mut self, uri: Option<Uri>, names: Arc<Vec<Name>>) {
         self.names.insert(uri, names);
+    }
+
+    /// The commands the text of `uri` brings, which no run has read: beside those in every document.
+    pub(super) fn unread(&mut self, uri: &Uri, brought: Vec<Name>) {
+        let every = self.names.get(&None).map(|n| n.to_vec()).unwrap_or_default();
+        self.named(Some(uri.clone()), Arc::new(brought.into_iter().chain(every).collect()));
     }
 
     pub(super) fn close(&mut self, uri: &Uri) {
@@ -127,21 +137,28 @@ impl Offers {
         let mut items: Vec<CompletionItem> =
             kept.into_iter().flat_map(|l| l.iter()).filter(|i| place.fits(&i.label)).cloned().collect();
         let mut had: HashSet<String> = items.iter().map(|i| i.label.clone()).collect();
-        let mut names: Vec<&str> = Vec::new();
+        let mut names: Vec<&Name> = Vec::new();
         if place.kind == "\\" {
             let run = self.names.get(&Some(uri.clone())).or_else(|| self.names.get(&None));
-            names = run.into_iter().flat_map(|n| n.iter()).map(String::as_str).collect();
+            names = run.into_iter().flat_map(|n| n.iter()).collect();
             // those that begin with what is typed first
-            names.sort_by_key(|n| (!n.starts_with(&place.typed), *n));
+            names.sort_by_key(|&n| (!n.0.starts_with(&place.typed), &n.0));
         }
         // after the engine's own, whose order says how well they fit
-        for (rank, word) in place.words(text).map(|w| (0, w)).chain(names.into_iter().map(|n| (1, n))) {
+        let args: HashMap<&str, &str> = names.iter().filter_map(|(n, a)| Some((n.as_str(), a.as_deref()?))).collect();
+        let words = place.words(text).map(|w| (0, w)).chain(names.iter().map(|(n, _)| (1, n.as_str())));
+        for (rank, word) in words {
             if items.len() >= SHOWN {
                 break;
             }
             if place.fits(word) && had.insert(word.to_string()) {
                 let sort_text = Some(format!("~{rank}{:04}", items.len()));
-                items.push(CompletionItem { label: word.to_string(), sort_text, ..Default::default() });
+                let mut item = CompletionItem { label: word.to_string(), sort_text, ..Default::default() };
+                let writes = args.get(word).map(|a| super::handlers::letters_snippet(word, a));
+                if let Some(writes) = writes.filter(|w| w != word) {
+                    (item.insert_text, item.insert_text_format) = (Some(writes), Some(InsertTextFormat::SNIPPET));
+                }
+                items.push(item);
             }
         }
         CompletionList { is_incomplete: true, items }
@@ -221,10 +238,16 @@ mod tests {
     fn names_follow_the_run() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
         let mut offers = Offers::default();
-        let names = |n: &[&str]| Arc::new(n.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        let names = |n: &[&str]| Arc::new(n.iter().map(|n| (n.to_string(), None)).collect::<Vec<_>>());
         offers.named(None, names(&["relax", "@relax", "norelax"]));
         assert_eq!(labels(&offers.known(&uri, "\\rel", end("\\rel"))), ["relax", "norelax"]);
         assert_eq!(labels(&offers.known(&uri, "\\@rel", end("\\@rel"))), ["@relax"]);
+        // before its run what its text loads, with the arguments: the bug pinned wrote `\\relate` without its braces
+        offers.unread(&uri, vec![("relate".into(), Some("om".into()))]);
+        let list = offers.known(&uri, "\\rel", end("\\rel"));
+        assert_eq!(labels(&list), ["relate", "relax", "norelax"]);
+        assert_eq!(list.items[0].insert_text.as_deref(), Some("relate{$1}$0"));
+        assert_eq!(list.items[1].insert_text, None);
         offers.named(Some(uri.clone()), names(&["relative"]));
         assert_eq!(labels(&offers.known(&uri, "\\rel", end("\\rel"))), ["relative"]);
     }

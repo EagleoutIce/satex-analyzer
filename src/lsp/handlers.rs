@@ -3427,13 +3427,24 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         it.additional_text_edits = load.map(|l| vec![l]);
         Some(it)
     }));
+    // after every other: what only another class has, with its class said
+    let had: std::collections::HashSet<String> = out.iter().map(|i| i.label.clone()).collect();
+    let left = (cfg.unloaded + brought.len()).saturating_sub(out.len());
+    let keep = |n: &str| spelled(n) && new(n) && !had.contains(n);
+    let classes = crate::linter::shared::offered_classes(analysis, keep, env, rank, left);
+    out.extend(classes.into_iter().enumerate().map(|(i, Brought { name, package: class, args })| {
+        let mut it = made(&name, &class, args.clone(), format!("({class} class)"));
+        it.sort_text = Some(format!("~~{i:04}{name}"));
+        it.data = Some(serde_json::json!({ "class": class, "args": args }));
+        it
+    }));
     out
 }
 
 /// The names a completion offers from, as rows of [`query::scope_lean`]: those in force, or with the text of a document
 /// no run has read (`unread`, its path first) those its class and packages bring (`load` false). With `common`, those
-/// authors type most that no loaded file defines (`load` true: taken, `package` is loaded for them). A name authors type
-/// most has its `prior`, the rank a list gives it.
+/// authors type most that no loaded file defines (`load` true: taken, `package` is loaded for them; `class`: another
+/// class's own, after every other). A name authors type most has its `prior`, the rank a list gives it.
 pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: bool) -> Vec<Record> {
     use crate::linter::shared;
     let cfg = &analysis.settings.conventions.completion;
@@ -3442,16 +3453,23 @@ pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: 
             row.insert("prior".into(), serde_json::json!(prior(analysis, tier, 0, name)));
         }
     };
-    let beside = |b: &Brought, load: bool| {
+    // an index still being built is not waited for
+    let ready = shared::exports_ready(analysis);
+    let beside = |b: &Brought, load: Option<bool>| {
         let mut row = Record::new();
         row.insert("name".into(), serde_json::json!(format!("\\{}", b.name)));
+        b.args.iter().for_each(|a| drop(row.insert("args".into(), serde_json::json!(a))));
+        let Some(load) = load else {
+            row.insert("class".into(), serde_json::json!(b.package));
+            return row;
+        };
         row.insert("package".into(), serde_json::json!(b.package));
         row.insert("load".into(), serde_json::json!(load));
-        b.args.iter().for_each(|a| drop(row.insert("args".into(), serde_json::json!(a))));
         ranked(&b.name, cfg.tiers.package, &mut row);
         row
     };
     let mut rows: Vec<Record> = match unread {
+        Some(_) if !ready => Vec::new(),
         Some((path, text)) => {
             let sources = Sources::default();
             sources.open(path, text);
@@ -3461,7 +3479,7 @@ pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: 
                     && n.chars().all(|c| c.is_ascii_alphabetic())
                     && sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
             };
-            shared::brought(analysis, &sources, new, false).iter().map(|b| beside(b, false)).collect()
+            shared::brought(analysis, &sources, new, false).iter().map(|b| beside(b, Some(false))).collect()
         }
         None => query::scope_lean(analysis, false),
     };
@@ -3477,21 +3495,19 @@ pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: 
             ranked(&name, tier, row);
         }
     }
-    // an index still being built is not waited for
-    if common && shared::exports_ready(analysis) {
+    if common && ready {
         let known: std::collections::HashSet<String> =
             rows.iter().filter_map(|r| Some(r.get("name")?.as_str()?.trim_start_matches('\\').to_string())).collect();
-        for (name, package) in shared::common_unloaded(analysis, |n| known.contains(n)) {
-            let args = shared::export_arguments(analysis, &name, &package);
-            rows.push(beside(&Brought { name, package, args }, true));
-        }
+        let [packages, classes] = shared::common_unloaded(analysis, |n| known.contains(n));
+        rows.extend(packages.iter().map(|b| beside(b, Some(true))));
+        rows.extend(classes.iter().map(|b| beside(b, None)));
     }
     rows
 }
 
 /// A command's insertion from the letters of its arguments ([`query::arg_letters`]): the name and a field for each
 /// mandatory one.
-fn letters_snippet(name: &str, args: &str) -> String {
+pub(super) fn letters_snippet(name: &str, args: &str) -> String {
     let fields: String = (1..=args.matches('m').count()).map(|i| format!("{{${i}}}")).collect();
     let end = if fields.is_empty() { "" } else { "$0" };
     format!("{name}{fields}{end}")

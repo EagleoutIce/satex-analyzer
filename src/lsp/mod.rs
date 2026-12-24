@@ -1315,8 +1315,10 @@ struct Engine {
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
     /// Per root (empty: no document), a hash of the names last sent ([`NAMES`]).
     named: HashMap<PathBuf, u64>,
-    /// Per document no run has read, what its preamble loads as its names were last sent ([`Self::send_unread`]).
+    /// Per document no run has read, what its root's preamble loads as its names were last sent ([`Self::send_unread`]).
     unread: HashMap<PathBuf, Vec<String>>,
+    /// Such documents with their root and its text whose names wait for the index a thread builds.
+    unnamed: Vec<(Uri, PathBuf, String)>,
 }
 
 impl EngineMsg {
@@ -1404,6 +1406,7 @@ impl Engine {
             lints: HashMap::default(),
             named: HashMap::default(),
             unread: HashMap::default(),
+            unnamed: Vec::new(),
         };
         engine.cfg = engine.settled_on(cfg.clone());
         engine
@@ -1619,7 +1622,8 @@ impl Engine {
 
     /// The names in force in `analysis`, for the completions that do not wait ([`offers`]): of the documents it answers
     /// for, or of every document where none does (the installation's). The page keeps its own ([`Self::send_names`]).
-    fn keep_names(&self, analysis: &Analysis) {
+    /// `told`: with the arguments their calls read, in idle time.
+    fn keep_names(&self, analysis: &Analysis, told: bool) {
         if self.inbox.is_none() || analysis.stopped() {
             return;
         }
@@ -1627,7 +1631,10 @@ impl Engine {
         let of: Vec<Uri> = self.docs.iter().filter(|(_, d)| runs(d)).map(|(uri, _)| uri.clone()).collect();
         let mut names = crate::queries::query::scope_names(analysis);
         names.retain(|n| n.chars().all(|c| c.is_alphabetic() || c == '@'));
-        let names = std::sync::Arc::new(names);
+        let rows = if told { names_offered(analysis, None, false) } else { Vec::new() };
+        let mut args: HashMap<String, Option<String>> = names_with_arguments(&rows).into_iter().collect();
+        let names = names.into_iter().map(|n| (args.remove(&n).flatten(), n)).map(|(args, n)| (n, args));
+        let names = std::sync::Arc::new(names.collect::<Vec<_>>());
         let mut offers = crate::util::lock(&self.hovers.offers);
         match of.is_empty() {
             true => offers.named(None, names),
@@ -1635,27 +1642,57 @@ impl Engine {
         }
     }
 
-    /// [`NAMES`] of a document no run has read, by the class and packages its text loads, sent again when these change.
+    /// The names of a document no run has read, by the class and packages its root's text loads, again when these
+    /// change: to the page ([`NAMES`]), else for the completions that do not wait ([`offers`]).
     fn send_unread(&mut self, uri: &Uri) {
         let (Some(blank), Some(doc)) = (self.blank.clone(), self.docs.get(uri)) else { return };
-        if self.inbox.is_some() || doc.analysis.is_some() {
+        if doc.analysis.is_some() {
             return;
         }
-        let path = doc.path.to_string_lossy().into_owned();
-        let sources = crate::linter::fix::Sources::default();
-        sources.open(&path, &doc.text);
-        let listed = crate::linter::shared::unread(&blank, &sources);
-        if listed.is_empty() || self.unread.get(&doc.path) == Some(&listed) {
-            return;
-        }
-        // not built yet: asked again at the next edit
+        let (root, text) = self.unread_root(doc);
         if !crate::linter::shared::exports_ready(&blank) {
+            self.unnamed.retain(|(waits, ..)| waits != uri);
+            self.unnamed.push((uri.clone(), root, text));
             return;
         }
-        let records = names_offered(&blank, Some((path.as_str(), doc.text.as_str())), true);
+        let last = self.unread.get(&doc.path);
+        let Some((listed, records)) = unread_names(&blank, &root, &text, last) else { return };
         self.unread.insert(doc.path.clone(), listed);
-        let params = serde_json::json!({ "file": path, "records": records, "unread": true });
+        if self.inbox.is_some() {
+            crate::util::lock(&self.hovers.offers).unread(uri, names_with_arguments(&records));
+            return;
+        }
+        let params = serde_json::json!({ "file": root, "records": records, "unread": true });
         let _ = self.outbox.send(Notification::new(NAMES.into(), params));
+    }
+
+    /// The document whose class and packages `doc` has before a run says who reads it, and its text: the first of
+    /// [`Self::roots_of`], as the run tries them, else its own.
+    fn unread_root(&self, doc: &Doc) -> (PathBuf, String) {
+        let text = |root: &PathBuf| crate::project::overlay::read_to_string(root).ok();
+        let roots = self.roots_of(&doc.path, &doc.text).1.into_iter();
+        let own = canonical(&doc.path);
+        let mut roots = roots.filter(|root| canonical(root) != own).filter_map(|root| Some((text(&root)?, root)));
+        let root = roots.find(|(text, _)| discovery::is_document(text)).map(|(text, root)| (root, text));
+        root.unwrap_or_else(|| (doc.path.clone(), doc.text.clone()))
+    }
+
+    /// The roots through which `path` may be read, in the order a run tries them: the one its `% !TeX root` line names,
+    /// else for an input (the first item) its last owner, the project's main file and those that name it.
+    fn roots_of(&self, path: &Path, text: &str) -> (bool, Vec<PathBuf>) {
+        // A file that is no document (an input, a package part) is read through the document that reads it. Literate
+        // sources are their own.
+        let literate = path.extension().is_some_and(|e| matches!(e.to_str(), Some("dtx" | "ins" | "fdd")));
+        let input = !literate && !discovery::is_document(text);
+        let mut roots: Vec<PathBuf> = match (discovery::declared_root(path, text), input) {
+            (Some(root), _) => vec![root],
+            (None, true) => self.owners.get(&canonical(path)).into_iter().chain(&self.main).cloned().collect(),
+            (None, false) => Vec::new(),
+        };
+        if input {
+            roots.extend(discovery::scan(&self.searched(path)).candidate_roots(path));
+        }
+        (input, roots)
     }
 
     /// `analysis`, run for an edit in `uri`, also answers the other open files of its root. They hold the run before
@@ -2053,25 +2090,13 @@ impl Engine {
     /// first candidate root whose run reads it, else its own. The second item says whether it is a new run.
     fn run_for(&mut self, path: &Path, text: &str, hooks: &mut RunHooks) -> (Rc<Analysis>, bool) {
         let key = canonical(path);
-        // A file that is no document (an input, a package part) is read through the document that reads it. Literate
-        // sources are their own.
-        let literate = path.extension().is_some_and(|e| matches!(e.to_str(), Some("dtx" | "ins" | "fdd")));
-        let input = !literate && !discovery::is_document(text);
-        let declared = discovery::declared_root(path, text);
-        let known: Vec<PathBuf> = match (declared, input) {
-            (Some(root), _) => vec![root],
-            (None, true) => self.owners.get(&key).into_iter().chain(&self.main).cloned().collect(),
-            (None, false) => Vec::new(),
-        };
+        let (input, candidates) = self.roots_of(path, text);
         let mut tried = Vec::new();
         // The first root whose run began the document. An input no root reads is read after its preamble, as that root
         // would read it.
         let mut preamble: Option<PathBuf> = None;
         // Else the first root that names the file.
         let mut named: Option<PathBuf> = None;
-        let dir = self.searched(path);
-        let searched = move || discovery::scan(&dir).candidate_roots(path);
-        let candidates = known.into_iter().chain(input.then(searched).into_iter().flatten());
         for root in candidates {
             let root_key = canonical(&root);
             if root_key == key || tried.contains(&root_key) {
@@ -2280,6 +2305,8 @@ impl Engine {
         let (mut docs, hovers, blank) = (self.docs.clone(), self.hovers.clone(), self.blank.clone());
         // shared with the pause: work that unwinds for a newer text ([`probe::abandonable`]) loses none
         let waiting = self.deferred.clone();
+        let mut unnamed = std::mem::take(&mut self.unnamed);
+        let mut looked = std::time::Instant::now();
         let pause = Box::new(move || {
             while let Ok(msg) = inbox.try_recv() {
                 match msg {
@@ -2306,6 +2333,19 @@ impl Engine {
                             waiting.borrow_mut().push_back(msg);
                         }
                     }
+                }
+            }
+            const LOOK: Duration = Duration::from_millis(50);
+            if let Some(blank) = blank.as_deref().filter(|_| !unnamed.is_empty() && looked.elapsed() > LOOK) {
+                looked = std::time::Instant::now();
+                if crate::linter::shared::exports_ready(blank) {
+                    crate::analysis::probe::apart(|| {
+                        for (uri, root, text) in unnamed.drain(..) {
+                            if let Some((_, records)) = unread_names(blank, &root, &text, None) {
+                                crate::util::lock(&hovers.offers).unread(&uri, names_with_arguments(&records));
+                            }
+                        }
+                    });
                 }
             }
             crate::analysis::probe::abandon_if_stale();
@@ -2440,8 +2480,12 @@ impl Engine {
                 handlers::warm(&analysis, caret.as_ref().map(|(path, line)| (path.as_str(), *line)));
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
                 crate::queries::query::probe_common(&analysis);
+                // the page's first key may need the whole index: read while it is quiet, not at the start
+                if engine.inbox.is_none() && crate::linter::shared::exports_ready(&analysis) {
+                    drop(crate::linter::shared::exports(&analysis));
+                }
                 engine.send_names(&analysis, Some(analysis.main_path()));
-                engine.keep_names(&analysis);
+                engine.keep_names(&analysis, true);
             });
         });
         if done.is_none() {
@@ -2626,7 +2670,7 @@ impl Engine {
                 if self.blank.is_none() {
                     let blank = Rc::new(Machine::analyze("", None, self.cfg));
                     self.send_names(&blank, None);
-                    self.keep_names(&blank);
+                    self.keep_names(&blank, false);
                     self.blank = Some(blank);
                 }
                 self.docs.insert(uri.clone(), Doc { text, version, path, analysis: None, analyzed: None, shift: None });
@@ -2862,6 +2906,31 @@ fn awaits_run(docs: &HashMap<Uri, Doc>, blank: bool, msg: &EngineMsg) -> bool {
         && msg.uri().is_some_and(|uri| {
             docs.get(uri).is_some_and(|d| d.analysis.is_none()) && readers(docs, uri).next().is_none()
         })
+}
+
+/// What the `text` of `root`, a document no run has read, loads, and the names a completion offers for it
+/// ([`names_offered`]). None where it loads nothing or these loads are `last`'s.
+fn unread_names(
+    blank: &Analysis,
+    root: &Path,
+    text: &str,
+    last: Option<&Vec<String>>,
+) -> Option<(Vec<String>, Vec<crate::queries::query::Record>)> {
+    let path = root.to_string_lossy();
+    let sources = crate::linter::fix::Sources::default();
+    sources.open(&path, text);
+    let listed = crate::linter::shared::unread(blank, &sources);
+    if listed.is_empty() || last == Some(&listed) {
+        return None;
+    }
+    Some((listed, names_offered(blank, Some((&*path, text)), true)))
+}
+
+/// The commands among `rows` ([`names_offered`]) that need no load, each with its arguments where they are known.
+fn names_with_arguments(rows: &[crate::queries::query::Record]) -> Vec<offers::Name> {
+    let free = rows.iter().filter(|r| r.get("load") != Some(&Json::Bool(true)) && !r.contains_key("class"));
+    let field = |r: &crate::queries::query::Record, k: &str| r.get(k).and_then(Json::as_str).map(str::to_string);
+    free.filter_map(|r| Some((field(r, "name")?.trim_start_matches('\\').to_string(), field(r, "args")))).collect()
 }
 
 /// The path of the open document `uri`, empty when it is not open.

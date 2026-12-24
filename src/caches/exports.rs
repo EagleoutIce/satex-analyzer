@@ -572,11 +572,15 @@ impl Exports {
                     let own = |f: &&String| f.ends_with(".code.tex") || f.ends_with(".otf");
                     files.iter().map(|&f| &self.files[f as usize]).find(own).cloned()
                 };
-                let first = self.package_for(name).map(|p| format!("{p}.sty")).or_else(library);
+                // a class's own name is its, though packages define it too; one of classes alone stays with each (`=`)
+                let class = files.iter().any(|f| self.package(*f)).then(|| self.class_for(name)).flatten();
+                let class = class.map(|c| format!("{c}.cls"));
+                let package = || self.package_for(name).map(|p| format!("{p}.sty"));
+                let first = class.clone().or_else(package).or_else(library);
                 let others: Vec<String> = self
                     .candidates(name)
                     .into_iter()
-                    .filter(|c| Some(c) != first.as_ref())
+                    .filter(|c| Some(c) != first.as_ref() && class.is_none())
                     .take(alternatives)
                     .collect();
                 // an alternative is marked `+`: tried for a call the usual one rejects, never offered first
@@ -651,6 +655,39 @@ impl Exports {
             .collect()
     }
 
+    /// [`Exports::of_names`] of the lines of `text` that say what a load of `files` brings and which file `names` are of:
+    /// of 3 MB a few dozen lines, so what a document is offered before its first run waits for no whole index.
+    pub fn of_part(text: &str, files: &[String], names: &[String]) -> Exports {
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let line = |i: usize| text[starts[i]..].lines().next().unwrap_or_default();
+        let head = |i: usize| line(i).split('\t').next().unwrap_or_default();
+        let at: HashMap<&str, usize> =
+            (0..starts.len()).map(|i| (head(i).split('#').next().unwrap_or_default(), i)).collect();
+        let lists = |i: usize, part: usize| head(i).split('#').nth(part).unwrap_or_default().split(',');
+        let mut taken: std::collections::BTreeSet<usize> = Default::default();
+        for name in names.iter().filter(|n| !n.is_empty()) {
+            let ends = |i: usize| text[i..].starts_with(['\t', '#', '\n', '\r']) || i == text.len();
+            let found = text.match_indices(name.as_str()).map(|(i, _)| i);
+            for i in found.filter(|&i| text[..i].ends_with(['\t', '=', '+']) && ends(i + name.len())) {
+                let of = starts.partition_point(|&s| s <= i) - 1;
+                taken.insert(of);
+                // the packages that may stand for it ([`Exports::whole`], [`Exports::wider`])
+                taken.extend(lists(of, 2).chain(lists(of, 3)).filter_map(|f| at.get(f)));
+            }
+        }
+        let mut queue: Vec<usize> = files.iter().filter_map(|f| at.get(f.as_str()).copied()).collect();
+        let mut brought: HashSet<usize> = HashSet::default();
+        while let Some(i) = queue.pop() {
+            if brought.insert(i) {
+                queue.extend(lists(i, 4).filter_map(|f| at.get(f).copied()));
+            }
+        }
+        taken.extend(brought);
+        let lines: Vec<&str> = taken.into_iter().map(line).collect();
+        Exports::of_names(&lines.join("\n"))
+    }
+
     /// The arguments `name` reads as `package`'s text (or a file it loads) defines it: letters, `None` where it
     /// shows none. The body may read on (`\\includegraphics` declares nothing), so that is no "takes none".
     pub fn arguments(&self, name: &str, package: &str) -> Option<&str> {
@@ -713,13 +750,31 @@ impl Exports {
             .map(move |(f, loads)| (f.as_str(), loads.iter().map(name).collect()))
     }
 
-    /// Whether `name` is a class's rather than `package`'s: a class more files build on defines it. No package is
-    /// loaded for it then (`\\section`, which achemso defines too).
-    pub fn of_class(&self, name: &str, package: &str) -> bool {
-        let files = [self.defines.get(name), self.also.get(name)].into_iter().flatten().flatten();
-        let mut classes = files.map(|&f| &self.files[f as usize]).filter(|f| f.ends_with(".cls"));
-        let loads = self.load_count(&format!("{package}.sty"));
-        classes.any(|c| self.load_count(c) > loads)
+    /// The class `name` is of where no package is worth loading for it (`\\chapter`, book's): no package defines it, or
+    /// fewer packages than classes do and none that another file loads. Of several the one most files build on.
+    pub fn class_for(&self, name: &str) -> Option<String> {
+        let count = self.load_counts();
+        let class = |f: &u32| self.files[*f as usize].ends_with(".cls");
+        let also = self.also.get(name).into_iter().flatten().copied();
+        let (classes, others): (Vec<u32>, Vec<u32>) = self.definers_of(name).chain(also).partition(class);
+        // the shipped index names the file a name is of first ([`Exports::names`])
+        let named = self.definers.is_empty().then(|| self.defines.get(name).and_then(|f| f.first())).flatten();
+        let own = match named {
+            Some(first) => class(first),
+            None => others.is_empty() || others.len() < classes.len() && others.iter().all(|&f| count[f as usize] == 0),
+        };
+        let best = classes
+            .iter()
+            .filter(|_| own)
+            .max_by_key(|&&f| (named == Some(&f), count[f as usize], std::cmp::Reverse(&self.files[f as usize])))?;
+        self.files[*best as usize].strip_suffix(".cls").map(str::to_string)
+    }
+
+    /// The names `keep` takes that are a class's ([`Exports::class_for`]), each with it (`pair`: environments only).
+    pub fn classed(&self, keep: impl Fn(&str) -> bool, pair: bool) -> Vec<(String, String)> {
+        let names = self.defines.keys().chain(self.also.keys().filter(|n| !self.defines.contains_key(*n)));
+        let names = names.filter(|n| keep(n) && (!pair || self.defined(&format!("end{n}"))));
+        names.filter_map(|n| Some((n.clone(), self.class_for(n)?))).collect()
     }
 
     /// Every name the installation defines, with the files that define it: packages, classes and code files.
@@ -732,9 +787,13 @@ impl Exports {
     /// A code file's own package comes first, then the most loaded package defining it itself
     /// ([`Exports::provider`]): `tikzpicture` is tikz's, not forest's (which patches it).
     pub fn package_for(&self, name: &str) -> Option<String> {
+        if self.class_for(name).is_some() {
+            return None;
+        }
         // a code file a package of its name inputs (pgf's `tikz.code.tex`, read by `tikz.sty`) is that package's
         let code = self.defines.get(name)?.iter().map(|&f| self.files[f as usize].as_str());
-        let own = code.filter(|f| !f.ends_with(".sty")).filter_map(|f| Some(format!("{}.sty", f.split('.').next()?)));
+        let code = code.filter(|f| !f.ends_with(".sty") && !f.ends_with(".cls"));
+        let own = code.filter_map(|f| Some(format!("{}.sty", f.split('.').next()?)));
         if let Some(own) = own.into_iter().find(|s| self.position().contains_key(s)) {
             return Some(own.trim_end_matches(".sty").to_string());
         }
@@ -1323,9 +1382,68 @@ mod tests {
         assert_eq!(brought("article.cls"), [row("maketitle", "article", ""), row("section", "article", "som")]);
         assert_eq!(brought("graphicx.sty"), [row("includegraphics", "graphicx", "soom")]);
         assert_eq!(e.arguments("includegraphics", "graphicx"), Some("soom"));
-        // the class's own names are no package's to load
-        assert_eq!([e.of_class("section", "achemso"), e.of_class("abbrev", "achemso")], [true, false]);
         assert!(e.defines.contains_key("=") && !e.defines.contains_key("maketitle"));
+    }
+
+    /// A name is a class's where packages nobody loads define it too, and is offered with that class, not with a load.
+    /// Bugs pinned: `\\chapter` and `\\section` offered with `\\usepackage{book}` and achemso.
+    #[test]
+    fn a_name_of_classes_is_no_packages() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/scratch/exports-classes-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("tex")).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join("tex").join(name), text).unwrap();
+        for class in ["book", "report", "memoir"] {
+            write(&format!("{class}.cls"), "\\newcommand\\chapter[1]{x}\\newcommand\\framed{x}\\newcommand\\only{x}");
+        }
+        write("mine.cls", "\\LoadClass{book}");
+        write("book.sty", "\\newcommand\\chapter{x}");
+        write("framed.sty", "\\newcommand\\framed{x}");
+        write("user.sty", "\\RequirePackage{framed}");
+        let native = super::Exports::of(std::slice::from_ref(&dir), None, &["newcommand".to_string()]);
+        let text = |e: &super::Exports| {
+            let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+            e.names(0).into_iter().for_each(|(n, f)| by.entry(f).or_default().push(n));
+            let line = |(f, n): (String, Vec<String>)| format!("{f}#{}\t{}\n", e.load_count(&f), n.join("\t"));
+            by.into_iter().map(line).collect::<String>()
+        };
+        let shipped = super::Exports::of_names(&text(&native));
+        for (index, e) in [("native", &native), ("shipped", &shipped)] {
+            let class = |n: &str| e.class_for(n);
+            assert_eq!(class("chapter").as_deref(), Some("book"), "{index}");
+            assert_eq!((class("framed"), class("only").as_deref()), (None, Some("book")), "{index}");
+            assert_eq!(
+                (e.package_for("chapter"), e.package_for("framed").as_deref()),
+                (None, Some("framed")),
+                "{index}"
+            );
+            assert_eq!(
+                e.classed(|n| n.starts_with("on"), false),
+                [("only".to_string(), "book".to_string())],
+                "{index}"
+            );
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The few lines a document needs say what the whole index says of its loads and of the names asked for.
+    #[test]
+    fn a_part_of_the_index_says_what_the_whole_does() {
+        let text = "achemso.sty#0\tabbrev\nbook.cls#58###fix.sty\tchapter#som\t=section#som\nreport.cls#40\t=chapter#som\n\
+             color.sty#178##xcolor.sty\ttextcolor#omm\nfix.sty#1\tfixed#\ngraphics.sty#46#graphicx.sty\tincludegraphics#soom\n\
+             graphicx.sty#580###graphics.sty\t+includegraphics\nother.sty#3\tother\ttextcolors\nxcolor.sty#539##\t=textcolor#omm\n";
+        let files = ["book.cls".to_string(), "graphicx.sty".to_string()];
+        let (whole, bare) = (super::Exports::of_names(text), super::Exports::of_part(text, &[], &["textcolor".into()]));
+        let part = super::Exports::of_part(text, &files, &["textcolor".into(), "chapter".into()]);
+        assert_eq!(part.brought(&files, |_| true, false), whole.brought(&files, |_| true, false));
+        assert!(!part.defined("other") && !part.defined("abbrev"), "only the lines asked for");
+        for e in [&whole, &part, &bare] {
+            assert_eq!(e.package_for("textcolor").as_deref(), Some("color"));
+            assert_eq!(e.wider("color", "textcolor"), ["xcolor"]);
+            assert_eq!([e.load_count("color.sty"), e.load_count("xcolor.sty")], [178, 539]);
+            assert_eq!(e.arguments("textcolor", "xcolor"), Some("omm"));
+        }
+        assert_eq!((part.class_for("chapter"), part.package_for("chapter")), (Some("book".into()), None));
     }
 
     /// `\\newenvironment{align}` defines `\\align` and `\\endalign` (ltdefns.dtx), learned from runs as

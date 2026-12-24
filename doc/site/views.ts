@@ -4540,7 +4540,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   };
   /** Completion lists the playground answers from while the worker is busy (playground.js `completions`). */
   type Completion = { label: string; detail?: string; filterText?: string; sortText?: string; insertText?: string; insertTextFormat?: number; textEdit?: { newText: string };
-    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; known?: boolean; package?: string; load?: boolean; doc?: string; prior?: string };
+    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; known?: boolean; package?: string; load?: boolean; class?: string; doc?: string; prior?: string };
     labelDetails?: { detail?: string; description?: string } };
   /** A command's snippet from its argument letters (`m` mandatory, `o` optional, `s` star: the lean scope's `args`), as the
    * server writes one: a mandatory argument `{}` with a field, what may be left out (`[…]`, the star) left to the writer.
@@ -4696,8 +4696,8 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   /** `math`: the caret is in math, so math commands come first among equally close ones, text ones after them. */
   // a name only a package the document does not load defines (its item loads it: `\\textb` of drm) comes after every
   // name the document has, however close: what the document loads and uses first (user 2026-11-21)
-  // (one the server ranks with the loaded ones, `prior`: a command authors type most)
-  const unloaded = (i: Completion) => i.data?.prior ? 0 : i.additionalTextEdits?.length || /^~/.test(i.sortText ?? '') ? 1 : 0;
+  // (one the server ranks with the loaded ones, `prior`: a command authors type most; one only another class has: last)
+  const unloaded = (i: Completion) => i.data?.class ? 2 : i.data?.prior ? 0 : i.additionalTextEdits?.length || /^~/.test(i.sortText ?? '') ? 1 : 0;
   /** The server's rank of a command whatever is typed (tier, the document's uses, the seed of common commands): kept
    * with the item, so a list answered from kept items ranks as the server does; `~` (after digits) where none. */
   const prior = (i: Completion): string => i.data?.prior ?? '~';

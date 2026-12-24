@@ -133,7 +133,7 @@ try {
       await ask('textDocument/didOpen', { textDocument: { uri, languageId: 'latex', version: 1, text: example('thesis.tex').toString() } });
       const slow = await ask('workspace/executeCommand', { command: 'satex/query', arguments: [{ file: '/work/thesis.tex', queries: [{ type: 'scope', all: true, lean: true }] }] }, true);
       if (!names.ran?.length || !slow?.[0]?.records?.length) throw new Error('no names were sent');
-      const sent = [...names.ran, ...names.unread ?? []].filter((r) => !r.load);
+      const sent = [...names.ran, ...names.unread ?? []].filter((r) => !r.load && !r.class);
       const known = new Map(slow[0].records.map((r) => [r.name, r.args])), must = (args) => /m/.test(args ?? '');
       const wrong = sent.filter((r) => typeof r.args === 'string' && typeof known.get(r.name) === 'string' && must(r.args) !== must(known.get(r.name)));
       if (wrong.length) throw Object.assign(new Error(`${wrong.length} of ${sent.length} names`), { lines: wrong.slice(0, 12).map((r) => `${r.name}: sent ${JSON.stringify(r.args)}, takes ${JSON.stringify(known.get(r.name))}`) });
@@ -147,9 +147,9 @@ try {
       globalThis.self ??= globalThis;
       load('./views.js');
       const { rank, prefixed } = globalThis.satexViews.complete;
-      const items = (records) => records.map((r) => ({ low: r.name.slice(1).toLowerCase(), label: r.name.slice(1), detail: r.effective ?? r.name, math: r.math, data: { prior: r.prior, load: r.load } }));
+      const items = (records) => records.map((r) => ({ low: r.name.slice(1).toLowerCase(), label: r.name.slice(1), detail: r.effective ?? r.name, math: r.math, data: { prior: r.prior, load: r.load, class: r.class } }));
       const all = { 'before the run': items([...names.unread, ...names.none]), 'after the run': items(names.ran) };
-      const brought = names.unread.filter((r) => !r.load).map((r) => r.name.slice(1)).filter((n) => n.length > 3), lines = [];
+      const brought = names.unread.filter((r) => r.load === false).map((r) => r.name.slice(1)).filter((n) => n.length > 3), lines = [];
       for (const [when, list] of Object.entries(all)) {
         const have = new Set(list.map((i) => i.label));
         for (const name of brought) if (have.has(name)) {

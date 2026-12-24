@@ -1150,7 +1150,8 @@
   const commandMemo = new Map();
   let prefetching = false;
   const nameItems = (records) => records.map((r) => ({ label: r.name.replace(/^\\/, ''), detail: r.effective ?? r.name, kind: 3, args: r.args, math: r.math, doc: r.doc,
-    // `load`: no name of a run, but what a package the text loads brings (false) or one it lacks would bring (true)
+    // `load`: no name of a run, but what a package the text loads brings (false) or one it lacks would bring (true); `class`: only another class has it
+    ...(r.class ? { detail: `(${r.class} class)`, data: { class: r.class } } : {}),
     ...(r.load != null ? { detail: r.load ? `(adds \\usepackage{${r.package}})` : `(${r.package})` } : {}),
     ...(r.load != null || r.prior ? { data: { ...(r.prior && { prior: r.prior }), ...(r.load != null && { package: r.package, load: r.load }) } } : {}) }));
   /** The names in force the server sends unasked (`satex/names`), by the root of their run, and the installation's
@@ -1162,7 +1163,7 @@
     insertions.clear();
     const items = nameItems(records);
     if (file == null) { installed = items; return; }
-    if (!unread) rootNames.set(file, items.filter((i) => !i.data?.load));
+    if (!unread) rootNames.set(file, items.filter((i) => !i.data?.load && !i.data?.class));
     if (!unread || !rootNames.has(file)) offeredNames.set(file, unread ? [...items, ...(installed ?? [])] : items);
   }
   /** What commands offered without their arguments known (`unknown`) write, by file, name and package: the text once the

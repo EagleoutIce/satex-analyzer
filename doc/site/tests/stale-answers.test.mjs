@@ -183,6 +183,10 @@ test('names the text loads are offered before a run, and are no names in force',
   page.namesSent({ file: 'main.tex', records: [{ name: '\\section', package: 'article.cls' }, load] });
   assert.deepEqual([labels(page.ranNames()), labels(page.namesOf())], [['section'], ['section', 'textcolor']]);
   assert.equal(page.ranNames()[0].data, undefined);
+  page.namesSent({ file: 'main.tex', records: [{ name: '\\chapterless' }, { name: '\\chapter', class: 'book', args: 'som' }] });
+  assert.deepEqual([labels(page.ranNames()), labels(self.satexViews.complete.rank(page.namesOf(), 'chapte'))], [['chapterless'], ['chapterless', 'chapter']], "another class's own comes last");
+  assert.equal(page.namesOf()[1].detail, '(book class)');
+  page.namesSent({ file: 'main.tex', records: [{ name: '\\section', package: 'article.cls' }, load] });
   page.namesSent({ file: 'main.tex', unread: true, records: [] });
   assert.deepEqual(labels(page.namesOf()), ['section', 'textcolor'], 'late, after a run');
 });
