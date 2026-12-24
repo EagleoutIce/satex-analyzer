@@ -75,6 +75,9 @@ swap() {
 # Unreleased becomes the new version in CHANGELOG.md (fails when it is empty)
 awk '/^## Unreleased/ { u = 1; next } u && /^## / { exit } u && NF { found = 1 } END { exit !found }' CHANGELOG.md \
     || { echo "CHANGELOG.md: Unreleased is empty" >&2; exit 1; }
+# An entry is written before its commit has a hash: the link is due by the release
+bare=$(awk '/^## Unreleased/ { u = 1; next } u && /^## / { exit } u && /^- `(feat|fix|perf)`/ && !/\/commit\//' CHANGELOG.md)
+[ -z "$bare" ] || { printf 'CHANGELOG.md: entries without a commit link:\n%s\n' "$bare" >&2; exit 1; }
 swap '^## Unreleased$' "## Unreleased\n\n## v${NEW_VERSION} ($(date +%Y-%m-%d))" CHANGELOG.md
 
 # The lint numbers given so far are released: a mark with their hash pins them (rule_numbers_are_stable)
