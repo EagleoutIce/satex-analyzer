@@ -3,6 +3,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
 use crate::analysis::facts::{Load, Occurrence, Rest};
+use crate::analysis::graph::ControlDep;
 use crate::analysis::machine::{Analysis, Recursion};
 use crate::engine::builtins::{OccKind, Primitive};
 use crate::engine::tex::{FileId, Span, Sym};
@@ -265,6 +266,11 @@ pub fn definition_order(analysis: &Analysis) -> HashMap<Sym, Span> {
 /// back references) mark no place `\ref` or `\pageref` reads.
 pub fn referable(o: &Occurrence) -> bool {
     o.kind == OccKind::Label && o.detail.as_deref().is_none_or(|head| matches!(head, "newlabel" | "zref@newlabel"))
+}
+
+/// The arms of undecided conditionals the occurrence stands in.
+pub fn arms<'a>(analysis: &'a Analysis, o: &Occurrence) -> &'a [ControlDep] {
+    analysis.graph.vertex(o.node).map_or(&[][..], |v| v.cds.as_slice())
 }
 
 pub fn labels(analysis: &Analysis) -> BTreeMap<&str, &Occurrence> {

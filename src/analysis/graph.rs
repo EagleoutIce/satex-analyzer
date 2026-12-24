@@ -84,6 +84,14 @@ pub struct ControlDep {
     pub taken: bool,
 }
 
+impl ControlDep {
+    /// Whether what stands in the arms `a` and what stands in the arms `b` can be in one run: no conditional they both
+    /// depend on took different arms.
+    pub fn meet(a: &[Self], b: &[Self]) -> bool {
+        !a.iter().any(|x| b.iter().any(|y| x.on == y.on && x.taken != y.taken))
+    }
+}
+
 /// A node of the [`DependencyGraph`]: a control sequence or key, with its [`VertexTag`] and [`Span`].
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Vertex {
@@ -1988,7 +1996,7 @@ mod call_splice_tests {
     /// whether below or past the highest added one.
     #[test]
     fn a_call_graph_finds_its_nodes_by_name_number() {
-        let mut g = graph(&[(3000, 2), (2, 3000)]);
+        let g = graph(&[(3000, 2), (2, 3000)]);
         assert_eq!((g.get(Sym(3000)), g.get(Sym(2))), (Some(0), Some(1)));
         assert_eq!((g.get(Sym(5)), g.get(Sym(5000))), (None, None));
         assert!(g.has(Sym(2), Sym(3000)) && !g.has(Sym(2), Sym(5)));

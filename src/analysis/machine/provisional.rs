@@ -628,7 +628,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     // Kept as the run's end has them: its clock and the caches filled after it.
     let Analysis { interner, graph, calls, observed, files: _, main_file: _, literate: _, project: _, plugins: _, distribution: _,
         document_depth: _, preamble_cost: _, entry: _, format: _, config: _, settings: _, metadata: _, kernel_sites: _, fonts: _,
-        font_states: _, env: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
+        font_states: _, env: _, wild: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
         journal_size: _, held_tokens_left: _, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written: _, written_runs: _, build_runs: _, class_caches: _,
         cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, sandboxes: _, context_probes: _, takes: _, run: _, since: _, stored,

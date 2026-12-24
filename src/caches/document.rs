@@ -18,7 +18,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 /// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
 const TEXTS_MAX: usize = 8 << 20;

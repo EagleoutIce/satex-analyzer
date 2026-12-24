@@ -145,15 +145,16 @@ fn allows(value: &Value, n: i64) -> bool {
 }
 
 fn allows_defined(analysis: &Analysis, name: &str, want: bool) -> bool {
-    let Some(sym) = analysis.interner.lookup(name) else { return !want };
-    let Some(binding) = analysis.env.slot(sym) else { return !want };
+    if want && analysis.may_be_named(name) {
+        return true;
+    }
+    let Some(binding) = analysis.interner.lookup(name).and_then(|sym| analysis.env.slot(sym)) else { return !want };
     let undefined = |m: &Meaning| matches!(m, Meaning::Undefined);
-    match &binding.meaning {
-        Meaning::Unknown => match &binding.may {
-            Some(may) => may.iter().any(|m| undefined(m) != want),
-            None => true,
-        },
-        m => undefined(m) != want || !binding.certain,
+    // The members a join left count whatever stands in `meaning` (`\let\b\a` of a maybe undefined `\a`).
+    match (&binding.meaning, &binding.may) {
+        (_, Some(may)) => may.iter().any(|m| matches!(m, Meaning::Unknown) || undefined(m) != want),
+        (Meaning::Unknown, None) => true,
+        (m, None) => undefined(m) != want || !binding.certain,
     }
 }
 
@@ -164,6 +165,7 @@ fn allows_body(analysis: &Analysis, name: &str, body: &str) -> bool {
     let members = binding.may.as_deref().unwrap_or(std::slice::from_ref(&binding.meaning));
     members.iter().any(|m| match m {
         Meaning::Unknown => true,
+        Meaning::Undefined => analysis.may_be_named(name),
         Meaning::Macro(d) => !d.parameter_text.items.is_empty() || covers_text(&d.replacement_text, analysis, body),
         _ => false,
     })
@@ -352,6 +354,8 @@ pub struct Report {
     pub violations: Vec<Violation>,
     pub imprecise: Vec<String>,
     pub errors: usize,
+    /// What says the analysis is not whole: limits reached, a fatal stop, gaps.
+    pub cut: Vec<String>,
 }
 
 pub fn check(source: &str, runs: &[Run], cfg: &Config) -> Report {
@@ -394,7 +398,9 @@ pub fn check(source: &str, runs: &[Run], cfg: &Config) -> Report {
             }
         }
     }
-    Report { violations: out, imprecise, errors: runs.iter().map(|r| r.errors).sum() }
+    let mut cut: Vec<String> = analysis.limits.iter().map(|l| format!("limits.{}", l.key)).collect();
+    cut.extend(crate::cli::render::incomplete(&analysis, 0));
+    Report { violations: out, imprecise, errors: runs.iter().map(|r| r.errors).sum(), cut }
 }
 
 /// [`check`] over runs with `seeds`; `None` without pdftex.

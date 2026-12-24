@@ -319,6 +319,34 @@ a \tikzmarknode{n-1-left}{x} b \tikzmarknode{n-1-left}{y}
     assert!(found[0].1.contains("sec:a"), "{found:?}");
 }
 
+/// Intuition: a label under a condition the run cannot decide is there in some runs only. Two in opposite arms are never
+/// both there, and a reference outside the one arm that sets its label is undefined in the others (pdflatex: "Label
+/// `three' multiply defined", "Reference `one' undefined" on some seeds, nothing else). Pins labels compared by key alone.
+#[test]
+fn labels_in_opposite_arms_never_meet() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}\newcount\N
+\begin{document}
+\N=\pdfuniformdeviate 10 \relax
+\section{a}\ifnum\N>5 \label{two}\else\label{two}\fi
+\section{b}\ifnum\N>5 \label{one}\ref{one}\fi
+\section{c}\ifnum\N>5 \label{three}\else\label{three}\fi\label{three}
+\ref{one}, \ref{two}, \ref{three}.
+\end{document}",
+    );
+    let lints = satex::linter::lint(&analysis);
+    let at = |code: &str| -> Vec<(u64, &str, &str)> {
+        let of = lints.iter().filter(|l| l["code"] == code);
+        of.map(|l| (l["line"].as_u64().unwrap(), l["name"].as_str().unwrap(), l["severity"].as_str().unwrap()))
+            .collect()
+    };
+    assert_eq!(at("duplicate-label"), [(6, "three", "warning")]);
+    assert_eq!(at("undefined-reference"), [(7, "one", "warning")]);
+}
+
 #[test]
 fn package_options_are_recorded_and_a_clash_is_reported() {
     if !installed() {
@@ -729,6 +757,37 @@ fn an_overflow_on_some_members_of_an_interval_is_a_possible_error() {
             .filter_map(|f| f.get("message")?.as_str().map(str::to_string))
             .collect();
         assert!(found.iter().any(|m| m.contains("Arithmetic overflow")), "{line}: {found:?}");
+    }
+}
+
+/// Intuition: an error only some runs meet is a possible error, whether an interval, a set of modes or a path ending
+/// makes it one. Each line errs on some seeds of pdflatex as said, the last two on none. Pins operands read
+/// as unknown (or clamped) with nothing said of TeX's erring case.
+#[test]
+fn an_error_some_runs_meet_is_said() {
+    if !installed() {
+        return;
+    }
+    let mode = r"\ifnum\count1=0 y\fi ";
+    let near = r"\dimen0=\pdfuniformdeviate 3pt \advance\dimen0 ";
+    for (line, said) in [
+        (format!(r"{mode}\dimen0=\prevdepth"), r"Improper \prevdepth"),
+        (format!(r"{mode}\count2=\spacefactor"), r"Improper \spacefactor"),
+        (format!(r"{mode}\prevdepth=1pt"), r"You can't use `\prevdepth' in horizontal mode"),
+        (format!(r"{near}8190pt \dimen2=2\dimen0"), "Dimension too large"),
+        (format!(r"{near}16382pt \dimen2=\dimen0"), "Dimension too large"),
+        (r"\ifnum\count1=0 \endinput\fi".to_string(), r"no legal \end found"),
+        (format!(r"{near}8100pt \dimen2=2\dimen0"), ""),
+        (format!(r"{near}8190pt \dimen2=-1.999\dimen0"), ""),
+    ] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\count1=\\pdfuniformdeviate 2\\relax\n{line}\n\\typeout{{x}}\n\\end{{document}}\n"
+        );
+        let found: Vec<_> =
+            satex::linter::lint(&analyze(&source)).into_iter().filter(|f| f["code"] == "raised-error").collect();
+        let messages: Vec<&str> = found.iter().filter_map(|f| f["message"].as_str()).collect();
+        assert_eq!(messages.iter().any(|m| m.contains(said)), !said.is_empty(), "{line}: {messages:?}");
+        assert!(found.iter().all(|f| f["severity"] != "error"), "{line}: some runs only: {found:?}");
     }
 }
 

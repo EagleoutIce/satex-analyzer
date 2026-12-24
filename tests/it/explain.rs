@@ -1283,6 +1283,20 @@ fn explaining_a_name_nothing_defines_says_so() {
     assert_eq!(hints, ["`\\nosuch` has no meaning the run gave it"], "{records:?}");
 }
 
+/// Intuition: `\csname\string\kB\endcsname` is `\kB` where an unknown `\escapechar` prints nothing, so the end of the
+/// run may hold a `\kB` no binding names (pdftex: defined on half the seeds). `\kC` it never is.
+/// Pins `\kB` said to have no meaning, although the run itself forked on `\ifdefined\kB`.
+#[test]
+fn a_name_built_of_unknown_text_may_have_a_meaning() {
+    let analysis = crate::support::analyze_plain(
+        r"\escapechar=\ifnum\pdfuniformdeviate 2=0 -1 \else 47 \fi \expandafter\def\csname\string\kB\endcsname{}",
+    );
+    let (records, hints) = satex::queries::query::explain(&analysis, &["\\kB".into(), "kC".into()], false).unwrap();
+    assert!(records.is_empty(), "{records:?}");
+    assert!(hints.len() == 2 && hints[0].starts_with("`\\kB` may have a meaning"), "{hints:?}");
+    assert_eq!(hints[1], "`\\kC` has no meaning the run gave it");
+}
+
 /// The text from the column `record` points at to its line's end.
 fn pointed_text(record: &Record) -> String {
     let path = str_field(record, "path").expect("a path");

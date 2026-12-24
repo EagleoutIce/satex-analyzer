@@ -814,7 +814,7 @@ impl Machine<'_> {
                         // shared count refused a choice or summarized a loop) names no fixed path, so it follows the join of all paths. It runs
                         // the same state, at most coarser, so the join covers the arms the index meant.
                         let replayed = outer.1.len().checked_sub(1).and_then(|i| outer.0.get(i));
-                        let stale = arm.is_some() && replayed.is_some_and(|s| s.1 != configs.len());
+                        let stale = arm.is_some() && replayed.is_some_and(|s| s.arms != configs.len());
                         let forced = match arm {
                             Some(_) if !stale => None,
                             _ => self.join_done(&fork, &configs, false),
@@ -1068,14 +1068,15 @@ impl Machine<'_> {
     }
 
     /// The run ends in the join of all paths that ended as the last one did (by `\end`, or by running out of input), never
-    /// in one of them alone. A last path that ran out of input without `\end` while others ran `\end` is a fatal error
-    /// ("*** (job aborted, no legal \end found)", tex.web § 360). A document that compiles takes no such path.
+    /// in one of them alone. Where some ran `\end`, whichever ended last, the others stop at a fatal error
+    /// ("*** (job aborted, no legal \end found)", tex.web § 360): said ([`Machine::may_lack_end`]), their state no end of the run.
     fn end_with_the_job(&mut self, paths: &mut Paths, fork: &Fork) {
         let (jobs, inputs) = (std::mem::take(&mut paths.job_ends), std::mem::take(&mut paths.input_ends));
-        let aborted = !self.job_ended && !jobs.is_empty() && self.assumes("assume_compiles", |a| a.assume_compiles);
+        let aborted = !self.job_ended && !jobs.is_empty();
         if aborted {
-            let span = self.position_span();
-            self.report_dropped("*** (job aborted, no legal \\end found)", span);
+            self.may_lack_end(self.parted_by, self.ran_off);
+        } else if self.job_ended {
+            inputs.iter().for_each(|c| self.may_lack_end(c.state.parted_by, c.state.ran_off));
         }
         let mut ends: Vec<Config> = match (aborted, self.job_ended) {
             (true, _) | (false, true) => jobs,
@@ -1096,6 +1097,24 @@ impl Machine<'_> {
             }
         };
         self.resume_config(fork, last);
+    }
+
+    /// The path `by` parted from the others ran out of input, and another ended the job. The document's own choice
+    /// makes that a possible error. One library code made, or a scan that `ran_off` past the end, is assumed not to be.
+    fn may_lack_end(&mut self, by: Option<ControlDep>, ran_off: Option<Span>) {
+        let text = "*** (job aborted, no legal \\end found)";
+        let at = by.and_then(|by| self.out.graph.vertex(by.on)).map(|v| v.span);
+        let said =
+            at.is_some_and(|at| self.own_file(at.file)) || !self.assumes("assume_compiles", |a| a.assume_compiles);
+        let at = at.unwrap_or_else(|| self.position_span());
+        if !said || ran_off.is_some() || self.probe.is_some() {
+            return self.report_dropped(text, at);
+        }
+        if self.said_before(OccKind::Message, text, at).is_none() {
+            let (cds, here) = (by.into_iter().collect(), self.occurrence_context());
+            let context = crate::analysis::observe::OccContext { certain: false, call: None, site: None, cds, ..here };
+            self.occurrence_in(OccKind::Message, text.into(), Some("errmessage".into()), at, &context);
+        }
     }
 
     /// Whether a file is still being read and the budget is not spent.

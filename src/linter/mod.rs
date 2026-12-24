@@ -698,8 +698,9 @@ impl<'a> Report<'a> {
         record.insert("fix".into(), json!(fix.filter(|_| advice)));
         if let Some((applicability, edits)) = edits {
             let edits = self.parted(edits);
+            // A rule declares the best its fixes can be. A finding it doubts makes its fix weaker, never better.
             crate::invariant!(
-                self.rule.fixes.contains(&applicability),
+                self.rule.fixes.iter().any(|&best| best <= applicability),
                 "{} emits an undeclared {} fix",
                 self.rule.code,
                 applicability.as_str()

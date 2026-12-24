@@ -922,6 +922,9 @@ impl<'a> Machine<'a> {
         // A kernel without what the cut expansion defined is none, and reading on in it finds
         // unknown names at every turn: the format ends here, as at its step budget.
         self.end_kernel();
+        // Read from the line itself, not from a list the cut drops: more of the nest may stand behind it.
+        let above = self.input.iter().rev().find(|f| !read_out(f) && !matches!(f, Frame::Returned(_)));
+        let typed = matches!(above, Some(Frame::File { .. }));
         let balanced = Self::closed_note(self.give_up_lists(false, true, false));
         if stack {
             self.stack_cut = true;
@@ -938,7 +941,23 @@ impl<'a> Machine<'a> {
                 self.cfg.limits.nesting
             ),
         );
+        if typed {
+            self.give_up_nest();
+        }
         true
+    }
+
+    /// A nest typed on one line goes on behind its cut, as deep again, and each cut leaves text the next one
+    /// rereads. The `limits.repeat_failures`th on a line gives up the line's rest, as an overrun of its steps does.
+    fn give_up_nest(&mut self) {
+        let (at, bound) = (self.position_span(), self.cfg.limits.repeat_failures);
+        let line = self.guard_key(at);
+        let count = if self.guard.nests.0 == line { self.guard.nests.1.saturating_add(1) } else { 1 };
+        self.guard.nests = (line, count);
+        if bound > 0 && count >= bound {
+            self.skip_line(at);
+            self.cut();
+        }
     }
 
     /// Drops the rest of the line at `at` and warns about it. Returns whether
@@ -962,7 +981,7 @@ impl<'a> Machine<'a> {
             Severity::Warning,
             "stalled-line-skipped",
             Span::new(at.file, line, col),
-            format!("analysis was cut twice at {file}:{line}. The rest of the line from column {col} was not analyzed"),
+            format!("analysis was cut more than once at {file}:{line}. The rest of the line from column {col} was not analyzed"),
         );
         true
     }

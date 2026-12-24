@@ -9,6 +9,7 @@
 
 use super::{Cx, Hit, TypePlugin, open_link};
 use crate::analysis::facts::Definition;
+use crate::analysis::graph::ControlDep;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
 use crate::engine::tex::{Body, Meaning, Sym, detokenize};
@@ -71,13 +72,7 @@ fn name(cx: &Cx, hit: &Hit) -> Option<Sym> {
     (cx.analysis.facts.defs.iter().any(|d| d.name == sym) || cx.analysis.kernel_sites.contains_key(&sym)).then_some(sym)
 }
 
-/// Whether two definitions can stand on one path: no conditional they both depend on took
-/// different arms.
-fn together(a: &Definition, b: &Definition) -> bool {
-    !a.cds.iter().any(|x| b.cds.iter().any(|y| x.on == y.on && x.taken != y.taken))
-}
-
-fn same_path(a: &[crate::analysis::graph::ControlDep], b: &[crate::analysis::graph::ControlDep]) -> bool {
+fn same_path(a: &[ControlDep], b: &[ControlDep]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.on == y.on && x.taken == y.taken)
 }
 
@@ -124,7 +119,7 @@ fn history(a: &Analysis, sym: Sym) -> Json {
     };
     let head = seen.iter().copied().find(|d| is_final(d)).or_else(|| seen.first().copied());
     let (chain, other): (Vec<&Definition>, Vec<&Definition>) =
-        seen.iter().copied().partition(|d| head.is_none_or(|h| together(d, h)));
+        seen.iter().copied().partition(|d| head.is_none_or(|h| ControlDep::meet(&d.cds, &h.cds)));
     // what each event changed: against the one before it on the chain
     let mut entries: Vec<Json> = Vec::new();
     for (i, &d) in chain.iter().enumerate() {

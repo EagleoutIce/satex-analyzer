@@ -69,7 +69,7 @@ fn main() {
             continue;
         }
         failed += 1;
-        println!("{name}:");
+        println!("{name}: TeX errors {}, cut [{}]", report.errors, report.cut.join(", "));
         for v in violations.iter().take(6) {
             println!("  seed {}: {}", v.seed, v.what);
         }

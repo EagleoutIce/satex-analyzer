@@ -2894,9 +2894,9 @@ impl Env {
         self.marks.last().and_then(|m| m.nest.as_deref().copied())
     }
 
-    /// The nests the open groups saved, innermost last.
-    pub fn nests(&self) -> impl DoubleEndedIterator<Item = Option<Nest>> + '_ {
-        self.marks.iter().map(|m| m.nest.as_deref().copied())
+    /// The nests the open groups saved, innermost last: borrowed, a nest is kilobytes.
+    pub fn nests(&self) -> impl DoubleEndedIterator<Item = Option<&Nest>> + '_ {
+        self.marks.iter().map(|m| m.nest.as_deref())
     }
 
     /// The group code of the innermost list, past the plain groups in it.
@@ -6762,7 +6762,7 @@ mod tests {
         let (fork, copy) = (env.fork(), env.clone());
         env.set_nest(after);
         env.push_group(GroupKind::Simple, Span::default());
-        assert_eq!(env.nests().collect::<Vec<_>>(), [Some(after), None]);
+        assert_eq!(env.nests().collect::<Vec<_>>(), [Some(&after), None]);
         env.pop_group(&mut cats);
         assert_eq!(env.nest(), Some(after));
         env.rewind(&fork);

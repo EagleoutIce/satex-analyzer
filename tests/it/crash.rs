@@ -9,7 +9,7 @@
 
 use crate::support::{PRELUDE, bare, config, installed, satex, tmp_root};
 use satex::analysis::machine::Machine;
-use satex::project::config::{Config, Load};
+use satex::project::config::{Config, Engine, Load};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -331,6 +331,44 @@ fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
         if !cut {
             assert_eq!((small.0.as_str(), small.1.as_str()), ("1", "0"), "an uncut nest has its value");
         }
+    }
+}
+
+/// Intuition: a nest typed on one line goes on behind its cut, as deep again. After `limits.repeat_failures` cuts the
+/// line's rest is given up, once, and the next line is read. Pins cuts that went on to the line's end, each rereading
+/// what the ones before left: 20000 `\numexpr` on a line took 3 GB and the process was killed without a word.
+#[test]
+fn a_nest_on_one_line_is_given_up_and_the_next_line_read() {
+    let cfg = bare();
+    let (bound, nesting) = (cfg.limits.repeat_failures, cfg.limits.nesting);
+    for open in ["\\number", "\\numexpr ", "\\count", "\\csname "] {
+        let nest = open.repeat((2 * bound * nesting) as usize);
+        let source = format!("{PRELUDE}\\count1=5 \\count1={nest}1\n\\def\\Next{{\\the\\count1}}\\edef\\R{{\\Next}}");
+        let a = Machine::analyze(&source, None, &cfg);
+        let count = |code: &str| a.facts.diagnostics.iter().filter(|d| d.code == code).map(|d| d.count).sum::<u32>();
+        assert!((1..=bound).contains(&count("nesting-widened")) && count("stalled-line-skipped") == 1, "{open}");
+        assert!(crate::support::defined(&a, "Next"), "{open}: the next line is not read");
+        assert_ne!(crate::support::last_body(&a, "R"), "5", "{open}: the cut assignment is taken as not made");
+    }
+}
+
+/// Intuition: TeX has 255 group levels, the outermost one of them, and stops at one more (tex.web § 274); XeTeX and
+/// LuaTeX have 65535. Pins a run that went on 30000 groups deep, each command walking them all, and said nothing.
+#[test]
+fn a_group_past_the_engines_levels_ends_the_run() {
+    let run = |groups: usize, engine: Engine| {
+        let source = format!("{PRELUDE}{}{}\\def\\After{{}}", "{".repeat(groups), "}".repeat(groups));
+        Machine::analyze(&source, None, &Config { engine: Some(engine), ..bare() })
+    };
+    for (groups, engine, stops) in [
+        (254, Engine::PdfTeX, false),
+        (255, Engine::PdfTeX, true),
+        (255, Engine::Tex, true),
+        (255, Engine::LuaTeX, false),
+    ] {
+        let a = run(groups, engine);
+        let said = a.facts.diagnostics.iter().any(|d| d.message.contains("[grouping levels=255]"));
+        assert_eq!((said, crate::support::defined(&a, "After")), (stops, !stops), "{groups} {engine:?}");
     }
 }
 

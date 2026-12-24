@@ -1,8 +1,9 @@
-use crate::analysis::facts::{LoadStatus, MeaningKind, Rest};
+use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
+use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{Span, Sym};
 use crate::linter::fix::{Applicability, Fix};
-use crate::linter::shared::{Unsure, own_runaway};
+use crate::linter::shared::{Unsure, arms, own_runaway};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::Provider;
 use crate::util::nearest::closest;
@@ -441,6 +442,9 @@ No `\\label` in the document or its inputs declares this key, so the reference
 prints `??`.  When the run left a project file unread, the label may stand
 there: the finding is then a precision note.
 
+A key whose only `\\label` stands in one arm of a conditional the run could not
+decide is a possible finding: TeX prints `??` where it takes the other arm.
+
 Fix by adding the `\\label`, or by correcting the key: a key near a known
 label's is offered respelled.",
         references: &[Ref { source: Source::Source2e, at: "ltxref.dtx" }],
@@ -456,7 +460,8 @@ label's is offered respelled.",
         summary: "label defined twice",
         explanation: "\
 LaTeX warns `Label … multiply defined` and every reference resolves to the
-later one.  The finding stands at the innermost command of the document's
+later one.  Two labels in different arms of one conditional are in no run
+together and are fine.  The finding stands at the innermost command of the document's
 text that writes the label: the `\\begin` inside a `\\sbox` argument, not the
 `\\sbox`. Only the kernel's `\\newlabel` (and zref's) warn: a name another
 package writes to the `.aux` file twice, such as a tikzmark, is not checked.
@@ -1722,6 +1727,7 @@ fn undefined_reference(report: &mut Report) {
             ),
         }
     }
+    reference_past_one_arm(report);
 }
 
 /// Why a key that looks declared is not: LaTeX keeps the blank after a key (before it, `\cite` alone drops one).
@@ -1738,27 +1744,58 @@ pub(crate) fn respell_fix(report: &Report, span: Span, key: &str, known: &[Strin
     Some(Fix::new(format!("did you mean `{near}`?"), Applicability::Unsafe, Some(edits)))
 }
 
+/// A reference outside a conditional of the document that the run could not decide, with every label of its key inside
+/// one arm of it. A run that takes the other arm prints `??`.
+fn reference_past_one_arm(report: &mut Report) {
+    let analysis = report.analysis();
+    let occurrences = &analysis.facts.occurrences;
+    let mut common: crate::fixed::HashMap<&str, Vec<ControlDep>> = Default::default();
+    for o in occurrences.iter().filter(|o| o.kind == OccKind::Label) {
+        let arms = arms(analysis, o);
+        let all = common.entry(o.key.as_str()).or_insert_with(|| arms.to_vec());
+        all.retain(|c| arms.contains(c));
+    }
+    let mut seen: crate::fixed::HashSet<(Span, &str)> = Default::default();
+    for o in occurrences.iter().filter(|o| o.kind == OccKind::Ref) {
+        let Some(common) = common.get(o.key.as_str()).filter(|c| !c.is_empty()) else { continue };
+        let here = arms(analysis, o);
+        let mut others = common.iter().filter(|c| !here.contains(c)).filter_map(|c| analysis.graph.vertex(c.on));
+        let Some(on) = others.find(|v| report.index().own(v.span.file)) else { continue };
+        let (span, via) = report.site(o);
+        if seen.insert((span, o.key.as_str())) {
+            let (test, at, via) = (report.cs(on.name), report.place(on.span), via.unwrap_or_default());
+            let message = format!(
+                "the label `{}` is only in one arm of `{test}` at {at}{via}, so the reference may be undefined",
+                o.key
+            );
+            report.add_doubted(span, &o.key, message, &Unsure::Undecided);
+        }
+    }
+}
+
 fn duplicate_label(report: &mut Report) {
     let first = report.index().labels();
-    let repeats: Vec<(Span, String, Span)> = report
-        .analysis
-        .facts
-        .occurrences
-        .iter()
+    let analysis = report.analysis();
+    let mut before: crate::fixed::HashMap<&str, Vec<&Occurrence>> = Default::default();
+    let mut repeats: Vec<(Span, String, Span)> = Vec::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
+        let earlier = before.entry(o.key.as_str()).or_default();
+        // two arms of one conditional are in no run together
+        let f = earlier.iter().find(|f| ControlDep::meet(arms(analysis, f), arms(analysis, o))).copied();
+        earlier.push(o);
         // `\newlabel` warns about a name it defined before (ltxref.dtx
         // `\@newl@bel`), as zref's does; other `.aux` names do not.
-        .filter(|o| crate::linter::shared::referable(o))
-        .filter_map(|o| {
-            let f = first.get(o.key.as_str())?;
-            let at = report.site(f).0;
-            // one `\label` written again by another call (a saved box used twice) stands at that call
-            let span = match report.site(o).0 {
-                span if span == at && o.expanded != f.expanded => o.expanded.unwrap_or(span),
-                span => span,
-            };
-            (at != span).then(|| (span, o.key.clone(), at))
-        })
-        .collect();
+        let Some(f) = f.filter(|_| crate::linter::shared::referable(o)) else { continue };
+        let at = report.site(f).0;
+        // one `\label` written again by another call (a saved box used twice) stands at that call
+        let span = match report.site(o).0 {
+            span if span == at && o.expanded != f.expanded => o.expanded.unwrap_or(span),
+            span => span,
+        };
+        if at != span {
+            repeats.push((span, o.key.clone(), at));
+        }
+    }
     // One finding per site: a call that writes several labels (a macro's
     // `\label{nb:#1}` and `\label{cell:#1-a}`) names each repeated one.
     let mut sites: Vec<(Span, Vec<(String, Span)>)> = Vec::new();

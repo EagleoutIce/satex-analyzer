@@ -807,12 +807,13 @@ impl<'a> Machine<'a> {
                 // still open (a cut dropped the closing brace). End the routine
                 // with its text, before the caller continues.
                 if !self.ending_output && expanding == Some(self.output_sym) && !upper && self.output_active() {
-                    let nests: Vec<_> = self.env.nests().collect();
-                    let output = nests
-                        .iter()
-                        .position(|n| n.is_some_and(|n| n.code == Some(crate::engine::mode::group::OUTPUT)));
-                    if let Some(p) = output {
-                        let conds = nests[p].map_or(0, |n| n.conds as usize);
+                    let output = Some(crate::engine::mode::group::OUTPUT);
+                    let found = self
+                        .env
+                        .nests()
+                        .enumerate()
+                        .find_map(|(p, n)| n.filter(|n| n.code == output).map(|n| (p, n.conds as usize)));
+                    if let Some((p, conds)) = found {
                         self.close_since((conds, self.env.group_id_at(p), self.env.assignments), false);
                     }
                 }
@@ -1312,7 +1313,28 @@ impl<'a> Machine<'a> {
     }
 
     pub fn open_group(&mut self, kind: GroupKind, span: Span) {
+        if self.env.depth() + 1 >= crate::engine::exec::GROUP_LEVELS {
+            self.group_overflow(span);
+        }
         self.env.push_group(kind, span);
+    }
+
+    /// tex.web § 274 `new_save_level`: one group more than the engine has levels for is fatal. The outermost level is 1.
+    #[cold]
+    fn group_overflow(&mut self, span: Span) {
+        let wide = self.out.plugins.engine.has_unicode_math();
+        let most = if wide { crate::engine::exec::GROUP_LEVELS_WIDE } else { crate::engine::exec::GROUP_LEVELS };
+        if self.env.depth() + 1 != most || self.halted {
+            return;
+        }
+        let msg = format!("TeX capacity exceeded, sorry [grouping levels={most}]");
+        if self.surely_run() && !self.env.many_groups() {
+            let msg = format!("{msg}: TeX stops here, and so does satex");
+            self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+            self.halted = true;
+        } else {
+            self.possible_tex_error(&msg, span);
+        }
     }
 
     /// A closer meets a group that stands for any number of groups: a path

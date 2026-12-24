@@ -119,6 +119,7 @@ impl<'a> Machine<'a> {
                 fonts: Default::default(),
                 font_states: vec![crate::analysis::facts::FontState::default()],
                 env: Env::default(),
+                wild: Default::default(),
                 catcodes: CatcodeTable::latex(),
                 timings: Timings::new(cfg.timings),
                 facts: Facts::default(),
@@ -1649,6 +1650,7 @@ impl<'a> Machine<'a> {
         }
         m.env.run_over();
         m.out.env = std::mem::take(&mut m.env);
+        m.out.wild = std::mem::take(&mut m.wild);
         m.out.catcodes = (*m.catcodes).clone();
         let live = std::mem::take(&mut m.diag_live);
         let mut row = 0..;

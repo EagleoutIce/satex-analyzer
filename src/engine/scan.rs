@@ -1183,6 +1183,7 @@ impl Machine<'_> {
                         if let Some(num) = self.abs.take() {
                             let clamped = clamp_dimen(&num);
                             if clamped != num {
+                                self.dimen_may_pass(&num);
                                 (self.abs_from, self.abs_lin) = (None, None);
                             }
                             self.abs = Some(clamped);
@@ -1720,6 +1721,14 @@ impl Machine<'_> {
         (value, order)
     }
 
+    /// tex.web § 460: some value of the dimension `num`, or a multiple of it, is too large. Said only of one
+    /// the run bounds: an unknown dimension, of either sign or not negative, spans `\maxdimen` or more.
+    fn dimen_may_pass(&mut self, num: &Num) {
+        if num.hi - num.lo < MAX_DIMEN {
+            self.possible_tex_error("Dimension too large", self.read_at);
+        }
+    }
+
     /// The value at the corners of `range`, through `conv`, with the sign attached (tex.web § 448).
     fn set_ranged(&mut self, range: Option<Ranged>, conv: impl Fn(i64, i64) -> Option<Scaled>) {
         // tex.web § 460: some value of a number the run bounds is too large. A single one is said by `attach_sign`.
@@ -1802,15 +1811,13 @@ impl Machine<'_> {
                     self.abs = abs.and_then(|num| {
                         let n = integer?;
                         // An end too large is an error (\maxdimen), which is not monotone: then any.
-                        let fits = |v: i64| (n as i128 * v as i128).abs() + (v as i128).abs() < MAX_DIMEN as i128;
-                        Some(if fits(num.lo) && fits(num.hi) {
-                            crate::engine::value::Num::range(
-                                scale_unit(n, num.lo, fraction),
-                                scale_unit(n, num.hi, fraction),
-                            )
-                        } else {
-                            crate::engine::value::Num::full(true)
-                        })
+                        let [lo, hi] = [num.lo, num.hi].map(|v| scale_unit(n, v, fraction));
+                        // a unit past the limit itself wraps (`mult_and_add` is on 32 bits)
+                        if [num.lo, num.hi, lo, hi].iter().all(|v| v.abs() < DIMEN_LIMIT) {
+                            return Some(Num::range(lo, hi));
+                        }
+                        self.dimen_may_pass(&num);
+                        Some(Num::full(true))
                     });
                     self.abs_exact = None;
                     self.abs_from = None;

@@ -785,6 +785,20 @@ fn missing_bye_is_appended() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a rule declares the best its fixes can be, and a finding the run doubts carries a weaker one.
+/// Pins: `missing-end` declared a safe fix alone, and the unsafe one of an approximated run broke an invariant:
+/// the whole rule stopped, `unread-document` withheld (pdftex runs this file to its `\end`).
+#[test]
+fn a_doubted_missing_end_keeps_its_rule_running() {
+    if !installed() {
+        return;
+    }
+    let source = "\\count2=\\pdfuniformdeviate 256\\relax \\catcode\\count2=\\pdfuniformdeviate 16\\relax\n\\def\\xA{1}\\def\\x#1{2}\\xdef\\out{\\xA|a%b}\n|\\string\\x}\n\\end\n";
+    let (stopped, dir) = lint_codes("doubted-end", source, "unread-document");
+    assert!(stopped.is_empty(), "a rule stopped: {stopped:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// ConTeXt's kernel is not read: how its documents end and which category
 /// codes they start with are not known, so neither is reported.
 #[test]

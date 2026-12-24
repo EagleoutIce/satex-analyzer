@@ -7893,7 +7893,10 @@ fn explain_most(
         let named = |r: &Record| r.get("name").and_then(|n| n.as_str()).is_some_and(|n| n == name || n == bare);
         // once per name, however it was spelled (`x` and `\\x`), and not after a more exact answer
         if !out.iter().any(named) && !hints.iter().any(|h| h.starts_with(&format!("`{name}` has no meaning"))) {
-            hints.push(format!("`{name}` has no meaning the run gave it"));
+            hints.push(match analysis.may_be_named(bare) {
+                true => format!("`{name}` may have a meaning: the run built a name it knows only in part"),
+                false => format!("`{name}` has no meaning the run gave it"),
+            });
         }
     }
     Ok((out, hints, left))

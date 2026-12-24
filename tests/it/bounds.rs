@@ -46,9 +46,22 @@ fn every_input_ends_and_names_its_limit() {
     };
     let doc = |text: String| vec![("t.tex".to_string(), text)];
     let (plain, luatex) = ("kernel=plain", "engine=luatex");
+    // Deep on one line: each level nests a scan, and the line's rest is as deep again behind a cut.
+    let deep =
+        |open: &str, close: &str| doc(format!("\\count1={}1 {}\n\\bye\n", open.repeat(50000), close.repeat(50000)));
     let alternatives = "(a|a?)".repeat(3000) + &"a".repeat(3000);
     let mut rows: Vec<(&str, Vec<&str>, Vec<(String, String)>, &str)> = vec![
-        ("groups", vec![plain], doc("{".repeat(30000) + "x" + &"}".repeat(30000) + "\\bye\n"), ""),
+        ("groups", vec![plain], doc("{".repeat(30000) + "x" + &"}".repeat(30000) + "\\bye\n"), "grouping levels=255"),
+        (
+            "boxes",
+            vec![plain],
+            doc("\\hbox{".repeat(30000) + "x" + &"}".repeat(30000) + "\\bye\n"),
+            "grouping levels=255",
+        ),
+        ("number", vec![plain], deep("\\number", ""), "nesting-widened"),
+        ("numexpr", vec![plain], deep("\\numexpr ", "\\relax "), "nesting-widened"),
+        ("register", vec![plain], deep("\\count", ""), "nesting-widened"),
+        ("names", vec![plain], deep("\\csname ", "\\endcsname "), "nesting-widened"),
         ("roman", vec![plain], doc("\\setbox0\\hbox{\\romannumeral 99999999999}\\bye\n".into()), ""),
         ("macro", vec![plain], doc("\\def\\a{0123456789}\\def\\d{\\edef\\a{\\a\\a}\\d}\\d\\bye\n".into()), "limit"),
         (

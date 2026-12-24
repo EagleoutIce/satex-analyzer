@@ -547,6 +547,9 @@ impl Machine<'_> {
             // start a paragraph. Read the operand to stay in step and widen the
             // mode. Reads go through [`Machine::owned_value`], unknown meanwhile.
             None => {
+                let modes = self.mode.without(modes).names().join(" or ");
+                let text = format!("You can't use `\\{}' in {modes} mode", self.name(named));
+                self.possible_tex_error(&text, span);
                 self.widen_mode(true);
                 true
             }
@@ -578,7 +581,12 @@ impl Machine<'_> {
                     Some(None) => Some(Value::Dimen(crate::engine::builtins::IGNORE_DEPTH)),
                     None => Some(self.env.value(named)),
                 },
-                None => None,
+                // `read_at`: whose code asks, not whose file is being read
+                None => {
+                    let text = format!("Improper \\{}", self.name(named));
+                    self.possible_tex_error(&text, self.read_at);
+                    None
+                }
             },
             // tex.web § 986: while the page is empty the page builder has
             // not frozen its dimensions, so the read is the empty page's

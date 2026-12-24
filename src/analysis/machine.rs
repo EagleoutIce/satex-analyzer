@@ -574,6 +574,9 @@ pub struct Analysis {
     pub font_states: Vec<crate::analysis::facts::FontState>,
     /// The meaning of every control sequence at the end of the run.
     pub env: Env,
+    /// The names it may have defined besides, built of partly unknown text ([`Analysis::may_be_named`]).
+    #[serde(default)]
+    pub(crate) wild: Wild,
     /// The category codes in force at the end of the run.
     pub catcodes: CatcodeTable,
     #[serde(skip)]
@@ -993,6 +996,12 @@ impl Analysis {
     /// left the build's passes unsettled.
     pub fn stopped(&self) -> bool {
         self.exhausted || self.limits.iter().any(|l| matches!(l.key, "seconds" | "memory"))
+    }
+
+    /// Whether a name built of partly unknown text (`\csname\string\x\endcsname` under an unknown `\escapechar`) may
+    /// be `name`: then it may have a meaning at the run's end that [`Analysis::env`] does not hold.
+    pub fn may_be_named(&self, name: &str) -> bool {
+        self.wild.matches(name)
     }
 
     /// Whether a bug of satex ended the run ([`Machine::run_guarded`]): nothing is kept of it, no later run goes on
@@ -4256,6 +4265,8 @@ struct LineGuard {
     /// `lines` and `forks` before the cacheable load under way: a replay charges none of its
     /// lines, so a read forgets them too ([`Machine::end_cacheable_load`]).
     held: HeldCharges,
+    /// The line a typed nest was cut on last, and how often ([`Machine::nested_out`]).
+    nests: (GuardKey, u32),
     /// The most one line took, for `-vvvv`.
     peak: u64,
     /// Steps per source line over the run, never reset, for `-vv`.
