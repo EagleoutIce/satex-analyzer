@@ -104,7 +104,79 @@ viewers ask before they open it, and many refuse.",
         engines: &[],
         run: pdf_action,
     },
+    Rule {
+        code: "missing-anchor",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "link to a place the PDF does not have",
+        explanation: "\
+`\\hyperlink{atlas}{…}` jumps to the place `\\hypertarget{atlas}{…}` names.  Without
+such a place TeX only logs `name{atlas} has been referenced but does not exist` and
+the link leads to the first page.
+
+The rule compares the names typed in `\\hyperlink` with every place the run made,
+those of headings, equations and frames too.  It reports nothing where the document
+writes the same name as another argument or key value (`label=atlas`), or where the
+run did not read everything.  XeTeX's links are not checked.
+
+Fix by adding the `\\hypertarget`, or by correcting the name.  A label is linked with
+`\\hyperref[⟨label⟩]{…}`.",
+        references: &[Ref { source: Source::Hyperref, at: "6" }],
+        fixes: &[Applicability::Unsafe],
+        engines: &[Engine::PdfTeX, Engine::LuaTeX],
+        run: missing_anchor,
+    },
 ];
+
+/// The names typed in `\hyperlink` that no destination of the run has.
+fn missing_anchor(report: &mut Report) {
+    let analysis = report.analysis();
+    let made =
+        analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Pdf && o.detail.as_deref() == Some("dest"));
+    let made: BTreeSet<&str> = made.map(|o| o.key.as_str()).collect();
+    let Some(link) = analysis.interner.lookup("hyperlink").filter(|_| !made.is_empty()) else { return };
+    let calls = analysis.facts.expansions.iter().filter(|e| e.name == link && analysis.project_file(e.span.file));
+    let calls: BTreeSet<(u16, u32, u32)> = calls.map(|e| (e.span.file, e.span.line, e.span.col)).collect();
+    if calls.is_empty() || report.unread("made").is_some() {
+        return;
+    }
+    let edits = report.edits();
+    let typed = |(file, line, col): (u16, u32, u32)| {
+        let span = Span::new(file, line, col);
+        let (_, text, mut scan, cs) = edits.command(span)?;
+        (scan.name(&cs) == Some("hyperlink")).then_some(())?;
+        let group = scan.group()?;
+        let name = text.slice(group.inner_start, group.inner_end)?.to_string();
+        (!name.is_empty() && name.is_ascii() && !name.contains(['\\', '#', '~']) && !made.contains(name.as_str()))
+            .then_some((span, name))
+    };
+    let lost: Vec<(Span, String)> = calls.into_iter().filter_map(typed).collect();
+    let own = (0..analysis.files.len() as u16).filter(|f| !lost.is_empty() && analysis.project_file(*f));
+    let own: Vec<_> = own.filter_map(|f| edits.text(f)).collect();
+    // `label=atlas`, `\hypertarget{atlas}`: what makes the place may not have run.
+    let elsewhere = |name: &str| {
+        own.iter().any(|(_, text)| {
+            let body = text.body();
+            body.match_indices(name).any(|(at, _)| {
+                let before = body[..at].trim_end();
+                before.ends_with(['{', '=', ',', '[']) && !before.ends_with("\\hyperlink{")
+            })
+        })
+    };
+    let known: Vec<String> = made.iter().map(|m| m.to_string()).collect();
+    let lost: Vec<_> = lost.into_iter().filter(|(_, name)| !elsewhere(name)).collect();
+    for (span, name) in lost {
+        let message = format!("no place of the PDF is named `{name}`: the link leads to the first page");
+        match crate::linter::correctness::respell_fix(report, span, &name, &known) {
+            Some(fix) => report.add_fix(span, &name, message, fix),
+            None => {
+                let help = format!("name the place with `\\hypertarget{{{name}}}{{…}}`");
+                report.add(span, &name, message, Some(help))
+            }
+        }
+    }
+}
 
 /// Every action the document's PDF objects hold, each said once.
 fn pdf_action(report: &mut Report) {

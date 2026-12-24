@@ -3025,7 +3025,9 @@ impl Machine<'_> {
                 if self.scan_keyword("struct") {
                     self.scan_int();
                 }
-                self.scan_id();
+                if let Some(name) = self.scan_id() {
+                    crate::analysis::observe::record_pdf(self, &name, "dest", span);
+                }
                 if self.scan_keyword("xyz") {
                     if self.scan_keyword("zoom") {
                         self.scan_int();
@@ -3225,13 +3227,14 @@ impl Machine<'_> {
         }
     }
 
-    /// The pdfTeX manual's `num ⟨integer⟩` or `name ⟨general text⟩`, if either.
-    fn scan_id(&mut self) {
+    /// The pdfTeX manual's `num ⟨integer⟩` or `name ⟨general text⟩`, if either. The name.
+    fn scan_id(&mut self) -> Option<Vec<Token>> {
         if self.scan_keyword("num") {
             self.scan_int();
         } else if self.scan_keyword("name") {
-            self.read_general_text();
+            return Some(self.read_general_text());
         }
+        None
     }
 
     /// The pdfTeX manual's ⟨action spec⟩.

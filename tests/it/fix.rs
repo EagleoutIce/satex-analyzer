@@ -1359,6 +1359,84 @@ fn told(name: &str, preamble: &str, body: &str, code: &str) -> Vec<(String, Stri
     records.iter().map(|r| (text(r.get("message")), format!("{r:?}"))).collect()
 }
 
+/// Intuition: some mistakes end in no error. The log has one warning, as pdflatex writes it for each row, and the
+/// page lacks what was asked. Fault pinned: satex's run wrote the same warning and no rule passed it on. The rows
+/// without a place have a warning that needs no answer (`b` is set as `bx`, a citation before BibTeX ran), or none.
+#[test]
+fn a_request_tex_only_warns_about_is_a_finding() {
+    if !installed() {
+        return;
+    }
+    let hyperref = "\\documentclass{article}\n\\usepackage{hyperref}\n";
+    let tikz = "\\documentclass{article}\n\\usepackage{tikz}\n";
+    let own = |provides: &str| {
+        format!(
+            "\\begin{{filecontents*}}[overwrite]{{ownbox.sty}}\n\\ProvidesPackage{{{provides}}}\n\\end{{filecontents*}}\n\
+             \\documentclass{{article}}\n\\usepackage{{ownbox}}\n"
+        )
+    };
+    let rows: [(String, &str, &[(u64, &str)]); 10] = [
+        ("\\documentclass[a4,twocolumn]{article}\n".into(), "Text.", &[(1, "[a4]")]),
+        ("\\documentclass[a4paper,twocolumn]{article}\n".into(), "Text~\\cite{later}.", &[]),
+        (
+            "\\documentclass{article}\n".into(),
+            "\\textbf{\\textsc{One}} \\textbf{\\textsc{Two}}",
+            &[(3, "`OT1/cmr/bx/sc`")],
+        ),
+        ("\\documentclass{article}\n\\usepackage[T1]{fontenc}\n".into(), "\\textsf{\\textbf{One}}", &[]),
+        (format!("{hyperref}\\hypersetup{{pdfusetitle}}\n"), "Text.", &[(3, "`pdfusetitle'")]),
+        (format!("{hyperref}\\hypersetup{{pdfauthor=A}}\n"), "Text.", &[]),
+        (
+            tikz.into(),
+            "\\begin{tikzpicture}\\node[draw](a){A};\\end{tikzpicture}\n\
+             \\begin{tikzpicture}\\node[draw](q){Q};\\draw(q)--(a);\\end{tikzpicture}",
+            &[(5, "node ``a''"), (5, "node ``q''")],
+        ),
+        (
+            tikz.into(),
+            "\\begin{tikzpicture}\\node[draw](a){A};\\node[draw](q)at(2,0){Q};\\draw(q)--(a);\\end{tikzpicture}",
+            &[],
+        ),
+        (own("own-box"), "Text.", &[(5, "`own-box'")]),
+        (own("ownbox"), "Text.", &[]),
+    ];
+    for (i, (head, body, expected)) in rows.into_iter().enumerate() {
+        let source = format!("{head}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let (found, dir) = lint_codes(&format!("ignored-{i}"), &source, "ignored-request");
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = |r: &satex::queries::query::Record| {
+            (r["line"].as_u64().unwrap_or(0), r["message"].as_str().unwrap_or("").to_string())
+        };
+        let found: Vec<(u64, String)> = found.iter().map(said).collect();
+        let same =
+            found.len() == expected.len() && found.iter().zip(expected).all(|(f, e)| f.0 == e.0 && f.1.contains(e.1));
+        assert!(same, "row {i}: {found:?}");
+    }
+}
+
+/// Intuition: pdfTeX warns `name{atlas} has been referenced but does not exist` only in the log, and the link leads
+/// to page 1. Fault pinned: the run read `\\pdfdest` and dropped the name. A target anywhere, a heading's own place
+/// and a name another command or key may turn into a place (`\\place{atlas}`) are quiet.
+#[test]
+fn a_link_to_a_place_nothing_makes_is_reported() {
+    if !installed() {
+        return;
+    }
+    let rows = [
+        ("See \\hyperlink{atlas}{the atlas note}.", 1),
+        ("See \\hyperlink{atlas}{it}. \\hypertarget{atlas}{Here}.", 0),
+        ("See \\hyperlink{atls}{it}. \\hypertarget{atlas}{Here}.", 1),
+        ("\\section{A} See \\hyperlink{section.1}{it}.", 0),
+        ("See \\hyperlink{atlas}{it}. \\place{atlas}.", 0),
+    ];
+    for (i, (body, expected)) in rows.into_iter().enumerate() {
+        let preamble = "\\usepackage{hyperref}\n\\newcommand\\place[1]{#1}\n";
+        let found = told(&format!("anchor-{i}"), preamble, body, "missing-anchor");
+        assert_eq!(found.len(), expected, "{body}: {found:?}");
+        assert!(expected == 0 || body.contains("atls") == found[0].1.contains("did you mean `atlas`"), "{found:?}");
+    }
+}
+
 /// After an abandoned call a `}` may close the argument the author opened: no fix deletes it.
 /// Bug: `--fix` removed it.
 #[test]

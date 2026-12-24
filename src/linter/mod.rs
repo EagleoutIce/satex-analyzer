@@ -15,6 +15,7 @@ pub mod early;
 pub mod expl3;
 pub mod files;
 pub mod fix;
+pub mod ignored;
 pub mod italics;
 pub mod labels;
 pub mod languages;
@@ -77,6 +78,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
         .chain(assertions::RULES)
         .chain(build::RULES)
         .chain(files::RULES)
+        .chain(ignored::RULES)
         .chain(suppress::RULES)
         .chain(colors::RULES)
         .chain(languages::RULES)

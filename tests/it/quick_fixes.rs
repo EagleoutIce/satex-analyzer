@@ -206,6 +206,31 @@ fn a_missing_bibliography_under_biblatex_adds_the_resource() {
     assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }
 
+/// Intuition: biblatex names the databases in the preamble and prints the list elsewhere, so both can be right on
+/// their own and the list still be missing. The page then has `[1]` and nothing it points to, without a warning.
+/// Fault pinned: a named database was taken for a printed one. A style that cites in full needs no list.
+#[test]
+fn a_database_no_one_prints_is_reported() {
+    if !installed() {
+        return;
+    }
+    let source = |style: &str, end: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage[style={style}]{{biblatex}}\n\\addbibresource{{refs.bib}}\n\
+             \\begin{{document}}\n\\cite{{knuth1984}}\n{end}\\end{{document}}\n"
+        )
+    };
+    let print = "\\printbibliography\n";
+    let files = [("doc.tex", &*source("numeric", "")), ("refs.bib", BIB)];
+    let fixed = fix_files("qf-unprinted", &files, "missing-bibliography", true, false);
+    assert_eq!(fixed.text, source("numeric", print));
+    for (style, end) in [("numeric", print), ("verbose", ""), ("numeric", "\\fullcite{knuth1984}\n")] {
+        let (found, dir) = crate::fix::lint_codes("qf-printed", &source(style, end), "missing-bibliography");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found.is_empty(), "{style} {end}: {found:?}");
+    }
+}
+
 /// The playground bundle holds few packages, so all installed names come from the
 /// `exports.tsv` the site build ships (`satex query exports`). `\toprule` still gets
 /// `\usepackage{booktabs}`. The list has no internal (`@`, `_`) names, one file per name.

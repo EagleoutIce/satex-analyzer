@@ -47,7 +47,10 @@ fill in.",
         explanation: "\
 The document cites, but no `\\bibliography`, `\\addbibresource` or
 `thebibliography` says where the entries stand: every citation prints `?`,
-and BibTeX stops with `I found no \\bibdata command`.
+and BibTeX stops with `I found no \\bibdata command`.  With biblatex a document can
+name its databases and lack the `\\printbibliography` that prints the list: its
+citations point at nothing.  Styles that cite a work in full (`verbose`) and
+`\\fullcite` need no list.
 
 The quick fix names the `.bib` files beside the main file: with biblatex
 `\\addbibresource` in the preamble and `\\printbibliography` at the end,
@@ -307,12 +310,12 @@ fn missing_bibliography(report: &mut Report) {
     let analysis = report.analysis;
     let occurrences = &analysis.facts.occurrences;
     let Some(cite) = occurrences.iter().find(|o| o.kind == OccKind::Cite) else { return };
+    let span = report.site(cite).0;
     if occurrences.iter().any(|o| matches!(o.kind, OccKind::BibItem | OccKind::Bibliography))
         || !report.bib().loads.is_empty()
     {
-        return;
+        return unprinted_bibliography(report, span, &cite.key);
     }
-    let span = report.site(cite).0;
     let main = analysis.main_path();
     let dir = crate::project::paths::dir_of(main);
     let bases: Vec<String> = crate::project::overlay::names(&dir)
@@ -345,6 +348,34 @@ fn missing_bibliography(report: &mut Report) {
             report.add(span, &cite.key, message, Some(format!("name the `.bib` file with `{command}`")))
         }
     }
+}
+
+/// biblatex reads its databases in the preamble and lists them where `\printbibliography` stands: nothing prints the
+/// list. Quiet for a style that cites a work in full (`verbose` and its kind have the macro `cite:full`).
+fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
+    let analysis = report.analysis;
+    if !crate::linter::shared::loaded(analysis, "biblatex") || report.bib().loads.is_empty() {
+        return;
+    }
+    let lists = |name: &str| {
+        let printed = name.starts_with("print") && (name.contains("bib") || name.contains("shorthand"));
+        printed || name.contains("fullcite") || name == "bibliography"
+    };
+    let whole = analysis.interner.lookup("abx@macro@cite:full");
+    if whole.is_some_and(|sym| !matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
+        || analysis.facts.expansions.iter().any(|x| lists(analysis.interner.name(x.name)))
+    {
+        return;
+    }
+    let message = format!("`{key}` is cited, but no `\\printbibliography` lists it");
+    let advice = "write `\\printbibliography` where the list belongs";
+    if report.unread("printed").is_some() {
+        return report.add_absent("printed", span, key, message, Some(advice.to_string()));
+    }
+    let end = |o: &&crate::analysis::facts::Occurrence| o.kind == OccKind::EndEnvironment && o.key == "document";
+    let end = analysis.facts.occurrences.iter().find(end).map(|o| o.span);
+    let changes = end.and_then(|end| report.edits().insert_before(end, "\\printbibliography"));
+    report.add_fix(span, key, message, Fix::new(advice, Applicability::Unsafe, changes));
 }
 
 fn missing_database(report: &mut Report) {

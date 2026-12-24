@@ -323,3 +323,56 @@ fn lua_that_satex_cannot_judge_is_said_to_be_so() {
     let found: Vec<_> = found.iter().filter(|r| r["code"] == "unread-lua").collect();
     assert!(found.len() == 1 && found[0]["message"].to_string().contains("`socket.tcp`"), "{found:?}");
 }
+
+/// Intuition: a misspelled function is an error of Lua, which LuaTeX prints as an error of the document
+/// (`[\\directlua]:1: attempt to call a nil value (field 'flor')`, lualatex 1.24). Fault pinned: satex ran the chunk
+/// into the same error and only called the output unknown. What satex itself does not model is no error.
+#[test]
+fn an_error_of_lua_is_an_error_of_the_document() {
+    if !crate::support::installed() {
+        return;
+    }
+    let rows = [
+        ("\\directlua{tex.sprint(math.flor(3.4))}", Some("(field 'flor')")),
+        ("\\newcommand\\floor[1]{\\directlua{tex.sprint(math.flor(#1))}}\\floor{3.4}", Some("(field 'flor')")),
+        ("\\directlua{x = = 3}", Some("unexpected symbol near '='")),
+        ("\\directlua{pcall(math.flor, 3)}", None),
+        ("\\directlua{tex.sprint(math.floor(3.4))}", None),
+        ("\\directlua{tex.sprint(lang.new():id())}", None),
+        ("\\directlua{tex.sprint(pdf.getinfo() or 'none')}", None),
+    ];
+    for (i, (body, says)) in rows.into_iter().enumerate() {
+        let found = of(&format!("lua-error-{i}"), Engine::LuaTeX, &["raised-error"], body);
+        let said: Vec<&str> = found.iter().map(|f| f.2.as_str()).collect();
+        assert!(
+            said.len() == usize::from(says.is_some()) && said.iter().all(|m| m.contains(says.unwrap())),
+            "{body}: {said:?}"
+        );
+    }
+}
+
+/// Intuition: TeX makes one line of `\\directlua`'s argument, so a `--` comment hides all that follows. lualatex sets
+/// nothing for the first row and logs nothing. The last line's comment, a long comment, two hyphens in a string and
+/// the `luacode` environment hide nothing.
+#[test]
+fn a_lua_comment_that_hides_code_is_reported() {
+    if !crate::support::installed() {
+        return;
+    }
+    let rows = [
+        ("\\directlua{\n  -- the sum\n  tex.sprint(3 + 4)\n}", 1),
+        ("\\directlua{\n  tex.sprint(3 + 4)\n  -- the sum\n}", 0),
+        ("\\directlua{\n  --[[ the sum ]]\n  tex.sprint(3 + 4)\n}", 0),
+        ("\\directlua{\n  tex.sprint('a--b')\n  tex.sprint(3 + 4)\n}", 0),
+        ("\\directlua{\n  % the sum\n  tex.sprint(3 + 4)\n}", 0),
+    ];
+    for (i, (body, expected)) in rows.into_iter().enumerate() {
+        let found = of(&format!("lua-comment-{i}"), Engine::LuaTeX, &["lua-comment-eats-code"], body);
+        assert_eq!(found.len(), expected, "{body}: {found:?}");
+        assert!(found.iter().all(|f| f.1 == 4), "{found:?}");
+    }
+    let source =
+        "\n\\usepackage{luacode}\n\\begin{document}\n\\begin{luacode}\n-- the sum\ntex.sprint(3 + 4)\n\\end{luacode}\n";
+    let found = document("lua-comment-env", Engine::LuaTeX, &["lua-comment-eats-code"], source);
+    assert!(found.is_empty(), "{found:?}");
+}

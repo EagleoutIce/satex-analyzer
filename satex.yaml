@@ -373,6 +373,10 @@ lints:  # what a single rule reads, under its code
     regexes: []  # regular expressions to report the same way
       #! affects: output
       #! example: `regexes: ['\bvery\b']`
+  ignored-request:  # which of LaTeX's and the packages' warnings say that a request had no effect
+    messages: [Unused global option, 'but the (package|class|document class) provides', has already been used, no longer supported, has no effect, '(is|are|was|were) ignored', Returning node center]  # regular expressions on the text of a warning, its lines joined
+      #! affects: output
+      #! example: `\hypersetup{pdfusetitle}` is reported: hyperref warns that the option `has already been used`
   comment-marker:
     markers: [TODO, FIXME, XXX, HACK]  # words in a comment that get a finding
       #! affects: output

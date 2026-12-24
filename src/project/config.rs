@@ -2921,6 +2921,7 @@ pub struct Lints {
     pub clones: Clones,
     pub spelled_out_macro: SpelledOutMacro,
     pub quiet_arguments: QuietArguments,
+    pub ignored_request: IgnoredRequest,
     pub foreign_read: ForeignRead,
     pub runnable_write: RunnableWrite,
     /// The rules on the links a document and its bibliography give.
@@ -3176,6 +3177,23 @@ area! {
         pub equivalence: crate::util::equiv::Level = crate::util::equiv::Level::Glyphs,
         /// Words shorter than this are left alone.
         pub min_length: usize = 3,
+    }
+}
+
+area! {
+    /// `lints.ignored-request:` in `satex.yaml`.
+    pub struct IgnoredRequest {
+        /// Regular expressions on the text of a warning, its lines joined: LaTeX, a class or a package says
+        /// there that it does not do what was asked.
+        pub messages: Vec<String> = strs(&[
+            "Unused global option",
+            "but the (package|class|document class) provides",
+            "has already been used",
+            "no longer supported",
+            "has no effect",
+            "(is|are|was|were) ignored",
+            "Returning node center",
+        ]),
     }
 }
 

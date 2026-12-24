@@ -233,6 +233,13 @@ type Taint = (bool, Vec<(String, bool)>);
 
 const CHUNK: &str = "[\\directlua";
 
+/// The error of a `\directlua` chunk as LuaTeX prints it, `None` for one satex made up.
+fn own_error(trace: &str) -> Option<String> {
+    let text = trace.strip_prefix("runtime error: ").or_else(|| trace.strip_prefix("syntax error: "))?;
+    let (at, what) = text.lines().next()?.strip_prefix(CHUNK)?.split_once("]:")?;
+    (!trace.contains("satex: ")).then(|| format!("{CHUNK}{at}]:{what}"))
+}
+
 /// The name of a `\directlua` chunk, its own if a function of it may run later.
 fn chunk_name(lua: &State, code: &str) -> String {
     let Some(shared) = lua.app_data_ref::<Shared>().filter(|_| code.contains("function")) else {
@@ -1057,6 +1064,16 @@ fn enter(
         let trace = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
         if failed && m.cfg.verbose >= 3 {
             crate::util::progress::note!("satex: Lua at {}:{} stopped: {trace}", m.out.file_name(span.file), span.line);
+        }
+        // Lua's own error in a chunk the document wrote: LuaTeX stops with the same text.
+        if cut.is_none()
+            && !spoiled
+            && m.own_file(span.file)
+            && let What::Chunk(code) = &what
+            && !code.chars().any(crate::engine::tex::is_unknown_char)
+            && let Some(error) = own_error(&trace)
+        {
+            m.tex_error(&error, span);
         }
         let line = text.as_ref().map_or(1, |text| stopped_at(&trace, &chunk_name(&lua, text)));
         let mut texts = vec![(text, line)];

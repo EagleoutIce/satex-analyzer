@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::analysis::machine::{Analysis, Machine};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
+use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::project::config::Engine;
 use crate::project::paths::{dir_of, within};
@@ -105,7 +106,82 @@ Fix by reading the function if you did not write the document.",
         engines: &[Engine::LuaTeX],
         run: unread_lua,
     },
+    Rule {
+        code: "lua-comment-eats-code",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "Lua comment that hides the lines after it",
+        explanation: "\
+TeX reads the argument of `\\directlua` first and makes a space of each line end.
+Lua then gets one line, and a `--` comment runs to the end of the whole chunk:
+
+    \\directlua{
+      -- the sum
+      tex.sprint(3 + 4)
+    }
+
+sets nothing and gives no error.  Right is `--[[ the sum ]]`, or a TeX comment with
+`%`.  The `luacode` environment of the luacode package keeps the line ends, and there
+`--` is fine.",
+        references: &[Ref { source: Source::Luatex, at: "directlua" }],
+        fixes: &[Applicability::Unsafe],
+        engines: &[Engine::LuaTeX],
+        run: lua_comment_eats_code,
+    },
 ];
+
+/// Where a `--` comment starts in `line`, outside a string. `None` for one in `--[[ ]]` or a long string before it.
+fn line_comment(line: &str) -> Option<usize> {
+    let (mut quote, mut escaped) = (None, false);
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some(q) => quote = quote.filter(|_| c != q),
+            None if line[i..].starts_with("--") => return (!line[i..].starts_with("--[")).then_some(i),
+            None if line[i..].starts_with("[[") || line[i..].starts_with("[=") => return None,
+            None => quote = Some(c).filter(|c| matches!(c, '"' | '\'')),
+        }
+    }
+    None
+}
+
+/// A chunk whose text has no line end after its comment, where the source has more lines.
+fn lua_comment_eats_code(report: &mut Report) {
+    let analysis = report.analysis();
+    let mut seen = std::collections::BTreeSet::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua && report.index().own(o.span.file)) {
+        if !line_comment(&o.key).is_some_and(|at| !o.key[at..].contains('\n')) || !seen.insert(o.span) {
+            continue;
+        }
+        let Some((path, text, mut scan, cs)) = report.edits().command(o.span) else { continue };
+        if scan.name(&cs) != Some("directlua") {
+            continue;
+        }
+        let Some(group) = scan.group() else { continue };
+        let Some(source) = text.slice(group.inner_start, group.inner_end) else { continue };
+        let mut lines = source.lines().enumerate();
+        let Some((k, line, at)) = lines.find_map(|(k, line)| Some((k, line, line_comment(line)?))) else { continue };
+        if !lines.any(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('%') && !l.trim().starts_with("--")) {
+            continue;
+        }
+        let col = line[..at].chars().count() as u32 + if k == 0 { group.inner_start.col } else { 1 };
+        let start = Pos::new(group.inner_start.line + k as u32, col);
+        let comment = line[at..].trim_end();
+        let end = Pos::new(start.line, col + comment.chars().count() as u32);
+        // What TeX reads in the comment (`%`, a brace) stays as it is.
+        let plain = !comment.contains(['%', '{', '}', ']', '\\', '#']);
+        let replacement = format!("--[[{} ]]", &comment[2..]);
+        let edits = plain.then(|| vec![Edit { path: path.clone(), start, end, replacement }]);
+        report.add_fix(
+            Span::new(o.span.file, start.line, start.col),
+            "",
+            "this comment hides the Lua lines after it: TeX makes a space of each line end".to_string(),
+            Fix::new("write it as `--[[ … ]]`", Applicability::Unsafe, edits),
+        );
+    }
+}
 
 /// What the document's own Lua hands on or does that satex does not follow. A package's callbacks are its business.
 fn unread_lua(report: &mut Report) {

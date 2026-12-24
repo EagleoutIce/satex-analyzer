@@ -188,9 +188,12 @@ C082 open-at-end
 C083 build-never-settles
 C084 missing-character
 C085 missing-database
+C089 lua-comment-eats-code
 C086 missing-bibliography-style
+C088 missing-anchor
 X005 pdf-action
 X006 misleading-link
 X007 hidden-characters
 X008 build-runs-code
 X009 unread-lua
+C087 ignored-request
