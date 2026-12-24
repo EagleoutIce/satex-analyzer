@@ -1411,12 +1411,71 @@ impl<'a> Machine<'a> {
     /// A run of `source` set up to read it: the format installed, the
     /// file's frame pushed, `\everyjob` run.
     pub(super) fn begin(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Self, FileId) {
-        Self::begin_after(source, path, cfg, None)
+        Self::begin_after(source, path, cfg, None, false)
+    }
+
+    /// The control words of `source` that plain.tex writes and the LaTeX of the run `out` lacks, as `\magnification`
+    /// and `\headline`. Not those the source defines itself, nor what a document's class makes (`\bf`, `load.alone`).
+    fn plain_words<'s>(out: &Analysis, cfg: &Config, source: &'s str) -> Vec<&'s str> {
+        let (Some(kernel), true) = (&out.kernel, out.plugins.kernel_assumed()) else { return Vec::new() };
+        let written = |file: &str| -> Option<String> {
+            let path = out.distribution.tex_file(file)?;
+            crate::project::overlay::read_bytes(&path).ok().map(|b| crate::engine::source::decode(&b))
+        };
+        let words = crate::plugins::code_words(source);
+        let primitives = crate::engine::builtins::primitive_names(out.plugins.engine);
+        let defines = |(name, rest): &(&str, &str), next: &str| {
+            matches!(primitives.get(*name), Some(Primitive::Def { .. } | Primitive::Let { .. }))
+                && rest.trim_start().strip_prefix('\\').is_some_and(|r| r.starts_with(next))
+        };
+        let own: HashSet<&str> = words.windows(2).filter(|w| defines(&w[0], w[1].0)).map(|w| w[1].0).collect();
+        let lacks = |w: &str| !out.interner.lookup(w).is_some_and(|sym| kernel.is_defined(sym));
+        let mut found: Vec<&str> = words.iter().map(|w| w.0).filter(|w| !own.contains(w) && lacks(w)).collect();
+        for (file, holds) in [("plain.tex".to_string(), true), (format!("{}.cls", cfg.load.alone), false)] {
+            if !found.is_empty() {
+                // without the file (a playground without a class) nothing is told apart
+                let Some(text) = written(&file) else { return Vec::new() };
+                let there: HashSet<&str> = crate::plugins::code_words(&text).into_iter().map(|w| w.0).collect();
+                found.retain(|w| there.contains(w) == holds);
+            }
+        }
+        found
+    }
+
+    /// Whether `source`, which names no format and was begun as LaTeX in `self`, is plain TeX: it uses commands only plain
+    /// TeX defines, and a run under plain TeX finds each command of the project's files defined.
+    fn reads_as_plain(&self, source: &str, path: Option<&Path>, cfg: &'a Config) -> bool {
+        let words = Self::plain_words(&self.out, cfg, source);
+        if words.is_empty() || self.out.format.is_none() {
+            return false;
+        }
+        let (mut m, id) = Self::begin_after(source, path, cfg, None, true);
+        m.run_guarded();
+        let plain = m.conclude(id, source);
+        let defined = |w: &&str| {
+            let sym = plain.interner.lookup(w);
+            plain.kernel.as_ref().zip(sym).is_some_and(|(kernel, sym)| kernel.is_defined(sym))
+        };
+        words.iter().any(defined)
+            && !plain.exhausted
+            && !plain.facts.expansions.iter().any(|e| e.meaning.undefined() && plain.project_file(e.span.file))
+    }
+
+    /// Whether a run of `source` would start from the format the run `out` did, where the commands decide it.
+    pub(super) fn keeps_format(out: &Analysis, cfg: &Config, source: &str) -> bool {
+        out.plugins.source(crate::plugins::Kind::Kernel) != crate::plugins::BY_COMMANDS
+            && Self::plain_words(out, cfg, source).is_empty()
     }
 
     /// [`Machine::begin`], after a run that built and stored the kernel, where `built`
-    /// ([`Machine::install_format`]).
-    fn begin_after(source: &str, path: Option<&Path>, cfg: &'a Config, built: Option<FormatInfo>) -> (Self, FileId) {
+    /// ([`Machine::install_format`]). `plain`: under plain TeX ([`Machine::reads_as_plain`]).
+    fn begin_after(
+        source: &str,
+        path: Option<&Path>,
+        cfg: &'a Config,
+        built: Option<FormatInfo>,
+        plain: bool,
+    ) -> (Self, FileId) {
         use crate::project::literate::{self, Literate};
         let mut m = Machine::new(cfg, Machine::base_of(path));
         let engine = m.out.plugins.engine;
@@ -1456,6 +1515,9 @@ impl<'a> Machine<'a> {
         }
         m.out.plugins.discovery = Self::discovered(&m.cfg, &m.base);
         m.read_plugins(source, path);
+        if plain {
+            m.out.plugins.use_plain();
+        }
         // `Plugins::resolve` ran before the source was read, so a magic
         // comment may have named a different engine than the table installed
         // in `Machine::new` assumed.
@@ -1477,7 +1539,7 @@ impl<'a> Machine<'a> {
         }
         m.install_parameters();
         if m.install_format(built, path) {
-            let (mut next, id) = Self::begin_after(source, path, cfg, m.out.format.take());
+            let (mut next, id) = Self::begin_after(source, path, cfg, m.out.format.take(), plain);
             next.out.timings.after(m.out.timings);
             return (next, id);
         }
@@ -1497,6 +1559,11 @@ impl<'a> Machine<'a> {
         m.env.set_value(mode, crate::engine::value::Value::Int(m.cfg.interaction as i64), true);
         m.install_output();
         m.out.kernel = Some(Box::new(m.env.snapshot()));
+        if !plain && literate.is_none() && kind == LoadKind::Input && m.reads_as_plain(source, path, cfg) {
+            let (mut next, id) = Self::begin_after(source, path, cfg, None, true);
+            next.out.timings.after(m.out.timings);
+            return (next, id);
+        }
         // A batch file's run names what it makes.
         if literate == Some(Literate::Ins) {
             m.out.origins.get_or_insert_default();

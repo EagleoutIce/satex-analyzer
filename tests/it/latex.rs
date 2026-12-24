@@ -8244,3 +8244,50 @@ Text.
     let of = |code: &str| analysis.facts.diagnostics.iter().filter(|d| d.code == code).count();
     assert_eq!((of("argument-ends-in-unknown"), of("undecided-condition")), (0, 0));
 }
+
+/// Intuition: a file that names no format is plain TeX if it uses commands only plain TeX defines (The TeXbook, appendix
+/// B) and plain TeX defines every command it uses. `pdftex` sets each of the first rows, `pdflatex` stops on them. Pins:
+/// without `\bye` such a file was read as LaTeX, with false "Missing \begin{document}" errors. What both formats have,
+/// what the file defines itself and what a class makes (`\bf`) tells nothing, and one unknown command keeps LaTeX.
+#[test]
+fn plain_tex_without_an_end_is_told_by_its_commands() {
+    use satex::analysis::machine::{Checkpoints, Machine};
+    use satex::plugins::Kernel;
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-plain-commands-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let kernel = |source: &str| {
+        std::fs::write(&main, source).unwrap();
+        Machine::analyze(source, Some(&main), &cfg).plugins.kernel
+    };
+    let plain = "\\headline={\\hfil Stock}\n\\newif\\ifall\\alltrue\n\\def\\item#1.{\\par #1}\n\\item pears.\n";
+    for (source, want) in [
+        ("\\magnification=1200\nHello {\\bf you}.\n", Kernel::Plain),
+        ("\\beginsection Stock\\par\nPears.\n", Kernel::Plain),
+        (plain, Kernel::Plain),
+        ("\\def\\item#1.{\\par #1}\n\\item pears.\n", Kernel::Latex),
+        ("\\section{Stock}\n\\beginsection Pears\\par\n", Kernel::Latex),
+        ("\\def\\headline#1{\\par #1}\n\\headline{Stock}\n", Kernel::Latex),
+        ("\\headline{Stock} \\projectname\n", Kernel::Latex),
+        ("Hello {\\bf you}.\n", Kernel::Latex),
+        ("% !TeX program = pdflatex\n\\beginsection Stock\\par\n", Kernel::Latex),
+        ("% !TeX program = pdftex\nPears.\n", Kernel::Plain),
+    ] {
+        assert_eq!(kernel(source), want, "{source}");
+    }
+    // the file ends without `\bye`, and that is all that is wrong
+    let found = satex::linter::lint(&Machine::analyze(plain, Some(&main), &cfg));
+    let errors: Vec<_> = found.iter().filter(|r| r["severity"] == "error").map(|r| r["code"].as_str()).collect();
+    assert_eq!(errors, [Some("missing-end")], "{found:?}");
+    // an edit in a session decides afresh, in both directions
+    let mut session = Checkpoints::new(&cfg);
+    for (source, want) in [("Pears.\n", Kernel::Latex), (plain, Kernel::Plain), ("Pears.\n", Kernel::Latex)] {
+        std::fs::write(&main, source).unwrap();
+        assert_eq!(session.analyze(source, &main).plugins.kernel, want, "session: {source}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

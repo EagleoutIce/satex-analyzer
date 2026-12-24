@@ -171,6 +171,9 @@ fn input_name(rest: &str) -> &str {
     &arg[..arg.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))).unwrap_or(arg.len())]
 }
 
+/// How the kernel was decided where only the commands a job uses tell it ([`Plugins::use_plain`]).
+pub(crate) const BY_COMMANDS: &str = "the commands it uses";
+
 /// The control words of `source`'s code, each with the rest of its line: what follows a `%`
 /// is a comment, a `\\verb` body shows text, and `\\bye` is a control symbol and a word.
 pub(crate) fn code_words(source: &str) -> Vec<(&str, &str)> {
@@ -466,6 +469,18 @@ impl Plugins {
         };
         self.kernel = kernel;
         self.decide(Kind::Kernel, how);
+    }
+
+    /// Whether nothing names the format: LaTeX's is assumed.
+    pub(crate) fn kernel_assumed(&self) -> bool {
+        self.source(Kind::Kernel) == "default"
+            && self.preload.is_none()
+            && magic::value(&self.magic, "TeX program").is_none()
+    }
+
+    pub(crate) fn use_plain(&mut self) {
+        self.kernel = Kernel::Plain;
+        self.decide(Kind::Kernel, BY_COMMANDS);
     }
 
     /// The format file this run starts from: the `%&` line, or the build configuration's `-fmt=`.

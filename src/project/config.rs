@@ -3345,8 +3345,132 @@ impl Default for PackageSuccessor {
         };
         let mathptm =
             pair("mathptm", "mathptmx", "mathptm calls itself obsolete. mathptmx sets Times with its math fonts");
+        // l2tabu (v2.4, German edition), §§ 1.2, 2.2.2, 2.2.4, 2.2.6, 2.2.9 to 2.2.12 and 2.3.
+        // TeX Live 2026 no longer ships glossary,
+        // csvtools, scrpage, psfig, isolatin and umlaut: old documents bring them along.
+        let read = |package: &str, successor: &str, gone: &str, changes: &str| Successor {
+            lost: if gone.is_empty() { Vec::new() } else { lost(gone) },
+            ..pair(package, successor, changes)
+        };
+        let latin = |package: &str| Successor {
+            options: "latin1".into(),
+            ..pair(
+                package,
+                "inputenc",
+                "it only reads Latin-1 files, which inputenc does with its option `latin1`. A file saved as UTF-8 needs neither since 2018",
+            )
+        };
+        // subfigure's README (v2.1.5) and the subfig manual, § 4.7.
+        let subfigure = Successor {
+            options: "config=altsf".into(),
+            lost: lost(
+                "subcapsize subcaplabelfont subcapfont subfigtopskip subfigbottomskip subfigcapskip subfigcapmargin subfiglabelskip subfigcaptopadj",
+            ),
+            ..pair(
+                "subfigure",
+                "subfig",
+                "subfigure's README names subfig its successor. subfig itself has `\\subfloat`, and its option `config=altsf` adds `\\subfigure` and `\\subtable`. The spacing differs a little, and `\\captionsetup` replaces lengths and fonts such as `\\subfigcapskip` and `\\subcapsize`. l2tabu recommends subcaption: its `\\subcaptionbox{caption}{content}` does the same, but its `subfigure` environment takes a width",
+            )
+        };
+        // psnfss2e (v9.3), § 9, on times, palatino, mathpple and utopia.
+        let fonts = [
+            read(
+                "times",
+                "mathptmx",
+                "",
+                "times has no matching math fonts, mathptmx has. mathptmx only sets the text and math fonts: `\\usepackage[scaled=.92]{helvet}` and `\\usepackage{courier}` keep Helvetica and Courier, which times also sets",
+            ),
+            read(
+                "palatino",
+                "mathpazo",
+                "",
+                "palatino has no matching math fonts, mathpazo has. mathpazo only sets the text and math fonts: `\\usepackage[scaled=.95]{helvet}` and `\\usepackage{courier}` keep Helvetica and Courier, which palatino also sets",
+            ),
+            read(
+                "pslatex",
+                "mathptmx",
+                "",
+                "pslatex sets a Courier that is too narrow. mathptmx only sets the text and math fonts: `\\usepackage[scaled=.92]{helvet}` and `\\usepackage{courier}` add the other two",
+            ),
+            read(
+                "mathpple",
+                "mathpazo",
+                "",
+                "mathpple calls itself obsolete. mathpazo takes Greek letters from the Pazo fonts, not from Euler, and also has `\\mathbb`",
+            ),
+            read(
+                "utopia",
+                "fourier",
+                "",
+                "utopia calls itself obsolete. fourier also sets matching math fonts, and loads fontenc with `T1` and textcomp",
+            ),
+            read(
+                "euler",
+                "eulervm",
+                "mathfrak frak mathscr scr",
+                "eulervm fixes `\\hbar` and has bold math. It lacks `\\mathfrak` and `\\mathscr` of euler: `\\mathcal` sets the script letters, and eufrak has the Fraktur ones",
+            ),
+        ];
+        let units = "it is no longer developed, and siunitx continues it.";
+        let tools = [
+            read(
+                "SIunits",
+                "siunitx",
+                "unit unita power addunit addprefix metre meter second kilogram gram ampere kelvin mole candela hertz newton pascal joule watt volt ohm celsius degreecelsius",
+                &format!(
+                    "{units} `\\SI{{1}}{{\\metre}}` replaces `\\unit{{1}}{{\\metre}}`, as siunitx's `\\unit` takes only the unit. A unit such as `\\metre` works only inside these commands, unless the option `free-standing-units` is set"
+                ),
+            ),
+            read(
+                "sistyle",
+                "siunitx",
+                "SIdecimalsign SIthousandsep SIproductsign SIunitsep SIunitspace SIunitdot SIobeyboldtrue SIgroupfourtrue SIupmath SIunit SIstyle AddToSIstyle SIstyleToLang",
+                &format!(
+                    "{units} `\\SI`, `\\num` and `\\ang` stay. `\\sisetup` replaces the commands that set separators"
+                ),
+            ),
+            // glossary2glossaries (2026-03-06).
+            read(
+                "glossary",
+                "glossaries",
+                "glossary makeglossary newglossarytype storeglosentry useglosentry useGlosentry acrln acrsh resetacronym unsetacronym ifacronymfirstuse",
+                "glossary is obsolete. glossaries declares each term with `\\newglossaryentry` and uses it with `\\gls`, and `\\makeglossaries` replaces `\\makeglossary`. Several options have another name. See `texdoc glossary2glossaries`",
+            ),
+            // datatool's README.
+            read(
+                "csvtools",
+                "datatool",
+                "applyCSVfile CSVtotabular CSVtolongtable",
+                "csvtools is obsolete. datatool reads the file with `\\DTLread` first, and `\\DTLforeach` replaces `\\applyCSVfile`",
+            ),
+            read(
+                "anysize",
+                "geometry",
+                "marginsize papersize",
+                "anysize is obsolete. geometry's options `left`, `right`, `top` and `bottom` replace `\\marginsize`. The margins differ where none are set: anysize takes 3 cm on the left and 2 cm on the other sides",
+            ),
+            read(
+                "scrpage",
+                "scrlayer-scrpage",
+                "",
+                "scrlayer-scrpage continues scrpage2, which replaced scrpage. See § 17.5 of the KOMA-Script guide",
+            ),
+            read(
+                "psfig",
+                "graphicx",
+                "psfig epsfig",
+                "`\\includegraphics` replaces `\\psfig`, with the keys `width`, `height` and `angle`",
+            ),
+            read(
+                "epsf",
+                "graphicx",
+                "epsffile epsfbox epsfxsize epsfysize",
+                "`\\includegraphics` replaces `\\epsffile` and `\\epsfbox`, and its keys `width` and `height` replace `\\epsfxsize` and `\\epsfysize`",
+            ),
+        ];
+        let old = fonts.into_iter().chain(tools).chain(["isolatin", "isolatin1", "umlaut"].map(latin));
         PackageSuccessor {
-            successors: vec![
+            successors: [
                 wrapfig,
                 here,
                 fancyheadings,
@@ -3361,7 +3485,11 @@ impl Default for PackageSuccessor {
                 doublespace,
                 t1enc,
                 mathptm,
-            ],
+                subfigure,
+            ]
+            .into_iter()
+            .chain(old)
+            .collect(),
         }
     }
 }

@@ -64,7 +64,7 @@ each package, its successor and what changes, and a project adds its own or
 clears the list.",
         references: &[
             Ref { source: Source::LatexNews, at: "issue 42, “Updating the status of some components”" },
-            Ref { source: Source::L2tabu, at: "§ 2.2" },
+            Ref { source: Source::L2tabu, at: "§§ 2.2 and 2.3" },
         ],
         fixes: &[Applicability::Unsafe],
         engines: &[],

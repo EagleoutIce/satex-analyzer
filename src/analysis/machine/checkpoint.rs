@@ -2005,6 +2005,11 @@ impl<'a> Checkpoints<'a> {
             m.out.since = Some(super::Since { run: m.out.run, ..Default::default() });
             return self.concluded(m, id, source);
         }
+        // An edit may change which format the commands ask for: a run from a checkpoint would keep the old one.
+        let last = self.end.as_ref().map(|m| &m.out).or(self.list.last().map(|c| &c.machine.out));
+        if self.source != source && last.is_some_and(|out| !Machine::keeps_format(out, self.cfg, source)) {
+            (self.list, self.log, self.end) = (Vec::new(), Vec::new(), None);
+        }
         // -vvv: why the last run's end is not this run's, where the text is the same.
         if self.cfg.verbose >= 3 && self.source == source && self.end.is_some() {
             let moved = self.log.iter().find(|r| !r.holds());

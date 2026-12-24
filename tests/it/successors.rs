@@ -92,6 +92,40 @@ fn old_packages_are_continued_by_their_successors() {
     }
 }
 
+/// Intuition: what l2tabu (v2.4) names as obsolete with a successor is reported, and the fix is offered only where the
+/// document still compiles with it (each pair tried with pdflatex). A command the successor lacks or reads another
+/// way blocks the fix: `\unit{1}{\metre}` and `\mathfrak` stop with "Undefined control sequence" after the switch.
+/// Pins: `times` and `subfigure` had no entry.
+#[test]
+fn packages_l2tabu_calls_obsolete_name_their_successor() {
+    if !installed() {
+        return;
+    }
+    let figure = "\\begin{figure}\\subfigure[One]{A}\\caption{x}\\end{figure}";
+    for (old, new, body, says, fix) in [
+        ("times", "mathptmx", "x", "helvet", Some("mathptmx")),
+        ("palatino", "mathpazo", "x", "helvet", Some("mathpazo")),
+        ("utopia", "fourier", "x", "T1", Some("fourier")),
+        ("subfigure", "subfig", figure, "\\subfloat", Some("[config=altsf]{subfig}")),
+        ("subfigure", "subfig", "\\renewcommand\\subcapsize{\\tiny}\\subcapsize x", "\\captionsetup", None),
+        ("euler", "eulervm", "$x$", "\\mathfrak", Some("eulervm")),
+        ("euler", "eulervm", "$\\mathfrak{x}$", "eufrak", None),
+        ("SIunits", "siunitx", "\\unit{1}{\\metre}", "\\SI{1}{\\metre}", None),
+        ("sistyle", "siunitx", "\\SI{1}{m/s}", "\\sisetup", Some("siunitx")),
+        ("anysize", "geometry", "x", "\\marginsize", Some("geometry")),
+    ] {
+        if !crate::support::installed_file_has(&format!("{new}.sty"), "") {
+            continue;
+        }
+        let name = format!("obsolete-{old}-{}", fix.is_some());
+        let found = lint(&name, &["package-successor"], &format!("\\usepackage{{{old}}}\n"), body, &[]);
+        assert_eq!(found.len(), 1, "{old}: {found:?}");
+        assert!(found[0].1.starts_with(&format!("`{old}` is continued by `{new}`: ")), "{found:?}");
+        assert!(found[0].1.contains(says), "{old}: {found:?}");
+        assert_eq!(found[0].2, fix.into_iter().collect::<Vec<_>>(), "{old} with {body}");
+    }
+}
+
 /// A package file `name.sty` with `body`.
 fn sty(name: &str, body: &str) -> (String, String) {
     (format!("{name}.sty"), format!("\\ProvidesPackage{{{name}}}\n{body}\n"))
