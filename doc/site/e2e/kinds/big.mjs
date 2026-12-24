@@ -5,7 +5,7 @@
 // tier only): the longest frame while typing, landing and scrolling, a key's time to its frame.
 // Scenario fields: `pages` (about that many), `near` (pages that may hold layers or images at once), the bounds in ms:
 // `key`, `frame` (perf), `stall` (a frame this long fails anywhere), `drop` (the small build after a dropped big one).
-import { sleep } from '../lib.mjs';
+import { sleep, slow } from '../lib.mjs';
 
 /** A document of about `pages` pages: sections of generated paragraphs, each with a label and a reference to the last. */
 export function book(pages) {
@@ -142,6 +142,63 @@ export async function asked(p, sc) {
   else if (a.ms > sc.answer) res.fails.push(`the question asked during the run took ${a.ms} ms > ${sc.answer} ms`);
   else if (!a.rows) res.fails.push('the answer during the run holds no row of the last finished run');
   await d.until('quiet', 600000, 1000);
+  if (p.errors.length) res.fails.push(`page errors: ${p.errors.slice(0, 3).join(' | ')}`);
+  return res;
+}
+
+const OFFERS = `(() => { if (self.__offers) return; const O = self.__offers = { keys: [], frames: [] };
+  addEventListener('keydown', (e) => { if (e.key.length === 1) O.keys.push([performance.now(), e.key]); }, true);
+  let last = '';
+  const tick = () => { const li = [...document.querySelectorAll('.cm-tooltip-autocomplete li')], s = JSON.stringify([li.length, li[0]?.querySelector('.cm-completionLabel')?.textContent ?? '']);
+    const typed = /\\\\[A-Za-z]*$/.exec(document.querySelector('.cm-activeLine')?.textContent ?? '')?.[0] ?? '', k = s + typed + O.keys.length;
+    // a frame per list and per key: a list that stays as it is through a key is that key's offer too, once the key is in the text
+    if (k !== last) { last = k; O.frames.push([performance.now(), li.length, JSON.parse(s)[1], typed]); } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); })()`;
+
+/** Offers after a `\\` (scenarios/big.mjs `offers`): `sc.type` (a command's name, `sc.first` the item it must list first once two
+ * letters are typed) typed at a hand's pace on a new line of `sc.example`, in each state of the page: `opening` (the
+ * example opened a moment ago, its first run under way), `running` (a run of the whole document under way) and `rest`
+ * (no run). A key's offer is the first frame whose list holds the name typed so far. Bounds in ms: `norm` for nine keys
+ * of ten (perf tier), `most` for every key, anywhere (stretched by the machine's load): no state may wait for the worker. */
+export async function offers(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} }, d = p.drv;
+  await p.until('self.satexHealth && satexHealth().text?.length > 10', 60000);
+  await p.eval(OFFERS);
+  const state = async (label, during) => {
+    await d.act({ caret: { src: sc.at, k: 0 } });
+    await p.key('Enter'); await p.key('ArrowUp');
+    if (during && !(await p.eval('satexHealth().running > 0'))) res.info[`${label} run`] = 'none under way at the first key';
+    const t0 = await p.eval('performance.now()');
+    for (const ch of sc.type) { await p.key(ch); await sleep(90 + Math.random() * 40); }
+    await sleep(1200 * slow());
+    const { keys, frames } = await p.eval(`({ keys: __offers.keys.filter((k) => k[0] >= ${t0}), frames: __offers.frames.filter((f) => f[0] >= ${t0}) })`);
+    const waits = keys.map(([t], i) => {
+      const name = sc.type.slice(1, i + 1).toLowerCase();
+      const hit = frames.find(([ft, n, top, typed]) => ft >= t && n > 0 && typed === sc.type.slice(0, i + 1) && (name.length < 2 ? top.toLowerCase().includes(name) : top === sc.first));
+      // a list that came after the next key is that key's
+      return hit && hit[0] <= (keys[i + 1]?.[0] ?? Infinity) + 1 ? Math.round(hit[0] - t) : hit ? null : Infinity;
+    });
+    // a key overtaken by the next is judged by that one's offer; the last key must have one
+    const seen = waits.filter((w) => w !== null), sorted = [...seen].sort((a, b) => a - b), p90 = sorted[Math.floor(sorted.length * 0.9)] ?? Infinity, most = Math.max(...seen);
+    res.info[label] = { waits: waits.map((w) => w === Infinity ? 'none' : w), p90, most };
+    if (waits.at(-1) == null || most > sc.most * slow()) res.fails.push(`${label}: an offer for "${sc.type}" took ${most === Infinity ? 'longer than the wait' : most + ' ms'} > ${sc.most} ms (per key: ${waits.map((w) => w === Infinity ? 'none' : w ?? '-').join(' ')})`);
+    else if (p90 > sc.norm) res.perf.push(`${label}: offers for "${sc.type}" at the 90th percentile after ${p90} ms > ${sc.norm} ms`);
+    await p.key('Escape');
+  };
+  // opened a moment ago: nothing of this document is known yet
+  await p.eval(`(async () => { document.querySelector('#play-examples [data-example="${sc.example}"]').click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('#play-replace[open] button[value=replace]')?.click(); })()`);
+  await p.until(`satexHealth().example === ${JSON.stringify(sc.example)} && satexHealth().text?.includes(${JSON.stringify(sc.at)})`, 30000);
+  await state('opening', true);
+  if (!await d.until('quiet', 240000, 500)) { res.fails.push('the first run did not end'); return res; }
+  // a preamble line: the whole document runs again
+  await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
+  await p.until('satexHealth().running > 0', 10000);
+  await sleep(150);
+  await state('running', true);
+  await d.until('quiet', 240000, 500);
+  await sleep(1500);
+  await state('rest', false);
+  if (!(await d.text()).includes(sc.type)) res.fails.push('the keys typed are not in the editor');
   if (p.errors.length) res.fails.push(`page errors: ${p.errors.slice(0, 3).join(' | ')}`);
   return res;
 }

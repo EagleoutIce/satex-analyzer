@@ -21,6 +21,7 @@ mod frames;
 mod graphic;
 mod handlers;
 pub use disk::Configure;
+pub use handlers::completion;
 pub mod knowledge;
 mod labels;
 pub(crate) mod plugins;
@@ -495,6 +496,11 @@ const SHOW_FIRST: &str = "Show first";
 
 /// The engine's notification of a new analysis: the client re-asks what it asked before (lenses, inlay hints).
 const REFRESH: &str = "satex/refresh";
+
+/// The names in force at a run's end (`file`: its root; `records`: [`crate::queries::query::scope_lean`]), sent when
+/// they changed; before a document's first run those of no document (`file` null). The page offers them after a `\\`
+/// itself: an offer never waits for this thread.
+const NAMES: &str = "satex/names";
 
 /// The refresh requests the client takes (`workspace/{codeLens,inlayHint}/refresh`).
 fn refreshes(params: &Json) -> Vec<&'static str> {
@@ -1228,7 +1234,8 @@ struct Engine {
     cancelled: bool,
     /// The Typeset view's rows, sent while a run goes on and once it ends.
     typeset: typeset_stream::TypesetStream,
-    /// A run of no document: what completions answer before a document's first run ends (classes and packages).
+    /// A run of no document, with the format: what completions answer before a document's first run ends (the
+    /// installation's commands, classes and packages).
     blank: Option<Rc<Analysis>>,
     /// Diagnostics last published per file, with their run. A run reused for a newer version of the same texts
     /// publishes them again under it.
@@ -1248,6 +1255,8 @@ struct Engine {
     settle: Option<Rc<Analysis>>,
     /// Per root, the run linted last and what its lint leaves for the next ([`crate::linter::Kept`]).
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
+    /// Per root (empty: no document), a hash of the names last sent ([`NAMES`]).
+    named: HashMap<PathBuf, u64>,
 }
 
 impl EngineMsg {
@@ -1331,6 +1340,7 @@ impl Engine {
             placed: None,
             settle: None,
             lints: HashMap::default(),
+            named: HashMap::default(),
         };
         engine.cfg = engine.settled_on(cfg.clone());
         engine
@@ -1522,6 +1532,23 @@ impl Engine {
         if changed {
             self.refresh_hovers(uri);
             let _ = self.outbox.send(Notification::new(REFRESH.into(), Json::Null));
+        }
+        self.send_names(analysis, Some(analysis.main_path()));
+    }
+
+    /// [`NAMES`] of `analysis`, the run of `root` (none: of no document), unless the same went out last. Only to the
+    /// page (one thread, [`Self::serving`]): an editor asks a request, answered at the run's pauses.
+    fn send_names(&mut self, analysis: &Analysis, root: Option<&Path>) {
+        use std::hash::{Hash, Hasher};
+        if self.inbox.is_some() || analysis.stopped() {
+            return;
+        }
+        let records = crate::queries::query::scope_lean(analysis, false);
+        let mut hash = std::hash::DefaultHasher::new();
+        serde_json::to_string(&records).unwrap_or_default().hash(&mut hash);
+        if self.named.insert(root.map(Path::to_path_buf).unwrap_or_default(), hash.finish()) != Some(hash.finish()) {
+            let params = serde_json::json!({ "file": root, "records": records });
+            let _ = self.outbox.send(Notification::new(NAMES.into(), params));
         }
     }
 
@@ -2045,10 +2072,18 @@ impl Engine {
         #[cfg(target_os = "emscripten")]
         if self.inbox.is_none() {
             // One thread: the page's mailbox is read at the run's pauses, its cheap requests answered there.
-            let (docs, hovers, blank) = (self.docs.clone(), self.hovers.clone(), self.blank.clone());
+            let (mut docs, hovers, blank) = (self.docs.clone(), self.hovers.clone(), self.blank.clone());
             let pause = Box::new(move || {
                 while let Some(req) = wasm::mail() {
                     let id = req.id.clone();
+                    // A question that brings its text (the page's offers) is of that text, as a native server's
+                    // pause reads the changes that came meanwhile.
+                    let uri = req.params.pointer("/textDocument/uri").and_then(Json::as_str);
+                    if let Some(text) = req.params.get("text").and_then(Json::as_str)
+                        && let Some(doc) = uri.and_then(|u| u.parse::<Uri>().ok()).and_then(|u| docs.get_mut(&u))
+                    {
+                        doc.text = text.to_string();
+                    }
                     // As a native server's pause: whatever only reads is answered from the analyses there are.
                     let mut send = |msg| {
                         crate::analysis::probe::apart(|| match msg {
@@ -2093,7 +2128,7 @@ impl Engine {
                         );
                         waiting.borrow_mut().push_back(msg);
                     }
-                    msg if awaits_run(&docs, &msg) => waiting.borrow_mut().push_back(msg),
+                    msg if awaits_run(&docs, blank.is_some(), &msg) => waiting.borrow_mut().push_back(msg),
                     msg => {
                         let answered = crate::analysis::probe::apart(|| answer(&docs, &hovers, blank.as_deref(), msg));
                         if let Some(msg) = answered {
@@ -2392,9 +2427,9 @@ impl Engine {
             EngineMsg::Open(uri, path, text, version) => {
                 handlers::VIEW.with_borrow_mut(|view| view.add(&path));
                 if self.blank.is_none() {
-                    let mut cfg = self.cfg.clone();
-                    cfg.load.format = false;
-                    self.blank = Some(Rc::new(Machine::analyze("", None, &cfg)));
+                    let blank = Rc::new(Machine::analyze("", None, &self.cfg));
+                    self.send_names(&blank, None);
+                    self.blank = Some(blank);
                 }
                 self.docs.insert(uri.clone(), Doc { text, version, path, analysis: None, analyzed: None, shift: None });
                 self.first(&uri);
@@ -2593,19 +2628,20 @@ fn held_query(docs: &HashMap<Uri, Doc>, body: &Json) -> Option<Vec<Json>> {
 
 /// Whether `msg` reads the run of a document that has none yet (the first one is under way): it waits for it, as it
 /// does when asked while the engine is idle, not answering `null` or an empty list. A file another document read is
-/// answered from that document's run.
-fn awaits_run(docs: &HashMap<Uri, Doc>, msg: &EngineMsg) -> bool {
+/// answered from that document's run. A completion never waits where the installation's names are known (`blank`):
+/// they are in force in every document, and the list says that it is not all of them.
+fn awaits_run(docs: &HashMap<Uri, Doc>, blank: bool, msg: &EngineMsg) -> bool {
     matches!(
         msg,
         EngineMsg::Hover(..)
             | EngineMsg::Definition(..)
             | EngineMsg::References(..)
             | EngineMsg::SignatureHelp(..)
-            | EngineMsg::Completion(..)
             | EngineMsg::DocumentSymbol(..)
-    ) && msg
-        .uri()
-        .is_some_and(|uri| docs.get(uri).is_some_and(|d| d.analysis.is_none()) && readers(docs, uri).next().is_none())
+    ) | (matches!(msg, EngineMsg::Completion(..)) && !blank)
+        && msg.uri().is_some_and(|uri| {
+            docs.get(uri).is_some_and(|d| d.analysis.is_none()) && readers(docs, uri).next().is_none()
+        })
 }
 
 /// The path of the open document `uri`, empty when it is not open.
@@ -2692,6 +2728,16 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             });
             // Each item says which document it came from, for its resolve.
             let mut result = result.unwrap_or(lsp_types::CompletionResponse::Array(Vec::new()));
+            // from the installation's names alone (no run of this document yet): asked again with the next key
+            if docs.get(&uri).is_some_and(|d| d.analysis.is_none()) {
+                result = lsp_types::CompletionResponse::List(lsp_types::CompletionList {
+                    is_incomplete: true,
+                    items: match result {
+                        lsp_types::CompletionResponse::Array(items) => items,
+                        lsp_types::CompletionResponse::List(list) => list.items,
+                    },
+                });
+            }
             let items = match &mut result {
                 lsp_types::CompletionResponse::Array(items) => items,
                 lsp_types::CompletionResponse::List(list) => &mut list.items,

@@ -23,6 +23,9 @@ pub struct Exports {
     /// Candidates a run confirms.
     mentions: HashMap<String, Vec<u32>>,
     loads: Vec<Vec<u32>>,
+    /// Name to the arguments its definition reads where the text shows some, per defining file, as
+    /// [`crate::queries::query::arg_letters`] writes them (`om`).
+    takes: HashMap<String, Vec<(u32, String)>>,
     /// Per name, the shipped index's other packages that may provide it (`+name` in `exports.tsv`).
     #[serde(skip)]
     alternatives: HashMap<String, Vec<u32>>,
@@ -55,7 +58,7 @@ pub fn written(
             let text = path(file).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
             let (tokens, names) = tokenize(&text);
             let mut lines = Lines::default();
-            for (line, cmd, name) in pairs(&tokens, &names) {
+            for (line, cmd, name, _) in pairs(&tokens, &names) {
                 lines.entry(line).or_default().insert((names.name(cmd).into(), name));
             }
             lines
@@ -114,11 +117,11 @@ fn tokenize(text: &str) -> (Vec<crate::engine::tex::Token>, crate::engine::tex::
 }
 
 /// Each control sequence with the name after it, past `{`, `*` and spaces (`\\newcommand*{\\x}`),
-/// or the word braced right after it (`\\newenvironment{align*}`), and the line it stands on.
+/// or the word braced right after it (`\\newenvironment{align*}`), the line it stands on, and the token after it.
 fn pairs<'a>(
     tokens: &'a [crate::engine::tex::Token],
     names: &'a crate::engine::tex::Interner,
-) -> impl Iterator<Item = (u32, crate::engine::tex::Sym, String)> + 'a {
+) -> impl Iterator<Item = (u32, crate::engine::tex::Sym, String, usize)> + 'a {
     use crate::engine::tex::{Catcode, Tok};
     tokens.iter().enumerate().filter_map(|(i, t)| {
         let Tok::Cs(cmd) = t.tok else { return None };
@@ -140,13 +143,13 @@ fn pairs<'a>(
             Tok::Cs(name) => {
                 let name = names.name(name);
                 (!name.contains(|c: char| c.is_control() || c == '\u{fffd}'))
-                    .then(|| (t.span.line, cmd, name.to_string()))
+                    .then(|| (t.span.line, cmd, name.to_string(), k + 1))
             }
             // a word of letters and others closed right after it: no argument made of code
             Tok::Chr(_, Catcode::Letter | Catcode::Other) if braced => {
                 let word = letters(tokens[k..].iter());
-                let after = tokens.get(k + word.chars().count())?;
-                matches!(after.tok, Tok::Chr(_, Catcode::End)).then(|| (t.span.line, cmd, word))
+                let end = k + word.chars().count();
+                matches!(tokens.get(end)?.tok, Tok::Chr(_, Catcode::End)).then(|| (t.span.line, cmd, word, end))
             }
             _ => None,
         }
@@ -206,10 +209,10 @@ impl Exports {
             let text = String::from_utf8_lossy(&bytes);
             let (mut defined, loaded, mentioned) = scan(&text, &definers);
             if name.ends_with(".code.tex") {
-                defined.extend(declared(&text));
+                defined.extend(declared(&text).into_iter().map(|n| (n, String::new())));
             }
             if let Some(stem) = name.strip_suffix(".sty").filter(|_| math_font(&text)) {
-                defined.push(format!("mathfont:{stem}"));
+                defined.push((format!("mathfont:{stem}"), String::new()));
             }
             // what the code files it inputs define is the package's own, as far as they input more
             let mut inputs: Vec<String> = loaded.iter().filter(|l| l.ends_with(".code.tex")).cloned().collect();
@@ -221,6 +224,14 @@ impl Exports {
                 defined.extend(more);
                 inputs.extend(also.into_iter().filter(|l| l.ends_with(".code.tex")));
             }
+            // the last definition of a name in the file counts, as in TeX
+            for (name, args) in defined.iter().rev().filter(|(n, a)| !a.is_empty() && !n.contains(['@', '_', ':'])) {
+                let known = exports.takes.entry(name.clone()).or_default();
+                if known.last().is_none_or(|(f, _)| *f != i as u32) {
+                    known.push((i as u32, args.clone()));
+                }
+            }
+            let defined = defined.into_iter().map(|(name, _)| name).collect();
             for (into, names) in [(&mut exports.defines, defined), (&mut exports.mentions, mentioned)] {
                 for name in names {
                     let files = into.entry(name).or_default();
@@ -458,7 +469,7 @@ impl Exports {
     }
 
     /// The index of [`Exports::names`], one file a line: `file<TAB>name<TAB>name…`.
-    /// Each name has one defining file; `+name` names another package that may provide it.
+    /// Each name has one defining file, and `#om` after it the arguments it reads; `+name` names another package that may provide it.
     pub fn of_names(text: &str) -> Exports {
         let mut exports = Exports { version: VERSION, ..Exports::default() };
         for line in text.lines() {
@@ -471,7 +482,13 @@ impl Exports {
                 match name.strip_prefix('+') {
                     // another package that may provide it ([`Exports::names`]' alternatives)
                     Some(name) => exports.alternatives.entry(name.to_string()).or_default().push(i),
-                    None => _ = exports.defines.insert(name.to_string(), vec![i]),
+                    None => {
+                        let (name, args) = name.split_once('#').unwrap_or((name, ""));
+                        exports.defines.insert(name.to_string(), vec![i]);
+                        if !args.is_empty() {
+                            exports.takes.insert(name.to_string(), vec![(i, args.to_string())]);
+                        }
+                    }
                 }
             }
         }
@@ -484,6 +501,33 @@ impl Exports {
             .filter(|n| keep(n) && (!pair || self.defines.contains_key(&format!("end{n}"))))
             .cloned()
             .collect()
+    }
+
+    /// The arguments `name` reads as `package`'s text (or a file it loads) defines it: letters, empty where it shows none.
+    pub fn arguments(&self, name: &str, package: &str) -> &str {
+        let Some(known) = self.takes.get(name) else { return "" };
+        let own = self.position().get(&format!("{package}.sty")).copied();
+        let reach = own.map(|f| self.reach(f)).unwrap_or_default();
+        let of = known.iter().find(|(f, _)| Some(*f) == own).or_else(|| known.iter().find(|(f, _)| reach.contains(f)));
+        // the shipped index names one file a name, its package's own
+        let only = || if known.len() == 1 { known.first() } else { None };
+        of.or_else(only).map_or("", |(_, args)| args)
+    }
+
+    /// The names `keep` takes that one of `packages`, or what it loads, defines, each with that package
+    /// (`pair`: environments only).
+    pub fn brought(&self, packages: &[String], keep: impl Fn(&str) -> bool, pair: bool) -> Vec<(String, String)> {
+        let reach: Vec<(&String, HashSet<u32>)> = (packages.iter())
+            .filter_map(|p| Some((p, self.reach(*self.position().get(&format!("{p}.sty"))?))))
+            .collect();
+        if reach.is_empty() {
+            return Vec::new();
+        }
+        let of = |name: &str| {
+            let files = [self.defines.get(name), self.alternatives.get(name)].into_iter().flatten().flatten();
+            files.into_iter().find_map(|f| reach.iter().find(|(_, r)| r.contains(f)).map(|(p, _)| p.to_string()))
+        };
+        self.named(keep, pair).into_iter().filter_map(|n| Some((of(&n)?, n))).map(|(p, n)| (n, p)).collect()
     }
 
     /// Every name the installation defines, with the files that define it: packages, classes and code files.
@@ -549,14 +593,14 @@ pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
     let Ok(mut read) = READ.lock() else { return false };
     let names = read.get_or_insert_with(HashMap::default).entry((file.to_path_buf(), by)).or_insert_with(|| {
         let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        std::sync::Arc::new(scan(&text, definers).0.into_iter().collect())
+        std::sync::Arc::new(defines(&text, definers).into_iter().collect())
     });
     names.contains(name)
 }
 
 /// The names `text` defines with one of `definers` (the run's, [`definers`]), as the index reads a package.
 pub fn defines(text: &str, definers: &HashSet<&str>) -> Vec<String> {
-    scan(text, definers).0
+    scan(text, definers).0.into_iter().map(|(name, _)| name).collect()
 }
 
 /// The run of letters and other characters `tokens` starts with.
@@ -570,9 +614,82 @@ fn letters<'a>(tokens: impl Iterator<Item = &'a crate::engine::tex::Token>) -> S
         .collect()
 }
 
+/// The arguments the definition whose name `tokens` follow declares, as letters (`m`, `o`, `s`): `[2][x]`, an ltcmd
+/// specification before the body, or `#1#2`. Empty where it declares none, or some that letters do not say.
+fn takes(tokens: &[crate::engine::tex::Token]) -> String {
+    use crate::engine::tex::{Catcode, Tok};
+    let blank = |t: &&crate::engine::tex::Token| matches!(t.tok, Tok::Chr(_, Catcode::Space));
+    let mut rest = tokens.iter().filter(|t| !blank(t)).peekable();
+    let is =
+        |t: Option<&&crate::engine::tex::Token>, c: char| t.is_some_and(|t| matches!(t.tok, Tok::Chr(x, _) if x == c));
+    let cat = |t: Option<&&crate::engine::tex::Token>, c: Catcode| {
+        t.is_some_and(|t| matches!(t.tok, Tok::Chr(_, x) if x == c))
+    };
+    if cat(rest.peek(), Catcode::End) {
+        rest.next();
+    }
+    // `[2][default]`
+    if is(rest.peek(), '[') {
+        rest.next();
+        let n = rest.next().and_then(|t| if let Tok::Chr(c, _) = t.tok { c.to_digit(10) } else { None });
+        if !is(rest.next().as_ref(), ']') {
+            return String::new();
+        }
+        let mandatory = "m".repeat(n.unwrap_or(0) as usize);
+        return if is(rest.peek(), '[') && n > Some(0) { format!("o{}", &mandatory[1..]) } else { mandatory };
+    }
+    // `#1#2{`
+    if cat(rest.peek(), Catcode::Param) {
+        let mut out = String::new();
+        while cat(rest.peek(), Catcode::Param) {
+            rest.next();
+            rest.next();
+            out.push('m');
+        }
+        return if cat(rest.peek(), Catcode::Begin) { out } else { String::new() };
+    }
+    // `{s O{} m}` right before a body
+    if !cat(rest.next().as_ref(), Catcode::Begin) {
+        return String::new();
+    }
+    let (mut out, mut depth, mut after) = (String::new(), 1, ' ');
+    for t in rest.by_ref().take(200) {
+        match t.tok {
+            Tok::Chr(_, Catcode::Begin) => {
+                // only a default or a processor is braced
+                if depth == 1 && !matches!(after, 'O' | '>' | '=') {
+                    return String::new();
+                }
+                depth += 1;
+            }
+            Tok::Chr(_, Catcode::End) => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Tok::Chr(c, _) if depth == 1 => {
+                match c {
+                    'm' | 'o' | 's' => out.push(c),
+                    'O' => out.push('o'),
+                    '+' | '!' | '>' | '=' => {}
+                    _ => return String::new(),
+                }
+                after = c;
+            }
+            _ if depth > 1 => {}
+            _ => return String::new(),
+        }
+    }
+    if depth == 0 && cat(rest.peek(), Catcode::Begin) { out } else { String::new() }
+}
+
+/// What [`scan`] reads: names defined, each with the arguments its definition shows ([`takes`]), files loaded, names mentioned.
+type Scanned = (Vec<(String, String)>, Vec<String>, Vec<String>);
+
 /// Names defined after one of `definers`, files loaded, and the names a document can write that
 /// stand after another command that starts its line.
-fn scan(text: &str, definers: &HashSet<&str>) -> (Vec<String>, Vec<String>, Vec<String>) {
+fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
     use crate::engine::tex::Tok;
     let (tokens, names) = tokenize(text);
     // `newenvironment end`: the definer also makes `end` + the name ([`written`])
@@ -590,9 +707,13 @@ fn scan(text: &str, definers: &HashSet<&str>) -> (Vec<String>, Vec<String>, Vec<
     // a primitive that is no definer defines nothing (`\ifx\undefined`)
     let primitives = crate::engine::builtins::primitive_names(crate::project::config::Engine::PdfTeX);
     let (mut defined, mut mentioned) = (Vec::new(), Vec::new());
-    for (line, cmd, name) in pairs(&tokens, &names) {
+    for (line, cmd, name, after) in pairs(&tokens, &names) {
         match made.get(names.name(cmd)) {
-            Some(prefixes) => defined.extend(prefixes.iter().map(|p| format!("{p}{name}"))),
+            Some(prefixes) => {
+                let args = takes(&tokens[after.min(tokens.len())..]);
+                let args = |p: &str| if p.is_empty() { args.clone() } else { String::new() };
+                defined.extend(prefixes.iter().map(|p| (format!("{p}{name}"), args(p))));
+            }
             None if first.get(&line) == Some(&Some(cmd))
                 && !name.is_empty()
                 && !name.contains(['@', '_', ':'])
@@ -705,6 +826,28 @@ fn group(tokens: &[crate::engine::tex::Token]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// What a scan reads, its names without their arguments.
+    fn names((defined, loaded, mentioned): super::Scanned) -> (Vec<String>, Vec<String>, Vec<String>) {
+        (defined.into_iter().map(|(name, _)| name).collect(), loaded, mentioned)
+    }
+
+    /// The arguments a definition declares are read off its text, for the insertion of a name whose package no run
+    /// loaded yet. Pins such a name completed without its braces.
+    #[test]
+    fn declared_arguments_are_read_off_the_text() {
+        let definers = ["def", "newcommand", "NewDocumentCommand", "newenvironment", "newenvironment end"];
+        let text = "\\newcommand{\\a}[2][x]{}\\newcommand*\\b[1]{}\\newcommand\\c{mm}\\def\\d#1#2{}\\def\\e#1,{}\n\
+                    \\NewDocumentCommand{\\f}{ s O{x} +m }{}\\NewDocumentCommand\\g{d()m}{}\\newenvironment{h}[1]{}{}";
+        let (defined, ..) = super::scan(text, &definers.into_iter().collect());
+        let of = |n: &str| defined.iter().find(|(name, _)| name == n).unwrap().1.as_str();
+        let got = ["a", "b", "c", "d", "e", "f", "g", "h", "endh"].map(of);
+        assert_eq!(got, ["om", "m", "", "mm", "", "som", "", "m", ""]);
+        let e = super::Exports::of_names("x.sty\tone#om\ttwo\ny.sty\tthree#m\n");
+        assert_eq!([e.arguments("one", "x"), e.arguments("two", "x"), e.arguments("three", "y")], ["om", "", "m"]);
+        let x = vec![("one".to_string(), "x".to_string())];
+        assert_eq!(e.brought(&["x".into()], |n| n.contains('o') && n.ends_with('e'), false), x);
+    }
+
     /// The names a file defines depend on the definers asked with: a run that knows `\newcommand`
     /// finds `\a`, which a run knowing only `\def` misses. Pins a memo keyed by the file alone.
     #[test]
@@ -725,7 +868,7 @@ mod tests {
     #[test]
     fn unprintable_names_are_not_defined() {
         let definers = ["def"].into_iter().collect();
-        let (defined, _, _) = super::scan("\\def\\\t{}\\def\\\u{fffd}{}\\def\\ok{}", &definers);
+        let (defined, _, _) = names(super::scan("\\def\\\t{}\\def\\\u{fffd}{}\\def\\ok{}", &definers));
         assert_eq!(defined, ["ok"]);
     }
 
@@ -782,7 +925,7 @@ mod tests {
     fn definitions_and_loads_are_read_off_the_text() {
         let definers = ["def", "newcommand", "newrobustcmd"].into_iter().collect();
         let text = "\\RequirePackage[x]{a, b}\\def\\one{}\\newcommand*{\\two}{}\\newrobustcmd*\\three{}\n% \\def\\no{}\n\\let\\four";
-        let (defined, loaded, _) = super::scan(text, &definers);
+        let (defined, loaded, _) = names(super::scan(text, &definers));
         assert_eq!(defined, ["one", "two", "three"]);
         assert_eq!(loaded, ["a.sty", "b.sty"]);
     }
@@ -792,10 +935,10 @@ mod tests {
     #[test]
     fn names_after_unknown_definers_are_candidates() {
         let definers = ["def"].into_iter().collect();
-        let (defined, _, mentioned) = super::scan(
+        let (defined, _, mentioned) = names(super::scan(
             "\\DeclareUrlCommand\\url{}\n\\ifx\\undefined\\x\\fi\n\\let\\a@b\\relax\n\\def\\path{}\\x\\y",
             &definers,
-        );
+        ));
         assert_eq!(defined, ["path"]);
         assert_eq!(mentioned, ["url"]);
     }
@@ -836,7 +979,7 @@ mod tests {
     fn braced_names_and_their_prefixed_partners_are_read_off_the_text() {
         let definers = ["newenvironment", "newenvironment end"].into_iter().collect();
         let text = "\\newenvironment{align*}{}{}\\newenvironment{a\\x}{}{}\\newenvironment {gather}";
-        let (defined, ..) = super::scan(text, &definers);
+        let (defined, ..) = names(super::scan(text, &definers));
         assert_eq!(defined, ["align*", "endalign*", "gather", "endgather"]);
     }
 }

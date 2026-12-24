@@ -4696,9 +4696,9 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
    * add only names). An item asked elsewhere replaces no range here: its text goes in at the cursor's word, and the
    * server's order there (`sortText`, for another word) ranks nothing here: `\\emp` takes `emph` before `empty`. */
   const kept = (served: Completion[] | undefined, names: Completion[] | undefined, memo?: Map<string, Completion>) => {
-    const have = new Set((served ?? []).map((i) => i.label)), both = [...(served ?? []), ...(names ?? []).filter((n) => !have.has(n.label))];
-    // what the server said of a name last, else a name in force's snippet from its `args`
-    const filled = (i: Completion) => { i = recall(memo, i); const s = !i.insertText && snippet(i.label, i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : i; };
+    const have = new Set((served ?? []).map((i) => i.label)), args = new Map((names ?? []).map((n) => [n.label, n.args])), both = [...(served ?? []), ...(names ?? []).filter((n) => !have.has(n.label))];
+    // what the server said of a name last, else (or where it knew no arguments then) a name in force's snippet from its `args`
+    const filled = (i: Completion) => { i = recall(memo, i); const s = (!i.insertText || i.insertText === i.label) && snippet(i.label, args.get(i.label) ?? i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : i; };
     return served || names ? both.map(({ textEdit, sortText: _, ...i }) => ({ ...filled(textEdit ? { ...i, insertText: bare({ ...i, textEdit }) } : i), kept: true })) : null;
   };
   /** The selection of a list refreshed under the person's eyes: the item of the same label, else the first. */

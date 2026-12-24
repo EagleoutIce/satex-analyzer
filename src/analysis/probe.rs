@@ -201,6 +201,13 @@ pub struct Probed {
     pub body: bool,
 }
 
+impl Probed {
+    /// Whether the call raised an error alone before it read an argument: it says nothing of what the command takes.
+    pub fn refused(&self) -> bool {
+        self.error.is_some() && (!self.complete || self.spec.items.is_empty())
+    }
+}
+
 /// One macro argument a probe run bound: its probe characters, or its text when it has none.
 #[derive(Clone, Debug)]
 pub struct Bound {
@@ -385,13 +392,24 @@ fn remember<K: std::hash::Hash + Eq, V, S: std::hash::BuildHasher>(
     }
 }
 
-/// [`probe`] at the run's end. For a command that raises an error alone before reading its arguments
-/// (`\caption` outside a float), the first complete probe inside an environment whose code shares the rarest
-/// part of its reach. Kept as that probe, and what a completion shows.
+/// The states before the run's end a command may read its arguments in: only the preamble's (`\@onlypreamble` makes it
+/// an error at `\begin{document}`), or only the document's first line (`\documentclass`, an error once it ran).
+pub const EARLIER: [State; 2] = [State::Preamble, State::Start];
+
+/// [`probe`] at the run's end. For a command that raises an error alone before reading its arguments, the one at a
+/// state before it ([`EARLIER`]), else (`\caption` outside a float) the first complete probe inside an environment whose
+/// code shares the rarest part of its reach. Kept as that probe, and what a completion shows.
 pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
+    let refused = |p: &Option<Probed>| p.as_ref().is_some_and(Probed::refused);
     let bare = probe(analysis, sym, State::End);
-    if !bare.as_ref().is_some_and(|p| p.error.is_some() && (!p.complete || p.spec.items.is_empty())) {
+    if !refused(&bare) {
         return bare;
+    }
+    let reads = |p: &Option<Probed>| !refused(p) && p.as_ref().is_some_and(|p| p.complete);
+    if analysis.preamble.is_some()
+        && let Some(before) = EARLIER.into_iter().map(|at| probe(analysis, sym, at)).find(reads)
+    {
+        return before;
     }
     let cfg = sandbox_config(&analysis.settings);
     let inside = |env| Prober::derive_in(&cfg, analysis, sym, State::End, Some(env)).filter(|p| p.complete);
@@ -505,6 +523,38 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
     }
     remember(&analysis.probed_roles, &cfg, name, found.clone());
     found
+}
+
+/// Whether a call of `sym` looks an argument's text up as a key: one probe call with a marker there, after `groups`
+/// (the call's arguments before it), and whether the code formed a key store's name of it
+/// ([`crate::queries::query::key_stored`]). True where the run cannot say (no meaning, no budget).
+pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bool {
+    use crate::analysis::roles::{KeyKind, Role, RoleKind, Ty};
+    const MARKER: &str = "satexprobekey";
+    if !analysis.env.is_defined(sym) {
+        return true;
+    }
+    let close = if open == '[' { ']' } else { '}' };
+    let text = format!("{groups}{open}{MARKER}{close}{}", "{x}".repeat(TAIL));
+    let name = format!("{}{text}", analysis.interner.name(sym));
+    if let Some(found) = analysis.probed_roles.lock().ok().and_then(|c| c.get(&name).cloned()) {
+        return !found.is_empty();
+    }
+    let cfg = sandbox_config(&analysis.settings);
+    let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) else { return true };
+    let watch = machine.run_probe(sym, &text);
+    let names = &machine.out.interner;
+    let store = (analysis.interner.len() as u32..names.len() as u32).find_map(|i| {
+        let (prefix, suffix) = names.name(Sym(i)).split_once(MARKER)?;
+        crate::queries::query::key_stored(analysis, prefix).then(|| (prefix.to_string(), suffix.to_string()))
+    });
+    let kind = RoleKind::Type(Ty::Key(KeyKind::Option));
+    let found: Vec<Role> = store.map(|(prefix, suffix)| Role { arg: 0, kind, prefix, suffix }).into_iter().collect();
+    if found.is_empty() && watch.exhausted {
+        return true;
+    }
+    remember(&analysis.probed_roles, &cfg, name, found.clone());
+    !found.is_empty()
 }
 
 fn past_run_deadline(cfg: &Config) -> bool {

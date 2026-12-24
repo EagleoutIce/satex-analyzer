@@ -119,6 +119,7 @@ mod mutation;
 mod no_hang;
 mod no_installation;
 mod observed;
+mod offers;
 mod oracle;
 mod package_cache;
 mod package_clones;

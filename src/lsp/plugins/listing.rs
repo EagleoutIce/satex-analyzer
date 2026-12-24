@@ -62,7 +62,8 @@ pub(crate) fn items(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Op
 }
 
 /// The byte where the body of the listing around `pos` starts, and the run's ids of its
-/// `\begin` and `\end`: an environment whose `\begin` stopped `\` being an escape.
+/// `\begin` and `\end`: an environment whose `\begin` stopped `\` being an escape up to its end. The document's
+/// `\begin` may too, for a moment (biblatex reads its `.bbl` there); its `\end` the run then expands as a command.
 fn listing_at(
     analysis: &Analysis,
     doc: &Text,
@@ -71,7 +72,7 @@ fn listing_at(
 ) -> Option<(usize, (crate::engine::env::NodeId, crate::engine::env::NodeId))> {
     let file = super::super::type_at::file_of(analysis, path)?;
     let verbatim = |s: crate::engine::tex::Span| {
-        analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Catcode && o.key == "\\" && o.span == s)
+        analysis.facts.occurrences.iter().any(|o| o.span == s && crate::linter::verbatim::verbatim_reader(o))
     };
     let begins = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::BeginEnvironment);
     let mut names: Vec<&str> =
@@ -84,8 +85,13 @@ fn listing_at(
         let ran = |d: &crate::analysis::facts::Definition| b < d.node && d.node < e;
         analysis.facts.defs.iter().any(|d| ran(d) && analysis.interner.name(d.name).starts_with("lst@"))
     };
+    let end = analysis.interner.lookup("end");
+    let ends = |line: u32| {
+        let mut read = analysis.facts.expansions.iter();
+        read.any(|e| Some(e.name) == end && e.within.is_none() && (e.span.file, e.span.line) == (file, line))
+    };
     let mut bodies = names.into_iter().filter_map(|env| super::body(analysis, doc, path, pos.line, env, true));
-    let body = bodies.find(|b| listings(b.ids))?;
+    let body = bodies.find(|b| listings(b.ids) && !ends(b.lines.1))?;
     let start = doc.offset(super::super::handlers::to_pos(doc, body.range.start))?;
     (start <= doc.offset(pos)?).then_some((start, body.ids))
 }

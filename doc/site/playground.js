@@ -292,7 +292,7 @@
   /** The worker's mailbox for a question that only reads, asked while a run holds it (worker.ts `mailTake`): sent and
    * taken counts, a length, then the bytes; one question at a time, the others wait in `mails`. The run's pauses answer
    * it from the last finished run (src/lsp/mod.rs `serving`); what they cannot is asked again in the worker's order. */
-  const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(16 + (1 << 16)) : null;
+  const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(16 + (1 << 22)) : null;
   function mailSend(message) {
     const h = new Int32Array(mailbox, 0, 4), bytes = new TextEncoder().encode(JSON.stringify(message));
     if (Atomics.load(h, 0) !== Atomics.load(h, 1) || bytes.length > mailbox.byteLength - 16) return false;
@@ -747,7 +747,10 @@
     // nothing the user does waits for a run: a hover, a `soon` question and the echo's (TeX's hyphenation and line
     // breaking, whether the PDF shown holds) go to the mailbox, answered at the run's pauses from the last finished
     // run: a provisional answer, never kept here, asked again once the run landed
-    if (!notify && running > 0 && mailbox && (read && (soon || method === 'textDocument/hover') || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
+    // so do the offers of a place: with the text they are asked of, which the run does not have (it began before the key)
+    const offers = method === 'textDocument/completion' && running > 0 && mailbox && params.textDocument.uri === uri();
+    if (offers) message.params = { ...params, text: editor.text() };
+    if (!notify && running > 0 && mailbox && (read && (soon || method === 'textDocument/hover') || offers || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
@@ -950,7 +953,7 @@
    * of the file: the first `\\` typed then completes at once. */
   function prefetchCommands() {
     // the names in force once, then again after each run only where asking them is cheap: the worker answers in order, so a slow list holds up the next edit's run
-    if (scopeMs < 1000 || !scopeItems.has(uri())) primeScope(uri());
+    if (scopeMs < 1000 || !namesOf(uri())) primeScope(uri());
     primeLetters();
     // each kind of place once, from whichever open file of the project has one (`\\ref{` may stand in a chapter only)
     const asks = [];
@@ -965,7 +968,7 @@
     // one at a time while no run is due: the worker answers in order, so an edit's run waits for one question, not forty
     // (the status may still say Analyzing: this runs as the run's findings come in)
     const at = version;
-    (async () => { for (const q of asks) { if (version !== at || pendingRun()) return; prefetching = true; completions(...q); prefetching = false; await asked.get(`${q[3]}|${version}|${q[0].line}:${q[0].character}`); } })().catch(() => {});
+    (async () => { for (const q of asks) { if (version !== at || pendingRun()) return; prefetching = true; completions(...q, true); prefetching = false; await asked.get(`${q[3]}|${version}|${q[0].line}:${q[0].character}`); } })().catch(() => {});
   }
   /** The kinds of place the text offers a completion in, each with one offset to ask at: after the last `\\` (the
    * names in force where the body ends: the document's own commands, its uses; at the first, `\\documentclass`, only the
@@ -1139,13 +1142,25 @@
   /** Every name in force: what a `\\` completes from at once, beyond the server's best few hundred. Asked at the first `\\` of a file,
    * after each run too while the answer is quick (`scopeMs`, the last answer's time). */
   let scopeMs = Infinity, prefetching = false;
+  const nameItems = (records) => records.map((r) => ({ label: r.name.replace(/^\\/, ''), detail: r.effective ?? r.name, kind: 3, args: r.args, math: r.math, doc: r.doc }));
   function primeScope(file) {
+    // a server that sends its names (`satex/names`) is not asked for them
+    if (installed || rootNames.size) return;
     if (!scopeItems.has(file)) scopeItems.set(file, []);
     const t = performance.now();
-    namesInForce(false, true).then((records) => { scopeMs = performance.now() - t; scopeItems.set(file, records.map((r) => ({ label: r.name.replace(/^\\/, ''), detail: r.effective ?? r.name, kind: 3, args: r.args, math: r.math, doc: r.doc }))); });
+    namesInForce(false, true).then((records) => { scopeMs = performance.now() - t; scopeItems.set(file, nameItems(records)); });
   }
+  /** The names in force the server sends unasked (`satex/names`), by the root of their run, and the installation's
+   * (`installed`, of no document): what a `\\` offers until a root's first run ends. */
+  const rootNames = new Map();
+  let installed = null;
+  function namesSent({ file, records }) {
+    if (file == null) installed = nameItems(records); else rootNames.set(file, nameItems(records));
+  }
+  /** The names a `\\` in `file` completes from at once: its root's last run's, else the installation's. */
+  const namesOf = (file) => rootNames.get(path(state.root ?? state.file)) ?? scopeItems.get(file) ?? installed ?? undefined;
   /** Whether a command is defined, for every writer (refactor.ts `scope`): the run's names in force, else the text's format. */
-  const scopeHas = () => { if (!scopeItems.has(uri())) primeScope(uri()); return self.satexRefactor.scope(scopeItems.get(uri())?.map((i) => i.label), docTexts()); };
+  const scopeHas = () => { if (!namesOf(uri())) primeScope(uri()); return self.satexRefactor.scope(namesOf(uri())?.map((i) => i.label), docTexts()); };
   /** The names in force at the end of the root's last run (`scope`), asked once per analysis;
    * `lean`: name, tag, shape and package only, what a completion list shows. */
   const scopeAsked = new Map();
@@ -1196,7 +1211,7 @@
   }
   /** The kept items of a kind of place (`\\`: the names in force too), or null where none were asked yet. `\\end{`
    * names what `\\begin{` does: its kept items where it has none of its own. */
-  const keptFor = (place, file = uri()) => place ? keptList(commandItems.get(place) ?? (place === 'end' ? commandItems.get('begin') : undefined), place === '\\' ? scopeItems.get(file) : undefined) : null;
+  const keptFor = (place, file = uri()) => place ? keptList(commandItems.get(place) ?? (place === 'end' ? commandItems.get('begin') : undefined), place === '\\' ? namesOf(file) : undefined) : null;
   /** What `\\end{` at offset `at` of `text` offers, from the text alone (a run may hold the worker): the environments
    * still open there, innermost first, then the others the text begins (`\\end{tabu` may name one not open), then
    * the kept ones. */
@@ -1212,49 +1227,75 @@
   function refreshKept() {
     if (!keptShown || running) return;
     keptShown = false;
+    served = null;
     asked.clear();
     editor?.refresh?.();
     if (pdfMenu) pdfMenuShow(true, true);
   }
-  /** How long a completion waits for the server before the kept commands answer (the server's answer still replaces them). */
-  const INSTANT_MS = 50;
-  /** `patient`: the server's own answer, never the kept items standing in (the Type mode's list asked again). */
-  /** Whether the last answer of `completions` was kept items, the server's still to come. */
+  /** How long a word rests before the server is asked for its own list of it. Until that answers, the page's stands. */
+  const REFINE_MS = 120;
+  /** The server's list of one place of one text (`asked`'s key), once answered: what an open list is refreshed with. */
+  let served = null, refineTimer = 0, restedAt = -1;
+  /** The caret has not moved and nothing was typed since `at`. */
+  const stayed = (at) => at.v === version && at.file === uri() && editor.cursor()[1] === at.head;
+  /** The server's list once the word rests, into the open list. Never during a run: `refreshKept` asks at its end. */
+  function refine(ask) {
+    const at = { v: version, file: uri(), head: editor.cursor()[1] };
+    clearTimeout(refineTimer);
+    refineTimer = setTimeout(() => {
+      if (running || !stayed(at)) return;
+      ask().then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); });
+    }, restedAt === version ? 0 : REFINE_MS);
+  }
+  /** Typed on in a list of the page's own: once the word rests, the list is asked again (`refine` then asks the server). */
+  function typedOn() {
+    clearTimeout(refineTimer);
+    const at = { v: version, file: uri(), head: editor.cursor()[1] };
+    refineTimer = setTimeout(() => { if (running || !stayed(at)) return; restedAt = version; editor.refresh?.(); }, REFINE_MS);
+  }
+  /** Whether the last answer of `completions` was the page's own (the kept items), the server's still to come. */
   let answerKept = false;
+  /** The items offered at `position`. What the page knows of the place (the last run's names in force, the server's last
+   * list there, the bundle's names) answers at once, whatever the worker does: a key never waits for it. The server's
+   * own list replaces it once the word rests. Only a place the page knows nothing of waits for the server.
+   * `patient`: the server's own answer, never the page's standing in (the Type mode's list asked again). */
   function completions(position, start = position.character, place = null, file = uri(), patient = false) {
     answerKept = false;
     const k = `${file}|${version}|${position.line}:${position.character}`, word = `${file}|${position.line}:${start}`;
+    if (served?.k === k) return served.items;
     if (running && lastItems?.length && lastWord === word && !patient) { keptShown = answerKept = true; return lastItems; }
-    if (place === '\\' && !scopeItems.has(file) && !prefetching) primeScope(file);
-    // `\end{`: from the text alone, no wait for a busy run (endItems)
+    if (place === '\\' && !namesOf(file) && !prefetching) primeScope(file);
+    // `\end{`: from the text alone (endItems)
     if (place === 'end' && file === uri()) return endItems(editor.text(), offsetIn(editor.text(), { line: position.line, character: start }), file);
     const kept = keptFor(place, file);
-    // A run keeps the worker busy, so a question would wait behind it. The last items answer,
-    // else the bundle's classes and packages, else nothing, and the server's answer is kept for next time.
     const seeds = { documentclass: NAMES.classes, LoadClass: NAMES.classes, usepackage: NAMES.packages, RequirePackage: NAMES.packages }[place];
     // a load's name: the kept items (another prefix's answer) plus every bundled name, so a run never hides one
     const named = kept?.map((i) => i.label);
     const now = seeds ? [...(kept ?? []), ...seeds.filter((l) => !named?.includes(l)).map((label) => ({ label, kind: 17 }))] : kept ?? [];
+    const ask = () => {
+      if (!asked.has(k)) {
+        // asked during a run: answered at its pauses from the last one, and again once it ended (`refreshKept`)
+        const during = running > 0;
+        asked.clear();
+        asked.set(k, lsp('textDocument/completion', { textDocument: { uri: file }, position }).then((r) => {
+          if (during && r != null) keptShown = true;
+          [lastItems, lastWord] = [Object.assign((Array.isArray(r) ? r : r?.items) ?? [], { incomplete: !!r?.isIncomplete }), word];
+          if (place && lastItems.length) commandItems.set(place, lastItems);
+          if (place === '\\' && lastItems.length) { remember(commandMemo, lastItems); keepSeed(lastItems); }
+          // a dropped question (a newer text came) is no answer
+          if (r != null) served = { k, items: lastItems };
+          return lastItems;
+        }).catch(() => []));
+      }
+      return asked.get(k);
+    };
+    if (patient) return ask();
     // the server is asked once the run ends, and an open list then takes its items (`refreshKept`)
-    if (running && kept && !patient) { keptShown = answerKept = true; return now; }
-    if (!asked.has(k)) {
-      asked.clear();
-      asked.set(k, lsp('textDocument/completion', { textDocument: { uri: file }, position }).then((r) => {
-        [lastItems, lastWord] = [Object.assign((Array.isArray(r) ? r : r?.items) ?? [], { incomplete: !!r?.isIncomplete }), word];
-        if (place && lastItems.length) commandItems.set(place, lastItems);
-        if (place === '\\' && lastItems.length) { remember(commandMemo, lastItems); keepSeed(lastItems); }
-        return lastItems;
-      }).catch(() => []));
-    }
-    if (patient || !kept && !running) return asked.get(k);
-    // what answers now; the server's items replace it when they come
-    let early = running > 0;
-    // an empty early answer opened no list: the server's items open it while the cursor stays put
-    asked.get(k).then((r) => { if (!early || !k.endsWith(`|${version}|${position.line}:${position.character}`)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion && r.length) editor.complete?.(); });
-    if (early) { answerKept = true; return now; }
-    // an empty answer (the server's last run has not read this place yet) leaves the kept items standing
-    let first = true; // of the two: the later one changes nothing
-    return Promise.race([asked.get(k).then((r) => { if (first) answerKept = first = false; return r.length ? r : now; }), new Promise((done) => setTimeout(() => { early = true; if (first) { answerKept = true; first = false; } done(now); }, INSTANT_MS))]);
+    if (running && kept) { keptShown = answerKept = true; return now; }
+    if (!now.length) return ask();
+    answerKept = true;
+    if (!prefetching) refine(ask);
+    return now;
   }
   /** The last hover of each command, by file: shown at once while a run goes on. */
   const keptHovers = new Map();
@@ -1323,6 +1364,9 @@
       if (ac.completionStatus(v.state) && controlSymbol(v.state.sliceDoc(Math.max(0, h - 64), h), lettersAt(letterTables.get(state.file), line.number, h - line.from + 1))) ac.closeCompletion(v);
       return false;
     };
+    /** The open list was asked again by the page (`refresh`), not by the person: it stays a list opened by typing, which the
+     * next key that ends its word closes (CodeMirror keeps a list asked for open through such keys). */
+    let refreshed = false;
     /** Words (file names in arguments) the server resolves a definition for, by start offset. */
     const resolves = new Map();
     const KIND = { 3: 'function', 14: 'keyword', 9: 'namespace', 18: 'variable' };
@@ -1355,7 +1399,7 @@
       if (sym) {
         // the server's list there is cut short for the empty name it sees: the names in force (keptFor) hold the symbol's
         const line = here, served = await completions(position(ctx.state.doc, ctx.pos), ctx.pos - 1 - line.from, '\\');
-        const items = rank(keptList(served, scopeItems.get(uri()), commandMemo) ?? [], sym).filter((i) => i.label.startsWith(sym));
+        const items = rank(keptList(served, namesOf(uri()), commandMemo) ?? [], sym).filter((i) => i.label.startsWith(sym));
         return items.length ? { from: ctx.pos - 1, filter: false, options: items.map((i) => ({ label: i.label, detail: i.detail, doc: docOf(i), type: KIND[i.kind] ?? 'text', apply: itemApply(i) })) } : null;
       }
       // a command's name, or a key or value in a list (`/demo/mode=fa`)
@@ -1391,7 +1435,7 @@
       const lead = Math.max(0, ctx.pos - 20000), math = before === '\\' && inMath(ctx.state.sliceDoc(lead, ctx.pos), ctx.pos - lead);
       const typeableHere = before === '\\' && !bib ? typeableItems(items, L) : items;
       // a command's kept items stand in for the server's: what only their scattered letters fit waits for its answer
-      const standIn = before === '\\' && answerKept;
+      const own = answerKept, standIn = before === '\\' && own;
       const options = (typed) => rank(standIn ? typeableHere.filter((i) => !scattered(i, typed)) : typeableHere, typed, math).slice(0, 200).map((i) => made.get(i) ?? made.set(i, option(i)).get(i));
       // typing on in the same word filters these items here, at once: the server is asked again only in a new
       // place or where its list was cut short (`isIncomplete`)
@@ -1402,6 +1446,7 @@
         const anchor = before === '(' && now.slice(typed.length).includes('.');
         if (!items.length || items.incomplete || anchor || !now.startsWith(typed) || !goesOn(now.slice(typed.length))) return null;
         const left = options(now);
+        if (own) typedOn();
         return standIn && !left.length ? null : { ...r, to: Math.max(to, c.pos), options: left };
       };
       const option = (i) => ({
@@ -1807,7 +1852,7 @@
       // (symbolEnter first: basicSetup's completion keymap, as highest, would take Enter for the list's `\\\\` before it)
       // the page's own card shows a finding: CodeMirror's lint hover makes none (`null`, not `[]`: an empty list still opened
       // an empty bordered box above the word, which came and went with each run's findings, a flicker)
-      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(c) : null], activateOnTypingDelay: 40, icons: false, addToOptions: [{ position: 80, render: (c) => {
+      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(refreshed ? Object.create(c, { explicit: { value: false } }) : c) : null], activateOnTypingDelay: 40, icons: false, addToOptions: [{ position: 80, render: (c) => {
         // the detail: a usage line colored like the hover's, then where it comes from
         const span = Object.assign(document.createElement('span'), { className: 'cm-completionDetail' });
         const [, use, from] = (c.usage ?? '').match(/^(.*?)(?:\s+(\([^)]*\)))?$/) ?? [];
@@ -1825,7 +1870,7 @@
       } }, { position: 20, render: (c) => Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol ?? '' }) }] }),
         linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
-        EditorView.updateListener.of((u) => { if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
+        EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
     ev.dom.satexView = ev; // doc/site/showcase.mjs reads the text and the places through it
     // the site's light/dark choice (site.js) picks the editor's theme, unless the Playground tab fixes one
@@ -2060,6 +2105,7 @@
       refresh: () => {
         if (ac.completionStatus(ev.state) !== 'active') return;
         const label = ac.selectedCompletion(ev.state)?.label, doc = ev.state.doc, t0 = performance.now();
+        refreshed = true;
         ac.startCompletion(ev);
         const keep = () => {
           if (ev.state.doc !== doc) return;
@@ -6158,6 +6204,8 @@
     for (const u of Object.keys(diagnostics)) if (!u.startsWith(`file://${state.dir}/`)) delete diagnostics[u];
     asked.clear();
     commandItems.clear();
+    // the next server sends its own
+    rootNames.clear(); installed = null;
     loadSeed();
     for (const p of pending.values()) p.resolve(null);
     pending.clear();
@@ -16450,6 +16498,7 @@
     else if (m.method === 'satex/styleCandidates') for (const c of m.params.candidates ?? []) askStyle(c);
     else if (m.method === 'textDocument/publishDiagnostics' && m.params.uri.startsWith(`file://${state.dir}/`)) { provisionalRun = null; publish(m.params, ended); }
     else if (m.method === 'satex/more') restSoon();
+    else if (m.method === 'satex/names') namesSent(m.params);
     else if (m.method === 'satex/settled' && (m.params.run || m.params.partial) && m.params.uri.startsWith(`file://${state.dir}/`)) showProvisional(m.params);
     else if (m.method === 'satex/runInfo' && m.params.uri === uri()) runInfoShow(m.params);
     // `preview`: the edited paragraph's rows, run first; the run's own rows follow

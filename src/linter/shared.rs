@@ -883,9 +883,38 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
 }
 
 /// The names a document can write, each with the file to load for it
-/// ([`crate::caches::exports::Exports::names`]): `satex query exports`, which the site build ships.
-pub fn export_names(analysis: &Analysis) -> Vec<(String, String)> {
-    exports(analysis).map(|e| e.names(analysis.settings.limits.provider_probes as usize)).unwrap_or_default()
+/// ([`crate::caches::exports::Exports::names`]) and the arguments that file's text gives it
+/// ([`crate::caches::exports::Exports::arguments`]): `satex query exports`, which the site build ships.
+pub fn export_names(analysis: &Analysis) -> Vec<(String, String, String)> {
+    let Some(e) = exports(analysis) else { return Vec::new() };
+    let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();
+    named
+        .map(|(name, file)| {
+            let args = e.arguments(&name, file.trim_end_matches(".sty")).to_string();
+            (name, file, args)
+        })
+        .collect()
+}
+
+/// The names that packages the preamble's text loads and the run has not read yet (an edit since) define, each with
+/// its package: in scope at the caret, though no run says so ([`crate::caches::exports::Exports::brought`]).
+pub fn brought(
+    analysis: &Analysis,
+    sources: &super::fix::Sources,
+    keep: impl Fn(&str) -> bool,
+    env: bool,
+) -> Vec<(String, String)> {
+    let mut packages = super::fix::Edits { analysis, sources }.listed();
+    packages.retain(|p| !loaded(analysis, p));
+    if packages.is_empty() {
+        return Vec::new();
+    }
+    exports(analysis).map(|e| e.brought(&packages, keep, env)).unwrap_or_default()
+}
+
+/// The arguments `name` reads as `package` defines it, as letters ([`crate::caches::exports::Exports::arguments`]).
+pub fn export_arguments(analysis: &Analysis, name: &str, package: &str) -> String {
+    exports(analysis).map(|e| e.arguments(name, package).to_string()).unwrap_or_default()
 }
 
 /// Whether package `name` is installed: the exports index lists `name.sty`, or the installation's
@@ -981,25 +1010,6 @@ pub fn load_parts(load: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) use crate::engine::tex::uncommented_text as uncommented;
-
-/// The packages `text`'s preamble loads by name (`\\usepackage`, `\\RequirePackage`), the run seen or not.
-pub fn preamble_packages(text: &str) -> Vec<String> {
-    let code = uncommented(text);
-    let pre = &code[..code.find("\\begin{document}").unwrap_or(code.len())];
-    let mut out = Vec::new();
-    for k in ["\\usepackage", "\\RequirePackage"] {
-        for (i, _) in pre.match_indices(k) {
-            let mut r = pre[i + k.len()..].trim_start();
-            if let Some(o) = r.strip_prefix('[') {
-                r = o.find(']').map_or("", |j| &o[j + 1..]).trim_start();
-            }
-            let Some(list) = r.strip_prefix('{') else { continue };
-            let Some(close) = list.find('}') else { continue };
-            out.extend(list[..close].split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()));
-        }
-    }
-    out
-}
 
 /// The installation's index of what each file defines, built once and cached. The playground's bundle holds few
 /// packages, so it reads every installed name from `exports.tsv`, which the site build ships beside `ls-R`.

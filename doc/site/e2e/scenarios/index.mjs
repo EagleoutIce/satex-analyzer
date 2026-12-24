@@ -50,7 +50,7 @@ export const TIERS = {
     'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x', 'tab-memory', 'chrome-mouse', 'phone-chrome',
     'fz-ts-display-typed-once', 'fz-pdf-display-typed', 'fz-land-after-call', 'fz-ts-macro-text-caret', 'fz-pdf-tint-listing',
     ...edits.map((sc) => sc.name), ...braces.map((sc) => sc.name), 'u-usepackage-braces', 'u-blinddocument-bare', 'u-unknown-marked-soon'],
-  perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'book-300-pages'],
+  perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'book-300-pages', 'offers-in-every-state'],
 };
 
 const seen = new Set();

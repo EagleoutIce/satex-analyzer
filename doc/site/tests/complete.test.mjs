@@ -87,6 +87,17 @@ test('snippet: from argument letters, the caret in the first field', () => {
   assert.equal(k[1].insertText, undefined, 'no arguments: the name alone');
 });
 
+// Intuition: a name takes the same text whichever list it comes from: one the server once served bare (it knew no
+// arguments then) takes the braces the names in force know by now, one served with its snippet keeps it. Pins
+// `\usepackage` accepted with braces in one state of the run and without them in another (user 2026-12-24).
+test('kept: one insertion for a name, from what is known of its arguments', () => {
+  const names = [{ label: 'usepackage', args: 'omo' }, { label: 'Blinddocument', args: '' }];
+  const text = (served) => kept(served, names).map((i) => i.insertText ?? i.label);
+  assert.deepEqual(text([{ label: 'usepackage', insertText: 'usepackage' }]), ['usepackage{$1}$0', 'Blinddocument']);
+  assert.deepEqual(text(undefined), ['usepackage{$1}$0', 'Blinddocument']);
+  assert.deepEqual(text([{ label: 'usepackage', insertText: 'usepackage{${1:package}}$0', insertTextFormat: 2 }]), ['usepackage{${1:package}}$0', 'Blinddocument']);
+});
+
 // Intuition: in math (`\( x - \su`) the math commands come first among equally close names, text ones after, by the
 // server's flag (`math`, `data.math`) or the preview's own symbol table; outside math nothing changes. Pins `\sum` typed
 // in `\(…\)` offering `\NeedsDocumentMetadata` first (user 2026-11-19).

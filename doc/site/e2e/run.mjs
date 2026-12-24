@@ -31,7 +31,7 @@ import { soak } from './kinds/soak.mjs';
 import { draw } from './kinds/draw.mjs';
 import { freehand } from './kinds/freehand.mjs';
 import { user } from './kinds/user.mjs';
-import { big, asked } from './kinds/big.mjs';
+import { big, asked, offers } from './kinds/big.mjs';
 import { swap } from './kinds/swap.mjs';
 import { memory } from './kinds/memory.mjs';
 import { cold } from './kinds/cold.mjs';
@@ -58,7 +58,7 @@ for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|spee
 // tests/reports.yaml: the scenarios that pin what a user reported. No known-red entry excuses one.
 const REPORTED = new Set([...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll(/^ +e2e: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
 for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
-const RUN = { ...KINDS, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
+const RUN = { ...KINDS, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline, offers };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);

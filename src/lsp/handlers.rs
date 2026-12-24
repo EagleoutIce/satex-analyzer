@@ -1764,8 +1764,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             let math = in_math(doc, pos, &analysis.settings.conventions.completion.math_environments);
             let (mut items, more) = command_items(analysis, file, pos, typed, math);
             // what a package not loaded yet would define, last (`\\tikz` before tikz is loaded)
-            let unloaded = unloaded_items(analysis, doc, path, typed, false);
-            items.extend(unloaded.into_iter().map(|(i, _)| i));
+            extend_new(&mut items, unloaded_items(analysis, doc, path, typed, false));
             // In an argument TeX reads as a quantity, the names holding one
             // that fits come first.
             if let Some(want) = argument_at(before).and_then(|arg| quantity_wanted(analysis, &arg)) {
@@ -2013,10 +2012,24 @@ pub(super) fn package_options(analysis: &Analysis, arg: &Arg, after: &str) -> Ve
     options.map(|(key, d)| item(key, CompletionItemKind::PROPERTY, Some(detail(d)), 0)).collect()
 }
 
+/// Whether the argument `arg` is a list of keys: its command has some to read, and looks this argument's text up as one.
+pub(super) fn reads_keys(analysis: &Analysis, arg: &Arg) -> bool {
+    let owner = key_list_owner(arg).unwrap_or_default();
+    // an environment's arguments stand after its name
+    let groups = match arg.cmd {
+        "begin" => arg.groups.trim_start().split_once('}').map_or("", |(_, rest)| rest),
+        _ => arg.groups,
+    };
+    !query::options(analysis, &owner).is_empty()
+        && (analysis.interner.lookup(&owner))
+            .is_none_or(|sym| crate::analysis::probe::reads_keys(analysis, sym, groups, arg.open))
+}
+
 /// A `[…]` key list: after `key=` the values pgf takes for it; else the keys, or an optional argument's default.
 pub(super) fn bracket_keys(analysis: &Analysis, arg: &Arg) -> Vec<CompletionItem> {
     let target = key_list_owner(arg).unwrap_or_else(|| arg.cmd.to_string());
-    if let Some((key, _)) = arg.item().split_once('=') {
+    let keys = reads_keys(analysis, arg);
+    if let Some((key, _)) = arg.item().split_once('=').filter(|_| keys) {
         let options = query::options(analysis, &target);
         let family = options.iter().find_map(|r| r.get("family")?.as_str().filter(|f| f.starts_with('/')));
         if let Some(family) = family {
@@ -2027,7 +2040,7 @@ pub(super) fn bracket_keys(analysis: &Analysis, arg: &Arg) -> Vec<CompletionItem
             }
         }
     }
-    let mut items = option_items(analysis, &target);
+    let mut items = if keys { option_items(analysis, &target) } else { Vec::new() };
     // A float's `[…]` takes placement letters, each once.
     if items.is_empty() && material(analysis, &target) == Some(super::dialogs::FLOAT) {
         let typed = arg.inside;
@@ -2152,12 +2165,15 @@ fn environment_items(
         let before = split_col(line, pos.col).0;
         before.rsplit('{').next().unwrap_or_default().to_string()
     };
-    for (mut it, env) in unloaded_items(analysis, doc, path, &typed, true) {
+    for mut it in unloaded_items(analysis, doc, path, &typed, true) {
+        let env = it.label.clone();
         if out.iter().any(|o| o.label == env) {
             continue;
         }
         if snippet && fresh {
-            let new_text = format!("{env}}}\n\t$0\n\\end{{{env}}}");
+            let args = it.data.as_ref().and_then(|d| d["args"].as_str()).unwrap_or_default();
+            let args: String = (1..=args.matches('m').count()).map(|i| format!("{{${i}}}")).collect();
+            let new_text = format!("{env}}}{args}\n\t$0\n\\end{{{env}}}");
             snippet_edit(&mut it, crate::engine::source::columns(&typed) as u32, new_text);
         }
         out.push(it);
@@ -3103,7 +3119,6 @@ fn command_items(
     typed: &str,
     math: bool,
 ) -> (Vec<CompletionItem>, bool) {
-    let takes = takes(analysis);
     let signature = signature_items(analysis, typed);
     let (cased, typed) = (typed, typed.to_lowercase());
     let mut used: crate::fixed::HashMap<crate::engine::tex::Sym, u32> = crate::fixed::HashMap::default();
@@ -3148,7 +3163,6 @@ fn command_items(
             if label.is_empty() || (internal && !matches!(tag, "macro" | "primitive" | "environment" | "alias")) {
                 return None;
             }
-            let shape = record.get("effective").and_then(Json::as_str).unwrap_or("");
             let package = record.get("package").and_then(Json::as_str).unwrap_or("");
             let tier = match (package, internal) {
                 ("document", _) => tiers.document,
@@ -3164,18 +3178,15 @@ fn command_items(
             // The argument is a name to pick: the editor asks again inside
             // the braces, and an environment brings its `\end`.
             let pick = analysis.settings.conventions.completion.pick.contains(&label);
-            // a kernel or package command has no definition fact: its shape counts its `{…}`
-            let braced = || shape.strip_prefix(label.as_str()).unwrap_or(shape).matches('{').count() as u8;
-            // the arguments the lean record knows (a robust `\\textbf` hands off to its partner) count too
+            // what the run knows its call reads; the shown ones say it whole below
             let args = record.get("args").and_then(Json::as_str);
-            let mandatory = args.map_or(0, |a| a.matches('m').count() as u8);
-            let (insert_text, format) = match takes.get(&name).copied().unwrap_or_else(braced).max(mandatory) {
-                _ if pick => (format!("{label}{{$1}}"), InsertTextFormat::SNIPPET),
-                0 => (label.clone(), InsertTextFormat::PLAIN_TEXT),
-                min => {
-                    let args: String = (1..=min).map(|i| format!("{{${i}}}")).collect();
-                    (format!("{label}{args}"), InsertTextFormat::SNIPPET)
-                }
+            let insert_text = match pick {
+                true => format!("{label}{{$1}}"),
+                false => letters_snippet(&label, args.unwrap_or_default()),
+            };
+            let format = match insert_text == label {
+                true => InsertTextFormat::PLAIN_TEXT,
+                false => InsertTextFormat::SNIPPET,
             };
             let is_math = record.get("math").and_then(Json::as_bool).unwrap_or(false);
             // in math, math commands first: `!` sorts before the tiers' digits
@@ -3230,11 +3241,24 @@ fn command_items(
         // what a call reads: the best few probed where they can be called, the rest from what the run knows
         let Some(sym) = analysis.interner.lookup(&item.label) else { continue };
         let meaning = analysis.env.meaning(sym);
-        let read = query::call_items(analysis, sym, meaning.as_macro().map(|m| &**m), i < probes);
-        // the signature beside the label, a tab stop per argument a call needs, named by its type
-        let Some((signature, snippet)) = read.and_then(|read| signature_snippet(&item.label, &read, &roles)) else {
+        let mac = meaning.as_macro().map(|m| &**m);
+        let Some(read) = query::call_items(analysis, sym, mac, i < probes) else {
+            // a body that ends in a command may read on: say so, the name alone is written
+            if mac.is_some_and(query::hands_on) {
+                let said = "arguments not known, writes the name only";
+                item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
+                    Some((usage, by)) => format!("{usage}, {said}  ({by}"),
+                    None => format!("{d}, {said}"),
+                });
+            }
             continue;
         };
+        if item.command.is_none() {
+            item.insert_text = Some(item.label.clone());
+            item.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
+        }
+        // the signature beside the label, a tab stop per argument a call needs, named by its type
+        let Some((signature, snippet)) = signature_snippet(&item.label, &read, &roles) else { continue };
         let split =
             item.detail.as_deref().and_then(|d| d.rsplit_once("  (")).map(|(u, by)| (u.to_string(), by.to_string()));
         let by = split.map(|(usage, by)| {
@@ -3260,35 +3284,59 @@ fn command_items(
     (items, more)
 }
 
-/// The names that hold `typed` which installed packages the run has not loaded define (commands, or
-/// with `env` environments), below every name in scope: each says the package it adds and loads it
-/// with the item taken (`additionalTextEdits`, `\\usepackage` before `\\begin{document}`). The
-/// installation's index of what each package defines is the source, never a table. Under active tagging a
-/// package the tagging status calls incompatible is left out. `None` of them for fewer than
-/// `completion.unloaded_min` letters typed.
-fn unloaded_items(
-    analysis: &Analysis,
-    doc: &Text,
-    path: &str,
-    typed: &str,
-    env: bool,
-) -> Vec<(CompletionItem, String)> {
+/// The names that hold `typed` which the run did not define and the installation's index of what each package defines
+/// knows (commands, or with `env` environments), each with the arguments its definition reads there. First those a
+/// package brings that the preamble's text loads and the run has not read yet (an edit since): in scope, so whatever
+/// is typed offers them. Then, below every name in scope, those of packages not loaded, for at least
+/// `completion.unloaded_min` letters: each says the package it adds and loads it with the item taken
+/// (`additionalTextEdits`, `\\usepackage` before `\\begin{document}`). Under active tagging a package the tagging
+/// status calls incompatible is left out.
+fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env: bool) -> Vec<CompletionItem> {
     let cfg = &analysis.settings.conventions.completion;
-    if typed.chars().count() < cfg.unloaded_min || cfg.unloaded == 0 {
-        return Vec::new();
-    }
     let typed = typed.to_lowercase();
-    let spelled = |n: &str| n.chars().all(|c| c.is_ascii_alphabetic()) && n.to_lowercase().contains(&typed);
+    // an environment's name may end in a star (`align*`)
+    let word = |n: &str| if env { n.trim_end_matches('*').to_string() } else { n.to_string() };
+    let spelled = |n: &str| {
+        let w = word(n);
+        !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()) && n.to_lowercase().contains(&typed)
+    };
     let undefined = |n: &str| {
         analysis
             .interner
             .lookup(n)
             .is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
     };
+    let made = |name: &str, package: &str, detail: String| {
+        let kind = if env { CompletionItemKind::MODULE } else { CompletionItemKind::FUNCTION };
+        let args = crate::linter::shared::export_arguments(analysis, name, package);
+        let mut it = item(name.to_string(), kind, Some(detail), 0);
+        let insertion = letters_snippet(name, &args);
+        if insertion != name && !env {
+            it.insert_text = Some(insertion);
+            it.insert_text_format = Some(InsertTextFormat::SNIPPET);
+        }
+        it.data = Some(serde_json::json!({ "package": package, "args": args }));
+        it
+    };
+    let sources = crate::linter::fix::Sources::default();
+    sources.open(path, doc.body());
+    let brought = crate::linter::shared::brought(analysis, &sources, |n| spelled(n) && undefined(n), env);
+    let mut out: Vec<CompletionItem> = Vec::new();
+    for (name, package) in &brought {
+        let mut it = made(name, package, format!("({package})"));
+        let prior = format!("{}999999{:04}", cfg.tiers.package, cfg.common.len());
+        it.sort_text = Some(format!("{prior}{name}"));
+        it.data.as_mut().expect("set above")["prior"] = serde_json::json!(prior);
+        out.push(it);
+    }
+    if typed.chars().count() < cfg.unloaded_min || cfg.unloaded == 0 {
+        return out;
+    }
+    let new = |n: &str| undefined(n) && !brought.iter().any(|(b, _)| b == n);
     // a name that starts with what is typed first, shorter ones first
     let rank = |n: &str| (!n.to_lowercase().starts_with(&typed), n.len());
     let mut found: Vec<(String, String)> =
-        crate::linter::shared::offered(analysis, |n| spelled(n) && undefined(n), env, rank, cfg.unloaded)
+        crate::linter::shared::offered(analysis, |n| spelled(n) && new(n), env, rank, cfg.unloaded)
             .into_iter()
             // the same choice as `undefined-control-sequence`'s fix: xcolor, not color, for `\textcolor`
             .map(|(n, p)| {
@@ -3297,24 +3345,10 @@ fn unloaded_items(
             })
             .filter(|(_, p)| !crate::linter::shared::loaded(analysis, p))
             .collect();
-    // a package the text loads but the run has not read yet (an edit since): it, or one loading or
-    // defining more than the proposed package, already brings the name
-    let fresh: Vec<String> = crate::linter::shared::preamble_packages(doc.body())
-        .into_iter()
-        .filter(|q| !crate::linter::shared::loaded(analysis, q))
-        .collect();
-    let brought = |n: &str, p: &str| {
-        fresh.iter().any(|q| {
-            q == p
-                || crate::linter::shared::package_loads(analysis, q, p)
-                || crate::linter::shared::wider_packages(analysis, p, n).contains(q)
-        })
-    };
-    found.retain(|(n, p)| !brought(n, p));
     // the seed's names first where the index cannot tell their package, each only with its package installed
     let seeded = cfg.unloaded_seed.iter().filter_map(|(key, p)| {
         let n = if env { (!key.starts_with('\\')).then_some(key.as_str())? } else { key.strip_prefix('\\')? };
-        let fits = spelled(n) && undefined(n) && !crate::linter::shared::loaded(analysis, p);
+        let fits = spelled(n) && new(n) && !crate::linter::shared::loaded(analysis, p);
         (fits && crate::linter::shared::installed_package(analysis, p)).then_some((n, p))
     });
     let seeded: Vec<(String, String)> = seeded.map(|(n, p)| (n.to_string(), p.clone())).collect();
@@ -3325,19 +3359,25 @@ fn unloaded_items(
         let codes = crate::analysis::tagging::statuses(analysis, &files);
         found = found.into_iter().zip(codes).filter(|(_, c)| !matches!(c, Some(1 | 2))).map(|(f, _)| f).collect();
     }
-    found
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, (name, package))| {
-            let load = super::plugins::ensure_package(analysis, doc, path, &package, "").ok()??;
-            let kind = if env { CompletionItemKind::MODULE } else { CompletionItemKind::FUNCTION };
-            let mut it = item(name.clone(), kind, Some(format!("(adds \\usepackage{{{package}}})")), 0);
-            it.sort_text = Some(format!("~{i:04}{name}"));
-            it.additional_text_edits = Some(vec![load]);
-            it.data = Some(serde_json::json!({ "package": package }));
-            Some((it, name))
-        })
-        .collect()
+    out.extend(found.into_iter().enumerate().filter_map(|(i, (name, package))| {
+        // none planned: the text loads the package already, and the index knew no name of it
+        let load = super::plugins::ensure_package(analysis, doc, path, &package, "").ok()?;
+        let adds =
+            load.as_ref().map_or_else(|| format!("({package})"), |_| format!("(adds \\usepackage{{{package}}})"));
+        let mut it = made(&name, &package, adds);
+        it.sort_text = Some(format!("~{i:04}{name}"));
+        it.additional_text_edits = load.map(|l| vec![l]);
+        Some(it)
+    }));
+    out
+}
+
+/// A command's insertion from the letters of its arguments ([`query::arg_letters`]): the name and a field for each
+/// mandatory one.
+fn letters_snippet(name: &str, args: &str) -> String {
+    let fields: String = (1..=args.matches('m').count()).map(|i| format!("{{${i}}}")).collect();
+    let end = if fields.is_empty() { "" } else { "$0" };
+    format!("{name}{fields}{end}")
 }
 
 /// Math-only items (`data.math`, tex.web § 1046) typed at `pos` in text write their math's delimiters

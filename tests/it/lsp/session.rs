@@ -515,7 +515,7 @@ fn requests_asked_during_the_first_run_wait_for_it() {
     server.notification("satex/settled");
     let doc = json!({ "uri": fixture_uri(&main) });
     let col = text.lines().nth(1).unwrap().find("greet").unwrap() as u32 + 2;
-    let asks = [("textDocument/hover", 1, col), ("textDocument/definition", 1, col), ("textDocument/completion", 3, 4)];
+    let asks = [("textDocument/hover", 1, col), ("textDocument/definition", 1, col)];
     let ids: Vec<i64> = asks
         .iter()
         .map(|(m, line, character)| {
@@ -524,11 +524,40 @@ fn requests_asked_during_the_first_run_wait_for_it() {
         })
         .collect();
     let answers: Vec<Value> = ids.into_iter().map(|id| server.response(id)["result"].clone()).collect();
-    let [hover, definition, completion] = &answers[..] else { unreachable!() };
+    let [hover, definition] = &answers[..] else { unreachable!() };
     assert!(hover_md(hover).contains("greet"), "{hover}");
     assert!(definition.as_array().is_some_and(|d| !d.is_empty()), "{definition}");
-    let items = completion_items(completion);
-    assert!(items.iter().any(|i| i["label"] == "greet"), "{completion}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: the names to type never wait for a run, the first one included: until it ends they are the
+/// installation's, and the list says that more may come (`isIncomplete`), so no editor takes it for all of them.
+/// Bug pinned: a command list asked during a document's first run came when the run ended, seconds later.
+#[test]
+fn a_command_list_asked_during_the_first_run_comes_at_once_and_says_it_is_not_all() {
+    let dir = folder("first-run-offers");
+    let main = dir.join("main.tex");
+    let text = slow_first_run();
+    std::fs::write(&main, &text).unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&main, &text);
+    server.notification("satex/settled");
+    let ask = json!({ "textDocument": { "uri": fixture_uri(&main) }, "position": { "line": 3, "character": 4 } });
+    let greets = |list: &Value| completion_items(list).iter().any(|i| i["label"] == "greet");
+    let start = std::time::Instant::now();
+    let id = server.request("textDocument/completion", ask.clone());
+    let first = server.response(id)["result"].clone();
+    let took = start.elapsed();
+    // of the run's own names only once it ended (a machine fast enough to end it first)
+    assert!(greets(&first) || first["isIncomplete"] == true, "{first}");
+    assert!(greets(&first) || took < crate::support::under_load(std::time::Duration::from_secs(1)), "{took:?}");
+    if !greets(&first) {
+        server.published();
+    }
+    let id = server.request("textDocument/completion", ask);
+    let then = server.response(id)["result"].clone();
+    assert!(greets(&then), "{then}");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }

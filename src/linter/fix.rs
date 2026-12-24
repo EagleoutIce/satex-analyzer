@@ -615,6 +615,12 @@ impl<'a> Edits<'a> {
         }
     }
 
+    /// The packages the preamble's text loads, whether or not the run has read them.
+    pub fn listed(&self) -> Vec<String> {
+        let lists = self.unloaded("usepackage", &[]).1;
+        lists.iter().flat_map(|(.., list)| list_items(list).into_iter().flatten()).map(|(_, _, name)| name).collect()
+    }
+
     /// What of `items` neither the run loads by `\\cmd` nor the preamble's text lists (an open buffer may be ahead
     /// of the run, or a `\\usetikzlibrary` there no load), and the text's calls of the command's kind: each
     /// call's file, name and list, top-level ones before `\\begin{document}` in the files the run's preamble

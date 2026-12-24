@@ -33,6 +33,22 @@ impl Place {
         Arg { cmd: &self.cmd, open: self.open, groups: &self.groups, col: self.at.col, inside: &self.inside }
     }
 
+    /// The environment whose argument it is (`\\begin{minted}{…}`), its name aside.
+    pub fn environment(&self) -> Option<String> {
+        let name = self.groups.trim_start().strip_prefix('{').filter(|_| self.cmd == "begin")?;
+        Some(name.split_once('}')?.0.trim().to_string())
+    }
+
+    /// How many `[…]` stand before it.
+    pub fn brackets(&self) -> usize {
+        let mut depth = 0i32;
+        let opens = |c: &char| {
+            depth += i32::from(matches!(c, '{' | '[')) - i32::from(matches!(c, '}' | ']'));
+            *c == '[' && depth == 1
+        };
+        self.groups.chars().filter(opens).count()
+    }
+
     /// Which braced argument it is, from 0.
     pub fn nth(&self) -> usize {
         roles::braced_groups(&self.groups).len()
@@ -178,9 +194,34 @@ fn overlay(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, item: &Item) -
     seen.then_some(k)
 }
 
+/// Whether a call of the place's command reads an argument there, as far as the run can say: text in braces after a
+/// command without arguments (`\\today{…}`) is a group of its own.
+fn reads(analysis: &Analysis, p: &Place) -> bool {
+    use crate::engine::tex::ArgType as A;
+    let env = p.environment();
+    let name = env.as_deref().unwrap_or(&p.cmd);
+    let Some(sym) = analysis.interner.lookup(name) else { return true };
+    let meaning = analysis.env.meaning(sym);
+    let items = crate::queries::query::call_items(analysis, sym, meaning.as_macro().map(|m| &**m), true);
+    let Some(items) = items else { return true };
+    // an item no bracket shows (a delimited text, a keyword) leaves the count open
+    if items.iter().any(|i| matches!(i, A::Until(_) | A::Quantity(_) | A::Keyword { .. } | A::Literal(_))) {
+        return true;
+    }
+    let braced = |i: &&A| matches!(i, A::Mandatory | A::Embellishment(_) | A::Delimited { open: '{', .. });
+    let bracketed = |i: &&A| matches!(i, A::Optional(_) | A::Delimited { open: '[', .. });
+    match p.open {
+        '{' => p.nth() - usize::from(env.is_some()) < items.iter().filter(braced).count(),
+        _ => p.brackets() < items.iter().filter(bracketed).count(),
+    }
+}
+
 /// What the argument `p` takes, by its command's roles: per role of a
 /// braced one, the key list or the options of a bracketed one.
 fn argument_types(analysis: &Analysis, p: &Place) -> Vec<Hit> {
+    if !reads(analysis, p) {
+        return Vec::new();
+    }
     let mut out = argument_roles(analysis, p);
     // a key's value of a kind the run read there before
     let loads = out.iter().any(|h| h.ty == Ty::Options);
@@ -193,10 +234,7 @@ fn argument_types(analysis: &Analysis, p: &Place) -> Vec<Hit> {
 
 fn argument_roles(analysis: &Analysis, p: &Place) -> Vec<Hit> {
     // an environment's arguments after its name are its command's (`\begin{minted}{python}`)
-    let env = (p.cmd == "begin" && p.open == '{' && p.nth() > 0)
-        .then(|| p.groups.trim_start().strip_prefix('{')?.split_once('}').map(|(e, _)| e.trim().to_string()))
-        .flatten();
-    if let Some(env) = env {
+    if let Some(env) = p.environment().filter(|_| p.open == '{') {
         let nth = p.nth() - 1;
         let roles = roles::roles(analysis, &env);
         let named = roles.iter().filter(|r| r.arg == nth && matches!(r.ty(), Ty::Key(k) if k != KeyKind::Any));
@@ -243,7 +281,7 @@ fn argument_roles(analysis: &Analysis, p: &Place) -> Vec<Hit> {
     let path = p.inside.split(',').any(|k| k.trim_start().starts_with('/'));
     // an argument that names a declared key whole is no list
     let named = out.iter().any(Hit::names_key);
-    if keyed && (path || (!named && !crate::queries::query::options(analysis, &p.cmd).is_empty())) {
+    if keyed && (path || (!named && super::handlers::reads_keys(analysis, &p.arg()))) {
         out.insert(0, hit(Ty::Key(KeyKind::Option), "", "", false));
     }
     out

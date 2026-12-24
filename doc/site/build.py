@@ -1012,7 +1012,7 @@ def exports_run(satex, work):
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
     by = {}
     for r in rows:
-        by.setdefault(r["file"], []).append(r["name"])
+        by.setdefault(r["file"], []).append(r["name"] + (f"#{r['args']}" if r.get("args") else ""))
     return "".join("\t".join([f, *names]) + "\n" for f, names in sorted(by.items())).encode()
 
 

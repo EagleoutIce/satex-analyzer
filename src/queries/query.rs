@@ -2578,8 +2578,9 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
             .unwrap_or_default(),
         Query::Exports => crate::linter::shared::export_names(analysis)
             .into_iter()
-            .map(|(name, file)| {
-                Record::from_iter([("name".to_string(), json!(name)), ("file".to_string(), json!(file))])
+            .map(|(name, file, args)| {
+                let args = (!args.is_empty()).then(|| ("args".to_string(), json!(args)));
+                [("name".to_string(), json!(name)), ("file".to_string(), json!(file))].into_iter().chain(args).collect()
             })
             .collect(),
         Query::Previews => crate::queries::preview::sheet(analysis)
@@ -5517,6 +5518,12 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
 /// `\\section` is `som`) when they are all of these, and `math` where its expansion reaches
 /// material only math mode takes (tex.web § 1046).
 fn completion_fields(analysis: &Analysis, sym: Sym, mac: Option<&crate::engine::tex::MacroDef>, record: &mut Record) {
+    // the names offered first are probed, so a list made of these rows alone writes them as the server's own does
+    let cfg = &analysis.settings.conventions.completion;
+    let name = analysis.interner.name(sym);
+    if cfg.common.iter().chain(&cfg.pick).any(|n| n == name) {
+        call_items(analysis, sym, mac, true);
+    }
     if let Some(args) = arg_letters(analysis, sym, mac).filter(|a| !a.is_empty()) {
         record.insert("args".into(), json!(args));
     }
@@ -5553,15 +5560,14 @@ pub fn call_items(
     use crate::engine::tex::ArgType as A;
     let probed = match probe {
         true => crate::analysis::probe::probe_inside(analysis, sym),
-        false => analysis
-            .probes
-            .lock()
-            .ok()
-            .and_then(|p| p.get(&(sym, crate::analysis::probe::State::End)).cloned())
-            .flatten(),
+        false => analysis.probes.lock().ok().and_then(|known| {
+            use crate::analysis::probe::{EARLIER, State};
+            let at = |state| known.get(&(sym, state)).cloned().flatten().filter(|p| !p.refused());
+            std::iter::once(State::End).chain(EARLIER).find_map(at)
+        }),
     };
     // a primitive's probe counts only where it read some (`\def`, `\count0=` are no arguments)
-    if let Some(p) = probed.filter(|p| p.complete && (mac.is_some() || !p.spec.items.is_empty())) {
+    if let Some(p) = probed.filter(|p| p.complete && !p.refused() && (mac.is_some() || !p.spec.items.is_empty())) {
         return Some(p.spec.items);
     }
     if let Some(spec) = mac.and_then(|m| m.arg_spec.as_ref()) {
@@ -5680,7 +5686,7 @@ pub fn signature(
 /// Whether a body ends in a command, which may read on past the call (`\sqrt␣` ends in `\sqrtsign`). `\relax`
 /// reads nothing, nor do the digits of a number. A body that ends in a conditional ends where each
 /// arm does, unless an `\expandafter` carries one past the `\fi`.
-fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
+pub(crate) fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
     use crate::engine::builtins::Primitive::{Else, ExpandAfter, Fi, Or, Relax};
     let body: Vec<Tok> = m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect();
     let prim = |t: &Tok| t.cs().and_then(|sym| analysis.env.meaning(sym).prim());
@@ -8184,6 +8190,20 @@ fn key_dispatch(name: &str) -> Option<KeyDialect<'_>> {
             false => KeyDialect::Keyval(prefix),
         }),
     }
+}
+
+/// Whether a name starting with `prefix` stores a key: pgfkeys' `pgfk@⟨path⟩`, l3keys' `key code > `, or a keyval
+/// store's `⟨store⟩⟨family⟩@` with keys in it ([`key_store`]).
+pub(crate) fn key_stored(analysis: &Analysis, prefix: &str) -> bool {
+    if prefix.starts_with("pgfk@") || prefix.starts_with("key code > ") {
+        return true;
+    }
+    let store = prefix.split_inclusive('@').next().unwrap_or_default();
+    let setter = if store == "KV@" { "setkeys".to_string() } else { format!("{store}setkeys") };
+    prefix.len() > store.len()
+        && prefix.ends_with('@')
+        && analysis.interner.lookup(&setter).is_some_and(|s| analysis.env.is_defined(s))
+        && !keyval_keys(analysis, prefix).is_empty()
 }
 
 enum KeyDialect<'a> {

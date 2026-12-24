@@ -184,7 +184,8 @@ fn gui_language_server_answers_through_the_page_transport() {
     let text = "\\undefinedname\\bye\n";
     let open = serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text } } });
-    assert_eq!(gui.lsp(open), Vec::<serde_json::Value>::new());
+    // nothing runs on an open: only the installation's names go out
+    assert!(gui.lsp(open).iter().all(|m| m["method"] == "satex/names"));
     let out = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": {} }));
     let published = out
         .iter()
@@ -265,6 +266,59 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
         open(n);
     }
     assert_eq!(analyze("a.tex"), ["a.tex", "c.tex", "b.tex"]);
+}
+
+/// What a `\\` offers never waits for a run: the page holds the names in force and offers them itself. The server
+/// sends them unasked (`satex/names`): those of no document when the first file opens, before any run, then each
+/// run's, only when they changed. Asked per `\\`, the list came after the run (seconds; user 2026-12-24).
+#[test]
+fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
+    let text = |extra: &str, body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\def\\quokka#1{{#1}}{extra}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let first = text("", "x");
+    let gui = Gui::start("names", &[("main.tex", &first)]);
+    let flags = ["--no-packages", "--no-classes", "--set", "load.format=false", "--set", "texmf.kpsewhich=false"];
+    let args = [&flags[..], &["-f", "main.tex"][..]].concat();
+    gui.page("POST", "/__satex/lsp/reset?s=t", &serde_json::json!({ "args": args, "cwd": gui.dir }).to_string());
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
+    // The `satex/names` among a message's notifications: (its file, its names).
+    let names = |out: Vec<serde_json::Value>| -> Vec<(serde_json::Value, Vec<String>)> {
+        let sent = out.into_iter().filter(|m| m["method"] == "satex/names");
+        sent.map(|m| {
+            let records = m["params"]["records"].as_array().cloned().unwrap_or_default();
+            (
+                m["params"]["file"].clone(),
+                records.iter().filter_map(|r| Some(r["name"].as_str()?.to_string())).collect(),
+            )
+        })
+        .collect()
+    };
+    let doc = serde_json::json!({ "uri": uri, "languageId": "latex", "version": 1, "text": first });
+    let opened = names(gui.lsp(
+        serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }),
+    ));
+    assert_eq!(opened.len(), 1, "one list when the file opens, before any run");
+    assert!(opened[0].0.is_null(), "of no document: {}", opened[0].0);
+    let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
+    assert!(has(&opened[0].1, "\\par") && !has(&opened[0].1, "\\quokka"), "the installation's names only");
+    let analyze =
+        || gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }));
+    let ran = names(analyze());
+    assert_eq!(ran.len(), 1, "one list per run");
+    assert!(ran[0].0.as_str().is_some_and(|f| f.ends_with("main.tex")), "of the run's root: {}", ran[0].0);
+    assert!(has(&ran[0].1, "\\quokka") && has(&ran[0].1, "\\par"), "the document's names and the installation's");
+    let change = |version: u32, text: String| {
+        let params = serde_json::json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] });
+        gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": params }));
+        names(analyze())
+    };
+    assert!(change(2, text("", "x y")).is_empty(), "a run that defines the same names sends none");
+    let more = change(3, text("\\def\\wombat{}", "x y"));
+    assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
 }
 
 /// The Typeset view does not wait for the lints: `satex/analyze` with `typeset` sends `satex/typesetRows`, of the text's version, before the findings,
