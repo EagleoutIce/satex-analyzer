@@ -1585,6 +1585,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   loop_entries: 256  # how often calls at one place may enter a loop afresh before it is summarized
     #! affects: precision, speed
     #! example: seven `\int_to_Hex:n` calls in one `\edef` stay exact
+  count_rounds: 500000  # how many rounds in a row a loop may change only numbers before they become ranges. 0 = 1
+    #! affects: precision, speed
+    #! example: `\loop\ifnum1=1 \advance\c by1 \repeat` is said to be endless after this many rounds
   loop_copies: 2  # how often a call met in a copy of its caller's text (a beamer slide, a `\foreach` pass) counts as another call before copies are loop passes
     #! affects: precision, speed
     #! example: a `\foreach` over 30 items summarizes its body after 2 copies

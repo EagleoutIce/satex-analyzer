@@ -172,7 +172,11 @@ impl<'a> Machine<'a> {
 
     /// The reader met `c`, whose category is one of `cats`: a path for
     /// each, on which `c` has that one. `false` when no more paths may part here.
-    pub(super) fn split_catcode(&mut self, c: char, cats: u16, span: Span) -> bool {
+    pub(crate) fn split_catcode(&mut self, c: char, span: Span) -> bool {
+        let cats = self.catcodes.cats(c);
+        if cats.count_ones() > SPLIT_CATS {
+            return false;
+        }
         let arms: Vec<Catcode> = (0..16).filter(|k| cats & 1 << k != 0).filter_map(Catcode::from_u8).collect();
         let mut taken = None;
         if !self.split(self.unknown, span, arms.len(), |_, arm| {

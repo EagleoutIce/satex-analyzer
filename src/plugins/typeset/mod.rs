@@ -179,9 +179,9 @@ impl Tables for Facts<'_> {
         self.tables.clone().flatten()
     }
 
-    fn mins(&mut self) -> (usize, usize) {
-        let min = |name: &str| self.int(name).map_or(1, |v| v.clamp(1, 63)) as usize;
-        (min("lefthyphenmin"), min("righthyphenmin"))
+    fn mins(&mut self) -> Option<(usize, usize)> {
+        let min = |name: &str| self.int(name).map(|v| v.clamp(1, 63) as usize);
+        min("lefthyphenmin").zip(min("righthyphenmin"))
     }
 }
 

@@ -315,8 +315,8 @@ mod tests {
         fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables> {
             None
         }
-        fn mins(&mut self) -> (usize, usize) {
-            (2, 3)
+        fn mins(&mut self) -> Option<(usize, usize)> {
+            Some((2, 3))
         }
     }
 

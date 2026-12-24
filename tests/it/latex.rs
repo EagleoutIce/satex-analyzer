@@ -4248,6 +4248,68 @@ fn an_endless_loop_on_one_arm_is_a_possible_finding() {
     assert!(severity("warning") && !severity("error"), "{lints:?}");
 }
 
+/// A loop with a test that comes back to the state it was in never ends in TeX: an error, and the run is
+/// not called complete. Bug: only the diagnostics knew it, lint said "no findings, complete".
+#[test]
+fn a_loop_with_a_test_that_never_ends_is_an_error() {
+    if !installed() {
+        return;
+    }
+    for body in [
+        r"\def\a{\ifnum1=1 \expandafter\a\fi}\a",
+        r"\newcount\n \loop\ifnum\n<5 \repeat",
+        r"\ExplSyntaxOn \int_do_until:nNnn { \l_tmpa_int } > { 5 } { \iow_term:n {x} } \ExplSyntaxOff",
+        r"\def\x{\y}\def\y{\x}\edef\z{\x}",
+    ] {
+        let analysis =
+            analyze(&format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"));
+        let lints = satex::linter::lint(&analysis);
+        let errors: Vec<_> =
+            lints.iter().filter(|r| r["code"] == "unguarded-recursion" && r["severity"] == "error").collect();
+        assert_eq!(errors.len(), 1, "{body}: {lints:?}");
+        assert_eq!(errors[0]["line"], 3, "{body}: {errors:?}");
+        assert!(satex::cli::render::incomplete(&analysis, 0).is_some(), "{body}");
+    }
+}
+
+/// A group left open by the run's own cut is not the document's. Bug: `\foreach` in `\foreach` over
+/// `\time` items, cut at the line budget, gave `open-at-end` at the `\usepackage` line.
+#[test]
+fn a_group_a_cut_leaves_open_is_no_finding() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\newcount\\n {\\loop\\ifnum\\n<90000 {\\bf x}\\advance\\n1 \\repeat}\n\\end{document}\n";
+    let mut cfg = crate::support::config();
+    cfg.limits.text_line_steps = 100_000;
+    let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "nothing was cut");
+    let lints = satex::linter::lint(&analysis);
+    assert!(!lints.iter().any(|r| r["code"] == "open-at-end"), "{lints:?}");
+}
+
+/// Each cut at the line budget halves what later lines may take, so a run of heavy lines ends in about two
+/// budgets. Bug: every line after a cut spent a whole one.
+#[test]
+fn heavy_lines_after_a_cut_take_less_each() {
+    if !installed() {
+        return;
+    }
+    let heavy = "\\setcounter{page}{1}\\count1=0 \\loop\\ifnum\\count1<90000 \\advance\\count1 1 \\repeat\n";
+    let budget = 100_000;
+    let steps = |lines: usize| {
+        let mut cfg = crate::support::config();
+        (cfg.limits.line_steps, cfg.limits.text_line_steps) = (budget, budget);
+        let text = heavy.repeat(lines);
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\\end{{document}}\n");
+        let a = satex::analysis::machine::Machine::analyze(&source, None, &cfg);
+        assert_eq!(a.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), lines > 0);
+        a.steps
+    };
+    let spent = steps(5) - steps(0);
+    assert!(spent < 5 * budget / 2, "{spent} steps for five lines of a budget of {budget}");
+}
+
 /// [`an_alignment_tab_in_skipped_text_ends_the_cell`] in a LaTeX `tabular`:
 /// pdflatex gives "Incomplete \iffalse", "Missing } inserted" and "Extra \fi"
 /// for the cell `\relax\iffalse a & b \fi`. Bug: satex reported nothing

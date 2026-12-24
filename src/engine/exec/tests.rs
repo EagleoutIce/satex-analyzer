@@ -779,14 +779,15 @@ impl Machine<'_> {
                     None => Some(self.unseen_register(kind, sym)),
                 }
             }
-            // A parameter reads as its value, as `\ifnum\pdfoutput>0` asks.
-            Some(p @ (Primitive::IntegerParameter | Primitive::DimenParameter)) => {
+            // A parameter reads as its value, as `\ifnum\pdfoutput>0` asks, and so does `\catcodetable`.
+            Some(
+                p @ (Primitive::IntegerParameter
+                | Primitive::DimenParameter
+                | Primitive::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)),
+            ) => {
                 let sym = self.env.identity(sym);
                 let kind = if p == Primitive::DimenParameter { RegKind::Dimen } else { RegKind::Count };
                 Some(self.register_value(sym, kind))
-            }
-            Some(Primitive::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)) => {
-                Some(Value::Int(crate::plugins::lua::current_table(self)))
             }
             _ => match self.env.meaning(sym) {
                 Meaning::Register(kind, _) => {

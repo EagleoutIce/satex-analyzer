@@ -97,20 +97,21 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             m.push_tokens(Rc::from(tokens));
         }
         LuaOp::InitCatcodes => {
-            if let Some(n) = m.scan_number() {
+            if let Some(n) = scan_table(m, by, span) {
                 store(m, n, &CatcodeTable::initex());
             }
         }
         LuaOp::SaveCatcodes => {
-            if let Some(n) = m.scan_number() {
+            if let Some(n) = scan_table(m, by, span) {
                 let table = m.catcodes.clone();
                 store(m, n, &table);
             }
         }
         LuaOp::SelectCatcodes => {
             m.read_equals();
-            let Some(n) = m.scan_number() else { return };
-            select(m, n);
+            if let Some(n) = scan_table(m, by, span) {
+                select(m, n, by, span);
+            }
         }
         LuaOp::Call { bytecode, .. } => {
             let n = m.scan_int();
@@ -134,20 +135,46 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
     }
 }
 
+/// The number of a catcode table, a path for each of the few it may be. One not known is a gap.
+fn scan_table(m: &mut Machine, by: Sym, span: Span) -> Option<i64> {
+    let mut n = m.scan_number();
+    if n.is_none() {
+        let parts = m.take_index().filter(|parts| parts.len() > 1 && parts.iter().all(|p| p.lo == p.hi));
+        if let Some(parts) = parts {
+            m.split(by, span, parts.len(), |_, arm| {
+                n = Some(parts[arm].lo);
+                true
+            });
+        }
+        if n.is_none() {
+            m.note_gap("catcode-table", by, span);
+        }
+    }
+    n
+}
+
 /// `\catcodetable n`: the table in force keeps its changes, and table `n`
 /// comes in force. The number and every catcode the switch changes are local
 /// assignments, so a group undoes both.
-fn select(m: &mut Machine, n: i64) {
-    let current = current_table(m);
+fn select(m: &mut Machine, n: i64, by: Sym, span: Span) {
     let slot = m.intern("catcodetable");
-    let table = m.catcodes.clone();
-    store(m, current, &table);
+    m.split_values(slot, span);
+    match m.int_parameter("catcodetable") {
+        Some(current) => {
+            let table = m.catcodes.clone();
+            store(m, current, &table);
+        }
+        None => m.note_gap("catcode-table", by, span),
+    }
     let global = m.prefixes.global;
     m.env.set_value(slot, Value::Int(n), global);
-    if let Some(table) = stored(m, n) {
-        let before = std::mem::replace(&mut *m.catcodes, table);
-        let changed: Vec<char> = m.catcodes.diff(&before).into_iter().map(|(c, _)| c).collect();
-        let table = std::mem::replace(&mut *m.catcodes, before);
+    let table = stored(m, n);
+    let held = table_slot(m, n);
+    if table.is_none() && m.env.get(held).is_some() {
+        m.note_gap("catcode-table", by, span);
+    }
+    if let Some(table) = table {
+        let changed = m.catcodes.disagreements(&table);
         // Saved from the table left, then given what the new one holds.
         changed.iter().for_each(|&c| m.env.save_catcode(c, &mut m.catcodes, global.then_some(true)));
         m.catcodes.take_table(table);
@@ -156,18 +183,19 @@ fn select(m: &mut Machine, n: i64) {
 
 /// Where table `n` is kept: a name no tokenizer produces, bound to `\relax`
 /// as `\csname` would bind it anyway, with the table as its value: each
-/// character whose catcode differs from LaTeX's, as a character token of that
-/// catcode. Tables are global (LuaTeX manual, "Catcode tables").
+/// character whose catcode differs from LaTeX's, as a character token of each
+/// catcode it may have. Tables are global (LuaTeX manual, "Catcode tables").
 fn table_slot(m: &mut Machine, n: i64) -> Sym {
     m.intern(&format!("catcodetable {n}"))
 }
 
 fn store(m: &mut Machine, n: i64, table: &CatcodeTable) {
     let slot = table_slot(m, n);
-    let deltas: Vec<Token> = table
-        .diff(&CatcodeTable::latex())
-        .into_iter()
-        .filter_map(|(c, code)| Catcode::from_u8(code).map(|cat| Token::new(Tok::Chr(c, cat), Span::default())))
+    let deltas: Vec<Token> = (table.changes(&CatcodeTable::latex()).into_iter())
+        .flat_map(|(c, cats)| {
+            let cats = (0..16).filter(move |k| cats & 1 << k != 0).filter_map(Catcode::from_u8);
+            cats.map(move |cat| Token::new(Tok::Chr(c, cat), Span::default()))
+        })
         .collect();
     let mut binding = crate::engine::env::Binding::builtin(crate::engine::tex::Meaning::Primitive(
         crate::engine::builtins::Primitive::Relax,
@@ -176,23 +204,23 @@ fn store(m: &mut Machine, n: i64, table: &CatcodeTable) {
     m.env.set(slot, binding, true);
 }
 
+/// Table `n`, the join of those a join left.
 fn stored(m: &mut Machine, n: i64) -> Option<CatcodeTable> {
     let slot = table_slot(m, n);
-    m.env.get(slot)?;
-    let Value::Toks(deltas) = m.env.value(slot) else { return None };
-    let mut table = CatcodeTable::latex();
-    for token in deltas.iter() {
-        if let Tok::Chr(c, cat) = token.tok {
-            table.set(c, cat);
+    let lists = m.env.read_value(slot)?.value.token_lists()?;
+    let tables = lists.iter().map(|deltas| {
+        let mut table = CatcodeTable::latex();
+        for same in deltas.chunk_by(|a, b| matches!((a.tok, b.tok), (Tok::Chr(a, _), Tok::Chr(b, _)) if a == b)) {
+            if let Tok::Chr(c, _) = same[0].tok {
+                table.set_may(c, same.iter().filter_map(Token::cat).fold(0, |cats, cat| cats | 1 << cat as u8));
+            }
         }
-    }
-    Some(table)
-}
-
-/// `\the\catcodetable`: the table in force, 0 until one is selected.
-pub fn current_table(m: &mut Machine) -> i64 {
-    let slot = m.intern("catcodetable");
-    m.env.value(slot).as_int().unwrap_or(0)
+        table
+    });
+    tables.reduce(|mut a, b| {
+        a.join(&b);
+        a
+    })
 }
 
 /// `\luatexversion` without a `luatex` on `PATH` (a browser, a machine without

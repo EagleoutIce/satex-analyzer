@@ -4139,6 +4139,9 @@ struct LineGuard {
     /// The step the last check charged up to.
     step: u64,
     lines: LookupMap<GuardKey, (u64, u8)>,
+    /// How often a line overran its budget: each time halves what later lines may take, as the state a cut
+    /// leaves can make every line after it as heavy.
+    cuts: u32,
     /// The undecided choices made at each site while the run read each source line, over all
     /// paths ([`Machine::hot_site`]).
     forks: LookupMap<(GuardKey, Span), u32>,

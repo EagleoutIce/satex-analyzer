@@ -691,6 +691,7 @@ impl<'a> Machine<'a> {
         // Each name is read: the cut hangs on all of them.
         names.iter().for_each(|&s| _ = self.env.slot(s));
         let surely = self.surely_run();
+        let after = if surely { self.limits.count_rounds.max(1) } else { u32::from(self.limits.recursion_depth) };
         // A site met for the first time holds no round yet: never the same.
         let (at, rounds, then) = self.site_writes.entry(key).or_insert_with(|| (u64::MAX, 0, Vec::new()));
         // One pass: each name compared with the round before and noted for the next, in place.
@@ -703,7 +704,7 @@ impl<'a> Machine<'a> {
         }
         // Rounds that change only numbers, in a row: past `recursion_depth` of them, off TeX's own run, the
         // numbers widen (forced convergence). A loop counting past every bound it tests meets its state
-        // again and ends as a cycle.
+        // again and ends as a cycle. TeX's own run counts exactly up to `limits.count_rounds`.
         let numbers = then.iter().zip(&names).all(|((a, x), &b)| {
             let now = self.env.peek(b.0);
             *a == b
@@ -711,7 +712,7 @@ impl<'a> Machine<'a> {
                     || x.as_ref().and_then(|x| x.value.num()).is_some())
         });
         *rounds = if same && numbers { *rounds + 1 } else { 0 };
-        let widen = !surely && *rounds > u32::from(self.limits.recursion_depth);
+        let (widen, rounds) = (*rounds > after, *rounds);
         for ((a, x), &b) in then.iter_mut().zip(&names) {
             let mut now = self.env.peek(b.0);
             if widen
@@ -730,6 +731,11 @@ impl<'a> Machine<'a> {
             }
         }
         *at = self.env.assignments;
+        if surely && widen {
+            let said = format!("\\{} changed only numbers in {rounds} rounds: possible endless loop", self.name(key.1));
+            self.diagnose(Severity::Info, "endless-loop", key.0, said);
+            self.approximated = true;
+        }
         same
     }
 
@@ -1103,13 +1109,18 @@ impl<'a> Machine<'a> {
             // A state seen before repeats forever (tex.web § 366). The path ends if
             // another one waits; otherwise it is summarized and the run continues.
             if !flipped && self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
+                // On TeX's own path it never returns. On an arm it may, and past an approximation satex may
+                // have made the loop.
+                let certain = self.surely_run();
+                let severity = match certain {
+                    true => Severity::Warning,
+                    false if self.approximated => Severity::Imprecision,
+                    false => Severity::Info,
+                };
+                let ends = if certain { "an endless loop" } else { "possible endless loop" };
+                let said = format!("\\{} meets the state it was in before: {ends}", self.name(sym));
+                self.diagnose(severity, "endless-loop", span, said);
                 let alone = !self.on_paths() || self.waiting == 0;
-                self.diagnose(
-                    Severity::Warning,
-                    "endless-loop",
-                    span,
-                    format!("\\{} meets the state it was in before: possible endless loop", self.name(sym)),
-                );
                 // A call in a loop's body (`\null` in `\@whilesw`) repeats with the loop, and cutting it alone
                 // leaves the loop running. The loop is the outermost expansion opened since this call's last
                 // round. A carrier not called again leaves the cut to the next round here.

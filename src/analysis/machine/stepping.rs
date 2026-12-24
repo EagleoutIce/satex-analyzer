@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How often a cut halves the budget of the lines after it ([`LineGuard::cuts`]).
+const LINE_HALVINGS: u32 = 5;
+
 impl<'a> Machine<'a> {
     /// One step. `read`: the token a scan just read for it ([`Machine::step_read`]).
     pub(super) fn step_once(&mut self, read: Option<Token>) -> bool {
@@ -990,13 +993,16 @@ impl<'a> Machine<'a> {
         let key = self.guard_key(at);
         // The line of `\\begin{document}` still runs the end-of-preamble hooks.
         if self.guard.body.is_none() && at.file == self.out.main_file && !self.in_preamble() {
-            self.guard.body = Some(key);
+            let begins = |o: &&Occurrence| o.kind == OccKind::BeginEnvironment && o.key == "document";
+            let began = self.out.facts.occurrences.iter().find(begins).map(|o| o.span);
+            self.guard.body = Some(began.map_or(key, |s| (s.file, s.line, 0, 0)));
         }
         let limit = match (self.limits.line_steps, self.limits.text_line_steps) {
             _ if self.building_kernel => self.limits.format_line_steps,
             (line, text) if text > 0 && line > 0 && self.guard.body.is_some_and(|b| b != key) => line.min(text),
             (line, _) => line,
         };
+        let limit = if limit == 0 { 0 } else { (limit >> self.guard.cuts.min(LINE_HALVINGS)).max(1) };
         if limit == 0 || self.budget.is_some() && !self.building_kernel || self.halted {
             return false;
         }
@@ -1028,6 +1034,7 @@ impl<'a> Machine<'a> {
         if !behind {
             entry.0 = 0;
             entry.1 += 1;
+            self.guard.cuts += 1;
         }
         let level = entry.1;
         self.guard_seen.level = level;

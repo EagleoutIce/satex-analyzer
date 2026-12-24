@@ -622,7 +622,7 @@ type NameCounters = (Option<(u64, Span, u64)>, Option<(u64, u32)>);
 /// since the load began (`None`: removed), so a replay keeps what the run had before.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
 struct Lists {
-    catcodes: Vec<(char, u8)>,
+    catcodes: Vec<(char, u16)>,
     end_line: i32,
     /// The packages read: every one in a snapshot, those added since the load began in a change.
     loaded: Vec<String>,
@@ -1255,7 +1255,7 @@ struct Rest {
     /// In a group, the category codes and `\endlinechar`. A replay sets them without the
     /// save stack, so a checkpoint needs them as at the load's start (local or global:
     /// the group's end must not see a change).
-    local: Option<(Vec<(char, u8)>, i32)>,
+    local: Option<(Vec<(char, u16)>, i32)>,
     /// A document's own file: what it leaves for `observe::relate` is part of its effect
     /// ([`Effect::left`]), so a line it wrote or a name it read ends no stretch at rest.
     own: bool,
@@ -1866,12 +1866,7 @@ impl Machine<'_> {
     fn root_state(&self, site: Span, path: &str, own: bool) -> Vec<(String, u64)> {
         let mut parts = self.fixed_state(site);
         let mut hash = Digest::new();
-        hash.put(&(
-            CatcodeTable::latex().diff(&self.catcodes),
-            self.catcodes.diff(&CatcodeTable::latex()),
-            self.end_line.0,
-            self.name(self.par),
-        ));
+        hash.put(&(self.catcodes.changes(&CatcodeTable::latex()), self.end_line.0, self.name(self.par)));
         parts.push(("category codes".into(), hash.0));
         // A replay writes each name once, at this level. Locals, save stack and fact
         // depths hold only for loads at the level read at (tex.web § 283).
@@ -1909,7 +1904,7 @@ impl Machine<'_> {
     fn lists(&self) -> Lists {
         let roots = self.cache_roots();
         Lists {
-            catcodes: self.catcodes.diff(&CatcodeTable::latex()),
+            catcodes: self.catcodes.changes(&CatcodeTable::latex()),
             end_line: self.end_line.0,
             loaded: self.loaded.to_vec(),
             class_options: self.class_options.clone(),
@@ -2491,7 +2486,7 @@ impl Machine<'_> {
             held_tokens: *held_tokens,
             reader: self.out.graph.reader.is_some(),
             after: env.after_len(),
-            local: (env.depth() != 0).then(|| (self.catcodes.diff(&CatcodeTable::latex()), self.end_line.0)),
+            local: (env.depth() != 0).then(|| (self.catcodes.changes(&CatcodeTable::latex()), self.end_line.0)),
             own,
         }
     }
@@ -3940,7 +3935,7 @@ impl Machine<'_> {
         // Restore checkpoint state.
         if let Some(lists) = &st.lists {
             let mut catcodes = CatcodeTable::latex();
-            catcodes.apply(&lists.catcodes);
+            catcodes.apply_changes(&lists.catcodes);
             *self.catcodes = catcodes;
             self.end_line = EndLineChar(lists.end_line);
             let from = &before.lists;

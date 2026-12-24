@@ -122,6 +122,10 @@ not as the target of a definition or after `\\string`, and not as a quark
 TeX runs out of memory:
 `TeX capacity exceeded, sorry [main memory size]`.
 
+A loop with a test is reported too, where it comes back to the state it was in:
+`\\loop\\ifnum\\n<5 \\repeat` never changes `\\n`.  It is an error where TeX surely
+runs it, and a warning where only some runs do.
+
 Fix by adding the test that stops it, or by removing the self-reference.",
         references: &[],
         fixes: &[],
@@ -532,6 +536,7 @@ fn unguarded_recursion(report: &mut Report) {
     let widened: crate::fixed::HashMap<Sym, Span> =
         analysis.facts.expansions.iter().filter(|e| sites.contains(&e.span)).map(|e| (e.name, e.span)).collect();
     let mut testing = crate::fixed::HashMap::default();
+    let mut told: Vec<Span> = Vec::new();
     for def in &analysis.facts.defs {
         let Some(&(observed, cycle)) = recursive.get(&def.name) else { continue };
         // A recursion that ended had a stop.
@@ -570,6 +575,7 @@ fn unguarded_recursion(report: &mut Report) {
         if !observed && (at == reached.len() || quark) {
             continue;
         }
+        told.extend(widened.get(&def.name));
         let name = report.cs(def.name);
         // A macro nothing expands cannot loop: report it, but it does not break a run.
         let (severity, message) = if observed {
@@ -594,6 +600,16 @@ fn unguarded_recursion(report: &mut Report) {
                 report.add_as(severity, at, &name, message, Some("add the test that ends the recursion".into()))
             }
         }
+    }
+    // Any other loop the run met in the state it was in before: an error where TeX surely runs it.
+    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == "endless-loop" && !told.contains(&d.span)) {
+        let severity = match d.severity {
+            crate::analysis::facts::Severity::Warning => Severity::Error,
+            crate::analysis::facts::Severity::Info => Severity::Warning,
+            _ => continue,
+        };
+        let at = d.origin.unwrap_or_else(|| crate::linter::shared::requested_at(analysis, report.text(), d.span).0);
+        report.add_as(severity, at, "", d.message.clone(), None);
     }
 }
 

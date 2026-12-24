@@ -2,9 +2,11 @@
 //! is and join where they meet again, inside the command, instead of the
 //! command running once per sequence of arms (SEMANTICS.md § 14).
 
-use crate::support::{PRELUDE, broken_gaps, names};
-use crate::support::{body, installed};
+use crate::support::{PRELUDE, broken_gaps, engine_out, names, presence, table, undefined};
+use crate::support::{body, installed, last_body};
+use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
+use satex::project::config::{Config, Engine};
 
 /// Steps a loop that reaches its fixpoint may take.
 const LOOP_STEPS: u64 = 100_000;
@@ -1779,4 +1781,207 @@ fn pgfmath_reads_a_typed_signed_number_without_errors() {
         .map(|r| r["message"].clone())
         .collect();
     assert!(raised.is_empty(), "{} {raised:?}", body(&analysis, "got"));
+}
+
+/// A document with one undecided test, written `<`, which sets a parameter or a category on one arm only, and what it
+/// goes on to do. It ends with `\v` a text of category 12 characters.
+struct OneArm {
+    what: &'static str,
+    engine: Engine,
+    source: &'static str,
+}
+
+/// Intuition: after a test nobody can decide, whatever TeX would do on either arm must still be possible. A join leaves
+/// a parameter as "6 or 2" and a character as "letter or active", and code that asks for *the* value gets none.
+/// Bugs: each site then took a default (no `\newlinechar`, a `\lefthyphenmin` of 1, catcode table 0, a backslash for
+/// `\escapechar`, the category last assigned for the character at a line's end), and the run went on with that one
+/// answer as if it were certain. Each row runs both arms alone, checks them against the engine, and then asks the
+/// joined run whether `\v` may be either.
+#[test]
+fn a_value_joined_from_two_arms_is_read_as_either() {
+    use Engine::{LuaTeX, PdfTeX, XeTeX};
+    let row = |what, engine, source| OneArm { what, engine, source };
+    let rows = [
+        row(
+            "line end active",
+            PdfTeX,
+            "< \\catcode`\\^^M=13 \\fi\\def\\a{x\n}\\catcode`\\^^M=5 %\n\\def\\b{x }\\edef\\v{\\ifx\\a\\b1\\else2\\fi}",
+        ),
+        row(
+            "line end other",
+            PdfTeX,
+            "< \\catcode`\\^^M=12 \\fi\\def\\a{x\n}\\catcode`\\^^M=5 %\n\\def\\b{x }\\edef\\v{\\ifx\\a\\b1\\else2\\fi}",
+        ),
+        row(
+            "line end ignored",
+            PdfTeX,
+            "< \\catcode`\\^^M=9 \\fi\\def\\a{x\ny}\\catcode`\\^^M=5 %\n\\edef\\v{\\meaning\\a}",
+        ),
+        row(
+            "line end a letter",
+            PdfTeX,
+            "< \\catcode`\\^^M=11 \\fi\\def\\a{\\x\ny}\\catcode`\\^^M=5 %\n\\def\\b{\\x y}\\edef\\v{\\ifx\\a\\b1\\else2\\fi}",
+        ),
+        row(
+            "line end in mid-line",
+            PdfTeX,
+            "< \\catcode`\\q=5 \\fi\\def\\a{xqy\n}\\catcode`\\q=11 %\n\\edef\\v{\\meaning\\a}",
+        ),
+        row("superscript", PdfTeX, "< \\catcode`\\^=12 \\fi\\def\\a{^^41}\\catcode`\\^=12 \\edef\\v{\\meaning\\a}"),
+        row(
+            "letter in a printed name",
+            PdfTeX,
+            "\\def\\a{\\_a}< \\catcode`\\_=11 \\fi\\edef\\v{\\detokenize\\expandafter{\\a}}\\catcode`\\_=12 ",
+        ),
+        row(
+            "letter in a meaning",
+            PdfTeX,
+            "\\def\\a{\\_a}< \\catcode`\\_=11 \\fi\\edef\\v{\\meaning\\a}\\catcode`\\_=12 ",
+        ),
+        row(
+            "newlinechar of a write",
+            PdfTeX,
+            "< \\newlinechar=`\\| \\fi\\immediate\\openout3=joined.out \\immediate\\write3{a|b}\\immediate\\closeout3 \\openin3=joined.out \\read3 to\\a\\closein3 \\edef\\v{\\meaning\\a}",
+        ),
+        row(
+            "newlinechar of scantokens",
+            PdfTeX,
+            "< \\newlinechar=`\\| \\fi\\scantokens{\\def\\a{a|b}}\\edef\\v{\\meaning\\a}",
+        ),
+        row(
+            "escapechar of a write",
+            PdfTeX,
+            "< \\escapechar=`\\! \\fi\\immediate\\openout3=joined.out \\immediate\\write3{\\noexpand\\foo}\\immediate\\closeout3 \\endlinechar=-1 \\openin3=joined.out \\readline3 to\\a\\closein3 \\endlinechar=13 \\escapechar=92 \\edef\\v{\\meaning\\a}",
+        ),
+        row(
+            "escapechar of scantokens",
+            PdfTeX,
+            "< \\escapechar=`\\! \\fi\\scantokens{\\def\\a{\\b}}\\escapechar=92 \\edef\\v{\\meaning\\a}",
+        ),
+        row(
+            "escapechar of a noexpanded name",
+            PdfTeX,
+            "\\def\\a{}< \\escapechar=`\\! \\fi\\edef\\v{\\expandafter\\meaning\\noexpand\\a}",
+        ),
+        row(
+            "endlinechar of readline",
+            PdfTeX,
+            "\\immediate\\openout3=joined.out \\immediate\\write3{ab}\\immediate\\closeout3 < \\endlinechar=-1 \\fi\\openin3=joined.out \\readline3 to\\a\\closein3 \\endlinechar=13 \\edef\\b{\\detokenize{ab}}\\edef\\v{\\ifx\\a\\b1\\else2\\fi}",
+        ),
+        row("everyhbox", PdfTeX, "< \\everyhbox={\\global\\count1=1 }\\fi\\setbox0=\\hbox{}\\edef\\v{\\the\\count1}"),
+        row(
+            "alignment cell",
+            PdfTeX,
+            "\\catcode`\\&=4 \\def\\next{&\\kern20pt}\\setbox0=\\vbox{\\halign{#&#\\cr\\kern1pt < \\next\\fi\\cr\\kern3pt&\\kern4pt\\cr}}\\edef\\v{\\the\\wd0}",
+        ),
+        row(
+            "inter-character state",
+            XeTeX,
+            "\\XeTeXcharclass`\\a=1 \\XeTeXinterchartoks 4095 1={\\global\\count1=1 }< \\XeTeXinterchartokenstate=1 \\fi\\setbox0=\\hbox{a}\\edef\\v{\\the\\count1}",
+        ),
+        row("table in force", LuaTeX, "\\savecatcodetable5 < \\catcodetable5 \\fi\\edef\\v{\\the\\catcodetable}"),
+        row(
+            "saved category",
+            LuaTeX,
+            "< \\catcode`\\|=13 \\fi\\savecatcodetable5 \\catcode`\\|=12 \\catcodetable5 \\edef\\v{\\the\\catcode`\\|}",
+        ),
+        row(
+            "table number",
+            LuaTeX,
+            "\\savecatcodetable6 \\catcode`\\|=11 \\savecatcodetable7 \\count1=6 < \\count1=7 \\fi\\catcodetable\\count1 \\edef\\v{\\the\\catcode`\\|}",
+        ),
+        row(
+            "table saved twice",
+            LuaTeX,
+            "\\savecatcodetable6 < \\catcode`\\|=11 \\savecatcodetable6 \\catcode`\\|=12 \\fi\\catcodetable6 \\edef\\v{\\the\\catcode`\\|}",
+        ),
+        row(
+            "table left",
+            LuaTeX,
+            "\\savecatcodetable6 \\savecatcodetable7 \\savecatcodetable8 < \\catcodetable6 \\else \\catcodetable7 \\fi\\catcode`\\|=11 \\catcodetable8 \\catcodetable6 \\edef\\v{\\the\\catcode`\\|}",
+        ),
+    ];
+    table(
+        &rows,
+        |r| r.what,
+        |r| {
+            let run = |text: &str| {
+                let kernel = Some(satex::plugins::Kernel::None);
+                let cfg = Config { arm_joins: true, engine: Some(r.engine), kernel, ..crate::support::bare() };
+                Machine::analyze(&format!("{PRELUDE}{text}"), None, &cfg)
+            };
+            let mut answers = Vec::new();
+            for arm in ["\\iftrue", "\\iffalse"] {
+                let source = r.source.replace('<', arm);
+                let said = last_body(&run(&source), "v");
+                let binary = format!("{:?}", r.engine).to_lowercase();
+                if let Some(engine) = engine_out(&binary, &format!("{PRELUDE}{source}\\let\\out\\v"))
+                    && engine.trim_end() != said.trim_end()
+                {
+                    return Some(format!("{arm}: satex {said:?}, {binary} {engine:?}"));
+                }
+                answers.push(said);
+            }
+            if answers[0] == answers[1] {
+                return Some(format!("both arms give {:?}: the row tests nothing", answers[0]));
+            }
+            let draw = if r.engine == PdfTeX { "\\ifnum\\pdfuniformdeviate2=0" } else { "\\ifnum\\uniformdeviate2=0" };
+            let asks: String = (answers.iter().zip(["one", "other"]))
+                .map(|(said, name)| format!("\\edef\\e{{\\detokenize{{{said}}}}}\\ifx\\v\\e\\def\\{name}{{}}\\fi "))
+                .collect();
+            let joined = run(&format!("{}{asks}", r.source.replace('<', draw)));
+            let lost: Vec<_> = answers
+                .iter()
+                .zip(["one", "other"])
+                .filter(|(_, name)| undefined(&joined, name))
+                .map(|a| a.0)
+                .collect();
+            (!lost.is_empty()).then(|| format!("never {lost:?}, only {:?}", last_body(&joined, "v")))
+        },
+    );
+}
+
+/// Intuition: how far a word may be cut decides whether it breaks at all, so a `\lefthyphenmin` that is 6 or 2 leaves
+/// the paragraph's height open. Bug: satex read it as 1, broke the word on every path and answered `broken`.
+#[test]
+fn joined_hyphen_minima_leave_the_lines_open() {
+    if !installed() {
+        return;
+    }
+    let run = |test: &str| {
+        analyze_latex(&format!(
+            r"\documentclass{{article}}\begin{{document}}{test} \lefthyphenmin=6 \righthyphenmin=6 \fi
+              \setbox0\vbox{{\hsize=1cm \noindent\hskip0pt hyphenation}}
+              \ifdim\ht0>10pt \gdef\broken{{}}\else\gdef\whole{{}}\fi\end{{document}}"
+        ))
+    };
+    let answers = |a: &Analysis| ["whole", "broken"].map(|name| presence(a, name));
+    assert_eq!(answers(&run(r"\iftrue")), ["1", "0"]);
+    assert_eq!(answers(&run(r"\iffalse")), ["0", "1"]);
+    let both = answers(&run(r"\ifnum\pdfuniformdeviate2=0"));
+    assert!(both.iter().all(|p| *p != "0"), "{both:?}");
+}
+
+/// Intuition: glue of infinite shrink that only one arm sets is an error on that arm, so the document may fail. Bug: the
+/// count of such glue is open after the join, was read as none, and the run reported nothing.
+#[test]
+fn infinite_shrink_of_one_arm_is_a_possible_error() {
+    let rows = [
+        ("page", r"\hbox{}< \vskip0pt minus1fil \fi\hbox{}\penalty0 "),
+        ("paragraph", r"\noindent< \hskip0pt minus1fil \fi\kern1pt\par"),
+    ];
+    table(
+        &rows,
+        |r| r.0,
+        |r| {
+            let found = |test: &str| {
+                let analysis = analyze(&r.1.replace('<', test));
+                let mut found = analysis.facts.diagnostics.iter().filter(|d| d.code == "infinite-shrinkage");
+                found.next().map(|d| d.severity)
+            };
+            let got = [r"\iftrue", r"\iffalse", r"\ifnum\pdfuniformdeviate2=0"].map(found);
+            let want = [Some(Severity::Warning), None, Some(Severity::Imprecision)];
+            (got != want).then(|| format!("{got:?}, expected {want:?}"))
+        },
+    );
 }

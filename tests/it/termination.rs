@@ -2806,6 +2806,29 @@ mod loop_watch {
         assert!(lazy.steps <= 2_000_000 + 1, "{} steps", lazy.steps);
     }
 
+    /// Intuition: a loop with a constant test that only counts never meets a state twice, so it ran to the
+    /// line budget (500M steps, 44 s for a six-line document). Past `limits.count_rounds` its count is a
+    /// range, the state repeats, and it is said to be endless. A loop that tests its count still ends.
+    #[test]
+    fn a_loop_that_only_counts_ends_after_count_rounds() {
+        let rounds = 1000;
+        for (test, ends) in [("1=1", false), ("\\count1<2000", true)] {
+            let source = format!(
+                r"{}\def\a{{\ifnum{test} \advance\count1 by 1 \expandafter\a\fi}}\a\def\done{{}}",
+                crate::support::PRELUDE
+            );
+            let mut c = cfg(50_000_000);
+            c.limits.loop_watch_after = ALWAYS;
+            c.limits.count_rounds = rounds;
+            let a = Machine::analyze(&source, None, &c);
+            let codes = codes(&a);
+            assert!(crate::support::maybe_defined(&a, "done"), "{test}: {codes:?}");
+            assert!(codes.iter().any(|c| c == "endless-loop"), "{test}: {codes:?}");
+            assert!(!codes.iter().any(|c| c == "limit-reached"), "{test}: {codes:?}");
+            assert!(ends || a.steps < 200 * u64::from(rounds), "{test}: {} steps", a.steps);
+        }
+    }
+
     /// Intuition: the never-hang guarantee does not rest on the loop checks. Every pathological input of
     /// [`INPUTS`] (growing texts, groups, `\scantokens`, …) ends within its step budget with the checks off on known values.
     #[test]

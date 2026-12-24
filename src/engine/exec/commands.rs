@@ -261,6 +261,7 @@ impl Machine<'_> {
             P::ScanTokens { text: pseudo_text } => {
                 // Unknown text in it is read back as from a file the run wrote.
                 let body = self.read_general_text();
+                let body = self.settled(body, span);
                 let body = self.as_written(&body);
                 // etex.ch `pseudo_start`: printed to a string (tex.web § 59).
                 let escape = self.escape_char();
@@ -272,9 +273,7 @@ impl Machine<'_> {
                     crate::engine::tex::Selector::NewString,
                 );
                 self.sync_end_line();
-                let newline_sym = self.intern("newlinechar");
-                let newline =
-                    self.env.value(newline_sym).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+                let newline = self.newline_char();
                 // `\scantextokens` has no pseudo file: its end is no end of file, so a
                 // definition or argument may go past it.
                 if pseudo_text {

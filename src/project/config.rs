@@ -199,6 +199,10 @@ pub struct Limits {
         /// passes of it and the loop is summarized. Sibling calls on one line (`\int_to_Hex:n`
         /// seven times in an `\edef`) stay exact up to this.
     pub loop_entries: u16 = 256,
+        /// How many rounds in a row a loop on known values may change only numbers before they
+        /// become ranges. A counting loop is exact up to this. Past it, one that never tests its
+        /// count meets its state again and is said to be endless.
+    pub count_rounds: u32 = 500_000,
         /// How often a call met in a copy of its caller's text (beamer's slides of one frame, an
         /// enclosing loop's next pass) counts as another call before such copies are loop passes,
         /// so a body replayed per pass (`\foreach`) is summarized.

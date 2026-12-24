@@ -590,10 +590,11 @@ impl Machine<'_> {
         }
     }
 
-    /// Tokens as `\detokenize` writes them. `None` if unknown, or a
-    /// control sequence under an unknown `\escapechar`.
+    /// Tokens as `\detokenize` writes them. `None` if unknown, a control sequence under an unknown `\escapechar`,
+    /// or a one-character one that may be a letter or not ([`Machine::settle_letters`]).
     pub(crate) fn text_known(&mut self, tokens: &[Token]) -> Option<String> {
-        if self.has_unknown(tokens) {
+        let letter = |t: &Token| t.cs().is_some_and(|s| self.undecided_letter(s).is_some());
+        if self.has_unknown(tokens) || !self.catcodes.all_known() && tokens.iter().any(letter) {
             return None;
         }
         let escape = match self.escape_state() {
@@ -1333,8 +1334,24 @@ impl Machine<'_> {
     }
 
     pub(crate) fn font_field<'a>(&mut self, font: u32, field: impl Into<Key<'a>>) -> Value {
-        let sym = self.font_key(font, field.into());
-        self.env.value(sym)
+        let field = field.into();
+        let param = matches!(field, Key::Param(_)) || matches!(field, Key::Text(f) if f.starts_with('p'));
+        let sym = self.font_key(font, field);
+        let own = self.env.value(sym);
+        match param && self.font_unpinned_written(font, Key::Param(0)) {
+            true => self.array_value(font, own),
+            false => own,
+        }
+    }
+
+    /// `own`, the value of a cell of `font`'s parameters, joined with what an unpinned write stored in one of them.
+    fn array_value(&mut self, font: u32, own: Value) -> Value {
+        let any = self.unpinned_sym(&Family(font, Key::Param(0)).to_string());
+        let written = self.written_sym(any);
+        match self.env.get(written) {
+            Some(b) => own.join(&b.value.clone(), self.env.sets),
+            None => own,
+        }
     }
 
     /// Whether an unpinned write may have reached `field`'s entry.
@@ -2031,8 +2048,7 @@ impl Machine<'_> {
             }
             FontSource::Unknown => (None, Value::Unknown, Value::Unknown),
             FontSource::Missing => {
-                let suppress = self.intern("suppressfontnotfounderror");
-                if self.env.value(suppress).as_int().unwrap_or(0) <= 0 {
+                if self.int_parameter("suppressfontnotfounderror").is_none_or(|v| v <= 0) {
                     let message = format!("font {name} not loadable: metric (TFM) file or installed font not found");
                     self.diagnose(crate::analysis::facts::Severity::Warning, "font-not-loadable", span, message);
                 }
@@ -2092,16 +2108,15 @@ impl Machine<'_> {
     }
 
     /// Which font-table entry `\fontdimen⟨n⟩⟨font⟩`, `\hyphenchar⟨font⟩`,
-    /// `\skewchar⟨font⟩` or `\lpcode⟨font⟩⟨char⟩` names.
-    fn font_entry(&mut self, param: FontParam, by: Sym) -> Option<(u32, String)> {
+    /// `\skewchar⟨font⟩` or `\lpcode⟨font⟩⟨char⟩` names, each part as far as it is known.
+    fn font_entry(&mut self, param: FontParam, by: Sym) -> (Option<u32>, Option<String>) {
         match param {
             FontParam::Dimen => {
                 let n = self.scan_int();
-                let font = self.scan_font_ident()?;
-                Some((font, format!("p{}", n?)))
+                (self.scan_font_ident(), n.map(|n| format!("p{n}")))
             }
-            FontParam::HyphenChar => Some((self.scan_font_ident()?, "hyphenchar".into())),
-            FontParam::SkewChar => Some((self.scan_font_ident()?, "skewchar".into())),
+            FontParam::HyphenChar => (self.scan_font_ident(), Some("hyphenchar".into())),
+            FontParam::SkewChar => (self.scan_font_ident(), Some("skewchar".into())),
             FontParam::CharCode(_) | FontParam::TagCode { .. } => {
                 let font = self.scan_font_ident();
                 // XeTeX also numbers a native font's glyphs here.
@@ -2111,7 +2126,7 @@ impl Machine<'_> {
                 };
                 // A `\let` copy writes the table of the primitive it copies.
                 let by = self.env.identity(by);
-                Some((font?, format!("{}.{}", self.name(by), c?)))
+                (font, c.map(|c| format!("{}.{c}", self.name(by))))
             }
         }
     }
@@ -2218,8 +2233,8 @@ impl Machine<'_> {
     }
 
     fn font_param_value(&mut self, param: FontParam, by: Sym) -> Option<Value> {
-        let (font, field) = self.font_entry(param, by)?;
-        self.font_entry_value(param, font, &field)
+        let (font, field) = self.font_entry(param, by);
+        self.font_entry_value(param, font?, &field?)
     }
 
     /// `\lpcode⟨font⟩⟨c⟩`.
@@ -2304,7 +2319,7 @@ impl Machine<'_> {
         self.prefixes = Default::default();
         // A write whose font or entry satex could not pin down may have
         // reached any of them.
-        let Some((font, field)) = entry else { return self.weaken_font_fields(param, by) };
+        let (Some(font), Some(field)) = entry else { return self.weaken_font_fields(param, by, entry.0, &value) };
         let mut value = value;
         if param == FontParam::Dimen {
             let Ok(k) = field[1..].parse::<i64>() else { return };
@@ -2332,8 +2347,8 @@ impl Machine<'_> {
     }
 
     /// Every font-table entry an unpinned write may have reached
-    /// (tex.web § 1253). Font tables are not grouped.
-    fn weaken_font_fields(&mut self, param: FontParam, by: Sym) {
+    /// (tex.web § 1253), of `font` where it is known. Font tables are not grouped.
+    fn weaken_font_fields(&mut self, param: FontParam, by: Sym, font: Option<u32>, value: &Value) {
         // `font⟨n⟩.p` catches `params` too, which is right: a `\fontdimen`
         // past the end grows the table (tex.web § 580).
         let field = match param {
@@ -2345,8 +2360,21 @@ impl Machine<'_> {
                 format!("{}.0", self.name(by))
             }
         };
-        for font in std::iter::once(0).chain(self.fonts_loaded()) {
+        let fonts = font.map_or_else(|| std::iter::once(0).chain(self.fonts_loaded()).collect(), |f| vec![f]);
+        for font in fonts {
             let family = Family(font, Key::Text(&field)).to_string();
+            // An array (expl3's integer arrays are fonts of 65536 parameters) takes the write in one slot,
+            // which every read joins in: its cells written one by one would be what sets paths apart.
+            let cells = self.font_params(font).is_none_or(|n| n > self.env.sets.text_names as i64);
+            if param == FontParam::Dimen && cells {
+                let any = self.unpinned_sym(&family);
+                self.reach_family(any, None, value, true);
+                let last = self.engine_slot_int("lastfont", "lastfont");
+                if last.is_none_or(|l| l == i64::from(font)) || self.out.plugins.engine.has_luatex() {
+                    self.set_font_field(font, "params", Value::Unknown);
+                }
+                continue;
+            }
             self.weaken_engine(&family, true);
             if param == FontParam::HyphenChar && font != 0 {
                 self.keep_char_font(font);
@@ -3776,8 +3804,8 @@ impl Machine<'_> {
             return None;
         }
         let name = self.font_name(font)?;
-        let heights = engine != crate::project::config::Engine::XeTeX
-            || self.int_parameter("XeTeXuseglyphmetrics").is_some_and(|v| v > 0);
+        let heights =
+            engine != crate::project::config::Engine::XeTeX || self.int_parameter("XeTeXuseglyphmetrics")? > 0;
         let key = format!("{}|{name}|{engine:?}|{heights}", self.base().display());
         if let Some(found) = SHAPINGS.with(|s| s.borrow().get(&key).cloned()) {
             return found;

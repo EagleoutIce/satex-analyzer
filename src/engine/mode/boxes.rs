@@ -261,18 +261,27 @@ impl Machine<'_> {
         }
     }
 
+    /// TeX meets the glue of infinite shrink that `key` counts, all but `dropped` of it: an error, only a possible one
+    /// where a join left the count open.
+    pub(super) fn found_shrink(&mut self, key: &'static str, dropped: i64, place: &str) {
+        let severity = match self.fixed_engine_int(key) {
+            Some(0) => return,
+            Some(n) if n > dropped => Severity::Warning,
+            Some(_) => return self.set_engine(key, Value::Int(0), true),
+            None => Severity::Imprecision,
+        };
+        let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
+        self.diagnose(severity, "infinite-shrinkage", at, format!("Infinite glue shrinkage found {place}"));
+        self.set_engine(key, Value::Int(0), true);
+    }
+
     /// tex.web §§ 994, 1056: a rule on the main vertical list waits on the
     /// contribution list, which the page builder empties at its next run
     /// (after a box, penalty, `\par`, or paragraph start). Only then is the
     /// page frozen.
     pub(crate) fn take_contributions(&mut self) {
         // § 1004
-        if self.fixed_engine_int("page.shrink").is_some_and(|n| n > 0) {
-            self.set_engine("page.shrink", Value::Int(0), true);
-            let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
-            let message = "Infinite glue shrinkage found on current page";
-            self.diagnose(Severity::Warning, "infinite-shrinkage", at, message.into());
-        }
+        self.found_shrink("page.shrink", 0, "on current page");
         if self.fixed_engine_int("page.rule") != Some(0) {
             self.touch_page();
         }

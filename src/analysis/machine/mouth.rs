@@ -534,12 +534,11 @@ impl<'a> Machine<'a> {
                         if let Some(c) = mouth.undecided.take() {
                             let cats = catcodes.cats(c);
                             let plain = (1 << Catcode::Letter as u8) | (1 << Catcode::Other as u8);
-                            if cats.count_ones() <= SPLIT_CATS
-                                && cats & !plain != 0
+                            if cats & !plain != 0
                                 && let Some(before) = before.take()
                             {
                                 let after = std::mem::replace(mouth, Rc::unwrap_or_clone(before));
-                                if self.split_catcode(c, cats, t.span) {
+                                if self.split_catcode(c, t.span) {
                                     continue;
                                 }
                                 if let Some(Frame::File { mouth, .. }) = self.input.last_mut() {

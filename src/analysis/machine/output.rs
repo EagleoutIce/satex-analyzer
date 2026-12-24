@@ -495,7 +495,7 @@ impl<'a> Machine<'a> {
     pub(super) fn choose_line(&mut self, choices: &[String]) {
         let Some(Frame::File { mouth, .. }) = self.input.last() else { return };
         let span = mouth.here();
-        let comment = self.catcodes.get('%') == Catcode::Comment;
+        let comment = self.catcodes.cat('%') == Some(Catcode::Comment);
         let arms: Vec<Vec<Token>> = choices.iter().map(|c| self.tokenize_written(c, span)).collect();
         let conditional = |m: &Self, t: &Token| {
             t.cs().is_some_and(|s| {

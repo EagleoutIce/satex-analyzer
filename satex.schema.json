@@ -5504,6 +5504,17 @@
           ],
           "x-example": "an `\\ifcase` with a huge body is cut here"
         },
+        "count_rounds": {
+          "default": 500000,
+          "description": "how many rounds in a row a loop may change only numbers before they become ranges. 0 = 1",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "`\\loop\\ifnum1=1 \\advance\\c by1 \\repeat` is said to be endless after this many rounds"
+        },
         "cycle_after": {
           "default": 2,
           "description": "how often one call may repeat exactly the same state before satex ends that endless loop. 0 = never",

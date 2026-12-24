@@ -45,21 +45,17 @@ impl Machine<'_> {
         }
     }
 
-    /// Joined paths with different lists hold all of them: one path for each of `sym`'s.
-    pub(crate) fn split_token_lists(&mut self, sym: Sym, span: Span) {
-        if let Some(lists) = self.env.value(sym).token_lists().filter(|l| l.len() > 1) {
-            self.split(sym, span, lists.len(), |m, arm| {
-                let Some(list) = lists.get(arm) else { return false };
-                m.refine_value(sym, Value::Toks(list.clone()));
-                true
-            });
+    /// A parameter or register a join left a few values: one path for each.
+    pub(crate) fn split_values(&mut self, sym: Sym, span: Span) {
+        if let Some(values) = self.env.read_value(sym).and_then(|b| b.value.exacts()).filter(|v| v.len() > 1) {
+            self.split(sym, span, values.len(), |m, arm| m.refine_value(sym, values[arm].clone()));
         }
     }
 
     /// tex.web § 323 `begin_token_list` of `\everypar` and relatives.
     pub(super) fn insert_every(&mut self, name: &str, span: Span) {
         let sym = self.intern(name);
-        self.split_token_lists(sym, span);
+        self.split_values(sym, span);
         match self.every(name) {
             Some(tokens) if !tokens.is_empty() => {
                 let sym = self.intern(name);
@@ -405,7 +401,6 @@ impl Machine<'_> {
         (!skips.baseline.is_any() && !skips.line.is_any() && !skips.limit.is_any()).then_some(skips)
     }
 
-    /// An integer parameter, zero where never set (tex.web § 240).
     /// § 679: the interline glue above a box of height `h` after depth `d`.
     pub(super) fn interline_spec(&mut self, d: Dim, h: Dim) -> Option<crate::engine::value::Glue> {
         let (d, h, limit) = (d.known()?, h.known()?, self.dimen_parameter("lineskiplimit").known()?);
@@ -414,6 +409,8 @@ impl Machine<'_> {
         if g.width < limit { self.glue_parameter("lineskip") } else { Some(g) }
     }
 
+    /// An integer parameter, zero where never set (tex.web § 240). `None` where it may be one of several:
+    /// what is done then is the caller's, so engine code reads a number by name in no other way.
     pub(crate) fn int_parameter(&mut self, name: &str) -> Option<i64> {
         let sym = self.intern(name);
         // A name `\let` to another parameter reads that one (`\pdfprotrudechars` in LuaTeX).
@@ -446,17 +443,12 @@ impl Machine<'_> {
     pub(super) fn set_line(&mut self, n: &mut Natural, last: bool) {
         use std::hash::{Hash, Hasher};
         // § 826, once per paragraph, after § 816 dropped a last glue.
-        if last && let Some(k) = self.fixed_engine_int("par.shrink") {
+        if last {
             let dropped = match n.tail[0] {
                 Last::Glue(_, Some(g), _) => i64::from(super::lists::infinite_shrink(&g)),
                 last => i64::from(matches!(last, Last::Unknown(_))),
             };
-            if k > dropped {
-                let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
-                let message = "Infinite glue shrinkage found in a paragraph";
-                self.diagnose(Severity::Warning, "infinite-shrinkage", at, message.into());
-            }
-            self.set_engine("par.shrink", Value::Int(0), true);
+            self.found_shrink("par.shrink", dropped, "in a paragraph");
         }
         let width = self.line_width();
         let left = self.glue_natural("leftskip");

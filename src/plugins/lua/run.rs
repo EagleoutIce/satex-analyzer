@@ -1604,7 +1604,7 @@ fn create<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
     let tok = match cmd {
         None => {
             let c = char_of(lua, n)?;
-            let cat = run.m.catcodes.get(c);
+            let Some(cat) = run.m.catcodes.cat(c) else { return unknown(lua) };
             plain_catcode(lua, cat as i64)?;
             Tok::Chr(c, cat)
         }
@@ -1887,7 +1887,8 @@ fn get_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
         return unknown(lua);
     }
     let c = char_of(lua, int(lua, &arg(&args, 0))?)?;
-    ret(lua, run.borrow().m.catcodes.get(c) as i64)
+    let Some(cat) = run.borrow().m.catcodes.cat(c) else { return unknown(lua) };
+    ret(lua, cat as i64)
 }
 
 /// `tex.setcatcode([global,] c, cat)`, in the current table.

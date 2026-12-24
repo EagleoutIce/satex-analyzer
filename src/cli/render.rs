@@ -979,7 +979,9 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
     let mut gaps: Vec<(&str, &crate::analysis::facts::Diagnostic)> = Vec::new();
     for d in &analysis.facts.diagnostics {
         let gap = d.severity == crate::analysis::facts::Severity::Unsupported
-            || crate::analysis::machine::WIDEN_ON.contains(&d.code);
+            || crate::analysis::machine::WIDEN_ON.contains(&d.code)
+            // TeX never gets past it, so what the run read after it is no part of TeX's run
+            || d.code == "endless-loop" && d.severity != crate::analysis::facts::Severity::Imprecision;
         if gap && !gaps.iter().any(|(c, _)| *c == d.code) {
             gaps.push((d.code, d));
         }

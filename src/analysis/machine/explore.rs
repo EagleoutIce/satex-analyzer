@@ -3484,7 +3484,7 @@ impl Machine<'_> {
                     }
                     match digit_run(&name).filter(|_| !self.is_unknown_name(sym)) {
                         Some((prefix, suffix)) => {
-                            let meaning = self.env.meaning(sym);
+                            let meaning = self.env.at_fork(fork, sym.0).map_or(Meaning::Undefined, |b| b.meaning);
                             let real = !matches!(meaning, Meaning::Primitive(Primitive::Relax));
                             self.wild.add(prefix, suffix, true, real.then_some(meaning));
                             false

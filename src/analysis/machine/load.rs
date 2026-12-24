@@ -704,14 +704,18 @@ impl<'a> Machine<'a> {
         // tex.web § 1335: TeX notes the groups and conditionals still open, at the innermost's opener, and ends
         // anyway: notes, no errors
         let open = self.env.open_group_spans();
+        // Behind a gap or in groups a cut left ([`Machine::resync`]), satex may have left them open.
+        let cut = self.env.many_since(0)
+            || self.out.facts.diagnostics.iter().any(|d| d.rest() == Some(crate::analysis::facts::Rest::Gap));
+        let severity = if cut { Severity::Imprecision } else { Severity::Warning };
         if let Some(&(_, opened)) = open.last() {
             let said = format!("(\\end occurred inside a group at level {})", open.len());
-            self.diagnose(Severity::Warning, "open-at-end", opened, said);
+            self.diagnose(severity, "open-at-end", opened, said);
         }
         if let Some(opened) = self.conds.last().map(|c| c.at) {
             let file = self.out.short_name(opened.file);
             let said = format!("(\\end occurred when a conditional begun at {file}:{} was incomplete)", opened.line);
-            self.diagnose(Severity::Warning, "open-at-end", opened, said);
+            self.diagnose(severity, "open-at-end", opened, said);
             self.drop_conditionals(0);
         }
         // `\end{document}` ends the job inside the environment it names.

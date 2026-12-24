@@ -5,7 +5,7 @@ use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::CodeTable;
 use crate::engine::tex::{Catcode, Tok, Token};
-use crate::engine::value::Value;
+use crate::engine::value::{Num, Value};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -114,7 +114,7 @@ impl Machine<'_> {
         if chars.is_empty() {
             return;
         }
-        let (left, right) = self.hyphen_mins();
+        let [left, right] = self.hyphen_mins().map(|m| m.lo as usize);
         let tables = self.hyph_tables();
         let arms = std::mem::take(&mut self.out.facts.text.arms);
         let mut marks = Vec::new();
@@ -170,13 +170,14 @@ impl Machine<'_> {
         text.hyphens.extend(marks);
     }
 
-    /// § 1091 `norm_min`: `\lefthyphenmin` and `\righthyphenmin`.
-    pub(crate) fn hyphen_mins(&mut self) -> (usize, usize) {
-        let mut int = |name: &str| {
+    /// § 1091 `norm_min`: `\lefthyphenmin` and `\righthyphenmin`, each the interval it lies in.
+    pub(crate) fn hyphen_mins(&mut self) -> [Num; 2] {
+        ["lefthyphenmin", "righthyphenmin"].map(|name| {
             let sym = self.intern(name);
-            self.env.value(sym).as_int().map_or(1, |v| v.clamp(1, 63)) as usize
-        };
-        (int("lefthyphenmin"), int("righthyphenmin"))
+            let known = self.int_parameter(name).map(Num::exact);
+            let num = known.or_else(|| Some(self.env.num(sym)?.1)).unwrap_or(Num::range(1, 63));
+            Num::range(num.lo.clamp(1, 63), num.hi.clamp(1, 63))
+        })
     }
 
     /// The current language's patterns and exceptions, `None` if unknown.

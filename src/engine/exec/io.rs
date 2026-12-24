@@ -109,6 +109,7 @@ impl Machine<'_> {
                 }
             }
         }
+        let text = self.settled(text, span);
         let to = self.file_selector();
         let escape = self.escape_char();
         let file = self.as_written(&text);
@@ -132,11 +133,72 @@ impl Machine<'_> {
         self.written(WriteText { stream: number, text: text.into(), line, later: None, lines, span });
     }
 
+    /// `text`, about to be printed, where satex knows how it prints: a path for each value of `\escapechar`, of
+    /// `\newlinechar` and of a one-character name's category that shows in it (tex.web §§ 59, 63, 262). Unknown text
+    /// where no path may part.
+    pub(super) fn settled(&mut self, text: Vec<Token>, span: Span) -> Vec<Token> {
+        let unknown = |m: &Self| vec![Token::new(Tok::Cs(m.unknown), span)];
+        if !self.settle_letters(&text, span) {
+            return unknown(self);
+        }
+        let named = |m: &Self| text.iter().any(|t| t.cs().is_some_and(|s| !m.is_unknown_marker(s)));
+        if self.escape_state().is_none() && named(self) {
+            let sym = self.intern("escapechar");
+            self.split_values(sym, span);
+            if self.escape_state().is_none() {
+                return unknown(self);
+            }
+        }
+        if self.int_parameter("newlinechar").is_none() {
+            let sym = self.intern("newlinechar");
+            let values = self.env.num(sym).map(|n| n.1);
+            let escape = self.escape_char();
+            let to = crate::engine::tex::Selector::NewString;
+            let shown = crate::engine::tex::detokenize_in(&text, &self.out.interner, escape, &self.catcodes, to);
+            if shown.chars().any(|c| values.is_none_or(|n| (n.lo..=n.hi).contains(&i64::from(u32::from(c))))) {
+                self.split_values(sym, span);
+                if self.int_parameter("newlinechar").is_none() {
+                    return unknown(self);
+                }
+            }
+        }
+        text
+    }
+
+    /// Whether each one-character name in `text` surely is a letter or surely none, which decides the space after it
+    /// (tex.web § 262). A path per category makes it so where one may part.
+    pub(super) fn settle_letters(&mut self, text: &[Token], span: Span) -> bool {
+        if self.catcodes.all_known() {
+            return true;
+        }
+        for sym in text.iter().filter_map(|t| t.cs()) {
+            if let Some(c) = self.undecided_letter(sym) {
+                self.split_catcode(c, span);
+                if self.undecided_letter(sym).is_some() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The character of the one-character name `sym`, where it may be a letter or not.
+    pub(super) fn undecided_letter(&self, sym: Sym) -> Option<char> {
+        let mut chars = crate::engine::tex::printed_name(self.name(sym)).chars();
+        let c = chars.next().filter(|_| chars.next().is_none())?;
+        let cats = self.catcodes.may(c);
+        (cats & 1 << Catcode::Letter as u8 != 0).then_some(c)
+    }
+
+    /// The character `\newlinechar` names, if it names one, in text that is [`Machine::settled`].
+    pub(super) fn newline_char(&mut self) -> Option<char> {
+        self.int_parameter("newlinechar").and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32)
+    }
+
     /// How the engine prints to a file, the log and the terminal: broken at `\newlinechar`
     /// (tex.web §§ 59, 1370).
     fn file_selector(&mut self) -> crate::engine::tex::Selector {
-        let newlinechar = self.intern("newlinechar");
-        let newline = self.env.value(newlinechar).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+        let newline = self.newline_char();
         let shows = match self.out.plugins.engine {
             Engine::LuaTeX => Shows::All,
             Engine::XeTeX => Shows::Unicode,
@@ -147,9 +209,10 @@ impl Machine<'_> {
     }
 
     /// `text` as the terminal shows it.
-    fn terminal_text(&mut self, text: &[Token]) -> String {
+    fn terminal_text(&mut self, text: &[Token], span: Span) -> String {
+        let text = self.settled(text.to_vec(), span);
         let (to, escape) = (self.file_selector(), self.escape_char());
-        crate::engine::tex::detokenize_in(text, &self.out.interner, escape, &self.catcodes, to)
+        crate::engine::tex::detokenize_in(&text, &self.out.interner, escape, &self.catcodes, to)
     }
 
     fn write_line(&mut self, number: Option<i64>, line: &str) {
@@ -182,8 +245,7 @@ impl Machine<'_> {
         if self.out.origins.is_none() || w.stream.is_some_and(|s| self.write_open(s) != Some(true)) {
             return;
         }
-        let newline = self.intern("newlinechar");
-        let newline = self.env.value(newline).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+        let newline = self.newline_char();
         // A line with no token of a file read, written while one is read, is made of the line last read.
         let read = self.carried.stream_read.and_then(|read| self.stream_place(read.0));
         let mut lines = Vec::new();
@@ -274,7 +336,7 @@ impl Machine<'_> {
         // tex.web § 1370: a closed stream writes to the terminal and log, a message.
         let open = (0..128).contains(&stream) && self.write_open(stream) != Some(false);
         if immediate && stream != 18 && !open {
-            let text = self.terminal_text(tokens);
+            let text = self.terminal_text(tokens, span);
             let at = self.raised_at(span);
             crate::analysis::observe::warned(self, &text, at);
             if self.probe.is_none() {
@@ -546,7 +608,7 @@ impl Machine<'_> {
         let name = self.name(by).to_string();
         let Some((raw, expanded)) = self.read_expanded_text() else { return };
         // tex.web § 1280: shown as `show_token_list` shows it, `\Join ` with its space.
-        let text = self.terminal_text(&expanded);
+        let text = self.terminal_text(&expanded, span);
         // The message belongs to the command the file called, wherever the raising code is.
         let at = self.raised_at(span);
         crate::analysis::observe::warned(self, &text, at);

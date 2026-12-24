@@ -53,7 +53,7 @@ impl Machine<'_> {
     }
 
     /// The slot the values written through family `any` are joined in.
-    pub(super) fn written_sym(&mut self, any: Sym) -> Sym {
+    pub(crate) fn written_sym(&mut self, any: Sym) -> Sym {
         let name = format!("{}=", self.name(any));
         self.intern(&name)
     }

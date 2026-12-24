@@ -3337,14 +3337,19 @@ impl Env {
     /// What `sym` held when `fork` was made: from the trail if it changed
     /// since, else its current binding.
     pub fn at_fork(&self, fork: &Fork, sym: u32) -> Option<Binding> {
+        self.entry_at(fork, sym).0.clone()
+    }
+
+    /// [`Env::at_fork`] with the level the binding was made at.
+    fn entry_at(&self, fork: &Fork, sym: u32) -> (&Option<Binding>, u32) {
         let (mut e, mut first) = (self.trailed.get(sym as usize).copied().unwrap_or(NONE), None);
         while e != NONE && e as usize >= fork.trail {
             first = Some(e as usize);
             e = self.trail[e as usize].3;
         }
         match first {
-            Some(e) => self.trail[e].1.clone(),
-            None => self.slots.get(sym as usize).cloned().flatten(),
+            Some(e) => (&self.trail[e].1, self.trail[e].2),
+            None => (self.slots.get(sym as usize).unwrap_or(&None), self.level.get(sym as usize).copied().unwrap_or(0)),
         }
     }
 
@@ -3397,6 +3402,7 @@ impl Env {
         if let Some(own) = self.changed.get_mut(fork.level) {
             *own = None;
         }
+        self.walked.add(popped.len());
         popped.sort_unstable();
         popped.dedup();
         for sym in popped {
@@ -3415,7 +3421,8 @@ impl Env {
     }
 
     /// Continues `path` from `fork`. Only names the two paths hold differently move ([`Changed::pairs`]),
-    /// so paths taking turns pay for what sets them apart.
+    /// so paths taking turns pay for what sets them apart. A name both hold alike keeps the running path's
+    /// stamp: it is no older than what `path` wrote, since only going back to the fork's binding lowers one.
     pub fn resume(&mut self, fork: &Fork, path: PathEnv) {
         RESUMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let innermost = self.floors.len() == fork.level + 1 && self.changed.len() == fork.level + 1;
@@ -3474,17 +3481,6 @@ impl Env {
                 }
             }
         }
-        // What the path wrote counts as written now, also where both paths hold it.
-        for (sym, (slot, saved)) in path.slots.iter(&Walked::default()) {
-            let i = *sym as usize;
-            let wrote = |(_, old, level, _, stamp): &(u32, Option<Binding>, u32, u32, u64)| {
-                *stamp != self.stamp[i] || level != saved || !same_slot(old, slot)
-            };
-            if self.seen(fork, i).is_some_and(|e| wrote(&self.trail[e])) {
-                self.rows.write(i);
-                self.stamp.set(i, self.assignments);
-            }
-        }
         self.changed.push(Some(own));
         self.resume_stack(fork, path);
     }
@@ -3498,6 +3494,15 @@ impl Env {
     fn resume_stack(&mut self, fork: &Fork, path: PathEnv) {
         if let Some(low) = self.lows.get_mut(fork.level) {
             *low = fork.depth;
+        }
+        // The logs reach back to the innermost fork only: what the path before did to its groups goes.
+        if self.undo.marks.len() > fork.undo.0 || self.undo.journal.len() > fork.undo.1 {
+            self.walked.add(self.undo.marks.len() - fork.undo.0 + self.undo.journal.len() - fork.undo.1);
+            let (marks, journal) = (std::mem::take(&mut self.marks), std::mem::take(&mut self.journal));
+            let (marks, journal) = (self.marks_at(marks, fork.undo.0), self.journal_at(journal, fork.undo.1));
+            (self.marks, self.journal) = (marks, journal);
+            self.undo.marks.truncate(fork.undo.0);
+            self.undo.journal.truncate(fork.undo.1);
         }
         self.set_stacks(path.marks, path.journal);
         for low in &mut self.lows {
@@ -3667,7 +3672,7 @@ impl Env {
     /// gets the set of both. `after[i]` holds the joined `\aftergroup` tokens of group `i` where they
     /// differ (tex.web § 326). `widen` grows a slot to anything of its kind ([`Reach`]). With `paired`, the
     /// arms stay paired ([`Corr`]) where widening left the join. Also returns the names where the bound holds
-    /// more than `a`, and whether its waiting tokens grew. Leaves the bindings as `fork` saw them.
+    /// more than `a`, and whether its waiting tokens grew. The running path's bindings stay.
     pub fn join_paths(
         &mut self,
         fork: &Fork,
@@ -3677,7 +3682,6 @@ impl Env {
         (widen, paired): (Option<Reach>, bool),
         after: &[Option<Vec<Token>>],
     ) -> (PathEnv, Vec<Sym>, bool) {
-        self.rewind(fork);
         // Shared subtrees whose names join to themselves leave `a`'s map as it is.
         let depth = a.marks.len() as u32;
         let mut touched: Vec<u32> = a
@@ -3692,14 +3696,12 @@ impl Env {
         let mut slots = a.slots.clone();
         let (mut apart, mut lost) = (Vec::new(), Vec::new());
         for sym in touched {
-            self.grow(Sym(sym));
-            let i = sym as usize;
-            let side =
-                |p: &PathEnv| p.slots.get(&sym).map_or_else(|| (self.slots[i].clone(), self.level[i]), Clone::clone);
+            let seen = self.entry_at(fork, sym);
+            let side = |p: &PathEnv| p.slots.get(&sym).cloned().unwrap_or_else(|| (seen.0.clone(), seen.1));
             let ((old, x), (new, y)) = (side(a), side(b));
             let differ = !identical(&old, &new);
             let (old, new) = match differ {
-                true => (self.settle(a, old, typed), self.settle(b, new, typed)),
+                true => (self.settle(fork, a, old, typed), self.settle(fork, b, new, typed)),
                 false => (old, new),
             };
             // A group end restores what either path saved (tex.web § 283: only what both made global is kept). A level beyond the joined groups
@@ -3744,22 +3746,19 @@ impl Env {
         }
         let low = a.low.min(b.low);
         let journal = self.join_journals(fork, a, b, low, &mut marks);
-        let corr = paired.then(|| self.correlated(apart, a, b, &lost)).flatten();
+        let corr = paired.then(|| self.correlated(fork, apart, a, b, &lost)).flatten();
         (PathEnv { slots, journal, marks: Rc::new(marks), low, corr }, grown, waiting)
     }
 
     /// `binding` as path `p` holds it. A one-of token `p` narrowed to one text ([`Env::refine_may`])
     /// becomes that text, so arms that took different texts join as texts.
-    fn settle(&self, p: &PathEnv, binding: Option<Binding>, typed: &Typed) -> Option<Binding> {
+    fn settle(&self, fork: &Fork, p: &PathEnv, binding: Option<Binding>, typed: &Typed) -> Option<Binding> {
         let text = |t: &Token| -> Option<Rc<[Token]>> {
             let sym = t.cs()?;
             let name = typed.interner.name(sym);
             name.strip_prefix(crate::analysis::machine::UNKNOWN_NAME)?
                 .strip_prefix(crate::analysis::machine::explore::ONE_OF)?;
-            let held = p
-                .slots
-                .get(&sym.0)
-                .map_or_else(|| self.slots.get(sym.0 as usize).cloned().flatten(), |(b, _)| b.clone());
+            let held = p.slots.get(&sym.0).map_or_else(|| self.at_fork(fork, sym.0), |(b, _)| b.clone());
             match held?.may.as_deref() {
                 Some([Meaning::Macro(d)]) => Some(d.replacement_text.rc()),
                 _ => None,
@@ -3790,7 +3789,7 @@ impl Env {
 
     /// The arms of a join of `a` and `b` over the names `apart`, each path's own arms if it came from a join.
     /// `None` past `sets.meanings` arms, or if fewer than two names differ.
-    fn correlated(&self, mut apart: Vec<u32>, a: &PathEnv, b: &PathEnv, lost: &[u32]) -> Option<Rc<Corr>> {
+    fn correlated(&self, fork: &Fork, mut apart: Vec<u32>, a: &PathEnv, b: &PathEnv, lost: &[u32]) -> Option<Rc<Corr>> {
         for c in [&a.corr, &b.corr].into_iter().flatten() {
             for &sym in &c.syms {
                 if !apart.contains(&sym) {
@@ -3808,7 +3807,7 @@ impl Env {
         }
         let mut arms: Vec<Vec<Option<Binding>>> = Vec::new();
         for p in [a, b] {
-            let own = |sym: u32| p.slots.get(&sym).map_or_else(|| self.slots[sym as usize].clone(), |(b, _)| b.clone());
+            let own = |sym: u32| p.slots.get(&sym).map_or_else(|| self.at_fork(fork, sym), |(b, _)| b.clone());
             let theirs: Vec<Option<&[Option<Binding>]>> = match &p.corr {
                 Some(c) => c.arms.iter().map(|arm| Some(&arm[..])).collect(),
                 None => vec![None],
@@ -3833,11 +3832,9 @@ impl Env {
     }
 
     /// Whether every state of `here` is one of `head`'s arms ([`Corr`]), both paths from `fork`.
-    /// Leaves the bindings as `fork` saw them.
-    pub fn covers(&mut self, fork: &Fork, head: &PathEnv, here: &PathEnv) -> bool {
+    pub fn covers(&self, fork: &Fork, head: &PathEnv, here: &PathEnv) -> bool {
         let Some(corr) = &head.corr else { return true };
-        self.rewind(fork);
-        let own = |sym: u32| here.slots.get(&sym).map_or_else(|| self.slots[sym as usize].clone(), |(b, _)| b.clone());
+        let own = |sym: u32| here.slots.get(&sym).map_or_else(|| self.at_fork(fork, sym), |(b, _)| b.clone());
         let rows: Vec<Vec<Option<Binding>>> = match &here.corr {
             Some(c) => c
                 .arms
@@ -3909,6 +3906,7 @@ impl Env {
             |p: &PathEnv, sym: u32| p.slots.get(&sym).and_then(|(slot, level)| (*level == 0).then(|| slot.clone())?);
         let mut journal = fork_journal;
         journal.truncate(base);
+        self.walked.add(x.iter().chain(&y).map(Vec::len).sum());
         // A group only `a` stands in keeps its saves, joined with what `b`
         // holds; one only `b` stands in is not in the join.
         let mut y = y.into_iter();
@@ -3917,7 +3915,8 @@ impl Env {
             if g > 0 && marks[g - 1].journal >= base {
                 marks[g - 1].journal = journal.len();
             }
-            let mut merged: Vec<Entry> = Vec::with_capacity(mine.len() + theirs.len());
+            let from = journal.len();
+            let mut at: std::collections::HashMap<(bool, u32), usize> = Default::default();
             // A slot saved twice in a group ends it with its first save.
             let first = |entries: Vec<Entry>| {
                 let mut seen = std::collections::HashSet::new();
@@ -3940,7 +3939,7 @@ impl Env {
                                 let held = match other.slots.get(&sym) {
                                     Some((slot, level)) if (*level as usize) < g => Some(slot.clone()),
                                     Some(_) => None,
-                                    None => Some(self.slots.get(sym as usize).cloned().flatten()),
+                                    None => Some(self.at_fork(fork, sym)),
                                 };
                                 match held {
                                     Some(held) => join(old, held, self.sets, None),
@@ -3953,13 +3952,11 @@ impl Env {
                     }
                     catcode => catcode,
                 };
-                match merged.iter_mut().find(|e| e.same_slot(&entry)) {
+                let k = *at.entry(entry.slot()).or_insert(journal.len() - from);
+                match journal.get_mut(from + k) {
                     Some(seen) => seen.join(entry, self.sets),
-                    None => merged.push(entry),
+                    None => journal.push(entry),
                 }
-            }
-            for entry in merged {
-                journal.push(entry);
             }
         }
         journal
@@ -3973,11 +3970,6 @@ impl Entry {
             Entry::Meaning { sym, .. } => (false, *sym),
             Entry::Catcode { character, .. } => (true, u32::from(*character)),
         }
-    }
-
-    /// Whether two entries save the same slot.
-    fn same_slot(&self, other: &Entry) -> bool {
-        self.slot() == other.slot()
     }
 
     /// Two paths saved the same slot: what either may put back.
@@ -6539,7 +6531,8 @@ mod tests {
     }
 
     /// Intuition: paths taking turns differ in a few names, so a resume moves only those. It must leave
-    /// bindings and maps as the plain way does (rewind, then the whole path), and count writes at least as much.
+    /// bindings and maps as the plain way does (rewind, then the whole path), and tell no write as older than
+    /// it was: a memo or a loop's write set asks the stamps. The join's rewind made each switch pay for all writes.
     #[test]
     fn a_resume_moves_what_differs_and_ends_as_the_plain_one() {
         let mut seed = 11u64;
@@ -6557,7 +6550,8 @@ mod tests {
         fast.path(&outer);
         let fork = fast.fork();
         let mut plain = fast.clone();
-        let mut parked: Vec<(PathEnv, PathEnv)> = Vec::new();
+        let mut parked: Vec<(PathEnv, PathEnv, std::collections::HashMap<Sym, u64>)> = Vec::new();
+        let mut wrote = std::collections::HashMap::new();
         let entries = |env: &mut Env, fork: &Fork| -> Vec<(u32, Option<i64>, u32)> {
             let mut all: Vec<_> = (env.path(fork).slots.iter(&Walked::default()))
                 .map(|(k, (b, level))| (*k, b.as_ref().and_then(|b| b.value.as_int()), *level))
@@ -6571,16 +6565,18 @@ mod tests {
             }
             let (sym, to) = (Sym(next(u64::from(syms)) as u32), next(3) as i64);
             match next(10) {
-                0 => parked.push((fast.path(&fork), plain.path(&fork))),
+                0 => parked.push((fast.path(&fork), plain.path(&fork), wrote.clone())),
                 1 | 2 if !parked.is_empty() => {
-                    let (a, b) = parked.swap_remove(next(parked.len() as u64) as usize);
-                    parked.push((fast.path(&fork), plain.path(&fork)));
+                    let (a, b, theirs) = parked.swap_remove(next(parked.len() as u64) as usize);
+                    parked.push((fast.path(&fork), plain.path(&fork), std::mem::replace(&mut wrote, theirs)));
                     fast.resume(&fork, a.clone());
                     plain.resume_rewound(&fork, b.clone());
                     for sym in 0..syms {
                         assert_eq!(value(&fast, sym), value(&plain, sym), "step {step}, name {sym}");
                         assert_eq!(fast.level[sym as usize], plain.level[sym as usize]);
-                        assert!(fast.stamp_of(Sym(sym)) >= plain.stamp_of(Sym(sym)), "step {step}, name {sym}");
+                        let forks = same_slot(&fast.slots[sym as usize], &fast.at_fork(&fork, sym));
+                        let at = wrote.get(&Sym(sym)).copied().unwrap_or(0);
+                        assert!(forks || fast.stamp_of(Sym(sym)) >= at, "step {step}, name {sym}");
                     }
                     assert_eq!(entries(&mut fast, &fork), entries(&mut plain, &fork), "step {step}");
                     // The outer map may keep a name written back to what that fork saw.
@@ -6594,6 +6590,7 @@ mod tests {
                 _ => {
                     fast.set(sym, int(to), true);
                     plain.set(sym, int(to), true);
+                    wrote.insert(sym, fast.stamp_of(sym));
                 }
             }
         }

@@ -143,7 +143,7 @@ impl Machine<'_> {
             return None;
         }
         let sym = self.engine_sym_fmt(format_args!("interchartoks.{a}.{b}"));
-        self.split_token_lists(sym, span);
+        self.split_values(sym, span);
         match self.env.value(sym) {
             Value::Toks(list) => Some(list),
             _ if self.env.get(sym).is_none() => Some(Rc::from([])),

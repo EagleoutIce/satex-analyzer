@@ -30,6 +30,8 @@ impl<'a> Machine<'a> {
                         _ => crate::engine::builtins::initial(name, engine).unwrap_or(0),
                     })
                 }
+                // LuaTeX manual, "Catcode tables": table 0 until one is selected.
+                Meaning::Primitive(P::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)) => Value::Int(0),
                 Meaning::Primitive(P::GlueParameter { mu: false }) => Value::Glue(Default::default()),
                 Meaning::Primitive(P::GlueParameter { mu: true }) => Value::MuGlue(Default::default()),
                 Meaning::Primitive(P::TokensParameter) => Value::Toks(Rc::from(Vec::new())),

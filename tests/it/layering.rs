@@ -113,6 +113,34 @@ fn modules_use_only_their_own_layer_or_below() {
     );
 }
 
+/// Intuition: `as_int` has no answer for a value a join left as several, so a default put in its place is a guess that
+/// runs on as certain. Bug: `\newlinechar`, `\lefthyphenmin` and `\catcodetable` read so took one arm's answer for both.
+/// Engine code asks `Machine::int_parameter`, or says what an open value means.
+#[test]
+fn an_open_value_is_never_a_default_number() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = Vec::new();
+    ["engine", "analysis", "plugins"].iter().for_each(|dir| files(&src.join(dir), &mut paths));
+    let mut guesses = Vec::new();
+    for path in paths {
+        let code: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
+        for (at, _) in code.match_indices("env.value(") {
+            let read = &code[at..];
+            let Some((_, rest)) = read.split_once(").as_").filter(|(sym, _)| !sym["env.value(".len()..].contains('('))
+            else {
+                continue;
+            };
+            let Some(rest) = rest.strip_prefix("int()").or(rest.strip_prefix("dimen()")) else { continue };
+            let number = |r: &str| r.starts_with(|c: char| c.is_ascii_digit() || c == '-');
+            if rest.starts_with(".unwrap_or") || rest.strip_prefix(".map_or(").is_some_and(number) {
+                let place = path.strip_prefix(&src).unwrap().display();
+                guesses.push(format!("{place}: {}", read.chars().take(60).collect::<String>()));
+            }
+        }
+    }
+    assert!(guesses.is_empty(), "a value that may be one of several is read as a number:\n{}", guesses.join("\n"));
+}
+
 /// Intuition: a workflow token does what its job needs and no more, and no job
 /// runs code changed since review. The holes: release builds could write to the
 /// repository, the site build ran a script from another project's branch, and

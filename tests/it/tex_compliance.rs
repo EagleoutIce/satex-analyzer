@@ -1055,3 +1055,27 @@ fn a_cell_counts_each_brace_once() {
         }
     }
 }
+
+/// tex.web § 580: `\fontdimen` through an unknown number writes one parameter of its own font. Any cell of
+/// it may hold the value, another font's keep theirs. Bug: every parameter of every font was made unknown one
+/// by one, with expl3's integer arrays 158000 names, and paths that differ in them ran for 40 minutes.
+#[test]
+fn a_font_parameter_behind_an_unknown_number_is_one_of_its_font() {
+    let write = |last: u32| {
+        format!(
+            r"\font\g=cmr10 at 9pt \font\f=cmr10 \fontdimen{last}\f=1sp \fontdimen3\f=7sp
+              \count1=\pdfuniformdeviate 9 \advance\count1 1 \fontdimen\count1\f=5sp"
+        )
+    };
+    for size in [30, 900] {
+        let probe = |read: &str| format!(r"{}\edef\R{{{read}}}", write(size));
+        assert!(!last_certain(&probe(r"\number\fontdimen3\f")), "{size}: the write was missed");
+        assert_eq!(last(&probe(r"\ifnum\fontdimen3\g=\fontdimen3\g x\fi\ifdim\fontdimen2\g>1pt y\fi")), "xy", "{size}");
+        assert!(last_certain(&probe(r"\number\fontdimen2\g")), "{size}: another font's was lost");
+    }
+    // 900 cells filled: the write is no write per cell.
+    let cells = r"\font\f=cmr10 \count2=900 \def\w{\fontdimen\count2\f=1sp \advance\count2-1 \ifnum\count2>0 \expandafter\w\fi}\w";
+    let writes = |more: &str| analyze(&format!("{cells}{more}")).env.assignments;
+    let one = writes(r"\count1=\pdfuniformdeviate 9 \advance\count1 1 \fontdimen\count1\f=5sp") - writes("");
+    assert!(one < 100, "{one} writes");
+}

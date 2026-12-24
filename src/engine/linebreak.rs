@@ -429,7 +429,8 @@ pub(crate) trait Tables {
     /// The current language's patterns and exceptions.
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables>;
     /// `\lefthyphenmin` and `\righthyphenmin` (§ 1091).
-    fn mins(&mut self) -> (usize, usize);
+    /// `None` where either is not known.
+    fn mins(&mut self) -> Option<(usize, usize)>;
 }
 
 impl Tables for Machine<'_> {
@@ -445,8 +446,9 @@ impl Tables for Machine<'_> {
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables> {
         self.hyph_tables()
     }
-    fn mins(&mut self) -> (usize, usize) {
-        self.hyphen_mins()
+    fn mins(&mut self) -> Option<(usize, usize)> {
+        let [left, right] = self.hyphen_mins();
+        (left.lo == left.hi && right.lo == right.hi).then_some((left.lo as usize, right.lo as usize))
     }
 }
 
@@ -564,7 +566,7 @@ type Passed = (Dims, u8, Option<Dims>);
 /// each word after glue. `None` where a word is not followed exactly (ligatures with the hyphen,
 /// boundary characters, unknown codes or patterns).
 fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option<(Vec<Kp>, Vec<Placed>)> {
-    let (left, right) = t.mins();
+    let (left, right) = t.mins()?;
     let tables = t.patterns();
     let mut out: Vec<Kp> = items[..start].to_vec();
     // Discretionaries after an item, with the word's first letter and the letters before it.

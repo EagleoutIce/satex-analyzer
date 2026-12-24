@@ -155,8 +155,8 @@ impl Machine<'_> {
                     && let Some(sym) = self.active_cs(token).or(token.cs())
                     && self.relax_when_noexpanded(&self.env.meaning(sym))
                 {
-                    let text = format!("{}relax", self.escape_char().map(String::from).unwrap_or_default());
-                    let tokens = self.text_tokens(&text, span);
+                    let mut tokens = self.escape_tokens(span);
+                    tokens.extend(self.text_tokens("relax", span));
                     return self.unread_all(&tokens);
                 }
                 // One of several meanings prints each on its path; a built name prints each name it may be, `\relax` if none
@@ -205,19 +205,13 @@ impl Machine<'_> {
                     if kind == TextOf::The || text {
                         return self.unread_unknown(span);
                     }
-                    // Under an unknown `\escapechar` a name prints as that name after at most one character (tex.web § 63). Its spelling
-                    // stays known, so a scan for a character it cannot hold decides at once.
-                    let escape = |m: &mut Self| match m.escape_state() {
-                        Some(escape) => m.text_tokens(&escape.map(String::from).unwrap_or_default(), token.span),
-                        None => vec![m.unknown_text(Unk::Class(TextClass::PRINTED, false, Some(1), &[]), token.span)],
-                    };
                     if kind == TextOf::String
                         && !unknown_meaning
                         && let Tok::Cs(sym) = token.tok
                         && !self.name(sym).is_empty()
                     {
                         let name = crate::engine::tex::printed_name(self.name(sym)).to_string();
-                        let mut tokens = escape(self);
+                        let mut tokens = self.escape_tokens(token.span);
                         tokens.extend(self.text_tokens(&name, token.span));
                         return self.unread_all(&tokens);
                     }
@@ -229,7 +223,7 @@ impl Machine<'_> {
                     let one = known.is_none();
                     let mut class = TextClass::PRINTED;
                     if let Some((prefix, _)) = &known {
-                        tokens.extend(escape(self));
+                        tokens.extend(self.escape_tokens(token.span));
                         tokens.extend(self.text_tokens(prefix, token.span));
                         // The gap prints what it holds: digits stay digits, which hold no quote or dot to scan for.
                         class = token.cs().map_or(class, |sym| self.name_gap_class(sym).printed());
@@ -303,6 +297,15 @@ impl Machine<'_> {
                         // Unknown text in a body prints as typed text, not as the name standing for it (tex.web § 294);
                         // a known body's characters stand where the body was written.
                         if let Meaning::Macro(m) = self.env.meaning(sym) {
+                            let literal = m.parameter_text.items.iter().filter_map(|item| match item {
+                                crate::engine::tex::ParamItem::Lit(tok) => Some(Token::new(*tok, at)),
+                                crate::engine::tex::ParamItem::Param(..) => None,
+                            });
+                            if !self.settle_letters(&literal.collect::<Vec<_>>(), at)
+                                || !self.settle_letters(&m.replacement_text, at)
+                            {
+                                return self.unread_unknown(at);
+                            }
                             let unknown = self.has_unknown(&m.replacement_text);
                             let marks = if unknown { None } else { own_marks(&m) };
                             let known =
@@ -588,7 +591,6 @@ impl Machine<'_> {
         Some(self.spelled(body, &text, at))
     }
 
-    /// `\escapechar` as a character. `Some(None)` names none, `None` is unknown.
     /// What `\string` (`by`) prints for each name a one-of token stands for, when each text is one known name and
     /// `\escapechar` is known.
     fn spellings_of_one_of(&mut self, t: Token, by: Sym) -> Option<Vec<Rc<[Token]>>> {
@@ -612,13 +614,24 @@ impl Machine<'_> {
         Some(out)
     }
 
+    /// What a name prints before its characters (tex.web § 63): under an unknown `\escapechar` at most one character. The
+    /// spelling after it stays known, so a scan for a character it cannot hold decides at once.
+    fn escape_tokens(&mut self, at: Span) -> Vec<Token> {
+        match self.escape_state() {
+            Some(escape) => self.text_tokens(&escape.map(String::from).unwrap_or_default(), at),
+            None => vec![self.unknown_text(Unk::Class(TextClass::PRINTED, false, Some(1), &[]), at)],
+        }
+    }
+
+    /// `\escapechar` as a character. `Some(None)` names none, `None` is unknown.
     pub(crate) fn escape_state(&mut self) -> Option<Option<char>> {
         // tex.web § 63: only a code in 0..=255 names a character.
         let sym = self.intern("escapechar");
         self.env.value(sym).as_int().map(|code| u8::try_from(code).ok().map(char::from))
     }
 
-    /// The character `\escapechar` names, if it names one.
+    /// The character `\escapechar` names, if it names one. Where it is not known the text is unknown before this is
+    /// asked ([`Machine::settled`], [`Machine::escape_state`]); a trace shows the usual `\\`.
     pub(super) fn escape_char(&mut self) -> Option<char> {
         self.escape_state().unwrap_or(Some('\\'))
     }
@@ -694,7 +707,7 @@ impl Machine<'_> {
             // A `\Umathchardef` shows class, family and slot apart. `\ifx` tells
             // it from a `\mathchardef` (XeTeX reference; LuaTeX manual, "Math").
             Meaning::Register(crate::engine::tex::RegKind::UMathChar, _) => {
-                let code = self.env.value(sym).as_int().unwrap_or(0);
+                let Some(code) = self.env.value(sym).as_int() else { return format!("{esc}Umathchar") };
                 let engine = self.out.plugins.engine;
                 let (class, family, slot) = crate::engine::builtins::split_math_code(code, engine);
                 if engine.has_luatex() {
