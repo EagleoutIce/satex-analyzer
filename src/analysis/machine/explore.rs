@@ -3333,10 +3333,15 @@ impl Machine<'_> {
             // When widening, a hull that grew jumps to the end of its range.
             let hull = if widen { a.widen(&a.join(&b)) } else { a.join(&b) };
             any |= p.iter().chain(q).any(|t| typed(self, t));
-            // If a typed side already equals the hull, reuse it so the join settles.
-            match [(p, a), (q, b)].into_iter().find(|&(t, n)| n == hull && t.len() == 1 && typed(self, &t[0])) {
-                Some((t, _)) => out.push(t[0]),
-                None => out.extend(self.digits_in(hull, span)),
+            // A token this join made and that holds the hull stays, so the passes settle. Any other names one number
+            // (`\the\K` of the first pass): kept for both, a test of the hull would decide that number too.
+            match p {
+                [t] if a == hull && t.cs().is_some_and(|s| self.scratch.hull_digits.contains(&s)) => out.push(*t),
+                _ => {
+                    let made = self.digits_in(hull, span);
+                    self.scratch.hull_digits.extend(made.iter().filter_map(Token::cs));
+                    out.extend(made);
+                }
             }
             (i, j) = (i + m, j + n);
         }
@@ -3917,6 +3922,7 @@ impl Machine<'_> {
                 tail -= 1;
             }
         }
+        let (head, tail) = whole_middles(&p, &q, head, tail);
         let (mp, mq) = (&p[head..p.len() - tail], &q[head..q.len() - tail]);
         if mp.is_empty() && mq.is_empty() {
             return (!same_text(&p, &orig)).then(|| a.with(p));
@@ -4267,6 +4273,45 @@ fn further(x: &Place, y: &Place) -> bool {
         (Place::Pseudo(_, a, i), Place::Pseudo(_, b, j)) => Rc::ptr_eq(a, b) && j > i,
         _ => false,
     }
+}
+
+/// Shortens the common `tail` of `p` and `q`, else their common `head`, until both middles are balanced: `\out{a}` and
+/// `\gdef\x{}` share a `}`, but each closes a brace of its own. Both stay where no shortening does.
+fn whole_middles(p: &[Token], q: &[Token], head: usize, tail: usize) -> (usize, usize) {
+    let depth = |t: &Token| match t.tok {
+        Tok::Chr(_, Catcode::Begin) => 1i64,
+        Tok::Chr(_, Catcode::End) => -1,
+        _ => 0,
+    };
+    // The braces a middle leaves open, and the lowest depth in it.
+    let level = |text: &[Token]| {
+        text.iter().fold((0i64, 0i64), |(open, low), t| {
+            let open = open + depth(t);
+            (open, low.min(open))
+        })
+    };
+    let whole = [(0, 0); 2];
+    let start = [level(&p[head..p.len() - tail]), level(&q[head..q.len() - tail])];
+    let (mut now, mut kept) = (start, tail);
+    while now != whole && kept > 0 && now.iter().all(|l| l.1 == 0) {
+        for (l, text) in now.iter_mut().zip([p, q]) {
+            let open = l.0 + depth(&text[text.len() - kept]);
+            *l = (open, l.1.min(open));
+        }
+        kept -= 1;
+    }
+    if now == whole {
+        return (head, kept);
+    }
+    (now, kept) = (start, head);
+    while now != whole && kept > 0 {
+        kept -= 1;
+        for (l, text) in now.iter_mut().zip([p, q]) {
+            let first = depth(&text[kept]);
+            *l = (first + l.0, (first + l.1).min(0));
+        }
+    }
+    if now == whole { (kept, tail) } else { (head, tail) }
 }
 
 /// Whether every `{` in `text` is closed in it and every `}` opened.

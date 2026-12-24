@@ -70,7 +70,8 @@ const MODULE_DEPTH: usize = 8;
 pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
     match op {
         LuaOp::Direct | LuaOp::Late => {
-            let code = chunk_text(m);
+            let code = run::general_text(m, true);
+            let code = crate::engine::tex::lua_string(&without_par(m, &code), &m.out.interner);
             let late = op == LuaOp::Late;
             m.occurrence(OccKind::Lua, code.trim().to_string(), late.then(|| "latelua".to_string()), span);
             // `\latelua` runs at shipout: what it prints goes into the page, not the input.
@@ -94,8 +95,8 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             }
         }
         LuaOp::Escape => {
-            let text = chunk_text(m);
-            let escaped = escape(&text);
+            let text = run::general_text(m, true);
+            let escaped = escape(&crate::engine::tex::lua_string(&text, &m.out.interner));
             let tokens = string_tokens(&escaped, span);
             m.push_tokens(Rc::from(tokens));
         }
@@ -271,11 +272,11 @@ fn version_in(banner: &str) -> Option<i64> {
     Some(major * 100 + minor)
 }
 
-/// A general text, expanded and turned into the string LuaTeX hands Lua.
-fn chunk_text(m: &mut Machine) -> String {
-    let body = m.read_general_text();
-    let expanded = m.expand_tokens(Rc::from(body));
-    crate::engine::tex::lua_string(&expanded, &m.out.interner)
+/// `text` as LuaTeX makes a string of it for Lua (`textoken.w` `tokenlist_to_luastring`): each `\par` left out, so a
+/// blank line in a chunk is no error. `\luaescapestring` and `tex.toks` keep it.
+pub(super) fn without_par(m: &mut Machine, text: &[Token]) -> Vec<Token> {
+    let par = Tok::Cs(m.intern("par"));
+    text.iter().copied().filter(|t| t.tok != par).collect()
 }
 
 /// `\luaescapestring`: a backslash, a quote and a newline are escaped so the

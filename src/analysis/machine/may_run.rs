@@ -43,6 +43,9 @@ struct Effects {
     seen: HashMap<Body, (usize, i64, i64)>,
     /// The macros asked for by [`Machine::defines_ahead`], and whether the call showed their arguments.
     ahead: HashMap<(Sym, bool), bool>,
+    /// The text is expanded before it runs: no `\noexpand` is left, and an undecided test may have ended the scan, so
+    /// each arm counts.
+    expanded: bool,
     /// It raises an error.
     raises: bool,
     /// Macros past the depth followed, or a target not known.
@@ -114,7 +117,7 @@ impl<'a> Machine<'a> {
     /// `texts` is code known in order, `named` names known in no order.
     pub(crate) fn may_run(&mut self, by: Sym, named: &[Sym], texts: &[&[Token]], span: Span) {
         let texts = texts.iter().map(|t| Code { text: Rc::from(*t), level: 0, grouped: 0, begins: true }).collect();
-        let mut effects = self.effects_of(named, texts, false, span);
+        let mut effects = self.effects_of(named, texts, (false, false), span);
         effects.handed.clear();
         self.join_effects(effects, by, "code a join made unknown", span);
     }
@@ -127,6 +130,35 @@ impl<'a> Machine<'a> {
         if text.is_empty() || self.halted {
             return;
         }
+        // An expansion assigns nothing: what it dropped runs where its text does, too.
+        let expanded = !self.scan_cut && self.scans.last().is_some_and(|s| s.text && self.text_levels() >= s.base);
+        if expanded {
+            self.scratch.dropped_text.extend_from_slice(text);
+        }
+        self.dropped_runs(text, groups, but, expanded, span);
+    }
+
+    /// The unknown token at `at` stands for what a cut dropped from an expanded text ([`Machine::may_run_dropped`]).
+    pub(super) fn keep_dropped_text(&mut self, at: Span) {
+        let text = std::mem::take(&mut self.scratch.dropped_text);
+        if !text.iter().any(|t| t.cs().is_some()) {
+            return;
+        }
+        let texts = self.scratch.cut_texts.entry(at).or_default();
+        if !texts.iter().any(|t| super::explore::same_text(t, &text)) {
+            texts.push(text);
+        }
+    }
+
+    /// Unknown text runs at `span`: what a cut dropped from it may run. Whether a cut dropped any.
+    pub(super) fn cut_text_runs(&mut self, span: Span) -> bool {
+        let Some(texts) = self.scratch.cut_texts.get(&span).cloned() else { return false };
+        texts.iter().for_each(|text| self.dropped_runs(text, 0, &[], true, span));
+        true
+    }
+
+    /// [`Machine::may_run_dropped`] of text that runs, `expanded` before it does.
+    fn dropped_runs(&mut self, text: &[Token], groups: usize, but: &[Sym], expanded: bool, span: Span) {
         let grouped = i64::try_from(groups).unwrap_or(i64::MAX);
         let mut texts = Vec::new();
         let mut named = Vec::new();
@@ -136,7 +168,7 @@ impl<'a> Machine<'a> {
             texts.extend(members.into_iter().map(|text| Code { text, level: 0, grouped, begins: false }));
         }
         texts.push(Code { text: Rc::from(text), level: 0, grouped, begins: false });
-        let mut effects = self.effects_of(&named, texts, true, span);
+        let mut effects = self.effects_of(&named, texts, (true, expanded), span);
         let kept = |s: &Sym| !but.contains(s);
         effects.fresh.retain(kept);
         effects.handed.retain(kept);
@@ -173,9 +205,15 @@ impl<'a> Machine<'a> {
         self.pop_frame();
     }
 
-    fn effects_of(&mut self, named: &[Sym], texts: Vec<Code>, dropped: bool, span: Span) -> Effects {
+    fn effects_of(
+        &mut self,
+        named: &[Sym],
+        texts: Vec<Code>,
+        (dropped, expanded): (bool, bool),
+        span: Span,
+    ) -> Effects {
         // The code reached is read up to this many tokens.
-        let mut fx = Effects { left: self.cfg.limits.expansion_tokens, ..Effects::default() };
+        let mut fx = Effects { left: self.cfg.limits.expansion_tokens, expanded, ..Effects::default() };
         // The text's own names come in no order: with a defining command
         // among them, each may be what it defines.
         let defines = named.iter().any(|&cs| self.defines_next(cs));
@@ -303,7 +341,7 @@ impl<'a> Machine<'a> {
             }
             // In expanded text it hands the next token on as it is (§ 367): `\edef\x{\def\noexpand\y{}}` names `\y`.
             // In text that runs, the definer before it gives `\noexpand` itself a meaning.
-            if prim == Some(Primitive::NoExpand) && !expanded.is_empty() {
+            if prim == Some(Primitive::NoExpand) && (fx.expanded || !expanded.is_empty()) {
                 continue;
             }
             if let Some((kind, n, write)) = numbered {
@@ -411,7 +449,9 @@ impl<'a> Machine<'a> {
                         grouped = *before;
                     }
                     // The arm the dropped text stands in ends here: TeX skips the others.
-                    None => match self.arm_end(&text[i + 1..]).filter(|_| dropped && level == 0 && braces.is_empty()) {
+                    None => match (self.arm_end(&text[i + 1..]))
+                        .filter(|_| dropped && !fx.expanded && level == 0 && braces.is_empty())
+                    {
                         Some(n) => past = i + 1 + n,
                         None => conds.push((grouped, grouped)),
                     },

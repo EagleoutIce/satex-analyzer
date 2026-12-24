@@ -1254,13 +1254,16 @@ impl Machine<'_> {
     pub(super) fn if_operand(&mut self) -> Option<Operands> {
         use crate::analysis::machine::classes::CONTROL_SEQUENCE;
         let one = |o: (u32, u8)| Some((smallvec::smallvec![smallvec::smallvec![o]], None));
-        // tex.web § 506: a token behind a `\noexpand` marker is taken as it
-        // stands, an active character as that character, a name by each
-        // meaning it may have.
-        let unexpanded = |m: &mut Self, token: Token| match token.tok {
-            Tok::Chr(c, cat) => one((c as u32, cat as u8)),
-            Tok::Cs(inner) => Some((smallvec::smallvec![m.meaning_operands(inner, true)], None)),
-            _ => one(CONTROL_SEQUENCE),
+        // tex.web §§ 358, 506: a name or active character behind a `\noexpand` marker is taken by each meaning it may
+        // have. Only where that expands is it unexpanded, and the active character then stands for itself.
+        let unexpanded = |m: &mut Self, token: Token| {
+            let (sym, itself) = match token.tok {
+                Tok::Chr(c, Catcode::Active) => (m.active_sym(c), (c as u32, Catcode::Active as u8)),
+                Tok::Chr(c, cat) => return one((c as u32, cat as u8)),
+                Tok::Cs(sym) => (sym, CONTROL_SEQUENCE),
+                _ => return one(CONTROL_SEQUENCE),
+            };
+            Some((smallvec::smallvec![m.meaning_operands(sym, Some(itself))], None))
         };
         loop {
             let token = self.next_token()?;
@@ -1291,7 +1294,7 @@ impl Machine<'_> {
                     if self.may_expand(sym) {
                         self.unexpanded(sym, token.span);
                     }
-                    return Some((smallvec::smallvec![self.meaning_operands(sym, false)], None));
+                    return Some((smallvec::smallvec![self.meaning_operands(sym, None)], None));
                 }
                 Meaning::Primitive(Primitive::NoExpand) => {
                     let next = self.noexpanded_next()?;
@@ -1314,13 +1317,13 @@ impl Machine<'_> {
 
     /// The `\if` operands of `sym`, one per meaning a join left it: unknown
     /// where a meaning is not known, or expands and no `\noexpand` makes
-    /// it `\relax` (tex.web § 506).
-    pub(super) fn meaning_operands(&mut self, sym: Sym, noexpanded: bool) -> super::Pairs {
+    /// it `behind` (tex.web § 506).
+    pub(super) fn meaning_operands(&mut self, sym: Sym, behind: Option<(u32, u8)>) -> super::Pairs {
         use crate::analysis::machine::classes::CONTROL_SEQUENCE;
         let operand = |m: &Self, x: &Meaning| match x {
             Meaning::Char(c, cat) => Some((*c as u32, *cat as u8)),
             Meaning::Unknown => None,
-            x if !noexpanded && (*x == Meaning::Undefined || m.expandable_meaning(x)) => None,
+            x if m.relax_when_noexpanded(x) => behind,
             _ => Some(CONTROL_SEQUENCE),
         };
         let all = match self.env.meaning(sym) {

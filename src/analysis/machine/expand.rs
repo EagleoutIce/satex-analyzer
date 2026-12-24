@@ -22,7 +22,9 @@ impl<'a> Machine<'a> {
         if unknown {
             self.approximated = true;
             let may = self.env.slot(sym).and_then(|b| b.may.clone());
-            if let Some((_, _, named)) = self.typed_shape(Token::new(Tok::Cs(sym), span))
+            if self.out.interner.own(sym) && self.cut_text_runs(span) {
+                // Done there.
+            } else if let Some((_, _, named)) = self.typed_shape(Token::new(Tok::Cs(sym), span))
                 && !named.is_empty()
             {
                 self.may_run(sym, &named, &[], span);
@@ -199,7 +201,7 @@ impl<'a> Machine<'a> {
     /// since the paths parted: a possible error ([`Machine::certain_error`]). On an arm no undecided
     /// conditional names (a joined value read apart) it is TeX's in some runs.
     pub(crate) fn undefined_kind(&mut self) -> MeaningKind {
-        match (self.approximated || self.after_cut(), self.cds.is_empty() && self.on_paths()) {
+        match (self.approximated || self.behind_cut(), self.cds.is_empty() && self.on_paths()) {
             (true, _) => MeaningKind::UndefinedApproximated,
             (false, true) => MeaningKind::UndefinedOnArm,
             (false, false) => MeaningKind::Undefined,
@@ -829,6 +831,7 @@ impl<'a> Machine<'a> {
         let kept = |j: &usize| !nested || self.text_levels() >= self.scans[*j].base;
         let scan = self.scans.iter().rposition(|a| a.text).filter(kept);
         if !goes_on && scan.is_some() {
+            self.scratch.dropped_text.push(Token::new(Tok::Cs(sym), span));
             self.scan_stop = scan;
             return;
         }

@@ -238,7 +238,8 @@ Everything else is executed by the stomach.
   character or its one character has category letter *now*, `\_ ` under
   expl3's catcodes, `\_` outside them. An active character prints without
   an escape, the null control sequence as `\csname\endcsname`, and no escape
-  is printed when `\escapechar` is outside 0–255. ([tex.web § 262][tw-262].)
+  is printed when `\escapechar` is no character code of the engine: outside 0–255,
+  or 0–0x10FFFF on XeTeX and LuaTeX. ([tex.web § 262][tw-262].)
 * `\csname⟨tokens⟩\endcsname` builds a control sequence from the expansion of
   `⟨tokens⟩`, which must be character tokens. Their category codes are
   irrelevant. Only the character codes count. If the name was undefined it
@@ -299,8 +300,9 @@ sequence or active character whose meaning is a character token (`\let\bgroup={`
 counts as that character's code and category, so `\ifcat\bgroup\egroup` is
 false. Any other unexpandable control sequence counts as character code 256
 for `\if` and category 16 for `\ifcat`, and those compare equal to each
-other. A token behind `\noexpand` is not expanded, and an active character
-there counts as itself. ([tex.web § 506][tw-506], [*TeX by Topic*][tex-by-topic].)
+other. A token behind `\noexpand` is not expanded. An active character there
+counts as itself only where its meaning expands or is undefined, else by its
+meaning: under `\let!=a`, `\if\noexpand!a` is true. ([tex.web § 506][tw-506], [*TeX by Topic*][tex-by-topic].)
 
 A conditional is on the condition stack while its test is read. A conditional
 that the test itself starts and leaves open (`\if e\ifx AB x\else y\fi …`)
@@ -481,7 +483,9 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   digits. An integer part of 2¹⁴pt or more, or a result of 2³⁰sp or more,
   is "Dimension too large" and `\maxdimen` (with its sign). `true` first
   divides by `\mag` (`xn_over_d`). A `\mag` outside 1–32768 raises "Illegal
-  magnification" and is set to 1000 globally ([tex.web § 288][tw-288]). A unit that is an internal dimension (`\dimen0`, `\wd0`),
+  magnification" and is set to 1000 globally. The first `true` unit or shipped
+  page fixes `\mag` for the job: a later value is an error and taken back
+  ([tex.web § 288][tw-288]). A unit that is an internal dimension (`\dimen0`, `\wd0`),
   `em`, `ex` or pdfTeX's `px` scales by
   `nx_plus_y(n, v, xn_over_d(v, f, 2¹⁶))`, whose overflow is `\maxdimen`
   *before* the sign: `20000\dimen0` with `\dimen0` at −1pt is `+\maxdimen`. `sp`

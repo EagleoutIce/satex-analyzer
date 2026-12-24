@@ -7,8 +7,8 @@ use crate::analysis::machine::Machine;
 use crate::engine::builtins::{Primitive, Special};
 use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
-    Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, MAX_INT_DIGITS, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN,
-    mult_and_add,
+    Exacts, Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, MAX_INT_DIGITS, Num, Scaled, Stretch, UNIT, Value, WORD_MAX,
+    WORD_MIN, mult_and_add,
 };
 
 /// What a dimension's digits may be before its unit: the integer part's
@@ -163,11 +163,13 @@ const MAG_UNITY: i64 = 1000;
 /// tex.web § 288 `prepare_mag`: a `\mag` outside `1..=32768` is "Illegal
 /// magnification" and taken as 1000.
 const MAX_MAG: i64 = 32768;
+/// tex.web § 286 `mag_set`, 0 until `\mag` is used.
+pub(crate) const MAG_SET: &str = "mag.set";
 /// tex.web § 442: an improper alphabetic constant counts as `0`.
 const IMPROPER_ALPHABETIC: i64 = '0' as i64;
 
 /// The largest character code the input encoding may give.
-fn char_top() -> i64 {
+pub(crate) fn char_top() -> i64 {
     match crate::engine::source::encoding() {
         crate::project::config::Encoding::Bytes => 255,
         crate::project::config::Encoding::Utf8 => 0x10_FFFF,
@@ -1885,13 +1887,7 @@ impl Machine<'_> {
         let (mut integer, mut fraction) = (integer, fraction);
         let mut range = range;
         if self.scan_keyword("true") {
-            let sym = self.intern("mag");
-            let mut mag = self.env.value(sym).as_int();
-            // tex.web § 288 `prepare_mag`: an illegal `\mag` becomes 1000, globally.
-            if mag.is_some_and(|m| !(1..=MAX_MAG).contains(&m)) {
-                self.env.set_value(sym, Value::Int(MAG_UNITY), true);
-                mag = Some(MAG_UNITY);
-            }
+            let mag = self.prepare_mag();
             if mag != Some(MAG_UNITY) {
                 range = None;
                 integer = integer.zip(mag).map(|(n, mag)| {
@@ -1933,6 +1929,59 @@ impl Machine<'_> {
         };
         self.scan_optional_x_space();
         (value, 0)
+    }
+
+    /// tex.web § 288: the first use of `\mag`, by a `true` unit or a page shipped out, fixes it for the job; one
+    /// assigned later is taken back. The magnification used, `None` where it is not known.
+    pub(crate) fn prepare_mag(&mut self) -> Option<i64> {
+        let (mag_sym, set_sym) = (self.intern_static("mag"), self.engine_sym(MAG_SET));
+        let [mags, sets] = [mag_sym, set_sym].map(|sym| self.env.get(sym).and_then(|b| b.value.exact_ints()));
+        let (mut used, mut errors, mut pairs) = (Exacts::new(), Vec::new(), 0);
+        for (&mag, &set) in mags.iter().flatten().flat_map(|m| sets.iter().flatten().map(move |s| (m, s))) {
+            let (is, error) = match set {
+                0 if (1..=MAX_MAG).contains(&mag) => (mag, None),
+                0 => (MAG_UNITY, Some(format!("Illegal magnification has been changed to 1000 ({mag})"))),
+                _ if set == mag => (mag, None),
+                _ => (set, Some(format!("Incompatible magnification ({mag}); {set} is retained"))),
+            };
+            pairs += 1;
+            errors.extend(error);
+            if !used.contains(&is) {
+                used.push(is);
+            }
+        }
+        let (span, certain) = (self.position_span(), errors.len() == pairs);
+        for error in &errors {
+            match certain {
+                true => self.tex_error(error, span),
+                false => self.possible_tex_error(error, span),
+            }
+        }
+        let used = (used.len() == 1).then_some(used);
+        let mag = used.as_ref().map(|u| u[0]);
+        for (sym, was) in [(mag_sym, mags), (set_sym, sets)] {
+            if used.is_none() || was != used {
+                self.env.set_value(sym, mag.map_or(Value::Unknown, Value::Int), true);
+            }
+        }
+        mag
+    }
+
+    /// tex.web § 617: the first page shipped out uses `\mag`. `certain`: a page goes out. A later page asks again in
+    /// pdfTeX's PDF output only, and LuaTeX's reads no `true` after the first: not known there.
+    pub(crate) fn ship_mag(&mut self, certain: bool) {
+        let (mag, set) = (self.intern_static("mag"), self.engine_sym(MAG_SET));
+        let [mags, sets] = [mag, set].map(|sym| self.env.get(sym).and_then(|b| b.value.exact_ints()));
+        let lua = self.out.plugins.engine.has_luatex();
+        let first = sets.as_deref() == Some(&[0]);
+        if first && certain && !lua {
+            self.prepare_mag();
+        } else if mags != sets || sets.is_none() {
+            self.env.set_value(set, Value::Unknown, true);
+            if !first && !(lua && sets.is_none()) {
+                self.env.set_value(mag, Value::Unknown, true);
+            }
+        }
     }
 
     /// tex.web § 408 (`mu_error`): a mu quantity where `mu` is not wanted, or the other way. The value stands, 1mu as 1pt.

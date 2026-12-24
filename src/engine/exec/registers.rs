@@ -267,9 +267,10 @@ impl Machine<'_> {
         }
     }
 
-    /// A sign before the number: its form negated.
+    /// A sign before the number: its form negated, unless the number may be -2^31, which stays itself.
     pub(crate) fn negate_lin(&mut self) {
-        self.abs_lin = self.abs_lin.and_then(|(at, l)| Some((at.neg(), l.scale(-1)?)));
+        let lin = self.abs_lin.filter(|(at, _)| at.lo > value::WORD_MIN);
+        self.abs_lin = lin.and_then(|(at, l)| Some((at.neg(), l.scale(-1)?)));
     }
 
     /// Forget the interval a scan left, with its exact members.

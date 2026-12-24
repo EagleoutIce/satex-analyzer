@@ -624,6 +624,7 @@ impl<'a> Machine<'a> {
         let span = self.position_span();
         let unknown = self.unknown_text(Unk::Any, span);
         let acc = self.scans.last_mut().expect("the scan is in flight");
+        self.scratch.dropped_text.extend(acc.to_vec());
         acc.truncate(0);
         acc.tail.push(unknown);
         acc.tail.extend((0..acc.own).map(|_| Token::new(Tok::Chr('{', Catcode::Begin), span)));
@@ -642,6 +643,7 @@ impl<'a> Machine<'a> {
         }
         let span = self.position_span();
         let acc = self.scans.last_mut().expect("the scan is in flight");
+        self.scratch.dropped_text.extend(acc.to_vec().drain(before.min(acc.len())..));
         acc.truncate(before);
         acc.hole = true;
         // Its expansions' text goes with what they opened: braces, conditionals.
@@ -649,7 +651,9 @@ impl<'a> Machine<'a> {
         let (base, conds) = (acc.base, acc.conds);
         while self.text_levels() > base && matches!(self.input.last(), Some(Frame::Tokens { .. } | Frame::Returned(_)))
         {
-            self.pop_frame();
+            let mut dropped = std::mem::take(&mut self.scratch.dropped_text);
+            self.drop_list(&mut dropped);
+            self.scratch.dropped_text = dropped;
         }
         while self.conds.len() > conds {
             self.pop_conditional();
@@ -715,6 +719,7 @@ impl<'a> Machine<'a> {
         if body && !closed && depth == 0 {
             self.close_from_below(span);
         }
+        self.keep_dropped_text(span);
         let acc = self.scans.last_mut().expect("the scan is in flight");
         (acc.depth, acc.done) = (depth, true);
         acc.freeze();
@@ -735,6 +740,7 @@ impl<'a> Machine<'a> {
         while more(self)
             && let Some(t) = self.read(false)
         {
+            self.scratch.dropped_text.push(t);
             match t.tok {
                 Tok::Chr(_, Catcode::Begin) if body => *depth += 1,
                 Tok::Chr(_, Catcode::End) if body && *depth == 0 => return true,
@@ -1177,6 +1183,7 @@ impl<'a> Machine<'a> {
                 let at = self.position_span();
                 out = vec![self.unknown_text(Unk::Any, at)];
                 self.skip_unknown_text(true, &mut own, &mut 0, &mut Vec::new(), |m| m.text_levels() >= base);
+                self.keep_dropped_text(at);
                 break;
             }
             let mine = self.text_levels() <= base;

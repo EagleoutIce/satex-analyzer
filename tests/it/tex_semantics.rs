@@ -5,6 +5,12 @@
 //! by their parameter value or by the group structure they leave.
 
 use crate::support::{analyze_plain, assert_r};
+use satex::analysis::machine::Machine;
+use satex::plugins::Kernel;
+use satex::project::config::{
+    Config,
+    Engine::{self, LuaTeX, PdfTeX, XeTeX},
+};
 
 /// One test per row: `name: snippet => expected \R;`.
 macro_rules! pin {
@@ -1048,6 +1054,39 @@ fn the_rows_of_an_alignment_start_the_page() {
     );
 }
 
+/// Intuition: a forced break between the rows of an `\halign` ends the page once the alignment is on it (tex.web
+/// §§ 812, 1005). It ends no page that holds nothing yet, and the rows after it begin the next page. Each row: the
+/// list, the pages fired by a last forced break, and the text of the first page's marks.
+#[test]
+fn a_forced_break_between_rows_ends_the_page() {
+    let rows = [
+        ("a row before", r"\halign{#\cr\marks3{a}\cr\noalign{\penalty-10000}}", "1", "a"),
+        ("a row on each side", r"\halign{#\cr\marks3{a}\cr\noalign{\penalty-10000}\marks3{b}\cr}", "2", "a"),
+        ("a row after", r"\halign{#\cr\noalign{\penalty-10000}\marks3{a}\cr}", "1", "a"),
+        (
+            "two breaks, one after glue",
+            r"\halign{#\cr\marks3{a}\cr\noalign{\penalty-10000}\cr\noalign{\vskip1pt\penalty-10000}\cr}",
+            "3",
+            "a",
+        ),
+        ("a page begun before", r"\marks3{a}\hbox{}\halign{#\cr\noalign{\penalty-10000}\cr}", "2", "a"),
+        ("in a vbox", r"\marks3{a}\vbox{\halign{#\cr\cr\noalign{\penalty-10000}\cr}}", "1", "a"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, list, pages, first)| {
+            let source = format!(
+                r"\vsize=100pt \count1=0 \output={{\global\advance\count1 by 1 \ifnum\count1=1 \xdef\R{{\firstmarks3}}\fi\setbox0\box255 \deadcycles=0 }}{list}\penalty-10000 \edef\N{{\the\count1}}\def\W{{{first}}}\ifx\R\W\def\Hit{{}}\fi"
+            );
+            let analysis = analyze_plain(&source);
+            let got = crate::support::last_body(&analysis, "N");
+            let hit = crate::support::maybe_defined(&analysis, "Hit");
+            (got != pages || !hit).then(|| format!("{got} pages, mark {first} possible: {hit}"))
+        },
+    );
+}
+
 /// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
 /// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]
@@ -1078,5 +1117,111 @@ fn an_output_routine_reads_the_page_that_fired_it() {
     let analysis = analyze_plain(source);
     for name in ["Goal", "Total"] {
         assert!(crate::support::maybe_defined(&analysis, name), "\\{name}");
+    }
+}
+
+/// One rule of one engine per row: the engine, a source and the `\R` that engine gives (`xetex -ini`, white
+/// space ignored).
+struct Rule(&'static str, Engine, &'static str, &'static str);
+
+const RULES: &[Rule] = &[
+    // etex.ch § 362: `\everyeof` is for a text that ran out, `\endinput` ends it at once. satex added a second `!`.
+    Rule("everyeof", PdfTeX, r"\everyeof{!}\edef\R{\scantokens{ab}}", "ab !"),
+    Rule(
+        "everyeof and endinput",
+        PdfTeX,
+        r"\everyeof{!}\newlinechar=`\J \edef\R{\scantokens{ab\endinput cJd}\noexpand}",
+        "abc",
+    ),
+    // tex.web § 63: an escape character is any character of the engine. satex stopped at 255 everywhere.
+    Rule("escapechar 300", XeTeX, r"\escapechar=300 \edef\R{\string\a|\detokenize{\b}}", "Ĭa|Ĭb"),
+    Rule("escapechar 300", LuaTeX, r"\escapechar=300 \edef\R{\string\a|\detokenize{\b}}", "Ĭa|Ĭb"),
+    Rule("escapechar 300", PdfTeX, r"\escapechar=300 \edef\R{\string\a|\detokenize{\b}}", "a|b"),
+    Rule("no escapechar", XeTeX, "\\escapechar=\"110000 \\edef\\R{\\string\\a}", "a"),
+    // tex.web § 358: `\noexpand` stops what expands, all else keeps its meaning. satex took each active character for
+    // itself.
+    Rule("noexpand, a letter", PdfTeX, r"\catcode`\!=13 \let!=a \edef\R{\if\noexpand!aT\else F\fi}", "T"),
+    Rule("noexpand, relax", PdfTeX, r"\catcode`\!=13 \let!\relax \edef\R{\ifcat\noexpand!\relax T\else F\fi}", "T"),
+    Rule("noexpand, a macro", PdfTeX, r"\catcode`\!=13 \def!{}\edef\R{\ifcat\noexpand!\relax T\else F\fi}", "F"),
+    Rule(
+        "noexpand, two that expand",
+        PdfTeX,
+        r"\catcode`\!=13 \catcode`\?=13 \def!{}\edef\R{\ifcat\noexpand!\noexpand?T\else F\fi}",
+        "T",
+    ),
+    // tex.web § 288: the first use of `\mag` fixes it. satex took each new one.
+    Rule("mag", PdfTeX, r"\mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
+    Rule("mag, used", PdfTeX, r"\dimen0=1truept \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),
+    Rule("mag, illegal", PdfTeX, r"\mag=-1 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),
+    Rule(
+        "mag, shipped",
+        XeTeX,
+        r"\shipout\hbox{}\mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}",
+        "1.0pt,1000",
+    ),
+    Rule("mag, void", XeTeX, r"\shipout\box9 \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
+];
+
+/// Intuition: engines differ by single rules, and a rule ported from memory is wrong in a corner no document shows at
+/// once. Each row is a corner satex had wrong, stated as sure, beside the plain case it must keep.
+#[test]
+fn single_engine_rules() {
+    crate::support::table(
+        RULES,
+        |r| r.0,
+        |&Rule(_, engine, source, expected)| {
+            let cfg = Config { engine: Some(engine), kernel: Some(Kernel::None), ..crate::support::bare() };
+            let analysis = Machine::analyze(&format!("{}{source}", crate::support::PRELUDE), None, &cfg);
+            let body = |name| crate::support::last_body(&analysis, name).split_whitespace().collect::<String>();
+            let (got, expected) = (body("R"), expected.split_whitespace().collect::<String>());
+            let certain = crate::support::last_definition(&analysis, "R").is_some_and(|d| d.certain);
+            (got != expected || !certain).then(|| format!("{engine:?}: {got:?}, expected {expected:?}"))
+        },
+    );
+}
+
+/// Code a cut or a join did not follow. Each row prints one of the given texts in pdfTeX, by the seed, and satex gives
+/// all of them or a wider text.
+#[test]
+fn what_a_cut_or_a_join_drops_is_not_forgotten() {
+    // A recursion `\r` to 58 rounds or none, which runs `run` in round 40: past the cut.
+    let deep = |run: &str, rest: &str| {
+        format!(
+            r"\count1=\pdfuniformdeviate 2 \multiply\count1 by 58 \def\r#1{{\ifnum#1=40 {run}\fi\ifnum#1<\count1 \expandafter\r\expandafter{{\the\numexpr#1+1\relax}}\fi}}{rest}"
+        )
+    };
+    let down =
+        r"\def\r#1{\ifnum#1>0 \expandafter\r\expandafter{\the\numexpr#1-1\expandafter}\fi}\expandafter\r\expandafter";
+    let rows = [
+        // The number the recursion counts down is not the register it began with: its last value, 0, was that of both.
+        (format!(r"\countdef\K=1 \K=\pdfuniformdeviate 5 \relax {down}{{\the\K}}\edef\R{{\the\K}}"), ["0", "4"]),
+        (
+            format!(
+                r"\count1=\pdfuniformdeviate 5 \edef\o{{\the\count1}}{down}{{\o}}\edef\R{{\ifnum\o=0 z\else n\fi}}"
+            ),
+            ["z", "n"],
+        ),
+        // Two arms of an `\edef` end in a `}`, each its own: joined around it, one arm ran as the other.
+        (
+            r"\def\o#1{\gdef\zz{o#1}}\edef\y{\ifnum\pdfuniformdeviate 2=0 \noexpand\o{a}\else\xdef\noexpand\zz{b}\fi}\y\edef\R{\zz}"
+                .into(),
+            ["b", "oa"],
+        ),
+        // An `\output` one path sets runs there (tex.web § 1025). It was called unknown and left out.
+        (
+            r"\ifnum\pdfuniformdeviate 2=0 \output={\global\count7=9 \setbox0\box255 }\fi\hbox{}\penalty-10000 \edef\R{\ifnum\count7=0 z\else n\fi}"
+                .into(),
+            ["z", "n"],
+        ),
+        // What a cut drops from an `\edef` runs where the text does, after what stands between.
+        (deep(r"\count7=5 ", r"\edef\t{\r{0}}\count7=0 \t\edef\R{\ifnum\count7=0 z\else n\fi}"), ["z", "n"]),
+        (deep(r"\noexpand\gdef\noexpand\late{2}", r"\edef\t{\r{0}}\def\late{1}\t\edef\R{\late}"), ["1", "2"]),
+    ];
+    for (code, texts) in rows {
+        let analysis = crate::support::analyze_plain(&code);
+        let def = crate::support::last_definition(&analysis, "R").expect("\\R is defined");
+        let bodies = crate::support::site_bodies(&analysis, def);
+        let wide = bodies.iter().any(|b| b.contains('\u{2}'));
+        assert!(wide || texts.iter().all(|t| bodies.iter().any(|b| b == t)), "{code}: {bodies:?}");
     }
 }

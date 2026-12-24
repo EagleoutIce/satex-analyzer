@@ -2616,6 +2616,13 @@ pub(crate) struct Scratch {
     pub(crate) read_digits: HashMap<(Sym, u64, i64, i64), Sym>,
     /// Those typed digits back to their register and its last write then.
     pub(crate) digits_of_reg: HashMap<Sym, (Sym, u64)>,
+    /// The typed digits a join of passes made: they name a number at the loop's head, no other.
+    pub(crate) hull_digits: HashSet<Sym>,
+    /// What the cut under way dropped from a text TeX only expands ([`Machine::may_run_dropped`]).
+    #[serde(skip)]
+    pub(crate) dropped_text: Vec<Token>,
+    /// The same, by the place of the unknown token that stands for it: it runs where that token does.
+    pub(crate) cut_texts: HashMap<Span, Vec<Vec<Token>>>,
     /// How often satex approximated so far: a limitation reported, a widening, unknown text made.
     /// Only monotone.
     pub(crate) approximations: u64,

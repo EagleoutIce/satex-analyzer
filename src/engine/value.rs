@@ -324,14 +324,20 @@ impl Num {
         Num::without_zero(lo, hi, nz).expect("a widening is never empty")
     }
 
+    /// The negated values. -2^31 negates to itself on 32 bits, as in [`Num::lift`].
     pub fn neg(&self) -> Num {
-        Num { nz: self.nz, ..Num::range(-self.hi, -self.lo) }
+        match self.lo > WORD_MIN {
+            true => Num { nz: self.nz, ..Num::range(-self.hi, -self.lo) },
+            false if self.hi <= WORD_MIN => *self,
+            false => Num { nz: self.excludes_zero(), ..Num::range(WORD_MIN, WORD_MAX) },
+        }
     }
 
+    /// The absolute values, -2^31 among them where it is one of `self`.
     pub fn abs(&self) -> Num {
         if self.lo >= 0 {
             *self
-        } else if self.hi <= 0 {
+        } else if self.hi <= 0 || self.lo <= WORD_MIN {
             self.neg()
         } else {
             Num::range(if self.nz { 1 } else { 0 }, self.hi.max(-self.lo))
@@ -1443,7 +1449,8 @@ mod tests {
             let n = a.neg();
             well_formed(&n);
             for v in &xs {
-                assert!(holds(&n, -v), "{v} negated is lost from {a:?}");
+                let v = (*v as i32).wrapping_neg().into();
+                assert!(holds(&n, v), "{v}, negated, is lost from {a:?}");
             }
         }
     }

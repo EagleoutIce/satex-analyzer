@@ -1474,7 +1474,8 @@ keep_freed: true  # keep the memory a run frees for its next allocations instead
 
 # Limits: the termination argument. Reaching one stops that part of the run
 # and records a diagnostic. Only choices, site_forks, digit_lengths, paths, meaning_splits, widen_after, recursion_depth,
-# call_summary_after, meaning_set and value_set trade precision for time, the rest only stop a run.
+# call_summary_after, meaning_set and value_set trade precision for time, the rest stop a part of the run. What a stop
+# drops is reported, and what it could have assigned is no longer taken as known.
 limits:  # what bounds the analysis: reaching one stops that part of the run, so no input makes it loop
   memory: 8GiB  # most memory one run may use. It stops cleanly beyond it, and satex ends where one step takes half of it more. 0 lifts the limit
     #! affects: memory
@@ -1624,7 +1625,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
     #! affects: precision, speed
     #! example: `1`: a page number that run 2 moved is read as any digit in run 3, and the build ends there if run 3 writes one it covers
     #! plugin: build
-  recursion_depth: 100  # how deep an undecided recursion is followed before it is assumed to end
+  recursion_depth: 100  # how deep an undecided recursion is followed before its deeper rounds are approximated
     #! affects: precision, speed
     #! example: a macro that calls itself while an `\if` is unknown stops at 100 levels
   loop_heads: 512  # how many loops one run remembers. The oldest is forgotten first

@@ -129,6 +129,18 @@ fn a_stopped_function_keeps_the_other_globals() {
     assert_ne!(read(&source("n=tex.getbox(1).width"), r"\directlua{tex.sprint(n)}"), "1");
 }
 
+/// LuaTeX leaves each `\par` out of the string it hands Lua, so a chunk may hold blank lines, and
+/// `\luaescapestring` keeps it. Bug: luatexbase.sty's chunk with blank lines was a syntax error, the names it
+/// assigns became unknown, `require` with them, and the run broke at `\begin{document}`.
+#[test]
+fn a_blank_line_in_a_chunk_is_no_error() {
+    reads(&[
+        (r"\def\x{a\par b}", r#"\directlua{tex.sprint(token.get_macro("x"))}"#, "ab"),
+        ("", "\\directlua{local a=1\n\n tex.sprint(a) \\par tex.sprint(2)}", "12"),
+        ("", r#"\directlua{tex.sprint(string.len("\luaescapestring{\par}"))}"#, "5"),
+    ]);
+}
+
 /// LuaTeX's eTeX is 2.2 (pdfTeX's 2.6).
 #[test]
 fn versions() {

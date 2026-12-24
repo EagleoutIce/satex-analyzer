@@ -859,8 +859,8 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// Called before a cut pushes its `\unknown` over the token lists it kept.
-    /// Those lists stay tainted until a command is read from the file below them.
+    /// Called before a cut pushes its `\unknown` over the token lists it kept, and where a scan read past an end
+    /// no path took. Those lists stay tainted until a command is read from the file below them.
     pub(crate) fn taint_after_cut(&mut self) {
         self.soften_call_recs();
         let file = self
@@ -873,20 +873,16 @@ impl<'a> Machine<'a> {
 
     /// Whether the input still holds token lists a cut left after its
     /// `\unknown` (see [`Machine::cut_taint`]).
-    pub(crate) fn after_cut(&mut self) -> bool {
-        match self.cut_taint {
-            Some(floor)
-                if self.input.len() > floor
-                    && !matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. })) =>
-            {
-                true
-            }
-            Some(_) => {
-                self.cut_taint = None;
-                false
-            }
-            None => false,
-        }
+    pub(crate) fn after_cut(&self) -> bool {
+        self.cut_taint.is_some_and(|floor| self.input.len() > floor)
+            && !matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. }))
+    }
+
+    /// Whether the running command came from such lists, read out or not, and from no file they opened: TeX need
+    /// not run it, so its errors are possible ones.
+    pub(crate) fn behind_cut(&self) -> bool {
+        let file = |f: &Frame| matches!(f, Frame::File { .. } | Frame::Pseudo { .. });
+        self.cut_taint.is_some_and(|floor| !self.input.iter().skip(floor).any(file))
     }
 
     /// A TeX error on a path that approximated nothing, or with a cause that
@@ -916,7 +912,7 @@ impl<'a> Machine<'a> {
                 || (self.scratch.approximations == self.scratch.approximations_at_command
                     && !self.approximated
                     && !self.read_outside
-                    && !self.after_cut());
+                    && !self.behind_cut());
             // A message that prints unknown text was built from approximated state.
             let certain = certain && !text.contains('\u{2}');
             // Keep errors from the document's own text, possible or certain, and certain ones library code raises
@@ -994,7 +990,7 @@ impl<'a> Machine<'a> {
         if self.probe.is_some() || self.halted || self.scan_stop.is_some() || here || !self.own_file(span.file) {
             return;
         }
-        if self.after_cut() {
+        if self.behind_cut() {
             return;
         }
         let at = self.raised_at(span);

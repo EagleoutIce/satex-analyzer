@@ -596,9 +596,7 @@ impl Machine<'_> {
             *self.material |= material;
             if nest.code == Some(group::ALIGN) {
                 self.place_chars(vec![(nest.from, now)], inside);
-                if material & BOXED != 0 {
-                    self.rows_appended();
-                }
+                self.rows_appended(material & BOXED != 0);
                 if nest.mode.meets(Modes::ANY_VERTICAL) {
                     self.block_ended();
                 }

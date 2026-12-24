@@ -1014,6 +1014,9 @@ pub enum Material {
     Ghost,
     /// LuaTeX's `\wordboundary`, and with a ⟨number⟩ `\boundary` and `\protrusionboundary`.
     Boundary { number: bool },
+    /// What an alignment put on the main list between its forced breaks: a box of unknown size (`boxed`), or
+    /// marks and the like. satex's own, no document names it.
+    Rows { boxed: bool },
     /// `\valign`, `\halign`.
     Align,
     /// `\beginL`, `\endL`, `\beginR`, `\endR`: etex.ch's `valign` with a
@@ -3174,6 +3177,7 @@ fn material_verdict(m: Material) -> Judgment {
         }
         M::ExHyphen => at!(V::Approximated, "`\\exhyphenchar`, then as `\\-`"),
         M::Ghost => at!(V::Approximated, "its token is read. What it kerns with widens"),
+        M::Rows { .. } => at!(V::Approximated, "satex's own: rows of unknown size"),
         M::Hyphen => at!(V::Exact, "tex.web § 1117: a discretionary that breaks before the font's `\\hyphenchar`"),
         M::Discards(_) => at!(
             V::Approximated,

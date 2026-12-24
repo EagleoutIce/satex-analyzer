@@ -194,7 +194,7 @@ def romanOf (n : Int) : List CharCode :=
       if n ≥ v then strCodes r ++ go fuel (n - v) ((v, r) :: rest) else go fuel n rest
   if n ≤ 0 then [] else go (n.toNat + 13) n.toNat table
 
-/-- The escape character as printed (§ 63 `print_esc`): none outside 0–255. -/
+/-- The escape character as printed (§ 63 `print_esc`): none outside pdfTeX's 0–255. -/
 def escapeChars (s : State) : List CharCode :=
   let e := s.intPar "escapechar"
   if 0 ≤ e ∧ e < 256 then [e.toNat] else []

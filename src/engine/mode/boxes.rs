@@ -38,6 +38,9 @@ impl Machine<'_> {
             BoxContext::Ship => {
                 let ranges = std::mem::take(&mut self.fetched);
                 self.place_chars(ranges, false);
+                if state != BoxState::Void {
+                    self.ship_mag(state != BoxState::Unknown);
+                }
                 self.ship_pending();
             }
             BoxContext::Leaders => {
@@ -194,8 +197,20 @@ impl Machine<'_> {
     }
 
     /// tex.web § 812: an alignment's rows and `\noalign` material went onto the list around it as one, then the
-    /// page builder runs. On the page they start it, as a box does.
-    pub(super) fn rows_appended(&mut self) {
+    /// page builder runs. On the page they start it, as a box does, and their forced breaks end it (§ 1005).
+    pub(super) fn rows_appended(&mut self, boxed: bool) {
+        if self.mode == Modes::VERTICAL
+            && let Some(n) = &mut *self.natural
+            && n.forced[0].is_some()
+        {
+            let (forced, after) = (std::mem::take(&mut n.forced), n.boxed_since_break());
+            n.along = Dim::ANY;
+            *self.main_tail = Last::UNKNOWN;
+            return self.replay_forced(forced, Some(after));
+        }
+        if !boxed {
+            return;
+        }
         if self.mode.meets(Modes::VERTICAL) {
             if self.page_empty() {
                 // § 1001: what stood before the first box is dropped, and `\topskip` glue stands there instead.
@@ -410,6 +425,8 @@ impl Machine<'_> {
         self.box_commit();
         self.set_engine("page.lead", Value::Int(0), true);
         self.clear_engine("page.mark");
+        let output = self.intern("output");
+        self.split_values(output, span);
         match self.every("output") {
             Some(tokens) if !tokens.is_empty() => {
                 // § 1024: an output with no `\shipout` since is a dead cycle. Past
@@ -419,7 +436,6 @@ impl Machine<'_> {
                     Value::from_num(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(1, most));
                 let sym = self.intern("deadcycles");
                 self.env.set_value(sym, dead, true);
-                let output = self.intern("output");
                 self.push_inserted(output, tokens, span);
                 self.open_list(Some(group::OUTPUT), Modes::INTERNAL_VERTICAL, 0, span);
             }

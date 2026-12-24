@@ -3375,6 +3375,7 @@ fn delimiters_over_unknown_text_agree_with_tex() {
 mod model_deviations {
     use super::PRELUDE;
     use crate::support::diagnosed;
+    use satex::analysis::facts::Severity;
     use satex::analysis::machine::{Analysis, Machine};
     use satex::project::config::{Config, Limits, Load, Texmf};
 
@@ -3520,6 +3521,39 @@ mod model_deviations {
         );
         assert!(bodies(&analysis).iter().all(|b| !b.is_empty()), "{:?}", bodies(&analysis));
         assert!(!diagnosed(&analysis, "unforked-argument-end").is_empty());
+    }
+
+    /// Intuition: where no path may part at an argument's end, one path reads on and the other end is not run. An error
+    /// the read runs into, or the code after it, is TeX's for some numbers only: pdfTeX has none with `\count1` 7 or 70.
+    /// It is a possible error. One the file raises later is TeX's in every run and stays sure.
+    #[test]
+    fn an_error_past_a_refused_argument_end_is_a_possible_one() {
+        let ends = r"\expandafter\a\expandafter;\number\count1\relax";
+        let rows = [
+            ("a paragraph in the argument", format!(r"\def\a#1;7{{}}{ends}\par")),
+            ("a paragraph in the next one", format!(r"\def\a#1;7#2;{{}}{ends};\par")),
+            ("the end of the file", format!(r"\long\def\a#1;7{{}}{ends}")),
+            ("an outer macro", format!(r"\outer\def\o{{}}\def\a#1;7{{}}{ends}\o")),
+            ("a call in its body", format!(r"\def\a#1;7{{\b}}\def\b#1z{{}}{ends} z;7\par")),
+            ("a brace after its body", format!(r"\def\a#1;7{{\b}}\def\b#1z{{}}{{{ends} z;7}}")),
+            ("a \\fi in its body", format!(r"\def\a#1;7{{\fi}}\iftrue{ends}\iffalse;7\par\fi")),
+        ];
+        let sure = |source: &str| {
+            let analysis = run(&format!(r"\count1=\pdfuniformdeviate 100\relax {source}"), |l| l.choices = 0);
+            let rows = analysis.facts.diagnostics.iter().filter(|d| d.severity == Severity::Warning);
+            rows.map(|d| d.code.to_string())
+                .filter(|c| {
+                    ["runaway-argument", "extra-right-brace", "extra-fi", "forbidden-outer"].contains(&c.as_str())
+                })
+                .collect::<Vec<_>>()
+        };
+        crate::support::table(
+            &rows,
+            |r| r.0,
+            |(_, source)| Some(sure(source)).filter(|s| !s.is_empty()).map(|s| format!("{s:?} is sure")),
+        );
+        let later = format!(r"\def\a#1;7{{}}{ends};7 \def\b#1!{{}}\b\par");
+        assert_eq!(sure(&later), ["runaway-argument"], "an error of the file's own text");
     }
 
     /// D2: a loop summary joins a name defined on one pass with "undefined" on the path that never did.

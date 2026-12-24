@@ -203,6 +203,7 @@ impl Machine<'_> {
                 self.next_x_token();
                 self.append_item(Item::Unknown);
             }
+            Material::Rows { boxed } => self.append_item(if boxed { Item::Unknown } else { Item::Mark(None) }),
             // LuaTeX sets ligatures and then kerns over a whole word's nodes: a boundary in it
             // stops the first, not the second.
             Material::NoBoundary | Material::Boundary { .. } if self.out.plugins.engine.has_luatex() => {

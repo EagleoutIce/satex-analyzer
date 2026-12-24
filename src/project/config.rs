@@ -227,7 +227,7 @@ pub struct Limits {
         /// in names. 1 widens what the second run changed: a run fewer, less exact.
     pub build_widen_after: u16 = 3,
         /// How deep a macro that calls itself under an undecided `\if` is followed before the
-        /// recursion is assumed to end.
+        /// deeper rounds are approximated.
     pub recursion_depth: u16 = 100 => precision,
         /// How many loops one run remembers with their merged states. Past them the oldest is
         /// forgotten and summarized when it returns.

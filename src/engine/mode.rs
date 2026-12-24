@@ -851,6 +851,12 @@ impl Natural {
         self.forced[i] = Some(Forced::one((penalty, after_box || boxed)));
     }
 
+    /// Whether a box or rule came onto the list after its last forced break, as far as the tail shows.
+    fn boxed_since_break(&self) -> bool {
+        let mut since = self.tail.iter().take_while(|l| !matches!(l, Last::Penalty(p) if *p <= EJECT_PENALTY));
+        since.any(|l| matches!(l, Last::Box | Last::Other | Last::HBox(_) | Last::VBox | Last::Node(RULE)))
+    }
+
     /// A list whose size satex lost but whose tail it still follows is not
     /// the same as one it never followed: every length widens.
     pub fn any() -> Natural {

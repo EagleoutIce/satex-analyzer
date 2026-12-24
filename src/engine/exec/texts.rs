@@ -519,7 +519,7 @@ impl Machine<'_> {
         tokens.extend(self.text_tokens(".", span));
         let fraction = self.unknown_text(Unk::Class(TextClass::DIGIT, true, Some(5), &[]), span);
         tokens.push(match whole {
-            Some(whole) => self.fraction_of(fraction, whole, if n.lo >= 0 { n } else { n.neg() }),
+            Some(whole) => self.fraction_of(fraction, whole, if n.lo >= 0 { n } else { Num::range(-n.hi, -n.lo) }),
             None => fraction,
         });
         tokens
@@ -625,9 +625,14 @@ impl Machine<'_> {
 
     /// `\escapechar` as a character. `Some(None)` names none, `None` is unknown.
     pub(crate) fn escape_state(&mut self) -> Option<Option<char>> {
-        // tex.web § 63: only a code in 0..=255 names a character.
+        // tex.web § 63: only a code the engine has names a character.
         let sym = self.intern("escapechar");
-        self.env.value(sym).as_int().map(|code| u8::try_from(code).ok().map(char::from))
+        let code = self.env.value(sym).as_int()?;
+        match u32::try_from(code) {
+            // Not known for a surrogate, which is no character here.
+            Ok(c) if code <= crate::engine::scan::char_top() => char::from_u32(c).map(Some),
+            _ => Some(None),
+        }
     }
 
     /// The character `\escapechar` names, if it names one. Where it is not known the text is unknown before this is

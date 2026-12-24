@@ -741,11 +741,14 @@ impl<'a> Machine<'a> {
     /// summary holds every pass, so the one path reads on and covers both
     /// ends ([`Machine::unforked_end`]), and no head stands on it again.
     pub(super) fn unknown_end(&mut self, span: Span, needed: bool) -> Option<usize> {
-        match (self.scratch.summarized.contains(&span), needed) {
+        let arm = match (self.scratch.summarized.contains(&span), needed) {
             (true, _) => None,
             (_, true) => self.branch_needed(self.unknown, 2, span),
             _ => self.branch(self.unknown, 2, span),
-        }
+        };
+        // The scan reads on where TeX may have ended it: an error it runs into is a possible one.
+        self.approximated |= arm.is_none();
+        arm
     }
 
     /// No path parted where the argument `out` may end at `out[at]`, inside
@@ -767,13 +770,18 @@ impl<'a> Machine<'a> {
         if !tail.is_empty() {
             out.push(self.unknown_text(Unk::Of(&[&tail, &[]]), span));
         }
-        self.diagnose(
-            Severity::Imprecision,
-            "unforked-argument-end",
+        self.end_refused(
             span,
-            "an argument may end inside unknown text, but no more paths may part: it is read to its real end, as unknown text, and what the other end runs may have run".into(),
+            "an argument may end inside unknown text, but no more paths may part: it is read to its real end, as unknown text, and what the other end runs may have run",
         );
         out
+    }
+
+    /// Says that one path reads on past an argument end no path took. TeX may read other text from here on, so
+    /// what the call and the lists below it raise are possible errors, as behind a cut.
+    pub(super) fn end_refused(&mut self, span: Span, message: &str) {
+        self.taint_after_cut();
+        self.diagnose(Severity::Imprecision, "unforked-argument-end", span, message.into());
     }
 
     /// What an argument end no path took leaves to run: `tail`, the unknown

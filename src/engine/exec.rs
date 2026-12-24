@@ -563,7 +563,9 @@ fn absolute(abs: bool, [x, y]: [Operand; 2]) -> (Operand, Operand) {
         return (x, y);
     }
     let f = |(n, e, v, _): Operand| -> Operand {
-        (n.map(|n| n.abs()), e.map(|e| e.into_iter().map(i64::abs).collect()), v.map(i64::abs), None)
+        // on 32 bits, as TeX negates
+        let abs = |v: i64| i64::from((v as i32).wrapping_abs());
+        (n.map(|n| n.abs()), e.map(|e| e.into_iter().map(abs).collect()), v.map(abs), None)
     };
     (f(x), f(y))
 }

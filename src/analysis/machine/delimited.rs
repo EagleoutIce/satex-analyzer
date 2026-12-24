@@ -80,10 +80,7 @@ impl<'a> Machine<'a> {
         // back and the argument is unknown.
         let mut source_at: Option<usize> = None;
         let begun_in_library = self.call_in_library;
-        // Looked at only: asking [`Machine::after_cut`] at a file would end the taint.
-        let behind_cut = self.cut_taint.is_some_and(|floor| {
-            self.input.len() > floor && !matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. }))
-        });
+        let behind_cut = self.after_cut();
         let gives_back = |m: &mut Self,
                           out: &mut Vec<Token>,
                           k: usize,
@@ -300,6 +297,7 @@ impl<'a> Machine<'a> {
                     // Read on: the end in it is covered where the scan ends.
                     OneOfScan::Refused => {
                         (passes, refused) = (true, true);
+                        self.approximated = true;
                         fuzzy = fuzzy.or(Some(t.span));
                         unforked.get_or_insert(out.len());
                         unknown_at = unknown_at.or(Some(out.len()));
@@ -835,6 +833,7 @@ impl<'a> Machine<'a> {
                     OneOfScan::Argument(argument) => return argument,
                     OneOfScan::Again => continue,
                     OneOfScan::Refused => {
+                        self.approximated = true;
                         unforked.get_or_insert(out.len());
                         out.push(t);
                         continue;
@@ -1001,12 +1000,9 @@ impl<'a> Machine<'a> {
                         } else if self.part_sign(d, num) {
                             t = self.next_token();
                         } else {
-                            self.diagnose(
-                                Severity::Imprecision,
-                                "unforked-argument-end",
+                            self.end_refused(
                                 d.span,
-                                "a `-` required where no more paths may part: the number is taken to be negative"
-                                    .into(),
+                                "a `-` required where no more paths may part: the number is taken to be negative",
                             );
                             let rest = self.digits_in(crate::engine::scan::magnitude(num), d.span);
                             self.unread_all(&rest);
@@ -1049,11 +1045,9 @@ impl<'a> Machine<'a> {
                             // the rest is unknown text the parameters read on
                             // (D8; an unknown character is never empty).
                             None => {
-                                self.diagnose(
-                                    Severity::Imprecision,
-                                    "unforked-argument-end",
+                                self.end_refused(
                                     t.span,
-                                    "required text may begin inside unknown text or after it, but no more paths may part: it is taken to begin inside, and what follows is read as unknown text".into(),
+                                    "required text may begin inside unknown text or after it, but no more paths may part: it is taken to begin inside, and what follows is read as unknown text",
                                 );
                                 fuzzy.get_or_insert(t.span);
                             }

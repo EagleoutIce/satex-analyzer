@@ -610,3 +610,22 @@ fn tex_parameters_settoks_and_the_file_name_are_known() {
     assert_eq!(crate::support::body(&analysis, "one"), "a b");
     assert!(crate::support::body(&analysis, "two").starts_with("./"), "{}", crate::support::body(&analysis, "two"));
 }
+
+/// Intuition: a package's Lua that satex could not run made every global its text assigns unknown, a parameter
+/// `package` of one of its functions among them. LaTeX's own `require` reads the global `package`, so the PDF backend
+/// was not found at `\begin{document}`, the run broke there and a sure error after it was only a note. lualatex: one
+/// error, the undefined name. Pinned with luatexbase.sty, which luacode.sty loads.
+#[test]
+fn a_package_with_blank_lines_in_its_lua_leaves_the_run_whole() {
+    if !crate::support::installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
+    let source = "\\documentclass{article}\n\\usepackage{luatexbase}\n\\begin{document}\nA \\foox.\n\\end{document}\n";
+    let analysis = Machine::analyze(source, None, &cfg);
+    let broken: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code.starts_with("missing-")).collect();
+    assert!(broken.is_empty(), "{broken:?}");
+    let lints = satex::linter::lint(&analysis);
+    let errors: Vec<_> = lints.iter().filter(|r| r["severity"] == "error").map(|r| &r["code"]).collect();
+    assert_eq!(errors, ["undefined-control-sequence"], "{lints:?}");
+}

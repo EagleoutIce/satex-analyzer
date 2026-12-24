@@ -940,7 +940,7 @@ impl Machine<'_> {
         // vertical list, so its forced breaks (a float's) reach the page
         // builder there: read as the commands that put them.
         if self.mode == Modes::VERTICAL && n.forced[0].is_some() {
-            self.replay_forced(n.forced);
+            self.replay_forced(n.forced, None);
         }
     }
 
@@ -1056,8 +1056,9 @@ impl Machine<'_> {
     }
 
     /// `\penalty⟨first⟩`, then `\vbox{}\penalty⟨second⟩`, through names of
-    /// their own that no document redefines.
-    pub(super) fn replay_forced(&mut self, forced: [Option<Forced>; FORCED]) {
+    /// their own that no document redefines. `rows`: an alignment's, whose boxes have no known size, and whether
+    /// one follows the last break.
+    pub(super) fn replay_forced(&mut self, forced: [Option<Forced>; FORCED], rows: Option<bool>) {
         use crate::engine::builtins::{BoxCmd, ModeCmd, Typeset};
         let span = self.position_span();
         let own = |m: &mut Self, name: &str, p: Primitive| {
@@ -1068,14 +1069,25 @@ impl Machine<'_> {
         let penalty = own(self, "\u{2}adjust penalty", Primitive::Typeset(Typeset::Number));
         let vbox = own(self, "\u{2}adjust vbox", Primitive::Mode(ModeCmd::Box(BoxCmd::VBox)));
         let chr = |c: char, cat: Catcode| Token::new(Tok::Chr(c, cat), span);
+        let between = match rows {
+            None => vec![vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)],
+            Some(_) => vec![own(self, "\u{2}rows", Primitive::Mode(ModeCmd::Vertical(Material::Rows { boxed: true })))],
+        };
         let mut text = Vec::new();
         for (p, boxed) in forced.into_iter().flatten().flat_map(Forced::breaks) {
             if boxed {
-                text.extend([vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)]);
+                text.extend_from_slice(&between);
             }
             text.push(penalty);
             text.extend(p.to_string().chars().map(|c| chr(c, Catcode::Other)));
             text.push(chr(' ', Catcode::Space));
+        }
+        match rows {
+            Some(true) => text.extend(between),
+            Some(false) => {
+                text.push(own(self, "\u{2}marks", Primitive::Mode(ModeCmd::Vertical(Material::Rows { boxed: false }))));
+            }
+            None => {}
         }
         self.push_tokens(std::rc::Rc::from(text));
     }

@@ -652,7 +652,9 @@ fn globals(text: &str) -> Option<Vec<(String, bool)>> {
     let at = |j: usize| t.get(j).map(String::as_str);
     let before = |j: usize| (j > 0).then(|| t[j - 1].as_str());
     let mut names = Vec::new();
+    let mut scopes = Scopes::default();
     for k in 0..t.len() {
+        scopes.enter(&t, k);
         let field = matches!(before(k), Some("." | ":"));
         match t[k].as_str() {
             "\"_G" | "_ENV" => return None,
@@ -681,7 +683,7 @@ fn globals(text: &str) -> Option<Vec<(String, bool)>> {
             }
             _ => {}
         }
-        if !is_name(&t[k]) {
+        if !is_name(&t[k]) || scopes.holds(&t[k]) {
             continue;
         }
         // The first name of a list `a, b =`.
@@ -710,6 +712,68 @@ fn globals(text: &str) -> Option<Vec<(String, bool)>> {
         }
     }
     Some(names)
+}
+
+/// The local names of Lua text where a walk over its tokens stands (Lua manual § 3.5).
+#[derive(Default)]
+struct Scopes<'t> {
+    /// Per open block, innermost last. The chunk's own come first.
+    open: Vec<Vec<&'t str>>,
+    /// Names whose scope begins at a later token: a function's parameters, a loop's variables with their `do`, and
+    /// `local f = function … end`, whose text still reads the global `f`.
+    later: Vec<(usize, &'t str)>,
+}
+
+impl<'t> Scopes<'t> {
+    fn holds(&self, name: &str) -> bool {
+        self.open.iter().flatten().any(|n| *n == name)
+    }
+
+    /// Walks onto token `k` of `t`.
+    fn enter(&mut self, t: &'t [String], k: usize) {
+        if self.open.is_empty() {
+            self.open.push(Vec::new());
+        }
+        let from = |k: usize, stop: &[&str]| t[k..].iter().position(|s| stop.contains(&s.as_str())).map(|n| k + n);
+        let field = k > 0 && matches!(t[k - 1].as_str(), "." | ":");
+        let function = k > 0 && t[k] == "(" && self.later.iter().any(|&(at, name)| at == k && name.is_empty());
+        match t[k].as_str() {
+            _ if field => {}
+            "end" | "until" | "elseif" | "else" if self.open.len() > 1 => _ = self.open.pop(),
+            // The empty name marks where the parameters begin.
+            "function" => self.later.extend(from(k, &["("]).map(|at| (at, ""))),
+            "for" => {
+                let (names, at) = (from(k, &["in", "="]), from(k, &["do"]));
+                if let (Some(end), Some(at)) = (names, at) {
+                    self.later.extend(t[k + 1..end].iter().map(|n| (at, n.as_str())));
+                }
+            }
+            "local" if t.get(k + 1).is_some_and(|s| s != "function") => {
+                let end = t[k + 1..].iter().position(|s| !super::is_name(s) && s != ",").map_or(t.len(), |n| k + 1 + n);
+                // A list without `=` runs into the next statement's first name.
+                let end = (k + 2..end).find(|&j| t[j] != "," && t[j - 1] != ",").unwrap_or(end);
+                let given = t.get(end).is_some_and(|s| s == "=") && t.get(end + 1).is_some_and(|s| s == "function");
+                let at = if given { super::block_end(t, end + 1).unwrap_or(t.len()) } else { end };
+                self.later.extend(t[k + 1..end].iter().map(|n| (at, n.as_str())));
+            }
+            "local" => self.later.extend(t.get(k + 2).map(|n| (k + 2, n.as_str()))),
+            _ => {}
+        }
+        if function || !field && matches!(t[k].as_str(), "do" | "then" | "else" | "repeat") {
+            self.open.push(Vec::new());
+        }
+        if function {
+            let end = from(k, &[")"]).unwrap_or(t.len());
+            self.later.extend(t[k + 1..end].iter().map(|n| (k, n.as_str())));
+        }
+        let scope = self.open.last_mut().expect("the chunk's");
+        self.later.retain(|&(at, name)| {
+            if at == k && super::is_name(name) {
+                scope.push(name);
+            }
+            at > k
+        });
+    }
 }
 
 /// How many arguments the call whose `(` is at `open` passes.
@@ -1566,14 +1630,15 @@ fn scan_argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
 }
 
 /// The general text the input holds, expanded if `expand`.
-fn general_text(m: &mut Machine, expand: bool) -> Vec<Token> {
+pub(super) fn general_text(m: &mut Machine, expand: bool) -> Vec<Token> {
     let body = m.read_general_text();
     if expand { m.expand_tokens(Rc::from(body)) } else { body }
 }
 
 fn text_value(m: &mut Machine, lua: &State, body: &[Token]) -> R<MultiValue> {
     // Comparing unknown text is a test with two outcomes.
-    match m.text_known(body) {
+    let body = super::without_par(m, body);
+    match m.text_known(&body) {
         Some(text) => ret(lua, text),
         None => ret(lua, marker(lua)?),
     }
@@ -1734,7 +1799,8 @@ fn get_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     let sym = run.m.intern(&name);
     match run.m.env.meaning(sym) {
         Meaning::Macro(d) if d.parameter_text.items.is_empty() => {
-            let text = run.m.text_known(&d.replacement_text);
+            let body = super::without_par(run.m, &d.replacement_text);
+            let text = run.m.text_known(&body);
             ret(lua, known(lua, text)?)
         }
         Meaning::Macro(_) | Meaning::Unknown => unknown(lua),
@@ -2443,6 +2509,14 @@ mod tests {
                 .all(|(n, _)| n == "x")
         );
         assert!(names("if n == 1 then end").is_empty());
+        // luatexbase.sty: a chunk that stopped made `package` unknown, a parameter of its function, and with it `require`.
+        assert!(names("local f = function(n, package) if n then package = 1 else n = 2 end end").is_empty());
+        assert!(names("local a, b a = 1 for i, v in g() do v = 1 end local function h() b = 2 end").is_empty());
+        let global = [("n".to_string(), true)];
+        assert_eq!(names("do local n = 1 end n = 2"), global, "past its block");
+        assert_eq!(names("local n = function() n = 1 end"), global, "not yet its own");
+        assert_eq!(names("local f = function(m) end n = 1"), global);
+        assert_eq!(names("local m n = 1"), global);
         assert_eq!(names("c = c or {}"), [("c".to_string(), false)], "a set value stays");
     }
 }

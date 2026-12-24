@@ -483,7 +483,7 @@ impl<'a> Machine<'a> {
                             (mouth.digit.take(), mouth.number.take()),
                         )),
                         None => {
-                            load = *pos == 0 && eof.is_empty();
+                            load = *pos == 0 && eof.is_empty() && !mouth.ending();
                             eof.get(*pos).copied().inspect(|_| *pos += 1).map(|t| (t, None, (None, None)))
                         }
                     };
@@ -492,8 +492,8 @@ impl<'a> Machine<'a> {
                         self.last_file = None;
                         return Some(t);
                     }
-                    // etex.ch: `\everyeof` is read as the pseudo file ends, so the
-                    // value its own text set counts.
+                    // etex.ch § 362: `\everyeof` is read as the pseudo file ends, so the
+                    // value its own text set counts. `\endinput` skips it.
                     if load {
                         let sym = self.intern("everyeof");
                         if let crate::engine::value::Value::Toks(toks) = self.env.value(sym)

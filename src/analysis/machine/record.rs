@@ -295,7 +295,7 @@ impl<'a> Machine<'a> {
             self.mark_skip();
         }
         // TeX's message about text a cut left after its `\unknown` is unknown: that text may have been taken as arguments.
-        if severity == Severity::Warning && self.after_cut() {
+        if severity == Severity::Warning && self.behind_cut() {
             severity = Severity::Imprecision;
         }
         // An engine error after an approximation elsewhere on the path may have no part in it, so it is said as a possible
@@ -318,7 +318,7 @@ impl<'a> Machine<'a> {
             // path that approximated since the paths parted, [`Machine::certain_error`] judges it a possible error, not TeX's.
             Some((_, text))
                 if self.scratch.approximations != self.scratch.approximations_at_command
-                    || self.after_cut()
+                    || self.behind_cut()
                     || self.approximated =>
             {
                 severity = Severity::Unsupported;
