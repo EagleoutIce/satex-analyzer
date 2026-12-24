@@ -279,10 +279,11 @@ fn write_over(path: &str, at: Span, width: u32, with: &str) -> Vec<Edit> {
     }]
 }
 
-/// The column after the control word at `col`.
+/// The column after the control word at `col`, or after the one active character there (`~`).
 fn command_end(line: &[char], col: u32) -> u32 {
     let mut end = col as usize;
-    while line.get(end).is_some_and(|c| c.is_alphabetic()) {
+    let word = end.checked_sub(1).and_then(|at| line.get(at)) == Some(&'\\');
+    while word && line.get(end).is_some_and(|c| c.is_alphabetic()) {
         end += 1;
     }
     end as u32 + 1

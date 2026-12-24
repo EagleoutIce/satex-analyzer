@@ -78,11 +78,11 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ("raised-error", doc(article("", "$\\left( {a \\right)$"))),
         ("already-defined", doc(article("\\newcommand{\\foo}[1]{(#1)}\n\\newcommand{\\foo}[1]{ (#1) }\n", "\\foo{x}"))),
         ("not-defined", doc(article("\\renewcommand*{\\foo}{a}\n", "\\foo"))),
-        ("stray-italic-correction", doc(article("", "a \\textit{word\\/}. More."))),
+        ("stray-italic-correction", doc(article("", "a \\textit{word\\/\\/} more."))),
         ("zero-italic-correction", doc(article("", "a \\textrm{word\\/} more."))),
         ("itemize-numbered", doc(article("", "\\begin{itemize}\n\\item[1.] a\n\\item[2.] b\n\\end{itemize}"))),
         ("math-shift-dollars", doc(article("", "Display $$a+b$$ here."))),
-        ("redundant-package-load", doc(article("\\usepackage{array}\n\\usepackage{tabularx}\n", "x"))),
+        ("redundant-package-load", doc(article("\\usepackage{tabularx}\n\\usepackage{array}\n", "x"))),
         ("duplicate-package", doc(article("\\usepackage{graphicx}\n\\usepackage{graphicx}\n", "x"))),
         ("pdf-string-drops", doc(article("\\usepackage{hyperref}\n", "\\section{The $\\alpha$ case}\nx"))),
         (
@@ -97,7 +97,6 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ("stray-space", doc(article("\\newcommand{\\spc}{\n  word}\n", "A \\spc\\ B"))),
         ("long-without-arguments", doc(article("\\long\\def\\a{one}\n", "\\a"))),
         ("graphic-without-alt", described),
-        ("pdfua-without-title", tagged("lang=en,pdfstandard=ua-2,tagging=on", duck)),
         ("tagging-without-language", tagged("tagging=on", duck)),
         ("tagging-testphase", tagged("lang=en,testphase=phase-III", "x")),
     ]
@@ -309,5 +308,36 @@ fn a_fix_that_does_not_help_is_undone() {
         assert_eq!(outcome.skipped.len(), 1 - applied, "{text}");
         assert!(outcome.skipped.iter().all(|s| s.why.starts_with("was undone")), "{text}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: the `$` TeX inserts before a `\sum` in text also covers a `\frac` after it, whose errors show only once
+/// `\sum` is a formula. That fix is good if the uncovered errors get fixed too, and is undone if nothing fixes them.
+/// Pins both left as they were, since one error became two (2026-12-24).
+#[test]
+fn a_fix_may_uncover_errors_only_if_they_get_fixed() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-fix-uncovers"));
+    let files = doc(article("", "\\sum here, \\frac{1}{2} too."));
+    files.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
+    let path = dir.join("doc.tex");
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let main = path.to_str().unwrap();
+    let error = |r: &Record| r["severity"] == "error";
+    let first = |r: &Record| error(r) && r["line"] == 3 && r["col"] == 1;
+    let run = |select: &dyn Fn(&Record) -> bool| {
+        let found = satex::linter::lint(&Machine::analyze(&files[0].1, Some(&path), &cfg));
+        assert!(found.iter().any(first), "no error at \\sum");
+        apply::fixpoint(main, &cfg, found, select, true)
+    };
+    let all = run(&error);
+    let text = &all.changed.values().next().expect("a change").1;
+    assert!(text.contains("\\(\\sum\\) here, \\(\\frac{1}{2}\\) too."), "{text}");
+    assert!(all.remaining.is_empty());
+    let one = run(&first);
+    assert_eq!((one.applied, one.changed.len(), one.remaining.len()), (0, 0, 1));
+    assert!(one.skipped.iter().any(|s| s.why.starts_with("was undone") && s.why.ends_with("more")));
     let _ = std::fs::remove_dir_all(&dir);
 }

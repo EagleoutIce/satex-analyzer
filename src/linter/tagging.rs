@@ -118,11 +118,10 @@ document property `hyperref/pdftitle`.  With tagging on, latex-lab's title
 code fills that property from `\\title{…}`. Without it, only
 `\\hypersetup{pdftitle={…}}` does.  The run ended with the property empty.
 
-Fix with `\\title{…}` under tagging, or `\\hypersetup{pdftitle={…}}`.  Where
-`\\title` is there but latex-lab's title code did not take it, the fix writes
-`\\title[pdftitle={…}]{…}` from the title as the run rendered it.",
+Fix with `\\title{…}` under tagging, or `\\hypersetup{pdftitle={…}}`, also
+where the document defines a `\\title` of its own.",
         references: &[Ref { source: Source::PdfUa, at: "06" }, Ref { source: Source::LatexLab, at: "latex-lab-title" }],
-        fixes: &[Applicability::Safe],
+        fixes: &[],
         engines: &[],
         run: pdfua_without_title,
     },
@@ -416,45 +415,17 @@ fn pdfua_without_title(report: &mut Report) {
         return;
     }
     let Some(at) = metadata_call(report) else { return };
-    // latex-lab's title code takes `[pdftitle=…]`: the fix writes the title there
     let title = a.metadata.iter().find(|m| m.field == "title");
-    let call = title.and_then(|_| title_call(report));
-    let edits = match (call, title) {
-        (Some(span), Some(m)) if crate::analysis::machine::loaded(a, "latex-lab-testphase-title") => {
-            title_edit(report, span, &m.text)
-        }
-        _ => None,
-    };
     let message = match title {
         Some(_) => format!("{ua} needs a document title, and the PDF gets none: the `\\title` did not reach it"),
         None => format!("{ua} needs a document title, and the PDF gets none: the document has no `\\title`"),
     };
-    let description = match (edits.is_some(), title.is_some()) {
-        (true, _) => "write the title as `\\title[pdftitle={…}]`",
-        (false, false) if t.active() => "add `\\title{…}`, which tagging writes to the PDF",
-        (false, _) => "set it with `\\hypersetup{pdftitle={…}}`",
+    // No edit: latex-lab takes the title of its own `\title` by itself, and another one reads no `[pdftitle=…]`.
+    let fix = match title {
+        None if t.active() => "add `\\title{…}`, which tagging writes to the PDF",
+        _ => "set it with `\\hypersetup{pdftitle={…}}`",
     };
-    let applicability = if edits.is_some() { Applicability::Safe } else { Applicability::Unsafe };
-    report.add_fix(at, "DocumentMetadata", message, Fix::new(description, applicability, edits));
-}
-
-/// The `\title{…}` the main file wrote, without options.
-fn title_call(report: &Report) -> Option<Span> {
-    let a = report.analysis();
-    let sym = a.interner.lookup("title")?;
-    a.facts.expansions.iter().find(|e| e.name == sym && e.span.file == a.main_file).map(|e| e.span)
-}
-
-/// `\title{X}` written `\title[pdftitle={X}]{X}`, with `X` as the run rendered it, braced.
-/// `None` when the call has options already.
-fn title_edit(report: &Report, span: Span, title: &str) -> Option<Vec<Edit>> {
-    let edits = report.edits();
-    let (path, _, mut scan, cs) = edits.command(span)?;
-    if scan.name(&cs)? != "title" || scan.optional().is_some() || title.contains(['{', '}', '\\', '%', '#']) {
-        return None;
-    }
-    let at = cs.end;
-    Some(vec![insert(path, at, format!("[pdftitle={{{title}}}]"))])
+    report.add(at, "DocumentMetadata", message, Some(fix.to_string()));
 }
 
 /// Where `\DocumentMetadata` was called, in run order.

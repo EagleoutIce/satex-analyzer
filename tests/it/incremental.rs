@@ -4036,10 +4036,11 @@ fn an_edited_package_probes_only_what_the_edit_reaches() {
     let own: String =
         (0..COMMANDS).map(|n| format!("\\newcommand\\cm{}[1]{{\\textbf{{#1}}}}\n", (b'a' + n as u8) as char)).collect();
     let text = format!(
-        "\\NeedsTeXFormat{{LaTeX2e}}\n\\ProvidesPackage{{edited}}\n{own}\\newcommand\\low[1]{{#1}}\n\
-         \\newcommand\\high[1]{{\\low{{#1}}}}\n\\newcommand\\opt[2][x]{{#1#2}}\n\\endinput\n"
+        "\\NeedsTeXFormat{{LaTeX2e}}\n\\ProvidesPackage{{edited}}\n\\newcommand\\opt[2][x]{{#1#2}}\n{own}\
+         \\newcommand\\low[1]{{#1}}\n\\newcommand\\high[1]{{\\low{{#1}}}}\n\\endinput\n"
     );
-    // the edit, and the commands it reaches
+    // The edit, and the commands it reaches. The last `\newcommand` stays: what it leaves in LaTeX's scratch names
+    // (`\@let@token`) counts as read by any command that sets them anew.
     let edits: [(&str, &str, &[&str]); 5] = [
         ("\\cmc[1]{\\textbf", "\\cmc[1]{\\textit", &["cmc"]),
         ("\\low[1]{#1}", "\\low[1]{\\nosuchthing #1}", &["low", "high"]),

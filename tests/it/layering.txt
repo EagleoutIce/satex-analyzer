@@ -45,7 +45,6 @@ engine/exec/io.rs analysis
 engine/exec/io.rs project
 engine/exec/registers.rs analysis
 engine/exec/tests.rs analysis
-engine/exec/tests.rs plugins
 engine/exec/texts.rs analysis
 engine/hyph.rs analysis
 engine/linebreak.rs analysis
@@ -65,7 +64,6 @@ engine/source.rs project
 engine/tfm.rs project
 engine/ucommands.rs analysis
 engine/umath.rs analysis
-lsp/handlers.rs cli
 lsp/mod.rs cli
 plugins/format/mod.rs cli
 plugins/format/mod.rs queries

@@ -22,7 +22,7 @@ const MAX_UNDONE: usize = 16;
 /// One finding's fix, as its record carries it.
 #[derive(Clone)]
 struct Planned {
-    /// Errors, then correctness warnings, then other warnings, then the rest: the gravest goes alone.
+    /// Errors (0), then correctness warnings, then other warnings, then the rest: the gravest goes alone.
     rank: u8,
     code: String,
     place: String,
@@ -91,6 +91,7 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
 }
 
 /// A fix left out: its edits overlap one applied before it, or applying it did not help.
+#[derive(Clone)]
 pub struct Skipped {
     pub code: String,
     pub place: String,
@@ -245,6 +246,39 @@ pub struct Outcome {
     pub open: [usize; 2],
 }
 
+/// How far [`fixpoint`] has come.
+#[derive(Clone)]
+struct State {
+    texts: BTreeMap<String, String>,
+    /// All findings of `texts`.
+    found: Vec<Record>,
+    applied: usize,
+    rounds: usize,
+    skipped: Vec<Skipped>,
+    refused: std::collections::BTreeSet<Identity>,
+}
+
+impl State {
+    /// Leave `fix` out from here on, for the errors it added or the finding it left.
+    fn refuse(&mut self, fix: Planned, more: usize) {
+        self.refused.insert(identity(&fix, &self.texts));
+        let why = match more {
+            0 => "was undone: its finding stays".to_string(),
+            n => format!("was undone: {} more", crate::util::plural(n, "error")),
+        };
+        self.skipped.push(Skipped { code: fix.code, place: fix.place, why });
+    }
+
+    /// Go back to `before`, without the `fix` that was tried there. A file first edited since keeps its original.
+    fn roll_back(&mut self, (mut before, fix): (State, Planned), originals: &BTreeMap<String, String>) {
+        for (path, text) in originals {
+            before.texts.entry(path.clone()).or_insert_with(|| text.clone());
+        }
+        before.refuse(fix, errors(&self.found).saturating_sub(errors(&before.found)));
+        *self = before;
+    }
+}
+
 /// Fix and re-analyze until no fix applies, none changes anything, or
 /// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `found` all of its findings.
 /// `select` keeps those to fix.
@@ -252,69 +286,83 @@ pub struct Outcome {
 /// A round stands only if each of its fixes removed its finding and the document has no more errors than before.
 /// Else its text goes back and the fixes at fault are out, or, with none known, fewer of them go in together: each
 /// holds for the text before the round, not for the others' results (one deletes a `\label` another's `\ref` names).
+///
+/// An error can hide others: the `$` TeX inserts before a `\sum` in text also covers a `\frac` after it. So an error's
+/// fix that removed it stands on trial with more errors, until later rounds bring them back down. If they do not,
+/// everything since goes back with it.
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
-    mut found: Vec<Record>,
+    found: Vec<Record>,
     select: &dyn Fn(&Record) -> bool,
     unsafe_fixes: bool,
 ) -> Outcome {
-    let mut texts: BTreeMap<String, String> = BTreeMap::new();
+    let mut now = State {
+        texts: BTreeMap::new(),
+        found,
+        applied: 0,
+        rounds: 0,
+        skipped: Vec::new(),
+        refused: Default::default(),
+    };
     let mut originals: BTreeMap<String, String> = BTreeMap::new();
-    let (mut applied, mut rounds, mut undone) = (0, 0, 0);
-    let mut skipped = Vec::new();
-    let mut refused: std::collections::BTreeSet<Identity> = Default::default();
+    let mut undone = 0;
+    // The fix on trial, with the state before it.
+    let mut trial: Option<(State, Planned)> = None;
     let open =
         |found: &[Record], all: bool| planned(&found.iter().filter(|r| select(r)).cloned().collect::<Vec<_>>(), all);
-    'rounds: while rounds < MAX_ROUNDS {
-        let mut fixes = open(&found, unsafe_fixes);
+    'rounds: while now.rounds < MAX_ROUNDS && undone < MAX_UNDONE {
+        let mut fixes = open(&now.found, unsafe_fixes);
         for edit in fixes.iter().flat_map(|fix| &fix.edits) {
             if !originals.contains_key(&edit.path)
                 && let Ok(text) = crate::project::overlay::read_to_string(Path::new(&edit.path))
             {
                 originals.insert(edit.path.clone(), text.clone());
-                texts.insert(edit.path.clone(), text);
+                now.texts.insert(edit.path.clone(), text);
             }
         }
-        fixes.retain(|fix| !refused.contains(&identity(fix, &texts)));
+        fixes.retain(|fix| !now.refused.contains(&identity(fix, &now.texts)));
         if fixes.is_empty() {
-            break;
+            let Some(failed) = trial.take() else { break };
+            now.roll_back(failed, &originals);
+            undone += 1;
+            continue;
         }
-        rounds += 1;
-        let before = texts.clone();
+        now.rounds += 1;
+        let before = now.texts.clone();
         loop {
             let mut put_off = Vec::new();
-            let mut done = apply_round(&mut texts, std::mem::take(&mut fixes), &mut put_off);
-            if done.is_empty() || texts == before {
+            let mut done = apply_round(&mut now.texts, std::mem::take(&mut fixes), &mut put_off);
+            if done.is_empty() || now.texts == before {
                 break 'rounds;
             }
-            let Some(next) = analyze(main, cfg, &texts) else {
-                texts = before;
+            let Some(next) = analyze(main, cfg, &now.texts) else {
+                now.texts = before;
                 break 'rounds;
             };
-            let stays = outlived(&next, &done, [&before, &texts]);
-            let more = errors(&next).saturating_sub(errors(&found));
-            if more == 0 && !stays.contains(&true) && (done.len() == 1 || !new_errors(&found, &next)) {
-                applied += done.len();
-                skipped.append(&mut put_off);
-                found = next;
+            let stays = outlived(&next, &done, [&before, &now.texts]);
+            let more = errors(&next).saturating_sub(errors(&now.found));
+            let alone = done.len() == 1;
+            let uncovers = more > 0 && alone && done[0].rank == 0 && trial.is_none();
+            if !stays.contains(&true) && (uncovers || more == 0 && (alone || !new_errors(&now.found, &next))) {
+                if uncovers {
+                    trial = Some((State { texts: before, ..now.clone() }, done[0].clone()));
+                }
+                now.applied += done.len();
+                now.skipped.append(&mut put_off);
+                now.found = next;
+                trial = trial.filter(|(start, _)| errors(&now.found) > errors(&start.found));
                 break;
             }
-            texts = before.clone();
+            now.texts = before.clone();
             undone += 1;
-            let alone = done.len() == 1;
             let mut stays = stays.into_iter();
             // With errors more, whose fault a finding left is stays open.
             let (out, kept): (Vec<Planned>, Vec<Planned>) =
                 done.drain(..).partition(|_| stays.next() == Some(true) && more == 0 || alone);
             let refuse = !out.is_empty();
             for fix in out {
-                refused.insert(identity(&fix, &before));
-                let why = match more {
-                    0 => "was undone: its finding stays".to_string(),
-                    n => format!("was undone: {} more", crate::util::plural(n, "error")),
-                };
-                skipped.push(Skipped { code: fix.code, place: fix.place, why });
+                now.refuse(fix, more);
             }
             fixes = kept;
             if !refuse {
@@ -328,7 +376,11 @@ pub fn fixpoint(
             }
         }
     }
+    if let Some(failed) = trial {
+        now.roll_back(failed, &originals);
+    }
     crate::project::overlay::clear();
+    let State { texts, found, applied, rounds, skipped, refused } = now;
     let open =
         [false, true].map(|all| open(&found, all).iter().filter(|f| !refused.contains(&identity(f, &texts))).count());
     let changed = texts

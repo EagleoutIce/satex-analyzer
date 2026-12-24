@@ -15,7 +15,7 @@ We use tools, e.g.\\ hammers and saws, as section~\\ref{sec:intro} says.
 It came from NASA\\@. Then we went on.
 \\LaTeX{} is nice, and so is \\TeX{} here.
 A note (see below) and more text (see above) too.
-A word\\footnote{A note.} after, and a tie~here.
+A word\\footnote{A note.} after, and a tie~here too.
 \\fbox{\\TeX{} file} in a box.
 \\end{document}
 ";
@@ -44,7 +44,9 @@ fn found(analysis: &Analysis, code: &str) -> Vec<Record> {
     satex::linter::lint(analysis).into_iter().filter(|r| r["code"] == code && r["origin"] == "document").collect()
 }
 
-/// The clean text raises none of the rules, so a finding below is the mistake's alone.
+/// The clean text raises none of the rules, so a finding below is the mistake's alone. Bug pinned: the word after a
+/// `~` was read as a command's name, so the space behind `tie~here` stood beside the tie, and its safe fix joined two
+/// words.
 #[test]
 fn the_clean_document_raises_no_spacing_finding() {
     if !crate::support::installed() {
