@@ -3108,9 +3108,9 @@ impl Machine<'_> {
             if !same {
                 return Err(format!("content changed: {path}"));
             }
-            // Served, the segment stands for a read of the build's own text it stamped: that
-            // changes between the build's runs, and a run resuming past here holds only while it does.
-            if crate::project::overlay::holds(Path::new(&path)) {
+            // Served, the segment stands for the read of each text it stamped: a run resuming past here
+            // holds only while they do. What was only asked of a file is noted as it is asked.
+            if !path.ends_with([ONLY_SIZE, ONLY_DATE]) {
                 crate::project::overlay::noted(Path::new(&path));
             }
         }

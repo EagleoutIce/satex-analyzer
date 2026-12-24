@@ -1,5 +1,5 @@
-//! Document caches: a run's whole [`Analysis`], one file per document (a run under other
-//! settings or of an edited text replaces it). It is served again while the document's text,
+//! Document caches: a run's whole [`Analysis`], one file per document and settings (a run of an
+//! edited text replaces it). It is served again while the document's text,
 //! the settings, the installation's trees and every file the run read or looked for are
 //! unchanged. A served run executes nothing. A build cut by `limits.seconds` between runs is
 //! kept with the files its next run reads, and the next process goes on from there.
@@ -73,14 +73,15 @@ fn own_name(name: &str) -> bool {
     name.starts_with("document-") && name.ends_with(".postcard")
 }
 
-/// `document-⟨file name⟩-⟨hash of the whole path⟩.postcard`: one per document, named so a listing can say which.
-/// Each file docstrip makes of a `.dtx` (`load.product`) is a document of its own.
-fn file_for(dir: &Path, absolute: Option<&Path>, product: &str) -> PathBuf {
+/// `document-⟨file name⟩-⟨hash of the whole path and the settings⟩.postcard`: one per document and settings, so a
+/// query and a lint keep their runs beside each other, named so a listing can say which. Each file docstrip
+/// makes of a `.dtx` (`load.product`) is a document of its own.
+fn file_for(dir: &Path, absolute: Option<&Path>, product: &str, settings: u64) -> PathBuf {
     let name = absolute.and_then(Path::file_name).map_or("text".into(), |n| n.to_string_lossy());
     let name = if product.is_empty() { name.into_owned() } else { format!("{name}-{product}") };
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
     let mut hash = Digest::new();
-    hash.put(&absolute);
+    hash.put(&(&absolute, settings));
     if !product.is_empty() {
         hash.put(&product);
     }
@@ -144,9 +145,9 @@ pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
 /// server's rule, `lsp::output_fresh`). Not set, every edit makes a run.
 pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 
-/// The cache directory and the key a run of `source` at `path` is stored under, which leaves
-/// the text out. `None`: nothing is served or stored.
-fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Option<PathBuf>, Digest)> {
+/// The cache directory, the document's path, the key of the settings, and the whole key a run of `source` at
+/// `path` is stored under, which leaves the text out. `None`: nothing is served or stored.
+fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Option<PathBuf>, u64, Digest)> {
     use crate::project::overlay;
     // `satex cache build` prepares packages; another run's files in the overlay
     // (`lint --fix`, the language server) are no input a key holds. `--stats`
@@ -163,13 +164,14 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
         VERSION,
         format::cache_key(),
         &absolute,
-        std::env::current_dir().ok(),
+        // Only a text without a file, or one named from here, is run from here.
+        path.is_none_or(Path::is_relative).then(|| std::env::current_dir().ok()),
         crate::caches::ambient(),
         &settings,
     ));
     // The project around it: build files, plugin discovery, magic comments.
     key.put(&crate::analysis::machine::setup_key(cfg, source, path.unwrap_or(Path::new(""))));
-    Some((dir, absolute, key))
+    Some((dir, absolute, format::digest(settings.as_bytes()), key))
 }
 
 /// What a caller keeps of a run of a text without a file, in place of the run: a verdict of
@@ -189,7 +191,7 @@ impl Kept {
         source: &str,
         cfg: &Config,
     ) -> Result<(T, Vec<Read>), Option<Kept>> {
-        let Some((dir, _, mut key)) = slot(source, None, cfg) else { return Err(None) };
+        let Some((dir, .., mut key)) = slot(source, None, cfg) else { return Err(None) };
         key.put(source);
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
@@ -288,12 +290,11 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     if crate::project::overlay::recording() {
         return Lookup::Off;
     }
-    let Some((dir, absolute, key)) = slot(source, path, cfg) else { return Lookup::Off };
+    let Some((dir, absolute, run, key)) = slot(source, path, cfg) else { return Lookup::Off };
     crate::util::progress::phase("looking up the stored run");
     let mut text = Digest::new();
     text.put(source);
-    // One file per document: an edit or another setting replaces it.
-    let file = file_for(&dir, absolute.as_deref(), &cfg.load.product);
+    let file = file_for(&dir, absolute.as_deref(), &cfg.load.product, run);
     let mut pending = None;
     if !cfg.cache.rebuild && !cfg.cache.index.refresh {
         match serve(&file, (key.0, text.0), cfg, path.is_some()) {
@@ -503,15 +504,22 @@ fn kept_text(path: &Path, reads: &[Read]) -> Option<String> {
 }
 
 /// What `analysis` stands on outside the overlay: the reads [`crate::project::overlay::record`]
-/// logged, found and absent files alike, and every file it opened, those a package cache served
-/// included. It stands while each [`Read::holds`].
+/// logged, found and absent files alike, and every file a cache served it. Of one no log names, the text now
+/// is the text served unless the file changed since the run began: then the read is one that never holds.
 pub(crate) fn reads_of(analysis: &Analysis, mut reads: Vec<Read>) -> Vec<Read> {
-    for file in &analysis.files {
-        let path = Path::new(&file.path);
-        if path.is_file() && !crate::project::overlay::holds(path) {
-            reads.push(Read::of(path));
-        }
-    }
+    let logged: crate::fixed::HashSet<&Path> = reads.iter().filter(|r| r.text()).map(|r| r.path.as_path()).collect();
+    let files = analysis.files.iter().map(|f| Path::new(&f.path)).filter(|p| !logged.contains(p));
+    let served: Vec<Read> = files
+        .filter(|path| path.is_file() && !crate::project::overlay::holds(path))
+        .map(|path| {
+            let mut read = Read::of(path);
+            if analysis.started.is_some_and(|start| crate::util::stamp::changed_since(path, start)) {
+                read.print = !read.print;
+            }
+            read
+        })
+        .collect();
+    reads.extend(served);
     distinct(&mut reads);
     reads
 }

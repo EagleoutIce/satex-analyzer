@@ -211,22 +211,28 @@ pub fn catalogue_of(path: &Path) -> Option<Arc<Catalogue>> {
     path.ancestors().find_map(catalogue)
 }
 
-/// The catalogue in `base`'s `tlpkg/texlive.tlpdb`, read once.
+/// The catalogue in `base`'s `tlpkg/texlive.tlpdb`, read once per state of that file.
 fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
-    static READ: Mutex<Option<HashMap<PathBuf, Option<Arc<Catalogue>>>>> = Mutex::new(None);
+    /// The file's fingerprint, and what it held.
+    type Known = (u64, Option<Arc<Catalogue>>);
+    static READ: Mutex<Option<HashMap<PathBuf, Known>>> = Mutex::new(None);
+    let print = crate::project::overlay::fingerprint(&base.join("tlpkg/texlive.tlpdb"));
     let mut read = READ.lock().ok()?;
     let read = read.get_or_insert_with(HashMap::new);
-    read.entry(base.to_path_buf())
-        .or_insert_with(|| {
-            let mut lines = HashMap::new();
-            for p in crate::tlver::tlpdb::read(base)?.into_iter().filter(|p| !p.shortdesc.is_empty()) {
-                for (_, file) in p.files {
-                    lines.entry(file).or_insert_with(|| p.shortdesc.clone());
-                }
+    if let Some((_, known)) = read.get(base).filter(|(then, _)| *then == print) {
+        return known.clone();
+    }
+    let made = (|| {
+        let mut lines = HashMap::new();
+        for p in crate::tlver::tlpdb::read(base)?.into_iter().filter(|p| !p.shortdesc.is_empty()) {
+            for (_, file) in p.files {
+                lines.entry(file).or_insert_with(|| p.shortdesc.clone());
             }
-            Some(Arc::new(Catalogue { base: base.to_path_buf(), lines }))
-        })
-        .clone()
+        }
+        Some(Arc::new(Catalogue { base: base.to_path_buf(), lines }))
+    })();
+    read.insert(base.to_path_buf(), (print, made.clone()));
+    made
 }
 
 /// The first sentence of a README's first paragraph of prose.

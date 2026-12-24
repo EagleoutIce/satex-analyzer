@@ -39,10 +39,12 @@ fn written(key: &str, cased: &BTreeMap<String, String>) -> String {
 /// A language file's declarations: each language's dialect, if any, and name.
 type Declared = Vec<(Option<String>, String)>;
 
-/// The `[dialect]{Language}` pairs a listings language file declares, read once per file.
+/// The `[dialect]{Language}` pairs a listings language file declares, read once per text.
 fn declared(path: &std::path::Path) -> Declared {
-    static READ: Mutex<BTreeMap<std::path::PathBuf, Declared>> = Mutex::new(BTreeMap::new());
-    if let Some(found) = READ.lock().ok().and_then(|r| r.get(path).cloned()) {
+    static READ: Mutex<BTreeMap<u64, Declared>> = Mutex::new(BTreeMap::new());
+    crate::project::overlay::noted(path);
+    let print = crate::project::overlay::fingerprint(path);
+    if let Some(found) = READ.lock().ok().and_then(|r| r.get(&print).cloned()) {
         return found;
     }
     let text = crate::project::overlay::read_to_string(path).unwrap_or_default();
@@ -64,7 +66,7 @@ fn declared(path: &std::path::Path) -> Declared {
         }
     }
     if let Ok(mut r) = READ.lock() {
-        r.insert(path.to_path_buf(), out.clone());
+        r.insert(print, out.clone());
     }
     out
 }

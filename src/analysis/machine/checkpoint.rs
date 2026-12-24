@@ -1855,6 +1855,7 @@ impl<'a> Checkpoints<'a> {
                 crate::util::progress::note!("satex: nothing the last run read changed ({} files)", self.log.len());
             }
             self.ran = (0, m.out.steps);
+            crate::project::overlay::served(&self.log);
             m.out.since = Some(super::Since { run: m.out.run, ..Default::default() });
             return self.concluded(m, id, source);
         }
@@ -2084,6 +2085,8 @@ impl<'a> Checkpoints<'a> {
                 None => self.log.extend(after),
             }
         }
+        // What stores this run holds it to the reads of the parts it took from earlier ones too.
+        crate::project::overlay::served(&self.log);
         laps.lap("end taken");
         self.steps = m.out.steps;
         // The project's files as this run read them: the next edit is told from them

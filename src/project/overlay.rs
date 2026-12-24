@@ -72,6 +72,11 @@ impl Read {
         self.asked == Asked::Text
     }
 
+    /// Whether it is of a build file, or one the run wrote: the run's own output.
+    fn own(&self) -> bool {
+        own(&self.path, self.asked)
+    }
+
     /// What a run finds now.
     fn found(&self) -> u64 {
         match self.asked {
@@ -154,9 +159,13 @@ impl Drop for Recorder {
     }
 }
 
-/// Logs `reads` where [`record`] logs: what a kept verdict served in its place read.
+/// Logs `reads` where [`record`] logs, those of files outside the build: what a kept verdict or the part of
+/// a run taken from an earlier one read, as it was found then.
 pub fn served(reads: &[Read]) {
-    OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.extend(reads.iter().cloned())));
+    if recording() {
+        let outside: Vec<Read> = reads.iter().filter(|r| !r.own()).cloned().collect();
+        OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.extend(outside)));
+    }
 }
 
 /// Stops [`record`]: what it logged.
@@ -173,15 +182,17 @@ pub fn aside<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+fn own(path: &Path, asked: Asked) -> bool {
+    asked == Asked::Own || !matches!(asked, Asked::Variable | Asked::Zone) && holds(path)
+}
+
 fn push(path: &Path, asked: Asked, print: impl FnOnce() -> u64) {
     let print = std::cell::LazyCell::new(print);
     let read = || Read { path: path.to_path_buf(), asked, print: *print };
-    // A build file, or one the run wrote, is the run's own output.
-    let own = || asked == Asked::Own || !matches!(asked, Asked::Variable | Asked::Zone) && holds(path);
-    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && own() {
+    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && own(path, asked) {
         OWN.set(true);
     }
-    if recording() && !own() {
+    if recording() && !own(path, asked) {
         OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
     }
 }

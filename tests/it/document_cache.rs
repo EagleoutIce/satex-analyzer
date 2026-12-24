@@ -726,8 +726,9 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One cache file per document: runs of its edited text, and runs under another setting, replace the
-/// entry, and the listing names the document. Before, each text and setting left its own file for good.
+/// One cache file per document and settings: runs of its edited text replace the entry, and the listing names
+/// the document. Bugs pinned: each text left its own file for good, and a query between two lints cost both
+/// their stored run.
 #[test]
 fn an_edited_document_keeps_one_entry() {
     if !installed() {
@@ -743,14 +744,17 @@ fn an_edited_document_keeps_one_entry() {
     let other = Config { record_arguments: !cfg.record_arguments, ..cfg.clone() };
     assert!(!served(&analyze(&doc, &text("three"), &other)));
     assert!(served(&analyze(&doc, &text("three"), &other)));
+    // Beside the first settings' run, not in its place: a query between two lints costs neither its run.
+    assert!(served(&analyze(&doc, &text("three"), &cfg)));
     let stored = satex::caches::document::stored(&dir.join("cache"));
     let documents: Vec<_> = stored.iter().map(|(document, ..)| document.clone()).collect();
-    assert_eq!(documents, [Some(std::path::absolute(&doc).expect("a path"))]);
+    let path = std::path::absolute(&doc).expect("a path");
+    assert_eq!(documents, [Some(path.clone()), Some(path)]);
     let name = stored[0].1.file_name().expect("a file").to_string_lossy().into_owned();
     assert!(name.starts_with("document-doc.tex-"), "{name}");
     // A second document gets its own.
     analyze(&dir.join("more.tex"), &text("four"), &cfg);
-    assert_eq!(satex::caches::document::stored(&dir.join("cache")).len(), 2);
+    assert_eq!(satex::caches::document::stored(&dir.join("cache")).len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1570,5 +1574,86 @@ fn a_file_written_again_under_its_old_time_has_another_print() {
     std::fs::write(&file, "\\def\\b{S}").unwrap();
     std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
     assert_ne!(first, satex::project::overlay::fingerprint(&file));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Intuition: a stored run stands on all it read, also in the parts it took from an earlier run: the states it
+/// resumed from, and the packages a cache served. Bug pinned: a resumed run logged only its own reads, so a file
+/// the preamble had looked for in vain came and the stored run was served without it. And a state behind a served
+/// package held no read of the files that package loads.
+#[test]
+fn a_run_built_on_earlier_parts_stands_on_their_reads() {
+    if !installed() {
+        return;
+    }
+    let dir = project("parts");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("outer.sty", "\\ProvidesPackage{outer}\\RequirePackage{inner}\n");
+    write("inner.sty", "\\ProvidesPackage{inner}\\newcommand\\zzold{}\n");
+    let lint = |last: &str| {
+        write(
+            "main.tex",
+            &format!(
+                "\\documentclass{{article}}\n\\usepackage{{outer}}\n\\InputIfFileExists{{late}}{{}}{{}}\n\\begin{{document}}\n\
+                 \\zzold\n\nA\n\n{last}\n\\end{{document}}\n"
+            ),
+        );
+        let mut cmd = crate::support::satex();
+        cmd.args(["--set", "limits.checkpoint_disk_steps=0", "-vv", "lint", "-f", "main.tex"]);
+        said(cmd.env("SATEX_CACHE", dir.join("cache")).current_dir(&dir))
+    };
+    lint("one");
+    let resumed = lint("two");
+    assert!(resumed.contains("resuming at"), "{resumed}");
+    write("late.tex", "\\zzlate\n");
+    assert!(lint("two").contains("zzlate"), "the file looked for in vain came");
+    // the states of a run whose packages all came from the cache
+    checkpoint_files(&dir).iter().for_each(|f| std::fs::remove_file(f).unwrap());
+    lint("three");
+    write("inner.sty", "\\ProvidesPackage{inner}\\newcommand\\zznew{}\n");
+    assert!(lint("four").contains("zzold"), "the package's file changed");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Intuition: what a run asks of the process is an input like a file. Bug pinned: Lua's `os.getenv` answered from
+/// the stored run whatever the variable was, and so did the search path of the bibliography.
+#[test]
+fn a_variable_a_run_asked_for_is_part_of_what_it_stands_on() {
+    if !installed() {
+        return;
+    }
+    let dir = project("variable");
+    let text = "\\documentclass{article}\n\\directlua{if os.getenv('ZZFLAG') then tex.print('\\string\\\\zzflagged') end}\n\
+                \\begin{document}x\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let lint = |flag: Option<&str>, other: &str| {
+        let mut cmd = crate::support::satex();
+        cmd.args(["--set", "engine=luatex", "-v", "lint", "-f", "main.tex"]).env("ZZOTHER", other);
+        flag.map(|f| cmd.env("ZZFLAG", f));
+        said(cmd.env("SATEX_CACHE", dir.join("cache")).current_dir(&dir))
+    };
+    assert!(!lint(None, "1").contains("zzflagged"));
+    assert!(lint(Some("1"), "1").contains("zzflagged"));
+    assert!(!lint(None, "1").contains("zzflagged"));
+    let served = lint(None, "2");
+    assert!(!served.contains("document cache not used"), "nothing asked for that variable: {served}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Intuition: a document is run from its own folder, wherever satex was started. Bug pinned: the folder satex
+/// was started in was part of the key, so a lint from the repository and one from the chapter ran it anew.
+#[test]
+fn a_stored_run_is_served_from_every_folder() {
+    let dir = project("folders");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\relax\\bye\n").unwrap();
+    let lint = |from: &Path, name: &str| {
+        let mut cmd = crate::support::satex();
+        cmd.args(["--no-packages", "--no-classes", "--set", "load.format=false", "-v", "lint", "-f", name]);
+        said(cmd.env("SATEX_CACHE", dir.join("cache")).current_dir(from))
+    };
+    assert!(lint(&dir, "main.tex").contains("document cache not used"));
+    let served = lint(&dir.join("sub"), "../main.tex");
+    assert!(!served.contains("document cache not used"), "{served}");
     let _ = std::fs::remove_dir_all(dir);
 }

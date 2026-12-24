@@ -1015,11 +1015,13 @@ pub(crate) use crate::engine::tex::uncommented_text as uncommented;
 /// The installation's index of what each file defines, built once and cached. The playground's bundle holds few
 /// packages, so it reads every installed name from `exports.tsv`, which the site build ships beside `ls-R`.
 pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
-    static INDEX: std::sync::Mutex<Option<(Vec<std::path::PathBuf>, std::sync::Arc<crate::caches::exports::Exports>)>> =
+    // By what the trees hold: a server outlives an installed package.
+    static INDEX: std::sync::Mutex<Option<(u64, std::sync::Arc<crate::caches::exports::Exports>)>> =
         std::sync::Mutex::new(None);
     let roots = &analysis.distribution.roots;
+    let id = crate::caches::distribution::index_id(roots);
     let mut held = INDEX.lock().ok()?;
-    if let Some((_, exports)) = held.as_ref().filter(|(r, _)| r == roots) {
+    if let Some((_, exports)) = held.as_ref().filter(|(held, _)| *held == id) {
         return Some(exports.clone());
     }
     let cfg = &analysis.settings;
@@ -1033,7 +1035,7 @@ pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::cache
             crate::caches::exports::Exports::of(roots, cache.as_deref(), &definers)
         }
     });
-    *held = Some((roots.clone(), exports.clone()));
+    *held = Some((id, exports.clone()));
     Some(exports)
 }
 

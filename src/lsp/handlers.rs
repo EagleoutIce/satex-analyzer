@@ -2651,7 +2651,7 @@ struct Installed {
 /// catalogue lines: built once per index of `roots`, so a keystroke only
 /// scores them.
 fn installed(roots: &[PathBuf], ext: &str) -> std::sync::Arc<Vec<Installed>> {
-    type Built = (Vec<PathBuf>, String, usize, std::sync::Arc<Vec<Installed>>);
+    type Built = (Vec<PathBuf>, String, u64, std::sync::Arc<Vec<Installed>>);
     static BUILT: std::sync::Mutex<Vec<Built>> = std::sync::Mutex::new(Vec::new());
     let id = crate::caches::distribution::index_id(roots);
     let mut built = lock(&BUILT);

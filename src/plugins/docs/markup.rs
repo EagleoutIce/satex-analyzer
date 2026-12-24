@@ -445,11 +445,11 @@ pub fn placeholders(mut rest: &str) -> String {
 /// The headings of the manual `file`: the commands its class (`\documentclass`,
 /// then each `\LoadClass`) defines through `\@startsection` or `\secdef`,
 /// the kernel's two ways to start a section. Read from the class files of
-/// the installation `file` lies in, once per class.
+/// the installation `file` lies in, once per class text.
 fn sectioning(file: &Path, text: &str) -> Vec<String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static CLASSES: Mutex<Option<HashMap<PathBuf, Vec<String>>>> = Mutex::new(None);
+    static CLASSES: Mutex<Option<HashMap<u64, Vec<String>>>> = Mutex::new(None);
     let Some(root) = file.ancestors().find(|d| d.join("tex").is_dir()) else { return Vec::new() };
     let mut names = Vec::new();
     let mut class = loaded(text, "\\documentclass");
@@ -462,7 +462,11 @@ fn sectioning(file: &Path, text: &str) -> Vec<String> {
         let Ok(code) = std::fs::read_to_string(&path) else { break };
         let mut cache = crate::util::lock(&CLASSES);
         names.extend(
-            cache.get_or_insert_with(HashMap::new).entry(path).or_insert_with(|| starts_sections(&code)).clone(),
+            cache
+                .get_or_insert_with(HashMap::new)
+                .entry(crate::util::digest::bytes_hash(code.as_bytes()))
+                .or_insert_with(|| starts_sections(&code))
+                .clone(),
         );
         class = loaded(&code, "\\LoadClass");
     }

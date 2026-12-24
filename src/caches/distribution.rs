@@ -753,7 +753,8 @@ fn probed_under(
     }
     // Marked before it is asked: an upgrade meanwhile shows at the next check.
     let mark = path.as_deref().map(Mark::of);
-    let settings = file.iter().flat_map(|_| settings()).map(|f| (f.display().to_string(), Mark::of(&f))).collect();
+    let settings = if file.is_some() { settings() } else { Vec::new() };
+    let settings = settings.into_iter().map(|f| (f.display().to_string(), Mark::of(&f))).collect();
     let answer = ask();
     if let (Some((file, path)), Some(mark), false) = (&file, mark, answer.is_empty()) {
         let probe = CachedProbe {
@@ -830,15 +831,17 @@ pub fn pdftex_banner() -> Option<String> {
     Some(format!("This is pdfTeX, Version {} {}", release.strip_prefix("pdfTeX ")?, library.lines().next()?))
 }
 
-/// What `program --version` prints, asked once per process.
+/// What `program --version` prints, asked once per process and state of the program.
 fn engine_says(program: &'static str) -> Option<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static BANNERS: OnceLock<Mutex<HashMap<&'static str, Option<String>>>> = OnceLock::new();
+    /// A program and the hash of its file.
+    type Program = (&'static str, Option<u64>);
+    static BANNERS: OnceLock<Mutex<HashMap<Program, Option<String>>>> = OnceLock::new();
     let banners = BANNERS.get_or_init(Default::default);
     let mut banners = crate::util::lock(banners);
     banners
-        .entry(program)
+        .entry((program, crate::project::paths::which(program).ok().and_then(|at| content_hash(&at))))
         .or_insert_with(|| {
             let output = std::process::Command::new(program)
                 .arg("--version")

@@ -22,17 +22,10 @@ impl Stamp {
     }
 
     fn at(meta: &std::fs::Metadata, now: SystemTime) -> Option<Stamp> {
-        let since = |t: SystemTime| t.duration_since(UNIX_EPOCH).ok();
-        let own = since(meta.modified().ok()?)?;
-        #[cfg(unix)]
-        let (changed, time) = {
-            use std::os::unix::fs::MetadataExt;
-            let changed = Duration::new(meta.ctime().try_into().ok()?, meta.ctime_nsec() as u32);
-            (changed, (own.as_nanos() as u64).rotate_left(32) ^ changed.as_nanos() as u64)
-        };
-        #[cfg(not(unix))]
-        let (changed, time) = (own, own.as_nanos() as u64);
-        let settled = since(now)?.checked_sub(changed).is_some_and(|age| age > TICK);
+        let own = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos() as u64;
+        let changed = changed(meta)?;
+        let time = own.rotate_left(32) ^ changed.duration_since(UNIX_EPOCH).ok()?.as_nanos() as u64;
+        let settled = now.duration_since(changed).is_ok_and(|age| age > TICK);
         Some(Stamp { size: meta.len(), time: if settled { time | 1 } else { 0 } })
     }
 
@@ -40,6 +33,24 @@ impl Stamp {
     pub(crate) fn same(&self, now: &Stamp) -> bool {
         self.time != 0 && (self.size, self.time) == (now.size, now.time)
     }
+}
+
+/// When the file was last written or replaced: on Unix the inode's change time.
+fn changed(meta: &std::fs::Metadata) -> Option<SystemTime> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(UNIX_EPOCH + Duration::new(meta.ctime().try_into().ok()?, meta.ctime_nsec() as u32))
+    }
+    #[cfg(not(unix))]
+    meta.modified().ok()
+}
+
+/// Whether the file at `path` changed since `start`. One from the future (a clock set back) says nothing.
+pub(crate) fn changed_since(path: &Path, start: std::time::Instant) -> bool {
+    let now = SystemTime::now();
+    let changed = std::fs::metadata(path).ok().and_then(|meta| changed(&meta));
+    changed.and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age <= start.elapsed())
 }
 
 #[cfg(test)]
@@ -57,6 +68,11 @@ mod tests {
         let after = |seconds| Stamp::at(&meta, SystemTime::now() + Duration::from_secs(seconds)).unwrap();
         assert!(after(10).same(&after(20)));
         assert!(!after(0).same(&after(0)) && !after(0).same(&after(10)) && !after(10).same(&after(0)));
+        let start = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!changed_since(&path, start));
+        std::fs::write(&path, "two").unwrap();
+        assert!(changed_since(&path, start));
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -588,15 +588,19 @@ fn closure(next: &[Vec<u32>], mut queue: Vec<u32>, cap: usize) -> HashSet<u32> {
 /// process for each set of definers, so one run's findings never answer another's.
 pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
     type Names = std::sync::Arc<HashSet<String>>;
-    type Memo = HashMap<(PathBuf, Vec<String>), Names>;
+    // By the text's print: a file edited while a server runs is read again.
+    type Memo = HashMap<(u64, Vec<String>), Names>;
     static READ: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
     let mut by: Vec<String> = definers.iter().map(|d| d.to_string()).collect();
     by.sort_unstable();
     let Ok(mut read) = READ.lock() else { return false };
-    let names = read.get_or_insert_with(HashMap::default).entry((file.to_path_buf(), by)).or_insert_with(|| {
-        let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        std::sync::Arc::new(defines(&text, definers).into_iter().collect())
-    });
+    let names = read
+        .get_or_insert_with(HashMap::default)
+        .entry((crate::project::overlay::fingerprint(file), by))
+        .or_insert_with(|| {
+            let text = std::fs::read(file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            std::sync::Arc::new(defines(&text, definers).into_iter().collect())
+        });
     names.contains(name)
 }
 

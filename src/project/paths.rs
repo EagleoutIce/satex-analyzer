@@ -150,7 +150,7 @@ fn build(raw: String, source: Source, variable: &'static str, cwd: &Path) -> Eff
 /// Makefile, then `config_value` (`paths.<variable>` in `satex.yaml`, settable with
 /// `--set`). Relative directories resolve against `cwd`.
 pub fn effective(variable: &'static str, project: &Project, config_value: &[String], cwd: &Path) -> Effective {
-    if let Ok(value) = std::env::var(variable)
+    if let Some(value) = crate::project::overlay::variable(variable)
         && !value.is_empty()
     {
         return build(value, Source::Env, variable, cwd);
