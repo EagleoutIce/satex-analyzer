@@ -593,7 +593,9 @@ impl Machine<'_> {
             // whatever was assigned.
             // Inserts alone freeze it too (§ 1008).
             Owned::PageSoFar { empty }
-                if self.page_empty() && !self.output_active() && self.fixed_engine_int("page.inserts") == Some(0) =>
+                if self.page_empty()
+                    && !self.output_active()
+                    && matches!(self.fixed_engine_int("page.inserts"), Some(0 | 2)) =>
             {
                 self.scratch.page_asked = Some(self.position_span());
                 Some(Value::Dimen(empty))

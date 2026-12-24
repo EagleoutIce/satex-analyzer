@@ -501,8 +501,10 @@ impl Shaping {
     pub fn lua_param(&self, k: usize, size: i64) -> Option<Dim> {
         let em = i64::from(self.map.units_per_em.max(1));
         let space = self.map.glyphs.get(&32).and_then(|&g| self.map.advances.get(g as usize)).map(|&a| i64::from(a));
-        let x =
-            self.map.glyphs.get(&u32::from('x')).and_then(|&g| self.bounds().get(g as usize)).map(|b| i64::from(b.1));
+        let x = |face: ttf_parser::Face| {
+            let glyph = self.map.glyphs.get(&u32::from('x'))?;
+            Some(face.glyph_bounding_box(GlyphId(*glyph as u16)).map_or(0, |b| i64::from(b.y_max)))
+        };
         // Twice the units keep halves and thirds exact.
         let candidates: Vec<(i64, i64)> = match k {
             1 if self.map.italic_angle == 0.0 => return Some(Dim::exact(0)),
@@ -514,7 +516,7 @@ impl Shaping {
             2 => vec![(space?, 1)],
             3 => vec![(em, 2), (space?, 2), (0, 1)],
             4 | 7 => vec![(em, 3), (space?, 3), (0, 1)],
-            5 => [self.map.x_height.map(i64::from), x]
+            5 => [self.map.x_height.map(i64::from), self.map.face().and_then(x)]
                 .into_iter()
                 .flatten()
                 .map(|u| (u, 1))

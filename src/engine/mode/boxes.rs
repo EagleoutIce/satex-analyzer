@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// § 1054: the penalty `\end` breaks the last page at.
+const END_PENALTY: i64 = -0o10000000000;
+
 impl Machine<'_> {
     /// tex.web § 1075 `box_end`: a finished box goes to a register, the
     /// current list, or nowhere satex follows.
@@ -223,11 +226,17 @@ impl Machine<'_> {
         self.set_engine("page.lowered", lowered.value(), true);
     }
 
-    /// § 1100: an insert of class `n` begins. `page.insert.⟨n⟩` is 1 where one reaches the page, 2 where it may.
+    /// § 1100: an insert of class `n` begins. `page.inserts` and `page.insert.⟨n⟩` are 1 where one
+    /// reaches the page, 2 where it may.
     /// The first of its class takes the class's `\skip` and what its box still holds (§ 1009).
     pub(super) fn insert_begins(&mut self, class: Option<i64>) {
         use crate::engine::tex::RegKind;
-        self.set_engine("page.inserts", Value::Int(1), true);
+        let on_page = self.mode == Modes::VERTICAL
+            || self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL
+            || self.mode == Modes::INTERNAL_VERTICAL && self.env.list_code() == Some(group::OUTPUT);
+        if on_page || self.fixed_engine_int("page.inserts") == Some(0) {
+            self.set_engine("page.inserts", Value::Int(if on_page { 1 } else { 2 }), true);
+        }
         let Some(n) = class.filter(|n| (0..OUTPUT_BOX).contains(n)) else {
             self.set_engine("page.insert.any", Value::Int(1), true);
             return self.lower_goal(Dim::ANY);
@@ -235,9 +244,6 @@ impl Machine<'_> {
         let key = format!("page.insert.{n}");
         let before = self.fixed_engine_int(&key);
         if before != Some(1) {
-            let on_page = self.mode == Modes::VERTICAL
-                || self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL
-                || self.mode == Modes::INTERNAL_VERTICAL && self.env.list_code() == Some(group::OUTPUT);
             self.set_engine(&key, Value::Int(if on_page { 1 } else { 2 }), true);
             let skip = self.register_sym(RegKind::Skip, n);
             let skip = match self.env.get(skip).map(|_| self.env.value(skip)) {
@@ -550,11 +556,13 @@ impl Machine<'_> {
         self.clear_engine("page.mark");
         let output = self.intern("output");
         self.split_values(output, span);
+        // § 1024: an output with no `\shipout` since is a dead cycle. At `\maxdeadcycles` of them TeX ships instead:
+        // counted where one routine's list fires the next ([`Machine::page_resumes`]).
+        let most = self.int_parameter("maxdeadcycles").map_or(crate::engine::value::WORD_MAX, |m| m.max(1));
+        let again = self.fixed_engine_int("output.again").unwrap_or(0);
+        let looped = again >= most && self.int_parameter("deadcycles") != Some(0);
         match self.every("output") {
-            Some(tokens) if !tokens.is_empty() => {
-                // § 1024: an output with no `\shipout` since is a dead cycle. Past
-                // `\maxdeadcycles`, TeX stops ("Output loop").
-                let most = self.int_parameter("maxdeadcycles").map_or(crate::engine::value::WORD_MAX, |m| m.max(1));
+            Some(tokens) if !tokens.is_empty() && !looped => {
                 let dead =
                     Value::from_num(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(1, most));
                 let sym = self.intern("deadcycles");
@@ -563,7 +571,11 @@ impl Machine<'_> {
                 self.open_list(Some(group::OUTPUT), Modes::INTERNAL_VERTICAL, 0, span);
             }
             // § 1023: no output routine ships the page.
-            Some(_) => {
+            Some(tokens) => {
+                if !tokens.is_empty() {
+                    let message = format!("Output loop---{most} consecutive dead cycles");
+                    self.diagnose(Severity::Imprecision, "output-loop", span, message);
+                }
                 self.ship_pending();
                 self.set_box(Some(OUTPUT_BOX), BoxState::Void, true, None);
                 self.set_list_slot("disc.page", None);
@@ -583,6 +595,31 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web § 1054 `its_all_over`: while the page holds something, `\end` puts an empty line, `\vfill` and a forced
+    /// break on it and is read again. A routine that always puts its page back never lets TeX end: satex goes round
+    /// `\maxdeadcycles` times.
+    pub(crate) fn page_flushed(&mut self, end: Token) -> bool {
+        let holds = self.page_touched
+            || ["page.mark", "page.rule", "page.inserts"].iter().any(|k| self.fixed_engine_int(*k) == Some(1));
+        let round = self.fixed_engine_int("end.round").unwrap_or(0);
+        let most = self.int_parameter("maxdeadcycles").unwrap_or(1).max(1);
+        if self.mode != Modes::VERTICAL || self.natural.is_none() || !holds || round >= most {
+            return false;
+        }
+        self.set_engine("end.round", Value::Int(round + 1), true);
+        self.unread(end);
+        let hsize = self.dimen_parameter("hsize");
+        self.append_item(Item::Box([hsize, Dim::exact(0), Dim::exact(0)]));
+        self.box_tail(BoxState::HBox);
+        let stretch = crate::engine::value::Stretch { amount: crate::engine::value::UNIT, order: 2 };
+        self.append_item(Item::glue(Some(0), Some(crate::engine::value::Glue { stretch, ..Default::default() })));
+        let before = self.natural.map_or([Last::UNKNOWN; TAIL], |n| n.tail);
+        self.append_item(Item::Penalty(Some(END_PENALTY)));
+        self.take_contributions();
+        self.fire_up(END_PENALTY, before, end.span);
+        true
+    }
+
     /// tex.web § 1026: the list an output routine leaves goes before the
     /// contributions, and the page builder runs over it again (§§ 1000, 1005).
     /// Glue, kerns and penalties on an empty page are dropped, and a forced
@@ -591,9 +628,12 @@ impl Machine<'_> {
     pub(super) fn page_resumes(&mut self, (items, texts): crate::engine::linebreak::VList, span: Span) {
         use crate::engine::linebreak::{Kp, vpack};
         let holds = |m: &mut Self, part: &mut Vec<Kp>| {
-            let [_, x, d] = vpack(part, crate::engine::value::MAX_DIMEN);
+            let [w, x, d] = vpack(part, crate::engine::value::MAX_DIMEN);
             // a last box's depth counts once something follows
             m.set_page_length(m.page_length().extended_by(Dim::range(x.min(x + d), x.max(x + d))));
+            if let Some(n) = m.natural.as_mut().filter(|_| m.mode == Modes::VERTICAL) {
+                n.wide = n.wide.max(Dim::exact(w));
+            }
             part.clear();
         };
         let mut part = Vec::new();
@@ -602,6 +642,10 @@ impl Machine<'_> {
                 Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_) if !self.page_touched => {}
                 Kp::Penalty(p @ ..=EJECT_PENALTY) => {
                     holds(self, &mut part);
+                    self.page_measured();
+                    self.record_resumed(*k, &texts);
+                    let again = self.fixed_engine_int("output.again").unwrap_or(0);
+                    self.set_engine("output.again", Value::Int(again + 1), true);
                     self.fire_up(p, [Last::UNKNOWN; TAIL], span);
                     if self.output_active() {
                         return self.set_list_slot("output.back", Some((items[i + 1..].into(), texts)));
@@ -612,12 +656,67 @@ impl Machine<'_> {
                         self.page_touched = true;
                         self.freeze_page();
                     }
+                    self.record_resumed(k, &texts);
                     part.push(k);
                 }
             }
         }
         holds(self, &mut part);
+        if self.page_touched
+            && let Some(n) = &mut *self.natural
+        {
+            n.para.items = None;
+        }
+        self.clear_engine("output.again");
         self.set_list_slot("output.back", Some(Default::default()));
+    }
+
+    /// § 1026: an item an output routine left goes onto the page's record, so the next `\box255` holds it.
+    fn record_resumed(&mut self, k: crate::engine::linebreak::Kp, texts: &[std::rc::Rc<[Token]>]) {
+        use crate::engine::linebreak::Kp;
+        if self.mode != Modes::VERTICAL {
+            return;
+        }
+        let k = match k {
+            Kp::Mark(c, t) => {
+                self.kp.texts.push(texts[t as usize].clone());
+                Kp::Mark(c, self.kp.texts.len() as u32 - 1)
+            }
+            k => k,
+        };
+        let Some(mut items) = self.natural.map(|n| n.para.items) else { return };
+        self.kp_push(&mut items, k);
+        if let Some(n) = &mut *self.natural {
+            n.para.items = items;
+        }
+    }
+
+    /// The page's length and depth from its record, with the `\topskip` glue (§ 1001).
+    fn page_measured(&mut self) {
+        let Some(id) = self.natural.filter(|_| self.mode == Modes::VERTICAL).and_then(|n| n.para.items) else { return };
+        let Some(list) = self.below_topskip(self.kp_list(id)) else { return };
+        let [_, x, d] = crate::engine::linebreak::vpack(&list, crate::engine::value::MAX_DIMEN);
+        self.set_page_length(Dim::exact(x));
+        *self.main_depth = Dim::exact(d);
+        if let Some(n) = &mut *self.natural {
+            n.first = Some(Dim::exact(0));
+        }
+    }
+
+    /// The page's items with the `\topskip` glue before the first box or rule (§ 1001).
+    fn below_topskip(
+        &mut self,
+        mut list: Vec<crate::engine::linebreak::Kp>,
+    ) -> Option<Vec<crate::engine::linebreak::Kp>> {
+        use crate::engine::linebreak::Kp;
+        let top = self.glue_parameter("topskip")?;
+        if let Some((at, h)) = list.iter().enumerate().find_map(|(i, k)| match k {
+            Kp::Box { h, .. } => Some((i, *h)),
+            _ => None,
+        }) {
+            list.insert(at, Kp::glue(crate::engine::value::Glue { width: (top.width - h).max(0), ..top }));
+        }
+        Some(list)
     }
 
     /// The `\box255` list at a forced break (tex.web § 1017), from the page
@@ -632,14 +731,7 @@ impl Machine<'_> {
     ) -> Option<crate::engine::linebreak::VList> {
         use crate::engine::linebreak::{Kp, vpack};
         let (&Kp::Penalty(p), items) = items.split_last()? else { return None };
-        let top = self.glue_parameter("topskip")?;
-        let mut list = items.to_vec();
-        if let Some((at, h)) = items.iter().enumerate().find_map(|(i, k)| match k {
-            Kp::Box { h, .. } => Some((i, *h)),
-            _ => None,
-        }) {
-            list.insert(at, Kp::glue(crate::engine::value::Glue { width: (top.width - h).max(0), ..top }));
-        }
+        let list = self.below_topskip(items.to_vec())?;
         let [_, x, d] = vpack(&list, crate::engine::value::MAX_DIMEN);
         (p == penalty && size.map(|v| v.known()) == [Some(x), Some(d)]).then(|| (list.into(), texts))
     }

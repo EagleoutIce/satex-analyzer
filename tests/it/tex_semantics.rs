@@ -1262,6 +1262,82 @@ fn an_insert_lowers_the_page() {
     assert!(crate::support::maybe_defined(&analyze_plain(source), "Hit"));
 }
 
+/// Intuition: what an output routine puts back is the next page (tex.web § 1026), so with a forced break in it the
+/// routine runs over the same material until it stops. A routine that never stops ends at `\maxdeadcycles` (§ 1024).
+/// Each row: the routine, its runs, and the width of the last `\box255`.
+#[test]
+fn an_output_routine_that_puts_its_page_back_runs_again() {
+    let rows = [
+        ("three times", r"\unvbox255 \ifnum\count1<3 \penalty-10000 \fi\deadcycles=0 ", "3"),
+        ("many times", r"\unvbox255 \ifnum\count1<9 \penalty-10000 \fi\deadcycles=0 ", "9"),
+        ("with a box more", r"\unvbox255 \ifnum\count1<4 \hbox{}\penalty-10000 \fi\deadcycles=0 ", "4"),
+        ("until the dead cycles run out", r"\unvbox255 \penalty-10000 ", "5"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, routine, runs)| {
+            let source = format!(
+                r"\maxdeadcycles=5 \count1=0 \vsize=100pt \output={{\global\advance\count1 by 1 \xdef\W{{\the\wd255}}{routine}}}\hbox to7pt{{}}\penalty-10000 \edef\N{{\the\count1}}"
+            );
+            let analysis = analyze_plain(&source);
+            let got = ["N", "W"].map(|name| crate::support::last_body(&analysis, name));
+            (got != [runs, "7.0pt"]).then(|| format!("{got:?}, pdfTeX {runs} runs, 7.0pt"))
+        },
+    );
+}
+
+/// Intuition: `\end` first empties the page (tex.web § 1054), so the output routine runs once more where anything is
+/// on it, and not at all on an empty one. Each row: the document's last page, the routine's runs.
+#[test]
+fn the_end_empties_the_page() {
+    let rows = [
+        ("a box", r"\hbox{}", 1),
+        ("a paragraph", r"\indent", 1),
+        ("a rule", r"\hrule", 1),
+        ("a whatsit", r"\write-1{}", 1),
+        ("an insert", r"\insert5{}", 1),
+        ("a shipped page", r"\hbox{}\penalty-10000 ", 1),
+        ("nothing", "", 0),
+        ("discarded glue", r"\vskip1pt\penalty0 ", 0),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, page, runs)| {
+            let source =
+                format!(r"\vsize=100pt \output={{\immediate\write16{{ran}}\setbox0\box255 \deadcycles=0 }}{page}\end");
+            let analysis = analyze_plain(&source);
+            let got = analysis.facts.occurrences.iter().filter(|o| o.key.contains("ran")).count();
+            (got != runs).then(|| format!("{got} runs, pdfTeX {runs}"))
+        },
+    );
+}
+
+/// Intuition: the space that ends a number is the line's own end (tex.web §§ 443, 348), and TeX reads the next line
+/// only when it needs a token of it. So what runs before that still sees the old line.
+#[test]
+fn a_number_at_the_end_of_a_line_reads_no_further() {
+    let rows = [
+        (
+            "an output routine",
+            "\\output={\\xdef\\R{\\the\\inputlineno}\\setbox0\\box255 }\n\\hbox{}\\penalty-10000\n\n",
+            "2",
+        ),
+        ("a delimited argument", "\\def\\a#1 {\\edef\\R{\\the\\inputlineno}}\n\\a x\n\n", "2"),
+        ("a token of the next line", "\\count1=5\n\\edef\\R{\\the\\inputlineno}\n", "2"),
+        ("a number at its line", "\\count1=5 \\edef\\R{\\the\\inputlineno}\n", "1"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, source, line)| {
+            let got = crate::support::last_body(&analyze_plain(source), "R");
+            (got != line).then(|| format!("line {got}, pdfTeX {line}"))
+        },
+    );
+}
+
 /// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
 /// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]

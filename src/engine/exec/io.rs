@@ -37,7 +37,8 @@ impl Machine<'_> {
         self.scratch.line_prints = Some((self.edef_depth + 1, Vec::new()));
         let text = self.expand_write(&text, span);
         let prints = self.scratch.line_prints.take().map(|p| p.1).unwrap_or_default();
-        let Some(text) = text else { return };
+        // A fatal stop leaves the text it was expanding unwritten.
+        let Some(text) = text.filter(|_| !self.halted) else { return };
         self.write_text(stream, text, Some(prints), span);
     }
 

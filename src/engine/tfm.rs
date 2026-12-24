@@ -351,6 +351,8 @@ struct Named {
     styles: HashMap<String, u8>,
     /// The faces each family, full or PostScript name names.
     faces: HashMap<String, Vec<u32>>,
+    /// The file of each face.
+    files: Vec<PathBuf>,
 }
 
 /// luaotfload's `regular_synonym` and `style_synonym`: the bit of a face's
@@ -372,7 +374,6 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
             .entry(roots.to_vec())
             .or_insert_with(|| {
                 let mut named = Named::default();
-                let mut count = 0;
                 let fonts = crate::engine::loader::fonts_with(roots, "").into_iter().filter(|(file, _)| {
                     let file = file.to_lowercase();
                     [".otf", ".ttf", ".otc", ".ttc"].iter().any(|ext| file.ends_with(ext))
@@ -384,9 +385,9 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
                             *named.styles.entry(sanitized(family)).or_default() |= style;
                         }
                         for name in face.families.iter().chain(&face.names) {
-                            named.faces.entry(sanitized(name)).or_default().push(count);
+                            named.faces.entry(sanitized(name)).or_default().push(named.files.len() as u32);
                         }
-                        count += 1;
+                        named.files.push(path.clone());
                     }
                 }
                 let _ = installed_font("");
@@ -406,6 +407,29 @@ pub fn named_font(roots: &[PathBuf], name: &str) -> bool {
     let named = named(roots);
     !wanted.is_empty() && (named.faces.contains_key(&wanted) || named.names.contains(&wanted))
 }
+
+/// The files of all faces luaotfload may pick for `name`, whatever style is asked: those the trees and fontconfig know
+/// under it. `None` past [`MOST_FACES`] and for a collection, whose faces are not told apart.
+pub fn named_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
+    let wanted = sanitized(name);
+    let named = named(roots);
+    let mut files: Vec<PathBuf> =
+        named.faces.get(&wanted).into_iter().flatten().map(|&f| named.files[f as usize].clone()).collect();
+    if named.names.contains(&wanted) {
+        with_installed(|i| {
+            let faces = i.iter().filter(|(n, _)| sanitized(n) == wanted).flat_map(|(_, faces)| faces);
+            files.extend(faces.map(|(file, _)| file.clone()));
+        });
+    }
+    files.sort_unstable();
+    files.dedup();
+    let single =
+        |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("otf") || e.eq_ignore_ascii_case("ttf"));
+    ((1..=MOST_FACES).contains(&files.len()) && files.iter().all(single)).then_some(files)
+}
+
+/// A family with more faces than this is not read face by face.
+const MOST_FACES: usize = 40;
 
 /// Whether two names may name one face: they share a font of the trees,
 /// or one is known only to fontconfig.

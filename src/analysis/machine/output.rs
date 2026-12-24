@@ -220,7 +220,16 @@ impl<'a> Machine<'a> {
         self.note_held_writes();
         let alts = std::mem::take(&mut self.pending);
         let maybe = alts.len() > 1;
-        self.apart(alts.iter(), |m, alt| alt.iter().for_each(|w| m.run_whatsit(w, maybe)));
+        self.apart(alts.iter(), |m, alt| {
+            let running = !m.halted;
+            for w in alt.iter() {
+                m.run_whatsit(w, maybe);
+                // tex.web § 93: nothing is shipped after a fatal stop.
+                if running && m.halted {
+                    break;
+                }
+            }
+        });
     }
 
     /// One whatsit at shipout. `maybe`: an open or close may not happen.
@@ -229,8 +238,12 @@ impl<'a> Machine<'a> {
             Whatsit::Write { stream, text, span } => {
                 // The written file grows, a state no slot holds. Two equal writes in a row are no loop.
                 self.env.effective += 1;
+                let running = !self.halted;
                 let text = crate::analysis::observe::shipped(self, text);
-                self.write_text(*stream, text, None, *span);
+                // A fatal stop leaves the text it was expanding unwritten.
+                if !(running && self.halted) {
+                    self.write_text(*stream, text, None, *span);
+                }
             }
             Whatsit::Open(stream, name) => self.open_or_close(stream.filter(|_| !maybe), Some(name)),
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),

@@ -2814,7 +2814,7 @@ pub fn verdict(p: Primitive) -> Judgment {
         // File and job control.
         P::Load(_) => at!(V::Exact, "tex.web § 537 (`\\input`)"),
         P::Endinput => at!(V::Exact, "tex.web § 362: under an undecided conditional each path ends its own file"),
-        P::End => at!(V::Exact, "tex.web § 1054 (`end_job`)"),
+        P::End => at!(V::Exact, "tex.web § 1054 (`its_all_over`)"),
         P::Message { .. } => at!(V::Exact, "tex.web § 1279"),
         P::Write => at!(
             V::Approximated,

@@ -470,6 +470,7 @@ impl Machine<'_> {
                 }
                 match self.mode.within(crate::engine::mode::Modes::INTERNAL_VERTICAL) && !self.mode.is_empty() {
                     true => self.you_cant(by, span),
+                    false if self.page_flushed(token) => {}
                     false => self.end_job(),
                 }
             }

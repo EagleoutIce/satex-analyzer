@@ -304,8 +304,10 @@ impl Machine<'_> {
             // break's penalty, now 10000, is discarded (§ 1017).
             if let Some(n) = &mut *self.natural
                 && material != 0
+                && list.is_none()
             {
                 n.para.items = None;
+                n.wide = n.wide.max(natural.map_or(Dim::ANY, |o| o.wide.at_least_zero()));
             }
             self.set_list_slot("disc.page", Some(Default::default()));
             let main = self.natural.and_then(|n| n.para.items);
@@ -315,7 +317,13 @@ impl Machine<'_> {
             self.at_join = Some(crate::analysis::machine::JoinAt::Output);
             // the page holds it again: its length counts toward the next break
             match list {
-                Some(list) => self.page_resumes(crate::engine::linebreak::vlist_cat(list, waits), span),
+                // § 1017: the penalty the page broke at, now 10000, stands before what waits.
+                Some(list) => {
+                    use crate::engine::linebreak::vlist_cat;
+                    let broke = (vec![Kp::Penalty(INF_PENALTY)].into(), Default::default());
+                    let list = vlist_cat(list, Some(broke));
+                    self.page_resumes(vlist_cat(list, waits), span)
+                }
                 None => {
                     if material != 0 {
                         let along = natural.map_or(Dim::ANY, |o| o.along);

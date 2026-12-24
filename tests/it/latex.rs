@@ -7205,6 +7205,44 @@ fn a_recursion_erring_every_round_stops_at_the_hundredth_error() {
     assert!(!found.iter().any(|e| e.contains("capacity exceeded") || e.contains("undefinedafter")), "{found:?}");
 }
 
+/// Intuition: TeX expands a delayed `\write` when its page is shipped out (tex.web § 1370), and a fatal stop there
+/// ends the run (§ 93), so the text it was expanding is in no file. What satex expands of it earlier, at the `\write`
+/// itself, ends nothing.
+/// Bug pinned: a `\verb` in a caption or a heading errs a hundred times in the write of its `.toc` line. The half
+/// expanded line went to the `.aux`, and the next run reported "File ended while scanning use of \@writefile" at
+/// `\begin{document}`, which TeX never says. And a hundred errors in one write stopped the run at that `\write`,
+/// so `\later` after it was not checked.
+#[test]
+fn a_write_cut_by_a_fatal_stop_writes_nothing() {
+    if !installed() {
+        return;
+    }
+    let document = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\def\\bad#1{{\\ifnum#1>0 \\nope\\expandafter\\bad\\expandafter{{\\number\\numexpr#1-1\\relax}}\\fi}}\n\\makeatletter\n{body}\n\\end{{document}}\n"
+        )
+    };
+    // A file on disk: the next run reads its `.aux`.
+    let dir = crate::support::tmp_root().join(format!("satex-cut-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let found = |body: &str| -> Vec<String> {
+        let (path, source) = (dir.join("cut.tex"), document(body));
+        std::fs::write(&path, &source).unwrap();
+        satex::linter::lint(&Machine::analyze(&source, Some(&path), &crate::support::config()))
+            .into_iter()
+            .filter_map(|f| f["message"].as_str().map(str::to_string))
+            .collect()
+    };
+    let write = |n: u32| format!("\\write\\@auxout{{\\string\\@writefile{{toc}}{{a\\bad{{{n}}}}}}}\n\nx\\par");
+    let two = found(&format!("{}\n{}", write(60), write(60)));
+    assert!(two.iter().any(|e| e.starts_with("That makes 100 errors")), "{two:?}");
+    assert!(!two.iter().any(|e| e.contains("File ended")), "{two:?}");
+    let one = found(&format!("{}\n\\later", write(120)));
+    assert!(one.iter().any(|e| e.starts_with("That makes 100 errors")), "{one:?}");
+    assert!(one.iter().any(|e| e.contains("later")), "{one:?}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Intuition: after a gap the state the run reads may be satex's, not TeX's: a line cut by its step
 /// limit leaves its macros half built, and the next call can trip over them. The errors that follow
 /// are possible errors, so their hundredth ends no run: satex keeps the path that reads on, beside

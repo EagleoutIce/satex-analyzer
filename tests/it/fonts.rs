@@ -579,6 +579,25 @@ fn luatex_font_parameters_and_name_are_known() {
     assert_eq!(out, "[lmroman10-regular]:+tlig; at 10.0pt,3.33pt,10.0pt,x,neg");
 }
 
+/// Intuition: luaotfload opens one of a family's faces, and `ex` is positive in each of them, so a skip in `ex` has a
+/// sign though satex does not follow which face it is. Values: `lualatex` (TeX Live 2026) prints 4.44pt and 10.0pt.
+/// Bug pinned: `ex` was any length after `\setmainfont{Latin Modern Roman}`, so the two tests of `\@tempskipa` in
+/// `\@sect` and `\@xsect` went opposite ways and `\section` may have used an undefined `\@svsechd`.
+#[test]
+fn luatex_reads_the_parameters_of_a_font_given_by_name() {
+    if !installed() || !crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        return;
+    }
+    let out = out_in(
+        Engine::LuaTeX,
+        r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}
+        \font\a="name:Latin Modern Roman/B:mode=node;+tlig;" at 10pt \a
+        \skip0\glueexpr2.3ex plus .2ex\relax
+        \edef\out{\the\fontdimen6\a,\ifdim\fontdimen5\a>3pt \ifdim\fontdimen5\a<6pt x\fi\fi,\ifdim\skip0>0pt pos\fi}"#,
+    );
+    assert_eq!(out, "10.0pt,x,pos");
+}
+
 /// Every glyph of the math fonts the kernel and AMS load (cmr, cmmi, cmsy, cmex,
 /// msam, msbm) has a character in the default symbol table. A text font's ASCII
 /// slot may stand for itself. Pins `\sqcup` (cmsy slot 0x74) drawn as a missing-glyph

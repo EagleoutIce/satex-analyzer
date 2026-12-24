@@ -45,11 +45,12 @@ impl<'a> Machine<'a> {
         &self.base
     }
 
-    /// The line of the innermost file being read (`\inputlineno`).
+    /// The line of the innermost file being read (`\inputlineno`): past a line's end, that line until the next is read
+    /// (tex.web § 362).
     pub fn input_line(&self) -> Option<u32> {
         self.input.iter().rev().find_map(|frame| match frame {
-            Frame::File { mouth, .. } => Some(mouth.here().line),
-            Frame::Pseudo { mouth, .. } => Some(mouth.here().line),
+            Frame::File { mouth, .. } => Some(mouth.tex_here().line),
+            Frame::Pseudo { mouth, .. } => Some(mouth.tex_here().line),
             _ => None,
         })
     }

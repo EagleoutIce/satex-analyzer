@@ -1008,7 +1008,24 @@ pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
 
 /// [`shipped`] for a `\write` made now: the shipout closes the groups its command
 /// opened since the last source token (`\protected@write` lets `\thepage` be `\relax` only in its own group).
+/// A fatal stop met here is the shipout's, which meets it again if the page is shipped: the run goes on till then, and
+/// neither the text nor its errors stand.
 pub(crate) fn shipped_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
+    let (running, errors, approximated) = (!m.halted, m.tex_errors, m.approximated);
+    let facts = &m.out.facts;
+    let said = (facts.occurrences.len(), facts.raised.len());
+    let shown = shown_later(m, tokens);
+    if running && m.halted && !m.out.exhausted && m.probe.is_none() {
+        (m.halted, m.tex_errors, m.approximated) = (false, errors, approximated);
+        let facts = &mut m.out.facts;
+        facts.occurrences.truncate(said.0);
+        facts.raised.truncate(said.1);
+        return Vec::new();
+    }
+    shown
+}
+
+fn shown_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     if m.env.depth() <= m.source_depth() {
         return shipped(m, tokens);
     }

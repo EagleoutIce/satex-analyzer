@@ -2295,9 +2295,16 @@ impl Machine<'_> {
         }
         // luaotfload gives a text font seven parameters (`fontloader-font-otl.lua`).
         if (1..=7).contains(&k)
-            && let Some(shaping) = self.native_shaping(font).filter(|s| s.per_glyph())
+            && let faces = match self.native_shaping(font) {
+                Some(face) => vec![face],
+                None => self.named_faces(font),
+            }
+            && !faces.is_empty()
+            && faces.iter().all(|s| s.per_glyph())
         {
-            let d = shaping.lua_param(k, self.font_size(font)?)?;
+            let size = self.font_size(font)?;
+            let params = faces.iter().map(|s| s.lua_param(k, size)).collect::<Option<Vec<_>>>()?;
+            let d = params.into_iter().reduce(crate::engine::mode::Dim::join)?;
             return Some(match d.known() {
                 Some(v) => Value::Dimen(v),
                 None => {
@@ -3924,6 +3931,7 @@ impl Machine<'_> {
 
 thread_local! {
     static SHAPINGS: std::cell::RefCell<crate::fixed::HashMap<String, Option<Rc<crate::engine::native::Shaping>>>> = std::cell::RefCell::default();
+    static NAMED_FACES: std::cell::RefCell<crate::fixed::HashMap<String, Vec<Rc<crate::engine::native::Shaping>>>> = std::cell::RefCell::default();
 }
 
 impl Machine<'_> {
@@ -3952,26 +3960,50 @@ impl Machine<'_> {
         // XeTeX's `/OT` renderer option is the default; other options are not followed.
         let features = features.strip_prefix("/OT").unwrap_or(features);
         let features = if features.is_empty() { Some("") } else { features.strip_prefix(':') };
+        let shaping = map
+            .filter(|m| !m.graphite || !file.contains("/GR"))
+            .zip(features)
+            .and_then(|(m, f)| self.shaping(m, f, engine == crate::project::config::Engine::LuaTeX, heights));
+        SHAPINGS.with(|s| s.borrow_mut().insert(key, shaping.clone()));
+        shaping
+    }
+
+    fn shaping(
+        &mut self,
+        map: Rc<crate::engine::otf::CharMap>,
+        features: &str,
+        lua: bool,
+        heights: bool,
+    ) -> Option<Rc<crate::engine::native::Shaping>> {
         let base = self.base().to_path_buf();
         let mapping = |m: &str| {
             let path = self.resolver_mut().font(m, "map", &base)?;
             crate::engine::native::mapping_inputs(&crate::project::overlay::read_to_string(&path).ok()?)
         };
-        let shaping = map
-            .filter(|m| !m.graphite || !file.contains("/GR"))
-            .zip(features)
-            .and_then(|(m, f)| {
-                crate::engine::native::Shaping::new(
-                    m,
-                    f,
-                    engine == crate::project::config::Engine::LuaTeX,
-                    heights,
-                    mapping,
-                )
-            })
-            .map(Rc::new);
-        SHAPINGS.with(|s| s.borrow_mut().insert(key, shaping.clone()));
-        shaping
+        crate::engine::native::Shaping::new(map, features, lua, heights, mapping).map(Rc::new)
+    }
+
+    /// The faces one of which luaotfload opens for a `name:` font (`name:Latin Modern Roman/B:…`): which one it picks by
+    /// style and design size is not followed. Empty where a face it may pick is not read.
+    fn named_faces(&mut self, font: u32) -> Vec<Rc<crate::engine::native::Shaping>> {
+        if !self.luaotfload_font(font) {
+            return Vec::new();
+        }
+        let Some(name) = self.font_name(font) else { return Vec::new() };
+        let Some(spec) = name.trim_matches('"').strip_prefix("name:") else { return Vec::new() };
+        let roots = self.resolver_mut().distribution().roots.clone();
+        let key = format!("{roots:?}|{spec}");
+        if let Some(found) = NAMED_FACES.with(|s| s.borrow().get(&key).cloned()) {
+            return found;
+        }
+        let (family, features) = spec.split_once(':').unwrap_or((spec, ""));
+        let files = crate::engine::tfm::named_files(&roots, family.split('/').next().unwrap_or(family));
+        let faces = (files.unwrap_or_default().iter())
+            .map(|file| crate::engine::otf::load(file).and_then(|map| self.shaping(map, features, true, true)))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        NAMED_FACES.with(|s| s.borrow_mut().insert(key, faces.clone()));
+        faces
     }
 }
 
