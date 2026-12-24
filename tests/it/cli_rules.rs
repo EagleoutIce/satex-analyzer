@@ -1028,6 +1028,37 @@ fn a_provider_probe_stores_no_package_cache() {
     assert!(!names.iter().any(|n| n.starts_with("package-xcolor")), "{names:?}");
 }
 
+/// Intuition: what a package defines does not hang on the project's files, so a probe's verdict serves every document.
+/// Bug pinned: the verdict's key listed the project's files, so each new file in the folder ran every probe again
+/// (seconds per lint).
+#[test]
+fn a_provider_probe_is_kept_across_documents() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-probe-kept"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    let kept = |file: &str| {
+        let text = "\\documentclass{article}\n\\begin{document}\n\\textcolor{red}{x}\n\\end{document}\n";
+        std::fs::write(dir.join(file), format!("% {file}\n{text}")).unwrap();
+        let out = crate::support::satex()
+            .args(["lint", "-f", file, "--no-config", "--format", "json"])
+            .env("SATEX_CACHE", &cache)
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("load `xcolor`"));
+        let names = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.starts_with("kept-")).collect::<std::collections::BTreeSet<_>>()
+    };
+    let first = kept("main.tex");
+    assert!(!first.is_empty(), "a probe's verdict is kept");
+    let second = kept("other.tex");
+    assert!(second.is_superset(&first));
+    assert_eq!(second.len(), first.len() + 1, "only the second document's own findings are new");
+}
+
 /// The commands that became `satex query` names still run for one release, hidden, and say on stderr
 /// what to type: scripts keep working and learn the new name. The answer is the query's.
 #[test]

@@ -7,6 +7,7 @@ pub(crate) fn closest<'a>(name: &str, known: &'a [String]) -> Option<&'a str> {
     let limit = (count / 4).max(1);
     known
         .iter()
+        .filter(|k| k.as_str() != name)
         // more than `limit` characters apart in length is more than `limit` edits
         .filter(|k| k.chars().count().abs_diff(count) <= limit)
         .map(|k| (edits(name, k), k))

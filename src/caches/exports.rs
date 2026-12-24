@@ -587,11 +587,17 @@ fn scan(text: &str, definers: &HashSet<&str>) -> (Vec<String>, Vec<String>, Vec<
     for t in &tokens {
         first.entry(t.span.line).or_insert(if let Tok::Cs(cs) = t.tok { Some(cs) } else { None });
     }
+    // a primitive that is no definer defines nothing (`\ifx\undefined`)
+    let primitives = crate::engine::builtins::primitive_names(crate::project::config::Engine::PdfTeX);
     let (mut defined, mut mentioned) = (Vec::new(), Vec::new());
     for (line, cmd, name) in pairs(&tokens, &names) {
         match made.get(names.name(cmd)) {
             Some(prefixes) => defined.extend(prefixes.iter().map(|p| format!("{p}{name}"))),
-            None if first.get(&line) == Some(&Some(cmd)) && !name.is_empty() && !name.contains(['@', '_', ':']) => {
+            None if first.get(&line) == Some(&Some(cmd))
+                && !name.is_empty()
+                && !name.contains(['@', '_', ':'])
+                && !primitives.contains_key(names.name(cmd)) =>
+            {
                 mentioned.push(name)
             }
             None => {}
@@ -786,8 +792,10 @@ mod tests {
     #[test]
     fn names_after_unknown_definers_are_candidates() {
         let definers = ["def"].into_iter().collect();
-        let (defined, _, mentioned) =
-            super::scan("\\DeclareUrlCommand\\url{}\n\\let\\a@b\\relax\n\\def\\path{}\\x\\y", &definers);
+        let (defined, _, mentioned) = super::scan(
+            "\\DeclareUrlCommand\\url{}\n\\ifx\\undefined\\x\\fi\n\\let\\a@b\\relax\n\\def\\path{}\\x\\y",
+            &definers,
+        );
         assert_eq!(defined, ["path"]);
         assert_eq!(mentioned, ["url"]);
     }

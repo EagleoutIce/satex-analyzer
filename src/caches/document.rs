@@ -231,6 +231,9 @@ pub(crate) fn probing(cfg: &Config) -> Config {
     // A probe stores no package cache: its verdict is kept whole, and a cache built under its root
     // took the place of the document's own (one per package), at twice the cost of a plain load.
     settings.cache.index.auto = false;
+    // Its text is satex's own, no file of the project: the project's file list in its key made a new
+    // file in the folder run every kept probe again.
+    settings.plugins.discovery = false;
     settings
 }
 
@@ -265,8 +268,12 @@ where
         }
         Err(kept) => kept,
     };
-    let run = crate::analyze(source, None, cfg);
-    let (value, keep) = make(&run);
+    // Under its own encoding, put back after: a XeTeX run left the columns of the pdfTeX run around it in bytes.
+    let (run, (value, keep)) = crate::engine::source::with(crate::engine::source::encoding(), || {
+        let run = crate::analyze(source, None, cfg);
+        let made = make(&run);
+        (run, made)
+    });
     if keep {
         memo(&value, kept.map(|kept| kept.keep(&run, &value)).unwrap_or_default());
     }
@@ -611,6 +618,21 @@ mod tests {
             dated: false,
             print: crate::project::overlay::print_of(text.as_bytes()),
         }
+    }
+
+    /// Intuition: columns count bytes under pdfTeX and characters under XeTeX, one setting per thread. A run inside
+    /// a run leaves it as it was.
+    /// Bug pinned: a message asked XeTeX's kernel what a slot shows, and every column the pdfTeX document's lint
+    /// printed after it was in bytes. The editor's fix then cut into `\ref`.
+    #[test]
+    fn a_run_inside_a_run_leaves_the_encoding_alone() {
+        use crate::project::config::{Encoding, Engine};
+        let mut cfg = Config { engine: Some(Engine::XeTeX), ..Default::default() };
+        cfg.cache.enabled = false;
+        crate::engine::source::with(Encoding::Bytes, || {
+            let inside = once("a\\bye\n", &[], &cfg, |_| (crate::engine::source::encoding() == Encoding::Utf8, false));
+            assert_eq!((inside, crate::engine::source::encoding()), (true, Encoding::Bytes));
+        });
     }
 
     /// Intuition: the stored print must belong to the text that was judged, not to the file as it is
