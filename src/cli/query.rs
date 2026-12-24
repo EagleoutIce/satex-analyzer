@@ -449,7 +449,8 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         let (line, col) = super::parse_position(at, 0)?;
         let (with, to) = super::inject_text(&source, line, col, text)?;
         // The file reads as before for whatever runs next in this process.
-        injected = Some(crate::project::overlay::placed([(file.as_path(), with.clone())]));
+        injected =
+            Some(crate::project::overlay::placed(crate::project::overlay::set, [(file.as_path(), with.clone())]));
         source = with;
         cfg.trace_lines = Some((line, to.0));
         (cfg.trace_col, cfg.trace_end_col) = (col.max(1), to.1);

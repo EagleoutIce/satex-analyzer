@@ -5799,7 +5799,7 @@ fn print(
     let value = src.expr()?.eval(leaf)?;
     Some(match src {
         Src::Chr(_) => {
-            let c = char::from_u32(u32::try_from(value).ok()?)?;
+            let c = crate::engine::tex::char_of(value)?;
             vec![Token::new(Tok::Chr(c, if c == ' ' { Catcode::Space } else { Catcode::Other }), span)]
         }
         _ => value.to_string().chars().map(|c| Token::new(Tok::Chr(c, Catcode::Other), span)).collect(),

@@ -384,7 +384,7 @@ pub(super) fn undefine(m: &mut Machine, code: &str, rest: &str) {
     let named: HashSet<String> =
         lex(rest).into_iter().filter_map(|t| t.strip_prefix('"').map(str::to_string)).collect();
     for name in Chunk::read(code).defines.into_iter().filter(|n| named.contains(n)) {
-        let sym = m.intern(&name);
+        let sym = m.intern_named(&name);
         m.env.set(sym, crate::engine::env::Binding::builtin(crate::engine::tex::Meaning::Unknown), true);
     }
 }

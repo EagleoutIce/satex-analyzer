@@ -1920,7 +1920,7 @@ impl NameAccum {
     /// A character token of the name, read at `span`. One the calling file wrote in this call
     /// names the place.
     pub(crate) fn take_char(&mut self, c: char, span: Span, file_call: Option<(Sym, Span)>) {
-        self.push(c);
+        self.push(crate::engine::tex::named_char(c));
         if !self.files.contains(&span.file) {
             self.files.push(span.file);
         }

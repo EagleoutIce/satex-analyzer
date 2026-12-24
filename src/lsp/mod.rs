@@ -1715,7 +1715,7 @@ impl Engine {
         let waits = move || queue.borrow().len() > had || newer();
         let read = read.map(|old| {
             crate::project::overlay::set(&path, new);
-            crate::project::overlay::placed([(path.as_path(), old)])
+            crate::project::overlay::placed(crate::project::overlay::set, [(path.as_path(), old)])
         });
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
             self.publish_lint(&analysis, &path, &versions, shift);
@@ -1860,7 +1860,7 @@ impl Engine {
         // The rules read the text the run's positions are of, then everything the new one.
         let read = if how == Reuse::Fresh { &new } else { &old };
         crate::project::overlay::set(&path, new.clone());
-        let read = crate::project::overlay::placed([(path.as_path(), read.clone())]);
+        let read = crate::project::overlay::placed(crate::project::overlay::set, [(path.as_path(), read.clone())]);
         self.publish_run(&analysis, &path, &versions, (how != Reuse::Fresh).then_some(shift));
         drop(read);
         if let Some(doc) = self.docs.get_mut(uri) {

@@ -274,14 +274,31 @@ fn a_count_under_a_page_of_two_values_is_one_at_first() {
     assert!(!crate::support::maybe_defined(&analysis, "other"), "on every path");
 }
 
+/// `text` as a file an earlier run of the build wrote reads it back: only there do satex's own characters mean anything.
+fn analyze_written(name: &str, text: &str) -> Analysis {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(name));
+    let (main, own) = (dir.join("main.tex"), dir.join("own.tex"));
+    std::fs::write(&own, "").unwrap();
+    let source = format!("{PRELUDE}\\input own.tex \n");
+    std::fs::write(&main, &source).unwrap();
+    satex::project::overlay::set_written(&own, text.to_string());
+    let bare = crate::support::bare();
+    let cfg = Config { load: Load { inputs: true, ..bare.load.clone() }, ..bare };
+    let analysis = Machine::analyze(&source, Some(&main), &cfg);
+    satex::project::overlay::remove(&own);
+    analysis
+}
+
 /// A line a join left as "this line or none" (`LINE_OR`) parts the path: one reads it, one
 /// skips it, and both meet at the next line. Bug (2026-11-26, a thesis): such a line was
 /// unknown text of any length, so list and note readers ran unknown code over hundreds of paths.
 #[test]
 fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
     let or = char::from_u32(0x10_FFF6).expect("the line choice marker");
-    let analysis =
-        analyze(&format!("\n\\gdef\\lab{{1}}{or}\n\\gdef\\after{{}}\n\\gdef\\one{{a}}{or}\\gdef\\one{{b}}\n"));
+    let analysis = analyze_written(
+        "line-or",
+        &format!("\n\\gdef\\lab{{1}}{or}\n\\gdef\\after{{}}\n\\gdef\\one{{a}}{or}\\gdef\\one{{b}}\n"),
+    );
     assert!(crate::support::maybe_defined(&analysis, "lab"), "on the path that read the line");
     assert!(!crate::support::defined(&analysis, "lab"), "not on the other");
     assert!(crate::support::defined(&analysis, "after"), "the next line on both");
@@ -294,7 +311,10 @@ fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
 #[test]
 fn an_unknown_digit_in_a_fraction_is_one_of_its_places() {
     let digit = char::from_u32(0x10_FFFE).expect("the unknown digit");
-    let analysis = analyze(&format!("\n\\dimen1=1.{digit}5pt\\relax\\ifdim\\dimen1<2pt \\gdef\\below{{}}\\fi"));
+    let analysis = analyze_written(
+        "digit-place",
+        &format!("\n\\dimen1=1.{digit}5pt\\relax\\ifdim\\dimen1<2pt \\gdef\\below{{}}\\fi"),
+    );
     assert!(crate::support::defined(&analysis, "below"), "1.?5pt is below 2pt");
     let text = &analysis.facts.text.chars;
     assert!(!text.contains('p') && !text.contains(digit), "stray text {text:?}");

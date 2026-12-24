@@ -737,7 +737,7 @@ impl Machine<'_> {
             // ch. 24). expl3 saves and restores its catcodes with it.
             Some(Primitive::CatcodeAssign) => {
                 let code = self.scan_named(Names::Char, span)?;
-                let character = u32::try_from(code).ok().and_then(char::from_u32)?;
+                let character = crate::engine::tex::char_of(code)?;
                 let cats = self.catcodes.cats(character);
                 let sets = self.env.sets;
                 let value = (0..16).filter(|k| cats & 1 << k != 0).map(Value::Int).reduce(|a, b| a.join(&b, sets));
@@ -745,7 +745,7 @@ impl Machine<'_> {
             }
             Some(Primitive::CharCode(table)) => {
                 let code = self.scan_named(Names::Char, span)?;
-                let character = u32::try_from(code).ok().and_then(char::from_u32)?;
+                let character = crate::engine::tex::char_of(code)?;
                 let engine = self.out.plugins.engine;
                 let value = self.code_value(table, character);
                 let Some(value) = value.as_int() else {

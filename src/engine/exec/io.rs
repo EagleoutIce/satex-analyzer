@@ -187,7 +187,8 @@ impl Machine<'_> {
 
     /// The character of the one-character name `sym`, where it may be a letter or not.
     pub(crate) fn undecided_letter(&self, sym: Sym) -> Option<char> {
-        let mut chars = crate::engine::tex::printed_name(self.name(sym)).chars();
+        let name = crate::engine::tex::printed_name(self.name(sym));
+        let mut chars = name.chars();
         let c = chars.next().filter(|_| chars.next().is_none())?;
         let cats = self.catcodes.may(c);
         (cats & 1 << Catcode::Letter as u8 != 0).then_some(c)
@@ -195,7 +196,7 @@ impl Machine<'_> {
 
     /// The character `\newlinechar` names, if it names one, in text that is [`Machine::settled`].
     pub(super) fn newline_char(&mut self) -> Option<char> {
-        self.int_parameter("newlinechar").and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32)
+        self.int_parameter("newlinechar").and_then(crate::engine::tex::char_of)
     }
 
     /// How the engine prints to a file, the log and the terminal: broken at `\newlinechar`
@@ -403,7 +404,9 @@ impl Machine<'_> {
         if let Some(path) = path.as_ref().filter(|_| bytes.is_some()) {
             self.register_file(path.display().to_string(), LoadKind::Input);
         }
-        let text = bytes.map(|b| self.pick_text(by, span, crate::engine::source::decode(&b)));
+        // The run's own text is read as it was written, unknown parts and all.
+        let own = self.written_text(&name).flatten();
+        let text = own.or_else(|| Some(crate::engine::source::decode(&bytes?))).map(|t| self.pick_text(by, span, t));
         let lines = text.map(|t| t.lines().map(str::to_string).collect::<Vec<_>>());
         self.set_stream(stream, lines);
     }
@@ -427,7 +430,7 @@ impl Machine<'_> {
         let typed = (open == Some(false) && !self.cfg.answer.is_empty())
             .then(|| self.env.value(mode).as_int().filter(|&mode| mode > 1))
             .flatten()
-            .map(|_| self.cfg.answer.clone());
+            .map(|_| crate::engine::source::recode(&self.cfg.answer).into_owned());
         if open != Some(true) && typed.is_none() {
             // An unpinned number may name an open stream, so it never ends the job.
             // A missing file's prompt: go on without it, as Return does.

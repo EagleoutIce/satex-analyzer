@@ -631,8 +631,10 @@ impl Machine<'_> {
         let sym = self.intern("escapechar");
         let code = self.env.value(sym).as_int()?;
         match u32::try_from(code) {
-            // Not known for a surrogate, which is no character here.
-            Ok(c) if code <= crate::engine::scan::char_top() => char::from_u32(c).map(Some),
+            // Not known for a surrogate, which is no character here, and for one satex keeps for itself.
+            Ok(c) if code <= crate::engine::scan::char_top() => {
+                char::from_u32(c).filter(|&c| !crate::engine::tex::reserved(c)).map(Some)
+            }
             _ => Some(None),
         }
     }
@@ -1095,6 +1097,10 @@ impl Machine<'_> {
                     "a brace after an unknown part of a \\csname name: the name ends there and is unknown".into(),
                 );
                 return true;
+            }
+            Tok::Chr(c, cat) if cat != Catcode::Active && crate::engine::tex::is_unknown_text(c) => {
+                n.unknown_part(TextClass::ANY, None);
+                return false;
             }
             Tok::Chr(c, cat) if cat != Catcode::Active => {
                 n.take_char(c, t.span, file_call);

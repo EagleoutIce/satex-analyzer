@@ -103,7 +103,7 @@ impl Read {
         match self.asked {
             Asked::Text | Asked::Held => fingerprint(&self.path),
             Asked::Lines(k) => read_bytes_unlogged(&self.path)
-                .map_or(0, |b| lines_print(crate::engine::source::decode(&b).lines().take(k as usize), k)),
+                .map_or(0, |b| lines_print(decode(&self.path, &b).0.lines().take(k as usize), k)),
             Asked::There => presence(&self.path),
             Asked::Exists => u64::from(self.path.exists()),
             Asked::Own => own_presence(&self.path),
@@ -564,7 +564,32 @@ fn key(path: &Path) -> PathBuf {
     }
 }
 
+/// The [`print_of`] each text a user gave that holds characters only a run may write, so no run is taken to have written it.
+static FOREIGN: std::sync::Mutex<std::collections::BTreeSet<u64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Holds a text the user gave: an editor's buffer, a fix, standard input.
 pub fn set(path: &Path, text: String) {
+    if crate::engine::source::foreign(&text).is_some() {
+        FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).insert(print_of(text.as_bytes()));
+    }
+    set_written(path, text);
+}
+
+/// The characters the engine reads in the `bytes` of `path`, and how many bytes were no UTF-8. Only a file that a run
+/// wrote gives satex's own characters.
+pub fn decode(path: &Path, bytes: &[u8]) -> (String, usize) {
+    let written = bytes.contains(&0xF4)
+        && holds(path)
+        && !FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).contains(&print_of(bytes));
+    match written {
+        true => crate::engine::source::decode_written(bytes),
+        false => crate::engine::source::decode_counted(bytes),
+    }
+}
+
+/// Holds a text a run wrote.
+pub fn set_written(path: &Path, text: String) {
     FILES.with(|files| files.borrow_mut().insert(key(path), text));
 }
 
@@ -575,12 +600,12 @@ pub fn remove(path: &Path) {
 /// Files that stand in the overlay while it lives, however the work they are for ends, and what stood there before.
 pub(crate) struct Placed(Vec<(PathBuf, Option<String>)>);
 
-/// Puts each text at its path until the result is dropped.
-pub(crate) fn placed<'a>(files: impl IntoIterator<Item = (&'a Path, String)>) -> Placed {
+/// Puts each text at its path until the result is dropped, by [`set`] or [`set_written`].
+pub(crate) fn placed<'a>(put: fn(&Path, String), files: impl IntoIterator<Item = (&'a Path, String)>) -> Placed {
     let mut out = Placed(Vec::new());
     for (at, new) in files {
         out.0.push((at.to_path_buf(), text(at)));
-        set(at, new);
+        put(at, new);
     }
     out
 }
@@ -590,7 +615,7 @@ impl Drop for Placed {
         // the last first: a path put twice gets back what stood before both
         for (at, was) in self.0.drain(..).rev() {
             match was {
-                Some(text) => set(&at, text),
+                Some(text) => set_written(&at, text),
                 None => remove(&at),
             }
         }

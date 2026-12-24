@@ -1427,8 +1427,8 @@ fn text(lua: &State, v: &LV) -> R<String> {
     }
     match lua.coerce_string(v.clone())? {
         Some(s) => match s.to_str() {
-            Ok(s) => Ok(s.to_string()),
-            Err(_) => unknown(lua),
+            Ok(s) if !s.chars().any(crate::engine::tex::reserved) => Ok(s.to_string()),
+            _ => unknown(lua),
         },
         None => Err(mlua::Error::runtime("string expected")),
     }
@@ -1463,7 +1463,7 @@ fn token_of(v: &LV) -> Option<Token> {
 }
 
 fn char_of(lua: &State, code: i64) -> R<char> {
-    known(lua, u32::try_from(code).ok().and_then(char::from_u32))
+    known(lua, crate::engine::tex::char_of(code))
 }
 
 /// A category a character token can have on its own.
@@ -1754,7 +1754,7 @@ fn create<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
     let first = arg(&args, 0);
     if let LV::String(_) = first {
         let name = text(lua, &first)?;
-        let sym = run.m.intern(&name);
+        let sym = run.m.intern_named(&name);
         return ret(lua, token_value(lua, Token::new(Tok::Cs(sym), span))?);
     }
     let n = int(lua, &first)?;
@@ -1785,7 +1785,7 @@ fn create<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
 fn is_defined<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
-    let sym = run.m.intern(&name);
+    let sym = run.m.intern_named(&name);
     match run.m.env.meaning(sym) {
         Meaning::Undefined => ret(lua, false),
         Meaning::Unknown => unknown(lua),
@@ -1796,7 +1796,7 @@ fn is_defined<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
 fn get_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
-    let sym = run.m.intern(&name);
+    let sym = run.m.intern_named(&name);
     match run.m.env.meaning(sym) {
         Meaning::Macro(d) if d.parameter_text.items.is_empty() => {
             let body = super::without_par(run.m, &d.replacement_text);
@@ -1840,7 +1840,7 @@ fn set_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         outer: flags.iter().any(|f| f == "outer"),
         protected: flags.iter().any(|f| f == "protected"),
     };
-    let sym = run.m.intern(&name);
+    let sym = run.m.intern_named(&name);
     let global = flags.iter().any(|f| f == "global");
     run.m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Macro(Rc::new(def))), global);
     ret(lua, ())
@@ -1854,7 +1854,7 @@ fn set_char<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     let flags = flags(lua, &args, 2)?;
     let global = flags.iter().any(|f| f == "global");
     let mut run = run.borrow_mut();
-    let sym = run.m.intern(&name);
+    let sym = run.m.intern_named(&name);
     run.m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Register(RegKind::Char, index)), global);
     run.m.env.set_value(sym, Value::Int(n), global);
     ret(lua, ())
@@ -1871,7 +1871,7 @@ fn set_lua<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     let protected = flags.iter().any(|f| f == "protected");
     let global = flags.iter().any(|f| f == "global");
     let mut run = run.borrow_mut();
-    let sym = run.m.intern(&name);
+    let sym = run.m.intern_named(&name);
     let meaning = Meaning::Primitive(Primitive::LuaCall { id, protected });
     run.m.env.set(sym, crate::engine::env::Binding::builtin(meaning), global);
     ret(lua, ())
@@ -1982,7 +1982,7 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         "luatexversion" => ret(lua, super::engine_version(&run.m.cfg)),
         // An integer parameter by its name (`tex.outputmode`, which iftex's `\ifpdf` reads).
         _ => {
-            let sym = run.m.intern(&key);
+            let sym = run.m.intern_named(&key);
             match run.m.env.meaning(sym) {
                 Meaning::Primitive(crate::engine::builtins::Primitive::IntegerParameter) => {
                     let v = run.m.int_parameter(&key);
@@ -2000,7 +2000,7 @@ fn register(run: &mut Run, lua: &State, kind: RegKind, key: &LV) -> R<crate::eng
     match key {
         LV::String(_) => {
             let name = text(lua, key)?;
-            let sym = run.m.intern(&name);
+            let sym = run.m.intern_named(&name);
             match run.m.env.meaning(sym) {
                 Meaning::Register(k, _) if k == kind => Ok(run.m.storage(sym)),
                 Meaning::Unknown => unknown(lua),
@@ -2095,7 +2095,7 @@ fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: Mult
     let mut run = run.borrow_mut();
     for name in names.sequence_values::<LV>() {
         let name = text(lua, &name?)?;
-        let source = run.m.intern(&name);
+        let source = run.m.intern_named(&name);
         let Meaning::Primitive(p) = run.m.env.meaning(source) else { continue };
         let target = run.m.intern(&format!("{prefix}{name}"));
         run.m.env.set(target, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);

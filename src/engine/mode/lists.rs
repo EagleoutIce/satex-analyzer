@@ -1016,10 +1016,10 @@ impl Machine<'_> {
                 Meaning::Char(c, Catcode::Letter | Catcode::Other) => return Some(Some((u32::from(c), t.span))),
                 Meaning::Register(crate::engine::tex::RegKind::Char, _) => {
                     let c = t.cs().and_then(|sym| self.env.value(sym).as_int());
-                    return c.and_then(|c| u32::try_from(c).ok()).map(|c| Some((c, t.span)));
+                    return c.and_then(crate::engine::tex::char_of).map(|c| Some((c as u32, t.span)));
                 }
                 Meaning::Primitive(P::Mode(ModeCmd::Horizontal(Material::Char))) => {
-                    let c = self.scan_named(Names::Char, t.span)?;
+                    let c = self.scan_named(Names::Char, t.span).and_then(crate::engine::tex::char_of)?;
                     return Some(Some((c as u32, t.span)));
                 }
                 Meaning::Primitive(p) if crate::engine::builtins::assignment(p) && t.cs().is_some() => {

@@ -15,6 +15,12 @@ impl<'a> Machine<'a> {
         self.out.interner.intern(s)
     }
 
+    /// [`Machine::intern`] of a name a document gives in full ([`crate::engine::tex::named_char`]).
+    pub(crate) fn intern_named(&mut self, name: &str) -> Sym {
+        let name: String = name.chars().map(crate::engine::tex::named_char).collect();
+        self.intern(&name)
+    }
+
     /// [`Machine::intern`] of the name `key` stands for ([`crate::engine::tex::Interner::keyed`]).
     pub(crate) fn intern_keyed(&mut self, key: crate::engine::tex::NameKey, name: impl FnOnce(&mut String)) -> Sym {
         if !self.minted.get_mut().is_empty() {

@@ -1807,7 +1807,10 @@ impl<'a> Checkpoints<'a> {
     /// The last build's files put where its runs read them.
     fn placed_files(&self) -> crate::project::overlay::Placed {
         let files = self.pending.iter().flat_map(|(_, build)| &build.files);
-        crate::project::overlay::placed(files.map(|(at, text)| (at.as_path(), text.clone())))
+        crate::project::overlay::placed(
+            crate::project::overlay::set_written,
+            files.map(|(at, text)| (at.as_path(), text.clone())),
+        )
     }
 
     /// Whether the next run may go on from something an earlier one kept.
@@ -2352,7 +2355,10 @@ impl<'a> Checkpoints<'a> {
         let clock = std::time::Instant::now();
         // The edited file as the last run read it, for the files the checkpoint has open (it may hold an
         // older text, alike up to where it stands) and those read later.
-        let before = crate::project::overlay::placed(change.path.iter().map(|p| (p.as_path(), change.was.to_string())));
+        let before = crate::project::overlay::placed(
+            crate::project::overlay::set,
+            change.path.iter().map(|p| (p.as_path(), change.was.to_string())),
+        );
         let (mut input, mut drive) = (last.machine.input.clone(), last.drive.clone());
         let source = if change.path.is_none() { &*change.was } else { self.source.as_str() };
         let read = &self.log[..last.reads.min(self.log.len())];
@@ -2448,7 +2454,10 @@ impl<'a> Checkpoints<'a> {
         lines[at] = &edited;
         let edited = lines.join("\n");
         let (log, was_resumed) = (self.log.clone(), self.resumed.take());
-        let held = crate::project::overlay::placed(path.iter().map(|p| (p.as_path(), edited.clone())));
+        let held = crate::project::overlay::placed(
+            crate::project::overlay::set,
+            path.iter().map(|p| (p.as_path(), edited.clone())),
+        );
         let (resumed, _, mut old) = self.resume(if path.is_none() { &edited } else { source });
         drop(held);
         let change = Change { path, was, lo: at as u32 + 1, hi: (at as u32 + 1, at as u32 + 1) };
@@ -2489,7 +2498,7 @@ impl<'a> Checkpoints<'a> {
         let text = match file == usize::from(id) {
             true => source.to_string(),
             false => match crate::project::overlay::peek_bytes(path) {
-                Ok(bytes) => crate::engine::source::decode_counted(&bytes).0,
+                Ok(bytes) => crate::project::overlay::decode(path, &bytes).0,
                 Err(_) => return,
             },
         };
@@ -2648,7 +2657,7 @@ fn reread(
                 true => crate::engine::source::recode_read(source, Some(path)).into_owned(),
                 // A literate source is read through docstrip's view.
                 false if crate::project::literate::Literate::of(path).is_some() => return None,
-                false => crate::engine::source::decode_counted(&crate::project::overlay::read_bytes(path).ok()?).0,
+                false => crate::project::overlay::decode(path, &crate::project::overlay::read_bytes(path).ok()?).0,
             };
             // A file with several alternative texts: which one a path read is its own choice, so it rereads
             // the file from the start.

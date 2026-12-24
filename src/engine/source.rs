@@ -50,7 +50,17 @@ pub fn without_bom(bytes: &[u8]) -> &[u8] {
 /// A file's bytes as the characters the engine reads, and the count of bytes that were no UTF-8.
 /// A UTF-8 byte order mark at the start is no text: web2c's `input_line` skips it (texmfmp.c),
 /// so `\documentclass` after it is the first command.
+/// Characters satex keeps for itself are any character in it ([`foreign`]).
 pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
+    if encoding() == Encoding::Bytes {
+        return (without_bom(bytes).iter().map(|&b| char::from(b)).collect(), 0);
+    }
+    let (text, invalid) = decode_written(bytes);
+    (foreign(&text).unwrap_or(text), invalid)
+}
+
+/// [`decode_counted`] of a file a run wrote, whose unknown text reads back as such.
+pub fn decode_written(bytes: &[u8]) -> (String, usize) {
     let bytes = without_bom(bytes);
     if encoding() == Encoding::Bytes {
         return (as_bytes(bytes), 0);
@@ -78,6 +88,15 @@ pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
     }
 }
 
+/// `text` where no run of satex's wrote it: its [`reserved`](crate::engine::tex::reserved) characters stand for any.
+/// `None` for text without one.
+pub fn foreign(text: &str) -> Option<String> {
+    use crate::engine::tex::{UNKNOWN_ANY, reserved};
+    // Each begins with this byte, which most files never hold.
+    (text.as_bytes().contains(&0xF4) && text.contains(reserved))
+        .then(|| text.replace(reserved, UNKNOWN_ANY.encode_utf8(&mut [0; 4])))
+}
+
 /// A file's bytes as the characters the engine reads.
 pub fn decode(bytes: &[u8]) -> String {
     decode_counted(bytes).0
@@ -87,8 +106,8 @@ pub fn decode(bytes: &[u8]) -> String {
 pub fn recode(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match encoding() {
-        Encoding::Utf8 => Cow::Borrowed(text),
-        Encoding::Bytes => Cow::Owned(as_bytes(text.as_bytes())),
+        Encoding::Utf8 => foreign(text).map_or(Cow::Borrowed(text), Cow::Owned),
+        Encoding::Bytes => Cow::Owned(text.bytes().map(char::from).collect()),
     }
 }
 
@@ -157,8 +176,16 @@ fn outside(text: &str, other: fn(u8) -> char) -> Cow<'_, str> {
 
 /// Text an 8-bit engine read byte by byte (`H\u{c3}\u{a4}rer`), as the file wrote it (`Härer`),
 /// so a key compares with a `.bib` file. A byte that is no UTF-8 is the Latin-1 character it is shown with.
+/// Bytes that spell a character satex keeps for itself are any character.
 pub fn as_written(text: &str) -> Cow<'_, str> {
-    outside(text, char::from)
+    if reads_unicode() || !text.contains('\u{F4}') {
+        return outside(text, char::from);
+    }
+    static SPELLED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new("\u{F4}\u{8F}[\u{B4}-\u{BF}][\u{80}-\u{BF}]").expect("a constant pattern")
+    });
+    let text = SPELLED.replace_all(text, crate::engine::tex::UNKNOWN_ANY.encode_utf8(&mut [0; 4]) as &str);
+    Cow::Owned(outside(&text, char::from).into_owned())
 }
 
 /// The file the engine's `name` spells. A byte that is no UTF-8 fits no file satex can name.
@@ -246,10 +273,22 @@ mod written_tests {
             assert_eq!(as_written("plain"), "plain");
             assert_eq!(as_written("caf\u{e9} \u{c3}\u{a4}"), "café ä");
             assert_eq!(file_name("caf\u{e9}"), "caf\u{fffd}");
-            for text in ["Härer", "u\u{308}", "★", "\u{10fffd}"] {
+            for text in ["Härer", "u\u{308}", "★", "\u{10fcff}"] {
                 assert_eq!(as_written(&recode(text)), text);
                 assert_eq!(decode(&encode(&recode(text))), recode(text));
             }
+        });
+        // No file forges a character of satex's own: not one it reads, not one it has the engine write byte by byte.
+        let (forged, any) = ("a\u{10fffe}\u{10fef0}", "a\u{10fffa}\u{10fffa}");
+        with(Encoding::Bytes, || {
+            assert_eq!(recode(forged), "a\u{f4}\u{8f}\u{bf}\u{be}\u{f4}\u{8f}\u{bb}\u{b0}");
+            assert_eq!(decode(forged.as_bytes()), recode(forged));
+            assert_eq!(as_written(&recode(forged)), any);
+            assert_eq!(super::decode_written(forged.as_bytes()).0, forged);
+        });
+        with(Encoding::Utf8, || {
+            assert_eq!((recode(forged).as_ref(), decode(forged.as_bytes()).as_str()), (any, any));
+            assert_eq!(super::decode_written(forged.as_bytes()).0, forged);
         });
         // A Unicode engine holds what the file wrote.
         with(Encoding::Utf8, || assert_eq!(as_written("\u{c3}\u{a4}"), "\u{c3}\u{a4}"));

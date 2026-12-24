@@ -673,6 +673,36 @@ fn an_unprintable_escape_character_prints_as_a_hat_pair() {
     }
 }
 
+/// Intuition: satex keeps some characters and names for itself (an unknown digit, the mark between two texts, the names
+/// of unknown text), and no document may spell one. Bugs pinned: a name beginning with `^^B` was read as satex's own, a
+/// character in the last places of plane 16 as an unknown digit or as the end of a line of choices.
+#[test]
+fn a_document_spells_nothing_of_satexs_own() {
+    let name = "\\csname^^Bnotexpanded:\\endcsname";
+    let defined = format!("\\expandafter\\def{name}{{N}}");
+    for engine in ENGINES {
+        assert_eq!(expand(engine, &defined, name), "N", "{engine:?}");
+        assert_eq!(
+            expand(engine, "", &format!("\\expandafter\\string{name}|\\number`\\^^G|\\string\\^^C")),
+            "\\\u{2}notexpanded:|7|\\\u{3}",
+            "{engine:?}"
+        );
+    }
+    // pdfTeX reads four bytes.
+    let taken = expand(Engine::PdfTeX, "\\def\\x#1#2#3#4{(#1)}", "\\x\u{10ffff}|");
+    assert_eq!(taken, "(\u{f4})|");
+    // XeTeX reads one character, any one to satex, and all that stands around it.
+    let kept = expand(Engine::XeTeX, "", "12\u{10fff9}34|5\u{10fff6}6|x");
+    assert!(kept.starts_with("12") && kept.contains("34|5") && kept.ends_with("6|x"), "{kept:?}");
+    for code in ["`^^^^^^10ffff ", "\\catcode\"10FFFE ", "`\u{10fff5}"] {
+        let read = expand(Engine::XeTeX, "", &format!("\\number{code}"));
+        assert!(read.contains(WIDENED) || read == "12", "{code}: {read:?}");
+    }
+    // One of satex's own digits would be 0 to 9 here.
+    let digit = analyze(Engine::XeTeX, "\\ifnum`^^^^^^10fffe>57 \\gdef\\above{}\\fi");
+    assert!(crate::support::maybe_defined(&digit, "above") || crate::support::defined(&digit, "above"));
+}
+
 #[test]
 fn meaning_prints_under_the_same_escape_character() {
     for engine in ENGINES {

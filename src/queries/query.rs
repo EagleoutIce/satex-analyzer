@@ -1869,7 +1869,7 @@ fn unicode_symbols(analysis: &Analysis) -> std::sync::Arc<HashMap<String, char>>
 /// A character as typeset text: satex's private-use sentinels vanish.
 pub(crate) fn public(c: char) -> String {
     match c {
-        '\u{10FF00}'..='\u{10FFFF}' | '\u{E000}'..='\u{F8FF}' => String::new(),
+        '\u{10FD00}'..='\u{10FFFF}' | '\u{E000}'..='\u{F8FF}' => String::new(),
         _ => c.to_string(),
     }
 }

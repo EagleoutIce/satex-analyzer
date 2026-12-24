@@ -702,7 +702,7 @@ impl<'a> Machine<'a> {
             }
             for (at, text) in pending.files {
                 files.given.extend(crate::project::overlay::text(&at).map(|t| (at.clone(), t)));
-                crate::project::overlay::set(&at, text);
+                crate::project::overlay::set_written(&at, text);
                 files.placed.push(at);
             }
             if pending.run == 0 {
@@ -988,7 +988,7 @@ impl<'a> Machine<'a> {
                 }
                 undo.push((at.clone(), was));
                 match text {
-                    Some(text) => crate::project::overlay::set(&at, text),
+                    Some(text) => crate::project::overlay::set_written(&at, text),
                     None => crate::project::overlay::remove(&at),
                 }
                 files.placed.push(at);
@@ -1090,7 +1090,7 @@ impl<'a> Machine<'a> {
         let put = |files: Vec<(PathBuf, Option<String>)>| {
             for (at, text) in files {
                 match text {
-                    Some(text) => crate::project::overlay::set(&at, text),
+                    Some(text) => crate::project::overlay::set_written(&at, text),
                     None => crate::project::overlay::remove(&at),
                 }
             }
@@ -1162,7 +1162,7 @@ impl<'a> Machine<'a> {
         let mut so_far = self.clone();
         crate::analysis::observe::relate(&mut so_far);
         if let Some((at, Some(text))) = Machine::virtual_bbl(&so_far.out, &base, &main, &mut Vec::new()) {
-            crate::project::overlay::set(&at, text);
+            crate::project::overlay::set_written(&at, text);
         }
     }
 
@@ -1189,7 +1189,7 @@ impl<'a> Machine<'a> {
         let mut texts: Vec<String> = Vec::new();
         for file in files {
             match crate::plugins::bib::text(analysis, &file) {
-                Some(text) => texts.push(text),
+                Some(text) => texts.push(crate::engine::source::foreign(&text).unwrap_or(text)),
                 None => unreadable.push(file),
             }
         }
@@ -1818,7 +1818,7 @@ struct BuildOverlay {
 impl Drop for BuildOverlay {
     fn drop(&mut self) {
         self.placed.iter().for_each(|p| crate::project::overlay::remove(p));
-        self.given.drain(..).for_each(|(at, text)| crate::project::overlay::set(&at, text));
+        self.given.drain(..).for_each(|(at, text)| crate::project::overlay::set_written(&at, text));
     }
 }
 

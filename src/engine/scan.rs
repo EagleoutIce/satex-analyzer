@@ -752,7 +752,8 @@ impl Machine<'_> {
             Tok::Chr(c, _) if crate::engine::tex::is_unknown_char(c) => None,
             Tok::Chr(c, _) => Some(c as i64),
             Tok::Cs(sym) => {
-                let mut chars = self.name(sym).chars();
+                let name = crate::engine::tex::printed_name(self.name(sym));
+                let mut chars = name.chars();
                 chars.next().filter(|_| chars.next().is_none()).map(|c| c as i64)
             }
             Tok::Param(_) => None,

@@ -1029,7 +1029,7 @@ fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
 /// never tested. Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_token_of_several_texts_is_read_as_each_of_them() {
-    let rows: [(&str, String, &[&str]); 9] = [
+    let rows: [(&str, String, &[&str]); 10] = [
         (
             "case shift",
             r"\edef\t{\ifnum\n<5 a\else b\fi}\uppercase\expandafter{\expandafter\def\expandafter\R\expandafter{\t}}".into(),
@@ -1074,6 +1074,11 @@ fn a_token_of_several_texts_is_read_as_each_of_them() {
             "keyword of a box",
             r"\edef\t{\ifnum\n<5 pt\else\fi}\dimen0=1\t\relax \setbox0\hbox t\t o 5pt{}\edef\R{\ifdim\wd0=5pt 1\else0\fi}".into(),
             &["1"],
+        ),
+        (
+            "character that ends its line or not",
+            "\\catcode`\\!=\\ifnum\\n<5 5\\else 12\\fi \\edef\\cA{a!b\n}\\catcode`\\!=12 \\def\\cB{a!b }\\edef\\R{\\ifx\\cA\\cB 1\\else0\\fi}".into(),
+            &["0", "1"],
         ),
     ];
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);

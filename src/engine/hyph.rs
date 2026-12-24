@@ -79,7 +79,8 @@ impl Machine<'_> {
                     // A byte past ASCII is a place in the font's encoding, not the letter the text shows.
                     lc => lc
                         .filter(|&lc| lc > 0 && (lc < 128 || patterns || engine.has_unicode_math()))
-                        .and_then(|lc| char::from_u32(lc as u32)),
+                        .and_then(crate::engine::tex::char_of)
+                        .filter(|&c| !crate::engine::tex::reserved(c)),
                 },
                 _ => None,
             };

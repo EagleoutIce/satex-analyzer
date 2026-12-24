@@ -666,7 +666,8 @@ impl<'a> Machine<'a> {
                 match next {
                     Some(Tok::Chr(c, _)) => Some(*c),
                     Some(Tok::Cs(sym)) => {
-                        let mut chars = self.out.interner.name(*sym).chars();
+                        let name = crate::engine::tex::printed_name(self.out.interner.name(*sym));
+                        let mut chars = name.chars();
                         chars.next().filter(|_| chars.next().is_none())
                     }
                     _ => None,
@@ -676,7 +677,7 @@ impl<'a> Machine<'a> {
                 at += 1;
                 None
             }
-            _ => digits(&mut at).and_then(|n| u32::try_from(n).ok()).and_then(char::from_u32),
+            _ => digits(&mut at).and_then(|n| crate::engine::tex::char_of(n.into())),
         };
         spaces(&mut at);
         if matches!(toks.get(at), Some(Tok::Chr('=', Catcode::Other))) {

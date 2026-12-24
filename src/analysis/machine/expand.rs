@@ -94,7 +94,7 @@ impl<'a> Machine<'a> {
                 // an assignment; `\newbox` makes a `\chardef` (plain.tex `\alloc@`).
                 if matches!(kind, crate::engine::tex::RegKind::Char | crate::engine::tex::RegKind::Box) {
                     if !self.horizontal_material(Token::new(Tok::Cs(sym), span)) {
-                        match self.env.value(sym).as_int().and_then(|c| u32::try_from(c).ok()) {
+                        match self.env.value(sym).as_int().and_then(crate::engine::tex::char_of).map(u32::from) {
                             Some(c) => {
                                 // A name code built around the text (`\T1\textquotedbl` from the encoding it
                                 // chose) sets a character of the code's: it is set where the name was defined.

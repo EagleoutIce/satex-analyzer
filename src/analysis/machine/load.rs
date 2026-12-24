@@ -228,7 +228,7 @@ impl<'a> Machine<'a> {
                 path,
             ) {
                 Ok(bytes) => {
-                    let (text, bad) = crate::engine::source::decode_counted(&bytes);
+                    let (text, bad) = crate::project::overlay::decode(path, &bytes);
                     if bad > 0 {
                         let good = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
                         let before = String::from_utf8_lossy(&bytes[..good]);

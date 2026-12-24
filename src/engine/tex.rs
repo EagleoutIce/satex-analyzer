@@ -2,6 +2,7 @@
 //! References: The TeXbook, tex.web, xparse, ltcmd.
 
 use crate::fixed::HashMap;
+use std::borrow::Cow;
 use std::fmt;
 use std::rc::Rc;
 
@@ -480,7 +481,7 @@ pub struct Sym(pub u32);
 pub const ACTIVE: char = '\u{1}';
 
 /// The code of a character satex does not know, such as a digit of an unknown `\the\count0`.
-/// U+10FFFF is a noncharacter no document spells.
+/// Like every [`reserved`] character it is satex's own: a document that spells one gets [`UNKNOWN_ANY`].
 pub const UNKNOWN_CHAR: char = '\u{10FFFF}';
 
 /// The name of the token standing for text satex cannot know ([`Machine::unknown`](crate::analysis::machine::Machine)).
@@ -548,7 +549,32 @@ pub const UNKNOWN_HEX_OTHER: char = '\u{10FFF7}';
 
 /// Unknown text of a known class written to a file: one character per class and lower bound
 /// (`class * 2 + one`), read back as that text.
-const WRITTEN_UNKNOWN: u32 = 0x10_0000;
+const WRITTEN_UNKNOWN: u32 = 0x10_FE00;
+
+/// Whether `c` is one of the last characters of plane 16, which satex keeps for itself. Only satex's own tokens and the
+/// files a run wrote hold one.
+pub fn reserved(c: char) -> bool {
+    c >= '\u{10FD00}'
+}
+
+/// The character of a code a document names, any character for a [`reserved`] one.
+pub fn char_of(code: i64) -> Option<char> {
+    let c = u32::try_from(code).ok().and_then(char::from_u32)?;
+    Some(if reserved(c) { UNKNOWN_ANY } else { c })
+}
+
+/// What stands in a name for the control characters satex builds its own names with.
+const NAMED: u32 = 0x10_FF00;
+
+/// The character a name holds for a document's `c`, so that no document spells a name of satex's own.
+/// [`printed_name`] gives `c` back.
+#[inline]
+pub fn named_char(c: char) -> char {
+    match c {
+        '\0'..='\u{8}' | '\u{e}' => char::from_u32(NAMED + c as u32).expect("a private use char"),
+        _ => c,
+    }
+}
 
 /// The character that writes unknown text of `class` to a file.
 pub fn written_unknown(class: TextClass, one: bool) -> char {
@@ -591,6 +617,12 @@ pub fn is_unknown_char(c: char) -> bool {
 
 fn is_unknown_end(c: char) -> bool {
     unknown_number_chars(c).is_some() || matches!(c, UNKNOWN_LETTER | UNKNOWN_OTHER | UNKNOWN_ANY)
+}
+
+/// Whether `c` is one unknown character of too many to name each ([`unknown_number_chars`]).
+#[inline]
+pub fn is_unknown_text(c: char) -> bool {
+    c >= UNKNOWN_ANY && matches!(c, UNKNOWN_LETTER | UNKNOWN_OTHER | UNKNOWN_ANY)
 }
 
 /// Whether `c` is one unknown digit.
@@ -1342,7 +1374,7 @@ impl Interner {
             Some(rest) => (String::new(), rest),
             None => (String::from("\\"), name),
         };
-        for ch in name.chars() {
+        for ch in printed_name(name).chars() {
             match ch {
                 '\u{0}'..='\u{1f}' => {
                     out.push_str("^^");
@@ -1953,8 +1985,13 @@ pub fn detokenize(toks: &[Token], it: &Interner) -> String {
 pub const FROZEN: &str = "\u{4}primitive.";
 
 /// The name a control sequence prints with: a frozen copy prints its primitive's text (tex.web § 222 `text`).
-pub fn printed_name(name: &str) -> &str {
-    name.strip_prefix(FROZEN).unwrap_or(name)
+pub fn printed_name(name: &str) -> Cow<'_, str> {
+    let name = name.strip_prefix(FROZEN).unwrap_or(name);
+    if !name.as_bytes().contains(&0xF4) {
+        return Cow::Borrowed(name);
+    }
+    let spelled = |c: char| (c as u32).checked_sub(NAMED).filter(|&i| i < 0x10).and_then(char::from_u32).unwrap_or(c);
+    Cow::Owned(name.chars().map(spelled).collect())
 }
 
 /// A name satex made for its own bookkeeping (a register, a code table entry, an unknown marker).
@@ -2042,7 +2079,7 @@ fn detokenize_by(
     for t in toks {
         match t.tok {
             Tok::Cs(sym) => {
-                let name = printed_name(it.name(sym));
+                let name = &*printed_name(it.name(sym));
                 // tex.web § 63 `print_esc`.
                 escape.into_iter().for_each(|c| put(&mut out, c));
                 // tex.web § 262: the control sequence with the empty name
@@ -3022,7 +3059,10 @@ impl Mouth {
         let body = &self.src[start..self.pos];
         let lead = body.iter().take_while(|c| **c == ' ' || **c == '\t').count();
         let rest = &body[lead..];
-        if rest.len() >= DIRECTIVE.len() && rest.iter().zip(DIRECTIVE.chars()).all(|(a, b)| *a == b) {
+        if !rest.contains(&'\u{1}')
+            && rest.len() >= DIRECTIVE.len()
+            && rest.iter().zip(DIRECTIVE.chars()).all(|(a, b)| *a == b)
+        {
             let col = comment.col + 1 + u32::try_from(lead).unwrap_or(0);
             let text = rest[DIRECTIVE.len()..].iter().collect::<String>();
             self.directives.push(Directive::new(Span::new(self.file, comment.line, col), text.into()));
@@ -3069,7 +3109,7 @@ impl Mouth {
             let carets = 1 + (loc..limit).take(5).take_while(|&i| line[i] == cur).count();
             let wide = matches!(carets, 4 | 6) && crate::engine::source::reads_unicode();
             let digits = if wide { carets } else { 2 };
-            let wide = hex(loc + digits - 1, digits).and_then(char::from_u32).map(|c| (c, 2 * digits - 1));
+            let wide = hex(loc + digits - 1, digits).and_then(|n| char_of(n.into())).map(|c| (c, 2 * digits - 1));
             let Some((c, step)) = wide.or_else(|| match a as u32 {
                 _ if a == UNKNOWN_ANY => Some((a, 2)),
                 n @ 0..0x80 => char::from_u32(n ^ 0x40).map(|c| (c, 2)),
@@ -3159,7 +3199,7 @@ impl Mouth {
                 let appended = self.line_end.char()?;
                 // Nothing follows on this line, so the character's category says nothing more.
                 self.state = LineState::New;
-                return Some(it.intern(&appended.to_string()));
+                return Some(it.intern(named_char(appended).encode_utf8(&mut [0; 4])));
             }
             None => self.bump()?,
         };
@@ -3170,9 +3210,9 @@ impl Mouth {
         if cat != Catcode::Letter {
             self.state = if cat == Catcode::Space { LineState::Skipping } else { LineState::Middle };
             let mut buf = [0u8; 4];
-            return Some(it.intern(first.encode_utf8(&mut buf)));
+            return Some(it.intern(named_char(first).encode_utf8(&mut buf)));
         }
-        let mut name = String::from(first);
+        let mut name = String::from(named_char(first));
         while let Some(c) = self.peek_at(0) {
             // A line's trailing spaces and newline are no text, whatever their category.
             if matches!(c, ' ' | '\n' | '\r') && self.line_ends_at(self.pos) {
@@ -3186,7 +3226,7 @@ impl Mouth {
                         Some(Catcode::Letter) => {
                             self.skip_trailing_spaces();
                             self.end_line();
-                            name.push(appended);
+                            name.push(named_char(appended));
                         }
                         Some(_) => {}
                         None => return Some(self.undecided_name(appended, it)),
@@ -3197,7 +3237,7 @@ impl Mouth {
             match cats.cat(c) {
                 Some(Catcode::Letter) => {
                     self.bump();
-                    name.push(c);
+                    name.push(named_char(c));
                     continue;
                 }
                 Some(_) => {}
@@ -3207,7 +3247,7 @@ impl Mouth {
             match cats.cat(decoded) {
                 Some(Catcode::Letter) => {
                     self.take_reduced(width, appended);
-                    name.push(decoded);
+                    name.push(named_char(decoded));
                 }
                 Some(_) => {
                     self.reduced = Some((self.pos, width, decoded, appended));

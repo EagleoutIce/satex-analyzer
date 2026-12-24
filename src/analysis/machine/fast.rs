@@ -2225,7 +2225,8 @@ impl Machine<'_> {
                     // any character token gives its code, an active one too (§ 442)
                     Tok::Chr(ch, _) if !crate::engine::tex::is_unknown_char(ch) => ch,
                     Tok::Cs(s) if !self.out.interner.own(s) => {
-                        let mut chars = self.out.interner.name(s).chars();
+                        let name = crate::engine::tex::printed_name(self.out.interner.name(s));
+                        let mut chars = name.chars();
                         match (chars.next(), chars.next()) {
                             (Some(ch), None) => ch,
                             _ => return None,
@@ -2459,8 +2460,8 @@ impl Machine<'_> {
             }
             let Some(x) = self.fast_read(lists, steps, taken) else { break false };
             match x.tok {
-                Tok::Chr(c, cat) if cat != Catcode::Active => {
-                    name.push(c);
+                Tok::Chr(c, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_text(c) => {
+                    name.push(crate::engine::tex::named_char(c));
                     if !files.contains(&x.span.file) {
                         files.push(x.span.file);
                     }

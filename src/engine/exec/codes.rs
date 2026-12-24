@@ -1,14 +1,11 @@
 //! Character codes, case changes and catcodes.
 
 use super::*;
-
-fn to_char(n: i64) -> Option<char> {
-    u32::try_from(n).ok().and_then(char::from_u32)
-}
+use crate::engine::tex::{UNKNOWN_ANY, char_of};
 
 /// tex.web § 1288: the character `c` of case code `code` shifts to: itself for 0.
 fn shifted_char(c: char, code: i64) -> char {
-    to_char(code).filter(|s| *s != '\0').unwrap_or(c)
+    char_of(code).filter(|s| *s != '\0').unwrap_or(c)
 }
 
 /// tex.web § 232: the highest category code.
@@ -110,7 +107,7 @@ impl Machine<'_> {
         const MOST: i64 = 4096;
         let num = abs?;
         let (lo, hi) = (num.lo.max(0), num.hi.min(i64::from(char::MAX as u32)));
-        (hi - lo < MOST).then(|| (lo..=hi).filter_map(to_char).collect())
+        (hi - lo < MOST).then(|| (lo..=hi).filter_map(char_of).collect())
     }
 
     /// The characters a scanned number may name: the one it is, or the few its
@@ -131,7 +128,7 @@ impl Machine<'_> {
                 (num.lo, num.hi)
             }
         };
-        Some((lo..=hi).filter_map(to_char).collect())
+        Some((lo..=hi).filter_map(char_of).collect())
     }
 
     pub(crate) fn char_code_sym(&mut self, table: CodeTable, c: char) -> Sym {
@@ -170,6 +167,10 @@ impl Machine<'_> {
     /// What `c`'s entry holds: its code, one of a few, or unknown. Unpinned
     /// writes that may have named it add what they stored.
     pub(super) fn code_value(&mut self, table: CodeTable, c: char) -> Value {
+        // Any character may have any code.
+        if c == UNKNOWN_ANY {
+            return Value::Unknown;
+        }
         let sym = self.char_code_sym(table, c);
         // One read: `get` logs the value read too.
         let own = match self.env.get(sym).map(|b| b.value.clone()) {
@@ -190,13 +191,13 @@ impl Machine<'_> {
     /// Control sequences pass through. The result goes back into the input.
     pub(super) fn case_shift(&mut self, table: CodeTable) {
         let body = self.read_general_text();
-        let shifted: Vec<Token> = body.iter().map(|t| self.shifted(table, *t)).collect();
+        let shifted: Vec<Token> = body.iter().map(|t| self.case_shifted(table, *t)).collect();
         self.push_tokens(Rc::from(shifted));
     }
 
     /// `t` as [`Machine::case_shift`] leaves it: of a token that stands for several texts, each text; unknown text
     /// becomes text of the class its characters may shift to.
-    fn shifted(&mut self, table: CodeTable, t: Token) -> Token {
+    fn case_shifted(&mut self, table: CodeTable, t: Token) -> Token {
         let (c, cat) = match t.tok {
             Tok::Chr(c, cat) if !crate::engine::tex::is_unknown_char(c) => (c, cat),
             Tok::Cs(sym) if !self.out.interner.own(sym) => return t,
@@ -215,7 +216,7 @@ impl Machine<'_> {
         match codes[..] {
             [code] => token(code),
             [] if matches!(cat, Catcode::Letter | Catcode::Other) => self.unknown_text(Unk::Any, t.span),
-            [] => Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_ANY, cat), t.span),
+            [] => Token::new(Tok::Chr(UNKNOWN_ANY, cat), t.span),
             _ if !matches!(cat, Catcode::Letter | Catcode::Other)
                 && self.split(self.unknown, t.span, codes.len(), |_, arm| {
                     taken = Some(codes[arm]);
@@ -233,12 +234,12 @@ impl Machine<'_> {
 
     fn unknown_shifted(&mut self, table: CodeTable, t: Token) -> Token {
         use crate::analysis::machine::explore::Nested;
-        use crate::engine::tex::{UNKNOWN_ANY, UNKNOWN_LETTER};
+        use crate::engine::tex::UNKNOWN_LETTER;
         const NUMBER: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::SPACE.0);
         const PLAIN: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::OTHER.0);
         let (class, one, len, cs) = match (t.tok, self.one_of_nested(t)) {
             (_, Nested::Open(open)) => {
-                let each = |m: &mut Self, x: &Rc<[Token]>| x.iter().map(|x| m.shifted(table, *x)).collect();
+                let each = |m: &mut Self, x: &Rc<[Token]>| x.iter().map(|x| m.case_shifted(table, *x)).collect();
                 let texts = open.texts.iter().map(|x| each(self, x)).collect();
                 return self.one_of(texts, t.span);
             }
@@ -301,7 +302,9 @@ impl Machine<'_> {
             }
             _ => u16::MAX,
         };
-        let (Some(ch), Some(catcode)) = (chars.as_ref().filter(|c| c.len() == 1).map(|c| c[0]), catcode) else {
+        let (Some(ch), Some(catcode)) =
+            (chars.as_deref().and_then(|c| (c.len() == 1 && c[0] != UNKNOWN_ANY).then(|| c[0])), catcode)
+        else {
             // Each character named keeps its category or takes one of `cats`.
             let parts: Vec<Option<Num>> = match (&chars, parts) {
                 (None, Some(parts)) => parts.into_iter().map(Some).collect(),
@@ -313,7 +316,7 @@ impl Machine<'_> {
                     // One character takes one of `cats`, each of several keeps
                     // its own or takes one.
                     Some(chars) => {
-                        let one = lone && chars.len() == 1;
+                        let one = lone && chars.len() == 1 && chars[0] != UNKNOWN_ANY;
                         for ch in chars {
                             let old = if one { 0 } else { self.catcodes.cats(ch) };
                             self.set_catcode_may(ch, old | cats, global);

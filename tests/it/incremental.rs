@@ -646,7 +646,7 @@ Four.
         // As the build leaves them for its next run.
         for (name, written) in &analysis.written {
             if let Some(written) = written {
-                satex::project::overlay::set(&dir.join(name), written.clone());
+                satex::project::overlay::set_written(&dir.join(name), written.clone());
                 if name.ends_with(".dat") {
                     wrote.push(written.chars().filter(char::is_ascii_digit).collect::<String>());
                 }

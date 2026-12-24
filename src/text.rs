@@ -157,14 +157,11 @@ impl Text {
     }
 
     /// The characters the engine reads, shared, and the index of `pos` in them, as
-    /// [`crate::engine::source::recode`] reads the body from `pos` on. `None` on a line holding a run's marker, which a cut could split.
+    /// [`crate::engine::source::recode`] reads the body from `pos` on.
     pub fn chars_at(&self, pos: Pos) -> Option<(std::rc::Rc<[char]>, usize)> {
         let (start, offset) = (*self.starts.get(pos.line.checked_sub(1)? as usize)?, self.offset(pos)?);
         let encoding = crate::engine::source::encoding();
         let bytes = encoding == Encoding::Bytes;
-        if bytes && self.line(pos.line).as_bytes().contains(&0xF4) {
-            return None;
-        }
         let (chars, firsts) = self.recoded();
         let into = &self.body[start..offset];
         let at = firsts[pos.line as usize - 1] + if bytes { into.len() } else { into.chars().count() };

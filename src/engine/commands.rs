@@ -1111,7 +1111,7 @@ impl Machine<'_> {
             Special::ParShape => Some(self.engine_slot_int("parshape", "parshape").map_or(Value::Unknown, Value::Int)),
             Special::UCode { math, num } => {
                 let c = self.scan_named(Names::Char, self.read_at)?;
-                let c = u32::try_from(c).ok().and_then(char::from_u32)?;
+                let c = crate::engine::tex::char_of(c)?;
                 if !num {
                     let name = if math { "Umathcode" } else { "Udelcode" };
                     let text = format!("Can't use \\{name} as a number (try \\{name}num)");
@@ -1146,7 +1146,7 @@ impl Machine<'_> {
                     -1 => Value::Int(-1),
                     // texlang.c: a language given none reads `\lccode`.
                     c if !self.engine_value_set(&format!("{of}.set")) => {
-                        let c = u32::try_from(c).ok().and_then(char::from_u32).unwrap_or('\0');
+                        let c = crate::engine::tex::char_of(c).unwrap_or('\0');
                         self.char_code_known(CodeTable::Lower, c).map_or(Value::Unknown, Value::Int)
                     }
                     _ => Value::Int(0),
@@ -1305,7 +1305,7 @@ impl Machine<'_> {
             }
             Special::UCode { math, num } => {
                 let c = self.scan_named(Names::Char, span);
-                let c = c.and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+                let c = c.and_then(crate::engine::tex::char_of);
                 self.scan_optional_equals();
                 let code = match (num, math) {
                     (true, _) => self.scan_int(),
@@ -2002,7 +2002,7 @@ impl Machine<'_> {
         let spec = spec.strip_prefix("name:").unwrap_or(spec);
         let family = spec.split(':').next().unwrap_or(spec).split('/').next().unwrap_or(spec);
         // A name with characters satex does not know may be any other name.
-        if family.chars().any(|c| c >= '\u{10FF00}') {
+        if family.chars().any(crate::engine::tex::reserved) {
             return false;
         }
         let roots = self.resolver_mut().distribution().roots.clone();
@@ -2634,7 +2634,7 @@ impl Machine<'_> {
             Syntax::CombineToks(how) => self.combine_toks(how, span),
             Syntax::UMath(command) => self.umath_command(command, by, span),
             Syntax::LetCharCode => {
-                let c = self.scan_int().map(|c| u32::try_from(c).ok().and_then(char::from_u32));
+                let c = self.scan_int().map(crate::engine::tex::char_of);
                 match c {
                     Some(Some(c)) if c != '\0' => {
                         self.unread(Token::new(Tok::Chr(c, Catcode::Active), span));
@@ -3344,7 +3344,7 @@ impl Machine<'_> {
                 }
             }
             C::MathCodePart(part) => {
-                let c = self.scan_named(Names::Char, span).and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+                let c = self.scan_named(Names::Char, span).and_then(crate::engine::tex::char_of);
                 let code = c.and_then(|c| self.char_code_known(crate::engine::builtins::CodeTable::Math, c));
                 code.map(|code| {
                     let (class, family, slot) = crate::engine::builtins::split_math_code(code, self.out.plugins.engine);
@@ -3697,7 +3697,7 @@ impl Machine<'_> {
     fn uchar(&mut self, catcode: bool, span: Span) -> Vec<Token> {
         let code = self.scan_int();
         let cat = if catcode { self.scan_int() } else { Some(if code == Some(32) { 10 } else { 12 }) };
-        let c = code.and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+        let c = code.and_then(crate::engine::tex::char_of);
         let cat = cat.and_then(|k| u8::try_from(k).ok()).and_then(Catcode::from_u8);
         match (c, cat) {
             (Some(c), Some(cat))
