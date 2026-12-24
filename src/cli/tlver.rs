@@ -91,6 +91,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                 timeout,
                 only: only.clone(),
                 files_only: *files_only,
+                again: true,
             };
             let report = extract::extract(&e)?;
             let (store, path) = extract::build_dir(&dir, false)?;

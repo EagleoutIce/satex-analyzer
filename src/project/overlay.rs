@@ -67,6 +67,22 @@ impl Read {
         Read { path: path.to_path_buf(), asked: Asked::Text, print: fingerprint(path) }
     }
 
+    /// Its file named from the folder `here`, where it lies below it: [`Read::asked_from`] another folder it is
+    /// the file of that name there.
+    pub(crate) fn relative_to(mut self, here: &Path) -> Read {
+        if let Ok(rest) = self.path.strip_prefix(here) {
+            self.path = rest.to_path_buf();
+        }
+        self
+    }
+
+    pub(crate) fn asked_from(mut self, here: &Path) -> Read {
+        if !matches!(self.asked, Asked::Variable | Asked::Zone) {
+            self.path = here.join(&self.path);
+        }
+        self
+    }
+
     /// Whether it read a file's text.
     pub fn text(&self) -> bool {
         self.asked == Asked::Text

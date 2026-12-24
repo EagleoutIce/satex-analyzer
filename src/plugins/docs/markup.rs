@@ -1,7 +1,7 @@
 //! The doc classes' markup as Markdown: `\cs{x}`, `\meta{x}`, `\marg{x}`,
 //! `|verbatim|` (doc.dtx, l3doc.dtx).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The documentation lines of `text`: a `.dtx`'s `%` lines without the `%`, code lines empty,
 /// a `.tex`'s without comments. A `^^A` comment joins the next line, as its line end is commented out.
@@ -409,7 +409,8 @@ pub fn anchors<'a>(doc: &'a str, env: &str) -> impl Iterator<Item = (usize, &'a 
 
 /// Where `needle` stands in `doc` outside verbatim text.
 pub fn unquoted(doc: &str, needle: &str) -> Vec<usize> {
-    doc.match_indices(needle).map(|(at, _)| at).filter(|&at| !quoted(doc, at)).collect()
+    let mut quoted = Quoted::of(doc);
+    doc.match_indices(needle).map(|(at, _)| at).filter(|&at| !quoted.holds(at)).collect()
 }
 
 /// The `\begin{env}…\end{env}` blocks of `doc`: where each starts, its body and what follows.
@@ -421,12 +422,36 @@ pub fn environments<'a>(doc: &'a str, env: &str) -> impl Iterator<Item = (usize,
     })
 }
 
-/// Whether byte `at` of `doc` stands in verbatim text: an example the
-/// prose shows (`|\DescribeMacro{\foo}|`), no anchor.
-pub fn quoted(doc: &str, at: usize) -> bool {
-    let line = doc[..at].rfind('\n').map_or(0, |i| i + 1);
-    let open = doc[..at].rfind("\\begin{verbatim}");
-    doc[line..at].matches('|').count() % 2 == 1 || open > doc[..at].rfind("\\end{verbatim}")
+/// The verbatim text of a manual (an example the prose shows, `|\DescribeMacro{\foo}|`, no anchor), asked place
+/// after place: the text is read once, not from its start for each.
+struct Quoted<'a> {
+    doc: &'a str,
+    /// What was read so far, and whether a `\begin{verbatim}` was the last of its marks.
+    at: usize,
+    open: bool,
+}
+
+impl<'a> Quoted<'a> {
+    fn of(doc: &'a str) -> Self {
+        Quoted { doc, at: 0, open: false }
+    }
+
+    /// Whether byte `at`, not before the last one asked, stands in verbatim text.
+    fn holds(&mut self, at: usize) -> bool {
+        const MARKS: [&str; 2] = ["\\begin{verbatim}", "\\end{verbatim}"];
+        // a mark ends before `at`; one that ends after the last place asked starts at most its length before it
+        let mut from = self.at.saturating_sub(MARKS[0].len());
+        while !self.doc.is_char_boundary(from) {
+            from -= 1;
+        }
+        let [open, close] = MARKS.map(|mark| self.doc[from..at].rfind(mark));
+        if open.or(close).is_some() {
+            self.open = open > close;
+        }
+        self.at = at;
+        let line = self.doc[..at].rfind('\n').map_or(0, |i| i + 1);
+        self.open || self.doc[line..at].matches('|').count() % 2 == 1
+    }
 }
 
 /// The arguments after an anchor's name, each as its placeholder:
@@ -555,6 +580,22 @@ impl Places {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: whether a place is verbatim is the state after the marks before it, so asking places in order reads
+    /// the text once. Bug pinned: each place read the manual from its start, quadratic in its size.
+    #[test]
+    fn verbatim_text_is_known_place_after_place() {
+        let doc = "\\x |\\x| é\\x\n\\begin{verbatim}\\x\n\\x\\begin{verbatim}é\\end{verbatim}\\x |\\x\n\\x\\end{verbatim}\\x\n\\begin{verbatim}\\x";
+        let whole = |at: usize| {
+            let line = doc[..at].rfind('\n').map_or(0, |i| i + 1);
+            let open = doc[..at].rfind("\\begin{verbatim}");
+            doc[line..at].matches('|').count() % 2 == 1 || open > doc[..at].rfind("\\end{verbatim}")
+        };
+        for needle in ["\\x", "\\", "e", "x"] {
+            let slow: Vec<usize> = doc.match_indices(needle).map(|m| m.0).filter(|&at| !whole(at)).collect();
+            assert_eq!(unquoted(doc, needle), slow, "{needle}");
+        }
+    }
 
     #[test]
     fn usage_lines_and_text() {

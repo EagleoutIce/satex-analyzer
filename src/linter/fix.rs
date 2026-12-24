@@ -62,9 +62,11 @@ pub struct Sources {
     shared: RefCell<HashMap<String, bool>>,
     /// The workspace folders searched for roots, each once.
     scans: RefCell<HashMap<std::path::PathBuf, Rc<crate::plugins::discovery::Discovery>>>,
+    /// The texts of the files each found, by folder.
+    found: RefCell<HashMap<std::path::PathBuf, Rc<crate::plugins::discovery::Texts>>>,
     cats: RefCell<HashMap<FileId, CatcodeTable>>,
     /// [`Edits::calls`], once per file and kind of load.
-    calls: RefCell<HashMap<(FileId, bool), Rc<Vec<Call>>>>,
+    calls: RefCell<HashMap<(FileId, bool), Calls>>,
 }
 
 /// A file a rule read, and its text then (`None`: not there).
@@ -140,16 +142,23 @@ impl Sources {
                 let mut folders: Vec<_> = crate::plugins::discovery::workspace().into_iter().filter(holds).collect();
                 folders.push(own.clone());
                 folders.dedup_by(|a, b| crate::project::paths::same_file(a, b));
+                let read_by_other = |dir: &std::path::PathBuf, found: &crate::plugins::discovery::Discovery| {
+                    let mut texts = self.found.borrow_mut();
+                    let texts = texts
+                        .entry(dir.clone())
+                        .or_insert_with(|| Rc::new(crate::plugins::discovery::Texts::of(found)));
+                    found.read_by_other(file, main, texts)
+                };
                 folders.iter().any(|dir| {
                     match crate::project::paths::same_file(dir, &own) && analysis.settings.plugins.discovery {
-                        true => analysis.plugins.discovery.read_by_other(file, main),
+                        true => read_by_other(dir, &analysis.plugins.discovery),
                         false => {
                             let mut scans = self.scans.borrow_mut();
                             let found = scans.entry(dir.clone()).or_insert_with(|| {
                                 let walkers = analysis.settings.limits.walkers();
                                 Rc::new(crate::plugins::discovery::scan_with(dir, walkers, &analysis.settings))
                             });
-                            Rc::clone(found).read_by_other(file, main)
+                            read_by_other(dir, found)
                         }
                     }
                 })
@@ -188,6 +197,7 @@ pub struct Lexeme {
 
 /// A call in a file's text: the file, its text, the command's name and its argument.
 pub type Call = (String, Rc<Text>, String, Group);
+type Calls = Rc<Vec<Call>>;
 
 /// `{…}` or `[…]`: where the delimiters are, and the tokens between them.
 #[derive(Clone)]

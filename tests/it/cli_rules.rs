@@ -1059,6 +1059,57 @@ fn a_provider_probe_is_kept_across_documents() {
     assert_eq!(second.len(), first.len() + 1, "only the second document's own findings are new");
 }
 
+/// Intuition: a probe's text is satex's own, so what a package defines is the same from every folder and under every
+/// project's lint settings, unless the folder has a file the package's lookups find first. Bug pinned: the verdict's
+/// key held the folder, so each new folder paid for every probe again.
+#[test]
+fn a_provider_probe_is_kept_across_folders() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-probe-folders"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    let names = || {
+        let names = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.starts_with("kept-")).collect::<std::collections::BTreeSet<_>>()
+    };
+    // folder, files beside the document, new values kept (the lint's own is always one)
+    type Row = (&'static str, &'static [(&'static str, &'static str)], Option<usize>);
+    let rows: [Row; 4] = [
+        ("a", &[], None),
+        ("b", &[], Some(1)),
+        ("c", &[("satex.yaml", "lint_off: [clones]\n")], Some(1)),
+        ("d", &[("booktabs.sty", "\\ProvidesPackage{booktabs}\n")], None),
+    ];
+    let mut first = String::new();
+    for (folder, files, new) in rows {
+        let here = dir.join(folder);
+        std::fs::create_dir_all(&here).unwrap();
+        for (name, text) in files {
+            std::fs::write(here.join(name), text).unwrap();
+        }
+        let text = "\\documentclass{article}\n\\begin{document}\n\\toprule\n\\end{document}\n";
+        std::fs::write(here.join("main.tex"), text).unwrap();
+        let lint = |more: &[&str]| {
+            let mut command = crate::support::satex();
+            command.args(["lint", "-f", "main.tex", "--format", "json"]).args(more).env("SATEX_CACHE", &cache);
+            let out = command.current_dir(&here).stdin(Stdio::null()).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let before = names();
+        let found = lint(&[]);
+        if let Some(new) = new {
+            assert_eq!(names().difference(&before).count(), new, "{folder}: only the lint's own findings are new");
+        }
+        assert_eq!(found, lint(&["--set", "cache.document=false"]), "{folder}: as without a kept probe");
+        match folder {
+            "a" => first = found,
+            "d" => assert_ne!(found, first, "the folder's own booktabs defines nothing"),
+            _ => assert_eq!(found, first, "{folder}"),
+        }
+    }
+}
+
 /// The commands that became `satex query` names still run for one release, hidden, and say on stderr
 /// what to type: scripts keep working and learn the new name. The answer is the query's.
 #[test]

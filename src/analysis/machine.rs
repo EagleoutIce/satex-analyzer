@@ -550,7 +550,7 @@ pub struct Analysis {
     #[serde(skip)]
     pub timings: Timings,
     pub facts: Facts,
-    pub trace: Vec<Event>,
+    pub trace: crate::fixed::Chunked<Event>,
     /// The characters typeset from the lines a filtered trace covers.
     pub typeset: String,
     pub steps: u64,
@@ -642,12 +642,7 @@ pub struct Analysis {
     pub kernel: Option<Box<Env>>,
     /// What [`crate::analysis::probe`] found per name and view, computed on demand.
     #[serde(skip)]
-    pub probes: crate::fixed::Mutex<
-        HashMap<
-            (Sym, crate::analysis::probe::State),
-            crate::analysis::probe::Kept<Option<crate::analysis::probe::Probed>>,
-        >,
-    >,
+    pub probes: crate::fixed::Mutex<HashMap<(Sym, crate::analysis::probe::State), crate::analysis::probe::Found>>,
     /// The error calling each name on unknown arguments raises ([`crate::analysis::probe::call_faults`]).
     #[serde(skip)]
     pub faults: crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<String>>>>,

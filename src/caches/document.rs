@@ -146,8 +146,14 @@ pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
 pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 
 /// The cache directory, the document's path, the key of the settings, and the whole key a run of `source` at
-/// `path` is stored under, which leaves the text out. `None`: nothing is served or stored.
-fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Option<PathBuf>, u64, Digest)> {
+/// `path` is stored under, which leaves the text out. `None`: nothing is served or stored. `anywhere`: a run that
+/// is the same from any folder ([`folder_free`]).
+fn slot(
+    source: &str,
+    path: Option<&Path>,
+    cfg: &Config,
+    anywhere: bool,
+) -> Option<(PathBuf, Option<PathBuf>, u64, Digest)> {
     use crate::project::overlay;
     // `satex cache build` prepares packages; another run's files in the overlay
     // (`lint --fix`, the language server) are no input a key holds. `--stats`
@@ -165,7 +171,7 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
         format::cache_key(),
         &absolute,
         // Only a text without a file, or one named from here, is run from here.
-        path.is_none_or(Path::is_relative).then(|| std::env::current_dir().ok()),
+        (!anywhere && path.is_none_or(Path::is_relative)).then(|| std::env::current_dir().ok()),
         crate::caches::ambient(),
         &settings,
     ));
@@ -182,20 +188,41 @@ pub(crate) struct Kept {
     file: PathBuf,
     recorder: crate::project::overlay::Recorder,
     keep: format::Keep,
+    /// The folder the files below it are named from, for a value kept for every folder.
+    here: Option<PathBuf>,
+}
+
+/// The folder satex runs in, if a run of a text without a file under `cfg` and `roots` finds only its own files
+/// there: no tree, setting or variable names it or a folder below it. Such a run is the same from any folder whose
+/// files answer alike.
+fn folder_free(cfg: &Config, roots: &[PathBuf]) -> Option<PathBuf> {
+    let here = std::env::current_dir().ok()?;
+    let name = serde_json::to_string(&here).ok()?;
+    let name = name.trim_matches('"');
+    let absolute = roots.iter().chain(&cfg.search_paths).chain(&cfg.preload).all(|p| p.is_absolute());
+    let named = roots.iter().any(|r| r.starts_with(&here))
+        || cfg.analysis_key().contains(name)
+        || crate::caches::ambient().iter().any(|(_, v)| v.contains(name));
+    (absolute && !named).then_some(here)
 }
 
 impl Kept {
     /// The value kept for `source` under `cfg` and the reads it stands on, else where a run of it keeps one
-    /// (`None`: nowhere).
+    /// (`None`: nowhere). With `here` ([`folder_free`]) one value serves every folder: the files looked for in
+    /// `here` are looked for in the folder it is asked from.
     pub(crate) fn find<T: serde::de::DeserializeOwned>(
         source: &str,
         cfg: &Config,
+        here: Option<PathBuf>,
     ) -> Result<(T, Vec<Read>), Option<Kept>> {
-        let Some((dir, .., mut key)) = slot(source, None, cfg) else { return Err(None) };
+        let Some((dir, .., mut key)) = slot(source, None, cfg, here.is_some()) else { return Err(None) };
         key.put(source);
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
-            let (installation, reads, value): (Installation, Vec<Read>, T) = super::kept(&file)?;
+            let (installation, mut reads, value): (Installation, Vec<Read>, T) = super::kept(&file)?;
+            if let Some(here) = &here {
+                reads = reads.into_iter().map(|r| r.asked_from(here)).collect();
+            }
             let holds = installation.stands() && reads.iter().all(Read::holds);
             // a log around it holds on what the value stands on
             holds.then(|| crate::project::overlay::served(&reads)).map(|()| (value, reads))
@@ -207,15 +234,17 @@ impl Kept {
             format::touch(&file);
             return Ok(found);
         }
-        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::start(), keep: cfg.eviction() }))
+        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::start(), keep: cfg.eviction(), here }))
     }
 
     /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make. The reads it stands on.
     pub(crate) fn keep<T: serde::Serialize>(self, run: &Analysis, value: &T) -> Vec<Read> {
         let reads = reads_of(run, self.recorder.reads());
         crate::project::overlay::served(&reads);
+        let from_here = |here: &PathBuf| reads.iter().cloned().map(|r| r.relative_to(here)).collect::<Vec<_>>();
+        let kept = self.here.as_ref().map(from_here);
         // It grows the directory after the run's own store pruned it, so the size bound applies here too.
-        if super::keep(&self.file, &(&run.distribution.installation, &reads, value))
+        if super::keep(&self.file, &(&run.distribution.installation, kept.as_ref().unwrap_or(&reads), value))
             && let Some(dir) = self.file.parent()
         {
             format::prune_caches(dir, self.keep);
@@ -237,6 +266,12 @@ pub(crate) fn probing(cfg: &Config) -> Config {
     // Its text is satex's own, no file of the project: the project's file list in its key made a new
     // file in the folder run every kept probe again.
     settings.plugins.discovery = false;
+    // Nor do the project's reports, which a run of its own text never asks: one verdict serves every project.
+    let defaults = Config::default();
+    (settings.source, settings.project) = (None, defaults.project);
+    let early = std::mem::take(&mut settings.lints.early);
+    settings.lints = crate::project::config::Lints { early, ..defaults.lints };
+    (settings.lint_off, settings.lsp) = (Vec::new(), defaults.lsp);
     settings
 }
 
@@ -265,7 +300,7 @@ where
             .ok()
             .map(|mut r| r.get_or_insert_with(Default::default).insert(key.clone(), (Box::new(value.clone()), reads)))
     };
-    let kept = match Kept::find::<T>(source, cfg) {
+    let kept = match Kept::find::<T>(source, cfg, folder_free(cfg, roots)) {
         Ok((value, reads)) => {
             memo(&value, reads);
             return value;
@@ -290,7 +325,7 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     if crate::project::overlay::recording() {
         return Lookup::Off;
     }
-    let Some((dir, absolute, run, key)) = slot(source, path, cfg) else { return Lookup::Off };
+    let Some((dir, absolute, run, key)) = slot(source, path, cfg, false) else { return Lookup::Off };
     crate::util::progress::phase("looking up the stored run");
     let mut text = Digest::new();
     text.put(source);

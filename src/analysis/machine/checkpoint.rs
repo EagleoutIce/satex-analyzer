@@ -1139,12 +1139,12 @@ impl Machine<'_> {
             }
             false if shared => {
                 let then = &target.machine.out.graph;
-                let mut t = target.machine.clone();
+                let mut t = (*target.machine).clone();
                 t.out.graph = self.out.graph.rejoined_alike(was, then).ok_or("graph numbered apart")?;
                 self.rows_renumbered(&old.machine, &mut t, loose)?;
                 (std::borrow::Cow::Owned(t), target.drive.clone())
             }
-            false => (std::borrow::Cow::Borrowed(&target.machine), target.drive.clone()),
+            false => (std::borrow::Cow::Borrowed(&*target.machine), target.drive.clone()),
         };
         let t = &*t;
         let stretch = taking.prior.log.get(old.reads..target.reads).ok_or("read log")?.to_vec();
@@ -2516,7 +2516,9 @@ pub(crate) fn setup_key(cfg: &Config, source: &str, path: &Path) -> u64 {
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| std::env::current_dir().unwrap_or_default(), Path::to_path_buf);
     let mut hasher = std::hash::DefaultHasher::new();
-    format!("{:?}", crate::project::build_files::Project::discover_with(&base, &cfg.l3build)).hash(&mut hasher);
+    // Not its folder, which the caller keys: a folder without build files is like any other.
+    let project = crate::project::build_files::Project::discover_with(&base, &cfg.l3build);
+    format!("{:?}", (project.files, project.l3build)).hash(&mut hasher);
     if cfg.plugins.discovery {
         format!("{:?}", crate::plugins::discovery::scan_with(&base, cfg.limits.walkers(), cfg)).hash(&mut hasher);
     }

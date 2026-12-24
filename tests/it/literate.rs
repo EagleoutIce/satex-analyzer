@@ -125,7 +125,11 @@ fn lint_dtx(directory: &Path, name: &str, source: &str) -> Vec<satex::queries::q
     let file = directory.join(name);
     std::fs::write(&file, source).expect("the source");
     let cfg = crate::support::config();
-    satex::linter::lint_products(&Machine::analyze(source, Some(&file), &cfg), source)
+    satex::linter::lint_products(
+        &Machine::analyze(source, Some(&file), &cfg),
+        source,
+        &satex::queries::query::Filter::Always,
+    )
 }
 
 fn errors(found: &[satex::queries::query::Record]) -> Vec<String> {

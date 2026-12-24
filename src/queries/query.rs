@@ -67,6 +67,25 @@ impl Filter {
         }
     }
 
+    /// What the filter says of a record with the fields `known`, whatever its others: `None` where they decide.
+    pub fn decided(&self, known: &Record) -> Option<bool> {
+        match self {
+            Filter::Always => Some(true),
+            Filter::And(a, b) => match (a.decided(known), b.decided(known)) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            },
+            Filter::Or(a, b) => match (a.decided(known), b.decided(known)) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            },
+            Filter::Not(a) => a.decided(known).map(|holds| !holds),
+            Filter::Test { field, .. } => known.contains_key(field).then(|| self.accepts(known)),
+        }
+    }
+
     pub fn accepts(&self, record: &Record) -> bool {
         match self {
             Filter::Always => true,
@@ -5584,7 +5603,7 @@ pub fn call_items(
         true => crate::analysis::probe::probe_inside(analysis, sym),
         false => analysis.probes.lock().ok().and_then(|known| {
             use crate::analysis::probe::{EARLIER, State};
-            let at = |state| known.get(&(sym, state)).cloned().flatten().filter(|p| !p.refused());
+            let at = |state| known.get(&(sym, state)).and_then(|k| k.found.clone()).filter(|p| !p.refused());
             std::iter::once(State::End).chain(EARLIER).find_map(at)
         }),
     };
@@ -5714,7 +5733,10 @@ pub fn signature(
 pub(crate) fn hands_on(analysis: &Analysis, m: &crate::engine::tex::MacroDef) -> bool {
     use crate::engine::builtins::Primitive::{Else, ExpandAfter, Fi, Or, Relax};
     let body: Vec<Tok> = m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect();
-    let prim = |t: &Tok| t.cs().and_then(|sym| analysis.env.meaning(sym).prim());
+    let prim = |t: &Tok| match t {
+        Tok::Cs(sym) => analysis.env.meaning(*sym).prim(),
+        _ => None,
+    };
     let reads = |t: &Tok| match t {
         Tok::Cs(sym) => match prim(t) {
             Some(p) => p != Relax,
@@ -7626,7 +7648,7 @@ fn explain_most(
             hints.push(format!("`{name}` has no meaning the run gave it"));
         }
     }
-    Ok((out, hints))
+    Ok((out, hints, left))
 }
 
 /// `N× [file:line, …]`: where a name was defined, the first few places.

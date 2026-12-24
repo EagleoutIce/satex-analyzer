@@ -156,7 +156,9 @@ impl<'a> Machine<'a> {
         }
         // numbered before `--steps` picks, so `--steps N:N` keeps the step the same trace without it numbers N
         self.traced += 1;
-        if !self.in_trace_steps() {
+        // the document's own steps are asked for: one of a library's code, a macro body read from it, is none,
+        // nor one of a build file read back
+        if !self.in_trace_steps() || self.cfg.trace_document_only && !self.own_file(span.file) {
             return;
         }
         let index = self.traced - 1;
@@ -183,9 +185,7 @@ impl<'a> Machine<'a> {
                 names.push(sym);
             }
         }
-        // a step of the kernel's code between the document's own has no state: there are thousands per command
-        let wanted = self.cfg.trace_state && !(self.cfg.trace_document_only && self.of_library(span.file));
-        let state = wanted.then(|| {
+        let state = self.cfg.trace_state.then(|| {
             let call = format!("{}{}", self.out.interner.cs(name), ahead.as_deref().unwrap_or_default());
             Box::new(self.snapshot(&[&[name][..], &names[..]].concat(), &text, &call))
         });

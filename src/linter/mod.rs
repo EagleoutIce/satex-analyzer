@@ -48,7 +48,7 @@ use serde_json::json;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Span, Sym};
 use crate::linter::shared::Index;
-use crate::queries::query::Record;
+use crate::queries::query::{Filter, Record};
 
 pub fn all() -> impl Iterator<Item = &'static Rule> {
     correctness::RULES
@@ -476,7 +476,6 @@ impl<'a> Report<'a> {
 
     /// Findings of the gap rule, at the document's start where no place is given.
     fn add_gaps(&mut self, said: Vec<(Severity, Option<Span>, String)>) {
-        const GAP: &str = "unread-document";
         if said.is_empty() {
             return;
         }
@@ -841,34 +840,94 @@ fn said_unchecked(
     }
 }
 
-/// The findings of every rule. Kept beside the document cache's copy of the run ([`Analysis::stored`]): a run
-/// served again is linted again from what was kept, while the files the lint read (the project's and those its
-/// probes read) and the installation hold. A lint a limit cut short is not kept: more time may check more.
+/// [`lint`] for a caller that keeps only what `filter` accepts: the rules that cannot give or change such a finding
+/// need not run.
+fn lint_asked(analysis: &Analysis, filter: &Filter) -> Vec<Record> {
+    let Some(rules) = deciding(filter) else { return lint(analysis) };
+    // the findings of all rules, where they are kept
+    if let Some(found) = keeping(analysis, "", || None) {
+        return found;
+    }
+    let of = format!(" by {}", rules.iter().copied().collect::<Vec<_>>().join(" "));
+    let run = || {
+        let mut left = Kept::of(analysis);
+        let run = || lint_kept(analysis, false, |rule| rules.contains(rule.code), None, &mut left);
+        let records = crate::analysis::probe::within_run(analysis.started, run);
+        // which finding a raised error goes to is decided among all rules
+        (!left.beside_raised).then_some(records)
+    };
+    keeping(analysis, &of, run).unwrap_or_else(|| lint(analysis))
+}
+
+/// The rules whose findings `filter` may accept and those that decide on such a finding. `None`: all of them.
+fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<&'static str>> {
+    // The fields every finding carries: a filter on another is refused where none of all findings has it.
+    const CARRIED: [&str; 8] = ["code", "number", "category", "severity", "name", "origin", "message", "fix"];
+    if filter.fields().iter().any(|f| !CARRIED.contains(f)) {
+        return None;
+    }
+    let takes = |rule: &&Rule| {
+        // any rule may turn a finding into a precision note ([`Report::add_imprecision`])
+        [rule.category, Category::Precision].iter().any(|category| {
+            let mut known = Record::new();
+            known.insert("code".into(), json!(rule.code));
+            known.insert("number".into(), json!(rule.number()));
+            known.insert("category".into(), json!(category.as_str()));
+            filter.decided(&known) != Some(false)
+        })
+    };
+    let mut codes: std::collections::BTreeSet<&'static str> = all().filter(takes).map(|r| r.code).collect();
+    // Each rule reports its own gaps, and each may explain a raised error.
+    if codes.contains(GAP) || codes.contains(RAISED) {
+        return None;
+    }
+    codes.extend(COVERS.iter().filter(|(_, of)| codes.contains(of)).map(|(by, _)| *by).collect::<Vec<_>>());
+    codes.insert(RAISED);
+    Some(codes)
+}
+
+/// The gap rule: what was left unchecked.
+const GAP: &str = "unread-document";
+/// The rule that lists TeX's errors.
+const RAISED: &str = "raised-error";
+/// One fact, one finding: where a finding of the first rule stands at a related place,
+/// the second rule's finding there is part of it.
+const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
+
+/// The findings of every rule.
 pub fn lint(analysis: &Analysis) -> Vec<Record> {
+    let run = || Some(crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true)));
+    keeping(analysis, "", run).unwrap_or_default()
+}
+
+/// The findings `lint` gives, if any. Kept as those `of` it says beside the document cache's copy of the run
+/// ([`Analysis::stored`]): a run served again is linted again from what was kept, while the files the lint read (the
+/// project's and those its probes read) and the installation hold. A lint a limit cut short is not kept: more time
+/// may check more.
+fn keeping(analysis: &Analysis, of: &str, lint: impl FnOnce() -> Option<Vec<Record>>) -> Option<Vec<Record>> {
     use crate::caches::document::Kept;
-    let lint = || crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true));
-    let Some(stored) = analysis.stored else { return served(analysis, lint()) };
-    let key = format!("lint of {stored:016x}");
-    let kept = match Kept::find::<String>(&key, &analysis.settings) {
+    let Some(stored) = analysis.stored else { return lint().map(|records| served(analysis, records)) };
+    let key = format!("lint of {stored:016x}{of}");
+    let kept = match Kept::find::<String>(&key, &analysis.settings, None) {
         Ok((json, _)) => match serde_json::from_str(&json) {
             Ok(records) => {
                 if analysis.settings.verbose >= 1 {
                     crate::util::progress::note!("satex: findings kept from the last lint of this run");
                 }
-                return served(analysis, records);
+                return Some(served(analysis, records));
             }
             Err(_) => None,
         },
         Err(kept) => kept,
     };
     crate::analysis::probe::clocked();
-    let records = lint();
+    let records = lint()?;
     if let Some(kept) = kept.filter(|_| !crate::analysis::probe::clocked() && !crate::analysis::probe::unwanted())
         && let Ok(json) = serde_json::to_string(&records)
     {
         kept.keep(analysis, &json);
     }
-    served(analysis, records)
+    Some(served(analysis, records))
 }
 
 /// The findings as they are handed out: a fix that deletes or rewrites text in a file another document reads
@@ -891,8 +950,9 @@ pub fn served(analysis: &Analysis, mut records: Vec<Record>) -> Vec<Record> {
     records
 }
 
-/// [`lint`] with [`with_products`]: what `satex lint` reports.
-pub fn lint_products(analysis: &Analysis, source: &str) -> Vec<Record> {
+/// [`lint`] with [`with_products`]: what `satex lint` reports. Of the findings `filter` does not accept, any may lack.
+pub fn lint_products(analysis: &Analysis, source: &str, filter: &Filter) -> Vec<Record> {
+    let lint = |analysis: &Analysis| lint_asked(analysis, filter);
     with_products(analysis, source, lint(analysis), lint)
 }
 
@@ -965,7 +1025,7 @@ fn unchecked_products(analysis: &Analysis, names: Vec<String>) -> Vec<Record> {
     said_unchecked(&mut said, "the lint", names.into_iter().map(what).collect());
     let (sources, index) = (fix::Sources::default(), Index::of(analysis));
     let text = text::View::of(analysis, &sources);
-    let gap = explanation("unread-document").expect("the gap rule");
+    let gap = explanation(GAP).expect("the gap rule");
     let mut report = Report::new(analysis, (&sources, &text, &index), gap, false);
     report.add_gaps(said);
     report.out
@@ -1079,11 +1139,13 @@ pub struct Kept {
     rules: crate::fixed::HashMap<&'static str, (Vec<Record>, Vec<fix::Read>)>,
     /// The rules whose findings this lint took from the last one.
     pub stood: Vec<&'static str>,
+    /// Whether a finding that may explain a raised error stood on the line of one.
+    beside_raised: bool,
 }
 
 impl Kept {
     fn of(analysis: &Analysis) -> Kept {
-        Kept { run: analysis.run, rules: Default::default(), stood: Vec::new() }
+        Kept { run: analysis.run, rules: Default::default(), stood: Vec::new(), beside_raised: false }
     }
 
     /// `rule`'s findings of the last lint, where they still hold: the run is `prior` apart from typeset text,
@@ -1204,7 +1266,7 @@ fn lint_kept(
         // TeX's errors are a separate list: two messages at one place are two errors (`Missing { inserted`, then
         // `Missing } inserted`).
         let mut sites = crate::fixed::HashSet::default();
-        let raised_rule = rule.code == "raised-error";
+        let raised_rule = rule.code == RAISED;
         report.out.retain(|r| match (r.get("path"), r.get("line").and_then(|v| v.as_u64())) {
             (Some(path), Some(line)) => {
                 let message = r.get("message").filter(|_| raised_rule).cloned();
@@ -1229,7 +1291,7 @@ fn lint_kept(
         }
         let start = out.len();
         out.append(&mut report.out);
-        if rule.code == "raised-error" {
+        if rule.code == RAISED {
             raised.extend(start..out.len());
         }
     }
@@ -1241,9 +1303,6 @@ fn lint_kept(
             .collect();
         crate::util::progress::note!("satex: slowest rules: {}", slow.join(", "));
     }
-    // One fact, one finding: where a finding of the first rule stands at a related place,
-    // the second rule's finding there is part of it.
-    const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
     for (by, of) in COVERS {
         // by line: one rule may stand at the command, the other at its argument
         let at = |r: &Record| (r.get("path").cloned(), r.get("line").cloned());
@@ -1258,7 +1317,7 @@ fn lint_kept(
     }
     // Rules the clock left out are unchecked as a whole.
     if !skipped.is_empty() {
-        let gap = explanation("unread-document").expect("the gap rule");
+        let gap = explanation(GAP).expect("the gap rule");
         let mut report = Report::new(analysis, (&sources, &text, &index), gap, document);
         let why = format!("limits.seconds = {seconds} stopped the lint before they ran");
         let ((), gaps) = crate::analysis::probe::collecting(|| {
@@ -1317,6 +1376,7 @@ fn lint_kept(
                 if !correctness || matched[i] || raised.contains(&i) || !lines.contains(&line(record)) {
                     continue;
                 }
+                kept.beside_raised = true;
                 let (at, said) = (place(record), text(record));
                 let open = |j: &usize| keep[*j] && place(&out[*j]) == at;
                 let weaker = |j: &usize| rank(&out[*j]) <= rank(record);
@@ -1378,7 +1438,7 @@ fn lint_kept(
         });
     }
     if silent(analysis) {
-        out.retain(|r| r.get("code").and_then(|v| v.as_str()) == Some("unread-document"));
+        out.retain(|r| r.get("code").and_then(|v| v.as_str()) == Some(GAP));
     }
     laps.lap("sieve");
     let out = suppress::apply(analysis, out);

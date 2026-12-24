@@ -8,7 +8,7 @@ use super::{
     VersionInfo,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// A file of one release's tree.
@@ -184,6 +184,16 @@ impl Layer {
         ));
         save(&path, shard)?;
         Ok(path)
+    }
+    /// The probes that gave an answer, by installation ([`VersionInfo::id`]) and what they ran: one that settled
+    /// nothing gives the same again.
+    fn answered(&self) -> BTreeSet<(String, String)> {
+        let path = self.0.join("answered.list");
+        let kept = raw(&path).ok().filter(|raw| extractor_of(raw) == EXTRACTOR);
+        kept.and_then(|raw| decode::<(String, _)>(&path, &raw).ok()).map(|(_, list)| list).unwrap_or_default()
+    }
+    fn save_answered(&self, answered: &BTreeSet<(String, String)>) -> Result<(), DbError> {
+        save(&self.0.join("answered.list"), &(EXTRACTOR, answered))
     }
     pub fn save_blobs(&self, blobs: &Blobs) -> Result<(), DbError> {
         std::fs::create_dir_all(&self.0)?;
@@ -704,6 +714,8 @@ pub struct Extract {
     pub timeout: std::time::Duration,
     pub only: Vec<String>,
     pub files_only: bool,
+    /// Run again what gave an answer that settled nothing (asked for by hand; on demand it is run once).
+    pub again: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -713,6 +725,8 @@ pub struct Report {
     pub ran: usize,
     pub reused: usize,
     pub failed: Vec<(String, String)>,
+    /// Whether the local layer was written: something ran, or the release was walked.
+    pub wrote: bool,
     pub seconds: f64,
 }
 
@@ -742,10 +756,24 @@ pub fn on_demand(cache: &Path, root: &Path, packages: &[String]) -> Result<Repor
         timeout: RUN_TIMEOUT,
         only: packages.to_vec(),
         files_only: false,
+        again: false,
     };
     let report = extract(&e)?;
-    build_dir(&out, false)?;
+    if report.wrote || !built(&out) {
+        build_dir(&out, false)?;
+    }
     Ok(report)
+}
+
+/// Whether `<dir>/db.tlv` opens and is newer than each layer and its files.
+fn built(dir: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let db = dir.join("db.tlv");
+    let Some(made) = time(&db) else { return false };
+    let layers = ["base", "local"].map(|l| dir.join(l));
+    let files = layers.iter().filter_map(|l| std::fs::read_dir(l).ok()).flatten().flatten().map(|e| e.path());
+    files.chain(layers.iter().cloned()).filter_map(|p| time(&p)).all(|t| t < made)
+        && std::fs::read(&db).is_ok_and(|bytes| super::Db::open(bytes).is_ok())
 }
 
 /// Runs one probe as a child process (`satex cache tlver probe`): a run that
@@ -785,10 +813,13 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     let (shards, mut blobs) = local.load_current()?;
     blobs.extend(Layer(e.out.join("base")).load_current()?.1);
     // a release already walked under this id is not walked again: on demand runs only the files asked
-    let shard = match shards.into_iter().find(|s| s.version.id == e.id) {
-        Some(s) => s,
-        None => walk(&e.root, &e.id)?,
+    let (shard, walked) = match shards.into_iter().find(|s| s.version.id == e.id) {
+        Some(s) => (s, false),
+        None => (walk(&e.root, &e.id)?, true),
     };
+    let mut answered = local.answered();
+    let known = answered.len();
+    let asked = |file: Option<&str>| (e.id.clone(), file.unwrap_or_default().to_string());
     let kernel = shard.version.kernel_date.clone();
     let digest: HashMap<&str, u64> = shard.files.iter().map(|f| (f.path.as_str(), f.digest)).collect();
     let settled = |path: &str, blobs: &Blobs| {
@@ -814,7 +845,10 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     }
     let mut report = Report { year: shard.version.year, files: shard.files.len(), ..Report::default() };
     let before = todo.len();
-    todo.retain(|(_, path)| !settled(path, &blobs));
+    let open = |file: Option<&str>, path: &str, blobs: &Blobs, answered: &BTreeSet<_>| {
+        !settled(path, blobs) && (e.again || !answered.contains(&asked(file)))
+    };
+    todo.retain(|(file, path)| open(file.as_deref(), path, &blobs, &answered));
     report.reused = before - todo.len();
     let add = |blobs: &mut Blobs, (path, blob): (String, Blob)| {
         if let Some(d) = digest.get(path.as_str()) {
@@ -826,58 +860,76 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
             }
         }
     };
-    let run = |(file, path): (Option<String>, String)| (path, child(&e.root, file.as_deref(), e.timeout));
-    let run_all = |todo: Vec<(Option<String>, String)>, blobs: &mut Blobs, report: &mut Report| {
-        let total = todo.len();
-        let (tx, rx) = std::sync::mpsc::channel();
-        // the kernel first, alone: it builds the format cache every later run reads
-        let mut queue: std::collections::VecDeque<_> = todo.into_iter().collect();
-        if queue.front().is_some_and(|(file, _)| file.is_none()) {
-            tx.send(run(queue.pop_front().expect("a front"))).ok();
-        }
-        let queue = std::sync::Mutex::new(queue);
-        std::thread::scope(|s| {
-            for _ in 0..e.jobs.max(1) {
-                let tx = tx.clone();
-                let queue = &queue;
-                s.spawn(move || {
-                    while let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
-                        if tx.send(run(job)).is_err() {
-                            break;
+    let run = |(file, path): (Option<String>, String)| {
+        let found = child(&e.root, file.as_deref(), e.timeout);
+        (file, path, found)
+    };
+    let run_all =
+        |todo: Vec<(Option<String>, String)>, blobs: &mut Blobs, answered: &mut BTreeSet<_>, report: &mut Report| {
+            let total = todo.len();
+            let (tx, rx) = std::sync::mpsc::channel();
+            // the kernel first, alone: it builds the format cache every later run reads
+            let mut queue: std::collections::VecDeque<_> = todo.into_iter().collect();
+            if queue.front().is_some_and(|(file, _)| file.is_none()) {
+                tx.send(run(queue.pop_front().expect("a front"))).ok();
+            }
+            let queue = std::sync::Mutex::new(queue);
+            std::thread::scope(|s| {
+                for _ in 0..e.jobs.max(1) {
+                    let tx = tx.clone();
+                    let queue = &queue;
+                    s.spawn(move || {
+                        while let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
+                            if tx.send(run(job)).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                // runs between saves, so a stopped extraction keeps most of its work
+                const CHECKPOINT_EVERY: usize = 100;
+                drop(tx);
+                for (n, (file, path, result)) in rx.iter().enumerate() {
+                    report.ran += 1;
+                    match result {
+                        // Not one the clock or a crash ended: that says nothing of the next.
+                        Ok(found) => {
+                            answered.insert(asked(file.as_deref()));
+                            found.into_iter().for_each(|f| add(blobs, f));
+                        }
+                        Err(why) => {
+                            add(blobs, (path.clone(), Blob::new(Status::Failed(why.clone()))));
+                            report.failed.push((path, why));
                         }
                     }
-                });
-            }
-            // runs between saves, so a stopped extraction keeps most of its work
-            const CHECKPOINT_EVERY: usize = 100;
-            drop(tx);
-            for (n, (path, result)) in rx.iter().enumerate() {
-                report.ran += 1;
-                match result {
-                    Ok(found) => found.into_iter().for_each(|f| add(blobs, f)),
-                    Err(why) => {
-                        add(blobs, (path.clone(), Blob::new(Status::Failed(why.clone()))));
-                        report.failed.push((path, why));
+                    if (n + 1).is_multiple_of(CHECKPOINT_EVERY) {
+                        local.save_blobs(blobs).ok();
+                        eprintln!("tlver {}: {} of {total} run", shard.version.year, n + 1);
                     }
                 }
-                if (n + 1).is_multiple_of(CHECKPOINT_EVERY) {
-                    local.save_blobs(blobs).ok();
-                    eprintln!("tlver {}: {} of {total} run", shard.version.year, n + 1);
-                }
-            }
-        });
-    };
-    run_all(todo, &mut blobs, &mut report);
+            });
+        };
+    run_all(todo, &mut blobs, &mut answered, &mut report);
     if !e.files_only {
         let wanted = |base: &str| e.only.is_empty() || e.only.iter().any(|o| o == base);
-        let more = companions(&shard.files, &wanted, &|p| settled(p, &blobs));
-        run_all(more, &mut blobs, &mut report);
+        let mut more = companions(&shard.files, &wanted, &|p| settled(p, &blobs));
+        more.retain(|(file, path)| open(file.as_deref(), path, &blobs, &answered));
+        run_all(more, &mut blobs, &mut answered, &mut report);
     }
-    if shard.files.iter().any(|f| f.path.starts_with(ENGINES) && !settled(&f.path, &blobs)) {
+    let engine = |f: &FileRow| f.path.starts_with(ENGINES) && open(Some(ENGINES), &f.path, &blobs, &answered);
+    let engines = shard.files.iter().any(engine);
+    if engines {
         probe_engines(&e.root).into_iter().for_each(|f| add(&mut blobs, f));
+        answered.insert(asked(Some(ENGINES)));
     }
-    local.save_blobs(&blobs)?;
-    local.save_shard(&shard)?;
+    report.wrote = walked || engines || report.ran > 0;
+    if report.wrote {
+        local.save_blobs(&blobs)?;
+        local.save_shard(&shard)?;
+        if answered.len() > known {
+            local.save_answered(&answered)?;
+        }
+    }
     report.seconds = start.elapsed().as_secs_f64();
     Ok(report)
 }

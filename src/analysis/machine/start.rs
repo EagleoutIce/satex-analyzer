@@ -121,7 +121,7 @@ impl<'a> Machine<'a> {
                 catcodes: CatcodeTable::latex(),
                 timings: Timings::new(cfg.timings),
                 facts: Facts::default(),
-                trace: Vec::new(),
+                trace: Default::default(),
                 typeset: String::new(),
                 steps: 0,
                 step_epoch: 0,

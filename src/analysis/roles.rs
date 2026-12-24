@@ -877,16 +877,25 @@ pub struct Sources {
     typed: Typed,
     /// Each key whose value in a key list the run typed, with the type.
     values: Vec<(String, Ty)>,
-    calls: Vec<Call>,
+    /// Only for [`evidence`]: most runs ask no role of a command the run left open.
+    calls: std::sync::OnceLock<Calls>,
     /// The arguments TeX scanned a number or length from ([`group_columns`]).
     scanned: Vec<Scanned>,
 }
 
+/// Each occurrence and load, and the files their calls stand in, once: a line of a thousand occurrences is held
+/// once, not by each of them.
+#[derive(Clone, Default)]
+struct Calls {
+    texts: Vec<String>,
+    calls: Vec<Call>,
+}
+
 /// An occurrence or a load: its key and kind, and the line from the `\` of
-/// the call that made it on, then from its own place on.
+/// the call that made it on, then from its own place on: the text and where in it.
 #[derive(Clone)]
 struct Call {
-    lines: Vec<String>,
+    lines: Vec<(usize, std::ops::Range<usize>)>,
     key: String,
     kind: RoleKind,
 }
@@ -899,13 +908,13 @@ pub fn scanned_arguments(analysis: &Analysis) -> &[Scanned] {
 fn sources(analysis: &Analysis) -> &Sources {
     analysis.role_sources.get_or_init(|| {
         let (typed, values, scanned) = typed(analysis);
-        Sources { typed, values, scanned, calls: calls(analysis) }
+        Sources { typed, values, scanned, calls: Default::default() }
     })
 }
 
 /// Each occurrence and load, with the rest of the lines where a call may
 /// stand: each file read once.
-fn calls(analysis: &Analysis) -> Vec<Call> {
+fn calls(analysis: &Analysis) -> Calls {
     let occurrences = analysis
         .facts
         .occurrences
@@ -916,39 +925,42 @@ fn calls(analysis: &Analysis) -> Vec<Call> {
         .filter_map(|u| Some((u.call?, None, u.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))));
     let loads =
         analysis.facts.loads.iter().map(|l| (l.call.unwrap_or(l.span), None, l.name.as_str(), RoleKind::Load(l.kind)));
-    let mut texts: crate::fixed::HashMap<crate::engine::tex::FileId, Option<(String, Vec<usize>)>> = Default::default();
-    occurrences
+    let mut texts: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut known: crate::fixed::HashMap<crate::engine::tex::FileId, Option<usize>> = Default::default();
+    let calls = occurrences
         .chain(colors)
         .chain(loads)
         .filter_map(|(at, own, key, kind)| {
-            let (text, starts) = texts.entry(at.file).or_insert_with(|| lined_text(analysis, at.file)).as_ref()?;
+            let file = (*known.entry(at.file).or_insert_with(|| {
+                texts.push(lined_text(analysis, at.file)?);
+                Some(texts.len() - 1)
+            }))?;
+            let (text, starts) = &texts[file];
             // A value written later (biblatex's `.bcf`, at the start of the
             // document) stands where the document's call gave it.
             let rest = |at: crate::engine::tex::Span| {
                 let start = *starts.get(usize::try_from(at.line).ok()?.checked_sub(1)?)?;
                 let line = text[start..].lines().next()?;
-                Some(line.get(crate::engine::source::byte_of_col(line, at.col)..)?).filter(|r| r.starts_with('\\'))
+                let from = crate::engine::source::byte_of_col(line, at.col);
+                line.get(from..)?.starts_with('\\').then_some((file, start + from..start + line.len()))
             };
-            let lines: Vec<String> = [Some(at), own.filter(|o| o.file == at.file)]
-                .into_iter()
-                .flatten()
-                .filter_map(rest)
-                .map(String::from)
-                .collect();
+            let lines: Vec<_> =
+                [Some(at), own.filter(|o| o.file == at.file)].into_iter().flatten().filter_map(rest).collect();
             (!lines.is_empty()).then(|| Call { lines, key: key.to_string(), kind })
         })
-        .collect()
+        .collect();
+    Calls { texts: texts.into_iter().map(|(text, _)| text).collect(), calls }
 }
 
 /// The roles the run saw `cmd`'s calls take: each occurrence or load made
 /// by a call of `cmd`, at the braced argument that held its key.
 fn evidence(analysis: &Analysis, cmd: &str) -> Vec<Role> {
-    sources(analysis)
-        .calls
+    let Calls { texts, calls } = sources(analysis).calls.get_or_init(|| calls(analysis));
+    calls
         .iter()
         .filter_map(|Call { lines, key, kind }| {
-            let held = lines.iter().find_map(|line| {
-                call_arguments(line, cmd)?.iter().enumerate().find_map(|(i, held)| {
+            let held = lines.iter().find_map(|(text, line)| {
+                call_arguments(&texts[*text][line.clone()], cmd)?.iter().enumerate().find_map(|(i, held)| {
                     if let Some(prefix) = key.strip_suffix(held.as_str()).filter(|_| !held.is_empty()) {
                         return Some((i, prefix.to_string(), String::new()));
                     }

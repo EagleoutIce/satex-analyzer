@@ -64,6 +64,7 @@ mod compliance_matrix;
 mod context;
 mod controls;
 mod corpus;
+mod cost;
 mod counterexamples;
 mod crash;
 mod depp;

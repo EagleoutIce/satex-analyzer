@@ -111,6 +111,22 @@ pub fn declared_root(path: &Path, text: &str) -> Option<PathBuf> {
         .filter(|root| root.is_file())
 }
 
+/// The documents and inputs of a [`Discovery`], each read whole and resolved once, for questions about many files
+/// ([`Discovery::read_by_other`]).
+pub struct Texts(Vec<(PathBuf, String, PathBuf)>);
+
+impl Texts {
+    pub fn of(found: &Discovery) -> Texts {
+        let read = |p: &PathBuf| (p.clone(), std::fs::read_to_string(p).unwrap_or_default(), canonical(p));
+        Texts(found.documents.iter().chain(&found.inputs).map(read).collect())
+    }
+}
+
+/// The path two names of one file share.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Whether `text` names the file `stem` the way a load does: as a path
 /// argument, `{stem}`, `{dir/stem.tex}` or `\input stem `.
 fn names(text: &str, file: &Path) -> bool {
@@ -359,16 +375,20 @@ impl Discovery {
     /// file's head, where a chapter's `\\input` may stand far below. For one
     /// question about one file (the CLI given an input).
     pub fn naming_roots(&self, file: &Path) -> Vec<PathBuf> {
-        let full = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
-        let files: Vec<(&PathBuf, String)> = self.documents.iter().chain(&self.inputs).map(|p| (p, full(p))).collect();
+        self.named_by(file, &Texts::of(self))
+    }
+
+    fn named_by(&self, file: &Path, texts: &Texts) -> Vec<PathBuf> {
         let mut set = vec![file.to_path_buf()];
+        let mut seen = crate::fixed::HashSet::from_iter([canonical(file)]);
         let mut next = 0;
         while next < set.len() {
             let named = set[next].clone();
             next += 1;
-            for (path, text) in &files {
-                if !set.iter().any(|s| crate::project::paths::same_file(s, path)) && names(text, &named) {
-                    set.push(path.to_path_buf());
+            for (path, text, real) in &texts.0 {
+                if !seen.contains(real) && names(text, &named) {
+                    seen.insert(real.clone());
+                    set.push(path.clone());
                 }
             }
         }
@@ -378,13 +398,14 @@ impl Discovery {
 
     /// Whether a root of the workspace other than `own` reads `file`, directly or through inputs: a fix that
     /// deletes or rewrites its content changes what that root reads too.
-    pub fn read_by_other(&self, file: &Path, own: &Path) -> bool {
-        let roots = self.roots();
-        let other = |root: &PathBuf| {
-            !crate::project::paths::same_file(root, own)
-                && roots.iter().any(|r| crate::project::paths::same_file(r, root))
-        };
-        self.naming_roots(file).iter().any(other)
+    pub fn read_by_other(&self, file: &Path, own: &Path, texts: &Texts) -> bool {
+        let (own, readers) = (canonical(own), self.named_by(file, texts));
+        let mut readers = readers.iter().map(|p| canonical(p)).filter(|p| *p != own).peekable();
+        if readers.peek().is_none() {
+            return false;
+        }
+        let roots: crate::fixed::HashSet<PathBuf> = self.roots().iter().map(|p| canonical(p)).collect();
+        readers.any(|p| roots.contains(&p))
     }
 
     /// `seeds` and the project files they name, transitively (`forward`),

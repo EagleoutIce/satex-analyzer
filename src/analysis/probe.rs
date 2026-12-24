@@ -249,6 +249,8 @@ pub struct Watch {
     pub demand: Option<Demand>,
     /// Names `\let` or `\futurelet` to a probe character, by its offset.
     peeked: crate::fixed::HashMap<Sym, usize>,
+    /// Whether a lookahead saw a probe character.
+    ahead: bool,
     /// What the command looks for at a peeked probe character, compared by `\ifx`
     /// (`\@ifnextchar`, ltcmd's `t`, `d`, `e`), by offset.
     pub looked_for: Vec<(usize, char)>,
@@ -282,6 +284,7 @@ impl Watch {
             sym,
             demand: None,
             peeked: Default::default(),
+            ahead: false,
             looked_for: Vec::new(),
             scanned: Vec::new(),
             delimited: Vec::new(),
@@ -300,6 +303,7 @@ impl Watch {
     }
 
     pub(crate) fn peek(&mut self, name: Sym, source: Token) {
+        self.ahead |= source.span.file == self.file;
         match source.span.file == self.file {
             true => self.peeked.insert(name, source.span.col.saturating_sub(1) as usize),
             false => self.peeked.remove(&name),
@@ -415,6 +419,9 @@ pub struct Kept<T> {
     pub found: T,
     reads: Option<Reads>,
 }
+
+/// What a name's probe kept.
+pub type Found = Kept<Option<Probed>>;
 
 /// Hands `new` each answer about `old`'s end whose names `new` binds alike at its own.
 pub fn carry_ends(old: &Analysis, new: &Analysis) {
@@ -729,19 +736,10 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
 pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
     let cfg = sandbox_config(&analysis.settings);
     let kept = |sym: &Sym| Some(analysis.faults.lock().ok()?.get(sym)?.found.clone());
-    let mut out = Vec::new();
-    let mut shapes: Vec<(Sym, Vec<ArgType>)> = Vec::new();
-    for &(sym, at) in syms {
-        if let Some(known) = kept(&sym) {
-            out.extend(known.map(|error| (sym, error)));
-            continue;
-        }
-        match probe(analysis, sym, State::End) {
-            Some(p) if p.complete => shapes.push((sym, p.spec.items)),
-            _ => unchecked_call(analysis, &cfg, sym, at, "what it takes could not be found", false),
-        }
-    }
-    if shapes.is_empty() {
+    let (known, asked): (Vec<_>, Vec<_>) =
+        syms.iter().map(|&(sym, at)| (sym, at, kept(&sym))).partition(|s| s.2.is_some());
+    let mut out: Vec<(Sym, String)> = known.into_iter().filter_map(|(sym, _, found)| Some((sym, found??))).collect();
+    if asked.is_empty() {
         return out;
     }
     let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) else { return out };
@@ -749,6 +747,19 @@ pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, Strin
     let state = machine.document_state();
     let mut body = Reads::default();
     body.add(analysis, &machine);
+    let mut shapes: Vec<(Sym, Vec<ArgType>)> = Vec::new();
+    for (sym, at, _) in asked {
+        if runs_clean(&mut machine, &state, sym) {
+            let mut reads = body.clone();
+            reads.add(analysis, &machine);
+            remember(&analysis.faults, &cfg, sym, Kept { found: None, reads: Some(reads) });
+            continue;
+        }
+        match probe(analysis, sym, State::End) {
+            Some(p) if p.complete => shapes.push((sym, p.spec.items)),
+            _ => unchecked_call(analysis, &cfg, sym, at, "what it takes could not be found", false),
+        }
+    }
     for (sym, items) in shapes {
         let at = syms.iter().find(|s| s.0 == sym).map(|s| s.1);
         let mut args = Vec::new();
@@ -803,6 +814,28 @@ pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, Strin
         out.extend(error.map(|error| (sym, error)));
     }
     out
+}
+
+/// Whether a call of `sym` on what its parameter text takes raises nothing and looks at nothing after it. Those are
+/// then all the arguments it takes, so the call is the one [`call_faults`] makes, without the runs that find the shape.
+fn runs_clean(
+    machine: &mut Machine,
+    state: &(crate::engine::env::Env, crate::engine::tex::CatcodeTable),
+    sym: Sym,
+) -> bool {
+    use crate::engine::tex::ParamItem;
+    let meaning = state.0.meaning(sym);
+    let Some(mac) = meaning.as_macro().filter(|m| m.arg_spec.is_none() && !m.parameter_text.brace_end) else {
+        return false;
+    };
+    let items = &mac.parameter_text.items;
+    if !items.iter().all(|i| matches!(i, ParamItem::Param(..))) {
+        return false;
+    }
+    let args: Vec<Token> = items.iter().flat_map(|_| machine.braced_unknown()).collect();
+    let watch = machine.call_from(state, sym, &args);
+    let read_on = watch.ahead || watch.demand.is_some() || !watch.scanned.is_empty() || !watch.looked_for.is_empty();
+    watch.reached == Some(0) && !read_on && watch.error.is_none() && watch.raised.is_empty()
 }
 
 /// A call [`call_faults`] could not make whole: [`unchecked`], the clock named where it ran out.

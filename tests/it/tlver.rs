@@ -75,3 +75,39 @@ fn no_allocation_slots_are_names() {
     let (_, pkg) = blobs.iter().find(|(p, _)| p == PKG).unwrap();
     assert!(pkg.names.iter().any(|n| n.0 == "tlvopt@count" && n.1 == NameKind::Count));
 }
+
+/// What `satex query compat` asked once is settled: a second run of an unchanged document reads the database and
+/// writes nothing. It ran the packages without an answer again and rewrote every layer, so the cost grew with the
+/// database, not with the document.
+#[test]
+fn a_second_compat_query_leaves_the_database_alone() {
+    let Some(dist) = dist() else { return };
+    if !dist.parent().is_some_and(|root| root.join("tlpkg/texlive.tlpdb").is_file()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("compat-twice"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    let document = "\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), document).unwrap();
+    let compat = || {
+        let mut command = crate::support::satex();
+        command.env("SATEX_CACHE", &cache).args(["query", "compat", "-f", "main.tex"]).current_dir(&dir);
+        let out = command.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(!said.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        let mut files: Vec<_> = walkdir::WalkDir::new(cache.join("tlver"))
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .map(|e| (e.path().to_path_buf(), e.metadata().unwrap().modified().unwrap()))
+            .collect();
+        files.sort();
+        (said, files)
+    };
+    let first = compat();
+    assert!(first.1.iter().any(|(p, _)| p.ends_with("db.tlv")), "{:?}", first.1);
+    assert_eq!(compat(), first);
+    // a database that is gone is made again from the layers
+    std::fs::remove_file(cache.join("tlver/db.tlv")).unwrap();
+    assert_eq!(compat().0, first.0);
+}

@@ -286,20 +286,20 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
 
 /// Each character of `text` from `at` on, with its line and byte offset in
 /// it. A comment is skipped, and so is what a `\` escapes. `None` marks a line's end.
+/// A line is read only as far as the caller goes: a long one may hold a thousand commands.
 fn walk(text: &Text, at: Span) -> impl Iterator<Item = (u32, usize, Option<char>)> + '_ {
     (at.line..=text.line_count() as u32).flat_map(move |line| {
         let body = text.line(line);
         let start = if line == at.line { byte_of_col(body, at.col.max(1)) } else { 0 };
-        let mut chars = body[start..].char_indices().map(|(byte, c)| (byte + start, c));
-        let mut out = Vec::new();
-        while let Some((byte, c)) = chars.next().filter(|(_, c)| *c != '%') {
-            out.push((line, byte, Some(c)));
+        let mut chars = body[start..].char_indices();
+        let read = std::iter::from_fn(move || {
+            let (byte, c) = chars.next().filter(|(_, c)| *c != '%')?;
             if c == '\\' {
                 chars.next();
             }
-        }
-        out.push((line, body.len(), None));
-        out
+            Some((line, byte + start, Some(c)))
+        });
+        read.chain(std::iter::once((line, body.len(), None)))
     })
 }
 

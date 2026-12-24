@@ -126,8 +126,11 @@ pub fn run(
     let filter = parse_filter(filter)?;
     let select = |record: &Record| (all || record["origin"] == "document") && filter.accepts(record);
     let timings = &context.analysis.timings;
-    let found =
-        timings.around(crate::util::timing::Phase::Lint, || lint::lint_products(context.analysis, context.source));
+    // a fix is judged by every finding
+    let every = crate::queries::query::Filter::Always;
+    let asked = if fixing.fix || fixing.diff { &every } else { &filter };
+    let found = timings
+        .around(crate::util::timing::Phase::Lint, || lint::lint_products(context.analysis, context.source, asked));
     super::known_fields(&filter, &found, "finding")?;
     let fixes = (fixing.fix || fixing.diff) && !style;
     if !fixes {
