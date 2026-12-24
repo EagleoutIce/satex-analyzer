@@ -2254,7 +2254,7 @@ impl Machine<'_> {
             looked: _,
             hash_files: _,
             file_ids: _,
-            read_stamps: _,
+            read_marks: _,
             digits_made: _,
             line_seq: _,
             gaps_raised: _,
@@ -5389,7 +5389,7 @@ impl Machine<'_> {
                 continue;
             }
             // changed while the run read it: the reads are of the old text, the hash of the new one
-            if self.read_stamps.get(&path).is_some_and(|&then| then != crate::caches::format::stamp(Path::new(&path))) {
+            if self.read_marks.get(&path).is_some_and(|then| !then.stands(Path::new(&path))) {
                 return None;
             }
             let hash = crate::caches::format::content_hash(Path::new(&path))?;

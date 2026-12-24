@@ -123,7 +123,7 @@ impl Model {
 
 /// The model of the document's style: the `\bibliographystyle`'s `.bst`, else biblatex's.
 pub fn of(analysis: &Analysis, path: &str) -> Model {
-    let read = |file: Option<PathBuf>| file.and_then(|f| std::fs::read_to_string(f).ok());
+    let read = |file: Option<PathBuf>| file.and_then(|f| crate::project::overlay::read_to_string(&f).ok());
     let roots = &analysis.distribution.roots;
     let installed = |name: &str| read(crate::caches::distribution::tex_file(roots, name));
     let style = analysis.facts.occurrences.iter().find(|o| o.kind == OccKind::BibStyle);
@@ -199,7 +199,11 @@ pub fn style_file(analysis: &Analysis, path: &str, file: &str, shipped: Option<P
         &analysis.project.root,
     );
     let beside = Path::new(path).parent().map(|d| d.join(file));
-    let found = beside.into_iter().chain(shipped).chain(dirs.dirs.iter().map(|d| d.join(file))).find(|p| p.is_file());
+    let found = beside
+        .into_iter()
+        .chain(shipped)
+        .chain(dirs.dirs.iter().map(|d| d.join(file)))
+        .find(|p| crate::project::overlay::is_file(p));
     found.or_else(|| crate::caches::distribution::file_under(&analysis.distribution.roots, "bibtex/bst", file))
 }
 

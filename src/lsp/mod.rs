@@ -1179,6 +1179,8 @@ struct Engine {
     configs: HashMap<String, &'static Config>,
     /// What the folders of the open documents hold.
     around: HashMap<PathBuf, disk::Around>,
+    /// When the installation may be asked again ([`Engine::look`]).
+    trees_due: Option<std::time::Instant>,
     /// Files changed, as the client says: [`Engine::look`] is due.
     unlooked: bool,
     root: PathBuf,
@@ -1296,6 +1298,7 @@ impl Engine {
             configs: HashMap::default(),
             around: HashMap::default(),
             unlooked: false,
+            trees_due: None,
             folders: vec![root.clone()],
             root,
             main,
@@ -2317,7 +2320,7 @@ impl Engine {
     fn flush_some(&mut self, most: usize) {
         // the browser's page says when files changed: asking its file system costs more than a run
         if self.unlooked || !cfg!(target_os = "emscripten") {
-            self.look();
+            self.look(false);
         }
         self.flushed = Some(std::time::Instant::now());
         let frozen = crate::linter::Frozen::new(&self.cfg.project, &self.folders);
@@ -2901,7 +2904,7 @@ fn with_link(markdown: Option<String>, link: Option<String>) -> Option<String> {
 fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) {
     loop {
         if engine.unlooked && rx.is_empty() {
-            engine.look();
+            engine.look(true);
         }
         let deferred = engine.deferred.borrow_mut().pop_front();
         let received = if let Some(msg) = deferred {
@@ -2953,7 +2956,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) 
                 (false, ms) => rx.recv_timeout(Duration::from_millis(ms)),
             };
             if matches!(wait, Err(RecvTimeoutError::Timeout)) {
-                engine.look();
+                engine.look(true);
                 continue;
             }
             wait

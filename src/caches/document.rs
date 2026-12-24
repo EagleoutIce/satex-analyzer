@@ -10,14 +10,14 @@
 //! build from nothing, mostly after one run.
 
 use crate::analysis::machine::{Analysis, BuildPending, Unfinished};
-use crate::caches::distribution::TreeStamp;
+use crate::caches::distribution::Installation;
 use crate::caches::format::{self, Digest};
 use crate::project::config::{Clock, Config};
 use crate::project::overlay::Read;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 /// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
 const TEXTS_MAX: usize = 8 << 20;
@@ -93,8 +93,7 @@ struct Head {
     /// The project files the run read, as it read them: where an edit that only touches comments
     /// is told from any other ([`comment_edits`]).
     texts: Vec<(String, String)>,
-    /// What each tree was indexed from ([`crate::caches::distribution::stamps_for`]).
-    trees: Vec<TreeStamp>,
+    installation: Installation,
     /// What the run read or looked for outside its own output.
     reads: Vec<Read>,
     /// Set for a build to go on with, not to serve.
@@ -191,8 +190,8 @@ impl Kept {
         key.put(source);
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
-            let (trees, reads, value): (Vec<TreeStamp>, Vec<Read>, T) = super::kept(&file)?;
-            let holds = trees.iter().all(TreeStamp::stands) && reads.iter().all(Read::holds);
+            let (installation, reads, value): (Installation, Vec<Read>, T) = super::kept(&file)?;
+            let holds = installation.stands() && reads.iter().all(Read::holds);
             // a log around it holds on what the value stands on
             holds.then(|| crate::project::overlay::served(&reads)).map(|()| (value, reads))
         };
@@ -208,11 +207,10 @@ impl Kept {
 
     /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make. The reads it stands on.
     pub(crate) fn keep<T: serde::Serialize>(self, run: &Analysis, value: &T) -> Vec<Read> {
-        let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
         let reads = reads_of(run, self.recorder.reads());
         crate::project::overlay::served(&reads);
         // It grows the directory after the run's own store pruned it, so the size bound applies here too.
-        if super::keep(&self.file, &(trees, &reads, value))
+        if super::keep(&self.file, &(&run.distribution.installation, &reads, value))
             && let Some(dir) = self.file.parent()
         {
             format::prune_caches(dir, self.keep);
@@ -245,10 +243,11 @@ where
 {
     type Runs = crate::fixed::HashMap<(u64, Vec<PathBuf>, String), (Box<dyn std::any::Any + Send>, Vec<Read>)>;
     static RUNS: std::sync::Mutex<Option<Runs>> = std::sync::Mutex::new(None);
-    let key =
-        (format::digest(serde_json::to_string(cfg).unwrap_or_default().as_bytes()), roots.to_vec(), source.into());
+    let mut settings = Digest::new();
+    settings.put(&(serde_json::to_string(cfg).unwrap_or_default(), crate::caches::distribution::index_id(roots)));
+    let key = (settings.0, roots.to_vec(), source.into());
     let held = RUNS.lock().ok().and_then(|r| {
-        let (value, reads) = r.as_ref()?.get(&key)?;
+        let (value, reads) = r.as_ref()?.get(&key).filter(|(_, reads)| reads.iter().all(Read::holds))?;
         Some((value.downcast_ref::<T>()?.clone(), reads.clone()))
     });
     // a log around it (a kept lint) holds on what the value read, however it was had
@@ -350,12 +349,12 @@ fn serve(
     if label.version != VERSION {
         return Err(none("stored by another version".into()));
     }
-    let trees = head.trees.iter().all(TreeStamp::stands);
+    let installed = head.installation.stands();
     let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
     let changed = head.text != text || !stale.is_empty();
     let why = match () {
         _ if head.version != VERSION || head.key != key => Some("the settings changed".to_string()),
-        _ if !trees => Some("the installation changed".into()),
+        _ if !installed => Some("the installation changed".into()),
         _ if changed => Some(match stale.first() {
             Some(read) => format!("{} changed", read.path.display()),
             None => "the text changed".to_string(),
@@ -363,7 +362,7 @@ fn serve(
         _ => None,
     };
     // An edit of comments alone leaves the run as it was ([`comment_edits`]).
-    let same = head.version == VERSION && head.key == key && trees;
+    let same = head.version == VERSION && head.key == key && installed;
     let by_comments = same && changed && named && head.pending.is_none();
     let edited = by_comments.then(|| comment_edits(&head, &stale)).flatten();
     if let Some(why) = why.filter(|_| edited.is_none()) {
@@ -425,7 +424,7 @@ fn comment_edits(head: &Head, stale: &[&Read]) -> Option<Vec<(String, String, St
             edits.push((path.clone(), old.clone(), new, print));
         }
     }
-    let known = |r: &Read| !r.probe && !r.own && edits.iter().any(|(p, ..)| Path::new(p) == r.path);
+    let known = |r: &Read| r.text() && edits.iter().any(|(p, ..)| Path::new(p) == r.path);
     (!edits.is_empty() && stale.iter().all(|r| known(r))).then_some(edits)
 }
 
@@ -456,7 +455,7 @@ fn renew(file: &Path, label: Label, mut head: Head, text: u64, edits: Vec<(Strin
             slot.1 = new;
         }
         // The print of the judged bytes: a file saved since no longer holds for them.
-        for read in head.reads.iter_mut().filter(|r| !r.probe && !r.own && r.path == Path::new(&path)) {
+        for read in head.reads.iter_mut().filter(|r| r.text() && r.path == Path::new(&path)) {
             read.print = print;
         }
     }
@@ -493,7 +492,7 @@ fn texts_of(analysis: &Analysis, reads: &[Read]) -> Vec<(String, String)> {
 fn kept_text(path: &Path, reads: &[Read]) -> Option<String> {
     let print = reads
         .iter()
-        .filter(|r| !r.probe && !r.own && r.path == path)
+        .filter(|r| r.text() && r.path == path)
         .map(|r| r.print)
         .reduce(|a, b| if a == b { a } else { 0 })?;
     let bytes = crate::project::overlay::peek_bytes(path).ok()?;
@@ -507,8 +506,7 @@ pub(crate) fn reads_of(analysis: &Analysis, mut reads: Vec<Read>) -> Vec<Read> {
     for file in &analysis.files {
         let path = Path::new(&file.path);
         if path.is_file() && !crate::project::overlay::holds(path) {
-            let print = crate::project::overlay::fingerprint(path);
-            reads.push(Read { path: path.to_path_buf(), probe: false, own: false, dated: false, print });
+            reads.push(Read::of(path));
         }
     }
     distinct(&mut reads);
@@ -517,7 +515,7 @@ pub(crate) fn reads_of(analysis: &Analysis, mut reads: Vec<Read>) -> Vec<Read> {
 
 /// Each read once.
 pub(crate) fn distinct(reads: &mut Vec<Read>) {
-    reads.sort_by(|a, b| (&a.path, a.probe, a.print).cmp(&(&b.path, b.probe, b.print)));
+    reads.sort_by(|a, b| (&a.path, a.asked, a.print).cmp(&(&b.path, b.asked, b.print)));
     reads.dedup();
 }
 
@@ -549,7 +547,7 @@ impl Recording {
             key: self.key,
             text: self.text,
             texts,
-            trees: crate::caches::distribution::stamps_for(&analysis.distribution.roots, None),
+            installation: analysis.distribution.installation.clone(),
             reads,
             pending: pending.clone(),
             files: std::mem::take(&mut analysis.build_files),
@@ -613,9 +611,7 @@ mod tests {
     fn read_of(path: &Path, text: &str) -> Read {
         Read {
             path: path.to_path_buf(),
-            probe: false,
-            own: false,
-            dated: false,
+            asked: crate::project::overlay::Asked::Text,
             print: crate::project::overlay::print_of(text.as_bytes()),
         }
     }
@@ -649,7 +645,7 @@ mod tests {
             key: 1,
             text: 7,
             texts: vec![(part.display().to_string(), old.to_string())],
-            trees: Vec::new(),
+            installation: Installation::default(),
             reads: vec![read_of(&part, old)],
             pending: None,
             files: Vec::new(),

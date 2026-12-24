@@ -569,7 +569,8 @@ pub fn complete(analysis: &Analysis) -> Result<(), String> {
     let mut wanted: std::collections::BTreeMap<std::path::PathBuf, Vec<String>> = Default::default();
     for path in analysis.facts.loads.iter().filter(|l| l.kind.is_package()).filter_map(|l| l.path.as_deref()) {
         let path = std::path::Path::new(path);
-        if let Some(root) = path.ancestors().find(|a| a.join("tlpkg/texlive.tlpdb").is_file()) {
+        if let Some(root) = path.ancestors().find(|a| crate::project::overlay::is_file(&a.join("tlpkg/texlive.tlpdb")))
+        {
             wanted.entry(root.to_path_buf()).or_default().push(base(&path.to_string_lossy()).to_string());
         }
     }

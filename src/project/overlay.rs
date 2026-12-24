@@ -2,7 +2,9 @@
 //! reruns the analysis on them, and writes files only once the fixes settle. The interpreter runs on
 //! one thread, so the overlay is that thread's.
 
+use crate::caches::format::content_hash;
 use crate::fixed::HashMap;
+use crate::util::digest::bytes_hash;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -12,8 +14,6 @@ thread_local! {
     static LOG: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
     /// What [`record`] logs: the reads of files the run did not write itself.
     static OUTSIDE: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
-    /// Each file's [`fingerprint`] by its size and time.
-    static PRINTS: RefCell<HashMap<PathBuf, (Stamp, u64)>> = RefCell::new(HashMap::default());
     /// Whether [`log`] took a read of a build's own file since [`own_read`] last asked.
     static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -27,42 +27,68 @@ pub fn own_read(clear: bool) -> bool {
     }
 }
 
-/// A file's size and time.
-type Stamp = (u64, std::time::SystemTime);
+/// What a run asked of the world outside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub enum Asked {
+    /// A file's text: its [`fingerprint`].
+    Text,
+    /// Whether a file is there, and at how much it holds ([`sized`]).
+    There,
+    /// Whether a file or folder is there ([`exists`]).
+    Exists,
+    /// A file of the build: only the overlay's counts, as a copy an engine left on disk is not the run's ([`probed_own`]).
+    Own,
+    /// When a file was written, in the zone it is told in ([`dated`]).
+    Date,
+    /// The names a folder holds ([`names`]).
+    Names,
+    /// The folders a folder holds ([`folders`]).
+    Folders,
+    /// Whether a file's folder has it under another case ([`other_case`]).
+    OtherCase,
+    /// An environment variable, named by the path ([`variable`]).
+    Variable,
+    /// The zone the clock on the wall shows ([`zone`]).
+    Zone,
+}
 
-/// A file a run read, or only looked for: its path, and what it found.
+/// What a run read, or only looked for: where, what it asked, and what it found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Read {
     pub path: PathBuf,
-    /// Whether it was only looked for.
-    pub probe: bool,
-    /// Whether only the overlay counts: a file of the build, whose copy
-    /// an engine left on disk is not the run's ([`probed_own`]).
-    pub own: bool,
-    /// Whether only its time was asked ([`dated`]): `print` is that time.
-    #[serde(default)]
-    pub dated: bool,
-    /// Its [`fingerprint`], or whether it was there.
+    pub asked: Asked,
+    /// The answer, as a number.
     pub print: u64,
 }
 
 impl Read {
     /// The file at `path` as it is now, there or not.
     pub fn of(path: &Path) -> Read {
-        Read { path: path.to_path_buf(), probe: false, own: false, dated: false, print: fingerprint(path) }
+        Read { path: path.to_path_buf(), asked: Asked::Text, print: fingerprint(path) }
     }
 
-    /// What a run finds of the file now.
+    /// Whether it read a file's text.
+    pub fn text(&self) -> bool {
+        self.asked == Asked::Text
+    }
+
+    /// What a run finds now.
     fn found(&self) -> u64 {
-        match (self.own, self.probe) {
-            _ if self.dated => stamp_of(modified(&self.path)),
-            (true, _) => own_presence(&self.path),
-            (_, true) => presence(&self.path),
-            _ => fingerprint(&self.path),
+        match self.asked {
+            Asked::Text => fingerprint(&self.path),
+            Asked::There => presence(&self.path),
+            Asked::Exists => u64::from(self.path.exists()),
+            Asked::Own => own_presence(&self.path),
+            Asked::Date => stamp_of(modified(&self.path)),
+            Asked::Names => names_print(&self.path, false),
+            Asked::Folders => names_print(&self.path, true),
+            Asked::OtherCase => other_case_print(&self.path),
+            Asked::Variable => variable_print(&self.path),
+            Asked::Zone => zone_print(),
         }
     }
 
-    /// Whether the file is still what the run found.
+    /// Whether it is still what the run found.
     pub fn holds(&self) -> bool {
         self.print == self.found()
     }
@@ -147,18 +173,15 @@ pub fn aside<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn push(path: &Path, probe: bool, own: bool, print: impl FnOnce() -> u64) {
-    push_kind(path, probe, own, false, print)
-}
-
-fn push_kind(path: &Path, probe: bool, own: bool, dated: bool, print: impl FnOnce() -> u64) {
+fn push(path: &Path, asked: Asked, print: impl FnOnce() -> u64) {
     let print = std::cell::LazyCell::new(print);
-    let read = || Read { path: path.to_path_buf(), probe, own, dated, print: *print };
-    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && (own || holds(path)) {
+    let read = || Read { path: path.to_path_buf(), asked, print: *print };
+    // A build file, or one the run wrote, is the run's own output.
+    let own = || asked == Asked::Own || !matches!(asked, Asked::Variable | Asked::Zone) && holds(path);
+    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && own() {
         OWN.set(true);
     }
-    // A build file, or one the run wrote, is the run's own output.
-    if !own && recording() && !holds(path) {
+    if recording() && !own() {
         OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
     }
 }
@@ -175,7 +198,7 @@ pub fn is_empty() -> bool {
 /// Notes that a run looked for `path`, a file of the build: only the
 /// overlay's copy counts, so the log changes when the overlay does.
 pub fn probed_own(path: &Path) {
-    push(path, true, true, || own_presence(path));
+    push(path, Asked::Own, || own_presence(path));
 }
 
 /// What the overlay holds at `path`, as a hash, or 0.
@@ -190,7 +213,89 @@ fn own_presence(path: &Path) -> u64 {
 
 /// Notes that a run looked for `path`, which is a file or not.
 pub fn probed(path: &Path) {
-    push(path, true, false, || presence(path));
+    push(path, Asked::There, || presence(path));
+}
+
+/// Whether a run finds a file at `path`, noted as looked for.
+pub fn is_file(path: &Path) -> bool {
+    sized(path) > 0
+}
+
+/// Whether a file or folder is on disk at `path`, noted as looked for.
+pub fn exists(path: &Path) -> bool {
+    push(path, Asked::Exists, || u64::from(path.exists()));
+    path.exists()
+}
+
+/// What the folder `dir` holds, sorted, noted as asked.
+pub fn names(dir: &Path) -> Vec<PathBuf> {
+    walked(dir);
+    listed(dir, false).into_iter().map(|name| dir.join(name)).collect()
+}
+
+/// Notes that a run asked what the folder `dir` holds: a name that comes or goes is another answer.
+pub fn walked(dir: &Path) {
+    push(dir, Asked::Names, || names_print(dir, false));
+}
+
+/// The name as on disk of a file that is `path` but for the case, noted as asked.
+pub fn other_case(path: &Path) -> Option<String> {
+    push(path, Asked::OtherCase, || other_case_print(path));
+    let name = path.file_name()?.to_str()?;
+    listed(&crate::project::paths::dir_of(path), false).into_iter().find_map(|entry| {
+        let entry = entry.to_str()?;
+        // The names before the file test: a stat per entry was a hot cost.
+        (entry.eq_ignore_ascii_case(name) && entry != name && path.with_file_name(entry).is_file())
+            .then(|| entry.to_string())
+    })
+}
+
+fn other_case_print(path: &Path) -> u64 {
+    aside(|| other_case(path)).map_or(0, |name| bytes_hash(name.as_bytes()) | 1)
+}
+
+/// Notes that a run looks in every folder `dir` holds.
+pub(crate) fn folders(dir: &Path) {
+    push(dir, Asked::Folders, || names_print(dir, true));
+}
+
+/// The names in `dir`, sorted, or only those of its folders kpathsea enters ([`crate::project::paths::below`]).
+fn listed(dir: &Path, folders: bool) -> Vec<std::ffi::OsString> {
+    let enters = |e: &std::fs::DirEntry| {
+        !e.file_name().as_encoded_bytes().starts_with(b".")
+            && e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink() && e.path().is_dir())
+    };
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut names: Vec<_> = entries.filter(|e| !folders || enters(e)).map(|e| e.file_name()).collect();
+    names.sort();
+    names
+}
+
+/// The digest of [`listed`].
+pub(crate) fn names_print(dir: &Path, folders: bool) -> u64 {
+    let mut digest = crate::util::digest::Digest::new();
+    listed(dir, folders).iter().for_each(|name| digest.write(name.as_encoded_bytes()));
+    digest.0
+}
+
+/// The environment variable `name`, noted as asked.
+pub fn variable(name: &str) -> Option<String> {
+    push(Path::new(name), Asked::Variable, || variable_print(Path::new(name)));
+    std::env::var(name).ok()
+}
+
+fn variable_print(name: &Path) -> u64 {
+    std::env::var_os(name).map_or(0, |v| bytes_hash(v.as_encoded_bytes()) | 1)
+}
+
+/// The zone the clock on the wall shows now, noted as asked.
+pub fn zone() -> Option<time::UtcOffset> {
+    push(Path::new("the time zone"), Asked::Zone, zone_print);
+    time::UtcOffset::current_local_offset().ok()
+}
+
+fn zone_print() -> u64 {
+    time::UtcOffset::current_local_offset().map_or(0, |z| i64::from(z.whole_seconds()) as u64 | 1 << 32)
 }
 
 /// Notes that a run looked for `path` and at how much it holds, and says which:
@@ -201,19 +306,29 @@ pub fn sized(path: &Path) -> u64 {
 }
 
 /// When the file on disk at `path` was last written, noted as asked (`\pdffilemoddate`). None for no file
-/// and for one the overlay holds: text under edit has no time yet.
-pub fn dated(path: &Path) -> Option<std::time::SystemTime> {
-    push_kind(path, true, false, true, || stamp_of(modified(path)));
+/// and for one the overlay holds: text under edit has no time yet. Told in the local zone, which is as much
+/// an input as the time.
+pub fn dated(path: &Path) -> Option<time::OffsetDateTime> {
+    push(path, Asked::Date, || stamp_of(modified(path)));
     modified(path)
 }
 
-fn modified(path: &Path) -> Option<std::time::SystemTime> {
-    (!holds(path)).then(|| std::fs::metadata(path).ok()?.modified().ok()).flatten()
+fn modified(path: &Path) -> Option<time::OffsetDateTime> {
+    if holds(path) {
+        return None;
+    }
+    let at = time::OffsetDateTime::from(std::fs::metadata(path).ok()?.modified().ok()?);
+    Some(at.to_offset(time::UtcOffset::local_offset_at(at).unwrap_or(time::UtcOffset::UTC)))
 }
 
-/// A file's time as a cache stamp: 0 for none.
-pub fn stamp_of(time: Option<std::time::SystemTime>) -> u64 {
-    time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64 | 1)
+/// A file's time and zone as a cache stamp: 0 for none.
+pub fn stamp_of(time: Option<time::OffsetDateTime>) -> u64 {
+    let mut digest = crate::util::digest::Digest::new();
+    time.map_or(0, |t| {
+        digest.word(t.unix_timestamp_nanos() as u64);
+        digest.word(i64::from(t.offset().whole_seconds()) as u64);
+        digest.0 | 1
+    })
 }
 
 /// What a run that only looks for `path` sees: 0 not there, 1 empty, else 1 + the digits of its size.
@@ -237,41 +352,20 @@ pub fn len(path: &Path) -> Option<u64> {
     held_len(path)
 }
 
-/// What `path` holds now, as a hash: the overlay's text, else the file's bytes, else missing.
-/// A file is read again only once its size or time changed.
+/// What `path` holds now, as a hash: the overlay's text, else the file's bytes ([`content_hash`]), else 0.
 pub fn fingerprint(path: &Path) -> u64 {
-    let stamp = |m: std::fs::Metadata| Some((m.len(), m.modified().ok()?));
-    let on_disk = !holds(path);
-    let stamp = on_disk.then(|| std::fs::metadata(path).ok().and_then(stamp)).flatten();
-    if let Some(stamp) = stamp
-        && let Some((kept, print)) = PRINTS.with_borrow(|prints| prints.get(path).copied())
-        && kept == stamp
-    {
-        return print;
-    }
-    let print = hash(&read_bytes_unlogged(path));
-    if let Some(stamp) = stamp {
-        PRINTS.with_borrow_mut(|prints| prints.insert(path.to_path_buf(), (stamp, print)));
-    }
-    print
+    content_hash(path).unwrap_or(0)
 }
 
 /// The [`fingerprint`] of a file holding `bytes`.
 pub fn print_of(bytes: &[u8]) -> u64 {
-    hash(&Ok(bytes.to_vec()))
-}
-
-fn hash(bytes: &std::io::Result<Vec<u8>>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    bytes.as_ref().ok().hash(&mut hasher);
-    hasher.finish()
+    bytes_hash(bytes)
 }
 
 /// Logs a read of `path`'s text that took it from elsewhere (a cache stamped with it): a run
 /// that resumes past it holds only while the text does.
 pub fn noted(path: &Path) {
-    push(path, false, false, || fingerprint(path));
+    push(path, Asked::Text, || fingerprint(path));
 }
 
 /// [`read_bytes`], not logged as a read of the run.
@@ -317,7 +411,7 @@ fn to_crlf(text: &str) -> String {
 /// overlay holds for it, or what is on disk.
 pub fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     let bytes = read_bytes_unlogged(path);
-    push(path, false, false, || hash(&bytes));
+    push(path, Asked::Text, || bytes.as_ref().map_or(0, |b| print_of(b)));
     bytes
 }
 

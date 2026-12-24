@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use super::{Engine, canonical};
+use crate::caches::distribution::Mark;
 use crate::plugins::discovery;
 use crate::project::config::{Config, Profile};
 use crate::project::overlay::{self, Read};
@@ -36,29 +37,23 @@ impl Settings {
     }
 }
 
-type Stamp = Option<(u64, std::time::SystemTime)>;
-
-fn stamp(path: &Path) -> Stamp {
-    std::fs::metadata(path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
-}
-
 /// What a project folder holds, as discovery and the rules that list folders see it.
 pub(super) struct Around {
     /// The folders and files discovery reads. A moved one gets a new [`Self::key`].
-    stamps: Vec<(PathBuf, Stamp)>,
+    marks: Vec<(PathBuf, Mark)>,
     key: u64,
 }
 
 impl Around {
     fn of(dir: &Path, cfg: &Config) -> Around {
         let (watched, names) = discovery::surroundings(dir, cfg);
-        // Stamped before reading, so a change in between shows at the next look.
-        let stamps = watched.into_iter().map(|p| (stamp(&p), p)).map(|(s, p)| (p, s)).collect();
+        // Marked before reading, so a change in between shows at the next look.
+        let marks = watched.into_iter().map(|p| (Mark::of(&p), p)).map(|(m, p)| (p, m)).collect();
         let mut hasher = std::hash::DefaultHasher::new();
         names.hash(&mut hasher);
         format!("{:?}", crate::project::build_files::Project::discover_with(dir, &cfg.l3build)).hash(&mut hasher);
         format!("{:?}", discovery::scan_with(dir, cfg.limits.walkers(), cfg)).hash(&mut hasher);
-        Around { stamps, key: hasher.finish() }
+        Around { marks, key: hasher.finish() }
     }
 }
 
@@ -136,8 +131,13 @@ impl Engine {
     }
 
     /// Compares what results stand on with the disk. Documents whose results no longer stand run next.
-    pub(super) fn look(&mut self) {
+    /// The installation is asked only when `idle`, never on a key's way to its run, and takes at most a
+    /// hundredth of the time: a tree without an `ls-R` has a look per folder.
+    pub(super) fn look(&mut self, idle: bool) {
         self.unlooked = false;
+        let clock = std::time::Instant::now();
+        let trees = idle && self.trees_due.is_none_or(|at| clock >= at);
+        let mut installed: Vec<(crate::caches::distribution::Installation, bool)> = Vec::new();
         if !self.own.holds() {
             self.own = self.read_settings(None, self.cfg);
             self.cfg = self.own.cfg;
@@ -152,9 +152,18 @@ impl Engine {
             let run = &self.runs[&key];
             // Already marked stale: waits for its run.
             let holds = run.outside.as_ref().is_none_or(|o| o.iter().all(Read::holds));
-            if !holds || !std::ptr::eq(self.settings_of(&root, &source), cfg) {
+            let installation = &run.analysis.distribution.installation;
+            let stands = !trees
+                || installed.iter().find(|(i, _)| i == installation).map(|i| i.1).unwrap_or_else(|| {
+                    installed.push((installation.clone(), installation.stands()));
+                    installed.last().is_some_and(|i| i.1)
+                });
+            if !holds || !stands || !std::ptr::eq(self.settings_of(&root, &source), cfg) {
                 stale.insert(key);
             }
+        }
+        if trees {
+            self.trees_due = Some(std::time::Instant::now() + 100 * clock.elapsed());
         }
         let places: Vec<(super::Uri, Vec<PathBuf>, Option<PathBuf>, bool)> = (self.docs.iter())
             .filter_map(|(uri, doc)| {
@@ -172,11 +181,11 @@ impl Engine {
                 self.survey(dir.clone());
                 continue;
             };
-            let moves: Vec<&PathBuf> = around.stamps.iter().filter(|(p, s)| stamp(p) != *s).map(|(p, _)| p).collect();
+            let moves: Vec<&PathBuf> = around.marks.iter().filter(|(p, m)| !m.stands(p)).map(|(p, _)| p).collect();
             if moves.is_empty() {
                 continue;
             }
-            // A folder's stamp says only that a name came or went, which the key covers.
+            // A folder's mark says only that a name came or went, which the key covers.
             if moves.iter().any(|p| !p.is_dir()) {
                 touched.insert(dir.clone());
             }

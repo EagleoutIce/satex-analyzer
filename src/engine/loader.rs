@@ -3,7 +3,7 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 use crate::caches::distribution::{self, Distribution, Request, Trees};
-pub(crate) use crate::caches::distribution::{fonts_with, listed_fonts};
+pub(crate) use crate::caches::distribution::{font_file, fonts_with};
 use crate::engine::builtins::LoadKind;
 
 fn extensions(kind: LoadKind) -> &'static [&'static str] {
@@ -11,7 +11,6 @@ fn extensions(kind: LoadKind) -> &'static [&'static str] {
         LoadKind::Class => &["cls"],
         LoadKind::Package | LoadKind::Inherited => &["sty", "cls"],
         LoadKind::Lua => &["lua"],
-        LoadKind::Font => &["tfm"],
         _ => &["tex", "ltx", "sty", "def", "cfg", "clo", "fd"],
     }
 }
@@ -36,7 +35,8 @@ pub struct Resolver {
     /// Built on first lookup (lazy: resolving nothing avoids indexing cost).
     #[serde(skip)]
     trees: OnceCell<Trees>,
-    #[serde(skip)]
+    /// What each name asked for resolved to. Kept with a checkpoint: it says what the state owes to the trees
+    /// ([`Resolver::renew`]).
     cache: HashMap<(String, LoadKind), Option<PathBuf>>,
     /// Every name asked for in order, the answers kept in `cache` among them.
     #[serde(skip)]
@@ -169,6 +169,11 @@ impl Resolver {
         found
     }
 
+    /// Where the font file `name.ext` is: beside the document, else in the trees' font directories.
+    pub fn font(&mut self, name: &str, ext: &str, base: &Path) -> Option<PathBuf> {
+        self.resolve(&crate::engine::tfm::with_extension(name, ext), LoadKind::Font, base)
+    }
+
     /// Every name looked up so far and what it resolved to.
     pub fn lookups(&self) -> impl Iterator<Item = (&(String, LoadKind), &Option<PathBuf>)> {
         self.cache.iter()
@@ -191,20 +196,25 @@ impl Resolver {
     /// it lists every directory searched.
     pub fn case_mismatch(&self, name: &str, kind: LoadKind, base: &Path) -> Option<String> {
         let candidates = candidates(name, kind);
-        let searched = self.places(&candidates, base).filter(|(directory, file)| !self.left(directory, file, base));
-        searched.filter_map(|(directory, file)| case_folded_name(directory, file)).last()
+        let searched =
+            self.places(&candidates, kind, base).filter(|(directory, file)| !self.left(directory, file, base));
+        searched.filter_map(|(directory, file)| crate::project::overlay::other_case(&directory.join(file))).last()
     }
 
     /// The places [`Resolver::search_uncached`] tries for a name, in order: each
-    /// candidate in the output directory, beside the document, then in the search paths.
+    /// candidate in the output directory, beside the document, then in the search paths. A font only beside
+    /// the document: `TEXINPUTS` is not its path.
     fn places<'p>(
         &'p self,
         candidates: &'p [String],
+        kind: LoadKind,
         base: &'p Path,
     ) -> impl Iterator<Item = (&'p Path, &'p str)> + 'p {
         candidates.iter().flat_map(move |file| {
-            let output = self.output.as_deref().filter(|_| !Path::new(file).is_absolute());
-            let dirs = output.into_iter().chain(std::iter::once(base)).chain(self.local.iter().map(PathBuf::as_path));
+            let font = kind == LoadKind::Font;
+            let output = self.output.as_deref().filter(|_| !font && !Path::new(file).is_absolute());
+            let local = self.local.iter().filter(move |_| !font).map(PathBuf::as_path);
+            let dirs = output.into_iter().chain(std::iter::once(base)).chain(local);
             dirs.map(move |directory| (directory, file.as_str()))
         })
     }
@@ -212,7 +222,7 @@ impl Resolver {
     /// Logs the looks of a search whose kept answer is `hit`: every place up to the hit.
     fn probe_again(&self, name: &str, kind: LoadKind, base: &Path, hit: Option<&Path>) {
         let candidates = candidates(name, kind);
-        for (directory, file) in self.places(&candidates, base) {
+        for (directory, file) in self.places(&candidates, kind, base) {
             let at = directory.join(file);
             match self.left(directory, file, base) {
                 true => crate::project::overlay::probed_own(&at),
@@ -227,7 +237,7 @@ impl Resolver {
     /// Looks a name up afresh, bypassing the earlier lookups.
     pub(crate) fn search_uncached(&self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
         let candidates = candidates(name, kind);
-        for (directory, file) in self.places(&candidates, base) {
+        for (directory, file) in self.places(&candidates, kind, base) {
             // A build's own file (the overlay) is the run's, never one an earlier engine run left.
             let at = directory.join(file);
             if self.left(directory, file, base) {
@@ -244,6 +254,7 @@ impl Resolver {
         }
         // The distribution index is keyed by bare file names: a name spelling folders is the file under them.
         candidates.iter().find_map(|file| match spells_a_path(file) {
+            _ if kind == LoadKind::Font => self.trees().font(file),
             true => self.trees().get_under(file),
             false => self.trees().get(file),
         })
@@ -291,22 +302,6 @@ fn folded_file(path: &Path) -> bool {
     entries
         .flatten()
         .any(|e| e.file_name().to_str().is_some_and(|f| f.eq_ignore_ascii_case(name)) && e.path().is_file())
-}
-
-/// Finds an entry whose name matches `rel` ignoring case, in the immediate
-/// parent directory only. Returns its name as on disk, or `None`.
-fn case_folded_name(dir: &Path, rel: &str) -> Option<String> {
-    let path = Path::new(rel);
-    let name_str = path.file_name()?.to_str()?;
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let Ok(entries) = std::fs::read_dir(dir.join(parent)) else { return None };
-    // Compare names before the file test: a stat per entry was a hot cost.
-    entries.flatten().find_map(|e| {
-        let file_name = e.file_name();
-        let file_str = file_name.to_str()?;
-        (file_str.eq_ignore_ascii_case(name_str) && file_str != name_str && e.path().is_file())
-            .then(|| file_str.to_string())
-    })
 }
 
 /// One step of a name, as the walk that checks its spelling takes it.
@@ -382,6 +377,9 @@ fn exact_file(dir: &Path, rel: &str, fs: Fs) -> Option<PathBuf> {
 }
 
 fn candidates(name: &str, kind: LoadKind) -> Vec<String> {
+    if kind == LoadKind::Font {
+        return vec![name.to_string()];
+    }
     let mut candidates: Vec<String> = Vec::with_capacity(4);
     // `.tex`, LaTeX's empty file for a Return at a missing file's prompt, has no extension to `Path`.
     let dotted = Path::new(name).file_name().is_some_and(|f| f.as_encoded_bytes().first() == Some(&b'.'));
@@ -528,8 +526,11 @@ mod tests {
         }
         let dir = tree("parent-mismatch");
         let doc = dir.join("doc");
-        assert_eq!(case_folded_name(&doc, "../template/MyCls.cls"), None);
-        assert_eq!(case_folded_name(&doc, "../template/mycls.cls"), Some("MyCls.cls".to_string()));
+        assert_eq!(crate::project::overlay::other_case(&doc.join("../template/MyCls.cls")), None);
+        assert_eq!(
+            crate::project::overlay::other_case(&doc.join("../template/mycls.cls")),
+            Some("MyCls.cls".to_string())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -569,12 +570,20 @@ mod tests {
         std::fs::write(dir.join("Deep.tex"), "").unwrap();
 
         // Check that exact matches work.
-        assert_eq!(case_folded_name(&dir, "MyPkg.sty"), None, "exact match should not be detected as mismatch");
-        assert_eq!(case_folded_name(&dir, "Deep.tex"), None, "exact match should not be detected as mismatch");
+        assert_eq!(
+            crate::project::overlay::other_case(&dir.join("MyPkg.sty")),
+            None,
+            "exact match should not be detected as mismatch"
+        );
+        assert_eq!(
+            crate::project::overlay::other_case(&dir.join("Deep.tex")),
+            None,
+            "exact match should not be detected as mismatch"
+        );
 
         // A mismatch is found on case-sensitive systems (Linux) only.
-        let mypkg_lower = case_folded_name(&dir, "mypkg.sty");
-        let deep_lower = case_folded_name(&dir, "deep.tex");
+        let mypkg_lower = crate::project::overlay::other_case(&dir.join("mypkg.sty"));
+        let deep_lower = crate::project::overlay::other_case(&dir.join("deep.tex"));
 
         if !cfg!(any(target_os = "windows", target_os = "macos")) {
             assert_eq!(mypkg_lower, Some("MyPkg.sty".to_string()), "case mismatch should be detected");

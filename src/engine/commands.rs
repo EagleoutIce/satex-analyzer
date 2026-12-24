@@ -1524,13 +1524,11 @@ impl Machine<'_> {
         };
         let file = file.split(']').next()?.to_string();
         let base = self.base().to_path_buf();
-        crate::project::overlay::probed(&base.join(&file));
-        let path = if base.join(&file).is_file() {
+        let path = if crate::project::overlay::is_file(&base.join(&file)) {
             base.join(&file)
         } else {
-            let roots = self.resolver_mut().distribution().roots.clone();
             let bare = std::path::Path::new(&file).file_name()?.to_str()?.to_string();
-            ["", "otf", "ttf"].iter().find_map(|ext| crate::engine::tfm::locate(&base, &roots, &bare, ext))?
+            ["", "otf", "ttf"].iter().find_map(|ext| self.resolver_mut().font(&bare, ext, &base))?
         };
         self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
         crate::engine::otf::load(&path)
@@ -1553,8 +1551,7 @@ impl Machine<'_> {
             Some(found) if !self.capturing_package() => found.clone(),
             _ => {
                 let base = self.base().to_path_buf();
-                let roots = self.resolver_mut().distribution().roots.clone();
-                let found = crate::engine::tfm::locate(&base, &roots, name, "tfm")
+                let found = (self.resolver_mut().font(name, "tfm", &base))
                     .map(|path| (path.display().to_string(), crate::engine::tfm::load(&path)));
                 self.scratch.tfm.insert(name.to_string(), found.clone());
                 self.scratch.tfm_last = None;
@@ -1879,10 +1876,9 @@ impl Machine<'_> {
             // what was fetched, so a font not in it may still be installed where TeX runs.
             _ => {
                 let base = self.base().to_path_buf();
-                let distribution = self.resolver_mut().distribution();
-                let (roots, bundle) =
-                    (distribution.roots.clone(), distribution.bundle.is_some() || cfg!(target_arch = "wasm32"));
-                match crate::engine::tfm::locate(&base, &roots, name, "mf") {
+                let resolver = self.resolver_mut();
+                let bundle = resolver.distribution().bundle.is_some() || cfg!(target_arch = "wasm32");
+                match resolver.font(name, "mf", &base) {
                     Some(_) => FontSource::Unknown,
                     None if bundle => FontSource::Unknown,
                     None => FontSource::Missing,
@@ -1898,15 +1894,12 @@ impl Machine<'_> {
         if let Some(file) = name.strip_prefix('[') {
             let file = file.split(']').next().unwrap_or(file);
             let base = self.base().to_path_buf();
-            crate::project::overlay::probed(&base.join(file));
-            if base.join(file).is_file() {
+            if crate::project::overlay::is_file(&base.join(file)) {
                 return Some(true);
             }
-            let roots = self.resolver_mut().distribution().roots.clone();
             let bare = std::path::Path::new(file).file_name().and_then(|f| f.to_str()).unwrap_or(file);
-            let found = ["", "otf", "ttf", "otc", "ttc"]
-                .iter()
-                .any(|ext| crate::engine::tfm::locate(&base, &roots, bare, ext).is_some());
+            let found =
+                ["", "otf", "ttf", "otc", "ttc"].iter().any(|ext| self.resolver_mut().font(bare, ext, &base).is_some());
             return Some(found);
         }
         let family = name.split('/').next().unwrap_or(name).trim();
@@ -3816,10 +3809,9 @@ impl Machine<'_> {
         let features = features.strip_prefix("/OT").unwrap_or(features);
         let features = if features.is_empty() { Some("") } else { features.strip_prefix(':') };
         let base = self.base().to_path_buf();
-        let roots = self.resolver_mut().distribution().roots.clone();
-        let mapping = |m: &str| {
-            let path = crate::engine::tfm::locate(&base, &roots, m, "map")?;
-            crate::engine::native::mapping_inputs(&std::fs::read_to_string(path).ok()?)
+        let mut mapping = |m: &str| {
+            let path = self.resolver_mut().font(m, "map", &base)?;
+            crate::engine::native::mapping_inputs(&crate::project::overlay::read_to_string(&path).ok()?)
         };
         let shaping = map
             .filter(|m| !m.graphite || !file.contains("/GR"))

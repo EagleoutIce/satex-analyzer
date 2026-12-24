@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::caches::format::{default_cache_dir, digest, stamp};
+use crate::caches::format::{content_hash, default_cache_dir, digest};
 use crate::plugins::{Platform, Provider};
+use crate::util::stamp::Stamp;
 
 const TEXMF_VARIABLES: [&str; 8] =
     ["TEXMFHOME", "TEXMFCONFIG", "TEXMFVAR", "TEXMFLOCAL", "TEXMFSYSCONFIG", "TEXMFSYSVAR", "TEXMFDIST", "TEXMFMAIN"];
@@ -41,6 +42,27 @@ pub struct Distribution {
     pub index_cache: Option<PathBuf>,
     /// The bundle root among `roots`, if one was configured.
     pub bundle: Option<PathBuf>,
+    /// The installation as the run found it.
+    pub(crate) installation: Installation,
+}
+
+/// The installation print: how the trees were asked for, and what each was indexed from. A name the trees do
+/// not have is answered by their index, so no file's read shows that a package came. Whatever outlives its run
+/// (a stored run, a kept verdict, a checkpoint) holds the print its run began with and stands while that does.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Installation {
+    request: Request,
+    trees: Arc<Vec<TreeStamp>>,
+}
+
+impl Installation {
+    /// Whether a run now would find the same trees holding the same files. Costs the look at each tree's `ls-R`,
+    /// or without one at each of its folders, and reads no index.
+    pub(crate) fn stands(&self) -> bool {
+        let (roots, _) = roots_for(&self.request, self.request.cache_dir().as_deref());
+        roots.iter().map(PathBuf::as_path).eq(self.trees.iter().map(|t| Path::new(&t.root)))
+            && self.trees.iter().all(TreeStamp::stands)
+    }
 }
 
 impl Distribution {
@@ -64,7 +86,7 @@ impl Distribution {
 
 /// What to resolve a TeX installation from: configured roots, a `texlive_root`/year pair, and whether to ask
 /// `kpsewhich`. [`discover`] returns the [`Trees`].
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Request {
     pub roots: Vec<PathBuf>,
     /// A directory laid out like `texmf-dist`: searched after `roots`. Alone, it replaces `kpsewhich` and the fallback paths.
@@ -84,6 +106,13 @@ pub struct Request {
     pub kpse_env: Vec<(String, String)>,
 }
 
+impl Request {
+    /// Where its answers are kept.
+    fn cache_dir(&self) -> Option<PathBuf> {
+        self.cache.then(|| self.cache_dir.clone().or_else(default_cache_dir)).flatten()
+    }
+}
+
 /// A resolved TeX installation: its [`Distribution`] and the file-name index [`crate::engine::loader::Resolver`] searches.
 #[derive(Clone)]
 pub struct Trees {
@@ -96,6 +125,11 @@ impl Trees {
     /// kpathsea passes over it, and so does this.
     pub fn get(&self, file: &str) -> Option<PathBuf> {
         self.index.tex.get(file).find(|path| path.is_file())
+    }
+
+    /// Where the font file `file` is ([`crate::engine::tfm::FONT_DIRECTORIES`]).
+    pub fn font(&self, file: &str) -> Option<PathBuf> {
+        self.index.fonts.get(file).find(|path| path.is_file())
     }
 
     /// Where a name with folders (`thumbnails/x.jpeg`) is: the first file of that name whose path ends in those folders,
@@ -118,7 +152,7 @@ pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
         "tex" => index_for(roots, None).0.tex.iter().map(|(name, _)| name.to_string()).collect(),
         _ => {
             let mut tree = HashMap::default();
-            roots.iter().for_each(|root| walk(&root.join(dir), &mut tree, None));
+            roots.iter().for_each(|root| walk(&root.join(dir), &mut tree, |_| ()));
             tree.into_keys().collect()
         }
     };
@@ -136,7 +170,7 @@ pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
 pub fn file_under(roots: &[PathBuf], dir: &str, name: &str) -> Option<PathBuf> {
     roots.iter().find_map(|root| {
         let mut tree = HashMap::default();
-        walk(&root.join(dir), &mut tree, None);
+        walk(&root.join(dir), &mut tree, |_| ());
         tree.remove(name).map(|(_, path)| path)
     })
 }
@@ -152,12 +186,12 @@ fn first_with<'a>(table: &'a Table, ext: &'a str) -> impl Iterator<Item = (Strin
     named.filter_map(|(name, mut paths)| Some((name.to_string(), paths.next()?)))
 }
 
-/// The font files `name` of the trees with an `ls-R`, in search order.
-pub fn listed_fonts(roots: &[PathBuf], name: &str) -> Vec<PathBuf> {
-    index_for(roots, None).0.fonts.get(name).collect()
+/// Where the first tree has the font file `name`.
+pub fn font_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
+    index_for(roots, None).0.fonts.get(name).find(|path| path.is_file())
 }
 
-/// The trees' font files ending in `ext`, as their `ls-R` files list them, with where the first tree has each.
+/// The trees' font files ending in `ext`, with where the first tree has each, sorted by name.
 pub fn fonts_with(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
     first_with(&index_for(roots, None).0.fonts, ext).collect()
 }
@@ -167,21 +201,20 @@ pub fn has_file(roots: &[PathBuf], name: &str) -> bool {
     index_for(roots, None).0.tex.get(name).next().is_some()
 }
 
-/// Which index `roots` have now: changes when they are indexed again, so a table built from [`files_with`] knows when to rebuild.
-pub fn index_id(roots: &[PathBuf]) -> usize {
-    Arc::as_ptr(&index_for(roots, None).0) as usize
+/// What `roots` hold now, as a number: another once they are indexed anew, so what is made of the index knows when to rebuild.
+pub fn index_id(roots: &[PathBuf]) -> u64 {
+    index_for(roots, None).0.id
 }
 
 /// Where an installation would resolve from, without indexing its files: the roots [`discover`] would pick.
 /// Cheap enough for `satex --version` to call on every run.
 pub fn locate(request: &Request) -> (Vec<PathBuf>, Discovery) {
-    let cache = request.cache.then(|| request.cache_dir.clone().or_else(default_cache_dir)).flatten();
-    roots_for(request, cache.as_deref())
+    roots_for(request, request.cache_dir().as_deref())
 }
 
 /// Find the trees for `request`, reusing the index when the roots repeat.
 pub fn discover(request: &Request) -> Trees {
-    let cache = request.cache.then(|| request.cache_dir.clone().or_else(default_cache_dir)).flatten();
+    let cache = request.cache_dir();
     let (roots, discovery) = roots_for(request, cache.as_deref());
     // A process outlives its trees' files: what it kept is checked once per run, here.
     if let Ok(mut entries) = cache_entries().lock() {
@@ -196,6 +229,7 @@ pub fn discover(request: &Request) -> Trees {
         index_cached,
         index_cache,
         bundle: request.bundle.clone().filter(|b| roots.contains(b)),
+        installation: Installation { request: request.clone(), trees: index.stamps.clone() },
         roots,
         discovery,
     };
@@ -377,11 +411,12 @@ impl Table {
 struct Files {
     /// Everything under `tex`.
     tex: Table,
-    /// The fonts of the trees with an `ls-R`. One without is walked when a font is asked for:
-    /// its stamp does not show that one came.
+    /// The files of the font directories.
     fonts: Table,
     /// What each tree was indexed from.
-    stamps: Vec<TreeStamp>,
+    stamps: Arc<Vec<TreeStamp>>,
+    /// The digest of `stamps`.
+    id: u64,
 }
 
 type Index = Arc<Files>;
@@ -397,45 +432,43 @@ pub(crate) struct TreeStamp {
     directories: Vec<(String, Mark)>,
 }
 
-/// A file's or directory's [`stamp`] and the digest of what it held. The stamp answers without
+/// A file's or directory's [`Stamp`] and the digest of what it held. The stamp answers without
 /// reading. A tree unpacked again (a restored archive, a container layer) has new stamps and the
 /// same digests.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-struct Mark {
-    stamp: (u64, u64),
+pub(crate) struct Mark {
+    /// `None`: nothing is there.
+    stamp: Option<Stamp>,
     print: u64,
 }
 
 /// Two marks of the same content are equal, whenever each was taken.
 impl PartialEq for Mark {
     fn eq(&self, other: &Mark) -> bool {
-        self.print == other.print && (self.stamp == (0, 0)) == (other.stamp == (0, 0))
+        self.print == other.print && self.stamp.is_some() == other.stamp.is_some()
     }
 }
 
 impl Mark {
-    /// Of `path` now: a file by its bytes, a directory by the names it lists. Zeros for what is not there.
-    fn of(path: &Path) -> Mark {
-        let Some(stamp) = stamp(path) else { return Mark::default() };
-        Mark { stamp, print: Self::print(path) }
+    /// Of `path` now: a file by its bytes, a directory by the names it lists.
+    pub(crate) fn of(path: &Path) -> Mark {
+        let stamp = Stamp::of(path);
+        Mark { stamp, print: stamp.map_or(0, |_| Self::print(path)) }
     }
 
     fn print(path: &Path) -> u64 {
-        if let Ok(entries) = std::fs::read_dir(path) {
-            let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
-            names.sort();
-            let mut digest = crate::util::digest::Digest::new();
-            names.iter().for_each(|name| digest.write(name.as_encoded_bytes()));
-            return digest.0;
+        match path.is_dir() {
+            true => crate::project::overlay::names_print(path, false),
+            false => content_hash(path).unwrap_or(0),
         }
-        std::fs::read(path).map_or(0, |bytes| crate::util::digest::bytes_hash(&bytes))
     }
 
     /// Whether `path` is as it was marked.
-    fn stands(&self, path: &Path) -> bool {
-        match stamp(path) {
-            None => self.stamp == (0, 0),
-            Some(now) => now == self.stamp || (self.stamp != (0, 0) && Self::print(path) == self.print),
+    pub(crate) fn stands(&self, path: &Path) -> bool {
+        match (self.stamp, Stamp::of(path)) {
+            (None, None) => true,
+            (Some(then), Some(now)) => then.same(&now) || Self::print(path) == self.print,
+            _ => false,
         }
     }
 }
@@ -455,7 +488,7 @@ struct CachedIndex {
 }
 
 /// Part of the cache file name: an index written by an older encoding is a different file.
-const INDEX_VERSION: u32 = 5;
+const INDEX_VERSION: u32 = 6;
 
 fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     let joined: Vec<u8> = roots.iter().flat_map(|r| r.as_os_str().as_encoded_bytes().to_vec()).collect();
@@ -464,7 +497,7 @@ fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
 }
 
 /// What the index of `roots` was made from.
-pub(crate) fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Vec<TreeStamp> {
+pub(crate) fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Arc<Vec<TreeStamp>> {
     index_for(roots, cache).0.stamps.clone()
 }
 
@@ -510,23 +543,37 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     let mut stamps = Vec::new();
     for root in roots {
         let mut tree: HashMap<String, (u8, PathBuf)> = HashMap::default();
+        let mut listed: HashMap<String, PathBuf> = HashMap::default();
         // Stamped before it is read: what changes meanwhile shows at the next check.
         let mut stamp =
             TreeStamp { root: root.display().to_string(), ls_r: Mark::of(&root.join("ls-R")), directories: Vec::new() };
         match std::fs::read_to_string(root.join("ls-R")) {
             Ok(text) => {
-                let mut listed: HashMap<String, PathBuf> = HashMap::default();
                 read_ls_r(root, &text, &mut tree, &mut listed);
-                listed.into_iter().for_each(|(name, path)| fonts.entry(name).or_default().push(path));
             }
-            Err(_) => walk(&root.join("tex"), &mut tree, Some(&mut stamp.directories)),
+            Err(_) => {
+                let mut mark = |path: &Path| stamp.directories.push((path.display().to_string(), Mark::of(path)));
+                walk(&root.join("tex"), &mut tree, &mut mark);
+                for directory in crate::engine::tfm::FONT_DIRECTORIES {
+                    let named = |path: PathBuf| Some((path.file_name()?.to_str()?.to_string(), path));
+                    listed.extend(
+                        crate::project::paths::below(&root.join(directory), &mut mark).into_iter().filter_map(named),
+                    );
+                }
+            }
         }
+        listed.into_iter().for_each(|(name, path)| fonts.entry(name).or_default().push(path));
         stamps.push(stamp);
         for (name, (_, path)) in tree {
             tex.entry(name).or_default().push(path);
         }
     }
-    let files = Files { tex: Table::new(tex), fonts: Table::new(fonts), stamps };
+    let mut id = crate::util::digest::Digest::new();
+    let mark = |m: &Mark| (m.stamp.is_some(), m.print);
+    stamps.iter().for_each(|s| {
+        id.put(&(&s.root, mark(&s.ls_r), s.directories.iter().map(|(d, m)| (d, mark(m))).collect::<Vec<_>>()))
+    });
+    let files = Files { tex: Table::new(tex), fonts: Table::new(fonts), stamps: Arc::new(stamps), id: id.0 };
     let files = match cache {
         Some(dir) => write_cached_index(dir, roots, files),
         None => files,
@@ -610,44 +657,16 @@ fn read_ls_r(
     }
 }
 
-/// Deep enough for `tex/latex/<bundle>/<package>/<file>` and then some.
-const MAX_WALK_DEPTH: usize = 8;
-
-/// Index a tree that ships no `ls-R`. `stamps` gets each directory listed, and `directory`
-/// itself where there is none.
-fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, mut stamps: Option<&mut Vec<(String, Mark)>>) {
-    let mut listed = |path: &Path| {
-        if let Some(stamps) = &mut stamps {
-            stamps.push((path.display().to_string(), Mark::of(path)));
-        }
-    };
-    if !directory.is_dir() {
-        listed(directory);
-    }
-    // `offer` keeps the first path of a rank, so an unsorted walk would let the directory order pick the `foo.sty` read.
-    for entry in walkdir::WalkDir::new(directory)
-        .max_depth(MAX_WALK_DEPTH)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_map(Result::ok)
-    {
-        if entry.file_type().is_dir() {
-            listed(entry.path());
-        }
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Some(name) = entry.file_name().to_str() else { continue };
+/// Index a tree that ships no `ls-R`. `listed` is told each directory ([`crate::project::paths::below`]).
+fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, listed: impl FnMut(&Path)) {
+    for path in crate::project::paths::below(directory, listed) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
         // The directory directly under `tex` names the format whose files it
         // holds, and so gives the whole subtree its rank.
-        let rank = entry
-            .path()
-            .strip_prefix(directory)
-            .ok()
-            .and_then(|relative| relative.components().next())
-            .and_then(|component| component.as_os_str().to_str())
-            .map_or(2, format_rank);
-        offer(index, name, rank, entry.path().to_path_buf());
+        let top = path.strip_prefix(directory).ok().and_then(|relative| relative.components().next());
+        let rank = top.and_then(|c| c.as_os_str().to_str()).map_or(2, format_rank);
+        let name = name.to_string();
+        offer(index, &name, rank, path);
     }
 }
 
@@ -681,17 +700,18 @@ pub(crate) fn braced_after(text: &str, marker: &str) -> Option<String> {
 const KPSE_SEPARATOR: char = '|';
 
 /// What a locator program answered, kept so a warm run starts no subprocess: `kpsewhich` costs more than reading
-/// the whole index back. The answer is tied to the program's path and stamp, so an upgraded installation is asked again,
-/// and to the environment it was asked in ([`crate::caches::ambient`]).
+/// the whole index back. The answer is tied to the program's path and mark, so an upgraded installation is asked again,
+/// to the settings files it was read from, and to the environment it was asked in ([`crate::caches::ambient`]).
 #[derive(Serialize, Deserialize)]
 struct CachedProbe {
     version: u32,
     program: String,
     mark: Mark,
+    settings: Vec<(String, Mark)>,
     answer: Vec<String>,
 }
 
-const PROBE_VERSION: u32 = 3;
+const PROBE_VERSION: u32 = 4;
 
 fn probe_cache_file(dir: &Path, program: &Path, topic: &str) -> PathBuf {
     // kpathsea answers by its environment (`HOME` places `TEXMFHOME`), so each has its own answer.
@@ -708,21 +728,41 @@ pub(crate) fn probed(
     cache: Option<&Path>,
     ask: impl FnOnce() -> Vec<String>,
 ) -> Vec<String> {
+    probed_under(program, topic, cache, Vec::new, ask)
+}
+
+/// [`probed`] of an answer that also hangs on the files `settings` names, there or not.
+fn probed_under(
+    program: &str,
+    topic: &str,
+    cache: Option<&Path>,
+    settings: impl FnOnce() -> Vec<PathBuf>,
+    ask: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
     let path = crate::project::paths::which(program).ok();
     let file = cache.zip(path.as_deref()).map(|(dir, path)| (probe_cache_file(dir, path, topic), path));
     if let Some((file, path)) = &file
         && let Some(probe) = read_versioned(file, |p: &CachedProbe| {
-            p.version == PROBE_VERSION && p.program == path.display().to_string() && p.mark.stands(path)
+            p.version == PROBE_VERSION
+                && p.program == path.display().to_string()
+                && p.mark.stands(path)
+                && p.settings.iter().all(|(file, mark)| mark.stands(Path::new(file)))
         })
     {
         return probe.answer;
     }
     // Marked before it is asked: an upgrade meanwhile shows at the next check.
     let mark = path.as_deref().map(Mark::of);
+    let settings = file.iter().flat_map(|_| settings()).map(|f| (f.display().to_string(), Mark::of(&f))).collect();
     let answer = ask();
     if let (Some((file, path)), Some(mark), false) = (&file, mark, answer.is_empty()) {
-        let probe =
-            CachedProbe { version: PROBE_VERSION, program: path.display().to_string(), mark, answer: answer.clone() };
+        let probe = CachedProbe {
+            version: PROBE_VERSION,
+            program: path.display().to_string(),
+            mark,
+            settings,
+            answer: answer.clone(),
+        };
         super::keep(file, &probe);
     }
     answer
@@ -734,7 +774,13 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
         true => "roots".to_string(),
         false => format!("roots-{:08x}", digest(format!("{env:?}").as_bytes())),
     };
-    let fields = probed(locator, &topic, cache, || {
+    // Each place a `texmf.cnf` is read from: one written there may move any tree (`TEXMFHOME`).
+    let settings = || {
+        let asked = std::process::Command::new(locator).arg("--expand-braces=$TEXMFCNF").output();
+        let said = asked.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        std::env::split_paths(&said).map(|dir| dir.join("texmf.cnf")).collect()
+    };
+    let fields = probed_under(locator, &topic, cache, settings, || {
         let request: Vec<String> = TEXMF_VARIABLES.iter().map(|name| format!("${name}")).collect();
         let Ok(output) = std::process::Command::new(locator)
             .arg(format!("--expand-var={}", request.join(&KPSE_SEPARATOR.to_string())))
@@ -842,7 +888,8 @@ mod tests {
         std::fs::File::options().write(true).open(listed.join("ls-R")).unwrap().set_modified(later).unwrap();
         std::fs::write(walked.join("tex/latex/y/z.sty"), "").unwrap();
         std::fs::remove_file(walked.join("tex/latex/y/z.sty")).unwrap();
-        assert_ne!(stamp(&listed.join("ls-R")), Some(stamps[0].ls_r.stamp), "the stamp did change");
+        let now = Stamp::of(&listed.join("ls-R")).unwrap();
+        assert!(!now.same(&stamps[0].ls_r.stamp.unwrap()), "the stamp did change");
         assert!(stamps.iter().all(TreeStamp::stands), "the same content stands");
         std::fs::write(listed.join("ls-R"), "./tex/latex/x:\nx.sty\nz.sty\n").unwrap();
         assert!(!stamps[0].stands(), "another listing does not");
@@ -930,9 +977,8 @@ mod tests {
         assert_eq!(Table::default().get("a").count(), 0);
     }
 
-    /// Intuition: the font index comes from the trees' `ls-R` files, kept with the index of `tex`.
-    /// A tree without one is walked on asking. Pins that a font added to such a tree is found
-    /// though the kept index is as old as before, and that the first tree still wins.
+    /// Intuition: fonts are indexed with the `tex` files, from the trees' `ls-R` or a walk, and the index is checked
+    /// at each run. Pins that a font added to a tree without `ls-R` is found, and that the first tree wins.
     #[test]
     fn fonts_come_from_the_kept_index_and_from_trees_without_a_list() {
         let dir = std::env::temp_dir().join(format!("satex-fonts-{}", std::process::id()));
@@ -951,12 +997,13 @@ mod tests {
         cache_entries().lock().unwrap().retain(|(known, _)| known != &roots);
         assert!(discover(&ask()).distribution.index_cached);
         std::fs::write(own.join("fonts/tfm/x/new.tfm"), "").unwrap();
+        assert!(!discover(&ask()).distribution.index_cached, "a font came");
         let locate = |name| crate::engine::tfm::locate(&dir, &roots, name, "tfm");
         assert_eq!(locate("cmr10"), Some(listed.join("fonts/tfm/x/cmr10.tfm")));
         assert_eq!(locate("mine"), Some(own.join("fonts/tfm/x/mine.tfm")));
         assert_eq!(locate("new"), Some(own.join("fonts/tfm/x/new.tfm")));
         assert_eq!(locate("no"), None);
-        let all = crate::engine::tfm::font_files(&roots, ".tfm");
+        let all = fonts_with(&roots, ".tfm");
         assert_eq!(all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["cmr10.tfm", "mine.tfm", "new.tfm"]);
         assert_eq!(all[1].1, own.join("fonts/tfm/x/mine.tfm"));
         let _ = std::fs::remove_dir_all(&dir);

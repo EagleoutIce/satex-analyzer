@@ -662,3 +662,42 @@ fn a_lone_file_is_no_orphan() {
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// Intuition: a package installed while the server runs is there for its documents, as for a new server, though no
+/// client says so and no file a run read has changed. Bug pinned: states kept from before the installation
+/// answered every later edit with "not in this installation" until the server was restarted.
+#[test]
+fn a_package_installed_while_the_server_runs_is_found() {
+    let dir = folder("install");
+    let tree = dir.join("texmf/tex/latex");
+    std::fs::create_dir_all(tree.join("base")).unwrap();
+    let args = [
+        "--set",
+        "kernel=none",
+        "--set",
+        "texmf.kpsewhich=false",
+        "--set",
+        "texmf.fallback=false",
+        "--set",
+        "texmf.bundle=texmf",
+        "--set",
+        "limits.seconds=0",
+        "--set",
+        "lsp.files_check_ms=50",
+    ];
+    let mut server = Server::start_with(&dir.join(".cache"), &dir, &args);
+    let root = json!({ "processId": null, "rootUri": fixture_uri(&dir), "capabilities": {} });
+    let id = server.request("initialize", root);
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let main = dir.join("a.tex");
+    server.open_text(&main, &format!("{CATCODES}\\input zzmark \\zzmark\n\\begin{{document}}\n"));
+    let said = |server: &mut Server| server.published()["params"]["diagnostics"].to_string();
+    while !said(&mut server).contains("zzmark") {}
+    std::fs::create_dir_all(tree.join("own")).unwrap();
+    std::fs::write(tree.join("own/zzmark.tex"), "\\def\\zzmark{\\zzcame}\n").unwrap();
+    // without an edit or a word from the client
+    while !said(&mut server).contains("zzcame") {}
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}

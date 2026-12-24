@@ -282,14 +282,13 @@ impl<'a> Machine<'a> {
     /// file. None where no time is known (a file under edit).
     pub(crate) fn file_time(&mut self, path: &std::path::Path) -> Option<time::OffsetDateTime> {
         self.note_dated(&path.display().to_string());
-        crate::project::overlay::dated(path).map(time::OffsetDateTime::from)
+        crate::project::overlay::dated(path)
     }
 
     /// `\pdffilemoddate` of that file: its time in the zone the job runs in.
     pub(crate) fn file_date(&mut self, path: &std::path::Path) -> Option<String> {
         let at = self.file_time(path)?;
-        let zone = self.clock.map(|c| c.offset()).or_else(|| time::UtcOffset::local_offset_at(at).ok());
-        Some(pdf_date(at.to_offset(zone.unwrap_or(time::UtcOffset::UTC))))
+        Some(pdf_date(self.clock.map_or(at, |c| at.to_offset(c.offset()))))
     }
 
     /// A date of the form `\pdfcreationdate` gives, its digits unknown:
@@ -627,9 +626,7 @@ will look undefined",
         let files: Vec<(String, LoadKind)> =
             self.out.files.iter().skip(1).map(|file| (file.path.clone(), file.kind)).collect();
         // a file that changed while the run read it: what the run built is no cache of either text
-        let still = |f: &(String, LoadKind)| {
-            self.read_stamps.get(&f.0).is_none_or(|&then| then == crate::caches::format::stamp(Path::new(&f.0)))
-        };
+        let still = |f: &(String, LoadKind)| self.read_marks.get(&f.0).is_none_or(|then| then.stands(Path::new(&f.0)));
         let cacheable = cacheable && files.iter().all(still);
         let typed = self.typed_syms();
         let captured =

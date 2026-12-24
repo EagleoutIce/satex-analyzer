@@ -58,7 +58,7 @@ impl<'a> Machine<'a> {
             short = qualified_name(&path);
         }
         self.file_ids.insert(PathBuf::from(&path), self.out.files.len());
-        self.read_stamps.entry(path.clone()).or_insert_with(|| crate::caches::format::stamp(Path::new(&path)));
+        self.read_marks.entry(path.clone()).or_insert_with(|| crate::caches::distribution::Mark::of(Path::new(&path)));
         self.out.files.push(FileInfo { path, kind, short, built: false });
         self.out.entry.push(None);
         (self.out.files.len() - 1) as FileId

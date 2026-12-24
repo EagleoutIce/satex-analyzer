@@ -401,7 +401,7 @@ impl<'a> Machine<'a> {
             looked: Default::default(),
             hash_files: Default::default(),
             file_ids: HashMap::default(),
-            read_stamps: HashMap::default(),
+            read_marks: HashMap::default(),
             digits_made: (0, 0),
             line_seq: Default::default(),
             gaps_raised: 0,

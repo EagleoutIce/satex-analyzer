@@ -276,11 +276,17 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
 }
 
 /// The project files under `root` (the walk's depth and ignores) that `hit`
-/// accepts. Read only when asked, so files a build writes never change what discovery found.
+/// accepts. Read only when asked, so files a build writes never change what discovery found. The folders
+/// walked are noted as listed.
 pub fn files_where(root: &Path, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     walker(here(root), MAX_DEPTH)
         .build()
         .flatten()
+        .inspect(|e| {
+            if e.file_type().is_some_and(|k| k.is_dir()) {
+                crate::project::overlay::walked(e.path());
+            }
+        })
         .filter(|e| e.file_type().is_some_and(|k| k.is_file()) && hit(e.path()))
         .map(|e| e.into_path())
         .collect()

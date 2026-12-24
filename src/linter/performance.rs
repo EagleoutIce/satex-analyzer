@@ -683,7 +683,7 @@ fn preamble_cost(report: &mut Report) {
     let command = dump_command(analysis.plugins.engine, job, file);
     // TeX honors `%&` only as the very first line of the file, and the line names a format
     // that must exist: before the dump the fix is the advice alone.
-    let dumped = name.with_extension("fmt").is_file();
+    let dumped = crate::project::overlay::is_file(&name.with_extension("fmt"));
     let edits = dumped.then(|| report.edits().insert_first(analysis.main_file, &format!("%&{job}"))).flatten();
     report.add_fix(
         span,

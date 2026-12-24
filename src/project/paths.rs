@@ -21,9 +21,6 @@ pub const VARIABLES: [&str; 5] = ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS", "TFMFON
 /// where it would clash with drive letters.
 pub const SEPARATOR: char = NATIVE.list;
 
-/// Depth bound for `//`: kpathsea has none, but a huge or cyclic tree must not stall a run.
-const MAX_RECURSE_DEPTH: usize = 8;
-
 named_enum! {
     /// Where an [`Effective`] value was read from, in the order satex tries them.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +82,36 @@ fn parse_in(value: &str, syntax: Syntax) -> Vec<Component> {
         .collect()
 }
 
+/// The files kpathsea's `//` finds below `directory`, sorted: links are followed, folders whose name starts with
+/// a dot are not entered (kpathsea manual, "Subdirectory expansion"). `listed` is told each folder looked in,
+/// `directory` itself also where it is none. A folder reached by links is read once below each folder of the
+/// first level: links between folders would else spell more paths than any walk ends on.
+pub(crate) fn below(directory: &Path, mut listed: impl FnMut(&Path)) -> Vec<PathBuf> {
+    if !directory.is_dir() {
+        listed(directory);
+        return Vec::new();
+    }
+    let mut linked = HashSet::default();
+    let mut enters = |e: &walkdir::DirEntry| {
+        if e.depth() == 0 || !e.file_type().is_dir() {
+            return true;
+        }
+        let top = || e.path().strip_prefix(directory).ok()?.components().next().map(|c| c.as_os_str().to_os_string());
+        !e.file_name().as_encoded_bytes().starts_with(b".")
+            && (!e.path_is_symlink() || linked.insert((top(), std::fs::canonicalize(e.path()).ok())))
+    };
+    let mut files = Vec::new();
+    let walk = walkdir::WalkDir::new(directory).follow_links(true).sort_by_file_name().into_iter();
+    for entry in walk.filter_entry(|e| enters(e)).flatten() {
+        match entry.file_type() {
+            t if t.is_dir() => listed(entry.path()),
+            t if t.is_file() => files.push(entry.into_path()),
+            _ => {}
+        }
+    }
+    files
+}
+
 /// A component's directories, relative ones against `cwd`, the build's working
 /// directory (not necessarily the document's).
 fn expand(component: &Component, cwd: &Path) -> Vec<PathBuf> {
@@ -101,15 +128,12 @@ fn expand(component: &Component, cwd: &Path) -> Vec<PathBuf> {
             if !*recursive {
                 return vec![root];
             }
-            let mut dirs = vec![root.clone()];
-            for entry in walkdir::WalkDir::new(&root)
-                .max_depth(MAX_RECURSE_DEPTH)
-                .into_iter()
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_dir() && e.path() != root)
-            {
-                dirs.push(entry.path().to_path_buf());
-            }
+            let mut dirs = Vec::new();
+            below(&root, |dir| {
+                // A folder that comes is searched too.
+                crate::project::overlay::folders(dir);
+                dirs.push(dir.to_path_buf());
+            });
             dirs
         }
     }

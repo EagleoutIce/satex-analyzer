@@ -1376,3 +1376,199 @@ fn a_run_read_back_keeps_its_typed_names() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `satex` over the tree in `dir`'s `texmf` alone, in `dir`, with `dir`'s own cache.
+fn in_tree(dir: &Path, args: &[&str]) -> std::process::Command {
+    let mut cmd = crate::support::satex();
+    cmd.args(["--set", "kernel=none", "--set", "engine=pdftex", "--set", "texmf.kpsewhich=false"])
+        .args(["--set", "texmf.fallback=false", "--set", "limits.checkpoint_disk_steps=0"])
+        .args(["--set", "limits.checkpoint_steps=1000"])
+        .args(args)
+        .env("SATEX_CACHE", dir.join("cache"))
+        .current_dir(dir);
+    cmd
+}
+
+fn said(cmd: &mut std::process::Command) -> String {
+    let out = cmd.stdin(std::process::Stdio::null()).output().expect("satex starts");
+    String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+}
+
+/// Intuition: a tree's index says "no such file" without a look at the disk, so nothing a run read shows that a
+/// package was installed since. The installation is an input of its own: states on disk behind the failed lookup
+/// stand only while it does. Bug pinned: after `\input` of a missing file, installing it and editing a line below,
+/// every further run resumed behind the lookup and reported the file as missing for good.
+#[test]
+fn a_package_installed_since_is_found_by_a_resumed_run() {
+    let tree = Tree::new("installed-since");
+    let lint = |word: &str| {
+        let body: String = (0..400).map(|i| format!("\\count1={i} \\advance\\count1 1 \\relax\n")).collect();
+        let head = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\input mark\n\\mark\n";
+        std::fs::write(tree.0.join("doc.tex"), format!("{head}{body}{word}\n\\end\n")).unwrap();
+        said(&mut in_tree(&tree.0, &["--set", "texmf.bundle=texmf", "-vv", "lint", "-f", "doc.tex"]))
+    };
+    let missing = |out: &str| out.contains("mark.tex") && !out.contains("fromlatex");
+    assert!(missing(&lint("one")));
+    let resumed = lint("two");
+    assert!(missing(&resumed) && resumed.contains("resuming at"), "nothing installed, the states stand: {resumed}");
+    tree.put("latex/base", "fromlatex");
+    let found = lint("three");
+    assert!(found.contains("fromlatex"), "the installed file is not read: {found}");
+    let again = lint("four");
+    assert!(again.contains("fromlatex") && again.contains("resuming at"), "the new states stand: {again}");
+}
+
+/// Intuition: a root that is not there is no tree, so a stored run holds no mark of it. The list of roots is
+/// compared too. Bug pinned: `~/texmf` made after the run, with the missing package in it, changed nothing.
+#[test]
+fn a_root_that_appears_voids_the_stored_run() {
+    let tree = Tree::new("root-appears");
+    let home = tree.0.join("home");
+    let roots = format!("texmf.roots=[{}, {}]", home.display(), tree.0.join("texmf").display());
+    let lint = || said(&mut in_tree(&tree.0, &["--set", &roots, "lint", "-f", "doc.tex"]));
+    assert!(!lint().contains("fromhome"));
+    std::fs::create_dir_all(home.join("tex/latex/own")).unwrap();
+    std::fs::write(home.join("tex/latex/own/mark.tex"), "\\def\\mark{\\fromhome}\n").unwrap();
+    assert!(lint().contains("fromhome"));
+}
+
+/// Intuition: a tree without an `ls-R` holds what kpathsea's walk of it finds: links are followed, to any depth,
+/// and folders whose name begins with a dot are not entered. Bug pinned: a package linked into `~/texmf`, the
+/// usual place of one under development, was "not installed". Folders that link each other end the walk.
+#[test]
+#[cfg(unix)]
+fn a_walked_tree_holds_what_kpathsea_finds() {
+    use std::os::unix::fs::symlink;
+    let deep = "latex/1/2/3/4/5/6/7/8/9/10";
+    for (name, at, found) in [
+        ("folder", "latex/linked", true),
+        ("file", "latex/base/mark.tex", true),
+        ("deep", deep, true),
+        ("hidden", "latex/.git", false),
+        ("knot", "latex/knot", true),
+    ] {
+        let tree = Tree::new(&format!("walk-{name}"));
+        let tex = tree.0.join("texmf/tex");
+        let own = tree.0.join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("mark.tex"), "\\def\\mark{\\fromlatex}\n").unwrap();
+        match name {
+            "file" => symlink(own.join("mark.tex"), tex.join(at)).unwrap(),
+            "folder" => symlink(&own, tex.join(at)).unwrap(),
+            "knot" => {
+                // every folder links every other: more paths than a walk could end on
+                let folder = |i: usize| tree.0.join(format!("knot/{i}"));
+                (0..12).for_each(|i| std::fs::create_dir_all(folder(i)).unwrap());
+                for (i, j) in (0..12).flat_map(|i| (0..12).map(move |j| (i, j))).filter(|(i, j)| i != j) {
+                    symlink(folder(j), folder(i).join(format!("to{j}"))).unwrap();
+                }
+                std::fs::rename(own.join("mark.tex"), folder(7).join("mark.tex")).unwrap();
+                symlink(folder(0), tex.join(at)).unwrap();
+            }
+            _ => {
+                std::fs::create_dir_all(tex.join(at)).unwrap();
+                std::fs::rename(own.join("mark.tex"), tex.join(at).join("mark.tex")).unwrap();
+            }
+        }
+        assert_eq!(tree.read() == "latex", found, "{name}");
+    }
+}
+
+/// Intuition: a font is looked up in the trees as a package is, so one installed since is found as well.
+/// Bug pinned: a tree without an `ls-R` had no mark of its font folders, and the stored run kept "not loadable".
+#[test]
+fn a_font_installed_since_is_found() {
+    let tree = Tree::new("font-since");
+    std::fs::write(tree.0.join("doc.tex"), "\\font\\x=zzfont \\x a\\end\n").unwrap();
+    let roots = format!("texmf.roots=[{}]", tree.0.join("texmf").display());
+    let lint = || said(&mut in_tree(&tree.0, &["--set", &roots, "lint", "-f", "doc.tex"]));
+    assert!(lint().contains("not loadable"));
+    let at = tree.0.join("texmf/fonts/source/own");
+    std::fs::create_dir_all(&at).unwrap();
+    std::fs::write(at.join("zzfont.mf"), "end\n").unwrap();
+    let after = lint();
+    assert!(!after.contains("not loadable"), "{after}");
+}
+
+/// Intuition: `TEXINPUTS=lib//` searches each folder below `lib`, also one made later. Bug pinned: the folders
+/// were listed at the run and nothing noted it, so a package in a new one stayed missing.
+#[test]
+fn a_new_folder_below_a_recursive_path_is_searched() {
+    let tree = Tree::new("recursive");
+    std::fs::create_dir_all(tree.0.join("lib/a")).unwrap();
+    let lint =
+        || said(in_tree(&tree.0, &["--set", "texmf.bundle=texmf", "lint", "-f", "doc.tex"]).env("TEXINPUTS", "lib//:"));
+    assert!(!lint().contains("fromlib"));
+    std::fs::create_dir_all(tree.0.join("lib/b")).unwrap();
+    std::fs::write(tree.0.join("lib/b/mark.tex"), "\\def\\mark{\\fromlib}\n").unwrap();
+    assert!(lint().contains("fromlib"));
+}
+
+/// Intuition: `\pdffilemoddate` prints a file's time in the local zone, so the zone is read with it. A run that
+/// prints no date shares its caches over all zones. Bug pinned: a date kept under one `TZ` was served under another.
+#[test]
+#[cfg(unix)]
+fn a_date_is_read_again_in_another_time_zone() {
+    let tree = Tree::new("zone");
+    std::fs::write(tree.0.join("side.dat"), "x").unwrap();
+    let day = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    std::fs::File::options().write(true).open(tree.0.join("side.dat")).unwrap().set_modified(day).unwrap();
+    let explain = |text: &str, zone: &str| {
+        std::fs::write(tree.0.join("doc.tex"), text).unwrap();
+        let args = ["--set", "texmf.bundle=texmf", "-v", "query", "explain", "when", "-f", "doc.tex"];
+        said(in_tree(&tree.0, &args).env("TZ", zone))
+    };
+    let head = "\\catcode`\\{=1 \\catcode`\\}=2 ";
+    let dated = format!("{head}\\edef\\when{{\\pdffilemoddate{{side.dat}}}}\\end\n");
+    for (zone, date) in
+        [("UTC0", "D:20231114221320Z"), ("AAA-9", "D:20231115071320+09'00'"), ("UTC0", "D:20231114221320Z")]
+    {
+        let said = explain(&dated, zone);
+        assert!(said.contains(date), "{zone}: {said}");
+    }
+    let plain = format!("{head}\\def\\when{{never}}\\end\n");
+    explain(&plain, "UTC0");
+    let served = explain(&plain, "AAA-9");
+    assert!(!served.contains("document cache not used"), "no date is read: {served}");
+}
+
+/// Intuition: a rule that lists folders for its hint has read them, so its findings stand only while they hold
+/// the same names. Bug pinned: the kept findings went on saying "add the file" after it was put into `img/`.
+#[test]
+fn kept_findings_see_a_file_that_came() {
+    if !installed() {
+        return;
+    }
+    let dir = project("came");
+    let source = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{pic}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), source).unwrap();
+    let lint = || {
+        said(
+            crate::support::satex()
+                .args(["lint", "-f", "main.tex"])
+                .env("SATEX_CACHE", dir.join("cache"))
+                .current_dir(&dir),
+        )
+    };
+    assert!(lint().contains("add the file"));
+    std::fs::create_dir_all(dir.join("img")).unwrap();
+    std::fs::write(dir.join("img/pic.png"), "").unwrap();
+    let after = lint();
+    assert!(after.contains("\\graphicspath{{img/}}"), "{after}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Intuition: a file's size and time stand for its content only once the clock moved on since the write.
+/// Bug pinned: a file written again at the same size under its old time kept its first print for the session.
+#[test]
+fn a_file_written_again_under_its_old_time_has_another_print() {
+    let dir = project("print");
+    let file = dir.join("sub.tex");
+    std::fs::write(&file, "\\def\\a{S}").unwrap();
+    let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let first = satex::project::overlay::fingerprint(&file);
+    std::fs::write(&file, "\\def\\b{S}").unwrap();
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+    assert_ne!(first, satex::project::overlay::fingerprint(&file));
+    let _ = std::fs::remove_dir_all(dir);
+}

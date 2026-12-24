@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
     version: u32,
-    stamps: Vec<crate::caches::distribution::TreeStamp>,
+    stamps: std::sync::Arc<Vec<crate::caches::distribution::TreeStamp>>,
     definers: Vec<String>,
     pub files: Vec<String>,
     /// Name (no backslash) to defining files.
@@ -233,7 +233,7 @@ impl Exports {
         }
         // the OpenType math fonts (`\setmathfont`): one file a family, its regular face where it has one
         let mut families: HashMap<String, (u32, bool)> = HashMap::default();
-        for (name, path) in crate::engine::tfm::font_files(roots, ".otf") {
+        for (name, path) in crate::caches::distribution::fonts_with(roots, ".otf") {
             if !name.to_ascii_lowercase().contains("math") {
                 continue;
             }

@@ -209,7 +209,7 @@ impl Guess {
                 .into_iter()
                 .chain(early.graphic_extensions.iter().map(|e| format!("{name}.{e}")))
                 .collect();
-            let tried = |d: &PathBuf| files.iter().any(|f| d.join(f).is_file());
+            let tried = |d: &PathBuf| files.iter().any(|f| crate::project::overlay::is_file(&d.join(f)));
             let mut installed = |files: &[String]| {
                 let resolver = resolver.get_or_insert_with(|| {
                     let project = crate::project::build_files::Project::discover_with(dir, &cfg.l3build);

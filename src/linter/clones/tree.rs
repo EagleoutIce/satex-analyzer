@@ -16,6 +16,7 @@ use crate::fixed::{HashMap, HashSet};
 use crate::project::config::{Clones, PackageClones};
 use crate::util::digest::{Digest, bytes_hash};
 use crate::util::parallel;
+use crate::util::stamp::Stamp;
 
 /// A file to read: its package, and whether only copies it takes part in are asked for.
 #[derive(Clone, Debug)]
@@ -30,8 +31,7 @@ pub struct Source {
 /// What the cache keeps of a file.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Print {
-    size: u64,
-    time: u64,
+    stamp: Stamp,
     bytes: u64,
     /// The digest of its tokens, and how many they are.
     tokens: u64,
@@ -292,14 +292,12 @@ fn prints(
         let fresh = AtomicUsize::new(0);
         let read = parallel(jobs, &old, |(i, old)| {
             let path = &sources[*i].path;
-            let stat = std::fs::metadata(path).ok()?;
-            let time = stat.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-            let time = time.map_or(0, |t| t.as_nanos() as u64);
-            if let Some(old) = old.as_ref().filter(|o| o.size == stat.len() && o.time == time && time != 0) {
+            let stamp = Stamp::of(path)?;
+            if let Some(old) = old.as_ref().filter(|o| o.stamp.same(&stamp)) {
                 return Some(old.clone());
             }
             fresh.fetch_add(1, Ordering::Relaxed);
-            Some(Print { size: stat.len(), time, ..reader.print(&std::fs::read(path).ok()?) })
+            Some(Print { stamp, ..reader.print(&std::fs::read(path).ok()?) })
         });
         drop(old);
         let changed = fresh.into_inner() > 0 || before != of.len();

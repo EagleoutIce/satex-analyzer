@@ -14,6 +14,7 @@ use crate::linter::verbatim::{self, Bodies};
 use crate::linter::{Category, Report, Rule, Severity};
 use crate::project::config::{CloneScope, Clones};
 
+#[allow(clippy::disallowed_methods)] // Keeps a stamp of each file it reads
 pub mod tree;
 
 pub static RULES: &[Rule] = &[Rule {

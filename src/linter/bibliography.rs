@@ -279,12 +279,10 @@ fn missing_bibliography(report: &mut Report) {
     let span = report.site(cite).0;
     let main = analysis.main_path();
     let dir = crate::project::paths::dir_of(main);
-    let mut bases: Vec<String> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".bib").map(str::to_string))
+    let bases: Vec<String> = crate::project::overlay::names(&dir)
+        .iter()
+        .filter_map(|p| p.file_name()?.to_str()?.strip_suffix(".bib").map(str::to_string))
         .collect();
-    bases.sort();
     let message = format!("`{}` is cited, but no bibliography is named", cite.key);
     let edits = report.edits();
     let end = occurrences.iter().find(|o| o.kind == OccKind::EndEnvironment && o.key == "document").map(|o| o.span);

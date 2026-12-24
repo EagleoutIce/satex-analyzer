@@ -15,6 +15,7 @@ use crate::engine::tex::Stored as StoredTexts;
 use crate::engine::tex::codec::{self, Packed, Packer, Unpacker};
 use crate::engine::tex::{ArgSpec, Body, Interner, MacroDef, Meaning, NameTable, ParameterText, Span, Sym};
 use crate::engine::value::Value;
+use crate::util::stamp::Stamp;
 
 /// The key every cache file name carries: the digest of the interpreter's source (build.rs).
 /// Editing what a cache holds or how it is encoded changes it, so no version is bumped by hand.
@@ -201,31 +202,17 @@ pub(crate) fn leak(text: &str) -> &'static str {
     leaked
 }
 
-/// A file's size and change time to the nanosecond, so an edit that keeps the size still shows.
-/// On Unix the inode change time joins in: no tool can set it back, unlike `cp -p` or `touch -r`.
-pub(crate) fn stamp(path: &Path) -> Option<(u64, u64)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64;
-    #[cfg(unix)]
-    let modified = {
-        use std::os::unix::fs::MetadataExt;
-        let changed = (meta.ctime() as u64).wrapping_mul(1_000_000_000).wrapping_add(meta.ctime_nsec() as u64);
-        modified.rotate_left(32) ^ changed
-    };
-    Some((meta.len(), modified))
-}
-
 /// Digest of a file's bytes, the validity test of every cache: a copied tree with the same content stays valid.
-/// Memoized per [`stamp`], in-process and in the cache directory ([`load_hashes`]), so an unchanged file is read once.
+/// Memoized per [`Stamp`], in-process and in the cache directory ([`load_hashes`]), so an unchanged file is read once.
 pub(crate) fn content_hash(path: &Path) -> Option<u64> {
     // Overlay files (a build's own `.aux`, an unsaved buffer) are hashed by their text, not a disk copy.
     if let Some(text) = crate::project::overlay::text(path) {
         return Some(bytes_hash(text.as_bytes()));
     }
-    let stamp = stamp(path)?;
+    let stamp = Stamp::of(path)?;
     let memo = crate::util::lock(&HASHES);
     if let Some((known, hash)) = memo.known.get(path)
-        && *known == stamp
+        && known.same(&stamp)
     {
         return Some(*hash);
     }
@@ -239,16 +226,16 @@ pub(crate) fn content_hash(path: &Path) -> Option<u64> {
 
 #[derive(Default)]
 struct Hashes {
-    known: crate::fixed::HashMap<PathBuf, ((u64, u64), u64)>,
+    known: crate::fixed::HashMap<PathBuf, (Stamp, u64)>,
     loaded: crate::fixed::HashSet<PathBuf>,
     dirty: bool,
 }
 
 static HASHES: std::sync::LazyLock<std::sync::Mutex<Hashes>> = std::sync::LazyLock::new(Default::default);
 
-pub(crate) const HASHES_FILE: &str = "content-hashes-v1.postcard";
+pub(crate) const HASHES_FILE: &str = "content-hashes-v2.postcard";
 
-type StoredHashes = Vec<(String, (u64, u64), u64)>;
+type StoredHashes = Vec<(String, Stamp, u64)>;
 
 /// Take in the hashes an earlier run left in `dir`, once per process.
 pub(crate) fn load_hashes(dir: &Path) {
@@ -279,7 +266,7 @@ pub(crate) fn save_hashes(dir: &Path) {
             .filter(|(p, _)| p.parent().is_none_or(|d| *live.entry(d).or_insert_with(|| d.is_dir())))
             .map(|(p, (stamp, hash))| (p.display().to_string(), *stamp, *hash))
             .collect();
-        all.sort();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
         all
     };
     super::keep(&dir.join(HASHES_FILE), &stored);

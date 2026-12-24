@@ -1422,7 +1422,7 @@ impl Frozen {
 /// The repository a directory belongs to: it or its nearest ancestor holding
 /// a `.git` (a directory, or the file a submodule checkout has).
 pub(crate) fn repository(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    dir.ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_path_buf())
+    dir.ancestors().find(|d| crate::project::overlay::exists(&d.join(".git"))).map(|d| d.to_path_buf())
 }
 
 /// Whether `path` is a file the run, BibTeX or makeindex writes, not the
@@ -1718,7 +1718,7 @@ mod tests {
         let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let files = walkdir::WalkDir::new(src).into_iter().filter_map(Result::ok);
         for path in files.map(|e| e.into_path()).filter(|p| p.extension().is_some_and(|e| e == "rs")) {
-            let all = std::fs::read_to_string(&path).unwrap();
+            let all = crate::project::overlay::read_to_string(&path).unwrap();
             let text = all.split("#[cfg(test)]").next().unwrap_or_default().as_bytes();
             let ident = |i: usize| i > 0 && (text[i - 1].is_ascii_alphanumeric() || text[i - 1] == b'_');
             let find = |from: usize, end: &[u8]| from + text[from..].windows(end.len()).position(|w| w == end).unwrap();

@@ -3180,9 +3180,9 @@ pub struct Machine<'a> {
     /// `out.files` by path ([`Machine::file_index`]): a font's metrics are
     /// looked up per space.
     file_ids: HashMap<PathBuf, usize>,
-    /// Each file's stamp (size, times) when the run first opened it: a kernel cache whose files
+    /// Each file's mark when the run first opened it: a kernel cache whose files
     /// changed while the run read them holds the old text's meanings under the new text's hashes.
-    read_stamps: HashMap<String, Option<(u64, u64)>>,
+    read_marks: HashMap<String, crate::caches::distribution::Mark>,
     /// The step the last typed digits were made at, and how many then: their
     /// names, so a name never depends on how many names the run interned.
     pub(crate) digits_made: DigitsMade,

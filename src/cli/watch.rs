@@ -289,12 +289,15 @@ pub fn lint(
                 flagged.set(contents(&watched) != known);
                 flagged.get()
             });
+            if !checkpoints.installation_stands() {
+                checkpoints.outside_changed();
+            }
             let result = round(&cfg, &mut checkpoints, root, args, stale);
             // What the run read joins the watch. A file that differs from what the run saw when it
             // opened it was edited during the round: it counts as changed, so a round follows.
             if let Round::Done(analysis, _) = &result {
                 let moved: HashSet<PathBuf> = (checkpoints.reads().iter())
-                    .filter(|r| !r.probe && !r.own && !r.holds())
+                    .filter(|r| r.text() && !r.holds())
                     .filter_map(|r| r.path.canonicalize().ok())
                     .collect();
                 for f in read_by(analysis, checkpoints.looked(), &dir) {

@@ -86,7 +86,7 @@ fn foreign(analysis: &Analysis) -> Vec<PathBuf> {
     homes.push(dir_of(&main).to_path_buf());
     let opened = analysis.files.iter().map(|f| f.path.as_str()).chain(analysis.facts.found.iter().map(String::as_str));
     let opened: std::collections::BTreeSet<PathBuf> =
-        opened.filter_map(|p| real(Path::new(p))).filter(|p| p.is_file()).collect();
+        opened.filter_map(|p| real(Path::new(p))).filter(|p| crate::project::overlay::is_file(p)).collect();
     opened.into_iter().filter(|p| !homes.iter().any(|home| within(home, p))).collect()
 }
 

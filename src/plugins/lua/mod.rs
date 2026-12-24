@@ -400,7 +400,10 @@ fn find(m: &mut Machine, module: &Module, span: Span) -> Option<PathBuf> {
     dirs.push(m.base().to_path_buf());
     dirs.extend(m.cfg.search_paths.iter().cloned());
     dirs.extend(m.out.project.search_paths());
-    let near = names.iter().flat_map(|name| dirs.iter().map(move |dir| dir.join(name))).find(|path| path.is_file());
+    let near = names
+        .iter()
+        .flat_map(|name| dirs.iter().map(move |dir| dir.join(name)))
+        .find(|path| crate::project::overlay::is_file(path));
     if near.is_some() && !m.capturing_package() {
         return near;
     }

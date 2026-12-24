@@ -1982,7 +1982,7 @@ fn luatex_engine<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue)
     let mut text = String::new();
     for path in roots.iter().map(|root| root.join("web2c/fmtutil.cnf")) {
         let name = path.display().to_string();
-        match std::fs::read_to_string(&path) {
+        match crate::project::overlay::read_to_string(&path) {
             Ok(found) => {
                 run.m.note_opened(&name);
                 text = found;
@@ -2004,7 +2004,7 @@ fn os_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
         return unknown(lua);
     }
     run.borrow_mut().m.spoil_recording("its Lua reads the time zone");
-    let Ok(offset) = time::UtcOffset::current_local_offset() else { return unknown(lua) };
+    let Some(offset) = crate::project::overlay::zone() else { return unknown(lua) };
     let (h, m, _) = offset.as_hms();
     let sign = if offset.is_negative() { '-' } else { '+' };
     ret(lua, format!("{sign}{:02}{:02}", h.unsigned_abs(), m.unsigned_abs()))
@@ -2018,7 +2018,7 @@ fn random<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<M
 
 fn getenv<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     run.borrow_mut().m.spoil_recording("its Lua reads the environment");
-    ret(lua, std::env::var(text(lua, &arg(&args, 0))?).ok())
+    ret(lua, crate::project::overlay::variable(&text(lua, &arg(&args, 0))?))
 }
 
 // ---- files -------------------------------------------------------------

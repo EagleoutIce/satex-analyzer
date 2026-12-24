@@ -45,7 +45,7 @@ satex lsp --port 9257 --host 0.0.0.0
 
 **Roots.** A file is analyzed through the root document that reads it. A file no root reads gets an information diagnostic `unreachable-file`. It is then read after a root's preamble, apart from that root's results. A file the root names, though its run never came to it (an open brace took the rest), gets `unread-document` instead, on the root as well.
 
-**Files on disk.** What the server says depends on the open buffers, the files its runs read or looked for, the folder's contents and the `satex.yaml` of the root's own folder, as `satex lint` takes them. A change to any of them runs the documents again, without an edit or a restart. The server asks a client that can tell of changed files to do so, and looks itself every `lsp.files_check_ms`.
+**Files on disk.** What the server says depends on the open buffers, the files its runs read or looked for, the installation's trees, the folder's contents and the `satex.yaml` of the root's own folder, as `satex lint` takes them. A change to any of them runs the documents again, without an edit or a restart. The server asks a client that can tell of changed files to do so, and looks itself every `lsp.files_check_ms`. The trees are asked only while the server is idle, so an installed package is found without a restart and no key waits for the look.
 
 **Definition fallback.** When the run stopped before a later file defines a name, the server scans the sources: breadth-first through `\input`, `\include`, `\usepackage`, … (at most 200 files), looking for `\def`, `\newcommand`, `\NewDocumentCommand`, `\cs_new:Npn` and relatives. Hover marks such a site as not reached.
 

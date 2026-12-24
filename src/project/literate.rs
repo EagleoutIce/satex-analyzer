@@ -140,7 +140,7 @@ pub fn beside(dtx: &Path) -> Vec<PathBuf> {
 struct Kept {
     batch: PathBuf,
     key: u64,
-    trees: Vec<crate::caches::distribution::TreeStamp>,
+    installation: crate::caches::distribution::Installation,
     reads: Vec<Read>,
     products: Arc<Products>,
 }
@@ -174,10 +174,7 @@ pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products>
     };
     let memo = crate::util::lock(&MEMO);
     let holds = |kept: &&Kept| {
-        kept.batch == batch
-            && kept.key == key
-            && kept.trees.iter().all(|t| t.stands())
-            && kept.reads.iter().all(Read::holds)
+        kept.batch == batch && kept.key == key && kept.installation.stands() && kept.reads.iter().all(Read::holds)
     };
     if let Some(kept) = memo.iter().find(holds) {
         // a log around it holds on what the products stand on
@@ -192,11 +189,11 @@ pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products>
     let mut reads = crate::caches::document::reads_of(&run, recorder.reads());
     reads.extend(held);
     overlay::served(&reads);
-    let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
+    let installation = run.distribution.installation.clone();
     let products = Arc::new(written(&run));
     let mut memo = crate::util::lock(&MEMO);
     memo.retain(|kept| kept.batch != batch);
-    memo.push(Kept { batch: batch.to_path_buf(), key, trees, reads, products: products.clone() });
+    memo.push(Kept { batch: batch.to_path_buf(), key, installation, reads, products: products.clone() });
     products
 }
 

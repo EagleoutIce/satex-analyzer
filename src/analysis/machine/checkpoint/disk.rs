@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
 const WINDOW_LOG: u32 = 25;
@@ -389,6 +389,9 @@ impl<'a> Checkpoints<'a> {
         (checkpoints.setup, checkpoints.source, checkpoints.every, checkpoints.steps) = (setup, source, every, steps);
         (checkpoints.used, checkpoints.texts, checkpoints.log) = (used, texts, log);
         (checkpoints.list, checkpoints.end) = (list, end);
+        if !checkpoints.installation_stands() {
+            checkpoints.outside_changed();
+        }
         checkpoints
     }
 

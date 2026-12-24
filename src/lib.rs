@@ -36,6 +36,8 @@ pub mod caches;
 pub mod cli;
 pub mod engine;
 pub mod knowledge;
+// A rule's findings are kept, so what it asks of the disk is noted (`clippy.toml`).
+#[cfg_attr(not(test), deny(clippy::disallowed_methods))]
 pub mod linter;
 pub mod lsp;
 pub mod oracle;

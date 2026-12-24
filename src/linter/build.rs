@@ -691,14 +691,14 @@ fn has_extension(directory: &Path, extension: &str) -> bool {
     // directory from walking all of it.
     const MAX_ENTRIES: usize = 10_000;
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
+        for path in crate::project::overlay::names(&dir) {
+            #[allow(clippy::disallowed_methods)] // The listing that named it was noted
+            let folder = path.is_dir();
             seen += 1;
             if seen > MAX_ENTRIES {
                 return true;
             }
-            let path = entry.path();
-            if path.is_dir() {
+            if folder {
                 stack.push(path);
             } else if path.extension() == Some(wanted) {
                 return true;

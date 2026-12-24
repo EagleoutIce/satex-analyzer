@@ -82,8 +82,7 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
         .unwrap_or_default();
     let file = bibtex_file(name, "bib");
     let beside = base.join(&file);
-    crate::project::overlay::probed(&beside);
-    if beside.is_file() || crate::project::overlay::holds(&beside) {
+    if crate::project::overlay::is_file(&beside) {
         return Some(beside);
     }
     if let found @ Some(_) =
@@ -99,11 +98,7 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
         &analysis.settings.paths.bibinputs,
         &analysis.project.root,
     );
-    let there = |path: &PathBuf| {
-        crate::project::overlay::probed(path);
-        path.is_file()
-    };
-    bibinputs.dirs.iter().map(|dir| dir.join(&file)).find(there)
+    bibinputs.dirs.iter().map(|dir| dir.join(&file)).find(|path| crate::project::overlay::is_file(path))
 }
 
 /// The entries of every database the document names, once per analysis.

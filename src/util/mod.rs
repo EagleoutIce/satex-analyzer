@@ -9,6 +9,7 @@ pub(crate) mod markdown;
 pub(crate) mod nearest;
 pub mod process;
 pub mod progress;
+pub(crate) mod stamp;
 pub mod timing;
 pub mod url;
 

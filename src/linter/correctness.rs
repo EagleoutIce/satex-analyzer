@@ -1745,7 +1745,8 @@ fn missing_graphic(report: &mut Report) {
                 edits.text(file).and_then(|(path, _)| std::path::Path::new(&path).parent().map(|p| p.to_path_buf()))
             });
             if dirs.into_iter().any(|dir| {
-                dir.join(format!("{base}.eps")).is_file() || std::path::Path::new(&format!("{base}.eps")).is_file()
+                let eps = format!("{base}.eps");
+                [dir.join(&eps), eps.into()].iter().any(|p| crate::project::overlay::is_file(p))
             }) {
                 continue;
             }

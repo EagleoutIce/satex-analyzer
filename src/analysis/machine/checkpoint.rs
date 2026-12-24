@@ -266,7 +266,7 @@ pub(super) struct Prior<'a> {
     /// When it last read or wrote each slot ([`crate::engine::env::LastUse`]).
     used: Vec<u64>,
     /// Per file it read or looked for, whether that still holds ([`Prior::rest_holds`]).
-    held: HashMap<(PathBuf, bool, bool, u64), bool>,
+    held: HashMap<(PathBuf, crate::project::overlay::Asked, u64), bool>,
     /// The file edited since.
     pub(super) edit: Option<PathBuf>,
     /// Its edited lines, when they differ one for one: where the states meet after the file was read
@@ -310,7 +310,7 @@ impl Prior<'_> {
     pub(super) fn rest_holds(&mut self, reads: usize) -> bool {
         let (log, held) = (&self.log, &mut self.held);
         let holds = |r: &crate::project::overlay::Read| {
-            *held.entry((r.path.clone(), r.probe, r.own, r.print)).or_insert_with(|| r.holds())
+            *held.entry((r.path.clone(), r.asked, r.print)).or_insert_with(|| r.holds())
         };
         log.get(reads..).unwrap_or_default().iter().all(holds)
     }
@@ -893,7 +893,7 @@ impl Machine<'_> {
                 None => Ok(u),
                 Some(r) => {
                     if self.cfg.verbose >= 2 {
-                        let how = if r.probe { "looked for" } else { "read" };
+                        let how = if r.text() { "read" } else { "looked for" };
                         crate::util::progress::note!(
                             "satex: rerun: the stretch to step {} {how} {}, changed since",
                             stale[i].machine.out.steps,
@@ -1721,11 +1721,27 @@ impl<'a> Checkpoints<'a> {
         let _files = self.placed_files();
         let Some(mut now) = self.list.first().map(|c| c.machine.resolver.fresh()) else { return };
         let mut holds = |c: &mut Checkpoint<'a>| {
-            let base = c.machine.base.clone();
-            c.machine.resolver.renew(&mut now, &base)
+            let (m, trees) = (&mut c.machine, now.distribution().clone());
+            // Its kernel is no lookup of the resolver's, and what a run reads of the trees themselves goes by the roots.
+            let kernel = m.out.format.as_ref().map(|f| PathBuf::from(&f.source)).is_none_or(|kernel| {
+                let name = kernel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                crate::caches::distribution::tex_file(&trees.roots, name).is_none_or(|now| now == kernel)
+            });
+            let same = kernel && m.out.distribution.roots == trees.roots && m.resolver.renew(&mut now, &m.base);
+            m.out.distribution = trees;
+            same
         };
         let kept = self.list.iter_mut().position(|c| !holds(c)).unwrap_or(self.list.len());
         self.list.truncate(kept);
+    }
+
+    /// Whether the installation is the one the last run found ([`Installation`]). What outlives a process or a
+    /// pause asks: an installed package shows in no read. [`Checkpoints::outside_changed`] answers a `false`.
+    ///
+    /// [`Installation`]: crate::caches::distribution::Installation
+    pub fn installation_stands(&self) -> bool {
+        let last = self.end.as_deref().or(self.list.last().map(|c| &c.machine));
+        last.is_none_or(|m| m.out.distribution.installation.stands())
     }
 
     /// A trace of lines (`cfg.trace_lines`), run from the last checkpoint before them under `cfg`,
@@ -2350,7 +2366,7 @@ impl<'a> Checkpoints<'a> {
                     // where no place is known: which file it read or looked for is no longer what it found
                     let read = (self.log[..checkpoint.reads].iter())
                         .find(|r| changed.is_none() && !r.holds())
-                        .map(|r| (&r.path, r.probe));
+                        .map(|r| (&r.path, r.asked));
                     crate::util::progress::note!("satex: checkpoint at {at:?} does not hold: {changed:?} {read:?}");
                 }
                 // Keep the furthest changed line any invalid checkpoint found.
@@ -2378,7 +2394,11 @@ impl<'a> Checkpoints<'a> {
             // A file the run goes on inside is read as it is now. Every checkpoint taken once the file is
             // closed holds it; with the old text's entry none would hold for the next run, and an undo would
             // find that nothing changed. A checkpoint dropped above may have asked for the file already.
-            for read in self.log.iter_mut().filter(|r| !r.probe && holds.get(&(r.path.clone(), false)) != Some(&true)) {
+            for read in self
+                .log
+                .iter_mut()
+                .filter(|r| r.text() && holds.get(&(r.path.clone(), r.asked, r.print)) != Some(&true))
+            {
                 read.renew();
             }
             let id = m.out.main_file;
@@ -2400,7 +2420,7 @@ fn reread(
     drive: &mut Drive,
     log: &[crate::project::overlay::Read],
     source: &str,
-    holds: &mut HashMap<(PathBuf, bool), bool>,
+    holds: &mut HashMap<(PathBuf, crate::project::overlay::Asked, u64), bool>,
 ) -> Result<(), Option<Edit>> {
     let paths: Vec<PathBuf> = out.files.iter().map(|f| PathBuf::from(&f.path)).collect();
     let main = out.main_file;
@@ -2418,12 +2438,12 @@ fn reread(
         return Err(None);
     }
     // Only files opened once count as open. A file opened again was read to its end before.
-    let reads = |path: &PathBuf| log.iter().filter(|r| !r.probe && r.path == *path).count();
+    let reads = |path: &PathBuf| log.iter().filter(|r| r.text() && r.path == *path).count();
     let open: Vec<&PathBuf> = open.into_iter().map(|f| &paths[usize::from(f)]).filter(|p| reads(p) <= 1).collect();
-    for read in log.iter().filter(|r| r.probe || !open.contains(&&r.path)) {
-        if !*holds.entry((read.path.clone(), read.probe)).or_insert_with(|| read.holds()) {
+    for read in log.iter().filter(|r| !r.text() || !open.contains(&&r.path)) {
+        if !*holds.entry((read.path.clone(), read.asked, read.print)).or_insert_with(|| read.holds()) {
             // Changed: the next run takes a checkpoint at the file's start.
-            return Err((!read.probe).then(|| (read.path.clone(), 1)));
+            return Err(read.text().then(|| (read.path.clone(), 1)));
         }
     }
     let mut fresh: HashMap<crate::engine::tex::FileId, Option<Mouth>> = HashMap::default();

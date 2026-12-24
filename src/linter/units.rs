@@ -77,7 +77,7 @@ fn call(analysis: &Analysis, number: &str, unit: &str) -> String {
     // Not loaded yet: the siunitx the fix loads has it, as its source spells it.
     let installed = || {
         crate::caches::distribution::tex_file(&analysis.distribution.roots, "siunitx.sty")
-            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|f| crate::project::overlay::read_to_string(&f).ok())
     };
     let loaded = analysis.defined(&units.quantity) || analysis.defined(&units.legacy);
     let defined = |name: &str| match loaded {

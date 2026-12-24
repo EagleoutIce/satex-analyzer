@@ -253,11 +253,7 @@ pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     }
 }
 
-/// Font basenames found under a tree without an `ls-R`, by tree.
-type Walked = HashMap<PathBuf, Rc<HashMap<String, PathBuf>>>;
-
 thread_local! {
-    static WALKED: RefCell<Walked> = RefCell::new(HashMap::default());
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<Metrics>>>> = RefCell::new(HashMap::default());
     static INSTALLED: RefCell<Option<Option<Installed>>> = const { RefCell::new(None) };
     static NAMED: RefCell<HashMap<Vec<PathBuf>, Rc<Named>>> = RefCell::new(HashMap::default());
@@ -268,49 +264,24 @@ thread_local! {
 pub(crate) const FONT_DIRECTORIES: [&str; 5] =
     ["fonts/tfm", "fonts/source", "fonts/opentype", "fonts/truetype", "fonts/misc/xetex/fontmapping"];
 
+/// `name` with the extension `ext`, once.
+pub(crate) fn with_extension(name: &str, ext: &str) -> String {
+    match ext.is_empty() || name.ends_with(&format!(".{ext}")) {
+        true => name.to_string(),
+        false => format!("{name}.{ext}"),
+    }
+}
+
 /// `name.ext` beside the document or under the installation's font directories, found
-/// as kpathsea finds it: through each tree's `ls-R`, or by walking the tree when it has none.
-/// An empty `ext` looks the name up as it is.
+/// as kpathsea finds it. An empty `ext` looks the name up as it is. A run asks
+/// [`crate::engine::loader::Resolver::font`], which keeps what it answered.
 pub fn locate(base: &Path, roots: &[PathBuf], name: &str, ext: &str) -> Option<PathBuf> {
-    let file =
-        if ext.is_empty() || name.ends_with(&format!(".{ext}")) { name.to_string() } else { format!("{name}.{ext}") };
+    let file = with_extension(name, ext);
     let beside = base.join(&file);
-    crate::project::overlay::probed(&beside);
-    if beside.is_file() {
+    if crate::project::overlay::is_file(&beside) {
         return Some(beside);
     }
-    let listed = crate::engine::loader::listed_fonts(roots, &file);
-    roots.iter().find_map(|root| match root.join("ls-R").is_file() {
-        true => listed.iter().find(|path| path.starts_with(root)).cloned(),
-        false => walked(root).get(&file).cloned(),
-    })
-}
-
-/// The font files of the installation's font directories ([`locate`] finds) ending in `ext`, sorted.
-pub fn font_files(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
-    let mut found: std::collections::BTreeMap<String, PathBuf> =
-        crate::engine::loader::fonts_with(roots, ext).into_iter().collect();
-    let before = |a: &Path, b: &Path| {
-        let root = |path: &Path| roots.iter().position(|root| path.starts_with(root));
-        root(a) < root(b)
-    };
-    for root in roots.iter().filter(|root| !root.join("ls-R").is_file()) {
-        for (name, path) in walked(root).iter().filter(|(name, _)| name.ends_with(ext)) {
-            if found.get(name).is_none_or(|known| before(path, known)) {
-                found.insert(name.clone(), path.clone());
-            }
-        }
-    }
-    found.into_iter().collect()
-}
-
-fn walked(root: &Path) -> Rc<HashMap<String, PathBuf>> {
-    let walk = || {
-        let files = FONT_DIRECTORIES.iter().flat_map(|d| walkdir::WalkDir::new(root.join(d)).into_iter().flatten());
-        let files = files.filter(|entry| entry.file_type().is_file());
-        files.filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path().to_path_buf()))).collect()
-    };
-    WALKED.with_borrow_mut(|all| all.entry(root.to_path_buf()).or_insert_with(|| Rc::new(walk())).clone())
+    crate::engine::loader::font_file(roots, &file)
 }
 
 /// What fontconfig knows: per family, full or PostScript name (lowercase), each face's file and
@@ -402,7 +373,7 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
             .or_insert_with(|| {
                 let mut named = Named::default();
                 let mut count = 0;
-                let fonts = font_files(roots, "").into_iter().filter(|(file, _)| {
+                let fonts = crate::engine::loader::fonts_with(roots, "").into_iter().filter(|(file, _)| {
                     let file = file.to_lowercase();
                     [".otf", ".ttf", ".otc", ".ttc"].iter().any(|ext| file.ends_with(ext))
                 });
