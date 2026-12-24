@@ -661,11 +661,17 @@ fn an_unprintable_escape_character_prints_as_a_hat_pair() {
         ("126", "~z"),
         ("127", "^^?z"),
         ("255", "^^ffz"),
-        // Outside 0..255 no escape character is printed at all.
+        // Outside the engine's codes no escape character is printed at all.
         ("-1", "z"),
         ("256", "z"),
+        ("1114112", "z"),
     ] {
         for engine in ENGINES {
+            // U+0100 is a character of the Unicode engines alone.
+            let shown = match engine {
+                Engine::XeTeX | Engine::LuaTeX if code == "256" => "\u{100}z",
+                _ => shown,
+            };
             let source = format!("\\let\\z\\relax \\escapechar={code} ");
             let analysis = analyze(engine, &format!("{source}\\edef\\zR{{\\string\\z}}"));
             assert_eq!(body(&analysis, "zR"), shown, "{engine:?} \\escapechar={code}");
