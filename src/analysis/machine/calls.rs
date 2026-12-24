@@ -51,7 +51,7 @@ pub(crate) struct CallRec {
     /// only if that frame is still where the call left it.
     below: Option<FrameMark>,
     /// Set where it records a run for this call site, not only for the definition.
-    site: Option<Met>,
+    site: Option<Under>,
     /// Group depth at the start (a group standing for many counts once).
     depth: usize,
     /// [`Machine::learn_forks`] at the start of the run.
@@ -1391,7 +1391,7 @@ struct Run {
     /// differently.
     read_values: Vec<(Sym, Option<Binding>)>,
     /// Where it ran, as its body reads it past the names. Kept for a site's runs only.
-    met: Option<Met>,
+    met: Option<Under>,
     /// The names it wrote after reading them (a stack pop, a counter step), `None` where the
     /// read log overflowed. A stack's text joined over runs says nothing of what it held below.
     updated: Option<Vec<Sym>>,
@@ -1416,7 +1416,7 @@ struct Run {
 /// The mode, the list's modes and the categories a call ran under: a test (`\\ifinner`) or a text (`\\the\\catcode`)
 /// of its body may differ under others.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Met {
+struct Under {
     mode: (crate::engine::mode::Modes, crate::engine::mode::Modes),
     #[serde(with = "crate::fixed::shared")]
     catcodes: Rc<crate::engine::tex::CatcodeTable>,
@@ -1799,12 +1799,12 @@ impl Machine<'_> {
 
     /// Whether a call here reads what `run` read: no name it read holds another precise value, and the mode and the
     /// categories are the run's. Else the call may decide differently (like a note column reading the page).
-    fn reads_alike_at(&self, run: &Run, met: &Met) -> bool {
+    fn reads_alike_at(&self, run: &Run, met: &Under) -> bool {
         run.met.as_ref() == Some(met) && self.read_otherwise(run).next().is_none()
     }
 
-    fn met(&self) -> Met {
-        Met { mode: (self.mode, self.list), catcodes: shared_catcodes(&self.catcodes) }
+    fn met(&self) -> Under {
+        Under { mode: (self.mode, self.list), catcodes: shared_catcodes(&self.catcodes) }
     }
 
     /// The names `run` read that now hold another precise value.
@@ -2205,13 +2205,14 @@ impl Machine<'_> {
         self.guard_seen.cut = false;
         let span = self.position_span();
         Rc::make_mut(&mut self.call_recs).truncate(at);
+        let mut dropped = Vec::new();
         while self.input.len() > rec.base {
-            self.pop_frame();
+            self.drop_list(&mut dropped);
         }
         self.mark_cut_scans();
         let runs = std::mem::take(&mut self.runs_of(key).runs);
         let keep = rec.depth.saturating_sub(usize::from(runs[0].closes));
-        self.close_since((rec.conds, self.env.group_id_at(keep), u64::MAX), false);
+        let (groups, _) = self.close_since((rec.conds, self.env.group_id_at(keep), u64::MAX), false);
         (self.mode, *self.natural, self.material) = (rec.mode, *rec.natural, rec.material);
         let peeks = runs[0].peeks;
         // The callers' runs now hold that approximation: lessons only.
@@ -2234,6 +2235,8 @@ impl Machine<'_> {
                 w.0 = handed(w.0, self).unwrap_or(w.0);
             }
         }
+        // Two runs say nothing of what the text left does on another state. What they wrote the lesson says.
+        self.may_run_dropped(&dropped, groups, &Self::learned_names(&mine), span);
         self.apply_learned(&mine, &rec.args, span);
         let entry = self.runs_of(key);
         entry.runs = runs;

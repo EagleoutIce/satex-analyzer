@@ -86,6 +86,7 @@ impl<'a> Machine<'a> {
         }
         if runaway == Runaway::Cut {
             self.loosen_lost_closers(&arguments, &[], span);
+            self.may_run_call(sym, &arguments, span);
         }
         if runaway == Runaway::FileEnded {
             let name = self.name(sym).to_string();

@@ -1853,7 +1853,7 @@ impl Machine<'_> {
     /// A write through a box register number known to lie in one of two
     /// intervals
     /// (tex.web § 1241): only those registers and their sizes may change.
-    fn weaken_boxes_within(&mut self, within: [(i64, i64); 2], global: bool) {
+    pub(crate) fn weaken_boxes_within(&mut self, within: [(i64, i64); 2], global: bool) {
         let range = within.map(|(lo, hi)| crate::engine::value::Num::range(lo, hi));
         self.weaken_registers(crate::engine::tex::RegKind::Box, Some(&range), Value::Unknown, global);
         self.box_commit();

@@ -1703,9 +1703,11 @@ impl Machine<'_> {
                 let depth = paths.heads[level].config.key.places.len();
                 let (joined, _) = self.join_passes(&fork, &paths.heads[level].config, &here, Some(Reach::Havoc), false);
                 self.resume_config(&fork, Config::new(here.state, joined.env, false));
+                let mut dropped = Vec::new();
                 while self.input.iter().filter_map(place).count() > depth {
-                    self.pop_frame();
+                    self.drop_list(&mut dropped);
                 }
+                self.may_run_dropped(&dropped, 0, &[], span);
                 self.scratch.summarized.insert(span);
                 self.read_unknown(span);
                 // Every path cut here joins one widened summary, so the cuts reach a fixpoint.
@@ -2202,34 +2204,26 @@ impl Machine<'_> {
     /// list was dropped, those above `depth.1` conditionals and `depth.2` groups.
     pub(super) fn unwind(&mut self, depth: (usize, usize, usize), span: Span) {
         self.soften_call_recs();
-        let mut at = None;
-        // What the dropped text closes itself is what running it would do, so it is no assumption.
-        let mut closes = (0i64, 0i64);
+        let (mut at, mut dropped) = (None, Vec::new());
         while self.input.iter().filter_map(place).count() > depth.0
             && matches!(self.input.last(), Some(Frame::Tokens { .. } | Frame::Returned(_)))
         {
-            let left: Vec<Token> = match self.input.last() {
-                Some(Frame::Tokens { toks, pos, .. }) => toks[(*pos).min(toks.len())..].to_vec(),
-                Some(Frame::Returned(t)) => t.clone(),
-                _ => Vec::new(),
-            };
-            let memo = &mut Closing::default();
-            for t in &left {
-                let (c, g) = self.closing(t, memo);
-                closes = (closes.0 + c, closes.1 + g);
-            }
             at = lower(at, self.input.last());
-            self.pop_frame();
+            self.drop_list(&mut dropped);
         }
         self.mark_cut_scans();
+        // What the dropped text closes itself is what running it would do, so it is no assumption.
+        let memo = &mut Closing::default();
+        let closes = dropped.iter().map(|t| self.closing(t, memo)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         let at = at.unwrap_or((depth.1, self.env.group_id_at(depth.2), 0));
         // What the dropped text leaves open becomes "any number" of one kind (stacks as intervals).
         let from = self.env.depth_upto(at.1);
         let open = (self.conds.len().saturating_sub(at.0) as i64, (self.env.depth() - from) as i64);
         if (open.0 > closes.0 || open.1 > closes.1) && self.many_since(at.0, from) {
-            return;
+            return self.may_run_dropped(&dropped, 0, &[], span);
         }
         let (groups, conds) = self.close_since(at, false);
+        self.may_run_dropped(&dropped, groups, &[], span);
         if (groups, conds) != (0, 0) && (conds as i64 > closes.0 || groups as i64 > closes.1) {
             self.diagnose(
                 Severity::Assumption,

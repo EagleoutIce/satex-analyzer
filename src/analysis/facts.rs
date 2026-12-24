@@ -841,6 +841,8 @@ pub const SKIPS: &[&str] = &[
     "region-skipped",
     "fault-contained",
     "call-summarized",
+    "call-learned-effect",
+    "joined-code-may-define",
 ];
 
 /// Whether all the run does after a row rests on it: no later finding is certain.

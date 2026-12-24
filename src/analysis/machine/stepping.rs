@@ -557,9 +557,9 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// Drops every token list being read, down to the file, and closes what their text opened
-    /// ([`Machine::close_since`]). Their closers go too, else the file's next `}` or `\fi` would close one of
-    /// their levels (tex.web § 336). `own` stops at the first list holding the document's text. `called` stops
+    /// Drops every token list being read, down to the file, closes what their text opened
+    /// ([`Machine::close_since`]) and joins what the text may do ([`Machine::may_run_dropped`]). Their closers go
+    /// too, else the file's next `}` or `\fi` would close one of their levels (tex.web § 336). `own` stops at the first list holding the document's text. `called` stops
     /// at the first list entered before the document's text was last read: a caller such as `\include`
     /// continues. Without `whole`, a library list holding tokens placed beside the document's text stops it too.
     /// The list the cut command reads from always goes, as its rest is mid-command. Returns the groups and
@@ -596,22 +596,12 @@ impl<'a> Machine<'a> {
             let output = matches!(self.input.last(), Some(Frame::Tokens { expanding: Some(s), upper: false, .. }) if *s == self.output_sym)
                 && self.output_active();
             at = explore::lower(at, self.input.last());
-            // Names the dropped text holds it may have defined.
-            let rest = match self.input.last() {
-                Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).unwrap_or_default(),
-                Some(Frame::Returned(back)) => back,
-                _ => &[],
-            };
-            dropped.extend(rest.iter().filter_map(Token::cs));
-            self.pop_frame();
+            self.drop_list(&mut dropped);
             if output {
                 break;
             }
         }
         self.mark_cut_scans();
-        for sym in dropped {
-            self.env.may_define(sym);
-        }
         // Nothing dropped. The cut still left the expansions since the
         // document's last token unfinished, so only their writes become unknown.
         let Some(at) = at else {
@@ -623,6 +613,7 @@ impl<'a> Machine<'a> {
         // What the dropped calls assigned and the closed groups left becomes
         // unknown; values the groups restored stay.
         self.widen_since(at.2);
+        self.may_run_dropped(&dropped, closed.0, &[], self.position_span());
         closed
     }
 
@@ -944,7 +935,14 @@ impl<'a> Machine<'a> {
         if mouth.file != at.file {
             return false;
         }
+        let mut ahead = (**mouth).clone();
         let Some((line, col)) = Rc::make_mut(mouth).skip_line() else { return false };
+        // As the categories now stand, up to a character that has none.
+        let mut read = 0;
+        let rest: Vec<Token> = std::iter::from_fn(|| ahead.next(&self.catcodes, &mut self.out.interner))
+            .take_while(|t| t.span.line == line && std::mem::replace(&mut read, t.span.col) < t.span.col)
+            .collect();
+        self.may_run_dropped(&rest, 0, &[], at);
         let file = self.out.short_name(at.file).to_string();
         self.diagnose(
             Severity::Warning,
@@ -1148,7 +1146,7 @@ impl<'a> Machine<'a> {
 
     /// The main loop goes on after a skipped region. What was assigned since the last source token is unknown,
     /// the remaining token lists are dropped down to the file, and categories changed since are either their old
-    /// or new value. Changes the skipped rest would make are assumed not made.
+    /// or new value. What the skipped rest may assign is joined in ([`Machine::may_run_dropped`]).
     pub(super) fn resync(&mut self) {
         // Groups closed here restore categories a name was looked at under.
         self.looked.set(None);
@@ -1190,7 +1188,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "region-catcodes",
                 self.region.span,
-                format!("a skipped expansion changed the category of {chars:?}. Each is its old one or the one set, and later changes the cut skipped are assumed not made"),
+                format!("a skipped expansion changed the category of {chars:?}. Each is its old one or the one set"),
             );
         }
         // Lines the skipped rest would write are unknown (P6). Adding a line of

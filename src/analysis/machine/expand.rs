@@ -800,6 +800,10 @@ impl<'a> Machine<'a> {
         self.taint_after_cut();
         let mut next = Vec::new();
         let goes_on = !nested && self.ends_walk(sym);
+        // An arm no round took may assign what none of them did.
+        if !goes_on {
+            self.may_run_call(sym, &[], span);
+        }
         // What the skipped rounds give a number is part of it: the scan's value is unknown.
         match goes_on && self.scanning > 0 {
             true => self.scan_undecided = true,
@@ -988,6 +992,7 @@ impl<'a> Machine<'a> {
                 let delimiters: Vec<Tok> =
                     items.filter_map(|i| if let ParamItem::Lit(t) = i { Some(*t) } else { None }).collect();
                 self.loosen_lost_closers(&arguments, &delimiters, span);
+                self.may_run_call(sym, &arguments, span);
             }
             let name = self.name(sym).to_string();
             let message = match runaway {
@@ -1267,6 +1272,7 @@ impl<'a> Machine<'a> {
                 format!("\\{} would expand beyond the token limit", self.name(sym)),
             );
             self.limit_reached("expansion_tokens", span);
+            self.may_run_call(sym, &arguments, span);
             let unknown = self.unknown_text(Unk::Any, span);
             self.push_tokens(Rc::from(vec![unknown]));
             return;

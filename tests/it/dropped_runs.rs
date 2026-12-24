@@ -113,3 +113,145 @@ fn a_run_stopped_in_its_kernel_build_reads_no_document() {
     assert!(stopped && analysis.exhausted, "{:#?}", all(&analysis));
     assert!(undefined.is_empty(), "{undefined:?}");
 }
+
+/// `source` in plain INITEX, `limits` set by `tune`; `\M` and `\N` are registers.
+fn cut(source: &str, tune: impl FnOnce(&mut satex::project::config::Limits)) -> Analysis {
+    let mut cfg = crate::support::bare();
+    tune(&mut cfg.limits);
+    let head = "\\countdef\\N=20 \\countdef\\M=21 \\def\\out#1{\\immediate\\write16{#1}}\n";
+    Machine::analyze(&format!("{}{head}{source}", crate::support::PRELUDE), None, &cfg)
+}
+
+/// A call ended by its learned effect leaves text no run of it read: `\ifnum\M>2` was false in every run the lesson
+/// has, so `\late` was never defined there. The cut said nothing of that text, and `\late` was reported as "never
+/// defined" in a run said to be complete. The code ran on `\M=3`.
+#[test]
+fn a_call_ended_by_its_learned_effect_may_do_what_no_run_of_it_did() {
+    let head = "\\def\\h#1{\\edef\\r{#1\\ifvmode V\\else H\\fi}\\out{h \\r}\n\
+         \\ifnum\\M>2 \\gdef\\late{}\\out{late}\\undefinedlate \\fi \\out{done \\the\\M}}\n\
+         \\def\\x{\\N=\\pdfuniformdeviate 10 \\relax \\ifnum\\N>5 \\def\\u{a}\\else\\def\\u{b}\\fi \\h{\\u}}\n";
+    let rows = [
+        ("counted up", "\\M=1 \\x \\M=2 \\x \\M=3 \\x \\M=4 \\x\n"),
+        ("the same count twice", "\\M=1 \\x \\x \\M=3 \\x\n"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |r| {
+            let analysis = cut(&format!("{head}{}\\def\\end{{}}\n", r.1), |_| {});
+            let late = crate::support::maybe_defined(&analysis, "late");
+            (!late).then(|| format!("\\late has no meaning: {:#?}", all(&analysis)))
+        },
+    );
+}
+
+/// A line cut at its step budget drops the rest of `\work`, whose assignments TeX makes: the values before it were
+/// kept as exact, so the arm TeX never takes ran alone and its `\errmessage` was reported as certain.
+#[test]
+fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
+    let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
+    let rows = [
+        ("macro", "\\def\\flag{0}", "\\def\\flag{1}", "\\flag", "0"),
+        ("register", "\\count3=5 ", "\\count3=7 ", "\\the\\count3", "5"),
+        ("macro in a macro", "\\def\\flag{0}\\def\\set#1{\\def\\flag{#1}}", "\\set1", "\\flag", "0"),
+        ("switch", "\\let\\ifd\\iftrue", "\\let\\ifd\\iffalse", "\\ifd T\\else F\\fi", "T"),
+        ("with a parameter", "\\def\\nxt#1{A}", "\\def\\nxt##1{B}", "\\nxt x", "A"),
+        ("fresh name", "", "\\gdef\\late{}", "\\ifx\\late\\nolate U\\else D\\fi", "U"),
+        ("the last", "\\toks1={a}", "\\undefinedafter\\toks1={b}", "\\the\\toks1", "a"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |r| {
+            let source = format!("{long}{}\\def\\work{{\\N=0 \\go {}}}\n\\work\n\\edef\\R{{{}}}\n", r.1, r.2, r.3);
+            let analysis = cut(&source, |l| (l.line_steps, l.text_line_steps) = (20_000, 20_000));
+            let cut = all(&analysis).iter().any(|d| d.starts_with("line-budget-cut"));
+            let got = crate::support::last_body(&analysis, "R");
+            (!cut || got.trim() == r.4 || got.is_empty()).then(|| format!("cut {cut}, {got:?}"))
+        },
+    );
+}
+
+/// Text a cut drops does not run as a whole, so what it puts back or only names keeps its meaning. `\let\x\nothing`
+/// in it made `\nothing` "may be defined": in expl3 that is `\tex_undefined:D`, and every existence test after it
+/// went both ways.
+#[test]
+fn a_cut_line_keeps_what_its_rest_leaves_alone() {
+    let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
+    let rows = [
+        ("source of a \\let", "", "\\let\\x\\nothing", "\\ifx\\nothing\\nolate U\\else D\\fi", "U"),
+        ("compared name", "", "\\ifx\\nothing\\x\\fi", "\\ifx\\nothing\\nolate U\\else D\\fi", "U"),
+        ("set in a group", "\\count3=5 ", "{\\count3=7 }", "\\the\\count3", "5"),
+        ("another name", "\\def\\flag{0}", "\\def\\other{1}", "\\flag", "0"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |r| {
+            let source = format!("{long}{}\\def\\work{{\\N=0 \\go {}}}\n\\work\n\\edef\\R{{{}}}\n", r.1, r.2, r.3);
+            let analysis = cut(&source, |l| (l.line_steps, l.text_line_steps) = (20_000, 20_000));
+            let got = crate::support::last_body(&analysis, "R");
+            (got.trim() != r.4).then(|| format!("{got:?}"))
+        },
+    );
+}
+
+/// Code a join made unknown assigns by macros that take the target as an argument, and boxes and the font: all kept
+/// their value as exact. An error it raises, or a name it runs that has no meaning, leaves the run incomplete.
+#[test]
+fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
+    let head = "\\def\\mydef#1#2{\\def#1{#2}}\\def\\mylet#1#2{\\let#1#2}\\def\\setc#1#2{#1=#2 }\
+         \\long\\def\\look#1{\\def\\then{#1}\\futurelet\\next\\looked}\\def\\looked{\\then}\
+         \\def\\star{\\look\\give}\\def\\give#1{\\def#1}";
+    let rows = [
+        ("definer", "\\def\\f{0}", "\\mydef\\f{1}", "\\f", "0"),
+        ("\\let", "\\def\\f{0}", "\\mylet\\f\\relax", "\\ifx\\f\\relax R\\else N\\fi", "N"),
+        ("register", "\\count1=0 \\countdef\\c=1 ", "\\setc\\c{7}", "\\the\\c", "0"),
+        ("target behind a look-ahead", "\\def\\f{0}", "\\star\\f{1}", "\\f", "0"),
+        ("two \\expandafter", "\\def\\f{0}", "\\expandafter\\def\\expandafter\\f\\expandafter{\\f1}", "\\f", "0"),
+        ("box size", "\\setbox3\\hbox{}", "\\wd3=5pt ", "\\the\\wd3", "0.0pt"),
+        ("box", "\\setbox3\\hbox{}", "\\setbox3\\hbox{\\kern3pt}", "\\the\\wd3", "0.0pt"),
+        ("font", "\\font\\z=cmr10 \\nullfont", "\\z", "\\fontname\\font", "nullfont"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |r| {
+            let arm = format!("{head}{}\\ifnum\\pdfuniformdeviate2=0 {}\\fi\\edef\\R{{{}}}\n", r.1, r.2, r.3);
+            let analysis = cut(&arm, |l| l.choices = 0);
+            let got = crate::support::last_body(&analysis, "R");
+            (got.trim() == r.4 || got.is_empty()).then(|| format!("{got:?}"))
+        },
+    );
+    let gap =
+        |arm: &str| {
+            let analysis = cut(&format!("\\ifnum\\pdfuniformdeviate2=0 {arm}\\fi\n"), |l| l.choices = 0);
+            analysis.facts.diagnostics.iter().any(|d| {
+                d.code == "joined-code-may-define" && d.severity == satex::analysis::facts::Severity::Unsupported
+            })
+        };
+    assert!(gap("\\errmessage{no}") && gap("\\undefinedinarm") && !gap("\\def\\f{0}"));
+}
+
+/// expl3's `\tl_analysis` walks unknown text up to a mark, each round reading on or ending. Cut at its bound, the walk
+/// left the mark's own ending to run alone: it read past the document's text as its argument and the state after it
+/// was lost, until the line reached its step budget. One last round reads up to the mark, so the line ends as in TeX.
+#[test]
+fn a_walk_over_unknown_text_leaves_no_ending_behind() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\ExplSyntaxOn\n\\cs_new_protected:Npn \\m_walk:n #1\n\
+         { \\tl_analysis_map_inline:nn {#1} { \\tl_set:Nn \\l_tmpa_tl {##2} } }\n\
+         \\exp_args:Ne \\m_walk:n { \\tex_filemoddate:D { \\jobname .tex } }\n\\ExplSyntaxOff\n\
+         \\begin{document}\\def\\behind{}x\\end{document}\n";
+    let mut cfg = crate::support::config();
+    cfg.clock = satex::project::config::Clock::Unknown;
+    let analysis = Machine::analyze(source, None, &cfg);
+    let bad: Vec<String> = all(&analysis)
+        .into_iter()
+        .filter(|d| ["limit-reached", "line-budget-cut", "runaway-argument"].iter().any(|c| d.starts_with(c)))
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(crate::support::defined(&analysis, "behind"));
+}
