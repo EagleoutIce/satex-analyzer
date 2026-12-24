@@ -578,6 +578,34 @@ fn checkpoint_files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Intuition: `TEXINPUTS` decides which file a name finds, so states kept under one value say nothing under another.
+/// Bug pinned: the checkpoints on disk were not keyed on it. The next run went on behind `\input{who}` with the other
+/// folder's file, and a document that pdflatex stops on was reported clean.
+#[test]
+fn checkpoints_on_disk_are_not_resumed_under_another_texinputs() {
+    if !installed() {
+        return;
+    }
+    let dir = project("texinputs");
+    for (folder, text) in [("a", "\\newcommand\\who{A}\n"), ("b", "\\newcommand\\whob{B}\n")] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("who.tex"), text).unwrap();
+    }
+    let doc = "\\documentclass{article}\n\\input{who}\n\\begin{document}\n\\who\n\nText.\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), doc).unwrap();
+    let undefined = |folder: &str| {
+        let out = crate::support::satex()
+            .args(["lint", "-f", "main.tex", "--set", "limits.checkpoint_disk_steps=0"])
+            .env("TEXINPUTS", format!("{}:", dir.join(folder).display()))
+            .current_dir(&dir)
+            .output()
+            .expect("satex runs");
+        String::from_utf8_lossy(&out.stdout).contains("`\\who` is never defined")
+    };
+    assert_eq!([undefined("a"), undefined("b"), undefined("a")], [false, true, false]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Intuition: writing and reading a state costs the same for the shortest document, whose whole run costs
 /// less. Pins a one-line document spending most of its time on checkpoints: a run below
 /// `limits.checkpoint_disk_steps` leaves none, one at it does.

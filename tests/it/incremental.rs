@@ -1759,6 +1759,32 @@ fn an_edit_in_an_included_file_resumes_where_it_is_included() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a run that resumes inside a chapter goes on reading its new text, so its log must name that text.
+/// Bug pinned: the log kept the old text's print where a dropped checkpoint had asked for the chapter first. Undoing
+/// the edit brought that text back, the server found nothing changed and showed the findings of the edited text.
+#[test]
+fn an_undo_in_an_included_chapter_runs_it_again() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("incremental-include-undo"));
+    let (main, chapter) = (dir.join("main.tex"), dir.join("ch.tex"));
+    let main_text = "\\documentclass{article}\n\n\\begin{document}\n\\include{ch}\n\\end{document}\n";
+    std::fs::write(&main, main_text).unwrap();
+    let mut cfg = crate::support::config();
+    // Placing states around the edit pays here too: as in a long document, one stands behind the chapter.
+    cfg.cache.rejoin_steps = 0;
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    let with = "See \\ref{x}.\nText \\nosuchmacro.\n";
+    for (step, text) in [("open", with), ("edit", "See \\ref{x}.\nText.\n"), ("undo", with)] {
+        std::fs::write(&chapter, text).unwrap();
+        let incremental = Machine::build(&mut checkpoints, main_text, &main, &cfg, true);
+        let full = Machine::build(&mut Checkpoints::new(&cfg), main_text, &main, &cfg, true);
+        assert_eq!(first_difference(&said(&incremental), &said(&full)), None, "{step}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Intuition: `\openin` only opens a file (tex.web § 1275); its first `\read` takes the text, so `\openin` with
 /// `\ifeof` (TeX Live 2022's `\IfFileExists`) asks only whether the file is there. An edit then resumes inside it.
 /// Bug: `\openin` read the whole text, so the file counted as read twice and every checkpoint in it fell with the edit.

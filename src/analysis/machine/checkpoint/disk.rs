@@ -319,7 +319,8 @@ fn file_for(dir: &Path, path: &Path, cfg: &Config) -> PathBuf {
     (key.limits.seconds, key.limits.memory, key.limits.checkpoint_disk, key.limits.checkpoint_disk_steps) =
         Default::default();
     hash.put(&serde_json::to_string(&key).unwrap_or_default());
-    hash.put(&format::cache_key());
+    // Another `TEXINPUTS` finds other files, which no read of the last run looked at.
+    hash.put(&(format::cache_key(), crate::caches::ambient()));
     dir.join(format!("checkpoints-{plain}-{:016x}.postcard", hash.0))
 }
 

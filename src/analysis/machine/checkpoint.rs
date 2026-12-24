@@ -2376,9 +2376,9 @@ impl<'a> Checkpoints<'a> {
             }
             self.log.truncate(checkpoint.reads);
             // A file the run goes on inside is read as it is now. Every checkpoint taken once the file is
-            // closed holds it; with the old text's entry none would hold for the next run. The entries
-            // `reread` asked all hold.
-            for read in self.log.iter_mut().filter(|r| !r.probe && !holds.contains_key(&(r.path.clone(), false))) {
+            // closed holds it; with the old text's entry none would hold for the next run, and an undo would
+            // find that nothing changed. A checkpoint dropped above may have asked for the file already.
+            for read in self.log.iter_mut().filter(|r| !r.probe && holds.get(&(r.path.clone(), false)) != Some(&true)) {
                 read.renew();
             }
             let id = m.out.main_file;
