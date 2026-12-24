@@ -95,9 +95,10 @@ fn a_redefinition_reads_the_definition_it_replaces() {
 #[test]
 fn a_provision_that_does_nothing_is_not_in_the_slice() {
     // `\provide@command` defines a scratch name when the name is taken, so line 2
-    // decides the use on line 3 and line 3's body never takes effect.
-    let analysis = analyze_kernel("\\newcommand{\\p}{first}\n\\providecommand{\\p}{second}\n\\p\n");
-    assert_holds(&at(&analysis, 3, 1), &["\\p@1"], &["\\p@2"]);
+    // decides the use on line 3 and line 3's body never takes effect. The bodies typeset nothing: text in the
+    // preamble runs LaTeX's `Missing \\begin{document}` error, whose code reads names line 2 wrote.
+    let analysis = analyze_kernel("\\newcommand{\\p}{\\relax}\n\\providecommand{\\p}{\\relax\\relax}\n\\p\n");
+    assert_holds(&at(&analysis, 3, 1), &["\\p@1"], &["\\p@2", "\\providecommand@2"]);
 }
 
 #[test]

@@ -31,8 +31,13 @@ pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record
         names => names.to_vec(),
     };
     let mut out = Vec::new();
-    for package in packages {
-        out.extend(model(analysis, &package)?);
+    // One budget for the query: each package has an even share of what the ones before it left.
+    let mut left = analysis.settings.limits.feature_steps;
+    for (i, package) in packages.iter().enumerate() {
+        let share = left / (packages.len() - i) as u64;
+        let mut steps = share;
+        out.extend(model(analysis, package, &mut steps)?);
+        left -= share - steps;
     }
     Ok(out)
 }
@@ -98,12 +103,12 @@ fn alone(document: &Analysis, package: &str) -> Option<Analysis> {
 }
 
 /// The records of `package`'s model: its keys, internal ones aside, with their [`effects`], from the run that
-/// loads it [`alone`]. Only `value` and `applied` are `document`'s.
-fn model(document: &Analysis, package: &str) -> Result<Vec<Record>, String> {
+/// loads it [`alone`]. Only `value` and `applied` are `document`'s. Its runs take their steps off `steps`.
+fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Record>, String> {
     let run = alone(document, package).ok_or_else(|| format!("no package or class `{package}` is found"))?;
     let (analysis, package) = (&run, stem(package));
     let keys: Vec<Key> = interface(analysis, package).into_iter().filter(|k| !k.internal).collect();
-    let effects = effects(analysis, package, &keys);
+    let effects = effects(analysis, package, &keys, steps);
     // A switch's two values stand below it only where setting it to `false` does more than undo `true`.
     let by_id: BTreeMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
     let acts = |i: usize| {
@@ -159,10 +164,17 @@ fn model(document: &Analysis, package: &str) -> Result<Vec<Record>, String> {
         record.insert("governs".into(), json!(effects.governs[i]));
         record.insert("errors".into(), json!(effects.errors[i]));
         record.insert("effects".into(), json!(effects.how[i]));
-        let untried = effects.untried[i].len();
-        if untried > 0 {
-            let said = format!("not tried together with {untried} others (`limits.feature_steps`)");
-            record.insert("note".into(), json!(said));
+        let (untried, unread) = (effects.untried[i].len(), effects.unread[i]);
+        let left_out = [
+            effects.cut[i].map(|limit| format!("its own run was cut short (`{limit}`)")),
+            (unread > 0).then(|| {
+                format!("{unread} statements of the load not run to the end with it (`limits.feature_steps`)")
+            }),
+            (untried > 0).then(|| format!("not tried together with {untried} others (`limits.feature_steps`)")),
+        ];
+        let said: Vec<String> = left_out.into_iter().flatten().collect();
+        if !said.is_empty() {
+            record.insert("note".into(), json!(said.join(", ")));
         }
         record.insert("value".into(), json!(used.map_or_else(Vec::new, |_| held(document, &effects.stores[i]))));
         record.insert("applied".into(), json!(applied(document, analysis, package, key)));

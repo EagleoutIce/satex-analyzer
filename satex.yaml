@@ -1515,7 +1515,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   probe_steps: 2000000  # tokens one trial run may read when a hover learns what a command does. Eight runs answer one question
     #! affects: speed, precision
     #! example: lower in a single-threaded host, where a trial blocks the next request
-  feature_steps: 200000000  # tokens `satex query feature-model` may run through per package to set its options two at a time and find the ones that exclude each other. Past them an option says how many it was not tried with
+  feature_steps: 20000000  # tokens `satex query feature-model` may run through to set the options of its packages, alone and two at a time. Past them an option says what was left out
     #! affects: speed, precision
     #! example: raise it for a class with hundreds of keys
   provider_probes: 4  # packages a write may try, most loaded first, for a name it adds that the run lacks. 0 loads the most loaded untried

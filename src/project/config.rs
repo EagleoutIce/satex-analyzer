@@ -82,9 +82,10 @@ pub struct Limits {
         /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer
         /// one question at most.
     pub probe_steps: u64 = 2_000_000,
-        /// Tokens the `feature-model` query may run through per package to set its features two at a time.
-        /// Past them a feature names how many it was not tried with.
-    pub feature_steps: u64 = 200_000_000,
+        /// Tokens the `feature-model` query may run through to set the features of its packages, alone, through
+        /// the rest of the load and two at a time. Past them a feature says what was left out. Reading the
+        /// packages comes on top.
+    pub feature_steps: u64 = 20_000_000,
         /// Packages a write may try for a name the run lacks, most loaded first, each as a small run
         /// of the call ([`crate::linter::shared::provider_for`]). 0 takes the most loaded untried.
     pub provider_probes: u32 = 4,

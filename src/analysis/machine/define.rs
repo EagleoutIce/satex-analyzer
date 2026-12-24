@@ -587,7 +587,8 @@ impl<'a> Machine<'a> {
             (State::End | State::Inside, ..) => (analysis.env.snapshot(), analysis.catcodes.clone()),
         };
         *crate::util::lock(&analysis.sandboxes) += 1;
-        let mut m = Machine::new(cfg, PathBuf::new());
+        // files beside the document are found from any folder satex runs in
+        let mut m = Machine::new(cfg, Self::base_of(Some(analysis.main_path())));
         if let Some(started) = crate::analysis::probe::run_started() {
             m.started = started;
         }

@@ -335,6 +335,37 @@ fn no_pair_is_left_out_in_silence() {
     let found = rows(&cfg);
     let last = row(&found, &format!("fmmany/{}", name(n - 1)));
     assert!(last["note"].as_str().is_some_and(|n| n.contains("limits.feature_steps")), "{last:#?}");
+    // each option's own run counts too: hyperref's alone took minutes no limit held
+    let said = |r: &Record| r.get("note").and_then(Json::as_str).is_some_and(|n| n.contains("its own run"));
+    assert!(found.iter().all(|r| said(r) && r["effects"] == "unknown"), "{found:#?}");
+}
+
+/// What an option does hangs on no option tried before it, and its last command does what it does in a document.
+/// Four options of one code are four equal rows: the third once raised LaTeX's `Missing \begin{document}`, as
+/// all ran in one machine. Each loads fmtail, from beside the document wherever satex runs: a `\RequirePackage`
+/// at the end of an option's code found no next token to look at and loaded nothing. `more` adds to a list
+/// (`\edef\x{\x,…}`), which is state and no temporary.
+#[test]
+fn options_of_one_code_act_alike() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("feature-alike"));
+    let mut sty = String::from("\\ProvidesPackage{fmalike}\n\\def\\fmalike@list{x}\n");
+    let names = ["one", "two", "three", "four"];
+    for o in names {
+        sty.push_str(&format!("\\DeclareOption{{{o}}}{{\\RequirePackage{{fmtail}}}}\n"));
+    }
+    sty.push_str("\\DeclareOption{more}{\\edef\\fmalike@list{\\fmalike@list,more}}\n\\ProcessOptions\\relax\n");
+    std::fs::write(dir.join("fmalike.sty"), sty).expect("fmalike.sty");
+    std::fs::write(dir.join("fmtail.sty"), "\\ProvidesPackage{fmtail}\n").expect("fmtail.sty");
+    let source = "\\documentclass{article}\n\\usepackage{fmalike}\n\\begin{document}\n\\end{document}\n";
+    let cfg = satex::project::config::Config { record_arguments: true, ..crate::support::discover(&dir) };
+    let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+    let rows = satex::queries::features::feature_model(&analysis, &["fmalike".to_string()]).expect("fmalike");
+    for o in names {
+        let r = row(&rows, &format!("fmalike/{o}"));
+        assert_eq!(r["loads"], serde_json::json!(["fmtail"]), "{r:#?}");
+        assert_eq!((&r["errors"], &r["effects"]), (&serde_json::json!([]), &"exact".into()), "{r:#?}");
+    }
+    assert!(has(row(&rows, "fmalike/more"), "value", "\\fmalike@list=x"), "{rows:#?}");
 }
 
 /// The table names the feature each row is about, and the queries whose fields the usual columns miss name
@@ -347,7 +378,10 @@ fn a_table_shows_its_rows_subject() {
     let links = satex::cli::render::Links(false);
     let text = Format::Text.render_owned(rows.clone(), links, "", Query::FeatureModel.columns());
     let csv = Format::Csv.render_owned(rows, links, "", Query::FeatureModel.columns());
-    assert!(text.starts_with("feature") && text.contains("fmopts/strict"), "{text}");
+    // a terminal's bold stands before the first heading
+    let head = text.lines().next().unwrap_or_default();
+    let first = head.split_whitespace().next().unwrap_or_default();
+    assert!(first.contains("feature") && text.contains("fmopts/strict"), "{text}");
     assert!(csv.lines().next().is_some_and(|l| l.contains("implies") && l.contains("excludes")), "{csv}");
     for (query, subject) in [(Query::Keys, "key"), (Query::Recursion, "cycle"), (Query::Dependencies, "options")] {
         assert!(query.columns().contains(&subject), "{subject}");

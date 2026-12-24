@@ -22,6 +22,7 @@ use serde_json::Value as Json;
 
 use crate::analysis::facts::Definition;
 use crate::analysis::machine::{Analysis, Machine};
+use crate::engine::builtins::LoadKind;
 use crate::engine::env::{ReadKind, Touched};
 use crate::engine::tex::{MacroDef, Meaning, Span, Sym, Token, detokenize};
 use crate::queries::query::{Record, all_keys, declared_handler, option_families, option_handler};
@@ -168,6 +169,13 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
     let loading = format!("\\def\\@currname{{{root}}}\\def\\@currext{{{ext}}}");
     // `\ds@⟨option⟩`, and `\default@ds` for the options it does not name.
     let handler = declared_handler(analysis, &root);
+    // The kernel stores `\DeclareOption*`'s code from a line of its own: it stands where the package wrote it.
+    let own = analysis.facts.loads.iter().find(|l| stem(&l.name) == root).and_then(|l| l.file);
+    let written = |def: &Definition| {
+        let mut code = def.mac.iter().flat_map(|mac| mac.replacement_text.iter()).map(|t| t.span);
+        let inside = code.find(|s| Some(s.file) == own && s.line > 0);
+        inside.filter(|_| Some(def.span.file) != own).unwrap_or(def.span)
+    };
     for def in analysis.facts.defs.iter().filter(|d| owned(analysis, d, package)) {
         let name = analysis.interner.name(def.name);
         let option = match def.tag {
@@ -181,7 +189,7 @@ pub fn interface(analysis: &Analysis, package: &str) -> Vec<Key> {
             kind: "option",
             ty: "flag",
             internal: internal(&option),
-            span: def.span,
+            span: written(def),
             code: Some(def.name),
             recorded: def.mac.clone(),
             set: Some(format!("{loading}\\def\\CurrentOption{{{given}}}\\csname {name}\\endcsname")),
@@ -480,8 +488,12 @@ pub struct Effects {
     pub group_of: Vec<Vec<usize>>,
     /// What the package's own load defines otherwise once the key is given ([`Statement`]).
     pub governs: Vec<Vec<String>>,
-    /// The keys it was not set together with, as `limits.feature_steps` ran out.
+    /// The keys it was not set together with to the end, as the steps ran out.
     pub untried: Vec<BTreeSet<usize>>,
+    /// Statements of the load that read what it left and did not run again to their end.
+    pub unread: Vec<usize>,
+    /// The limit that cut its own run short.
+    pub cut: Vec<Option<&'static str>>,
 }
 
 /// What a run left, by name: its value as text ([`fingerprint`]).
@@ -496,40 +508,90 @@ struct Run {
     errors: BTreeMap<String, bool>,
     loads: Vec<String>,
     how: &'static str,
+    /// Its steps ran out: what it did after them is not known.
+    cut: bool,
+    steps: u64,
 }
 
 /// A statement or key, and what it read of the others: each name with its state.
 type Asked<S> = (usize, Vec<(Sym, S)>);
-type State = (crate::engine::env::Env, crate::engine::tex::CatcodeTable);
 
-/// The names no code reads before it writes them: every macro body of the run that names one first defines
-/// it (`\def\Hy@tempa{…}\ifx\Hy@tempa…`). What a key leaves in such a name is no state.
-fn rewritten(analysis: &Analysis) -> BTreeSet<Sym> {
-    use crate::engine::builtins::Primitive;
-    use crate::engine::tex::Tok;
-    let (mut written, mut read) = (BTreeSet::new(), BTreeSet::new());
-    for mac in analysis.facts.defs.iter().filter_map(|d| d.mac.as_ref()) {
-        let mut met = BTreeSet::new();
-        let mut before = None;
-        for t in mac.replacement_text.iter() {
-            let Tok::Cs(sym) = t.tok else {
-                before = None;
-                continue;
-            };
-            if met.insert(sym) {
-                let defines = before.is_some_and(|b| {
-                    matches!(analysis.env.meaning(b).prim(), Some(Primitive::Def { .. } | Primitive::Let { .. }))
-                });
-                if defines { &mut written } else { &mut read }.insert(sym);
-            }
-            before = Some(sym);
-        }
-    }
-    written.difference(&read).copied().collect()
+/// The steps the runs of a model may still take: what bounds a query over many keys.
+struct Purse {
+    left: u64,
+    /// `limits.probe_steps`: the most one run takes.
+    probe: u64,
 }
 
-/// [`Effects`] of setting each of `package`'s `keys`.
-pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
+impl Purse {
+    /// What the next of `runs` may take: an even share of what is left beyond `keep`, so the first cannot
+    /// starve the last, and what one does not use the later ones have.
+    fn share(&self, keep: u64, runs: usize) -> u64 {
+        (self.left.saturating_sub(keep) / runs.max(1) as u64).min(self.probe)
+    }
+
+    fn pay(&mut self, run: &Run) {
+        self.left = self.left.saturating_sub(run.steps.max(1));
+    }
+}
+
+/// Temporaries (`\def\Hy@tempa{…}\ifx\Hy@tempa…`): names some text defines and then reads, and none of `texts`
+/// or the run's macro bodies reads before it defines them. What a key leaves in one is no state. A name
+/// only ever defined, or read where nothing in the same text defined it, is state: an option stores there
+/// what later code or the document reads.
+fn temporaries<'t>(analysis: &'t Analysis, texts: impl Iterator<Item = &'t [Token]>) -> BTreeSet<Sym> {
+    use crate::engine::builtins::Primitive;
+    use crate::engine::tex::{Catcode, Tok};
+    let (mut reused, mut read) = (BTreeSet::new(), BTreeSet::new());
+    let bodies = analysis.facts.defs.iter().filter_map(|d| Some(&d.mac.as_ref()?.replacement_text[..]));
+    for text in bodies.chain(texts) {
+        // the names defined so far, each with the depth of groups and conditionals it holds in, and the one
+        // whose text is read now
+        let (mut made, mut depth): (BTreeMap<Sym, i32>, i32) = (BTreeMap::new(), 0);
+        let (mut own, mut before): (Option<(Sym, i32)>, Option<bool>) = (None, None);
+        for t in text {
+            let prim = match t.tok {
+                Tok::Cs(sym) => analysis.env.meaning(sym).prim(),
+                _ => None,
+            };
+            match (t.tok, before) {
+                // `\edef\x{\x,y}` reads what `\x` held: its text defines it only at its end
+                (Tok::Cs(sym), Some(def)) if !made.contains_key(&sym) => {
+                    made.insert(sym, depth);
+                    own = if def { Some((sym, depth)) } else { own };
+                }
+                (Tok::Cs(sym), None) => {
+                    let known = made.contains_key(&sym) && own.is_none_or(|(s, at)| s != sym || depth <= at);
+                    if known { &mut reused } else { &mut read }.insert(sym);
+                }
+                _ => {}
+            }
+            // What one arm or a group defines does not hold after it.
+            match (t.tok, prim) {
+                (Tok::Chr(_, Catcode::Begin), _) => depth += 1,
+                (_, Some(Primitive::If(_))) if before.is_none() => depth += 1,
+                (_, Some(Primitive::Else | Primitive::Or)) => made.retain(|_, at| *at < depth),
+                (Tok::Chr(_, Catcode::End), _) | (_, Some(Primitive::Fi)) => {
+                    depth -= 1;
+                    made.retain(|_, at| *at <= depth);
+                    own = own.filter(|(_, at)| *at < depth);
+                }
+                _ => {}
+            }
+            before = match prim {
+                Some(Primitive::Def { .. }) => Some(true),
+                Some(Primitive::Let { .. }) => Some(false),
+                // `\expandafter\def\expandafter\x` defines `\x`
+                Some(Primitive::ExpandAfter) => before,
+                _ => None,
+            };
+        }
+    }
+    reused.difference(&read).copied().collect()
+}
+
+/// [`Effects`] of setting each of `package`'s `keys`, in runs of at most `steps` steps together, which it takes off.
+pub fn effects(analysis: &Analysis, package: &str, keys: &[Key], steps: &mut u64) -> Effects {
     let n = keys.len();
     let cfg = crate::analysis::probe::sandbox_config(&analysis.settings);
     let at = if analysis.preamble.is_some() {
@@ -540,35 +602,72 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
     let Some(mut m) = Machine::sandbox(&cfg, analysis, at) else {
         return Effects { how: vec!["unknown"; n], ..Effects::sized(n) };
     };
+    m.catcodes.set('@', crate::engine::tex::Catcode::Letter);
     for k in keys {
         if let (Some(code), Some(mac)) = (k.code, &k.recorded) {
             m.env.set(code, crate::engine::env::Binding::builtin(Meaning::Macro(mac.clone())), true);
         }
     }
-    let base: State = (m.env.snapshot(), (*m.catcodes).clone());
-    let mut runs: Vec<Option<Run>> = keys.iter().map(|k| Some(run(&mut m, &base, k.set.as_ref()?))).collect();
+    let mut purse = Purse { left: *steps, probe: analysis.settings.limits.probe_steps };
+    // Half for each key alone, the rest for what follows from it.
+    let keep = purse.left / 2;
+    let mut waiting = keys.iter().filter(|k| k.set.is_some()).count();
     // A key that errs with the code it ends with, but not with the first code its package gave it, may only
     // be set while the package loads (l3keys' `.usage = load`): its effects are those of its first code.
     let mut usage = vec![None; n];
+    let mut cut_by = vec![None; n];
+    let mut runs: Vec<Option<Run>> = Vec::with_capacity(n);
     for (i, k) in keys.iter().enumerate() {
-        let (Some(set), Some(code), Some(first)) = (&k.set, k.code, &k.first) else { continue };
-        if runs[i].as_ref().is_none_or(|r| r.errors.is_empty()) {
+        let Some(set) = &k.set else {
+            runs.push(None);
             continue;
+        };
+        let may = purse.share(keep, waiting);
+        waiting -= 1;
+        let mut ran = run(&mut m, set, may).0;
+        purse.pay(&ran);
+        if let (Some(code), Some(first), false) = (k.code, &k.first, ran.errors.is_empty()) {
+            let mut then = m.beside();
+            then.env.set(code, crate::engine::env::Binding::builtin(Meaning::Macro(first.clone())), true);
+            let body = body(&mut m, set);
+            let loading = run_tokens(&mut m, Some(&then), body, set.contains(VALUE), may).0;
+            purse.pay(&loading);
+            if ran.errors.keys().any(|e| !loading.errors.contains_key(e)) {
+                (ran, usage[i]) = (loading, Some("load"));
+            }
         }
-        (m.env, *m.catcodes) = (base.0.snapshot(), base.1.clone());
-        m.env.set(code, crate::engine::env::Binding::builtin(Meaning::Macro(first.clone())), true);
-        let then: State = (m.env.snapshot(), (*m.catcodes).clone());
-        let loading = run(&mut m, &then, set);
-        if runs[i].as_ref().is_some_and(|r| r.errors.keys().any(|e| !loading.errors.contains_key(e))) {
-            (runs[i], usage[i]) = (Some(loading), Some("load"));
+        if ran.cut && ran.steps >= may {
+            cut_by[i] = Some(if may < purse.probe { "limits.feature_steps" } else { "limits.probe_steps" });
         }
+        runs.push(Some(ran));
     }
     let code: BTreeMap<Sym, usize> = keys.iter().enumerate().filter_map(|(i, k)| Some((k.code?, i))).collect();
-    let idle: BTreeSet<Sym> = run(&mut m, &base, IDLE).touched.writes.iter().map(|(s, _)| *s).collect();
+    let root = stem(package);
+    // A load the document made, made again: what the kernel writes for every load is idle too.
+    let packages = || analysis.facts.loads.iter().filter(|l| l.kind == LoadKind::Package && l.file.is_some());
+    let loaded = packages().find(|l| stem(&l.name) == root).or_else(|| packages().next());
+    let loaded = loaded.map(|l| format!("{}.sty", stem(&l.name)));
+    let load = loaded.as_ref().map_or(String::new(), |file| {
+        let name = stem(file);
+        format!(
+            "\\ifcsname RequirePackage\\endcsname\\expandafter\\let\\csname ver@{file}\\endcsname\\relax\\RequirePackage{{{name}}}\\relax\\fi"
+        )
+    });
+    let ran = run(&mut m, &format!("{IDLE}{load}"), purse.probe).0;
+    purse.pay(&ran);
+    let idle: BTreeSet<Sym> = ran.touched.writes.iter().map(|(s, _)| *s).collect();
+    // `\ver@fmdep.sty` where `\ver@⟨the package loaded again⟩.sty` is idle
+    let of_load = |m: &Machine, s: Sym, loads: &[String]| {
+        let (name, Some(file)) = (m.out.interner.name(s), &loaded) else { return false };
+        loads
+            .iter()
+            .map(|l| format!("{}.sty", stem(l)))
+            .filter(|l| name.contains(l.as_str()))
+            .any(|l| m.out.interner.lookup(&name.replace(&l, file)).is_some_and(|s| idle.contains(&s)))
+    };
     // State of the machinery a key is set through is no state of the package: an expl3 private of
     // another module (`\l__keys_…`), or a name whose prefix (`KVO@`, `pgfkeys@`) another package used
     // first, by the convention that a package's internals start with its own prefix.
-    let root = stem(package);
     let prefix = |name: &str| -> Option<String> {
         let head = name.split_once('@')?.0;
         Some(head.strip_prefix("if").unwrap_or(head).to_string()).filter(|h| !h.is_empty())
@@ -585,21 +684,34 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
         let module = name.split_once("__").and_then(|(_, rest)| rest.split('_').next());
         module.is_some_and(|m| m != root) || owner(name).is_some_and(|p| !p.starts_with(root))
     };
-    let was = |m: &Machine, s: Sym| fingerprint(&m.out, &base.0, s);
+    let was = |m: &Machine, s: Sym| fingerprint(&m.out, &m.env, s);
+    // An option acts through the package's load too: the code after `\ProcessOptions` reads what the option
+    // stored. Each statement of the file that reads a name the key left otherwise runs again from the state
+    // the key left, once per state, and what it does otherwise than without the key is the key's doing.
+    let keep = purse.left / 2;
+    let statements = statements(&mut m, &mut purse, keep, analysis, root);
     // A name defined over and over (`\reserved@a`, `\@gtempa`, the dependency graph's scratch names) is read
     // only soon after it is made: no state of the package.
     let mut scratch: BTreeSet<Sym> = analysis.graph.scratch_names().into_iter().collect();
-    scratch.extend(rewritten(analysis));
+    scratch.extend(temporaries(analysis, statements.iter().map(|s| &s.body[..])));
+    // What the engine says of its last box or paragraph (`\badness`, tex.web § 424) nothing stores in.
+    let reported = |m: &Machine, s: Sym| {
+        use crate::engine::builtins::Primitive;
+        matches!(m.env.meaning(s).prim(), Some(Primitive::LastItem(_)))
+    };
     // What each run left other than it found it, a family's own machinery included: what the next key may read.
     let left: Vec<Option<Footprint>> = (runs.iter())
         .map(|r| {
             let held = r.as_ref()?.held.iter().filter(|(s, _)| !idle.contains(s) && !scratch.contains(s));
+            let held = held.filter(|(s, _)| !reported(&m, **s));
             Some(held.filter(|(s, v)| was(&m, **s) != **v).map(|(s, v)| (*s, v.clone())).collect())
         })
         .collect();
     let mut written: Vec<Option<Footprint>> = (runs.iter())
         .map(|r| {
-            let held = r.as_ref()?.held.iter().filter(|(s, _)| !idle.contains(s) && !code.contains_key(s));
+            let r = r.as_ref()?;
+            let held = r.held.iter().filter(|(s, _)| !idle.contains(s) && !code.contains_key(s));
+            let held = held.filter(|(s, _)| !reported(&m, **s) && !of_load(&m, **s, &r.loads));
             let held = held.filter(|(s, _)| !scratch.contains(s) && !foreign(m.out.interner.name(**s)));
             let held = held.filter(|(s, _)| option_list(m.out.interner.name(**s)).is_none());
             Some(held.map(|(s, v)| (*s, v.clone())).collect())
@@ -633,6 +745,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
         match m.out.interner.name(s).strip_prefix(crate::analysis::machine::REGISTER_PREFIX) {
             // a register shows by the name the package or kernel gave it, one it allocated nothing for by none
             Some(slot) => aliases.get(&format!("\\{slot}")).and_then(|a| a.iter().min()).cloned(),
+            None if m.out.interner.own(s) => None,
             None => Some(shown(&m.out.interner.cs(s))),
         }
     };
@@ -680,7 +793,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
             .collect();
         // a switch it sets to the value the package's load left is set all the same
         out.sets[i] = (mine.iter())
-            .filter(|(s, _)| switch(&m.env, **s) || switch(&base.0, **s))
+            .filter(|(s, _)| switch(&m.env, **s))
             .filter_map(|(s, v)| Some(format!("{}={v}", spelled(&m, *s)?)))
             .collect();
         // Options for another package's list (`\opt@babel.sty`, clsguide's `\PassOptionsToPackage`).
@@ -689,67 +802,66 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
             let had = was(&m, *s);
             let had: BTreeSet<&str> = had.split(',').map(str::trim).collect();
             let new: Vec<&str> = v.split(',').map(str::trim).filter(|o| !o.is_empty() && !had.contains(o)).collect();
-            if !new.is_empty() && stem(file) != root {
-                out.passes[i].push(shown(&format!("{}: {}", stem(file), new.join(", "))));
+            // the kernel keeps the list twice (`\@raw@opt@babel.sty`)
+            let pass = shown(&format!("{}: {}", stem(file), new.join(", ")));
+            if !new.is_empty() && stem(file) != root && !out.passes[i].contains(&pass) {
+                out.passes[i].push(pass);
             }
         }
         (out.loads[i], out.how[i]) = (r.loads.clone(), r.how);
         out.errors[i] = r.errors.keys().cloned().collect();
     }
-    out.usage = usage;
-    let mut steps = analysis.settings.limits.feature_steps;
+    (out.usage, out.cut) = (usage, cut_by);
 
-    // An option acts through the package's load too: the code after `\ProcessOptions` reads what the option
-    // stored. Each statement of the file that reads a name the key left otherwise runs again from the state
-    // the key left, once per state, and what it does otherwise than without the key is the key's doing.
-    let statements = statements(&mut m, &base, analysis, root);
-    steps = steps.saturating_sub(m.out.tex_steps());
     let mut again: BTreeMap<Asked<String>, Rc<Run>> = BTreeMap::new();
     // Per statement, the keys it ran again for, each with what it read of them.
     let mut acted = vec![Vec::<(usize, Rc<Run>)>::new(); statements.len()];
+    let keep = purse.left / 2;
     for (i, k) in keys.iter().enumerate() {
         let (Some(set), Some(delta)) = (&k.set, &left[i]) else { continue };
         if out.how[i] == "unknown" || delta.is_empty() {
             continue;
         }
+        // what this key may leave for the later ones
+        let floor = purse.left - purse.left.saturating_sub(keep) / (n - i) as u64;
         let mut delta = delta.clone();
-        // the state after the key and the statements run so far, made when one has to run
-        let (mut state, mut due): (Option<State>, Vec<usize>) = (None, Vec::new());
+        // where the key and the statements run so far end, made when one has to run
+        let (mut state, mut due): (Option<Machine>, Vec<usize>) = (None, Vec::new());
         for (at, statement) in statements.iter().enumerate() {
             // what is no load option is set after the load: only what runs at `\begin{document}` sees it
             if !statement.hook && k.kind != "option" && !(k.kind == "choice" && of_option(keys, &by_id, k)) {
                 continue;
             }
-            let read = reads(&statement.alone, &delta);
+            let read = statement.reads(&statement.alone, &delta);
             if read.is_empty() {
                 continue;
             }
             let key = (at, read);
             if !again.contains_key(&key) {
-                if steps == 0 {
-                    out.how[i] = if out.how[i] == "exact" { "may" } else { out.how[i] };
+                if statement.alone.cut || purse.left <= floor {
+                    out.unread[i] += 1;
                     continue;
                 }
-                let mut from = match state.take() {
-                    Some(state) => state,
-                    None => {
-                        run(&mut m, &base, set);
-                        (m.env.snapshot(), base.1.clone())
-                    }
-                };
+                let mut from = state.take().unwrap_or_else(|| {
+                    let (ran, end) = run(&mut m, set, purse.probe);
+                    purse.pay(&ran);
+                    end
+                });
                 for &earlier in &due {
-                    run_tokens(&mut m, &from, statements[earlier].body.clone(), false);
-                    from.0 = m.env.snapshot();
+                    let (ran, end) = statements[earlier].run(&mut m, Some(&from), purse.probe);
+                    purse.pay(&ran);
+                    from = end;
                 }
                 due.clear();
-                let ran = run_tokens(&mut m, &from, statement.body.clone(), false);
-                steps = steps.saturating_sub(m.out.tex_steps().max(1));
-                state = Some((m.env.snapshot(), from.1));
+                let (ran, end) = statement.run(&mut m, Some(&from), purse.probe);
+                purse.pay(&ran);
+                state = Some(end);
                 again.insert(key.clone(), Rc::new(ran));
             } else {
                 due.push(at);
             }
             let (ran, alone) = (again[&key].clone(), &statement.alone);
+            out.unread[i] += usize::from(ran.cut);
             for l in ran.loads.iter().filter(|l| !alone.loads.contains(l)) {
                 if !out.loads[i].contains(l) {
                     out.loads[i].push(l.clone());
@@ -760,10 +872,18 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
                     out.errors[i].push(e.clone());
                 }
             }
-            for (s, v) in ran.held.iter().filter(|(s, v)| alone.held.get(s) != Some(v)) {
-                delta.insert(*s, v.clone());
+            // what it defines only without the key counts as well, unless it did not come that far
+            let lost = statement.makes.iter().filter(|s| !ran.cut && !ran.held.contains_key(*s));
+            let lost = lost.filter(|s| alone.held.contains_key(*s)).map(|s| (*s, "undefined".to_string()));
+            let changed = ran.held.iter().filter(|(s, v)| alone.held.get(s) != Some(v));
+            for (s, v) in changed.map(|(s, v)| (*s, v.clone())).chain(lost) {
+                let s = &s;
+                delta.insert(*s, v);
                 let name = m.out.interner.name(*s);
                 if idle.contains(s) || scratch.contains(s) || code.contains_key(s) || foreign(name) {
+                    continue;
+                }
+                if reported(&m, *s) || of_load(&m, *s, &ran.loads) {
                     continue;
                 }
                 if let Some(name) = spelled(&m, *s).filter(|n| !out.governs[i].contains(n)) {
@@ -774,6 +894,9 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
                 out.how[i] = "may";
             }
             acted[at].push((i, ran));
+        }
+        if out.unread[i] > 0 && out.how[i] == "exact" {
+            out.how[i] = "may";
         }
     }
 
@@ -810,6 +933,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
     let mut both: BTreeMap<Asked<&str>, Option<Run>> = BTreeMap::new();
     // Per pair (first, second): the state the second read of the first, none where the second ran as alone.
     let mut after: BTreeMap<(usize, usize), Vec<(Sym, &str)>> = BTreeMap::new();
+    let mut due: Vec<(u64, usize, usize)> = Vec::new();
     for (b, r) in runs.iter().enumerate().filter(|(b, _)| !cut(*b)) {
         let Some(r) = r else { continue };
         for (a, state) in left.iter().enumerate().filter(|(a, _)| *a != b && !cut(*a) && follows(*a, b)) {
@@ -821,15 +945,24 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
             if read.is_empty() {
                 continue;
             }
-            let key = (b, read);
-            if !both.contains_key(&key) {
-                let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
-                let ran = (steps > 0).then(|| run(&mut m, &base, &format!("{ta}{tb}")));
-                steps = steps.saturating_sub(m.out.tex_steps().max(1));
-                both.insert(key.clone(), ran);
+            if !both.contains_key(&(b, read.clone())) {
+                due.push((r.steps + runs[a].as_ref().map_or(0, |r| r.steps), a, b));
+                both.insert((b, read.clone()), None);
             }
-            after.insert((a, b), key.1);
+            after.insert((a, b), read);
         }
+    }
+    // The cheapest first, so the steps try the most pairs. A part is left for the statements below.
+    due.sort_unstable();
+    let keep = if acted.iter().any(|a| a.len() > 1) { purse.left / 4 } else { 0 };
+    for (_, a, b) in due {
+        let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
+        if purse.left <= keep {
+            break;
+        }
+        let ran = run(&mut m, &format!("{ta}{tb}"), purse.probe).0;
+        purse.pay(&ran);
+        both.insert((b, after[&(a, b)].clone()), Some(ran).filter(|r| !r.cut));
     }
     let ran = |a: usize, b: usize| after.get(&(a, b)).map(|read| &both[&(b, read.clone())]);
     for &(a, b) in after.keys() {
@@ -858,25 +991,27 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
                     continue;
                 }
                 // The first option's run does not read the second's state, nor the other way round: as alone.
-                if reads(ran_a, db).is_empty() && reads(ran_b, da).is_empty() {
+                let statement = &statements[at];
+                if statement.reads(ran_a, db).is_empty() && statement.reads(ran_b, da).is_empty() {
                     continue;
                 }
                 let mut state = da.clone();
                 state.extend(db.iter().map(|(s, v)| (*s, v.clone())));
-                let mut read = reads(ran_a, &state);
-                read.extend(reads(ran_b, &state));
+                let mut read = statement.reads(ran_a, &state);
+                read.extend(statement.reads(ran_b, &state));
                 read.sort();
                 read.dedup();
                 let key = (at, read);
                 if !met.contains_key(&key) {
                     let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
-                    let ran = (steps > 0).then(|| {
-                        run(&mut m, &base, &format!("{ta}{tb}"));
-                        let from = (m.env.snapshot(), base.1.clone());
-                        Rc::new(run_tokens(&mut m, &from, statements[at].body.clone(), false))
+                    let ran = (purse.left > 0).then(|| {
+                        let (both, from) = run(&mut m, &format!("{ta}{tb}"), purse.probe);
+                        purse.pay(&both);
+                        let ran = statement.run(&mut m, Some(&from), purse.probe).0;
+                        purse.pay(&ran);
+                        Some(Rc::new(ran)).filter(|r| !both.cut && !r.cut)
                     });
-                    steps = steps.saturating_sub(m.out.tex_steps().max(1));
-                    met.insert(key.clone(), ran);
+                    met.insert(key.clone(), ran.flatten());
                 }
                 let Some(ran) = &met[&key] else {
                     out.untried[a].insert(b);
@@ -884,7 +1019,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
                     continue;
                 };
                 let known = |e: &String| [ran_a, ran_b].iter().any(|r| r.errors.contains_key(e));
-                let known = |e: &String| known(e) || statements[at].alone.errors.contains_key(e);
+                let known = |e: &String| known(e) || statement.alone.errors.contains_key(e);
                 let mut new = ran.errors.iter().filter(|(e, _)| !known(e)).peekable();
                 if new.peek().is_some() {
                     let list = if new.any(|(_, sure)| *sure) { &mut out.excludes } else { &mut out.may_exclude };
@@ -943,6 +1078,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key]) -> Effects {
         members.iter().for_each(|&i| out.group_of[i].push(g));
         out.groups.push((names, members));
     }
+    *steps = purse.left;
     out
 }
 
@@ -951,46 +1087,73 @@ fn of_option(keys: &[Key], by_id: &BTreeMap<&str, usize>, k: &Key) -> bool {
     by_id.get(k.parent.as_str()).is_some_and(|&p| keys[p].kind == "option")
 }
 
-/// What `ran` read, before it wrote it, of the state `delta`.
-fn reads(ran: &Run, delta: &Footprint) -> Vec<(Sym, String)> {
-    ran.touched.reads.iter().filter_map(|(s, _)| Some((*s, delta.get(s)?.clone()))).collect()
-}
-
 /// A statement of the package's file, or what it left to run at `\begin{document}` (`hook`).
 struct Statement {
     body: Vec<Token>,
     hook: bool,
+    /// The names its lines were the first to define: undefined when it runs, as at the load, where
+    /// `\newcommand` refuses a name that is taken.
+    makes: Vec<Sym>,
     /// What it does run again without any option.
     alone: Run,
 }
 
+impl Statement {
+    /// What it does run again from `from`, or where the document began, and where it ends.
+    fn run<'c>(&self, m: &mut Machine<'c>, from: Option<&Machine<'c>>, steps: u64) -> (Run, Machine<'c>) {
+        again(m, from, &self.body, &self.makes, steps)
+    }
+
+    /// What its run `ran` read, before it wrote it, of the state `delta`.
+    fn reads(&self, ran: &Run, delta: &Footprint) -> Vec<(Sym, String)> {
+        let read = ran.touched.reads.iter().filter(|(s, _)| !self.makes.contains(s));
+        read.filter_map(|(s, _)| Some((*s, delta.get(s)?.clone()))).collect()
+    }
+}
+
+/// A run of `body` where `makes` are still undefined.
+fn again<'c>(
+    m: &mut Machine<'c>,
+    from: Option<&Machine<'c>>,
+    body: &[Token],
+    makes: &[Sym],
+    steps: u64,
+) -> (Run, Machine<'c>) {
+    let mut from = from.unwrap_or(&*m).beside();
+    for s in makes {
+        from.env.set(*s, crate::engine::env::Binding::builtin(Meaning::Undefined), true);
+    }
+    run_tokens(m, Some(&from), body.to_vec(), false, steps)
+}
+
 /// The statements of `package`'s own file: from a command that starts a line outside every group and
-/// conditional to the next. Each runs with the package current and its `\AtEndOfPackage` code after it.
-fn statements(m: &mut Machine, base: &State, analysis: &Analysis, package: &str) -> Vec<Statement> {
+/// conditional to the next. Each runs with the package current and its `\AtEndOfPackage` code after it, all
+/// of them within what `purse` holds beyond `keep`.
+fn statements(m: &mut Machine, purse: &mut Purse, keep: u64, analysis: &Analysis, package: &str) -> Vec<Statement> {
     use crate::engine::builtins::Primitive;
     use crate::engine::tex::{Catcode, Tok};
     let load = analysis.facts.loads.iter().find(|l| stem(&l.name) == package && l.path.is_some());
     let Some(load) = load else { return Vec::new() };
     let path = load.path.as_deref().unwrap_or_default();
     let Ok(text) = crate::project::overlay::read_to_string(std::path::Path::new(path)) else { return Vec::new() };
-    let (mut cats, mut expl) = (base.1.clone(), None::<crate::engine::tex::CatcodeTable>);
-    cats.set('@', Catcode::Letter);
-    let mut bodies: Vec<Vec<Token>> = Vec::new();
-    let mut open: Vec<Token> = Vec::new();
+    let (cats, mut expl) = ((*m.catcodes).clone(), None::<crate::engine::tex::CatcodeTable>);
+    // each with the line it starts on
+    let mut bodies: Vec<(u32, Vec<Token>)> = Vec::new();
+    let (mut start, mut open): (u32, Vec<Token>) = (1, Vec::new());
     // groups and conditionals open
     let (mut depth, mut ended) = (0i32, false);
-    for line in text.lines() {
+    for (line, at) in text.lines().zip(1..) {
         *m.catcodes = expl.clone().unwrap_or_else(|| cats.clone());
         // expl3 reads the end of a line as a space, which it ignores
         let tokens = m.tokenize(&format!("{line}{}\n", if expl.is_some() { "%" } else { "" }));
         if depth <= 0 && matches!(tokens.first().map(|t| t.tok), Some(Tok::Cs(_))) && !open.is_empty() {
-            bodies.push(std::mem::take(&mut open));
-            depth = 0;
+            bodies.push((start, std::mem::take(&mut open)));
+            (start, depth) = (at, 0);
         }
         let mut before = None;
         for t in tokens {
             let sym = if let Tok::Cs(s) = t.tok { Some(s) } else { None };
-            let prim = |s: Option<Sym>| s.and_then(|s| base.0.meaning(s).prim());
+            let prim = |s: Option<Sym>| s.and_then(|s| m.env.meaning(s).prim());
             // `\newif\ifx`, `\let\ifx\iftrue`: a name given, not a test
             let named = matches!(prim(before), Some(Primitive::Let { .. } | Primitive::Def { .. }))
                 || before.is_some_and(|b| m.out.interner.name(b).starts_with("newif"));
@@ -1024,19 +1187,34 @@ fn statements(m: &mut Machine, base: &State, analysis: &Analysis, package: &str)
             break;
         }
     }
-    bodies.push(open);
+    bodies.push((start, open));
     *m.catcodes = cats;
+    // the names the file was the first to define, by the line of its statement
+    let mut met = BTreeSet::new();
+    let mut makes: BTreeMap<u32, Vec<Sym>> = BTreeMap::new();
+    for d in analysis.facts.defs.iter().filter(|d| met.insert(d.name)).filter(|d| Some(d.span.file) == load.file) {
+        let at = bodies.partition_point(|(start, _)| *start <= d.span.line).saturating_sub(1);
+        makes.entry(bodies[at].0).or_default().push(d.name);
+    }
     let file =
         format!("{package}.{}", if load.kind == crate::engine::builtins::LoadKind::Class { "cls" } else { "sty" });
     let (name, ext) = file.rsplit_once('.').expect("a file has an extension");
     let before = m.tokenize(&format!("\\def\\@currname{{{name}}}\\def\\@currext{{{ext}}}"));
     let after = m.tokenize(&format!("\\ifcsname {file}-h@@k\\endcsname\\csname {file}-h@@k\\endcsname\\fi"));
     let hook = m.tokenize("\\ifcsname UseHook\\endcsname\\UseHook{begindocument}\\else\\@begindocumenthook\\fi");
-    let whole = |body: Vec<Token>| (before.iter().copied().chain(body).chain(after.iter().copied()).collect(), false);
-    let bodies: Vec<(Vec<Token>, bool)> =
-        bodies.into_iter().filter(|b| b.len() > 1).map(whole).chain([(hook, true)]).collect();
-    let run =
-        |(body, hook): (Vec<Token>, bool)| Statement { alone: run_tokens(m, base, body.clone(), false), body, hook };
+    let whole = |(start, body): (u32, Vec<Token>)| {
+        let body = before.iter().copied().chain(body).chain(after.iter().copied()).collect();
+        (body, false, makes.get(&start).cloned().unwrap_or_default())
+    };
+    let bodies: Vec<(Vec<Token>, bool, Vec<Sym>)> =
+        bodies.into_iter().filter(|b| b.1.len() > 1).map(whole).chain([(hook, true, Vec::new())]).collect();
+    let mut waiting = bodies.len();
+    let run = |(body, hook, makes): (Vec<Token>, bool, Vec<Sym>)| {
+        let alone = again(m, None, &body, &makes, purse.share(keep, waiting)).0;
+        purse.pay(&alone);
+        waiting -= 1;
+        Statement { alone, body, hook, makes }
+    };
     bodies.into_iter().map(run).collect()
 }
 
@@ -1071,33 +1249,47 @@ impl Effects {
             group_of: vec![Vec::new(); n],
             governs: vec![Vec::new(); n],
             untried: vec![BTreeSet::new(); n],
+            unread: vec![0; n],
+            cut: vec![None; n],
         }
     }
 }
 
-/// What running `text` from `base` did. It runs as the body of a macro, where [`VALUE`] stands for
-/// the machine's own unknown text: a word of letters and digits, as a user writes one.
-fn run(m: &mut Machine, base: &State, text: &str) -> Run {
-    use crate::engine::tex::{Catcode, TextClass, Tok};
-    *m.catcodes = base.1.clone();
-    m.catcodes.set('@', Catcode::Letter);
+/// What running `text` where the document began did, and where it ends. It runs as the body of a macro, where
+/// [`VALUE`] stands for the machine's own unknown text: a word of letters and digits, as a user writes one.
+fn run<'c>(m: &mut Machine<'c>, text: &str, steps: u64) -> (Run, Machine<'c>) {
+    let body = body(m, text);
+    run_tokens(m, None, body, text.contains(VALUE), steps)
+}
+
+/// `text` as tokens, with unknown text for [`VALUE`].
+fn body(m: &mut Machine, text: &str) -> Vec<Token> {
+    use crate::engine::tex::{TextClass, Tok};
     let value = m.out.interner.intern(VALUE);
     let word = TextClass(TextClass::LETTER.0 | TextClass::DIGIT.0);
-    let body: Vec<Token> = (m.tokenize(text).into_iter())
+    (m.tokenize(text).into_iter())
         .map(|t| match t.tok == Tok::Cs(value) {
             true => m.unknown_text(crate::analysis::machine::Unk::Class(word, true, None, &[]), t.span),
             false => t,
         })
-        .collect();
-    run_tokens(m, base, body, text.contains(VALUE))
+        .collect()
 }
 
-/// What running `body` from `base` did, `guessed` where it holds unknown text.
-fn run_tokens(m: &mut Machine, base: &State, body: Vec<Token>, guessed: bool) -> Run {
-    (m.env, *m.catcodes) = (base.0.snapshot(), base.1.clone());
-    m.out.facts.raised.clear();
-    m.catcodes.set('@', crate::engine::tex::Catcode::Letter);
-    let call = m.out.interner.intern("satexfm@run");
+/// What running `body` for at most `steps` steps from `from`, or where the document began (`m`), did, and the
+/// machine at its end. `guessed` where `body` holds unknown text. It runs on a copy, so nothing hangs on what
+/// ran before it: `m` stays where it is and learns only the names met, which every copy then shares.
+fn run_tokens<'c>(
+    m: &mut Machine<'c>,
+    from: Option<&Machine<'c>>,
+    body: Vec<Token>,
+    guessed: bool,
+    steps: u64,
+) -> (Run, Machine<'c>) {
+    let names = m.out.interner.clone();
+    let mut on = from.unwrap_or(&*m).beside();
+    on.out.interner = names;
+    on.out.facts.raised.clear();
+    let call = on.out.interner.intern("satexfm@run");
     let mac = MacroDef {
         parameter_text: Default::default(),
         arg_spec: None,
@@ -1106,13 +1298,21 @@ fn run_tokens(m: &mut Machine, base: &State, body: Vec<Token>, guessed: bool) ->
         outer: false,
         protected: false,
     };
-    m.env.set(call, crate::engine::env::Binding::builtin(Meaning::Macro(Rc::new(mac))), true);
+    on.env.set(call, crate::engine::env::Binding::builtin(Meaning::Macro(Rc::new(mac))), true);
     let (loads, gaps, approximations) =
-        (m.out.facts.loads.len(), m.out.facts.diagnostics.len(), m.scratch.approximations);
-    m.env.watch_reset();
-    m.env.watch_begin();
-    m.run_line_budget("\\satexfm@run", m.cfg.limits.probe_steps);
-    let touched = m.env.watch_end();
+        (on.out.facts.loads.len(), on.out.facts.diagnostics.len(), on.scratch.approximations);
+    on.env.watch_reset();
+    on.env.watch_begin();
+    // `\RequirePackage{x}` looks ahead for its date: with no token to compare it would never load
+    on.run_line_budget("\\satexfm@run\\relax", steps);
+    let touched = on.env.watch_end();
+    m.out.interner = on.out.interner.clone();
+    let done = done(&on, touched, (loads, gaps, approximations), guessed);
+    (done, on)
+}
+
+/// What the run that ended in `m` did, since the counts `(loads, gaps, approximations)`.
+fn done(m: &Machine, touched: Touched, (loads, gaps, approximations): (usize, usize, u64), guessed: bool) -> Run {
     let gap =
         m.out.facts.diagnostics[gaps..].iter().any(|d| d.severity == crate::analysis::facts::Severity::Unsupported);
     // a write to a name built of unknown text may have been to any name
@@ -1142,7 +1342,7 @@ fn run_tokens(m: &mut Machine, base: &State, body: Vec<Token>, guessed: bool) ->
         *errors.entry(shown(e.text.split("\n\n").next().unwrap_or_default())).or_default() |= e.certain;
     }
     let loads = m.out.facts.loads[loads..].iter().map(|l| l.name.clone()).collect();
-    Run { touched, held, errors, loads, how }
+    Run { touched, held, errors, loads, how, cut: m.out.exhausted, steps: m.out.steps }
 }
 
 /// `text` with what the machine does not know shown as `…`.
