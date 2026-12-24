@@ -17,7 +17,7 @@ use mlua::{
 };
 
 use crate::analysis::machine::Machine;
-use crate::engine::builtins::{LoadKind, Primitive};
+use crate::engine::builtins::{LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Tok, Token};
 use crate::engine::value::Value;
 use crate::util::digest::Digest;
@@ -338,6 +338,24 @@ pub(super) struct Run<'r, 'a> {
     put: Vec<Token>,
 }
 
+impl<'r, 'a> Run<'r, 'a> {
+    fn new(m: &'r mut Machine<'a>, span: Span) -> Self {
+        Run {
+            m,
+            span,
+            out: Vec::new(),
+            files: Vec::new(),
+            stopped: Vec::new(),
+            captured: Vec::new(),
+            log: Vec::new(),
+            calls: Vec::new(),
+            digest: Digest::new(),
+            at: None,
+            put: Vec::new(),
+        }
+    }
+}
+
 enum Pending {
     Print(Print),
     Tokens(Vec<Token>),
@@ -360,6 +378,8 @@ const OPS: &[(&str, Op)] = &[
     ("satex.read_file", read_file),
     ("satex.random", random),
     ("satex.getenv", getenv),
+    ("satex.program", program),
+    ("satex.file", file),
     ("token.scan_string", scan_string),
     ("token.scan_argument", scan_argument),
     ("token.scan_int", scan_int),
@@ -725,19 +745,7 @@ fn enter(
     let mut spoiled = false;
     m.lua.depth += 1;
     let outcomes = m.cfg.lua.outcomes;
-    let run = RefCell::new(Run {
-        m,
-        span,
-        out: Vec::new(),
-        files: Vec::new(),
-        stopped: Vec::new(),
-        captured: Vec::new(),
-        log: Vec::new(),
-        calls: Vec::new(),
-        digest: Digest::new(),
-        at: None,
-        put: Vec::new(),
-    });
+    let run = RefCell::new(Run::new(m, span));
     // The texts of the runs per outcome, where the first run stopped at a test of an unknown.
     let mut texts: Vec<(Vec<Pending>, Vec<Token>)> = Vec::new();
     let result = lua.scope(|scope| {
@@ -752,7 +760,10 @@ fn enter(
             };
             match again {
                 Some(Some(result)) => return Ok(result),
-                Some(None) if !AFTER_CHOICE.contains(name) => return unknown(lua),
+                Some(None) if !AFTER_CHOICE.contains(name) => {
+                    deed(&mut run.borrow_mut(), lua, name, &args);
+                    return unknown(lua);
+                }
                 _ => {}
             }
             if again.is_some() {
@@ -2024,6 +2035,106 @@ fn getenv<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
 
 // ---- files -------------------------------------------------------------
 
+/// Where Lua's running call comes from: the innermost line of a file of the project, else the chunk's `\directlua`.
+fn called_at(run: &Run, lua: &State) -> Span {
+    let place = |level| {
+        lua.inspect_stack(level, |d| {
+            let path = d.source().source.and_then(|s| s.strip_prefix('@').map(str::to_string));
+            path.zip(d.current_line())
+        })
+    };
+    let own = |(path, line): (String, usize)| {
+        let file = run.m.out.files.iter().position(|f| f.path == path)? as crate::engine::tex::FileId;
+        run.m.out.project_file(file).then(|| Span::new(file, line as u32, 1))
+    };
+    (0..).map_while(place).flatten().find_map(own).unwrap_or(run.span)
+}
+
+/// A word of a command, or a file name, the run does not know.
+const UNNAMED: char = '…';
+
+/// Records what a call of `satex.program` or `satex.file` asks for: the function's Lua name, then the command or file.
+fn deed(run: &mut Run, lua: &State, op: &str, args: &MultiValue) -> Option<(String, String, Span)> {
+    let kind = match op {
+        "satex.program" => OccKind::ShellEscape,
+        "satex.file" => OccKind::Lua,
+        _ => return None,
+    };
+    let word = |v: &LV| match v {
+        LV::String(s) => s.to_string_lossy(),
+        LV::Integer(n) => n.to_string(),
+        _ => UNNAMED.to_string(),
+    };
+    let how = word(&arg(args, 0));
+    // `os.spawn` and `os.exec` take the words of the command apart
+    let what = match arg(args, 1) {
+        LV::Table(t) => t
+            .sequence_values::<LV>()
+            .map(|v| v.map_or_else(|_| String::new(), |v| word(&v)))
+            .collect::<Vec<_>>()
+            .join(" "),
+        v => word(&v),
+    };
+    let span = called_at(run, lua);
+    // One outcome of a test of an unknown value: only some runs get here.
+    let certain = run.at.is_none() && run.m.exact();
+    let context = crate::analysis::observe::OccContext { certain, ..run.m.occurrence_context() };
+    run.m.occurrence_in(kind, what.clone(), Some(how.clone()), span, &context);
+    Some((how, what, span))
+}
+
+/// `satex.program(function, command)`: Lua runs a program, or loads native code.
+fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let mut run = run.borrow_mut();
+    if let Some((_, command, _)) = deed(&mut run, lua, "satex.program", &args) {
+        run.m.run_shell(&command);
+    }
+    ret(lua, ())
+}
+
+/// `satex.file(function, name)`: Lua writes, moves or removes a file, which holds unknown text from here on. Whether a
+/// file opened so is surely there to write: not one TeX Live may refuse (`openout_any`), nor in a missing folder.
+fn file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let mut run = run.borrow_mut();
+    let Some((_, name, _)) = deed(&mut run, lua, "satex.file", &args) else { return unknown(lua) };
+    if name.contains(UNNAMED) {
+        return unknown(lua);
+    }
+    run.m.lua_wrote(&name);
+    let path = std::path::Path::new(&name);
+    let hidden = path.file_name().is_none_or(|f| f.to_string_lossy().starts_with('.'));
+    let up = path.is_absolute() || path.components().any(|c| c == std::path::Component::ParentDir);
+    #[allow(clippy::disallowed_methods)] // a folder is no read of a file
+    let there = crate::project::paths::dir_of(&run.m.base().join(path)).is_dir();
+    ret(lua, !hidden && !up && there)
+}
+
+/// What the `\latelua` chunk `code` of the document would hand to programs or do to files, run for those facts alone in a
+/// state of its own: it runs at shipout, on whatever the state is then.
+pub(super) fn late(m: &mut Machine, code: &str, span: Span) {
+    if !m.cfg.lua.run {
+        return;
+    }
+    let memory = (m.cfg.limits.memory.as_u64() / 4).min(m.cfg.lua.memory.as_u64());
+    let Ok(lua) = new_state(memory, m.cfg.lua.steps) else { return };
+    let run = RefCell::new(Run::new(m, span));
+    let _ = lua.scope(|scope| {
+        let d = scope.create_function(|lua, mut args: MultiValue| {
+            let k = args.pop_front().and_then(|k| k.as_i64()).and_then(|k| usize::try_from(k).ok());
+            let name = k.and_then(|k| OPS.get(k)).map_or("", |(name, _)| name);
+            deed(&mut run.borrow_mut(), lua, name, &args).map_or_else(|| unknown(lua), |_| ret(lua, false))
+        })?;
+        if let Some(shared) = lua.app_data_ref::<Shared>() {
+            shared.dispatch.borrow_mut().push(d);
+        }
+        let result = lua.load(code).set_mode(ChunkMode::Text).exec();
+        if let Some(shared) = lua.app_data_ref::<Shared>() {
+            shared.dispatch.borrow_mut().pop();
+        }
+        result
+    });
+}
+
 /// `kpse.find_file(name, format)`: the path satex's resolver finds, as the run names it. The
 /// run's directory is the document's: a file there is named from there, as every path the
 /// code then hands back is read ([`attributes`]).
@@ -2123,7 +2234,14 @@ fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             .filter(|found| found.canonicalize().ok() == given.canonicalize().ok()),
         _ => known(lua, run.m.find_input(&name))?,
     };
-    let Some(path) = path else { return ret(lua, (LV::Nil, format!("{name}: No such file or directory"))) };
+    let Some(path) = path else {
+        // One the resolver does not name is there all the same: noted as read, what it holds not looked at.
+        if given.is_absolute() && crate::project::overlay::is_file(given) {
+            run.m.note_found(given);
+            return unknown(lua);
+        }
+        return ret(lua, (LV::Nil, format!("{name}: No such file or directory")));
+    };
     match crate::project::overlay::len(&path) {
         Some(len) if len <= run.m.cfg.lua.memory.as_u64() / 4 => {}
         _ => return unknown(lua),

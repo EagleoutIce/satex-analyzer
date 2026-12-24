@@ -78,6 +78,8 @@ impl Operator {
 enum Lexeme {
     Name(String),
     Word(String),
+    /// A string, `(…)` or `<…>`, as text.
+    Text(String),
     Other,
     DictOpen,
     DictClose,
@@ -87,6 +89,25 @@ enum Lexeme {
 
 fn is_delimiter(c: char) -> bool {
     c.is_whitespace() || "()<>[]{}/%".contains(c)
+}
+
+fn hex(c: char) -> Option<u8> {
+    c.to_digit(16).map(|d| d as u8)
+}
+
+fn push(bytes: &mut Vec<u8>, c: char) {
+    bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+}
+
+/// The text of a string's bytes: UTF-16 after its mark (§ 7.9.2.2), else as they are.
+fn string(bytes: &[u8]) -> String {
+    match bytes.strip_prefix(b"\xFE\xFF") {
+        Some(wide) => {
+            let units: Vec<u16> = wide.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            String::from_utf16_lossy(&units)
+        }
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 fn lex(text: &str) -> Vec<Lexeme> {
@@ -103,35 +124,45 @@ fn lex(text: &str) -> Vec<Lexeme> {
                 }
             }
             '(' => {
-                let mut depth = 1;
+                let (mut depth, mut bytes) = (1, Vec::new());
                 while let Some(c) = chars.next() {
                     match c {
-                        '\\' => {
-                            chars.next();
+                        '\\' => match chars.next() {
+                            Some(d @ '0'..='7') => {
+                                let mut code = d as u32 - 48;
+                                for _ in 0..2 {
+                                    let Some(d) = chars.next_if(|c| ('0'..='7').contains(c)) else { break };
+                                    code = code * 8 + (d as u32 - 48);
+                                }
+                                bytes.push(code as u8);
+                            }
+                            Some(c) => push(&mut bytes, c),
+                            None => {}
+                        },
+                        '(' => {
+                            depth += 1;
+                            push(&mut bytes, c);
                         }
-                        '(' => depth += 1,
                         ')' => {
                             depth -= 1;
                             if depth == 0 {
                                 break;
                             }
+                            push(&mut bytes, c);
                         }
-                        _ => {}
+                        c => push(&mut bytes, c),
                     }
                 }
-                out.push(Lexeme::Other);
+                out.push(Lexeme::Text(string(&bytes)));
             }
             '<' if chars.peek() == Some(&'<') => {
                 chars.next();
                 out.push(Lexeme::DictOpen);
             }
             '<' => {
-                for c in chars.by_ref() {
-                    if c == '>' {
-                        break;
-                    }
-                }
-                out.push(Lexeme::Other);
+                let digits: Vec<u8> = chars.by_ref().take_while(|c| *c != '>').filter_map(hex).collect();
+                let bytes: Vec<u8> = digits.chunks(2).map(|d| d[0] << 4 | d.get(1).copied().unwrap_or(0)).collect();
+                out.push(Lexeme::Text(string(&bytes)));
             }
             '>' if chars.peek() == Some(&'>') => {
                 chars.next();
@@ -145,8 +176,16 @@ fn lex(text: &str) -> Vec<Lexeme> {
                     if is_delimiter(c) {
                         break;
                     }
-                    name.push(c);
                     chars.next();
+                    // `#6A` is `j` (§ 7.3.5)
+                    let mut code = chars.clone();
+                    match (c, code.next().and_then(hex), code.next().and_then(hex)) {
+                        ('#', Some(high), Some(low)) => {
+                            name.push(char::from(high << 4 | low));
+                            chars = code;
+                        }
+                        _ => name.push(c),
+                    }
                 }
                 out.push(Lexeme::Name(name));
             }
@@ -163,6 +202,83 @@ fn lex(text: &str) -> Vec<Lexeme> {
                 out.push(Lexeme::Word(word));
             }
         }
+    }
+    out
+}
+
+/// What a PDF does beyond showing pages, jumping in itself and opening web pages (PDF 32000, § 12.6.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Starts a program or opens a file with its program.
+    Launch(String),
+    JavaScript,
+    /// Sends form fields to an address.
+    Submit(String),
+    /// Reads form fields from a file.
+    Import(String),
+    /// Opens a file of the reader's machine, or one on another machine by its path.
+    Open(String),
+    /// Holds a file, by its name.
+    Embeds(String),
+}
+
+/// What the dictionary around `at` holds, all of `lexemes` where none is.
+fn dictionary(lexemes: &[Lexeme], at: usize) -> &[Lexeme] {
+    let edge = |from: Vec<usize>, outer: Lexeme, inner: Lexeme| {
+        let mut depth = 0usize;
+        from.into_iter().find(|&i| {
+            let found = lexemes[i] == outer && depth == 0;
+            if lexemes[i] == inner {
+                depth += 1;
+            } else if lexemes[i] == outer {
+                depth = depth.saturating_sub(1);
+            }
+            found
+        })
+    };
+    let start = edge((0..at).rev().collect(), Lexeme::DictOpen, Lexeme::DictClose).unwrap_or(0);
+    let end = edge((at..lexemes.len()).collect(), Lexeme::DictClose, Lexeme::DictOpen).unwrap_or(lexemes.len());
+    &lexemes[start..end]
+}
+
+/// The actions in the PDF object, annotation or pdfmark `object`, in order.
+pub fn actions(object: &str) -> Vec<Action> {
+    let lexemes = lex(object);
+    // the text of one of `keys` in the dictionary around `at`, a file specification in it included
+    let text_of = |at: usize, keys: &[&str]| {
+        let pairs = dictionary(&lexemes, at).windows(2).find_map(|pair| match pair {
+            [Lexeme::Name(key), Lexeme::Text(text)] if keys.contains(&key.as_str()) => Some(text.clone()),
+            _ => None,
+        });
+        pairs.unwrap_or_default()
+    };
+    // a path from the root, a share, a `file:` address
+    let local = |target: &str| {
+        let start = target.trim_start().to_ascii_lowercase();
+        start.starts_with("file:") || start.starts_with("\\\\")
+    };
+    let mut out = Vec::new();
+    for (at, pair) in lexemes.windows(2).enumerate() {
+        let [Lexeme::Name(key), Lexeme::Name(kind)] = pair else { continue };
+        let action = match (key.as_str(), kind.as_str()) {
+            ("Type", "Filespec") if lexemes.iter().any(|l| matches!(l, Lexeme::Name(n) if n == "EF")) => {
+                Action::Embeds(text_of(at, &["F", "UF"]))
+            }
+            ("S" | "Subtype" | "Action", "Launch") => Action::Launch(text_of(at, &["F", "UF", "File", "Unix"])),
+            ("S" | "Subtype" | "Action", "JavaScript") => Action::JavaScript,
+            ("S" | "Subtype" | "Action", "SubmitForm") => Action::Submit(text_of(at, &["F", "UF", "URL"])),
+            ("S" | "Subtype" | "Action", "ImportData") => Action::Import(text_of(at, &["F", "UF"])),
+            ("S" | "Subtype" | "Action", "URI") => match text_of(at, &["URI"]) {
+                target if local(&target) => Action::Open(target),
+                _ => continue,
+            },
+            ("S" | "Subtype" | "Action", "GoToR" | "GoToE") => match text_of(at, &["F", "UF", "File"]) {
+                target if local(&target) || target.starts_with('/') => Action::Open(target),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        out.push(action);
     }
     out
 }

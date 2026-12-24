@@ -364,6 +364,13 @@ impl Machine<'_> {
         let stream = self.scan_stream(by, Names::Stream, span);
         self.read_equals();
         let name = self.read_file_name();
+        // web2c's pipe: the stream gives what the program prints, unless this build refuses to run it.
+        if let Some(command) = name.strip_prefix('|') {
+            return match self.program(command, "|", span) {
+                true => self.unknown_stream(stream),
+                false => self.set_stream(stream, None),
+            };
+        }
         let base = self.base().to_path_buf();
         self.early_tool_file(&name);
         // A file this run wrote is read as written (tex.web § 537), as `\input` does.

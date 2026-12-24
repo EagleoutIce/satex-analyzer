@@ -41,7 +41,7 @@ impl Lua {
     }
 }
 
-pub(crate) use run::in_step;
+pub(crate) use run::{UNREAD, in_step};
 
 /// A job's fresh Lua state, as LuaTeX starts one after a format, whose registers it finds.
 pub fn fresh(m: &mut Machine) {
@@ -77,6 +77,9 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             if late {
                 for module in &Chunk::read(&code).modules {
                     load(m, module, span);
+                }
+                if m.own_file(span.file) {
+                    run::late(m, &code, span);
                 }
                 return;
             }

@@ -157,7 +157,66 @@ page than intended, so it is unsafe.",
         engines: &[],
         run: moved_link,
     },
+    Rule {
+        code: "misleading-link",
+        since: "0.2.11",
+        category: Category::Security,
+        severity: Severity::Warning,
+        summary: "link that names another host than it opens",
+        explanation: "\
+The reader sees `www.example.org` and a click opens another host:
+`\\href{https://evil.example/}{www.example.org}`.  Reported where the shown text is an
+address by itself.  A subdomain is the same host, and `www.` counts for nothing.
+
+Fix by showing the address the link opens, or a text that is no address.",
+        references: &[Ref { source: Source::Hyperref, at: "§4.1" }],
+        fixes: &[],
+        engines: &[],
+        run: misleading_link,
+    },
 ];
+
+/// The host `text` shows a reader, where it is one address: with a scheme, `www.`, a path, or an ending `like` has too.
+fn shown_host(text: &str, like: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.contains(|c: char| c.is_whitespace() || c == '@' || c == '\\') {
+        return None;
+    }
+    if text.contains("://") {
+        return net::host(text);
+    }
+    let host = net::host(&format!("x://{text}"))?;
+    let labels: Vec<&str> = host.split('.').collect();
+    let plain = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-');
+    let ending = labels.last().filter(|_| labels.len() > 1 && labels.iter().all(plain))?;
+    // RFC 920's domains, which no file ending is like
+    let common = ["com", "org", "net", "edu", "gov"].contains(ending) || like.rsplit('.').next() == Some(*ending);
+    (common || labels[0] == "www").then_some(host)
+}
+
+fn misleading_link(report: &mut Report) {
+    let sources = report.edits().sources;
+    for w in written(report).into_iter().filter(|w| !w.doi && w.command != "url") {
+        let Some(source) = sources.get(&w.path) else { continue };
+        let Some((from, to)) = bibdb::argument(source.body(), w.to + 1) else { continue };
+        let Some(target) = net::host(&w.link()) else { continue };
+        // the text inside `\texttt{…}` and its like
+        let shown = joined(&source.body()[from + 1..to]);
+        let mut shown = shown.trim();
+        while let Some((_, inner)) = shown.strip_prefix('\\').and_then(|s| s.strip_suffix('}')?.split_once('{')) {
+            shown = inner.trim();
+        }
+        let shown = unescaped(shown);
+        let Some(host) = shown_host(&shown, &target) else { continue };
+        let bare = |h: &str| h.strip_prefix("www.").unwrap_or(h).to_string();
+        let (a, b) = (bare(&host), bare(&target));
+        let below = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
+        if !below(&a, &b) && !below(&b, &a) {
+            let message = format!("the link reads `{host}` and opens `{target}`");
+            report.add(w.span, &w.command, message, Some(format!("show `{target}`, or correct the link")));
+        }
+    }
+}
 
 /// A link written in the document: the call, the argument's bytes in its file, the text.
 struct Written {
@@ -188,6 +247,11 @@ impl Written {
         let (start, end) = (source.pos(self.from), source.pos(self.to));
         Some(vec![Edit { path: self.path.clone(), start, end, replacement: text.into() }])
     }
+}
+
+/// Every address the document's own calls link, with its call.
+pub(super) fn addresses(report: &Report) -> Vec<(Span, String)> {
+    written(report).into_iter().map(|w| (w.span, w.raw)).collect()
 }
 
 /// The links of the calls `lints.links` names, in the document's own files.

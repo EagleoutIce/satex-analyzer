@@ -1904,6 +1904,17 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
     record_pdf(m, &payload, detail, span);
 }
 
+/// A link's action, an annotation or catalog entries: kept where an action in it does more than jump or open a web
+/// page ([`crate::plugins::pdf::actions`]).
+pub(crate) fn pdf_action(m: &mut Machine, payload: &[Token], span: Span) {
+    let expanded = m.expand_tokens(payload.into());
+    let text = crate::engine::tex::text_with_groups(&expanded, &m.out.interner);
+    if !crate::plugins::pdf::actions(&text).is_empty() {
+        let at = m.file_call.map_or(span, |(_, at)| at);
+        m.occurrence(OccKind::Pdf, text, Some("action".into()), at);
+    }
+}
+
 fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) {
     // The engine expands the text when it writes it (pdfTeX manual,
     // `\pdfliteral`), which for a literal inside a box is at shipout.

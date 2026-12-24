@@ -840,6 +840,9 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let suggestions = count("info");
 
     let (mut out, mut sources) = (String::new(), Sources::default());
+    if let Some(line) = reaches(&document) {
+        let _ = writeln!(out, "{WARNING}{line}{WARNING:#}\n");
+    }
     for category in ["correctness", "security", "style"] {
         let these: Vec<&Record> =
             document.iter().copied().filter(|r| r.get("category").map(plain).as_deref() == Some(category)).collect();
@@ -884,6 +887,29 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     }
     out.push('\n');
     out
+}
+
+/// What the document does beyond its own project, in one line for who did not write it, counted from the findings.
+fn reaches(findings: &[&Record]) -> Option<String> {
+    let counted = |code: &str, says: &dyn Fn(usize) -> String| {
+        let of = findings.iter().filter(|r| field(r, "code") == code).map(|r| field(r, "name"));
+        match of.collect::<std::collections::BTreeSet<_>>().len() {
+            0 => None,
+            n => Some(says(n)),
+        }
+    };
+    let parts: Vec<String> = [
+        counted("shell-escape", &|n| format!("asks to run {}", plural(n, "program"))),
+        counted("foreign-read", &|n| format!("reads {} outside the project", plural(n, "file"))),
+        counted("runnable-write", &|n| format!("writes {} outside the project or run as code", plural(n, "file"))),
+        counted("build-runs-code", &|n| format!("brings {} with code", plural(n, "build file"))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let (last, first) = parts.split_last()?;
+    let and = if first.is_empty() { "" } else { " and " };
+    Some(format!("this document {}{and}{last}", first.join(", ")))
 }
 
 /// Whether stdout is a terminal: the findings and their summary get the look of the rows.

@@ -20,19 +20,25 @@ pub static RULES: &[Rule] = &[
         severity: Severity::Error,
         summary: "build forbids needed shell escape",
         explanation: "\
-The run reached `\\write18`, which only hands its text to the shell when the
-engine is started with `-shell-escape` (or `-shell-restricted` and a program
-TeX Live allows).  latexmk starts the engine with the command in `$pdflatex`,
+The document runs a program (`\\write18`, a pipe, Lua's `os.execute`) that this build
+refuses.  By default TeX Live runs only the programs of `shell_escape_commands` in
+`texmf.cnf`.  latexmk starts the engine with the command in `$pdflatex`,
 `$lualatex`, `$xelatex` or `$latex`, whichever `$pdf_mode` selects (latexmk(1),
-`$pdf_mode`).  arara's `pdflatex`, `lualatex` and `xelatex` rules take
-`shell: yes` (arara manual, \"The official rules\").
+`$pdf_mode`).
 
-Fix by adding `-shell-escape` to the command, e.g.
-`$pdflatex = 'pdflatex -shell-escape %O %S';`, or
-`set_tex_cmds('-shell-escape %O %S');` for every engine at once.",
+Fix by allowing the programs the document needs and no others.  TeX reads their list
+from the environment, so in the latexmkrc:
+
+    $ENV{'shell_escape_commands'} = 'gnuplot,repstopdf';
+
+`-shell-escape` allows every program: whoever writes a file of the document can then
+run anything as you.  Use it only for a document you trust, when a command needs the
+shell itself (`a | b`, `a > b`).  arara's rules have only that, `shell: yes` (arara
+manual, \"The official rules\").",
         references: &[
             Ref { source: Source::Latexmk, at: "$pdf_mode" },
             Ref { source: Source::Arara, at: "The official rules" },
+            Ref { source: Source::TexLive, at: "shell_escape_commands" },
         ],
         fixes: &[],
         engines: &[],
@@ -46,8 +52,9 @@ Fix by adding `-shell-escape` to the command, e.g.
         summary: "build allows unused shell escape",
         explanation: "\
 `-shell-escape` lets every package and every `.aux` or `.bbl` line the
-document reads run any program as you.  The run reached no `\\write18`, so the
-permission buys nothing and only widens what a hostile input file can do.
+document reads run any program as you.  The document runs none, or only programs
+TeX Live allows without the option, so it buys nothing and only widens what a hostile
+input file can do.
 
 Fix by removing `-shell-escape` from the engine command (or `shell: yes` from
 the arara directive).",
@@ -191,6 +198,30 @@ Fix by adding them to the command, e.g.
         engines: &[],
         run: engine_options,
     },
+    Rule {
+        code: "build-runs-code",
+        since: "0.2.11",
+        category: Category::Security,
+        severity: Severity::Warning,
+        summary: "build file runs code of its own",
+        explanation: "\
+Some files beside a document look like settings and are code for the build.  latexmk runs
+`latexmkrc` and `.latexmkrc` as Perl as soon as it starts, whatever document it is given.
+arara runs the rules an `arararc.yaml` of the project points to.  So building a document you were sent can run a
+program although its `.tex` files are harmless.
+
+Reported once per file, at the first line that does more than set a value, name a file
+ending or start a program of TeX's own (`makeglossaries`, `makeindex`).
+
+Fix by reading the file before you build, or build without it: `latexmk -norc`.",
+        references: &[
+            Ref { source: Source::Latexmk, at: "CONFIGURATION/INITIALIZATION (RC) FILES" },
+            Ref { source: Source::Arara, at: "Configuration file" },
+        ],
+        fixes: &[],
+        engines: &[],
+        run: runs_code,
+    },
 ];
 
 /// One `$name = value;` of a latexmkrc, where it stands.
@@ -215,6 +246,150 @@ struct Latexmkrc {
     /// `set_tex_cmds('…')`: the options every engine command gets.
     tex_cmds: Option<Setting>,
     dependencies: Vec<CustomDependency>,
+}
+
+/// Whether the shell command `text` runs only programs of the TeX installation, or those satex knows as a build's.
+fn tex_command(analysis: &Analysis, text: &str) -> bool {
+    let known = |program: &str| {
+        let own = |path: PathBuf| {
+            let path = path.canonicalize().unwrap_or(path);
+            let real = |root: &PathBuf| root.canonicalize().unwrap_or_else(|_| root.clone());
+            analysis.distribution.roots.iter().any(|root| crate::project::paths::within(&real(root), &path))
+        };
+        program == "internal" // latexmk's own word for a `sub` of the file, whose lines are read too
+            || program_engine(program).is_some()
+            || crate::plugins::tool::Tool::all().any(|tool| tool.as_str() == program)
+            || !program.contains(['/', '\\']) && crate::project::paths::which(program).is_ok_and(own)
+    };
+    let programs = text.split(['|', '&', ';', '\n']).filter_map(|part| {
+        // `VAR=value program`
+        part.split_whitespace().find(|word| !word.contains('=') || word.starts_with("PATH="))
+    });
+    !text.contains(['`', '(']) && programs.into_iter().all(known)
+}
+
+/// Perl's own words for values and conditions, and latexmk's for settings (latexmk(1)): none runs anything.
+const PERL_SETS: &str = "sub my our local if elsif else unless return foreach for in and or not eq ne lt gt le ge x \
+    defined undef push unshift join split lc uc print warn die use strict warnings Cwd cwd getcwd Cwd::cwd Cwd::getcwd \
+    File::Basename fileparse basename dirname pushd popd set_tex_cmds add_cus_dep remove_cus_dep show_cus_dep \
+    ensure_path add_hook rdb_add_generated"; // not prose
+
+/// Whether the Perl line `code` does more than set values: another word than [`PERL_SETS`] and the file's `own`
+/// `sub`s, whose lines are read too, a call by a built name, or backquotes. latexmk's `Run_subst` is a `system`.
+fn perl_runs(analysis: &Analysis, own: &[&str], code: &str) -> bool {
+    let mut chars = code.char_indices().peekable();
+    // The program a call before it takes, and the last character outside strings.
+    let (mut system, mut before) = (false, ' ');
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '`' => return true,
+            '\'' | '"' => {
+                let mut text = String::new();
+                loop {
+                    match chars.next() {
+                        Some((_, d)) if d == c => break,
+                        Some((_, d)) => {
+                            text.push(d);
+                            text.extend(chars.next_if(|_| d == '\\').map(|(_, d)| d));
+                        }
+                        // the next lines are read as code, so the string must end here
+                        None => return true,
+                    }
+                }
+                // `@{[ … ]}` and `${\ … }` run what they hold, `${name}` is a value
+                let block = |part: &str| !part.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+                let runs = |open: &str| text.split(open).skip(1).any(block);
+                if c == '"' && (runs("@{") || runs("${")) || system && !tex_command(analysis, &text) {
+                    return true;
+                }
+                system = false;
+            }
+            c if c.is_alphabetic() || c == '_' => {
+                let mut end = at + c.len_utf8();
+                while let Some((i, d)) = chars.next_if(|(_, d)| d.is_alphanumeric() || *d == '_' || *d == ':') {
+                    end = i + d.len_utf8();
+                }
+                let word = &code[at..end];
+                let rest = code[end..].trim_start();
+                let name = matches!(before, '$' | '@' | '%' | '^')
+                    || rest.starts_with("=>")
+                    || before == '{' && rest.starts_with('}');
+                let named = code[..at].trim_end().ends_with("sub");
+                let test = before == '-' && word.len() == 1; // `-e $file`
+                if matches!(word, "system" | "Run_subst") {
+                    system = true;
+                } else if !(name
+                    || named
+                    || test
+                    || own.contains(&word)
+                    || PERL_SETS.split_whitespace().any(|w| w == word))
+                {
+                    return true;
+                }
+            }
+            // `system($command)`: any program
+            '$' | '@' if system => return true,
+            // a call by a name the line builds: `&$f`, `&{'sys' . 'tem'}`
+            '&' if before != '&' && code[at + 1..].starts_with(['$', '{']) => return true,
+            '>' if before == '-' && code[at + 1..].trim_start().starts_with(['(', '$']) => return true,
+            _ => {}
+        }
+        before = c;
+    }
+    system
+}
+
+/// Whether the setting `s` names a program to run that is not TeX's: an engine or tool command (`%S`, `%O`), or a
+/// `…_cmd`. A viewer is the reader's own choice.
+fn setting_runs(analysis: &Analysis, s: &Setting) -> bool {
+    let command = s.key.ends_with("_cmd")
+        || COMMANDS.iter().any(|(name, _)| *name == s.key)
+        || (s.value.contains("%S") || s.value.contains("%O")) && !s.key.ends_with("previewer");
+    command && !tex_command(analysis, &s.value) || s.key.replace(['\'', '"'], "") == "ENV{PATH}"
+}
+
+fn runs_code(report: &mut Report) {
+    let analysis = report.analysis();
+    let root = &analysis.project.root;
+    let read = |path: &Path| crate::project::overlay::read_to_string(path).ok();
+    let mut found: Vec<(PathBuf, u32, String, &str)> = Vec::new();
+    // the project's own, not the user's `~/.latexmkrc`
+    for rc in latexmkrcs(analysis).iter().filter(|rc| rc.path.parent() == Some(root.as_path())) {
+        let Some(text) = read(&rc.path) else { continue };
+        let options = |s: &Setting| !tex_command(analysis, &format!("latex {}", s.value));
+        let set = |n: u32| {
+            rc.settings.iter().any(|s| s.line == n && setting_runs(analysis, s))
+                || rc.tex_cmds.as_ref().is_some_and(|s| s.line == n && options(s))
+        };
+        let own: Vec<&str> = text
+            .lines()
+            .filter_map(|line| {
+                line.trim_start().strip_prefix("sub ")?.split(|c: char| c != '_' && !c.is_alphanumeric()).next()
+            })
+            .collect();
+        let mut lines = text.lines().zip(1..);
+        if let Some((line, n)) = lines.find(|(line, n)| set(*n) || perl_runs(analysis, &own, perl_code(line))) {
+            found.push((rc.path.clone(), n, line.trim().to_string(), "latexmk runs this line"));
+        }
+    }
+    // the names arara looks for beside the document (its manual, "Configuration file")
+    for name in [".araraconfig.yaml", "araraconfig.yaml", ".arararc.yaml", "arararc.yaml"] {
+        let path = root.join(name);
+        let Some(text) = read(&path) else { continue };
+        if let Some((line, n)) = text.lines().zip(1..).find(|(line, _)| line.trim_start().starts_with("paths:")) {
+            found.push((path, n, line.trim().to_string(), "arara runs the rules this names"));
+        }
+    }
+    for (path, line, code, does) in found {
+        let help = "read the file before you build, or build without it".to_string();
+        report.add_in(
+            &path,
+            line,
+            &file_name(&path),
+            format!("{does}: `{}`", super::correctness::shortened(&code)),
+            Some(help),
+        );
+    }
 }
 
 /// The engine command variables latexmk knows (latexmk(1)), each with the engine it runs.
@@ -293,13 +468,20 @@ impl Latexmkrc {
 /// A Perl line without its comment.  A `#` inside a quoted string is text.
 fn perl_code(line: &str) -> &str {
     let mut quote: Option<char> = None;
+    let mut before = ' ';
     for (at, c) in line.char_indices() {
         match (quote, c) {
+            (Some(_), _) if before == '\\' => {
+                before = ' ';
+                continue;
+            }
             (None, '\'' | '"') => quote = Some(c),
             (Some(open), _) if c == open => quote = None,
-            (None, '#') => return &line[..at],
+            // `$#list` is the last index of a list
+            (None, '#') if before != '$' => return &line[..at],
             _ => {}
         }
+        before = c;
     }
     line
 }
@@ -395,39 +577,99 @@ fn file_name(path: &Path) -> String {
     path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string()
 }
 
+/// The programs a restricted build of this document runs: those the latexmkrc names, else TeX Live's. `None` when
+/// nothing can be asked.
+pub(super) fn restricted(analysis: &Analysis) -> Option<Vec<String>> {
+    let named = latexmkrcs(analysis).iter().find_map(|rc| {
+        let set = |key: &str| rc.setting(&format!("ENV{{{key}}}"));
+        let list = ["'shell_escape_commands'", "\"shell_escape_commands\"", "shell_escape_commands"];
+        list.into_iter().find_map(set).map(|s| s.value.split(',').map(|p| p.trim().to_string()).collect())
+    });
+    named.or_else(|| super::correctness::restricted_commands(analysis.plugins.provider).map(<[String]>::to_vec))
+}
+
+/// What the document hands to the shell.
+struct Programs {
+    /// Each program, once.
+    all: Vec<String>,
+    /// Those a restricted build refuses.
+    refused: Vec<String>,
+    /// Each command is a program and its words, which a restricted build can run once it allows the program.
+    plain: bool,
+}
+
+/// `None` for a document that runs none.
+fn programs(analysis: &Analysis) -> Option<Programs> {
+    let commands: Vec<&str> =
+        analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::ShellEscape).map(|o| o.key.as_str()).collect();
+    if commands.is_empty() {
+        return None;
+    }
+    let mut all: Vec<String> = Vec::new();
+    for program in commands.iter().filter_map(|c| c.split_whitespace().next()) {
+        if !all.iter().any(|p| p == program) {
+            all.push(program.to_string());
+        }
+    }
+    let allowed = restricted(analysis).unwrap_or_default();
+    let refused = all.iter().filter(|p| !allowed.contains(p)).cloned().collect();
+    let shell = |c: char| "|&;<>()$`*?~…".contains(c) || crate::engine::tex::is_unknown_char(c);
+    Some(Programs { all, refused, plain: !commands.iter().any(|c| c.contains(shell)) })
+}
+
+/// `a`, `b` and `c` in code.
+fn listed(names: &[String]) -> String {
+    let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    match names.as_slice() {
+        [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
+        names => names.concat(),
+    }
+}
+
 fn shell_escape_missing(report: &mut Report) {
     let analysis = report.analysis();
-    if !used(analysis, &[OccKind::ShellEscape]) {
-        return;
-    }
+    let Some(programs) = programs(analysis) else { return };
     for rc in latexmkrcs(analysis) {
         for (name, setting) in rc.commands() {
-            if rc.shell_escape(name).is_some() {
+            let current = setting.map_or(format!("{name} %O %S"), |s| s.value.clone());
+            let off = current.split_whitespace().any(|w| w.trim_start_matches('-') == "no-shell-escape");
+            if rc.shell_escape(name).is_some() || (programs.refused.is_empty() && !off) {
                 continue;
             }
             let line = setting.map_or(rc.place().1, |s| s.line);
-            let current = setting.map_or(format!("{name} %O %S"), |s| s.value.clone());
+            let (ran, least) = match programs.refused.is_empty() {
+                true => (&programs.all, "write `-shell-restricted` for `-no-shell-escape`".to_string()),
+                false if programs.plain => {
+                    let list = format!("$ENV{{'shell_escape_commands'}} = '{}';", programs.all.join(",")); // not prose
+                    (&programs.refused, format!("`{list}` allows these alone, `-shell-escape` any program"))
+                }
+                false => (
+                    &programs.refused,
+                    "only `-shell-escape` runs these commands, and it lets the document run any program".to_string(),
+                ),
+            };
             report.add_in(
                 &rc.path,
                 line,
                 &format!("${name}"),
-                format!("the document runs programs through `\\write18`, but `${name}` is `{current}`"),
-                Some(format!("${name} = '{}';", with_option(&current, "-shell-escape"))), // not prose
+                format!("the document runs {}, but `${name}` is `{current}`", listed(ran)),
+                Some(least),
             );
         }
     }
     let main = analysis.file_name(analysis.main_file).to_string();
     for directive in directives(analysis) {
-        if directive.engine().is_some() && !directive.shell_escape() {
+        if directive.engine().is_some() && !directive.shell_escape() && !programs.refused.is_empty() {
             report.add_in(
                 Path::new(&main),
                 directive.line,
                 &directive.rule,
                 format!(
-                    "the document runs programs through `\\write18`, but `% arara: {}` has no `shell: yes`",
+                    "the document runs {}, but `% arara: {}` has no `shell: yes`",
+                    listed(&programs.refused),
                     directive.rule
                 ),
-                Some(format!("% arara: {}: {{ shell: yes }}", directive.rule)),
+                Some(format!("`% arara: {}: {{ shell: yes }}` allows it, and any other program", directive.rule)),
             );
         }
     }
@@ -444,9 +686,16 @@ fn with_option(command: &str, option: &str) -> String {
 fn shell_escape_unneeded(report: &mut Report) {
     let analysis = report.analysis();
     // A run that did not read the packages cannot say that none of them calls the shell.
-    if used(analysis, &[OccKind::ShellEscape]) || !analysis.settings.load.packages {
+    if !analysis.settings.load.packages {
         return;
     }
+    let why = match programs(analysis) {
+        None => "the document never runs one".to_string(),
+        Some(p) if p.refused.is_empty() => {
+            format!("the document runs only {}, which every build allows", listed(&p.all))
+        }
+        Some(_) => return,
+    };
     for rc in latexmkrcs(analysis) {
         let mut lines: Vec<u32> = rc.commands().into_iter().filter_map(|(name, _)| rc.shell_escape(name)).collect();
         lines.sort_unstable();
@@ -456,7 +705,7 @@ fn shell_escape_unneeded(report: &mut Report) {
                 &rc.path,
                 line,
                 "-shell-escape",
-                "the build lets the document run any program, and the document never runs one".into(),
+                format!("the build lets the document run any program, and {why}"),
                 Some("remove -shell-escape".into()),
             );
         }
@@ -468,7 +717,7 @@ fn shell_escape_unneeded(report: &mut Report) {
                 Path::new(&main),
                 directive.line,
                 &directive.rule,
-                "`shell: yes` lets the document run any program, and the document never runs one".into(),
+                format!("`shell: yes` lets the document run any program, and {why}"),
                 Some(format!("% arara: {}", directive.rule)),
             );
         }

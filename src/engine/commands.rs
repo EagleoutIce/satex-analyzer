@@ -2748,6 +2748,9 @@ impl Machine<'_> {
                     self.scan_optional_equals();
                     self.read_file_name()
                 });
+                if let Some(command) = name.as_ref().and_then(|n| n.strip_prefix('|')) {
+                    self.program(command, "|", span);
+                }
                 match (immediate, name) {
                     (true, name) => self.open_or_close(stream, name.as_deref()),
                     (false, Some(name)) => self.defer(Whatsit::Open(stream, name)),
@@ -2893,7 +2896,8 @@ impl Machine<'_> {
                     self.scan_int();
                 }
                 self.scan_rule_spec();
-                self.read_general_text();
+                let annotation = self.read_general_text();
+                crate::analysis::observe::pdf_action(self, &annotation, span);
             }
             Syntax::PdfStartLink => {
                 if self.pdf_nesting(by, span) {
@@ -2901,7 +2905,7 @@ impl Machine<'_> {
                 }
                 self.scan_rule_spec();
                 self.scan_attr();
-                self.scan_action();
+                self.scan_action(span);
             }
             Syntax::PdfDest => {
                 if self.scan_keyword("struct") {
@@ -2924,7 +2928,7 @@ impl Machine<'_> {
             }
             Syntax::PdfOutline => {
                 self.scan_attr();
-                self.scan_action();
+                self.scan_action(span);
                 if self.scan_keyword("count") {
                     self.scan_int();
                 }
@@ -3039,9 +3043,10 @@ impl Machine<'_> {
                 crate::analysis::observe::color_stack(self, stack, op, span);
             }
             Syntax::PdfCatalog => {
-                self.read_general_text();
+                let entries = self.read_general_text();
+                crate::analysis::observe::pdf_action(self, &entries, span);
                 if self.scan_keyword("openaction") {
-                    self.scan_action();
+                    self.scan_action(span);
                 }
             }
         }
@@ -3116,9 +3121,10 @@ impl Machine<'_> {
     }
 
     /// The pdfTeX manual's ⟨action spec⟩.
-    fn scan_action(&mut self) {
+    fn scan_action(&mut self, span: Span) {
         if self.scan_keyword("user") {
-            self.read_general_text();
+            let action = self.read_general_text();
+            crate::analysis::observe::pdf_action(self, &action, span);
         } else if self.scan_keyword("goto") {
             if self.scan_keyword("file") {
                 self.read_general_text();

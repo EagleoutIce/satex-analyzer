@@ -10,7 +10,7 @@ use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Fix};
 use crate::linter::shared::skipped_between;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
-use crate::plugins::pdf::{Operator, Payload, classify, names, operators};
+use crate::plugins::pdf::{Action, Operator, Payload, actions, classify, names, operators};
 use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
@@ -82,7 +82,74 @@ argument, the bookmark gets the second, e.g.
         engines: &[],
         run: pdf_string_drops,
     },
+    Rule {
+        code: "pdf-action",
+        since: "0.2.11",
+        category: Category::Security,
+        severity: Severity::Warning,
+        summary: "PDF acts on the reader's machine",
+        explanation: "\
+A PDF can do more than show pages (PDF 32000, § 12.6.4).  A launch action starts a
+program or opens a file with its program, on a click or when the PDF opens.  Others run
+JavaScript, send the fields of a form to an address, read fields from a file, or open a
+path of the reader's machine.  `\\href{run:…}`, form buttons, `\\pdfobj`, `\\pdfcatalog`
+and `\\special` all make them.  The run reads the PDF object, so the finding holds
+whatever command or package made it.  An embedded file is reported when programs run it
+by its ending (`lints.runnable-write.endings`).
+
+Fix by removing what you do not know.  A launch of a file the project ships is a note:
+viewers ask before they open it, and many refuse.",
+        references: &[Ref { source: Source::Pdf, at: "12.6.4" }],
+        fixes: &[],
+        engines: &[],
+        run: pdf_action,
+    },
 ];
+
+/// Every action the document's PDF objects hold, each said once.
+fn pdf_action(report: &mut Report) {
+    let analysis = report.analysis;
+    let runs = &analysis.settings.lints.runnable_write;
+    let folder = crate::project::paths::dir_of(std::path::Path::new(analysis.file_name(analysis.main_file)));
+    let mut said = BTreeSet::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Pdf) {
+        let object = match (o.detail.as_deref().unwrap_or_default(), o.key.trim_start()) {
+            ("action" | "object", text) => text,
+            ("special", text) if text.starts_with("pdf:") || text.starts_with("ps:") => text,
+            _ => continue,
+        };
+        for action in actions(object) {
+            let runnable = |file: &str| {
+                let ending =
+                    std::path::Path::new(file).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+                runs.endings.contains(&ending)
+            };
+            let (severity, name, does) = match &action {
+                Action::Launch(file) if file.is_empty() => {
+                    (Severity::Warning, "", "can start a program on the reader's machine".to_string())
+                }
+                Action::Embeds(file) if !runnable(file) => continue,
+                Action::Embeds(file) => (Severity::Warning, file.as_str(), format!("holds the program `{file}`")),
+                Action::Launch(file) => {
+                    let own = !runnable(file) && crate::project::overlay::is_file(&folder.join(file));
+                    let severity = if own { Severity::Info } else { Severity::Warning };
+                    (severity, file.as_str(), format!("can start `{file}` on the reader's machine"))
+                }
+                Action::JavaScript => (Severity::Warning, "", "runs JavaScript".to_string()),
+                Action::Submit(to) => (Severity::Warning, to.as_str(), format!("sends form fields to `{to}`")),
+                Action::Import(file) => (Severity::Warning, file.as_str(), format!("reads form fields from `{file}`")),
+                Action::Open(file) => {
+                    (Severity::Warning, file.as_str(), format!("opens `{file}` on the reader's machine"))
+                }
+            };
+            if said.insert(does.clone()) {
+                let (span, via) = report.site(o);
+                let message = format!("the PDF {does}{}", via.unwrap_or_default());
+                report.add_as(severity, span, name, message, Some("remove it unless you know what it does".into()));
+            }
+        }
+    }
+}
 
 /// hyperref's `\pdfstringdef` warns once per token it drops (`Token not allowed in a PDF string
 /// (…): removing `⟨token⟩'`): one finding per heading, naming every dropped token.

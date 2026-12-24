@@ -28,24 +28,39 @@ impl<'a> Machine<'a> {
         Rc::make_mut(&mut self.outputs).insert(name, known.then(String::new));
     }
 
+    /// The document hands `command` to the shell by `channel`: `|` (web2c's pipe files), or the Lua function that runs
+    /// it. Whether this build may run it.
+    pub(crate) fn program(&mut self, command: &str, channel: &str, span: Span) -> bool {
+        let command = command.trim().trim_matches('"');
+        self.occurrence(OccKind::ShellEscape, command.to_string(), Some(channel.to_string()), span);
+        self.run_shell(command)
+    }
+
+    /// Lua wrote, moved or removed the file `name`: what it holds is unknown from here on.
+    pub(crate) fn lua_wrote(&mut self, name: &str) {
+        self.side_effects += 1;
+        let name = name.strip_prefix("./").unwrap_or(name).to_string();
+        Rc::make_mut(&mut self.outputs).insert(name, None);
+    }
+
     /// `\immediate\write18{command}`: a program may make the files its `--outfile=` or `-o` options name, with unknown
     /// content, if every other argument names a file there (`repstopdf` given its input). Under `-shell-restricted`
-    /// only TeX Live's `shell_escape_commands` run.
-    pub(crate) fn run_shell(&mut self, command: &str) {
+    /// only TeX Live's `shell_escape_commands` run. Whether it may run.
+    pub(crate) fn run_shell(&mut self, command: &str) -> bool {
         self.side_effects += 1;
         use crate::project::config::ShellEscape;
         const RESTRICTED: &str = "bibtex bibtex8 extractbb gregorio kpsewhich l3sys-query latexminted makeindex \
             memoize-extract.pl memoize-extract.py repstopdf r-mpost texosquery-jre8";
         let command = &*crate::engine::source::file_name(command);
         let mut words = command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\''));
-        let Some(program) = words.next() else { return };
+        let Some(program) = words.next() else { return false };
         let runs = match self.shell_escape() {
             ShellEscape::None => false,
             ShellEscape::Restricted => RESTRICTED.split_whitespace().any(|p| p == program),
             ShellEscape::Full => true,
         };
         if !runs {
-            return;
+            return false;
         }
         let (mut outputs, mut inputs, mut options) = (Vec::new(), Vec::new(), false);
         while let Some(word) = words.next() {
@@ -61,11 +76,11 @@ impl<'a> Machine<'a> {
             Rc::make_mut(&mut self.outputs).insert(ANY_OUTPUT.to_string(), None);
         }
         if command.chars().any(crate::engine::tex::is_unknown_char) {
-            return;
+            return true;
         }
         let bytes: Vec<_> = inputs.iter().map(|name| self.input_bytes(name)).collect();
         if bytes.contains(&Some(None)) {
-            return;
+            return true;
         }
         // epstopdf's page is the EPS bounding box (`Self::produced_page`). `repstopdf` writes only where `openout_any=p` lets it.
         let page = match (&bytes[..], &outputs[..]) {
@@ -86,6 +101,7 @@ impl<'a> Machine<'a> {
             }
             Rc::make_mut(&mut self.outputs).insert(name, None);
         }
+        true
     }
 
     /// The page size of PDF `name` made by `\write18` (`Self::run_shell`): `Some(None)` if its size is unknown, `None` if not made so.

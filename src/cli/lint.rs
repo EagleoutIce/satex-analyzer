@@ -124,7 +124,7 @@ pub fn run(
         return Ok(Output::Done);
     }
     let filter = parse_filter(filter)?;
-    let select = |record: &Record| (all || record["origin"] == "document") && filter.accepts(record);
+    let select = |record: &Record| (all || record["origin"] != "library") && filter.accepts(record);
     let timings = &context.analysis.timings;
     // a fix is judged by every finding
     let every = crate::queries::query::Filter::Always;

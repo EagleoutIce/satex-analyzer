@@ -54,13 +54,23 @@ Fix by declaring the entry, or by correcting the key.",
         severity: Severity::Warning,
         summary: "document runs a program",
         explanation: "\
-`\\write18` hands its text to the shell.  A run only does that when the engine
-was started with `--shell-escape`, or with `--shell-restricted` and the
-program is one TeX Live allows.  `shell_escape` in `satex.yaml` says which of
-the three this build is.
+A document can hand a command to the shell: by `\\write18`, by a file name that starts
+with `|` (`\\input|\"cmd\"`, `\\openin`, `\\openout`), and in LuaTeX by `os.execute`,
+`io.popen` and `os.spawn`.  Such a command can do whatever you can do.  The
+engine runs it when it was started with `-shell-escape`, or when the program is one
+of `shell_escape_commands` in `texmf.cnf`.  `shell_escape` in `satex.yaml` says how
+this build starts it.
 
-Fix by running with the flag the document needs, or by removing the call.",
-        references: &[Ref { source: Source::Pdftex, at: "-shell-escape" }],
+The finding is a warning where the build runs any program, an error where the build
+refuses this one, and a note where TeX Live allows it to every document.
+
+Fix by removing the call, or by allowing this one program as
+`build-shell-escape-missing` says.  Read the command first if you did not write the
+document.",
+        references: &[
+            Ref { source: Source::Pdftex, at: "-shell-escape" },
+            Ref { source: Source::TexLive, at: "shell_escape_commands" },
+        ],
         fixes: &[],
         engines: &[],
         run: shell_escape,
@@ -1789,7 +1799,7 @@ fn graphics_dir(report: &Report, name: &str) -> Option<String> {
 
 /// The programs a restricted build runs (`shell_escape_commands` in texmf.cnf, via kpathsea). `None` when nothing
 /// can be asked, which differs from an empty list.
-fn restricted_commands(provider: Option<Provider>) -> Option<&'static [String]> {
+pub(super) fn restricted_commands(provider: Option<Provider>) -> Option<&'static [String]> {
     // Only the two kpathsea names exist, so one cell each beats a keyed cache.
     static TEXLIVE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     static MIKTEX: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -1809,38 +1819,65 @@ fn shell_escape_commands(locator: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// How the document hands a command to the shell, read off the occurrence.
+fn channel(detail: Option<&str>) -> String {
+    match detail {
+        Some("|") => "a pipe (`|`)".into(),
+        Some(lua) if lua.contains('.') => format!("Lua's `{lua}`"),
+        _ => "`\\write18`".into(),
+    }
+}
+
 fn shell_escape(report: &mut Report) {
+    use crate::project::config::ShellEscape;
     let analysis = report.analysis;
     let mode = analysis.plugins.shell_escape();
-    let provider = analysis.plugins.provider;
-    for occurrence in &analysis.facts.occurrences {
-        if occurrence.kind != OccKind::ShellEscape {
+    let mut seen = std::collections::HashSet::new();
+    for occurrence in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::ShellEscape) {
+        let (span, via) = report.site(occurrence);
+        if !seen.insert((span, &occurrence.key)) {
             continue;
         }
         let program = occurrence.key.split_whitespace().next().unwrap_or_default().to_string();
-        // `restricted_commands` runs kpsewhich: only ask once a finding turns on the answer.
-        let (severity, message) = match mode {
-            crate::project::config::ShellEscape::None => {
-                (Severity::Error, format!("`{program}` cannot run: this build has no shell escape"))
+        let (how, via) = (channel(occurrence.detail.as_deref()), via.unwrap_or_default());
+        let runs = format!("`{program}` runs through {how}{via}");
+        let check = || Some(format!("check what `{}` does before you allow it", shortened(&occurrence.key)));
+        // the allowed list is kpsewhich's: only asked once a finding turns on the answer
+        let allowed = |program| super::build::restricted(analysis).map(|allowed| allowed.contains(program));
+        let (severity, message, help) = match mode {
+            ShellEscape::None => {
+                (Severity::Error, format!("`{program}` cannot run{via}: this build has no shell escape"), check())
             }
-            crate::project::config::ShellEscape::Restricted => match restricted_commands(provider) {
-                Some(allowed) if !allowed.contains(&program) => {
-                    (Severity::Error, format!("`{program}` is not one of the programs a restricted build runs"))
-                }
-                Some(_) => (Severity::Info, format!("`{program}` runs through `\\write18`")),
+            ShellEscape::Restricted => match allowed(&program) {
+                Some(false) => (
+                    Severity::Error,
+                    format!("`{program}` is not one of the programs a restricted build runs{via}"),
+                    check(),
+                ),
+                Some(true) => (Severity::Info, runs, None),
                 // Nothing to read texmf.cnf with, so the allowed list is
                 // unknown: say so rather than call the program disallowed.
                 None => (
                     Severity::Warning,
-                    format!(
-                        "`{program}` runs through `\\write18`, and satex found no kpathsea program \
-                         to read shell_escape_commands from"
-                    ),
+                    format!("{runs}, and satex found no kpathsea program to read shell_escape_commands from"),
+                    None,
                 ),
             },
-            _ => (Severity::Info, format!("`{program}` runs through `\\write18`")),
+            ShellEscape::Full => match allowed(&program) {
+                Some(true) => (Severity::Info, runs, None),
+                _ => (Severity::Warning, format!("{runs}: this build allows every program"), check()),
+            },
         };
-        report.add_as(severity, occurrence.span, &program, message, None);
+        report.add_as(severity, span, &program, message, help);
+    }
+}
+
+/// A command as a message shows it: its start.
+pub(super) fn shortened(command: &str) -> String {
+    const SHOWN: usize = 60;
+    match command.char_indices().nth(SHOWN) {
+        Some((at, _)) => format!("{}…", &command[..at]),
+        None => command.to_string(),
     }
 }
 

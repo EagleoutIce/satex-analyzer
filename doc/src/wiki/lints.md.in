@@ -62,6 +62,24 @@ They apply to every output format and to `--fix`. A finding is matched by its fi
 
 `satex lint --style` lists the rules the project breaks so often that they may be its style, as an editor asks about them (`lints.style-prompt` in `satex.yaml`, see the [style prompt](lsp.md)).
 
+## Documents of others
+
+A document can run programs, read your files and write outside its folder, and the files beside it can do so before TeX starts. All `X` rules are on by default. `satex lint` runs none of what they report. When a document asks to run a program, reads or writes outside its project or brings a build file with code, the text output begins with a line such as `this document asks to run 2 programs and reads 1 file outside the project`.
+
+| Rule | What it reports |
+|---|---|
+| `shell-escape` | A program started by `\write18`, by a file name with a `\|` in front, or by Lua. It is an error where the build refuses the program, a warning where the build runs any program, and a note where TeX Live allows this one to every document. |
+| `foreign-read` | A file outside the project and the TeX installation. The message says when its text is on the page, as anyone who gets the PDF then has it. |
+| `runnable-write` | A file written, moved or removed outside the project, over a source of the project, as a hidden file, or under a name other programs run as code. |
+| `build-runs-code` | A `latexmkrc` that does more than set values, or an arara configuration that names rules of its own. |
+| `pdf-action` | A PDF object that starts a program, runs JavaScript, sends form fields or opens a local path. |
+| `misleading-link` | A link whose text is the address of another host. |
+| `hidden-characters` | Characters nobody sees that turn a line around in the editor or make two names look alike. |
+
+Do not turn on `-shell-escape` for a document you did not read, as it allows every program. `build-shell-escape-missing` names only the programs the document runs.
+
+The rules see what the run does. They do not see a Lua callback that only runs when TeX ships a page, or what a program does once it runs. A document can also silence a rule with a [comment](#suppressing-findings), so look for `satex-disable` in a document you do not trust.
+
 ## Exit status
 
 `satex lint` exits 1 when it found what `--fail-on LEVEL` (else `lints.fail-on`) names, after printing the findings, and 0 otherwise. The same holds for every `--format`. `error` (the default) fails on an error finding only, so warnings and an incomplete run still exit 0. `warning` fails on a warning too. `incomplete` fails on an error finding or on a run its verdict calls `incomplete` (a fatal stop, an unread file or package, a limit that cut the run, a budget, a construct satex gave up on), because no finding from such a run proves the document clean. `\includeonly` does not count as incomplete. `never` always exits 0. `--watch` and `lsp` keep their own exit codes.

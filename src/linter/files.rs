@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::analysis::machine::Analysis;
+use crate::analysis::machine::{Analysis, Machine};
+use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::project::paths::{dir_of, within};
@@ -24,7 +25,10 @@ opened a file that is neither in the project nor in the TeX installation, and wh
 name is not that of a TeX file, a bibliography, an image or a data table
 (`lints.foreign-read.kinds`).  The document also does not build elsewhere.
 
-Fix by copying the file into the project, or by removing the command.  Build
+The finding says so where the run set the file's text on the page.
+
+Fix by copying the file into the project, or by removing the command.  Do not pass on
+the PDF of a stranger's document with this finding before you have read it.  Build
 documents you do not trust with `openin_any=p`, which keeps TeX in the project.",
         references: &[Ref { source: Source::TeXWeb, at: "§ 1275" }, Ref { source: Source::TexLive, at: "openin_any" }],
         fixes: &[],
@@ -36,13 +40,21 @@ documents you do not trust with `openin_any=p`, which keeps TeX in the project."
         since: "0.2.8",
         category: Category::Security,
         severity: Severity::Warning,
-        summary: "writes a file that programs run",
+        summary: "writes code or outside the project",
         explanation: "\
-TeX writes any file name in the project, without shell escape.  Some names are code
-that a later command runs: `latexmk` runs `latexmkrc` as Perl, `make` runs a `Makefile`,
-a shell its scripts.  So a document can wait for the next build to run a program.  TeX Live
-refuses names with a leading dot (`openout_any=p`), other systems may not.  The names and
-endings are `lints.runnable-write.names` and `lints.runnable-write.endings`.
+TeX writes files in the project without shell escape, and Lua also moves and removes
+them.  Reported is a document that writes
+
+- a file some program runs as code: `latexmk` runs `.latexmkrc` as Perl, `make` runs a
+  `Makefile`, a shell its scripts.  So a document can wait for the next build to run a
+  program.  The names and endings are `lints.runnable-write.names` and
+  `lints.runnable-write.endings`.
+- a file outside the project, or a hidden one, such as `../.bashrc`.
+- over its own main file, a package or a class of the project.
+
+TeX Live refuses the hidden and outside names (`openout_any=p`), other systems and
+`-shell-escape` with LuaTeX do not.  A name without an ending gets `.tex` from
+`\\openout`, so `\\openout\\f=Makefile` writes `Makefile.tex`, which nothing runs.
 
 Fix by removing the command, or by shipping the script as a file of the project.",
         references: &[
@@ -54,7 +66,84 @@ Fix by removing the command, or by shipping the script as a file of the project.
         engines: &[],
         run: runnable_write,
     },
+    Rule {
+        code: "hidden-characters",
+        since: "0.2.11",
+        category: Category::Security,
+        severity: Severity::Warning,
+        summary: "characters that hide what the text says",
+        explanation: "\
+Some Unicode characters are not seen but change what is.  A direction override (U+202E)
+or an embedding that its line never closes makes an editor show the rest of the line in
+another order than TeX reads it, so a harmless looking line can hold a command.  A
+character without width (U+200B) in a file name or a link makes two names look alike.
+Embeddings and isolates that are closed on their line, as Arabic and Hebrew text has
+them, are fine, and so is a character without width in running text.
+
+Fix by deleting the character.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: hidden_characters,
+    },
 ];
+
+/// Whether `c` has no width and joins nothing, so a name with it looks like one without.
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Where `line` stops reading in the order it is written (Unicode Annex 9): an override, or an embedding or isolate the
+/// line does not close.
+fn reordered(line: &str) -> Option<(usize, char)> {
+    if line.is_ascii() {
+        return None;
+    }
+    let mut open: Vec<(usize, char)> = Vec::new();
+    for (at, c) in line.chars().enumerate() {
+        match c {
+            '\u{202D}' | '\u{202E}' => return Some((at, c)),
+            '\u{202A}' | '\u{202B}' | '\u{2066}'..='\u{2068}' => open.push((at, c)),
+            '\u{202C}' | '\u{2069}' => drop(open.pop()),
+            _ => {}
+        }
+    }
+    open.first().copied()
+}
+
+fn hidden_characters(report: &mut Report) {
+    let analysis = report.analysis();
+    let code = |c: char| format!("U+{:04X}", u32::from(c));
+    let help = || Some("delete the character".to_string());
+    let index = report.index();
+    for file in (0..analysis.files.len() as crate::engine::tex::FileId).filter(|&f| index.own(f)) {
+        let Some((_, text)) = report.edits().text(file) else { continue };
+        let lines = text.body().lines().zip(1..).filter_map(|(line, n)| Some((n, reordered(line)?)));
+        for (line, (at, c)) in lines {
+            let message = format!("{} makes the rest of the line read in another order than TeX does", code(c));
+            report.add(Span { file, line, col: at as u32 + 1 }, &code(c), message, help());
+        }
+    }
+    let hidden = |name: &str| {
+        name.chars().find(|&c| unseen(c) || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+    };
+    let mut found: Vec<(Span, char, &str)> = Vec::new();
+    for name in analysis.facts.loads.iter().map(|l| &l.name).chain(&analysis.facts.absent) {
+        // an 8-bit engine reads the name byte by byte
+        let name = crate::engine::source::as_written(name);
+        let Some(c) = hidden(&name) else { continue };
+        let span = named_at(report, Path::new(&*name));
+        if !found.iter().any(|f| f.0 == span) {
+            found.push((span, c, "file name"));
+        }
+    }
+    found.extend(
+        super::links::addresses(report).into_iter().filter_map(|(span, link)| Some((span, hidden(&link)?, "link"))),
+    );
+    for (span, c, what) in found {
+        report.add(span, &code(c), format!("the {what} holds {}, which nobody sees", code(c)), help());
+    }
+}
 
 /// Where the document's own files write the name of `file`, else the main file's start: a macro or a package may
 /// build the name.
@@ -77,14 +166,18 @@ fn ending(file: &Path) -> String {
     file.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
+/// The folder of the main file, links resolved.
+fn home(analysis: &Analysis) -> Option<PathBuf> {
+    let main = analysis.files.get(analysis.main_file as usize)?;
+    Some(dir_of(&Path::new(&main.path).canonicalize().ok()?).to_path_buf())
+}
+
 /// The files the run opened that neither the project nor the installation holds.
 fn foreign(analysis: &Analysis) -> Vec<PathBuf> {
     let real = |p: &Path| p.canonicalize().ok();
-    let Some(main) = analysis.files.get(analysis.main_file as usize).and_then(|f| real(Path::new(&f.path))) else {
-        return Vec::new();
-    };
+    let Some(home) = home(analysis) else { return Vec::new() };
     let mut homes: Vec<PathBuf> = analysis.distribution.roots.iter().filter_map(|r| real(r)).collect();
-    homes.push(dir_of(&main).to_path_buf());
+    homes.push(home);
     let opened = analysis.files.iter().map(|f| f.path.as_str()).chain(analysis.facts.found.iter().map(String::as_str));
     let opened: std::collections::BTreeSet<PathBuf> =
         opened.filter_map(|p| real(Path::new(p))).filter(|p| crate::project::overlay::is_file(p)).collect();
@@ -124,26 +217,101 @@ pub(crate) fn withhold(analysis: &Analysis, records: &mut Vec<Record>) {
     }
 }
 
+/// The files with characters on the page.
+fn typeset(analysis: &Analysis) -> std::collections::HashSet<PathBuf> {
+    let files: std::collections::HashSet<_> = analysis.facts.text.at.iter().map(|s| s.span.file).collect();
+    let path = |f| Path::new(analysis.file_name(f)).canonicalize().ok();
+    files.into_iter().filter_map(path).collect()
+}
+
 fn foreign_read(report: &mut Report) {
     let analysis = report.analysis();
-    for file in unshared(analysis) {
+    let foreign = unshared(analysis);
+    if foreign.is_empty() {
+        return;
+    }
+    let typeset = typeset(analysis);
+    for file in foreign {
         let (span, shown) = (named_at(report, &file), file.display().to_string());
-        let message = format!("reads `{shown}`, which is outside the project and the TeX installation");
+        let then = if typeset.contains(&file) { ", and puts its text into the PDF" } else { "" };
+        let message = format!("reads `{shown}`, which is outside the project and the TeX installation{then}");
         report.add(span, &shown, message, Some("copy it into the project, or remove the command".into()));
     }
+}
+
+/// What the run does to a file: the verb, its name as the engine makes it, and the call where one is known.
+struct Change {
+    verb: &'static str,
+    name: String,
+    at: Option<Span>,
+}
+
+/// Every file the run writes, moves or removes, each once.
+fn changes(report: &Report) -> Vec<Change> {
+    let analysis = report.analysis();
+    let mut out: Vec<Change> = Vec::new();
+    let mut add = |verb, name: String, at| {
+        let same = |c: &Change| c.verb == verb && c.name == name;
+        if !name.starts_with('|') && !name.contains('…') && !out.iter().any(same) {
+            out.push(Change { verb, name, at });
+        }
+    };
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua) {
+        let verb = match o.detail.as_deref() {
+            Some("os.remove" | "lfs.rmdir") => "removes",
+            Some("latelua") | None => continue,
+            Some(_) => "writes",
+        };
+        add(verb, o.key.clone(), Some(report.site(o).0).filter(|at| report.index().own(at.file)));
+    }
+    let opened = analysis.facts.written_files.iter().map(|name| Machine::output_name(name));
+    for name in opened.chain(analysis.written.iter().map(|(name, _)| name.clone())) {
+        if !out.iter().any(|c| c.name == name) && !name.starts_with('|') {
+            out.push(Change { verb: "writes", name, at: None });
+        }
+    }
+    out
+}
+
+/// `path` with its folder's links resolved, `..` by name where the folder is not there.
+fn resolved(path: &Path) -> PathBuf {
+    let folder = dir_of(path).canonicalize().ok();
+    folder.zip(path.file_name()).map_or_else(|| path.to_path_buf(), |(dir, name)| dir.join(name))
 }
 
 fn runnable_write(report: &mut Report) {
     let analysis = report.analysis();
     let runs = &analysis.settings.lints.runnable_write;
-    for written in analysis.facts.written_files.iter() {
-        let file = Path::new(written.trim());
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        if !runs.names.iter().any(|n| name == n.as_str()) && !runs.endings.contains(&ending(file)) {
+    let Some(home) = home(analysis) else { return };
+    let roots: Vec<PathBuf> = analysis.distribution.roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
+    // The project's own code: a run writes its data anew each time, never the files it is made of.
+    let main = |f: &crate::analysis::machine::FileInfo| f.path == analysis.file_name(analysis.main_file);
+    let sources = analysis.files.iter().filter(|f| main(f) || (f.kind.is_package() && !f.built));
+    let sources: Vec<PathBuf> = sources.filter_map(|f| Path::new(&f.path).canonicalize().ok()).collect();
+    for Change { verb, name, at } in changes(report) {
+        let file = Path::new(&name);
+        let base = file.file_name().unwrap_or_default().to_string_lossy();
+        let path = resolved(&home.join(file));
+        // a package's Lua keeps caches in the installation's own folders
+        if at.is_none() && roots.iter().any(|r| within(r, &path)) {
             continue;
         }
-        let message = format!("writes `{}`, which programs run as code", file.display());
-        let help = "remove the command, or ship the file with the project";
-        report.add(named_at(report, file), &name, message, Some(help.into()));
+        let what = if !within(&home, &path) {
+            "which is outside the project"
+        } else if sources.contains(&path) {
+            "which is a source of the project"
+        } else if verb == "writes" && (runs.names.contains(&base.to_string()) || runs.endings.contains(&ending(file))) {
+            "which programs run as code"
+        } else if base.starts_with('.') {
+            "which is a hidden file"
+        } else {
+            continue;
+        };
+        let help = match verb {
+            "writes" => "remove the command, or ship the file with the project",
+            _ => "remove the command",
+        };
+        let span = at.unwrap_or_else(|| named_at(report, file));
+        report.add(span, &base, format!("{verb} `{}`, {what}", file.display()), Some(help.into()));
     }
 }

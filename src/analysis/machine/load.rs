@@ -139,7 +139,11 @@ impl<'a> Machine<'a> {
             LoadStatus::NotFound
         };
         // web2c's pipe input `\input |"cmd"` reads what a program prints: unknown text, as a file a program may have written
-        let piped = status == LoadStatus::NotFound && kind == LoadKind::Input && name.starts_with('|');
+        let command = name.strip_prefix('|').filter(|_| kind == LoadKind::Input);
+        if let Some(command) = command {
+            self.program(command, "|", span);
+        }
+        let piped = status == LoadStatus::NotFound && command.is_some();
         let resolved = if status == LoadStatus::NotFound && !piped {
             let base = self.base.clone();
             self.early_tool_file(name);

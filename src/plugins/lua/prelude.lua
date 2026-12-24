@@ -212,6 +212,28 @@ callback = partly({
 
 lpeg = libs.lpeg
 
+-- What Lua hands to a program or does to a file is noted, and its result unknown.
+local function runs(name) return function(command) satex.program(name, command) return marker end end
+local function changes(name)
+  return function(file, to)
+    satex.file(name, file)
+    if to ~= nil then satex.file(name, to) end
+    return marker
+  end
+end
+-- A file opened for writing: what it holds is unknown to a later read.
+local function written(name, mode)
+  if not satex.file("io.open", name) or find(mode, "+", 1, true) then return marker end
+  local f = {}
+  function f:write() return self end
+  function f:flush() return self end
+  function f:setvbuf() return true end
+  function f:close() return true end
+  f.read, f.lines, f.seek = unknown_function, unknown_function, unknown_function
+  return f
+end
+package.loadlib = runs("package.loadlib")
+
 -- `io`, reading only files the resolver finds.
 local function file_of(data)
   local at, closed = 1, false
@@ -271,6 +293,7 @@ end
 io = partly({
   open = function(name, mode)
     mode = mode or "r"
+    if type(mode) == "string" and find(mode, "[wa+]") then return written(name, mode) end
     if mode ~= "r" and mode ~= "rb" then unknown() end
     local data, err = satex.read_file(name)
     if not data then return nil, err, 2 end
@@ -282,6 +305,8 @@ io = partly({
     if not data then error(err, 2) end
     return file_of(data):lines(...)
   end,
+  popen = runs("io.popen"),
+  output = function(name) if type(name) == "string" then return written(name, "w") end unknown() end,
 }, "io")
 
 -- LuaTeX's string reading library (big-endian numbers at a position).
@@ -308,7 +333,11 @@ node = partly({
 
 -- The clock is unknown.
 os = partly({ date = libs.os.date, gettimeofday = function() return marker end,
-  clock = function() return marker end, time = function() return marker end }, "os")
+  clock = function() return marker end, time = function() return marker end,
+  execute = function(command) if command ~= nil then satex.program("os.execute", command) end return marker end,
+  spawn = runs("os.spawn"), exec = runs("os.exec"), kpsepopen = runs("os.kpsepopen"),
+  remove = changes("os.remove"), rename = changes("os.rename") }, "os")
+for _, n in ipairs { "mkdir", "mkdirp", "rmdir", "touch", "link" } do lfs[n] = changes("lfs." .. n) end
 
 -- Every other library LuaTeX has, with what satex lacks of it; LuaHBTeX's
 -- HarfBuzz only when the engine is known to be LuaHBTeX (below).
