@@ -591,6 +591,148 @@ fn a_run_that_stops_before_a_write_leaves_the_written_value_unknown() {
     assert!(!defined(&analysis, "zero"), "TeX prints 1");
 }
 
+/// Intuition: what a stopped run calls writes too, and to every place of Lua's state: a global, a field, a local that a
+/// function holds on to, a table handed over or walked, a list that grows. `luatex` prints 1 for each read. Bug pinned:
+/// only globals the stopped chunk itself assigns became unknown, so each of these printed its old 0 for sure.
+#[test]
+fn what_a_stopped_run_calls_may_have_written_is_not_the_old_value() {
+    let setup = "n = 0 t = {v = 0, d = 0, sub = {v = 0}} list = {} u = t local c = 0 \
+        function set() n = 1 end function field() t.v = 1 end function bump() c = 1 end function get() return c end \
+        function via(x) x.v = 1 end function dyn(k) t[k] = 1 end function alias() local w = u w.v = 1 end \
+        function walk() for _, s in pairs(t.w or t) do if s == t.sub then s.v = 1 end end end \
+        function add() list[\\string#list + 1] = 1 end function raw() rawset(t, 'new', 1) end";
+    let cases = [
+        ("set()", "n"),
+        ("field()", "t.v"),
+        ("bump()", "get()"),
+        ("via(t)", "t.v"),
+        ("dyn('d')", "t.d"),
+        ("alias()", "t.v"),
+        ("walk()", "t.sub.v"),
+        ("add()", "\\string#list"),
+        ("add()", "list[1] or 0"),
+        ("add()", "list"),
+        ("raw()", "t.new or 0"),
+        ("raw()", "rawget(t, 'new') or 0"),
+    ];
+    let old = |call: &str, read: &str| {
+        let analysis = primitives(&format!(
+            "\\catcode`\\#=12 \\directlua{{{setup}}}\\directlua{{if type(os.clock()) == 'number' then {call} end}}\n\
+             \\ifnum\\directlua{{tex.print({read})}}=0 \\def\\old{{}}\\fi"
+        ));
+        defined(&analysis, "old")
+    };
+    for (call, read) in cases {
+        assert!(!old(call, read), "{call} may have run: {read} is 1 in LuaTeX");
+    }
+    // What the call does not write stays as it was.
+    for (call, read) in [("field()", "n"), ("set()", "t.v"), ("bump()", "t.d"), ("field()", "t.sub.v")] {
+        assert!(old(call, read), "{call} leaves {read} alone");
+    }
+}
+
+/// A new slot of a table leaves the others: a package that stops before it stores the function it allocated
+/// (`luatexbase.new_luafunction`) does not take the functions stored before with it. Pins: every Lua command of the
+/// document, the kernel's string comparison among them, was unknown after such a package.
+#[test]
+fn an_allocated_function_slot_leaves_the_others() {
+    let analysis = primitives(
+        r"\directlua{luatexbase = { new_luafunction = function() return 2 end }
+lua.get_functions_table()[1] = function() tex.sprint('7') end}\luadef\seven=1 \luadef\later=2
+\directlua{local id = luatexbase.new_luafunction('x') node.new('glyph') lua.get_functions_table()[id] = function() end}
+\ifnum\seven=7 \def\kept{}\fi \edef\x{\later}",
+    );
+    assert!(defined(&analysis, "kept"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-function"), "the new one is not known");
+}
+
+/// The statement a function stands in ran before it: `luacmd('tex_Ucharcat:D', function() … end)` of expl3.lua makes a
+/// command, a call of the command does not. Pins: a stopped character command left every Lua command of LuaLaTeX unknown,
+/// and building the kernel took minutes.
+#[test]
+fn a_stopped_function_leaves_what_registered_it() {
+    let analysis = primitives(
+        r"\directlua{local t = lua.get_functions_table() function cmd(id, f) t[id] = f end
+cmd(1, function() tex.sprint('7') end) cmd(2, function() node.new('glyph') end)}\luadef\seven=1 \luadef\stops=2
+\stops \ifnum\seven=7 \def\kept{}\fi",
+    );
+    assert!(defined(&analysis, "kept"));
+}
+
+/// `\latelua` runs at shipout (LuaTeX manual), so what it reaches may be done from there on and not before; in a box
+/// register it waits for any shipout, one after the other. What it prints is read before the output of the next Lua that
+/// prints. `luatex` prints 2 for each register after its shipout, and `P7`. Bug pinned: it changed nothing.
+#[test]
+fn late_lua_acts_at_shipout() {
+    let old = |body: &str, test: &str| {
+        let analysis = primitives(&format!(
+            r"\count5=1 \directlua{{n = 1 function late() tex.count[5] = 2 n = 2 end lua.get_functions_table()[1] = late}} {body}
+{test}\def\old{{}}\fi"
+        ));
+        defined(&analysis, "old")
+    };
+    let (count, global) = (r"\ifnum\count5=1 ", r"\ifnum\directlua{tex.print(n)}=1 ");
+    for late in [r"\latelua{tex.count[5] = 2 n = 2}", r"\latelua{late()}", r"\lateluafunction1 "] {
+        for test in [count, global] {
+            assert!(old(&format!(r"\setbox1=\hbox{{{late}}}"), test), "{late} waits");
+            assert!(!old(&format!(r"\shipout\hbox{{{late}}}"), test), "{late} ran");
+            assert!(
+                !old(&format!(r"\setbox1=\hbox{{{late}}}\shipout\hbox{{}}\count5=1 \shipout\box1 "), test),
+                "{late}"
+            );
+        }
+    }
+    let printed = r"\shipout\hbox{\latelua{tex.sprint('1')}}";
+    let seven = r"\ifnum\directlua{tex.sprint(7)}=7 ";
+    assert!(old("", seven) && !old(printed, seven), "17 in LuaTeX");
+}
+
+/// `lfs.chdir` moves the run: `\input` reads the file of the new directory. Bug pinned: the file beside the document was
+/// read for sure, and one only the new directory has was missing for sure.
+#[test]
+#[cfg(unix)]
+fn files_after_a_change_of_directory_are_not_known() {
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-lua-chdir-{}", std::process::id())));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("which.tex"), "\\def\\top{}\\endinput\n").unwrap();
+    std::fs::write(dir.join("sub/which.tex"), "\\def\\below{}\\endinput\n").unwrap();
+    std::fs::write(dir.join("sub/only.tex"), "\\endinput\n").unwrap();
+    let cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+    let run = |lua: &str| {
+        let source = format!(
+            "\\catcode`\\{{=1 \\catcode`\\}}=2 \\directlua{{{lua}}}\\openin3=only.tex \\ifeof3 \\def\\missing{{}}\\fi\n\\input which.tex \n"
+        );
+        Machine::analyze(&source, Some(&dir.join("main.tex")), &cfg)
+    };
+    let stays = run("lfs.chdir('.')");
+    assert!(defined(&stays, "top") && defined(&stays, "missing"));
+    let moves = ["lfs.chdir('sub')", "if type(os.clock()) == 'number' then lfs.chdir('sub') end"];
+    for lua in moves {
+        let analysis = run(lua);
+        assert!(!defined(&analysis, "top") && !defined(&analysis, "missing"), "{lua}");
+        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-directory"), "{lua}: says so");
+    }
+}
+
+/// luaotfload has its own functions in the callbacks (`luatexbase.in_callback('hpack_filter',
+/// 'luaotfload.node_processor')` is true in LuaLaTeX, TeX Live 2026). SaTeX has its own fonts instead, so what the
+/// lists hold is not known, a callback luaotfload leaves alone is. Bug pinned: false for sure.
+#[test]
+fn luaotfloads_callbacks_are_not_known() {
+    if !crate::support::installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
+    let source = r"\documentclass{article}\begin{document}
+\directlua{if not luatexbase.in_callback('hpack_filter', 'luaotfload.node_processor') then tex.sprint('\string\\gdef\string\\none{}') end}
+\directlua{if not luatexbase.in_callback('process_input_buffer', 'mine') then tex.sprint('\string\\gdef\string\\free{}') end}
+\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert!(!defined(&analysis, "none"));
+    assert!(defined(&analysis, "free"));
+}
+
 /// More tests of unknown values than `lua.outcomes` runs can follow: the result is unknown,
 /// as before, never the text of some of the outcomes.
 #[test]

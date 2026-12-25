@@ -1646,14 +1646,15 @@ impl<'a> Machine<'a> {
         m.out.facts.job_ended = m.job_ended;
         // tex.web § 1054: `\end` ships out what is left, deferred writes too.
         m.ship_pending();
-        let mut written: Vec<(String, Option<String>)> = (m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT))
-            .map(|(n, t)| {
-                (
-                    n.trim_start_matches(MAY_OUTPUT).to_string(),
-                    t.as_deref().map(|t| crate::engine::source::as_written(t).into_owned()),
-                )
-            })
-            .collect();
+        let mut written: Vec<(String, Option<String>)> =
+            (m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT && *n != MOVED))
+                .map(|(n, t)| {
+                    (
+                        n.trim_start_matches(MAY_OUTPUT).to_string(),
+                        t.as_deref().map(|t| crate::engine::source::as_written(t).into_owned()),
+                    )
+                })
+                .collect();
         written.sort_unstable_by(|a, b| (&a.0, a.1.is_none()).cmp(&(&b.0, b.1.is_none())));
         written.dedup_by(|a, b| a.0 == b.0);
         m.out.written = written;

@@ -2879,6 +2879,24 @@ fn a_served_package_whose_lua_stopped_leaves_what_the_rest_sets_unknown() {
     same_facts(&cold_lua(&dir, &source, &cfg), &warm);
 }
 
+/// Intuition: a package's chunk that did not run still says what its functions do. A served package keeps that text too,
+/// so a later call widens what the function sets. LuaLaTeX sets the register to 2. Pins `lua.run: false` and a chunk that
+/// stops before its first write: served, the text was gone and the register kept its old value as sure.
+#[test]
+fn a_served_package_keeps_the_text_of_lua_that_did_not_run() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project("lua-text", "\\directlua{font.getfont(1) function set() tex.count.mine = 2 end}");
+    let source = "\\documentclass{article}\n\\usepackage{luapkg}\n\\newcount\\mine \\mine=1\n\\directlua{set()}\n\
+                  \\ifnum\\mine=1 \\gdef\\old{}\\fi\n\\begin{document}x\\end{document}\n";
+    let read = analyze(&dir, source, &cfg);
+    assert!(!defined(&read, "old"));
+    let warm = analyze(&dir, source, &cfg);
+    assert_eq!(served(&warm, "luapkg"), Some(true), "{:?}", warm.package_caches);
+    assert!(!defined(&warm, "old"), "the call may have set it");
+}
+
 /// Intuition: what Lua reads of TeX, and the Lua state a chunk starts from, are reads of the package like any other:
 /// a document where they differ reads it again. Pins a stale `\frompkg` served for another `\count255`, another
 /// global, or a global set by a chunk of the same text that read something else.

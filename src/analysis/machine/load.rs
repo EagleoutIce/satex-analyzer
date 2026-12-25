@@ -254,7 +254,7 @@ impl<'a> Machine<'a> {
             if found.is_none() && search != name {
                 found = self.resolver.resolve(name, kind, &base);
             }
-            found
+            found.filter(|path| !self.elsewhere(path))
         } else {
             None
         };

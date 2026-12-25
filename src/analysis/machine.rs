@@ -2321,6 +2321,19 @@ pub(crate) enum Whatsit {
     Lost(Vec<Whatsit>),
     /// A node pdfTeX ends the run at, with its message.
     Fatal(String, Span),
+    /// `\latelua`: any shipout from there on may run it, and several.
+    Lua {
+        code: LateLua,
+        by: Sym,
+        span: Span,
+    },
+}
+
+/// What a [`Whatsit::Lua`] runs: a chunk, or the function a number names then.
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum LateLua {
+    Chunk(Rc<str>),
+    Function(Option<i64>),
 }
 
 /// The whatsits waiting for the next shipout, one list per alternative the joined paths left
@@ -4449,6 +4462,9 @@ const ENGINE_ERRORS: [&str; 21] = [
 
 /// The key of [`Machine::outputs`] for every file a shell program may have written unnamed.
 const ANY_OUTPUT: &str = "\u{2}any";
+/// The key of [`Machine::outputs`] for a run whose directory Lua may have changed: a file outside the installation is not
+/// the one TeX finds by its name.
+const MOVED: &str = "\u{2}moved";
 /// Before the name of a file that only some paths wrote: a key of [`Machine::outputs`] beside those surely written.
 const MAY_OUTPUT: &str = "\u{2}may:";
 
@@ -6236,7 +6252,7 @@ fn join_outputs(a: &Outputs, b: &Outputs, bound: usize) -> Outputs {
             .into_iter()
             .map(|n| match (a.get(n), b.get(n)) {
                 (Some(x), Some(y)) => (n.clone(), x.as_ref().zip(y.as_ref()).map(|(x, y)| either_text(x, y, bound))),
-                _ if n == ANY_OUTPUT || n.starts_with(MAY_OUTPUT) => (n.clone(), None),
+                _ if n == ANY_OUTPUT || n == MOVED || n.starts_with(MAY_OUTPUT) => (n.clone(), None),
                 _ => (format!("{MAY_OUTPUT}{n}"), None),
             })
             .collect(),

@@ -187,6 +187,15 @@ extern char satex_unknown_tag;
 #define satex_isunknown(o) \
   (ttislightuserdata(o) && pvalue(o) == (void *)&satex_unknown_tag)
 LUAI_FUNC l_noret satex_unknown (struct lua_State *L);
+/* satex: what a run that stopped may have written to a table (lapi.c
+** 'satex_fields'): a key may have come or gone, so walking it is unknown */
+#define SATEX_LISTED	1
+/* any key may be there: a missing one and the length are unknown */
+#define SATEX_MISSING	2
+/* satex's own table: a write to a table not told is not to it */
+#define SATEX_FIXED	4
+/* its fields are the engine's registers and parameters, not Lua state */
+#define SATEX_ENGINE	8
 LUAI_FUNC int satex_choose (struct lua_State *L);
 #define l_isfalseL(L,o)	(satex_isunknown(o) ? satex_choose(L) : l_isfalse(o))
 
@@ -428,6 +437,7 @@ typedef struct Proto {
   int sizelocvars;
   int linedefined;  /* debug information  */
   int lastlinedefined;  /* debug information  */
+  int satex_nth;  /* satex: which 'function' of its source it is, from 1 */
   TValue *k;  /* constants used by the function */
   Instruction *code;  /* opcodes */
   struct Proto **p;  /* functions defined inside the function */
@@ -511,6 +521,7 @@ typedef struct Table {
   lu_byte lsizenode;  /* log2 of size of 'node' array */
   unsigned int sizearray;  /* size of 'array' array */
   unsigned int satex_epoch;  /* satex: the epoch it was made in */
+  lu_byte satex_open;  /* satex: SATEX_LISTED and the bits after it */
   TValue *array;  /* array part */
   Node *node;
   Node *lastfree;  /* any free position is before this position */

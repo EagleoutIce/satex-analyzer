@@ -1256,3 +1256,323 @@ at the state's close leaves no message on the stack, which overflowed.
  LUA_API void  (lua_len)    (lua_State *L, int idx);
  
  LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);
+--- lua-5.3.6.orig/lapi.c
++++ lua-5.3.6/lapi.c
+@@ -1347,3 +1347,163 @@
+   lua_pushboolean(L, asked);
+   return 1;
+ }
++
++
++/* satex: 1 where a key of the table at 'idx' may have come or gone, 2 where
++** any key may be there (lobject.h 'SATEX_LISTED'); 0 for any other value. */
++LUA_API int satex_open (lua_State *L, int idx) {
++  const TValue *o = index2addr(L, idx);
++  return ttistable(o) ? (hvalue(o)->satex_open & (SATEX_LISTED | SATEX_MISSING)) : 0;
++}
++
++
++/* satex: 'mark(bits [, table])', a lua_CFunction: sets 'bits' on the table, or
++** on every table there is. */
++LUA_API int satex_mark (lua_State *L) {
++  lu_byte bits = cast_byte(lua_tointeger(L, 1));
++  if (lua_istable(L, 2))
++    hvalue(index2addr(L, 2))->satex_open |= bits;
++  else {
++    GCObject *o;
++    for (o = G(L)->allgc; o != NULL; o = o->next)
++      if (o->tt == LUA_TTABLE) gco2t(o)->satex_open |= bits;
++  }
++  return 0;
++}
++
++
++/* satex: field 'key' of 't' may hold any value or none.  False if there is no
++** such field.  Needs no memory, so no collection runs. */
++static int satex_spoil (Table *t, TString *key) {
++  const TValue *slot = luaH_getstr(t, key);
++  if (ttisnil(slot)) return 0;
++  setpvalue(cast(TValue *, slot), (void *)&satex_unknown_tag);
++  t->satex_open |= SATEX_LISTED;
++  invalidateTMcache(t);
++  return 1;
++}
++
++
++/* satex: 'fields(table [, key [, kept]])', a lua_CFunction: a run that stopped
++** may have written field 'key' of 'table', any field without a 'key', a new one
++** only if 'kept'; without a table, field 'key' of any table that has it but
++** satex's own. */
++LUA_API int satex_fields (lua_State *L) {
++  global_State *g = G(L);
++  lua_settop(L, 3);
++  satex_wrote(L);
++  if (!lua_istable(L, 1)) {
++    TString *key = tsvalue(index2addr(L, 2));
++    GCObject *o = g->allgc;
++    int last = 0;
++    for (;; o = o->next) {
++      if (o == NULL && !last) { last = 1; o = g->finobj; }
++      if (o == NULL) break;
++      if (o->tt == LUA_TTABLE && !isdead(g, o) &&
++          !(gco2t(o)->satex_open & (SATEX_FIXED | SATEX_ENGINE)))
++        satex_spoil(gco2t(o), key);
++    }
++  }
++  else {
++    Table *t = hvalue(index2addr(L, 1));
++    if (t->satex_open & SATEX_ENGINE) return 0;
++    if (lua_type(L, 2) == LUA_TSTRING) {
++      if (!satex_spoil(t, tsvalue(index2addr(L, 2)))) {
++        lua_pushvalue(L, 2);
++        lua_pushlightuserdata(L, (void *)&satex_unknown_tag);
++        lua_rawset(L, 1);
++        t->satex_open |= SATEX_LISTED;
++      }
++    }
++    else {
++      int i, kept = lua_toboolean(L, 3);
++      for (i = 0; !kept && i < cast_int(t->sizearray); i++)
++        if (!ttisnil(&t->array[i]))
++          setpvalue(&t->array[i], (void *)&satex_unknown_tag);
++      for (i = 0; !kept && i < sizenode(t); i++)
++        if (!ttisnil(gval(gnode(t, i))))
++          setpvalue(gval(gnode(t, i)), (void *)&satex_unknown_tag);
++      t->satex_open |= SATEX_LISTED | SATEX_MISSING;
++      invalidateTMcache(t);
++    }
++  }
++  return 0;
++}
++
++
++/* satex: 'upvalues(source, name, spoil)', a lua_CFunction: the values of the
++** upvalues 'name' of the functions whose chunk's name ends in 'source', as a
++** list.  With 'spoil' each may hold any value from here on. */
++LUA_API int satex_upvalues (lua_State *L) {
++  size_t ls = 0, ln = 0;
++  const char *source = lua_tolstring(L, 1, &ls);
++  const char *name = lua_tolstring(L, 2, &ln);
++  int spoil = lua_toboolean(L, 3), pass, n = 0;
++  lua_settop(L, 3);
++  if (source == NULL || name == NULL) return 0;
++  /* The first pass counts, so the second one needs no memory. */
++  for (pass = 0; pass < 2; pass++) {
++    GCObject *o;
++    int k = 0;
++    for (o = G(L)->allgc; o != NULL; o = o->next) {
++      Proto *p;
++      int i;
++      if (o->tt != LUA_TLCL || isdead(G(L), o)) continue;
++      p = gco2lcl(o)->p;
++      if (p == NULL || p->source == NULL || tsslen(p->source) < ls ||
++          memcmp(getstr(p->source) + (tsslen(p->source) - ls), source, ls) != 0)
++        continue;
++      for (i = 0; i < gco2lcl(o)->nupvalues && i < p->sizeupvalues; i++) {
++        UpVal *u = gco2lcl(o)->upvals[i];
++        TString *s = p->upvalues[i].name;
++        if (u == NULL || s == NULL || tsslen(s) != ln || memcmp(getstr(s), name, ln) != 0)
++          continue;
++        if (pass == 0) { n++; continue; }
++        if (k < n) {
++          setobj2s(L, L->top, u->v);
++          api_incr_top(L);
++          lua_rawseti(L, 4, ++k);
++        }
++        if (spoil) {
++          setpvalue(u->v, (void *)&satex_unknown_tag);
++          satex_wrote(L);
++        }
++      }
++    }
++    if (pass == 0) lua_createtable(L, n, 0);
++  }
++  return 1;
++}
++
++
++/* satex: 'held(function)', a lua_CFunction: the tables the upvalues of a Lua
++** function hold, as a list. */
++LUA_API int satex_held (lua_State *L) {
++  int i, k = 0;
++  lua_settop(L, 1);
++  lua_newtable(L);
++  if (!lua_isfunction(L, 1) || lua_iscfunction(L, 1)) return 1;
++  for (i = 1; lua_getupvalue(L, 1, i) != NULL; i++) {
++    if (lua_istable(L, -1)) lua_rawseti(L, 2, ++k);
++    else lua_pop(L, 1);
++  }
++  return 1;
++}
++
++
++/* satex: 'whole(table)', a lua_CFunction: the unknown value where the table may
++** hold a key it does not show.  A C function reads one raw, past the VM. */
++LUA_API int satex_whole (lua_State *L) {
++  if (satex_open(L, 1) & SATEX_MISSING) satex_unknown(L);
++  return 0;
++}
++
++
++/* satex: 'nth(function)', a lua_CFunction: which 'function' of its source's
++** text a Lua function is, from 1; 0 where that is lost.  Its lines do not tell
++** two functions of one line apart. */
++LUA_API int satex_nth (lua_State *L) {
++  const TValue *o = index2addr(L, 1);
++  lua_pushinteger(L, ttisLclosure(o) ? clLvalue(o)->p->satex_nth : 0);
++  return 1;
++}
+--- lua-5.3.6.orig/lbaselib.c
++++ lua-5.3.6/lbaselib.c
+@@ -147,6 +147,7 @@
+   int t = lua_type(L, 1);
+   luaL_argcheck(L, t == LUA_TTABLE || t == LUA_TSTRING, 1,
+                    "table or string expected");
++  if (satex_open(L, 1) & 2) return luaL_error(L, "satex: unknown");
+   lua_pushinteger(L, lua_rawlen(L, 1));
+   return 1;
+ }
+@@ -156,7 +157,8 @@
+   luaL_checktype(L, 1, LUA_TTABLE);
+   luaL_checkany(L, 2);
+   lua_settop(L, 2);
+-  lua_rawget(L, 1);
++  if (lua_rawget(L, 1) == LUA_TNIL && (satex_open(L, 1) & 2))
++    return luaL_error(L, "satex: unknown");
+   return 1;
+ }
+ 
+@@ -228,6 +230,7 @@
+ 
+ static int luaB_next (lua_State *L) {
+   luaL_checktype(L, 1, LUA_TTABLE);
++  if (satex_open(L, 1) != 0) return luaL_error(L, "satex: unknown");
+   lua_settop(L, 2);  /* create a 2nd argument if there isn't one */
+   if (lua_next(L, 1))
+     return 2;
+--- lua-5.3.6.orig/lfunc.c
++++ lua-5.3.6/lfunc.c
+@@ -119,6 +119,7 @@
+   f->sizelocvars = 0;
+   f->linedefined = 0;
+   f->lastlinedefined = 0;
++  f->satex_nth = 0;
+   f->source = NULL;
+   return f;
+ }
+--- lua-5.3.6.orig/llex.h
++++ lua-5.3.6/llex.h
+@@ -69,6 +69,7 @@
+   struct Dyndata *dyd;  /* dynamic structures used by the parser */
+   TString *source;  /* current source name */
+   TString *envn;  /* environment variable name */
++  int satex_functions;  /* satex: the 'function's read so far */
+ } LexState;
+ 
+ 
+--- lua-5.3.6.orig/lobject.h
++++ lua-5.3.6/lobject.h
+@@ -187,6 +187,15 @@
+ #define satex_isunknown(o) \
+   (ttislightuserdata(o) && pvalue(o) == (void *)&satex_unknown_tag)
+ LUAI_FUNC l_noret satex_unknown (struct lua_State *L);
++/* satex: what a run that stopped may have written to a table (lapi.c
++** 'satex_fields'): a key may have come or gone, so walking it is unknown */
++#define SATEX_LISTED	1
++/* any key may be there: a missing one and the length are unknown */
++#define SATEX_MISSING	2
++/* satex's own table: a write to a table not told is not to it */
++#define SATEX_FIXED	4
++/* its fields are the engine's registers and parameters, not Lua state */
++#define SATEX_ENGINE	8
+ LUAI_FUNC int satex_choose (struct lua_State *L);
+ #define l_isfalseL(L,o)	(satex_isunknown(o) ? satex_choose(L) : l_isfalse(o))
+ 
+@@ -428,6 +437,7 @@
+   int sizelocvars;
+   int linedefined;  /* debug information  */
+   int lastlinedefined;  /* debug information  */
++  int satex_nth;  /* satex: which 'function' of its source it is, from 1 */
+   TValue *k;  /* constants used by the function */
+   Instruction *code;  /* opcodes */
+   struct Proto **p;  /* functions defined inside the function */
+@@ -511,6 +521,7 @@
+   lu_byte lsizenode;  /* log2 of size of 'node' array */
+   unsigned int sizearray;  /* size of 'array' array */
+   unsigned int satex_epoch;  /* satex: the epoch it was made in */
++  lu_byte satex_open;  /* satex: SATEX_LISTED and the bits after it */
+   TValue *array;  /* array part */
+   Node *node;
+   Node *lastfree;  /* any free position is before this position */
+--- lua-5.3.6.orig/lparser.c
++++ lua-5.3.6/lparser.c
+@@ -786,6 +786,7 @@
+   BlockCnt bl;
+   new_fs.f = addprototype(ls);
+   new_fs.f->linedefined = line;
++  new_fs.f->satex_nth = ++ls->satex_functions;
+   open_func(ls, &new_fs, &bl);
+   checknext(ls, '(');
+   if (ismethod) {
+@@ -1642,6 +1643,7 @@
+   lexstate.buff = buff;
+   lexstate.dyd = dyd;
+   dyd->actvar.n = dyd->gt.n = dyd->label.n = 0;
++  lexstate.satex_functions = 0;
+   luaX_setinput(L, &lexstate, z, funcstate.f->source, firstchar);
+   mainfunc(&lexstate, &funcstate);
+   lua_assert(!funcstate.prev && funcstate.nups == 1 && !lexstate.fs);
+--- lua-5.3.6.orig/ltable.c
++++ lua-5.3.6/ltable.c
+@@ -430,6 +430,7 @@
+   t->array = NULL;
+   t->sizearray = 0;
+   t->satex_epoch = G(L)->satex_epoch;
++  t->satex_open = 0;
+   setnodevector(L, t, 0);
+   return t;
+ }
+--- lua-5.3.6.orig/lua.h
++++ lua-5.3.6/lua.h
+@@ -330,6 +330,14 @@
+ LUA_API void  (satex_spend) (lua_State *L, size_t units);
+ LUA_API int   (satex_limit) (lua_State *L);
+ LUA_API int   (satex_nomemory) (lua_State *L);
++/* satex: what a run that stopped may have written (lapi.c 'satex_fields') */
++LUA_API int   (satex_open) (lua_State *L, int idx);
++LUA_API int   (satex_mark) (lua_State *L);
++LUA_API int   (satex_fields) (lua_State *L);
++LUA_API int   (satex_upvalues) (lua_State *L);
++LUA_API int   (satex_held) (lua_State *L);
++LUA_API int   (satex_whole) (lua_State *L);
++LUA_API int   (satex_nth) (lua_State *L);
+ LUA_API void  (lua_len)    (lua_State *L, int idx);
+ 
+ LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);
+--- lua-5.3.6.orig/lvm.c
++++ lua-5.3.6/lvm.c
+@@ -171,6 +171,7 @@
+     }
+     else {  /* 't' is a table */
+       lua_assert(ttisnil(slot));
++      if (hvalue(t)->satex_open & SATEX_MISSING) satex_unknown(L);
+       tm = fasttm(L, hvalue(t)->metatable, TM_INDEX);  /* table's metamethod */
+       if (tm == NULL) {  /* no metamethod? */
+         setnilvalue(val);  /* result is nil */
+@@ -219,6 +220,8 @@
+         luaC_barrierback(L, h, val);
+         return;
+       }
++      /* satex: a key that is there takes no metamethod */
++      if (h->satex_open & SATEX_MISSING) satex_unknown(L);
+       /* else will try the metamethod */
+     }
+     else {  /* not a table; check metamethod */
+@@ -529,6 +532,7 @@
+       Table *h = hvalue(rb);
+       tm = fasttm(L, h->metatable, TM_LEN);
+       if (tm) break;  /* metamethod? break switch to call it */
++      if (h->satex_open & SATEX_MISSING) satex_unknown(L);
+       setivalue(ra, luaH_getn(h));  /* else primitive len */
+       return;
+     }

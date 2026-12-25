@@ -308,6 +308,7 @@ env = partly({ date = libs.os.date, gettimeofday = function() return marker end,
     return true
   end }, "os")
 os = env
+lfs.chdir = function(dir) if dir ~= "." then satex.chdir() end return marker end
 for _, n in ipairs { "mkdir", "mkdirp", "rmdir", "touch", "link" } do lfs[n] = changes("lfs." .. n) end
 
 -- Every other library LuaTeX has, with what satex lacks of it; LuaHBTeX's
@@ -341,7 +342,14 @@ function starts.luaotfload()
     for _, name in ipairs {
       "define_font", "find_opentype_file", "find_truetype_file", "finish_pdffile", "glyph_info", "glyph_stream_provider",
       "hpack_filter", "input_level_string", "post_linebreak_filter", "pre_linebreak_filter", "wrapup_run",
-    } do registered[name] = marker end
+    } do
+      registered[name] = marker
+      -- luatexbase's own list of it: `in_callback`, `callback_descriptions` and `remove_from_callback` read what satex does
+      -- not hold. The other table `in_callback` reads has the name.
+      for _, lists in ipairs(satex.held(luatexbase.in_callback)) do
+        if lists[name] == nil then lists[name] = { { func = marker, description = marker } } end
+      end
+    end
     for _, name in ipairs { "fonts", "nodes" } do
       if rawget(_G, name) == nil then rawset(_G, name, marker) end
     end

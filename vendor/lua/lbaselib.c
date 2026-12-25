@@ -147,6 +147,7 @@ static int luaB_rawlen (lua_State *L) {
   int t = lua_type(L, 1);
   luaL_argcheck(L, t == LUA_TTABLE || t == LUA_TSTRING, 1,
                    "table or string expected");
+  if (satex_open(L, 1) & 2) return luaL_error(L, "satex: unknown");
   lua_pushinteger(L, lua_rawlen(L, 1));
   return 1;
 }
@@ -156,7 +157,8 @@ static int luaB_rawget (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   luaL_checkany(L, 2);
   lua_settop(L, 2);
-  lua_rawget(L, 1);
+  if (lua_rawget(L, 1) == LUA_TNIL && (satex_open(L, 1) & 2))
+    return luaL_error(L, "satex: unknown");
   return 1;
 }
 
@@ -228,6 +230,7 @@ static int pairsmeta (lua_State *L, const char *method, int iszero,
 
 static int luaB_next (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
+  if (satex_open(L, 1) != 0) return luaL_error(L, "satex: unknown");
   lua_settop(L, 2);  /* create a 2nd argument if there isn't one */
   if (lua_next(L, 1))
     return 2;

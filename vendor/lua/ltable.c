@@ -430,6 +430,7 @@ Table *luaH_new (lua_State *L) {
   t->array = NULL;
   t->sizearray = 0;
   t->satex_epoch = G(L)->satex_epoch;
+  t->satex_open = 0;
   setnodevector(L, t, 0);
   return t;
 }

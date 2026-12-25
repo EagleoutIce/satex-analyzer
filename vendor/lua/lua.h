@@ -330,6 +330,14 @@ LUA_API void  (satex_charge) (lua_State *L, size_t units);
 LUA_API void  (satex_spend) (lua_State *L, size_t units);
 LUA_API int   (satex_limit) (lua_State *L);
 LUA_API int   (satex_nomemory) (lua_State *L);
+/* satex: what a run that stopped may have written (lapi.c 'satex_fields') */
+LUA_API int   (satex_open) (lua_State *L, int idx);
+LUA_API int   (satex_mark) (lua_State *L);
+LUA_API int   (satex_fields) (lua_State *L);
+LUA_API int   (satex_upvalues) (lua_State *L);
+LUA_API int   (satex_held) (lua_State *L);
+LUA_API int   (satex_whole) (lua_State *L);
+LUA_API int   (satex_nth) (lua_State *L);
 LUA_API void  (lua_len)    (lua_State *L, int idx);
 
 LUA_API size_t   (lua_stringtonumber) (lua_State *L, const char *s);

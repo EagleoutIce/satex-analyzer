@@ -171,6 +171,7 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
     }
     else {  /* 't' is a table */
       lua_assert(ttisnil(slot));
+      if (hvalue(t)->satex_open & SATEX_MISSING) satex_unknown(L);
       tm = fasttm(L, hvalue(t)->metatable, TM_INDEX);  /* table's metamethod */
       if (tm == NULL) {  /* no metamethod? */
         setnilvalue(val);  /* result is nil */
@@ -219,6 +220,8 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
         luaC_barrierback(L, h, val);
         return;
       }
+      /* satex: a key that is there takes no metamethod */
+      if (h->satex_open & SATEX_MISSING) satex_unknown(L);
       /* else will try the metamethod */
     }
     else {  /* not a table; check metamethod */
@@ -529,6 +532,7 @@ void luaV_objlen (lua_State *L, StkId ra, const TValue *rb) {
       Table *h = hvalue(rb);
       tm = fasttm(L, h->metatable, TM_LEN);
       if (tm) break;  /* metamethod? break switch to call it */
+      if (h->satex_open & SATEX_MISSING) satex_unknown(L);
       setivalue(ra, luaH_getn(h));  /* else primitive len */
       return;
     }

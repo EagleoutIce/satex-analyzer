@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::analysis::facts::{Load, LoadStatus};
-use crate::analysis::machine::{Machine, Unk};
+use crate::analysis::machine::{LateLua, Machine, Unk, Whatsit};
 use crate::engine::builtins::{LoadKind, LuaOp, OccKind, Primitive};
 use crate::engine::tex::{Catcode, CatcodeTable, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::Value;
@@ -76,7 +76,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             let code = crate::engine::tex::lua_string(&without_par(m, &code), &m.out.interner);
             let late = op == LuaOp::Late;
             m.occurrence(OccKind::Lua, code.trim().to_string(), late.then(|| "latelua".to_string()), span);
-            // `\latelua` runs at shipout: what it prints goes into the page, not the input.
+            // `\latelua` runs at shipout ([`shipped`]).
             if late {
                 for module in &Chunk::read(&code).modules {
                     load(m, module, span);
@@ -84,13 +84,14 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 if m.own_file(span.file) {
                     run::late(m, &code, span);
                 }
+                m.defer(Whatsit::Lua { code: LateLua::Chunk(code.into()), by, span });
                 return;
             }
             match run::chunk(m, &code, span) {
-                Some(tokens) => m.push_tokens(Rc::from(tokens)),
+                Some(tokens) => put_back(m, tokens),
                 None => {
                     unfinished(m, &code, span, 0);
-                    may_have_run(m, by, &code, None, span);
+                    may_have_run(m, by, &run::Code::Chunk(&code), span);
                     m.note_gap("lua-output", by, span);
                     let unknown = m.unknown_text(Unk::Any, span);
                     m.push_tokens(Rc::from(vec![unknown]));
@@ -125,7 +126,8 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             call(m, n, bytecode, by, span);
         }
         LuaOp::LateCall => {
-            m.scan_int();
+            let n = m.scan_int();
+            m.defer(Whatsit::Lua { code: LateLua::Function(n), by, span });
         }
         // ltx `shorthand_def_cmd`, `lua_def_code`
         LuaOp::Def => {
@@ -385,8 +387,8 @@ fn unfinished(m: &mut Machine, code: &str, span: Span, depth: usize) {
 /// ([`reach`]). Registers, parameters and codes hold any value, names defined through the token library any meaning, and
 /// the unknown text at `span` that stands for what it puts back may be any of the texts it may print. `home`: the file
 /// it is a function of.
-fn may_have_run(m: &mut Machine, by: Sym, text: &str, home: Option<&str>, span: Span) {
-    let reached = reach::reached(&run::sources(m, text, home), run::library);
+fn may_have_run(m: &mut Machine, by: Sym, code: &run::Code, span: Span) -> Rc<reach::Reached> {
+    let reached = run::reached(m, code, &[]);
     for name in &reached.defines {
         let sym = m.intern_named(name);
         m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Unknown), true);
@@ -407,6 +409,54 @@ fn may_have_run(m: &mut Machine, by: Sym, text: &str, home: Option<&str>, span: 
         }
     }
     m.may_stand_for(span, texts);
+    if reached.moves {
+        m.change_directory(by, span);
+    }
+    reached
+}
+
+/// The name that holds what `\latelua` may have printed: LuaTeX reads it before the output of the next Lua that prints.
+const PRINTED: &str = "lua late text";
+
+/// What Lua printed is read next, behind what a shipout's Lua may have printed before.
+fn put_back(m: &mut Machine, mut tokens: Vec<Token>) {
+    if !tokens.is_empty() && m.out.interner.lookup(PRINTED).is_some() {
+        let slot = m.intern(PRINTED);
+        let waits = m.env.read_value(slot).map(|b| b.value.clone());
+        if let Some(waits) = waits.filter(|v| !matches!(v, Value::Int(0))) {
+            m.env.set_value(slot, Value::Int(0), true);
+            let text = match waits {
+                Value::Toks(text) => text.to_vec(),
+                // paths that shipped something else
+                _ => vec![m.unknown_text(Unk::Any, Span::default())],
+            };
+            tokens.splice(..0, text);
+        }
+    }
+    m.push_tokens(Rc::from(tokens));
+}
+
+/// A shipout may run this Lua (LuaTeX manual, "\latelua"): on nodes satex does not make, so what it reaches is done as of
+/// a chunk that stopped, over-approximated.
+pub(crate) fn shipped(m: &mut Machine, code: &LateLua, by: Sym, span: Span) {
+    let origin;
+    let code = match code {
+        LateLua::Chunk(code) => run::Code::Chunk(code),
+        LateLua::Function(id) => {
+            origin = id.and_then(|id| run::origin(m, id, false));
+            match &origin {
+                Some(origin) => run::Code::Function(origin),
+                None => return m.note_gap("lua-function", by, span),
+            }
+        }
+    };
+    let reached = may_have_run(m, by, &code, span);
+    run::may_have_written(m, &reached.writes);
+    if reached.prints {
+        let slot = m.intern(PRINTED);
+        let text = m.unknown_text(Unk::Any, span);
+        m.env.set_value(slot, Value::Toks(Rc::from(vec![text])), true);
+    }
 }
 
 /// The names that the part `rest` of Lua text `code`, which did not run, defines
@@ -578,11 +628,13 @@ fn defined_names(tokens: &[String]) -> Vec<String> {
 /// Calls Lua function `id`, or the one of bytecode register `id` ([`run::function`]).
 /// When that does not run to its end, what it reads and puts back is unknown.
 pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Span) {
+    // A run that stops may leave another function under the number.
+    let origin = id.and_then(|id| run::origin(m, id, bytecode));
     match id.and_then(|id| run::function(m, id, bytecode, span)) {
-        Some(tokens) => m.push_tokens(Rc::from(tokens)),
+        Some(tokens) => put_back(m, tokens),
         None => {
-            if let Some((text, (file, ..))) = id.and_then(|id| run::origin(m, id, bytecode)) {
-                may_have_run(m, by, &text, Some(&file), span);
+            if let Some(origin) = &origin {
+                may_have_run(m, by, &run::Code::Function(origin), span);
             }
             m.note_gap("lua-function", by, span);
             m.widen_mode(true);

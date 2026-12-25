@@ -43,6 +43,22 @@ impl<'a> Machine<'a> {
         Rc::make_mut(&mut self.outputs).insert(name, None);
     }
 
+    /// Lua may have changed the directory of the run: what it finds and makes from here on is not known.
+    pub(crate) fn change_directory(&mut self, by: Sym, span: Span) {
+        self.side_effects += 1;
+        let outputs = Rc::make_mut(&mut self.outputs);
+        outputs.insert(MOVED.to_string(), None);
+        outputs.insert(ANY_OUTPUT.to_string(), None);
+        let message =
+            "`lfs.chdir` changes the directory of the run: the document's files read from here on are not known";
+        self.note_gap_with("lua-directory", by, span, Severity::Imprecision, message.into());
+    }
+
+    /// Whether TeX may find another file than `path`, or none ([`Machine::change_directory`]).
+    pub(crate) fn elsewhere(&self, path: &std::path::Path) -> bool {
+        self.outputs.contains_key(MOVED) && !self.out.distribution.roots.iter().any(|root| path.starts_with(root))
+    }
+
     /// `\immediate\write18{command}`: a program may make the files its `--outfile=` or `-o` options name, with unknown
     /// content, if every other argument names a file there (`repstopdf` given its input). Under `-shell-restricted`
     /// only TeX Live's `shell_escape_commands` run. Whether it may run.
@@ -235,6 +251,19 @@ impl<'a> Machine<'a> {
                 }
             }
         });
+        // Which page or box holds a `\latelua` is not followed, and a box may ship again: it waits for each shipout.
+        let mut late = rpds::Vector::new();
+        for w in alts.iter().flat_map(|alt| alt.iter()) {
+            let within = if let Whatsit::Lost(held) = w { &held[..] } else { std::slice::from_ref(w) };
+            for w in within.iter().filter(|w| matches!(w, Whatsit::Lua { .. })) {
+                if !late.iter().any(|other| other == w) {
+                    late.push_back_mut(w.clone());
+                }
+            }
+        }
+        if !late.is_empty() {
+            self.pending = Rc::new(vec![late]);
+        }
     }
 
     /// One whatsit at shipout. `maybe`: an open or close may not happen.
@@ -254,6 +283,7 @@ impl<'a> Machine<'a> {
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),
             Whatsit::Fatal(message, span) if !maybe => self.fatal_error("illegal-in-mode", message.clone(), *span),
             Whatsit::Fatal(..) => {}
+            Whatsit::Lua { code, by, span } => crate::plugins::lua::shipped(self, code, *by, *span),
             Whatsit::Lost(held) => {
                 held.iter().for_each(|w| self.run_whatsit(w, true));
                 self.write_output(None, "");

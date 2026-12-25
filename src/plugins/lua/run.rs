@@ -25,7 +25,7 @@ use crate::engine::value::Value;
 use crate::util::digest::Digest;
 use mlua::chunk::ChunkMode;
 
-use super::reach::{Source, Sources};
+use super::reach::{Place, Reached, Root, Source, Sources, Write};
 use super::{Module, Print};
 
 type R<T> = mlua::Result<T>;
@@ -59,13 +59,32 @@ unsafe extern "C-unwind" {
     /// `limit(units, until)`: the work the next run may do and the Unix second it ends at, 0 for none; returns what the
     /// last run had left, negative where it was stopped (`satex_spend`).
     fn satex_limit(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    /// `mark(bits [, table])`, `fields(table [, key])`, `upvalues(source, name, spoil)`: what a run that stopped may have
+    /// written holds any value (vendor/lua/lapi.c).
+    fn satex_mark(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    fn satex_fields(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    fn satex_upvalues(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    /// `held(function)`: the tables its upvalues hold.
+    fn satex_held(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    /// `whole(...)`: the unknown value where the table may hold a key it does not show.
+    fn satex_whole(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    /// `nth(function)`: which `function` of its text it is, from 1, 0 where that is lost.
+    fn satex_nth(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
 }
+
+/// vendor/lua/lobject.h: a table of satex's own, and one whose fields are the engine's.
+const FIXED: i64 = 4;
+const ENGINE: i64 = 8;
 
 /// The registry slots of the table `lua.get_functions_table` returns and of `satex_track`.
 const FUNCTIONS: &str = "satex.functions";
 const TRACK: &str = "satex.track";
 const CHOICES: &str = "satex.choices";
 const LIMIT: &str = "satex.limit";
+const FIELDS_OF: &str = "satex.fields";
+const UPVALUES: &str = "satex.upvalues";
+const WHOLE: &str = "satex.whole";
+const NTH: &str = "satex.nth";
 /// Registry keys of the prelude's two functions for [`dump`]: the registers' texts, and one put back.
 const DUMP: &str = "satex.dump";
 const UNDUMP: &str = "satex.undump";
@@ -154,8 +173,9 @@ struct Shared {
     /// The VM's write count at the failure. Lua code cannot catch an unknown (the prelude's `pcall`, `xpcall`,
     /// `coroutine.resume` rethrow it), so later writes are the error's way out (mlua's pooled error userdata), not the run's.
     failed_writes: Cell<Option<i64>>,
-    /// Globals a run satex could not finish may have set: missing, they are unknown, not nil. `all` stands for every name.
-    tainted: RefCell<crate::fixed::HashSet<String>>,
+    /// What runs satex could not finish may have written: a global missing since is unknown, not nil. `all` stands for
+    /// every global.
+    tainted: RefCell<std::collections::BTreeSet<Write>>,
     all: Cell<bool>,
     /// The run that last changed this state ([`LAST_RUN`]); 0 before any.
     last: Cell<i64>,
@@ -166,6 +186,8 @@ struct Shared {
     chunks: RefCell<Vec<Rc<str>>>,
     /// The files and kept chunks as [`super::reach`] reads them, by name.
     sources: RefCell<crate::fixed::HashMap<String, Rc<Source>>>,
+    /// What the texts asked for so far reach, by a digest of the text and the sources there were.
+    reached: RefCell<crate::fixed::HashMap<u64, Rc<Reached>>>,
     /// The runs that made the state, in order: a fresh one that runs them again stands where this one does.
     runs: RefCell<Vec<Rc<LuaRun>>>,
     /// How many runs there were, with those that left the state as it was.
@@ -231,8 +253,9 @@ enum Kept {
     Tokens(Vec<Token>),
 }
 
-/// The globals an unfinished run may have set, each with whether it rebinds the name; `true`: any.
-type Taint = (bool, Vec<(String, bool)>);
+/// What an unfinished run may have written of the Lua state. A source stands by its file's name, a chunk by its text:
+/// both are the same in the next run.
+type Taint = std::collections::BTreeSet<Write>;
 
 const CHUNK: &str = "[\\directlua";
 
@@ -267,15 +290,32 @@ fn source_text(lua: &State, name: &str) -> Option<String> {
     }
 }
 
-/// What Lua `text` that did not run may reach: the files read, the chunks kept, and `home`, the one it stands in.
-pub(super) fn sources(m: &mut Machine, text: &str, home: Option<&str>) -> Sources {
+/// Lua that did not run to its end: a chunk's text, or a function.
+pub(super) enum Code<'t> {
+    Chunk(&'t str),
+    Function(&'t Origin),
+}
+
+/// Where a function stands: its file or kept chunk, its lines, and which `function` of the text it is (0: not known).
+pub(super) struct Origin {
+    file: String,
+    lines: (usize, usize),
+    nth: usize,
+}
+
+/// What `code` that did not run may reach: the text it stands in, the files read and the chunks kept.
+fn sources(m: &mut Machine, code: &Code, stopped: &[String]) -> Sources {
     // A chunk that holds a function is kept, so a state is made for it.
-    let lua = if text.contains("function") { state(m) } else { m.lua.state.clone() };
+    let lua = match code {
+        Code::Chunk(text) if !text.contains("function") => m.lua.state.clone(),
+        _ => state(m),
+    };
     let mut names: Vec<String> = m.lua.files().iter().map(|f| f.display().to_string()).collect();
     let mut loaded = crate::fixed::HashSet::default();
+    let mut own = String::new();
     if let Some(lua) = &lua {
-        if home.is_none() {
-            chunk_name(lua, text);
+        if let Code::Chunk(text) = code {
+            own = chunk_name(lua, text);
         }
         let kept = lua.app_data_ref::<Shared>().map_or(0, |shared| shared.chunks.borrow().len());
         names.extend((0..kept).map(|k| format!("{CHUNK} {k}]")));
@@ -288,9 +328,9 @@ pub(super) fn sources(m: &mut Machine, text: &str, home: Option<&str>) -> Source
             loaded.extend(whole.map(|(name, _)| name));
         }
     }
-    if let Some(home) = home {
-        names.retain(|name| name != home);
-        names.insert(0, home.to_string());
+    if let Code::Function(origin) = code {
+        own.clone_from(&origin.file);
+        names.retain(|name| *name != own);
     }
     let read = |name: String| {
         let shared = lua.as_ref().and_then(|lua| lua.app_data_ref::<Shared>());
@@ -307,9 +347,60 @@ pub(super) fn sources(m: &mut Machine, text: &str, home: Option<&str>) -> Source
         }
         Some((name, source))
     };
-    let mut all = vec![(String::new(), Rc::new(Source::read(text)))];
-    all.extend(names.into_iter().filter_map(read));
-    Sources { all, home: home.is_some(), loaded }
+    let first = match code {
+        Code::Chunk(text) => (own, Rc::new(Source::read(text))),
+        Code::Function(_) => read(own.clone()).unwrap_or_else(|| (own, Rc::new(Source::read("")))),
+    };
+    let function = if let Code::Function(origin) = code { Some(origin.nth) } else { None };
+    let all = std::iter::once(first).chain(names.into_iter().filter_map(read)).collect();
+    Sources { all, function, loaded, stopped: stopped.to_vec() }
+}
+
+/// What `code` reaches ([`super::reach`]), `stopped` the files whose loading it began.
+pub(super) fn reached(m: &mut Machine, code: &Code, stopped: &[String]) -> Rc<Reached> {
+    let sources = sources(m, code, stopped);
+    let mut key = Digest::new();
+    let mut loaded: Vec<&String> = sources.loaded.iter().collect();
+    loaded.sort();
+    let code = match code {
+        Code::Chunk(text) => (*text, None),
+        Code::Function(origin) => (origin.file.as_str(), Some(origin.nth)),
+    };
+    key.put(&(code, sources.all.len(), loaded, stopped));
+    let shared = m.lua.state.as_ref().and_then(|lua| lua.app_data_ref::<Shared>());
+    if let Some(found) = shared.as_ref().and_then(|shared| shared.reached.borrow().get(&key.0).cloned()) {
+        return found;
+    }
+    let found = Rc::new(super::reach::reached(&sources, library));
+    if let Some(shared) = shared {
+        shared.reached.borrow_mut().insert(key.0, found.clone());
+    }
+    found
+}
+
+/// The name of a source as [`Taint`] keeps it.
+fn kept_source(lua: &State, name: &str) -> String {
+    match name.starts_with(CHUNK) {
+        true => format!("{CHUNK}{}", source_text(lua, name).unwrap_or_default()),
+        false => name.rsplit('/').next().unwrap_or(name).to_string(),
+    }
+}
+
+/// `write` with its sources named by `name`.
+fn renamed(write: &Write, name: &dyn Fn(&str) -> String) -> Write {
+    let mut write = write.clone();
+    match &mut write {
+        Write::Upvalue { source, .. } => *source = name(source),
+        Write::Field { places: Some(places), .. } => {
+            for place in places {
+                if let Root::Upvalue(source, _) = &mut place.root {
+                    *source = name(source);
+                }
+            }
+        }
+        _ => {}
+    }
+    write
 }
 
 /// What LuaTeX has: its globals and the fields of its libraries.
@@ -479,6 +570,7 @@ const OPS: &[(&str, Op)] = &[
     ("satex.program", program),
     ("satex.file", file),
     ("satex.note", note),
+    ("satex.chdir", chdir),
     ("satex.parameter_set", parameter_set),
     ("satex.font_provides", font_provides),
     ("font.id", font_id),
@@ -522,6 +614,12 @@ const OPS: &[(&str, Op)] = &[
 
 fn op(name: &str) -> usize {
     OPS.iter().position(|(n, _)| *n == name).expect("an op")
+}
+
+/// The list a document's table holds. Rust reads it raw, past the VM's check for keys a stopped run may have added.
+fn list(lua: &State, table: &Table) -> R<Vec<LV>> {
+    lua.named_registry_value::<mlua::Function>(WHOLE)?.call::<()>(table)?;
+    table.sequence_values().collect()
 }
 
 /// Calls library function `k` through the current run's dispatcher.
@@ -623,7 +721,10 @@ fn new_state(memory: u64, steps: u64) -> R<State> {
         lua.create_function(|lua, name: LV| {
             Ok(lua.app_data_ref::<Shared>().is_some_and(|s| {
                 s.all.get()
-                    || matches!(&name, LV::String(n) if n.to_str().is_ok_and(|n| s.tainted.borrow().contains(&*n)))
+                    || matches!(&name, LV::String(n) if n.to_str().is_ok_and(|n| {
+                        let named = |kept| s.tainted.borrow().contains(&Write::Global { name: n.to_string(), kept });
+                        named(true) || named(false)
+                    }))
             }))
         })?,
     )?;
@@ -641,11 +742,29 @@ fn new_state(memory: u64, steps: u64) -> R<State> {
     lua.set_named_registry_value(TRACK, unsafe { lua.create_c_function(satex_track) }?)?;
     // SAFETY: `satex_choices` is a `lua_CFunction` of this state's Lua (vendor/lua/lapi.c).
     lua.set_named_registry_value(CHOICES, unsafe { lua.create_c_function(satex_choices) }?)?;
+    // SAFETY: `lua_CFunction`s of this state's Lua (vendor/lua/lapi.c).
+    satex.set("held", unsafe { lua.create_c_function(satex_held) }?)?;
+    // SAFETY: as above.
+    let mark = unsafe { lua.create_c_function(satex_mark) }?;
+    // SAFETY: as above.
+    lua.set_named_registry_value(FIELDS_OF, unsafe { lua.create_c_function(satex_fields) }?)?;
+    // SAFETY: as above.
+    lua.set_named_registry_value(UPVALUES, unsafe { lua.create_c_function(satex_upvalues) }?)?;
+    // SAFETY: as above.
+    lua.set_named_registry_value(WHOLE, unsafe { lua.create_c_function(satex_whole) }?)?;
+    // SAFETY: as above.
+    lua.set_named_registry_value(NTH, unsafe { lua.create_c_function(satex_nth) }?)?;
     libraries.set("lpeg", lpeg)?;
     let (dump, undump): (mlua::Function, mlua::Function) =
         lua.load(PRELUDE).set_name("=satex").set_mode(ChunkMode::Text).call(libraries)?;
     lua.set_named_registry_value(DUMP, dump)?;
     lua.set_named_registry_value(UNDUMP, undump)?;
+    // Raw fields of `tex` are its functions, the rest TeX's own ([`super::reach::Set`]).
+    let tex: Table = lua.globals().raw_get("tex")?;
+    for table in [tex.raw_get::<LV>("count")?, tex.raw_get("dimen")?, LV::Table(tex)] {
+        mark.call::<()>((ENGINE, table))?;
+    }
+    mark.call::<()>(FIXED)?;
     Ok(lua)
 }
 
@@ -683,189 +802,76 @@ fn state(m: &mut Machine) -> Option<State> {
     m.lua.state.clone()
 }
 
-/// The globals `texts` may assign; `None` stands for code satex has no text of.
-fn taint_of(texts: &[Option<String>]) -> Taint {
-    let mut taint = Taint::default();
-    for text in texts {
-        match text.as_deref().and_then(globals) {
-            Some(names) => taint.1.extend(names),
-            None => taint.0 = true,
-        }
-    }
-    taint
-}
-
-/// Marks the globals of `taint` as unknown. A rebound one (`n = 1`, not `n.f = 1` or `n = n or {}`) is removed if set, so
-/// it reads through `__index` as unknown: the stopped rest would write another value. A table whose fields it writes
-/// keeps them (a field write is not followed).
-fn taint(lua: &State, shared: &Shared, (all, names): &Taint) {
+/// Makes what `writes` name unknown. A global that is set again (`n = 1`, not `n = n or {}`) is removed, so it reads
+/// through `__index` as unknown: the stopped rest would write another value. A field or a function's local holds the
+/// unknown value. `Err`: the state is not what the runs made of it any more.
+fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     let g = lua.globals();
-    for (name, rebound) in names {
-        // `x = x or …` rebinds a `false` too.
-        if *rebound || matches!(g.raw_get::<LV>(name.as_str()), Ok(LV::Boolean(false))) {
-            let _ = g.raw_set(name.as_str(), LV::Nil);
+    let fields: mlua::Function = lua.named_registry_value(FIELDS_OF)?;
+    let upvalues: mlua::Function = lua.named_registry_value(UPVALUES)?;
+    let source = |name: &str| match name.strip_prefix(CHUNK) {
+        Some(code) => chunk_name(lua, code),
+        None => name.to_string(),
+    };
+    let here: Vec<Write> = writes.iter().map(|w| renamed(w, &source)).collect();
+    // Every table is found before the first write moves one.
+    let mut tables: Vec<(Vec<Table>, &Option<String>, bool)> = Vec::new();
+    for write in &here {
+        if let Write::Field { places: Some(places), key, kept } = write {
+            let found = places.iter().map(|p| tables_at(lua, &upvalues, p)).collect::<R<Vec<_>>>()?;
+            tables.push((found.concat(), key, *kept));
         }
-        shared.tainted.borrow_mut().insert(name.clone());
     }
-    shared.all.set(shared.all.get() || *all);
-}
-
-/// The globals Lua text may assign, each with whether it rebinds the name
-/// (not a field write): `name =` and `name.field =` outside a
-/// `local`, `function name`, `_G.name`, `_G["name"]` and
-/// `rawset(_G, "name", …)`; `None` when it may assign any: `_G` or `_ENV`
-/// used otherwise than these or `__index = _G`, or `load` of a chunk
-/// without its own environment.
-fn globals(text: &str) -> Option<Vec<(String, bool)>> {
-    let t = super::lex(text);
-    let is_name = |s: &str| s.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
-    let at = |j: usize| t.get(j).map(String::as_str);
-    let before = |j: usize| (j > 0).then(|| t[j - 1].as_str());
-    let mut names = Vec::new();
-    let mut scopes = Scopes::default();
-    for k in 0..t.len() {
-        scopes.enter(&t, k);
-        let field = matches!(before(k), Some("." | ":"));
-        match t[k].as_str() {
-            "\"_G" | "_ENV" => return None,
-            "_G" if field => return None,
-            // A table that reads through to `_G` writes to itself.
-            "_G" if before(k) == Some("=") && k >= 2 && t[k - 2] == "__index" => continue,
-            "_G" => {
-                let lit = |j: usize| at(j).and_then(|s| s.strip_prefix('"')).map(str::to_string);
-                let reached = match at(k + 1) {
-                    Some(".") => at(k + 2).filter(|n| is_name(n)).map(str::to_string),
-                    Some("[") => lit(k + 2).filter(|_| at(k + 3) == Some("]")),
-                    Some(",") if k >= 2 && t[k - 1] == "(" && matches!(t[k - 2].as_str(), "rawset" | "rawget") => {
-                        lit(k + 2).filter(|_| at(k + 3) == Some(","))
-                    }
-                    _ => None,
-                };
-                names.push((reached?, true));
+    let set = |v: &LV| !matches!(v, LV::Nil | LV::Boolean(false)) && !is_unknown(v);
+    for (found, key, kept) in tables {
+        for table in found {
+            if let Some(key) = key.as_ref().filter(|_| kept)
+                && set(&table.raw_get::<LV>(key.as_str())?)
+            {
                 continue;
             }
-            "load" | "loadstring" if !field && !matches!(before(k), Some("local" | "function")) => {
-                // A chunk `load` makes assigns globals of the environment it is given.
-                if t[k] == "loadstring" || at(k + 1) != Some("(") || arguments(&t, k + 1) < 4 {
-                    return None;
-                }
-                continue;
-            }
-            _ => {}
-        }
-        if !is_name(&t[k]) || scopes.holds(&t[k]) {
-            continue;
-        }
-        // The first name of a list `a, b =`.
-        let mut first = k;
-        while before(first) == Some(",") && first >= 2 && is_name(&t[first - 2]) {
-            first -= 2;
-        }
-        // `name.f.g` up to `j`, then `, other.f` up to the `=` of a list.
-        let fields = |mut j: usize| {
-            while at(j) == Some(".") && at(j + 1).is_some_and(is_name) {
-                j += 2;
-            }
-            j
-        };
-        let end = fields(k + 1);
-        let mut list = end;
-        while at(list) == Some(",") && at(list + 1).is_some_and(is_name) {
-            list = fields(list + 2);
-        }
-        let assigned = at(list) == Some("=") && !matches!(before(first), Some("local" | "for")) && !field;
-        let defined = before(k) == Some("function") && !(k >= 2 && t[k - 2] == "local");
-        if assigned || defined {
-            // `x = x or …` keeps a value that is set (Lua's `or`): no rebind then.
-            let keeps = at(list + 1) == Some(t[k].as_str()) && at(list + 2) == Some("or") && list == k + 1;
-            names.push((t[k].clone(), end == k + 1 && !keeps));
+            fields.call::<()>((table, key.as_deref(), kept))?;
         }
     }
-    Some(names)
-}
-
-/// The local names of Lua text where a walk over its tokens stands (Lua manual § 3.5).
-#[derive(Default)]
-struct Scopes<'t> {
-    /// Per open block, innermost last. The chunk's own come first.
-    open: Vec<Vec<&'t str>>,
-    /// Names whose scope begins at a later token: a function's parameters, a loop's variables with their `do`, and
-    /// `local f = function … end`, whose text still reads the global `f`.
-    later: Vec<(usize, &'t str)>,
-}
-
-impl<'t> Scopes<'t> {
-    fn holds(&self, name: &str) -> bool {
-        self.open.iter().flatten().any(|n| *n == name)
-    }
-
-    /// Walks onto token `k` of `t`.
-    fn enter(&mut self, t: &'t [String], k: usize) {
-        if self.open.is_empty() {
-            self.open.push(Vec::new());
-        }
-        let from = |k: usize, stop: &[&str]| t[k..].iter().position(|s| stop.contains(&s.as_str())).map(|n| k + n);
-        let field = k > 0 && matches!(t[k - 1].as_str(), "." | ":");
-        let function = k > 0 && t[k] == "(" && self.later.iter().any(|&(at, name)| at == k && name.is_empty());
-        match t[k].as_str() {
-            _ if field => {}
-            "end" | "until" | "elseif" | "else" if self.open.len() > 1 => _ = self.open.pop(),
-            // The empty name marks where the parameters begin.
-            "function" => self.later.extend(from(k, &["("]).map(|at| (at, ""))),
-            "for" => {
-                let (names, at) = (from(k, &["in", "="]), from(k, &["do"]));
-                if let (Some(end), Some(at)) = (names, at) {
-                    self.later.extend(t[k + 1..end].iter().map(|n| (at, n.as_str())));
+    for write in &here {
+        match write {
+            Write::Global { name, kept } => {
+                if !kept || !set(&g.raw_get::<LV>(name.as_str())?) {
+                    g.raw_set(name.as_str(), LV::Nil)?;
                 }
             }
-            "local" if t.get(k + 1).is_some_and(|s| s != "function") => {
-                let end = t[k + 1..].iter().position(|s| !super::is_name(s) && s != ",").map_or(t.len(), |n| k + 1 + n);
-                // A list without `=` runs into the next statement's first name.
-                let end = (k + 2..end).find(|&j| t[j] != "," && t[j - 1] != ",").unwrap_or(end);
-                let given = t.get(end).is_some_and(|s| s == "=") && t.get(end + 1).is_some_and(|s| s == "function");
-                let at = if given { super::block_end(t, end + 1).unwrap_or(t.len()) } else { end };
-                self.later.extend(t[k + 1..end].iter().map(|n| (at, n.as_str())));
-            }
-            "local" => self.later.extend(t.get(k + 2).map(|n| (k + 2, n.as_str()))),
-            _ => {}
+            Write::Globals => shared.all.set(true),
+            Write::Upvalue { source, name } => _ = upvalues.call::<LV>((source.as_str(), name.as_str(), true))?,
+            Write::Field { places: None, key: Some(key), .. } => fields.call::<()>((LV::Nil, key.as_str()))?,
+            Write::Field { .. } => {}
         }
-        if function || !field && matches!(t[k].as_str(), "do" | "then" | "else" | "repeat") {
-            self.open.push(Vec::new());
-        }
-        if function {
-            let end = from(k, &[")"]).unwrap_or(t.len());
-            self.later.extend(t[k + 1..end].iter().map(|n| (k, n.as_str())));
-        }
-        let scope = self.open.last_mut().expect("the chunk's");
-        self.later.retain(|&(at, name)| {
-            if at == k && super::is_name(name) {
-                scope.push(name);
-            }
-            at > k
-        });
     }
+    shared.tainted.borrow_mut().extend(writes.iter().cloned());
+    Ok(())
 }
 
-/// How many arguments the call whose `(` is at `open` passes.
-fn arguments(t: &[String], open: usize) -> usize {
-    let (mut depth, mut count) = (0usize, 0usize);
-    for s in &t[open..] {
-        if depth >= 1 && count == 0 && s != ")" {
-            count = 1;
+/// The tables at `place` in the state as it stands.
+fn tables_at(lua: &State, upvalues: &mlua::Function, place: &Place) -> R<Vec<Table>> {
+    let mut found: Vec<LV> = match &place.root {
+        Root::Global(name) => vec![lua.globals().raw_get(name.as_str())?],
+        Root::Functions => vec![LV::Table(functions(lua, false)?)],
+        Root::Upvalue(source, name) => {
+            let held: Table = upvalues.call((source.as_str(), name.as_str(), false))?;
+            held.sequence_values().collect::<R<_>>()?
         }
-        match s.as_str() {
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => {
-                depth -= 1;
-                if depth == 0 {
-                    return count;
-                }
+    };
+    let tables = |found: Vec<LV>| found.into_iter().filter_map(|v| if let LV::Table(t) = v { Some(t) } else { None });
+    for step in &place.path {
+        let mut next = Vec::new();
+        for table in tables(found) {
+            match step {
+                Some(key) => next.push(table.raw_get(key.as_str())?),
+                None => next.extend(table.pairs::<LV, LV>().filter_map(Result::ok).map(|(_, v)| v)),
             }
-            "," if depth == 1 => count += 1,
-            _ => {}
         }
+        found = next;
     }
-    count
+    Ok(tables(found).collect())
 }
 
 /// The line of `source` the innermost frame of `trace` stopped at: 1 when
@@ -900,12 +906,10 @@ fn enter(
     span: Span,
     what: What,
     text: Option<String>,
-    origin: Option<(String, usize, usize)>,
+    origin: Option<Origin>,
     work: impl Fn(&State) -> R<()>,
 ) -> Option<Vec<Token>> {
-    if m.lua.depth >= m.cfg.lua.depth || !m.cfg.lua.run {
-        return None;
-    }
+    let starts = m.lua.depth < m.cfg.lua.depth && m.cfg.lua.run;
     let lua = state(m)?;
     let outer = m.lua.depth == 0;
     let (failed_before, failed_writes_before) = {
@@ -994,7 +998,8 @@ fn enter(
             .push(d);
         // The outermost run is one epoch: what it makes is fresh, writing it is no change.
         let before = track.call::<i64>(outer.then_some(true));
-        let mut result = work(&lua);
+        // Code that may not run stops where it starts.
+        let mut result = if starts { work(&lua) } else { unknown(&lua) };
         let mut after = track.call::<i64>(outer.then_some(false));
         // Stopped at a test of an unknown with no write: a run per outcome, each from the start with its tests' outcomes so
         // far; their prints are one of their texts. A run that writes or acts on the machine after a test ends them all.
@@ -1121,6 +1126,7 @@ fn enter(
         m.diagnose(crate::analysis::facts::Severity::Unsupported, "limit-reached", span, what);
     }
     let mut unfinished = Taint::default();
+    let mut lost = lost;
     if failed {
         // What did not run: the chunk or function from where it stopped,
         // and the modules whose loading stopped, from where they did.
@@ -1140,18 +1146,20 @@ fn enter(
         }
         let line = text.as_ref().map_or(1, |text| stopped_at(&trace, &chunk_name(&lua, text)));
         let mut texts = vec![(text, line)];
-        for file in stopped {
-            let path = m.out.files.get(file as usize).map(|f| f.path.clone()).unwrap_or_default();
-            texts.push((crate::project::overlay::read_to_string(path.as_ref()).ok(), stopped_at(&trace, &path)));
+        let paths: Vec<String> =
+            stopped.iter().map(|&f| m.out.files.get(f as usize).map(|f| f.path.clone()).unwrap_or_default()).collect();
+        for path in &paths {
+            texts.push((crate::project::overlay::read_to_string(path.as_ref()).ok(), stopped_at(&trace, path)));
         }
         // A function's definers may sit anywhere in its file.
-        if let Some((path, from, to)) = origin
-            && let Some(file) = source_text(&lua, &path)
+        if let Some(Origin { file: path, lines: span, .. }) = &origin
+            && let Some(file) = source_text(&lua, path)
         {
+            let (from, to) = *span;
             // From where the body stopped; on its first line, past the
             // `function` that starts it, not the call it is handed to.
-            let line = stopped_at(&trace, &path).clamp(from, to.max(from));
-            let mut own = lines(&lua, &path, line, to).unwrap_or_default();
+            let line = stopped_at(&trace, path).clamp(from, to.max(from));
+            let mut own = lines(&lua, path, line, to).unwrap_or_default();
             if line == from
                 && let Some(at) = own.find("function")
             {
@@ -1164,19 +1172,17 @@ fn enter(
                 super::undefine(m, text, &after(text, *line));
             }
         }
-        let texts: Vec<Option<String>> = texts.into_iter().map(|(t, _)| t).collect();
-        unfinished = taint_of(&texts);
+        match &texts[0].0 {
+            Some(text) => {
+                let reached = reached(m, &origin.as_ref().map_or(Code::Chunk(text), Code::Function), &paths);
+                unfinished = reached.writes.iter().map(|w| renamed(w, &|name| kept_source(&lua, name))).collect();
+            }
+            // Code satex has no text of.
+            None => _ = unfinished.insert(Write::Globals),
+        }
     }
     if let Some(shared) = lua.app_data_ref::<Shared>() {
-        if failed {
-            taint(&lua, &shared, &unfinished);
-            let mut names: Vec<String> = shared.tainted.borrow().iter().cloned().collect();
-            names.sort();
-            let mut hash = Digest::new();
-            hash.put(&(shared.all.get(), names));
-            let slot = m.intern(UNFINISHED);
-            m.env.set_value(slot, Value::Int((hash.0 >> 1) as i64), true);
-        }
+        lost |= failed && !mark_unfinished(m, &lua, &shared, &unfinished);
         // A run inside another may write what only that one made, which is no change by the VM's count.
         let kept = wrote || !outer || calls.iter().any(|c| !c.runs.is_empty());
         if kept || failed {
@@ -1219,6 +1225,34 @@ fn enter(
     Some(tokens)
 }
 
+/// Makes what `writes` name unknown for this path. `false`: this state is no path's from here on.
+fn mark_unfinished(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint) -> bool {
+    let whole = taint(lua, shared, writes).is_ok();
+    if !whole {
+        shared.last.set(-1);
+    }
+    let mut hash = Digest::new();
+    hash.put(&(shared.all.get(), &*shared.tainted.borrow()));
+    let slot = m.intern(UNFINISHED);
+    m.env.set_value(slot, Value::Int((hash.0 >> 1) as i64), true);
+    whole
+}
+
+/// Lua that satex did not run may have made `writes`. A path whose state this is not runs no Lua any more.
+pub(super) fn may_have_written(m: &mut Machine, writes: &Taint) {
+    if writes.is_empty() || !m.cfg.lua.run {
+        return;
+    }
+    let Some(lua) = state(m).filter(|_| in_step(m)) else { return };
+    let Some(shared) = lua.app_data_ref::<Shared>() else { return };
+    m.side_effects += 1;
+    let taint = writes.iter().map(|w| renamed(w, &|name| kept_source(&lua, name))).collect();
+    shared.ran.set(shared.ran.get() + 1);
+    mark_unfinished(m, &lua, &shared, &taint);
+    let last = shared.last.get();
+    shared.runs.borrow_mut().push(Rc::new(LuaRun { what: What::Lost, calls: None, failed: true, taint, last }));
+}
+
 /// Runs a `\directlua` chunk.
 pub(super) fn chunk(m: &mut Machine, code: &str, span: Span) -> Option<Vec<Token>> {
     // Lua's own state: no kept effect holds it.
@@ -1233,11 +1267,14 @@ impl What {
             What::Chunk(code) => {
                 lua.load(code).set_name(format!("={}", chunk_name(lua, code))).set_mode(ChunkMode::Text).exec()
             }
-            What::Function(id, bytecode) => match functions(lua, *bytecode)?.raw_get::<LV>(*id)? {
-                LV::Function(f) => f.call::<()>(*id),
-                LV::Nil if !bytecode => Ok(()),
-                _ => unknown(lua),
-            },
+            What::Function(id, bytecode) => {
+                let table = functions(lua, *bytecode)?;
+                match table.raw_get::<LV>(*id)? {
+                    LV::Function(f) => f.call::<()>(*id),
+                    LV::Nil if !bytecode => lua.named_registry_value::<mlua::Function>(WHOLE)?.call(table),
+                    _ => unknown(lua),
+                }
+            }
             What::Lost => unknown(lua),
         }
     }
@@ -1250,14 +1287,15 @@ fn functions(lua: &State, bytecode: bool) -> R<Table> {
     }
 }
 
-/// The text of the function at `id`, and where it stands: its file or kept chunk, its first and its last line.
-pub(super) fn origin(m: &mut Machine, id: i64, bytecode: bool) -> Option<(String, (String, usize, usize))> {
+/// Where the function at `id` stands.
+pub(super) fn origin(m: &mut Machine, id: i64, bytecode: bool) -> Option<Origin> {
     let lua = state(m)?;
     let LV::Function(f) = functions(&lua, bytecode).ok()?.raw_get::<LV>(id).ok()? else { return None };
     let info = f.info();
-    let name = info.source?.strip_prefix(['@', '='])?.to_string();
-    let (from, to) = (info.line_defined?, info.last_line_defined?);
-    Some((lines(&lua, &name, from, to)?, (name, from, to)))
+    let file = info.source?.strip_prefix(['@', '='])?.to_string();
+    source_text(&lua, &file)?;
+    let nth = lua.named_registry_value::<mlua::Function>(NTH).ok()?.call(f).ok()?;
+    Some(Origin { file, lines: (info.line_defined?, info.last_line_defined?), nth })
 }
 
 /// Calls the function at `id` in `lua.get_functions_table()`, as a
@@ -1268,7 +1306,8 @@ pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> 
     // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
     // What the function may assign when it stops: its own lines.
-    let (text, origin) = origin(m, id, bytecode).unzip();
+    let origin = origin(m, id, bytecode);
+    let text = origin.as_ref().and_then(|o| lines(m.lua.state.as_ref()?, &o.file, o.lines.0, o.lines.1));
     let what = What::Function(id, bytecode);
     enter(m, span, what.clone(), text, origin, |lua| what.run(lua))
 }
@@ -1367,9 +1406,13 @@ fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: boo
             return false;
         }
     }
-    taint(lua, shared, &run.taint);
+    // A chunk that did not run again may hold the text of a function called later.
+    if let What::Chunk(code) = &run.what {
+        chunk_name(lua, code);
+    }
+    let whole = taint(lua, shared, &run.taint).is_ok();
     shared.last.set(run.last);
-    true
+    whole
 }
 
 /// A digest of what the call of library function `name` asks, the same in every run: tokens by name.
@@ -1778,9 +1821,9 @@ fn put_next<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     let mut tokens = Vec::new();
     for v in args.iter() {
         match v {
-            LV::Table(list) => {
-                for v in list.sequence_values::<LV>() {
-                    tokens.push(known(lua, token_of(&v?))?);
+            LV::Table(table) => {
+                for v in list(lua, table)? {
+                    tokens.push(known(lua, token_of(&v))?);
                 }
             }
             v => tokens.push(known(lua, token_of(v))?),
@@ -1818,9 +1861,17 @@ fn capture<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
 
 /// `token.new(code, cmd)`: a character token of the category `cmd`.
 fn new_token<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    let c = char_of(lua, int(lua, &arg(&args, 0))?)?;
-    let cat = plain_catcode(lua, int(lua, &arg(&args, 1))?)?;
+    let (n, cmd) = (int(lua, &arg(&args, 0))?, int(lua, &arg(&args, 1))?);
     let span = run.borrow().span;
+    if let (true, Ok(id)) = (cmd == command("lua_call"), u32::try_from(n)) {
+        let mut run = run.borrow_mut();
+        let sym = run.m.intern(&format!("{ANONYMOUS}luatoken.lua_call.{id}"));
+        let meaning = Meaning::Primitive(Primitive::LuaCall { id, protected: false });
+        run.m.env.set(sym, crate::engine::env::Binding::builtin(meaning), true);
+        return ret(lua, token_value(lua, Token::new(Tok::Cs(sym), span))?);
+    }
+    let c = char_of(lua, n)?;
+    let cat = plain_catcode(lua, cmd)?;
     ret(lua, token_value(lua, Token::new(Tok::Chr(c, cat), span))?)
 }
 
@@ -1972,9 +2023,9 @@ fn printed(
         return unknown(lua);
     }
     match v {
-        LV::Table(list) => {
-            for v in list.sequence_values::<LV>() {
-                printed(lua, &v?, (room, nesting - 1), strings, tokens)?;
+        LV::Table(table) => {
+            for v in list(lua, table)? {
+                printed(lua, &v, (room, nesting - 1), strings, tokens)?;
             }
         }
         LV::UserData(_) => tokens.push(known(lua, token_of(v))?),
@@ -2016,8 +2067,7 @@ fn print(run: &RefCell<Run>, lua: &State, args: MultiValue, lines: bool) -> R<Mu
 fn tex_tprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     for v in args.iter() {
         let LV::Table(t) = v else { return Err(mlua::Error::runtime("table expected")) };
-        let parts: MultiValue = t.sequence_values::<LV>().collect::<R<_>>()?;
-        print(run, lua, parts, false)?;
+        print(run, lua, list(lua, t)?.into_iter().collect(), false)?;
     }
     ret(lua, ())
 }
@@ -2187,10 +2237,11 @@ fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
 fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let prefix = text(lua, &arg(&args, 0))?;
     let LV::Table(names) = arg(&args, 1) else { return unknown(lua) };
+    let names = list(lua, &names)?;
     let mut run = run.borrow_mut();
     let known = crate::engine::builtins::primitive_names(run.m.out.plugins.engine);
-    for name in names.sequence_values::<LV>() {
-        let name = text(lua, &name?)?;
+    for name in names {
+        let name = text(lua, &name)?;
         let Some(&p) = known.get(&name).filter(|_| prefix.is_empty() || !name.starts_with(&prefix)) else { continue };
         let target = run.m.intern_named(&format!("{prefix}{name}"));
         match run.m.env.meaning(target) {
@@ -2339,11 +2390,8 @@ fn deed(run: &mut Run, lua: &State, op: &str, args: &MultiValue) -> Option<(Stri
     let how = word(&arg(args, 0));
     // `os.spawn` and `os.exec` take the words of the command apart
     let what = match arg(args, 1) {
-        LV::Table(t) => t
-            .sequence_values::<LV>()
-            .map(|v| v.map_or_else(|_| String::new(), |v| word(&v)))
-            .collect::<Vec<_>>()
-            .join(" "),
+        LV::Table(t) => list(lua, &t)
+            .map_or_else(|_| UNNAMED.to_string(), |words| words.iter().map(&word).collect::<Vec<_>>().join(" ")),
         v => word(&v),
     };
     let span = called_at(run, lua);
@@ -2366,6 +2414,14 @@ fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
 /// `satex.note(what, name)`: Lua does something satex cannot follow ([`UNREAD`]).
 fn note<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     deed(&mut run.borrow_mut(), lua, "satex.note", &args);
+    ret(lua, ())
+}
+
+/// `lfs.chdir`: files are looked up elsewhere from here on.
+fn chdir<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let mut run = run.borrow_mut();
+    let (span, by) = (run.span, run.m.intern("lfs.chdir"));
+    run.m.change_directory(by, span);
     ret(lua, ())
 }
 
@@ -2452,7 +2508,13 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     let base = run.m.base().to_path_buf();
     // An input is the file TeX finds by that name, a build file too; one the run may have written is not known.
     let path = match kind {
-        LoadKind::Lua => run.m.resolver_mut().resolve(&name, kind, &base),
+        LoadKind::Lua => {
+            let found = run.m.resolver_mut().resolve(&name, kind, &base);
+            if found.as_ref().is_some_and(|path| run.m.elsewhere(path)) {
+                return unknown(lua);
+            }
+            found
+        }
         _ => known(lua, run.m.find_input(&name))?,
     };
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
@@ -2617,33 +2679,3 @@ fn leave_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
 /// Lua's side of the set-up: the LuaTeX globals, `require` over satex's
 /// searcher, `pcall` that does not catch an unknown, `load` of text only.
 const PRELUDE: &str = include_str!("prelude.lua");
-
-#[cfg(test)]
-mod tests {
-    /// Intuition: only an assignment names a global, and only `name =` rebinds it, so a
-    /// stopped run's rest makes unknown what it would set and nothing it only reads. Pins
-    /// reads (`pcall(require, …)`, `module.name`, parameters) taken for writes, which made
-    /// `require` unknown after luaotfload's load stopped.
-    #[test]
-    fn only_assignments_name_globals() {
-        let names = |text: &str| super::globals(text).expect("names");
-        assert_eq!(names("n = 1"), [("n".to_string(), true)]);
-        assert_eq!(names("t.v.w = 1"), [("t".to_string(), false)]);
-        assert_eq!(names("a, b.c = 1, 2"), [("a".to_string(), true), ("b".to_string(), false)]);
-        assert!(
-            names("x = pcall(require, 'm') f(module.name, y) local function g(module, z) end")
-                .iter()
-                .all(|(n, _)| n == "x")
-        );
-        assert!(names("if n == 1 then end").is_empty());
-        // luatexbase.sty: a chunk that stopped made `package` unknown, a parameter of its function, and with it `require`.
-        assert!(names("local f = function(n, package) if n then package = 1 else n = 2 end end").is_empty());
-        assert!(names("local a, b a = 1 for i, v in g() do v = 1 end local function h() b = 2 end").is_empty());
-        let global = [("n".to_string(), true)];
-        assert_eq!(names("do local n = 1 end n = 2"), global, "past its block");
-        assert_eq!(names("local n = function() n = 1 end"), global, "not yet its own");
-        assert_eq!(names("local f = function(m) end n = 1"), global);
-        assert_eq!(names("local m n = 1"), global);
-        assert_eq!(names("c = c or {}"), [("c".to_string(), false)], "a set value stays");
-    }
-}

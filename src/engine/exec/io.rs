@@ -378,7 +378,10 @@ impl Machine<'_> {
         // A file this run wrote is read as written (tex.web § 537), as `\input` does.
         let path = match self.written_text(&name).flatten() {
             Some(_) => Some(base.join(name.trim())),
-            None => self.resolver_mut().resolve(&name, LoadKind::Input, &base),
+            None => {
+                let found = self.resolver_mut().resolve(&name, LoadKind::Input, &base);
+                found.filter(|path| !self.elsewhere(path))
+            }
         };
         // The file takes its table number where its text is first read, not here, so a
         // build file missing at the first run's `\openin` numbers alike in every run.

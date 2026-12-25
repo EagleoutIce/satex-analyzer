@@ -119,6 +119,7 @@ Proto *luaF_newproto (lua_State *L) {
   f->sizelocvars = 0;
   f->linedefined = 0;
   f->lastlinedefined = 0;
+  f->satex_nth = 0;
   f->source = NULL;
   return f;
 }
