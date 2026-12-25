@@ -1499,6 +1499,20 @@ impl Machine<'_> {
         Some(num.meet(&ty).unwrap_or(ty))
     }
 
+    /// The digits typed digits in `num` begin with, by each of the few values they may be ([`Machine::digits_set`]).
+    pub(crate) fn typed_first_digits(&self, sym: Sym, num: Num) -> Vec<char> {
+        let few = self.env.slot(sym).filter(|b| b.value.num().is_some_and(|(_, held)| held == num));
+        match few.and_then(|b| b.value.member_nums()) {
+            Some(members) => {
+                let mut out: Vec<char> = members.into_iter().flat_map(first_digits).collect();
+                out.sort_unstable();
+                out.dedup();
+                out
+            }
+            None => first_digits(num),
+        }
+    }
+
     /// Whether every value of typed digits `t`, one known length, begins with
     /// the digits `prefix`. TeX's delimiter match is then decided (tex.web § 392).
     pub(crate) fn digits_all_begin(&self, t: Token, prefix: &[Tok]) -> bool {
@@ -1687,7 +1701,10 @@ impl Machine<'_> {
         {
             return vec![Token::new(Tok::Cs(sym), span)];
         }
-        let tokens = self.digits_in(num, span);
+        // The register's few values, where they are what was read.
+        let set = self.env.get(storage).map(|b| b.value.clone());
+        let set = set.filter(|v| v.num().is_some_and(|(_, held)| held == num));
+        let tokens = self.digits_set(num, set, span);
         if let [Token { tok: Tok::Cs(sym), .. }] = tokens[..] {
             self.scratch.read_digits.insert(key, sym);
             self.scratch.digits_of_reg.insert(sym, (storage, key.1));

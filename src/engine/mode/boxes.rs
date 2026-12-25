@@ -623,9 +623,9 @@ impl Machine<'_> {
         // not counted, § 1000) and `\topskip` glue (§ 1001), which the
         // length holds once its first box is followed.
         let main = self.natural.filter(|_| self.mode == Modes::VERTICAL);
-        let top = match main.and_then(|n| n.first) {
-            Some(_) => Dim::exact(0),
-            None => self.glue_parameter("topskip").map_or(Dim::ANY, |g| Dim::range(0, g.width.max(0))),
+        let top = match main.map(|n| n.first) {
+            Some(first) if first.is_held() => Dim::exact(0),
+            _ => self.glue_parameter("topskip").map_or(Dim::ANY, |g| Dim::range(0, g.width.max(0))),
         };
         let along = self.page_length();
         let natural = along.extended_by(top);
@@ -636,7 +636,7 @@ impl Machine<'_> {
         self.page_touched =
             !forced && main.is_some_and(|n| matches!(n.tail[0], Last::Box | Last::HBox(_) | Last::VBox));
         if let Some(n) = self.natural.as_mut().filter(|_| main.is_some()) {
-            n.first = None;
+            n.first = First::default();
         }
         self.clear_engine("page.built");
         self.insert_boxes(forced);
@@ -835,7 +835,7 @@ impl Machine<'_> {
         self.set_page_length(Dim::exact(x));
         *self.main_depth = Dim::exact(d);
         if let Some(n) = &mut *self.natural {
-            n.first = Some(Dim::exact(0));
+            n.first = First::of(Dim::exact(0));
         }
     }
 

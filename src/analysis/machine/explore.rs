@@ -2521,7 +2521,7 @@ impl Machine<'_> {
 
     /// Whether `text` can be replaced by one token: its braces and
     /// conditionals all close inside it.
-    fn whole(&self, text: &[Token]) -> bool {
+    pub(super) fn whole(&self, text: &[Token]) -> bool {
         self.strays(text) == (Vec::new(), 0) && balanced(text)
     }
 

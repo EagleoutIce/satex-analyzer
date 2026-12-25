@@ -151,20 +151,25 @@ impl Machine<'_> {
         // tex.web § 1091: `\parskip` goes onto a list that is not empty.
         let parskip = self.glue_parameter("parskip");
         let skip = parskip.map_or(Dim::ANY, |g| Dim::exact(g.width));
-        let (skip, first, below) = match outer.tail[0] {
-            Last::Empty => (Dim::exact(0), outer.first, Last::Empty),
-            Last::Unknown(_) if outer.first.is_none() => (Dim::exact(0).join(skip), Some(Dim::ANY), Last::UNKNOWN),
-            _ => (
-                skip,
-                outer.first.or(Some(Dim::exact(0))),
-                parskip.map_or(Last::UNKNOWN, |g| Last::Glue(Dim::exact(g.width), Some(GlueHull::exact(&g)), false)),
-            ),
+        let mut first = outer.first;
+        let (skip, below) = match outer.tail[0] {
+            Last::Empty => (Dim::exact(0), Last::Empty),
+            Last::Unknown(_) if !first.is_held() => {
+                first.may_take(Dim::exact(0));
+                (Dim::exact(0).join(skip), Last::UNKNOWN)
+            }
+            _ => {
+                first.take(Dim::exact(0));
+                let glue =
+                    |g: crate::engine::value::Glue| Last::Glue(Dim::exact(g.width), Some(GlueHull::exact(&g)), false);
+                (skip, parskip.map_or(Last::UNKNOWN, glue))
+            }
         };
         // § 1000: an empty page discards the glue above its first line,
         // which takes `\topskip` (§ 1001).
         let top = (on_page && self.page_empty()).then(|| self.topskip());
         let (skip, first, depth, prev_depth) = match top {
-            Some(_) => (Dim::exact(0), None, Dim::exact(0), None),
+            Some(_) => (Dim::exact(0), First::default(), Dim::exact(0), None),
             None => (skip, first, outer.depth, outer.prev_depth),
         };
         // The vertical list's record goes on below `\parskip` (§ 1091).
@@ -246,12 +251,12 @@ impl Machine<'_> {
     /// pdfTeX's `post_line_break` puts first, from the character or ligature it starts with (none known otherwise).
     /// Without a legal break it is one line (tex.web § 863), with the list's height and depth intervals and no kern known.
     pub(super) fn lone_line(&mut self, before: &Natural, n: &Natural, after: &mut Natural) {
-        if before.prior || before.first.is_some() || n.para.below != Last::Empty {
+        if before.prior || before.first.may_be() || n.para.below != Last::Empty {
             return;
         }
         let head = before.para.items.and_then(|i| self.kp_list(i).first().copied());
         let [width, reach] = self.line_shape();
-        let (Some(w), Some(h), d) = (width.known(), n.first, n.para.depth) else { return };
+        let (Some(w), true, h, d) = (width.known(), n.first.is_held(), n.first.value(), n.para.depth) else { return };
         if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != h {
             return;
         }
@@ -923,7 +928,7 @@ impl Machine<'_> {
         self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost, n.para.language);
         if n.para.lost {
             (n.para.along, n.para.depth, n.prev_depth) = (Dim::ANY, Dim::ANY, Some(Dim::ANY));
-            n.first = n.first.or(Some(Dim::ANY));
+            n.first.take(Dim::ANY);
         }
         // tex.web § 890: `\prevgraf` counts the lines.
         let (lo, hi) = if n.para.lost {
@@ -940,7 +945,7 @@ impl Machine<'_> {
         if prior {
             n.para.along = n.para.along.join(before.para.along);
             n.para.depth = n.para.depth.join(before.para.depth);
-            n.first = join_first(n.first, before.first);
+            n.first = n.first.join(before.first);
             n.prev_depth = join_prev(n.prev_depth, before.prev_depth);
         }
         let after = Natural {

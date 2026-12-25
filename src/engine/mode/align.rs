@@ -82,7 +82,7 @@ impl Machine<'_> {
                 let empty = self.list_kind() == Some(false)
                     && self
                         .natural
-                        .is_some_and(|n| n.tail[0] == Last::Empty && n.along == Dim::exact(0) && n.first.is_none());
+                        .is_some_and(|n| n.tail[0] == Last::Empty && n.along == Dim::exact(0) && !n.first.may_be());
                 if state != BoxState::Void && self.mode.meets(Modes::ANY_MATH) {
                     *self.natural = None;
                 } else if self.mode == Modes::VERTICAL && !forced.is_empty() {
@@ -104,7 +104,7 @@ impl Machine<'_> {
                         n.along = h;
                         n.depth = d;
                         n.wide = n.wide.max(Dim::exact(w));
-                        n.first = Some(h);
+                        n.first = First::of(h);
                         n.emptied();
                         n.tail[0] = Last::Box;
                         n.held = 1;
@@ -1308,7 +1308,7 @@ impl Machine<'_> {
                         // tex.web § 1080: the list is empty again;
                         // `\prevdepth` stays as it was.
                         (n.along, n.depth, n.wide, n.first, n.line, n.para.items) =
-                            (Dim::exact(0), Dim::exact(0), Dim::exact(0), None, None, None);
+                            (Dim::exact(0), Dim::exact(0), Dim::exact(0), First::default(), None, None);
                         n.emptied();
                         *self.natural = Some(n);
                         self.box_end(context, BoxState::HBox, [Dim::exact(w), h, d]);

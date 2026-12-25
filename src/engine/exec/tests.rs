@@ -138,25 +138,8 @@ impl Machine<'_> {
                     watch.compared(a, &mb);
                     watch.compared(b, &ma);
                 }
-                let one_macro = self.note_compared([a, b], [&ma, &mb]);
+                self.note_compared([a, b], [&ma, &mb]);
                 operands.extend([a, b].iter().filter_map(|t| t.cs().or_else(|| self.active_cs(*t))));
-                // A macro with unknown text in it may equal another macro.
-                let vague = |m: &Meaning, me: &Self| {
-                    !one_macro && m.as_macro().is_some_and(|m| me.has_unknown(&m.replacement_text))
-                };
-                let same_macro = matches!((&ma, &mb), (Meaning::Macro(x), Meaning::Macro(y)) if self.one_text(x, y));
-                // Macros whose texts cannot be as long as each other, or begin
-                // alike, differ whatever their unknown parts stand for.
-                let bodies_differ = match (&ma, &mb) {
-                    (Meaning::Macro(x), Meaning::Macro(y)) => {
-                        let ((xmin, xmax), (ymin, ymax)) =
-                            (self.text_length(&x.replacement_text), self.text_length(&y.replacement_text));
-                        xmax.is_some_and(|m| m < ymin)
-                            || ymax.is_some_and(|m| m < xmin)
-                            || self.texts_differ(&x.replacement_text, &y.replacement_text)
-                    }
-                    _ => false,
-                };
                 let null = Meaning::Primitive(Primitive::FontIdent(0));
                 let font_open = (self.font_may_be_null(&ma) && (mb == null || self.font_may_be_null(&mb)))
                     || (self.font_may_be_null(&mb) && ma == null);
@@ -166,14 +149,14 @@ impl Machine<'_> {
                 // Digits typed with their interval begin with a digit the
                 // interval allows, and never with `-`.
                 let typed_differ = |t: Token, m: &Meaning, me: &Self| -> bool {
-                    let Some(num) = t.cs().and_then(|sym| me.typed_digits_of(sym)) else { return false };
+                    let Some((sym, num)) = t.cs().and_then(|sym| Some((sym, me.typed_digits_of(sym)?))) else {
+                        return false;
+                    };
                     // Typed digits are other characters, a digit or `-` first.
                     match m {
                         Meaning::Char(c, Catcode::Other) if *c == '-' || c.is_ascii_digit() => {
                             (*c == '-' && num.lo >= 0)
-                                || (c.is_ascii_digit()
-                                    && num.lo >= 0
-                                    && !crate::engine::scan::first_digits(num).contains(c))
+                                || (c.is_ascii_digit() && num.lo >= 0 && !me.typed_first_digits(sym, num).contains(c))
                         }
                         Meaning::Char(c, _) => !crate::engine::tex::is_unknown_char(*c),
                         _ => false,
@@ -259,12 +242,7 @@ impl Machine<'_> {
                     let parts = [(texts_a, a, decides(&xs, &ys, self)), (texts_b, b, decides(&ys, &xs, self))];
                     return parts.into_iter().find(|p| p.0 && p.2).and_then(|(_, t, _)| self.split_answer(t));
                 }
-                if matches!(ma, Meaning::Unknown)
-                    || matches!(mb, Meaning::Unknown)
-                    || font_open
-                    || char_open
-                    || (!same_macro && !bodies_differ && (vague(&ma, self) || vague(&mb, self)))
-                {
+                if font_open || char_open {
                     None
                 } else if let (Meaning::Primitive(p), true) = (&ma, ma == mb)
                     && *p != Primitive::DontExpand
@@ -284,8 +262,11 @@ impl Machine<'_> {
                         (Some(x), Some(y)) => Some(x == y),
                         _ => Some(true),
                     }
-                } else {
+                } else if matches!((&ma, &mb), (Meaning::Char(..), Meaning::Char(..))) {
+                    // the typed digits above say more than the pair does
                     Some(ma == mb)
+                } else {
+                    self.ifx_pair(&ma, &mb)
                 }
             }
             Cond::Defined => {
@@ -645,8 +626,8 @@ impl Machine<'_> {
                 let l = self.page_length();
                 // Paths that disagree on what waits: no more than the length.
                 let l = self.page_wait().map_or(Dim::exact(0).join(l), |w| w.unwrap_or(l));
-                let first = self.natural.and_then(|n| n.first);
-                let top = if first.is_some() { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
+                let first = self.natural.is_some_and(|n| n.first.is_held());
+                let top = if first { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
                 (!l.is_any()).then(|| l.extended_by(Dim::range(0, top)).value())
             }
             // § 1004: the glue on the page, as assumed no more than the page is high.

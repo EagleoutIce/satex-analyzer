@@ -234,7 +234,7 @@ impl Machine<'_> {
             // Only a slice starting at the first digit has a known first digit (no leading zero).
             let num = self.typed_digits_of(sym).filter(|_| self.typed_slice(sym).is_none_or(|(.., i, _)| i == 0));
             let mut chars: Vec<(u32, Catcode)> = match (num, first) {
-                (Some(num), true) => crate::engine::scan::first_digits(num).into_iter().map(other).collect(),
+                (Some(num), true) => self.typed_first_digits(sym, num).into_iter().map(other).collect(),
                 _ => ('0'..='9').map(other).collect(),
             };
             // Only a whole number that may be negative can start with `-`.
@@ -246,6 +246,10 @@ impl Machine<'_> {
             return TokenClass { chars, cs: Some(Vec::new()), empty: false, several, ..TokenClass::default() };
         }
         if let Some((class, one, cs)) = self.typed_shape(t) {
+            // It stands for text a cut dropped, control sequences and braces with it: its type names none of them.
+            if self.scratch.cut_texts.contains_key(&t.span) {
+                return TokenClass::any();
+            }
             return TokenClass::of_text(class, one, cs);
         }
         if self.is_unknown_marker(sym) {

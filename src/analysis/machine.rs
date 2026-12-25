@@ -3430,8 +3430,8 @@ pub struct Machine<'a> {
     /// some runs only ([`Machine::on_paths`]). A rerun of a command starts without it, so what
     /// the command does before its first choice is judged alike in every rerun.
     pub(crate) arm: bool,
-    /// The path read a file a shell program may have written: its content is outside the run, so
-    /// no later error on the path is certain.
+    /// What the path reads or holds open from here on need not be TeX's, so no later error on it is certain: it read
+    /// a file a shell program may have written, or an argument end no path took left a group or conditional behind.
     pub(crate) read_outside: bool,
     /// The path a nested drive runs on took an arm over unknown text before the drive began
     /// ([`Machine::took_unknown_arm`]).

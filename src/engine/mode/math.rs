@@ -108,7 +108,7 @@ impl Machine<'_> {
             if n.prior {
                 n.para = Para { along: n.para.along.join(before.para.along), ..n.para };
                 n.para.depth = n.para.depth.join(before.para.depth);
-                n.first = join_first(n.first, before.first);
+                n.first = n.first.join(before.first);
                 n.prev_depth = join_prev(n.prev_depth, before.prev_depth);
                 n.para.lines.0 = before.para.lines.0;
             }
@@ -186,12 +186,12 @@ impl Machine<'_> {
             (Some(a), Some(b)) => Some(a.join(&b)),
             _ => None,
         };
-        let Some(skips) = skips.filter(|_| n.first.is_some() || n.para.top.is_none()) else {
+        let Some(skips) = skips.filter(|_| n.first.is_held() || n.para.top.is_none()) else {
             // A display first on an empty page loses its glue there (§ 1000): not followed.
             n.para.lost = true;
             return n;
         };
-        n.first.get_or_insert(Dim::exact(0));
+        n.first.take(Dim::exact(0));
         let mut joined: Option<Natural> = None;
         for way in ways {
             let mut m = n;

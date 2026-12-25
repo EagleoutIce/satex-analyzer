@@ -362,7 +362,7 @@ impl Machine<'_> {
                 let height = nest.to.size(n.along);
                 // tex.web § 1087: a `\vtop` takes its height from its first box; the rest of the packed box is its depth.
                 if nest.code == Some(group::VTOP) {
-                    let first = n.first.unwrap_or(Dim::exact(0));
+                    let first = n.first.value();
                     [n.wide, first, height.extended_by(n.depth).reduced_by(first)]
                 } else if nest.code == Some(group::VCENTER) {
                     // tex.web § 736: centred on the axis of the size of the list around it.
@@ -472,7 +472,7 @@ impl Machine<'_> {
             // What `\unvbox` of it adds (§ 1110): its list's first height and natural size, however packed.
             // `\unhbox` adds the sum along its list.
             if kind == BoxState::VBox {
-                self.set_box_natural(register, n.first.unwrap_or(Dim::exact(0)), [n.along, n.depth]);
+                self.set_box_natural(register, n.first.value(), [n.along, n.depth]);
             } else if kind == BoxState::HBox {
                 self.set_box_first(register, n.along);
             }

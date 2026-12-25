@@ -13,6 +13,20 @@ impl Natural {
     fn push_advancing(&mut self, horizontal: bool, by: Dim, item: Last) {
         let before = (self.along, self.depth, self.first);
         self.advance(horizontal, by);
+        self.push_after(horizontal, before, item);
+    }
+
+    /// `item`, of no size, goes onto the list `horizontal` says ([`Machine::list_kind`]; the page takes its first box
+    /// after it, tex.web § 1000).
+    fn push_sizeless(&mut self, horizontal: Option<bool>, item: Last) {
+        let before = (self.along, self.depth, self.first);
+        if horizontal == Some(false) {
+            self.first.take(Dim::exact(0));
+        }
+        self.push_after(horizontal != Some(false), before, item);
+    }
+
+    fn push_after(&mut self, horizontal: bool, before: Undo, item: Last) {
         self.pushed(item);
         if !horizontal {
             self.undo[0] = Some((self.tail[0], [before, (self.along, self.depth, self.first)]));
@@ -255,7 +269,8 @@ impl Machine<'_> {
             return;
         }
         // Glue, kerns and penalties are discarded while the page is empty (tex.web § 1000).
-        let horizontal = match self.list_kind() {
+        let kind = self.list_kind();
+        let horizontal = match kind {
             Some(h) => h,
             None if self.mode == Modes::VERTICAL => {
                 if self.page_empty() && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_)) {
@@ -263,7 +278,7 @@ impl Machine<'_> {
                 }
                 // The page's first box also drops its interline glue and has no depth before it (§ 1001).
                 if fresh && matches!(item, Item::Box(_) | Item::Rule { .. }) {
-                    (n.depth, n.prev_depth, n.first) = (Dim::exact(0), None, None);
+                    (n.depth, n.prev_depth, n.first) = (Dim::exact(0), None, First::default());
                     n.para.top = Some(self.topskip());
                 }
                 false
@@ -303,11 +318,14 @@ impl Machine<'_> {
                 // A mark or insertion would end the discarding (tex.web § 879).
                 n.para.awkward |= n.para.fresh;
                 n.para.fresh = false;
+                if kind == Some(false) {
+                    n.first.may_take(Dim::exact(0));
+                }
                 n.perhaps(Last::Other)
             }
             Item::Node(t) => {
                 n.para.fresh = false;
-                n.pushed(Last::Node(t))
+                n.push_sizeless(kind, Last::Node(t))
             }
             Item::Penalty(p) => {
                 // tex.web § 859: a negative penalty may make a break pay.
@@ -327,7 +345,7 @@ impl Machine<'_> {
                     }
                     _ => {}
                 }
-                n.pushed(p.map_or(unknown, Last::Penalty));
+                n.push_sizeless(kind, p.map_or(unknown, Last::Penalty));
             }
             Item::Kern(k) => {
                 n.push_advancing(horizontal, k.map_or(Dim::ANY, Dim::exact), k.map_or(unknown, Last::Kern));
@@ -536,8 +554,13 @@ impl Machine<'_> {
                     _ => items = None,
                 }
                 if let Some(n) = &mut *self.natural {
-                    if first.is_some() {
-                        n.first = before.first.or(first);
+                    if let Some(first) = first {
+                        n.first = before.first;
+                        // A list of no size may hold nothing.
+                        match [h, d].iter().all(|x| x.lo <= 0 && x.hi >= 0) {
+                            true => n.first.may_take(first),
+                            false => n.first.take(first),
+                        }
                     }
                     n.prev_depth = before.prev_depth;
                     n.tail = [Last::UNKNOWN; TAIL];

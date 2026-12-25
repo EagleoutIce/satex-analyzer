@@ -1019,8 +1019,9 @@ impl<'a> Machine<'a> {
             Meaning::Unknown if self.stays_in_scan(sym) => out.push(token),
             Meaning::Unknown if self.is_unknown_marker(sym) => out.push(self.unknown_text(Unk::Any, token.span)),
             // One that takes arguments, a primitive or a `\protected` macro acts on what stands behind it.
+            // Each path reads on here: given back, the token would let them meet and join at once.
             Meaning::Unknown if !self.texts_in_scan(sym) => match self.split_meaning(sym, token.span) {
-                true => self.unread(token),
+                true => return self.expand_into(token, out),
                 false => self.end_expansion(sym, token.span, out),
             },
             Meaning::Unknown => {

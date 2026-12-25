@@ -448,7 +448,13 @@ impl Machine<'_> {
             // tex.web § 668: the depth the item before it left is not kept, so a vertical list only widens.
             Some(true) => n.along = n.along.reduced_by(taken),
             // A penalty has no size on a vertical list (tex.web § 668).
-            Some(false) if removed == Removed::Penalty => {}
+            Some(false) if removed == Removed::Penalty => {
+                match n.undone() {
+                    Some((.., first)) => n.first = first,
+                    // it may have been the only item
+                    None => n.first.held &= n.held > 1,
+                }
+            }
             // The glue or kern appended last: the list as it was before.
             Some(false) if let Some(before) = n.undone() => (n.along, n.depth, n.first) = before,
             // § 668: over glue or a kern (penalties between have no size) the depth was zero, so only the width is added.
@@ -461,6 +467,7 @@ impl Machine<'_> {
             _ => {
                 n.along = Dim::ANY;
                 n.depth = Dim::ANY;
+                n.first.held &= n.held > 1;
             }
         }
         if horizontal == Some(true) {

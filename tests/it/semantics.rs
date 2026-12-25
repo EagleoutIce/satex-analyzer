@@ -1816,14 +1816,22 @@ fn a_join_of_joined_switches_is_a_conditional() {
     assert!(diagnosed(&analysis, "extra-fi").is_empty());
 }
 
-/// Identical diagnostics at one place are one row with a count, so a loop
-/// that repeats a mistake does not grow the report.
+/// Identical diagnostics at one place are one row with a count, so a loop that repeats a mistake does not grow the
+/// report. The place is where the document stands: pdfTeX prints "Extra \fi." four times for either source, with one
+/// `l.1` context for the one call of `\b`, and with four contexts, each a call further, for the four calls of `\a`.
+/// Counted as one row, those four said nothing of three of the calls to mend.
 #[test]
 fn identical_diagnostics_are_counted_not_repeated() {
-    let analysis = analyze(r"\def\a{\fi}\a\a\a\a");
-    let rows: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "extra-fi").collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].count, 4);
+    let rows = |source: &str| -> Vec<(Option<satex::engine::tex::Span>, u32)> {
+        let analysis = analyze(source);
+        let found = analysis.facts.diagnostics.iter().filter(|d| d.code == "extra-fi");
+        found.map(|d| (d.origin, d.count)).collect()
+    };
+    let one = rows(r"\def\a{\fi}\def\b{\a\a\a\a}\b");
+    assert!(matches!(one[..], [(_, 4)]), "one call: {one:?}");
+    let four = rows(r"\def\a{\fi}\a\a\a\a");
+    assert_eq!(four.iter().map(|r| r.1).collect::<Vec<_>>(), [1; 4], "{four:?}");
+    assert!(four.windows(2).all(|w| w[0].0.map(|s| s.col) < w[1].0.map(|s| s.col)), "a row per call: {four:?}");
 }
 
 /// Unknown text may hold a delimiter: a delimited argument ends in it, and the rest is read once,
@@ -1880,7 +1888,7 @@ fn a_joined_token_register_stays_exact_through_the_and_meaning() {
 #[test]
 fn a_loop_with_an_unknown_bound_reaches_a_widened_fixpoint() {
     let analysis = analyze_splitting(
-        r"\setbox0\hbox{x}\count1=0 \def\body{\advance\count1 by 1 \ifnum\count1=3 \def\third{yes}\fi}
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\count1=0 \def\body{\advance\count1 by 1 \ifnum\count1=3 \def\third{yes}\fi}
           \def\iterate{\body\ifdim\wd0>\count1 sp \expandafter\iterate\fi}\iterate
           \ifnum\count1=1 \def\one{yes}\else\def\more{yes}\fi \def\after{done}",
     );
@@ -1912,7 +1920,7 @@ fn ifnum_on_joined_values_is_decided_by_every_member() {
 #[test]
 fn intervals_narrow_on_each_arm_and_decide_later_tests() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0
           \ifdim\dimen1>5pt \advance\dimen1 by 1pt
             \ifdim\dimen1>6pt \def\yes{1}\else\def\no{1}\fi
           \fi
@@ -1941,7 +1949,7 @@ fn ifdefined_on_a_joined_meaning_is_decided_per_meaning() {
 #[test]
 fn expressions_keep_the_interval_of_a_register() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0
           \ifdim\dimen1>2pt \ifdim\dimexpr\dimen1\relax>1pt \def\yes{1}\else\def\no{1}\fi\fi",
     );
     let defined = names(&analysis);
@@ -1953,7 +1961,7 @@ fn expressions_keep_the_interval_of_a_register() {
 #[test]
 fn a_printed_dimension_narrows_like_its_register() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0
           \ifdim\dimen1<0pt \else \edef\a{\the\dimen1}
             \ifdim\a>5pt \ifdim\a>\dimexpr5pt+0pt\relax \def\yes{1}\else\def\no{1}\fi\fi
           \fi",
@@ -1968,7 +1976,7 @@ fn a_printed_dimension_narrows_like_its_register() {
 #[test]
 fn a_test_of_two_unknown_dimensions_decides_what_it_implies() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\setbox2\hbox{y}\dimen1=\wd0 \dimen2=\wd2
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\setbox2\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0 \dimen2=\wd2
           \ifdim\dimen1<0pt \else \ifdim\dimen2<0pt \else \edef\x{\the\dimen1}\edef\y{\the\dimen2}
           \ifdim\x>\y \ifdim\x>\dimexpr\y+0pt\relax\else\def\badA{}\fi \ifdim\x<\y \def\badB{}\fi \fi
           \ifdim\x>\dimexpr\y+5pt\relax \ifdim\x>\dimexpr\y+3pt\relax\else\def\badC{}\fi\fi
@@ -1990,7 +1998,7 @@ fn a_test_of_two_unknown_dimensions_decides_what_it_implies() {
 #[test]
 fn a_dimension_of_two_arms_reads_as_their_hull() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0
           \ifdim\dimen1<0pt \else
             \ifdim\dimen1<3pt \edef\a{\the\dimen1}\else\edef\a{3pt}\fi
             \edef\b{\the\dimexpr\a+1pt\relax}
@@ -2007,7 +2015,7 @@ fn a_dimension_of_two_arms_reads_as_their_hull() {
 #[test]
 fn a_test_narrows_the_length_of_a_box() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}
           \ifnum\wd0<0 \else \ifnum\wd0<0 \def\neg{1}\fi
             \ifdim\wd0<3pt \edef\a{\the\wd0}\ifdim\a>4pt \def\far{1}\else\def\near{1}\fi\fi
           \fi",
@@ -2105,7 +2113,7 @@ fn an_edef_expands_each_text_of_a_joined_macro() {
 #[test]
 fn one_unknown_digit_names_one_of_ten_names() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0 \def\d#1{\expandafter\def\csname d@#1\endcsname{}}
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0 \def\d#1{\expandafter\def\csname d@#1\endcsname{}}
           \d0\d1\d2\d3\d4\d5\d6\d7\d8\d9
           \def\a#1{\expandafter\ifx\csname d@\string#1\endcsname\relax\def\no{}\else\def\yes{}\fi}
           \ifdim\dimen1<0pt \else\edef\t{\the\dimen1}\expandafter\a\t\fi",
@@ -2123,7 +2131,7 @@ fn one_unknown_digit_names_one_of_ten_names() {
 #[test]
 fn a_name_over_many_unknown_digits_is_one_of_its_family() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0 \def\new{new}\expandafter\def\csname d@12345\endcsname{known}
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0 \def\new{new}\expandafter\def\csname d@12345\endcsname{known}
           \def\a#1#2\stop{\expandafter\def\csname d@\string#1\string#1\string#1\string#1\string#1\endcsname{new}}
           \ifdim\dimen1<0pt \else\edef\t{\the\dimen1}\expandafter\a\t\stop
           \expandafter\ifx\csname d@12345\endcsname\new\def\yes{}\else\def\no{}\fi\fi",
@@ -2165,7 +2173,7 @@ fn a_number_read_digit_by_digit_is_octal_only_when_zero() {
 #[test]
 fn the_of_a_dimension_of_at_least_1pt_does_not_begin_with_0() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0 \def\a#1#2\end{\if\noexpand#10\def\zero{}\else\def\other{}\fi}
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0 \def\a#1#2\end{\if\noexpand#10\def\zero{}\else\def\other{}\fi}
           \ifdim\dimen1<1pt \else\ifdim\dimen1>100pt \else\edef\t{\the\dimen1}\expandafter\a\t\end\fi\fi",
     );
     let defined = names(&analysis);
@@ -2316,7 +2324,7 @@ fn arithmetic_on_joined_values_is_texs_member_by_member() {
 #[test]
 fn dimexpr_on_an_interval_bounds_its_result() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\dimen1=\wd0
+        r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0
           \dimen2=\dimexpr\dimen1/2\relax
           \ifdim\dimen2>8192pt \def\above{}\else\def\within{}\fi
           \ifdim\dimen2<-8192pt \def\below{}\else\def\within{}\fi

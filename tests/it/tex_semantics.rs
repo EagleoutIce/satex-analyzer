@@ -2319,6 +2319,30 @@ fn a_join_keeps_what_either_path_typeset() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
+/// Intuition: a `\vtop` is as high as its first item where that is a box or rule, else 0pt (tex.web § 1087), a penalty
+/// or mark included. Unboxing nothing or taking the item off again leaves the next one first.
+/// Fault pinned: a penalty or mark did not count as an item, and a list that may be empty counted as one of height 0,
+/// so the next box's height was ruled out. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn a_vtop_is_as_high_as_the_item_that_is_first() {
+    let rule = r"\hrule height5pt";
+    let rows = [
+        ("a penalty first", format!(r"\setbox0\vtop{{\penalty0{rule}}}"), &["0.0pt"][..]),
+        ("a mark first", format!(r"\setbox0\vtop{{\mark{{x}}{rule}}}"), &["0.0pt"]),
+        ("a penalty taken off", format!(r"\setbox0\vtop{{\penalty0\unpenalty{rule}}}"), &["5.0pt"]),
+        ("a penalty on one path", format!(r"\setbox0\vtop{{\ifnum\n=0 \penalty0 \fi{rule}}}"), &["0.0pt", "5.0pt"]),
+        ("a box on one path", format!(r"\setbox0\vtop{{\ifnum\n=0 \hrule height3pt\fi{rule}}}"), &["3.0pt", "5.0pt"]),
+        ("nothing unboxed", format!(r"\setbox1\vbox{{}}\setbox0\vtop{{\unvbox1{rule}}}"), &["5.0pt"]),
+        (
+            "nothing or a rule unboxed",
+            format!(r"\setbox1\vbox{{\ifnum\n=0 \hrule height3pt\fi}}\setbox0\vtop{{\unvbox1{rule}}}"),
+            &["3.0pt", "5.0pt"],
+        ),
+    ];
+    let rows = rows.map(|(name, source, texts)| (name, format!(r"{source}\edef\R{{\the\ht0}}"), texts));
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
 /// Intuition: of a number that may lie outside what TeX takes, the part outside is 0 (tex.web §§ 433-437, 1232), so
 /// entry 0 or the value 0 is one of the outcomes.
 /// Bug pinned: only the part inside was followed. `\catcode` never became 0 and `\count0` surely kept its number.

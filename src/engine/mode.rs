@@ -126,7 +126,60 @@ pub type BoxTarget = (Option<i64>, bool, Option<[(i64, i64); 2]>);
 /// What the end of a group does: its code, its part and the register it fills.
 pub type GroupEnd = (Option<u8>, u8, Option<BoxTarget>);
 /// Width, height and depth `\unskip`/`\unkern` restore.
-type Undo = (Dim, Dim, Option<Dim>);
+type Undo = (Dim, Dim, First);
+
+/// The first item's height on a vertical list (tex.web § 1087). Lists that hold an item and lists that hold none yet
+/// join without mixing: the next item is first on the latter alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct First {
+    /// What the first item gives where there is one: a box or rule its height, anything else zero.
+    height: Option<Dim>,
+    /// Whether the list surely holds an item.
+    held: bool,
+}
+
+impl First {
+    pub fn of(height: Dim) -> First {
+        First { height: Some(height), held: true }
+    }
+
+    /// An item giving `height` goes onto the list: first where the list may hold none.
+    fn take(&mut self, height: Dim) {
+        self.may_take(height);
+        self.held = true;
+    }
+
+    /// [`First::take`] of an item that may be nothing.
+    fn may_take(&mut self, height: Dim) {
+        if !self.held {
+            self.height = Some(self.height.map_or(height, |h| h.join(height)));
+        }
+    }
+
+    fn join(self, other: First) -> First {
+        let height = match (self.height, other.height) {
+            (Some(a), Some(b)) => Some(a.join(b)),
+            (a, b) => a.or(b),
+        };
+        First { height, held: self.held && other.held }
+    }
+
+    /// Whether the list surely holds an item.
+    pub fn is_held(self) -> bool {
+        self.held
+    }
+
+    /// Whether the list may hold an item.
+    fn may_be(self) -> bool {
+        self.height.is_some()
+    }
+
+    /// The height a `\vtop` of the list takes, zero for an empty one.
+    fn value(self) -> Dim {
+        let zero = Dim::exact(0);
+        self.height.map_or(zero, |h| if self.held { h } else { h.join(zero) })
+    }
+}
 
 /// What a group saved of the semantic nest.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -673,8 +726,8 @@ pub struct Natural {
     pub depth: Dim,
     /// The largest width of a vertical list's boxes (tex.web § 668 `w`); unused on a horizontal list.
     pub wide: Dim,
-    /// The first box's or rule's height on a vertical list, which `\vtop` takes (tex.web § 1087). Zero once anything else came first; `None` while empty.
-    pub first: Option<Dim>,
+    /// The first box's or rule's height on a vertical list, which `\vtop` takes (tex.web § 1087). Zero once anything else came first.
+    pub first: First,
     /// Whether a vertical list holds a box or rule, so the next takes interline glue (tex.web § 679 `prev_depth`). On a paragraph: whether it may still be empty, so `\par` makes no line (§ 1096).
     pub prior: bool,
     /// Whether `\boxmaxdepth` was set while building: `package` reads it (tex.web § 1086) past where satex still sees it.
@@ -923,7 +976,7 @@ impl Natural {
             height: Dim::ANY,
             depth: Dim::ANY,
             wide: Dim::ANY,
-            first: Some(Dim::ANY),
+            first: First::of(Dim::ANY),
             prior: true,
             capped: true,
             tail: [Last::UNKNOWN; TAIL],
@@ -960,7 +1013,7 @@ impl Natural {
         }
         p.depth = d;
         p.lines = (p.lines.0.saturating_add(lo), p.lines.1.saturating_add(hi));
-        self.first.get_or_insert(h);
+        self.first.take(h);
         self.prev_depth = Some(d);
     }
 
@@ -968,7 +1021,8 @@ impl Natural {
     /// tops its height `h` up to the `\topskip` width.
     fn topped(&mut self, h: Dim) -> Dim {
         match self.para.top.take() {
-            Some(top) if self.first.is_none() => h.max(top),
+            Some(top) if !self.first.may_be() => h.max(top),
+            Some(top) if !self.first.is_held() => h.max(top).join(h),
             _ => h,
         }
     }
@@ -1002,7 +1056,7 @@ impl Natural {
             height: Dim::ANY,
             depth: Dim::ANY,
             wide: Dim::ANY,
-            first: None,
+            first: First::default(),
             prior: false,
             held: n.held.min(TAIL as u8 + 1),
             undo: Default::default(),
@@ -1056,9 +1110,10 @@ impl Natural {
         let mut states = vec![(base.along, base.depth, base.first)];
         for k in items {
             let (along, depth, first) = states[states.len() - 1];
+            let first = if first.is_held() { first } else { self.first };
             let on = |size: Scaled| along.extended_by(depth).extended_by(Dim::exact(size));
             states.push(match *k {
-                Kp::Box { h, d, .. } => (on(h), Dim::exact(d), first.or(self.first)),
+                Kp::Box { h, d, .. } => (on(h), Dim::exact(d), first),
                 Kp::Glue { w, .. } | Kp::Kern { w, .. } => (on(w), Dim::exact(0), first),
                 _ => (along, depth, first),
             });
@@ -1165,7 +1220,7 @@ impl Natural {
             self.depth = Dim::exact(0);
             // tex.web § 1087: only a box or rule first gives `\vtop` its
             // height.
-            self.first.get_or_insert(Dim::exact(0));
+            self.first.take(Dim::exact(0));
         }
     }
 
@@ -1194,7 +1249,7 @@ impl Natural {
             if let Some(w) = w {
                 self.wide = self.wide.max(w);
             }
-            self.first.get_or_insert(h);
+            self.first.take(h);
             self.prior = true;
             self.prev_depth = Some(d.unwrap_or(Dim::ANY));
         }
@@ -1282,7 +1337,7 @@ impl Natural {
             height: self.height.join(other.height),
             depth: self.depth.join(other.depth),
             wide: self.wide.join(other.wide),
-            first: join_first(self.first, other.first),
+            first: self.first.join(other.first),
             prior: self.prior || other.prior,
             capped: self.capped || other.capped,
             tail: std::array::from_fn(|k| self.tail[k].merge(other.tail[k])),
@@ -1349,14 +1404,6 @@ impl Natural {
             joined.wide = joined.wide.max(Dim::ANY);
         }
         joined
-    }
-}
-
-/// Two lists' first heights: one that has none yet joins as zero.
-fn join_first(a: Option<Dim>, b: Option<Dim>) -> Option<Dim> {
-    match (a, b) {
-        (None, None) => None,
-        (a, b) => Some(a.unwrap_or(Dim::exact(0)).join(b.unwrap_or(Dim::exact(0)))),
     }
 }
 
