@@ -33,6 +33,10 @@ impl Machine<'_> {
         {
             return;
         }
+        if self.refused_in_dvi(p, by, span) {
+            self.prefixes = Default::default();
+            return;
+        }
         if matches!(
             p,
             // `\unskip`, `\unkern`, `\unpenalty` only remove an item.
@@ -342,7 +346,7 @@ impl Machine<'_> {
                     return self.unread_unknown(span);
                 };
                 let sym = self.intern(&name);
-                self.last_named_cs = Some(sym);
+                self.note_named(sym);
                 if self.env.is_defined(sym) {
                     self.unread(Token::new(Tok::Cs(sym), span));
                 }

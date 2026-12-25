@@ -336,6 +336,10 @@ impl Machine<'_> {
         let outer = Modes::HORIZONTAL.union(Modes::DISPLAY_MATH);
         if self.mode.meets(Modes::VERTICAL) || self.mode.meets(outer) && self.list.meets(Modes::VERTICAL) {
             self.page_so_far_moved(!self.page_touched);
+            // § 1001: `\topskip` glue goes above the page's first box.
+            if !self.page_touched {
+                self.page_takes_glue("topskip");
+            }
             // §§ 987, 1076: a box on the main vertical list freezes the page.
             if self.mode == Modes::VERTICAL {
                 self.freeze_page();

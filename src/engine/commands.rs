@@ -2609,6 +2609,31 @@ impl Machine<'_> {
         self.await_math_operand(span);
     }
 
+    /// Whether the run writes a PDF: `\pdfoutput`, LuaTeX's `\outputmode`. `None` where satex does not know.
+    fn writes_pdf(&mut self) -> Option<bool> {
+        let name = if self.out.plugins.engine.has_luatex() { "outputmode" } else { "pdfoutput" };
+        self.int_parameter(name).map(|n| n > 0)
+    }
+
+    /// Whether the engine refuses a command that writes into a PDF ([`crate::engine::builtins::pdf_only`]), as the output
+    /// is DVI. pdfTeX's run ends there (pdftex.web `check_pdfoutput`). LuaTeX reads none of the operands, so they are text.
+    pub(crate) fn refused_in_dvi(&mut self, p: Primitive, by: Sym, span: Span) -> bool {
+        let (engine, name) = (self.out.plugins.engine, self.name(self.env.identity(by)));
+        if !crate::engine::builtins::pdf_only(engine, p, name) {
+            return false;
+        }
+        let lua = engine.has_luatex();
+        let text = format!("pdfTeX error (\\{name}): not allowed in DVI mode (\\pdfoutput <= 0)");
+        let pdf = self.writes_pdf();
+        match pdf {
+            Some(false) if !lua => self.fatal_error("illegal-in-mode", text, span),
+            None if !lua => self.possible_tex_error(&text, span),
+            None => self.note_gap("unknown-output-mode", by, span),
+            Some(_) => {}
+        }
+        pdf == Some(false)
+    }
+
     /// pdftex.web: links are errors in vertical mode at once. At the shipout an end needs its start, and a
     /// thread stands in no line. `pdf.links` and `pdf.threads` hold how many surely started, unknown past
     /// one in a box, which may not ship or ship twice. Whether the run ends here.
@@ -3292,22 +3317,29 @@ impl Machine<'_> {
         None
     }
 
-    /// The pdfTeX manual's ⟨action spec⟩.
+    /// The pdfTeX manual's ⟨action spec⟩ (pdftex.web `scan_action`). A tagged PDF's `goto` names its structure
+    /// destination first: `struct` and an identifier, or a text with `file`.
     fn scan_action(&mut self, span: Span) {
         if self.scan_keyword("user") {
             let action = self.read_general_text();
             crate::analysis::observe::pdf_action(self, &action, span);
         } else if self.scan_keyword("goto") {
-            if self.scan_keyword("file") {
+            let file = self.scan_keyword("file");
+            if file {
                 self.read_general_text();
+            }
+            if self.scan_keyword("struct") {
+                if file {
+                    self.read_general_text();
+                } else {
+                    self.scan_id();
+                }
             }
             if self.scan_keyword("page") {
                 self.scan_int();
                 self.read_general_text();
-            } else if self.scan_keyword("name") {
-                self.read_general_text();
-            } else if self.scan_keyword("num") {
-                self.scan_int();
+            } else {
+                self.scan_id();
             }
             if !self.scan_keyword("newwindow") {
                 self.scan_keyword("nonewwindow");
@@ -3387,6 +3419,10 @@ impl Machine<'_> {
             },
             C::LuatexBanner => Some(crate::plugins::lua::banner()),
             C::LuatexRevision => Some(crate::plugins::lua::revision()),
+            C::NoBackend if self.writes_pdf() == Some(false) => {
+                self.skip_letters();
+                return vec![self.unknown_text(Unk::Any, span)];
+            }
             C::NoBackend => {
                 let text = "this reads a DVI backend, and the run writes a PDF".into();
                 self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
@@ -3430,6 +3466,12 @@ impl Machine<'_> {
             C::PdfFontName | C::PdfFontObjNum => {
                 self.scan_font_ident();
                 None
+            }
+            // luatex, `scan_pdffeedback`: it reads nothing
+            C::Feedback if self.writes_pdf() == Some(false) => {
+                let text = "unexpected use of \\pdffeedback".into();
+                self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+                Some(String::new())
             }
             C::Feedback => {
                 const QUERIES: [(&str, Convert); 7] = [

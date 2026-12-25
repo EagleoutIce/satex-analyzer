@@ -122,6 +122,9 @@ impl Machine<'_> {
     pub(super) fn new_graf(&mut self, span: Span, indented: bool) {
         self.set_engine("par.shrink", Value::Int(0), true);
         let on_page = self.mode == Modes::VERTICAL;
+        if on_page && !self.page_empty() {
+            self.page_takes_glue("parskip");
+        }
         if on_page {
             // the letter that began it, else the call read from the user's file that set it
             let call = self.file_call.map(|c| c.1).filter(|c| self.own_file(c.file));

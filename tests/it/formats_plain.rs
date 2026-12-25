@@ -146,6 +146,15 @@ const MODE_ERRORS: &[(&str, Option<&str>)] = &[
     (r"x $y\hss$ z", Some("Infinite glue shrinkage found in a paragraph")),
     (r"x\par\vss", Some("Infinite glue shrinkage found on current page")),
     (r"x\par\vss\unskip", None),
+    // The glue of an opened box, `\topskip` (§ 1001), `\parskip` (§ 1091) and interline glue (§ 679) as well, but not what
+    // an empty page drops (§ 1000). satex counted only glue a command appends.
+    (r"\setbox1\vbox{a\vss}x\par\unvbox1 ", Some("Infinite glue shrinkage found on current page")),
+    (r"\setbox1\vbox{\vss a}\unvbox1 ", None),
+    (r"\topskip=0pt minus 1fil x", Some("Infinite glue shrinkage found on current page")),
+    (r"x\par\parskip=0pt minus 1fil y", Some("Infinite glue shrinkage found on current page")),
+    (r"\parskip=0pt minus 1fil y", None),
+    (r"x\par\baselineskip=9pt minus 1fil\hbox{y}", Some("Infinite glue shrinkage found on current page")),
+    (r"x\par\baselineskip=9pt minus 1fil\nointerlineskip\hbox{y}", None),
     (r"x\hss\par", None),
     // TeX--XeT is off unless asked for
     (r"x\beginL", Some("Improper \\beginL")),
@@ -158,6 +167,10 @@ const MODE_ERRORS: &[(&str, Option<&str>)] = &[
     (r"x\pdfstartthread num 1", Some("pdfTeX error (ext4): \\pdfstartthread ended up in hlist")),
     (r"\pdfstartthread num 1 x\par\pdfendthread", None),
     (r"x\pdfsnaprefpoint\par\pdfsnapy 2pt plus 1pt\pdfsnapycomp5 \pdfspacefont{cmr10}", None),
+    // pdftex.web `check_pdfoutput`: what writes into a PDF ends a run with DVI output. satex went on.
+    (r"\pdfoutput=0 \pdfliteral{x}", Some("pdfTeX error (\\pdfliteral): not allowed in DVI mode (\\pdfoutput <= 0)")),
+    (r"\pdfoutput=0 x\pdfendlink", Some("pdfTeX error (\\pdfendlink): not allowed in DVI mode (\\pdfoutput <= 0)")),
+    (r"\pdfoutput=0 \pdfsavepos\pdfinfo{x}\pdfsetrandomseed1 ", None),
     // §§ 370, 1237: the undefined name goes, and the next token is no register. It was taken for a count in silence.
     (r"\advance\undefinedzz 1", Some("You can't use `the character 1' after \\advance")),
     (r"\global\multiply\undefinedzz by 2", Some("You can't use `the letter b' after \\multiply")),

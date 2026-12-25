@@ -34,8 +34,9 @@ fn a_printed_literal_is_read_back() {
 /// manual, "PDF extensions"): they set nothing, so vertical mode stays.
 #[test]
 fn an_extension_reads_its_general_texts() {
-    let analysis =
-        primitives(r"\pdfextension glyphtounicode{A}{0041}\pdfextension info{/T (x)}\ifvmode\def\stays{}\fi");
+    let analysis = primitives(
+        r"\outputmode=1 \pdfextension glyphtounicode{A}{0041}\pdfextension info{/T (x)}\ifvmode\def\stays{}\fi",
+    );
     assert!(defined(&analysis, "stays"));
 }
 

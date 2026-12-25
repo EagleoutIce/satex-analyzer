@@ -757,6 +757,58 @@ pub enum PdfOp {
     Variable,
 }
 
+/// The commands of pdfTeX that end a run with DVI output (pdftex.web `check_pdfoutput`, probed with pdfTeX 1.40.29). The
+/// others warn, or are settings and queries.
+const PDF_ONLY: [&str; 34] = [
+    "pdfannot",
+    "pdfcolorstack",
+    "pdfdest",
+    "pdfendlink",
+    "pdfendthread",
+    "pdffakespace",
+    "pdffontattr",
+    "pdfincludechars",
+    "pdfinterwordspaceoff",
+    "pdfinterwordspaceon",
+    "pdfliteral",
+    "pdfmapfile",
+    "pdfmapline",
+    "pdfnames",
+    "pdfnobuiltintounicode",
+    "pdfobj",
+    "pdfoutline",
+    "pdfrefobj",
+    "pdfrefxform",
+    "pdfrefximage",
+    "pdfrestore",
+    "pdfrunninglinkoff",
+    "pdfrunninglinkon",
+    "pdfsave",
+    "pdfsetmatrix",
+    "pdfsnaprefpoint",
+    "pdfsnapy",
+    "pdfsnapycomp",
+    "pdfspacefont",
+    "pdfstartlink",
+    "pdfstartthread",
+    "pdfthread",
+    "pdfxform",
+    "pdfximage",
+];
+
+/// Whether the command `p` named `name` writes into a PDF, so `engine` refuses it while the output is DVI.
+pub(crate) fn pdf_only(engine: Engine, p: Primitive, name: &str) -> bool {
+    match (engine, p) {
+        // LuaTeX manual, "The backend": `\pdfextension` and the resources
+        (Engine::LuaTeX, Primitive::Pdf(PdfOp::Extension)) => true,
+        (Engine::LuaTeX, Primitive::Command(s)) => {
+            matches!(s, Syntax::PdfXForm | Syntax::PdfXImage | Syntax::UseResource)
+        }
+        (Engine::PdfTeX, Primitive::Pdf(_) | Primitive::Command(_)) => PDF_ONLY.binary_search(&name).is_ok(),
+        _ => false,
+    }
+}
+
 /// What a typesetting primitive scans before the material it sets. It matters when
 /// a token list is read as text: hyperref drops the primitive and the value it scans
 /// from a PDF string (hyperref.sty, `\HyPsd@CheckCatcodes`).

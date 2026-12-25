@@ -319,7 +319,7 @@ impl Machine<'_> {
                 let name = name.ok()?;
                 crate::analysis::observe::tested(self, &name, at);
                 let sym = self.intern(&name);
-                self.last_named_cs = Some(sym);
+                self.note_named(sym);
                 operands.push(sym);
                 self.decide_defined(sym, at)
             }

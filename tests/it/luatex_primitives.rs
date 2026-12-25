@@ -173,16 +173,19 @@ fn a_saved_box_is_placed_by_number() {
     }
     reads(&[
         ("", r"\the\lastsavedboxresourceindex", "0"),
-        (r"\setbox1\hbox{a}\saveboxresource1 ", r"\the\lastsavedboxresourceindex,\ifvoid1 V\fi", "1,V"),
+        (r"\outputmode=1 \setbox1\hbox{a}\saveboxresource1 ", r"\the\lastsavedboxresourceindex,\ifvoid1 V\fi", "1,V"),
     ]);
     sizes(
         Engine::LuaTeX,
         &[
             (
-                r"\setbox1\hbox{a}\saveboxresource1 \useboxresource\lastsavedboxresourceindex",
+                r"\outputmode=1 \setbox1\hbox{a}\saveboxresource1 \useboxresource\lastsavedboxresourceindex",
                 "5.00002pt/4.30554pt/0.0pt",
             ),
-            (r"\setbox1\hbox{a}\saveboxresource1 \useboxresource width 3pt height 20pt 1 ", "3.0pt/20.0pt/0.0pt"),
+            (
+                r"\outputmode=1 \setbox1\hbox{a}\saveboxresource1 \useboxresource width 3pt height 20pt 1 ",
+                "3.0pt/20.0pt/0.0pt",
+            ),
         ],
     );
 }

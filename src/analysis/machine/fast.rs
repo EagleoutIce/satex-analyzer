@@ -1967,7 +1967,7 @@ impl Machine<'_> {
                     let (name, ..) = self.fast_name(lists, steps, &mut taken)?;
                     crate::analysis::observe::tested(self, &name, Span::default());
                     let sym = self.intern(&name);
-                    self.last_named_cs = Some(sym);
+                    self.note_named(sym);
                     tested = Some(sym);
                     return self.defined_unsplit(sym);
                 }

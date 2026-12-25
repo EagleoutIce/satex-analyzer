@@ -1697,6 +1697,7 @@ const RULES: &[Rule] = &[
     ),
     Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
     Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
+    Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
     // tex.web § 1132: a `}` in a cell stands behind a missing `\cr`, which brings the cell's `v` part and `\everycr`.
     // satex closed the alignment without them, and without the error.
     Rule(
@@ -1749,6 +1750,38 @@ const RULES: &[Rule] = &[
         r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr a\pdfprimitive\cr}}\edef\R{\the\count1}",
         "1",
     ),
+    // LuaTeX with DVI output reads none of a PDF command's operands (`get_o_mode`): they are text. satex took the box and
+    // typeset nothing.
+    Rule(
+        "saveboxresource, DVI",
+        LuaTeX,
+        r"\outputmode=0 \setbox1\hbox{\kern5pt}\setbox2\hbox{\saveboxresource1 }\edef\R{\ifvoid1 v\else k\fi\the\lastsavedboxresourceindex}",
+        "k0",
+    ),
+    Rule(
+        "pdfextension, DVI",
+        LuaTeX,
+        r"\outputmode=0 \setbox1\vbox{\pdfextension save\relax\xdef\R{\ifvmode v\else h\fi}\par}",
+        "h",
+    ),
+    Rule(
+        "pdfextension, PDF",
+        LuaTeX,
+        r"\outputmode=1 \setbox1\vbox{\pdfextension save\relax\xdef\R{\ifvmode v\else h\fi}\par}",
+        "v",
+    ),
+    Rule("pdffeedback, DVI", LuaTeX, r"\outputmode=0 \edef\R{[\pdffeedback lastobj]}", "[lastobj]"),
+    // LuaTeX manual, `\lastnamedcs`: the name the last test found, one expansion away.
+    Rule("lastnamedcs", LuaTeX, r"\def\q{q}\ifcsname q\endcsname\fi\edef\R{\expandafter\string\lastnamedcs}", r"\q"),
+    // pdftex.web `scan_action`: a tagged PDF's bookmarks name a structure destination before the page's. satex did not
+    // know it, and took all that followed for the bookmark's title.
+    Rule(
+        "goto struct",
+        PdfTeX,
+        r"\pdfoutput=1 \pdfoutline goto struct name{s} name{a} count 2 {T}\pdfoutline goto struct num 3 page 1{/Fit}{T}\pdfoutline goto file{f} struct{s} name{a} newwindow{T}\def\R{on}",
+        "on",
+    ),
+    Rule("goto struct", LuaTeX, r"\outputmode=1 \pdfextension outline goto struct name{s} name{a}{T}\def\R{on}", "on"),
     // tex.web § 288: the first use of `\mag` fixes it. satex took each new one.
     Rule("mag", PdfTeX, r"\mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
     Rule("mag, used", PdfTeX, r"\dimen0=1truept \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),
@@ -1849,6 +1882,13 @@ const RULES: &[Rule] = &[
 
 /// Rows whose value satex may leave open: `\R` of the engine must be among what it holds possible.
 const OPEN_RULES: &[Rule] = &[
+    // LuaTeX: `\lastnamedcs` after a name the table lacks is a nameless undefined one. satex gave the name, as sure.
+    Rule(
+        "lastnamedcs of no name",
+        LuaTeX,
+        r"\ifcsname q\endcsname\fi\edef\R{\expandafter\string\lastnamedcs}\edef\b{\string\q}\edef\R{\ifx\R\b s\else o\fi}",
+        "o",
+    ),
     // tex.web §§ 655, 796, 889: a mark, an insertion and `\vadjust` material follow the line, the row or the box they
     // came with, so that is not the list's last item. satex read the box, as sure.
     Rule(
