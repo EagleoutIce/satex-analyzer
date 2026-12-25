@@ -248,7 +248,7 @@
       "description": "the interpreted kernel and packages kept between runs",
       "properties": {
         "answers": {
-          "default": true,
+          "default": false,
           "description": "keep what a command was found to take, for every run that binds all it reads alike",
           "type": "boolean",
           "x-affects": [

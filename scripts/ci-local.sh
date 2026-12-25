@@ -37,7 +37,7 @@ mkdir -p "$work/home" "$work/cargo"
 status=0
 docker run --rm --init --cpus "${CPUS:-16}" --memory "${MEMORY:-24g}" --memory-swap "${MEMORY:-24g}" \
     --volume "$work/tree:$work/tree" --workdir "$work/tree" --volume "$work/home:/github/home" \
-    --volume "$work/cargo:/cargo" \
+    --volume "$work/cargo:/cargo" --tmpfs /tmp:exec,size=12g \
     --env HOME=/github/home --env CARGO_HOME=/cargo --env CARGO_INCREMENTAL=0 --env RUST_BACKTRACE=1 \
     --env CI=true --env GITHUB_ACTIONS=true --env SATEX_REQUIRE_TEX=1 --env RUST_TEST_THREADS="${THREADS:-8}" \
     --env OWNER="$(id -u):$(id -g)" satex-ci-local bash -euo pipefail -c '
