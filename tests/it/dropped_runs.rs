@@ -242,6 +242,8 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
 fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
     let protect = "\\def\\p{\\noexpand\\p\\noexpand}";
+    // An `\edef` assigns no register: this loop counts in its argument.
+    let down = "\\def\\down#1{\\ifnum#1>0 \\expandafter\\down\\expandafter{\\number\\numexpr#1-1\\expandafter}\\fi}";
     let rows = [
         ("an \\edef", "", "\\edef\\t{\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
         ("an \\xdef, \\let", "", "\\xdef\\t{\\let\\noexpand\\y\\noexpand\\f}", "\\noexpand\\f", "\\f"),
@@ -254,6 +256,16 @@ fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
             "\\edef\\t{\\edef\\noexpand\\u{\\def\\noexpand\\noexpand\\noexpand\\y{}}}",
             "\\p\\f",
             "\\p \\f",
+        ),
+        // The cut falls inside the text being expanded: what is left of it begins behind the definer.
+        ("inside an \\edef", down, "\\edef\\t{\\down{30000}\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
+        ("inside a \\write", down, "\\immediate\\write-1{\\down{30000}\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
+        (
+            "inside a nested one",
+            down,
+            "\\edef\\t{\\expanded{\\down{30000}\\gdef\\noexpand\\y{}}}",
+            "\\noexpand\\f",
+            "\\f",
         ),
     ];
     crate::support::table(
@@ -270,6 +282,12 @@ fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
             (!cut || got.trim() != r.4 || tex != r.4).then(|| format!("cut {cut}, {got:?}, pdftex {tex:?}"))
         },
     );
+    // What follows its `}` runs: there `\f` is `G`.
+    let source = format!(
+        "{down}\\def\\f{{F}}\\def\\work{{\\edef\\t{{\\down{{30000}}}}\\def\\f{{G}}}}\n\\work\n\\edef\\R{{\\f}}\n"
+    );
+    let got = crate::support::last_body(&cut(&source, |l| (l.line_steps, l.text_line_steps) = (20_000, 20_000)), "R");
+    assert_ne!(got.trim(), "F", "the code behind the text the cut left");
 }
 
 /// Code a join made unknown assigns by macros that take the target as an argument, and boxes and the font: all kept

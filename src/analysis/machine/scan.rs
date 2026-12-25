@@ -381,7 +381,8 @@ impl<'a> Machine<'a> {
         self.edef_depth += 1;
         let depth = self.edef_depth;
         let out = self.within_boundary(toks, |m, _| {
-            m.reread_braced(|m| match m.cfg.arm_joins {
+            let id = m.scan_begin();
+            let mut out = m.reread_braced(|m| match m.cfg.arm_joins {
                 true => m.scan_as_paths(Unit::Expand),
                 false => {
                     let mut out = Vec::new();
@@ -396,7 +397,9 @@ impl<'a> Machine<'a> {
                     }
                     out
                 }
-            })
+            });
+            m.end_expanded(id, &mut out);
+            out
         });
         self.edef_depth -= 1;
         if self.ran_into_gap(gaps, depth) {
@@ -465,7 +468,8 @@ impl<'a> Machine<'a> {
         let depth = self.scans.len();
         let text = matches!(unit, Unit::Expand | Unit::Body { .. });
         let born = self.out.steps;
-        let acc = Accum { base: self.text_levels(), conds: self.conds.len(), text, born, ..acc };
+        let list = matches!(unit, Unit::Expand);
+        let acc = Accum { base: self.text_levels(), conds: self.conds.len(), text, list, born, ..acc };
         self.scans.push(acc);
         self.drive(unit, |m| m.scans.get(depth).is_none_or(|a| a.done));
         if self.scan_stop.is_some_and(|j| j >= depth) {
@@ -625,7 +629,7 @@ impl<'a> Machine<'a> {
     /// of that text closes them.
     fn end_full_scan(&mut self) {
         let span = self.position_span();
-        let unknown = self.unknown_text(Unk::Any, span);
+        let unknown = self.unknown_text(Unk::Code, span);
         let acc = self.scans.last_mut().expect("the scan is in flight");
         self.scratch.dropped_text.extend(acc.to_vec());
         acc.truncate(0);
@@ -681,9 +685,9 @@ impl<'a> Machine<'a> {
     /// The braces and characters before its first expandable token are kept as TeX copies them; the unknown token
     /// stands for the rest, so a cut keeps the bracket structure (`\expanded{{…}}` stays one group).
     pub(crate) fn read_unknown_from(&mut self, span: Span, fresh: bool) {
-        let unknown = self.unknown_text(Unk::Any, span);
         let body = matches!(self.unit, Unit::Body { .. });
         let Some(acc) = self.scans.last().filter(|_| body || matches!(self.unit, Unit::Expand)) else {
+            let unknown = self.unknown_text(Unk::Any, span);
             return self.push_tokens(Rc::from(vec![unknown]));
         };
         let (base, mut depth, mut own) = (acc.base, acc.depth, acc.own);
@@ -701,6 +705,7 @@ impl<'a> Machine<'a> {
             }
             kept.push(t);
         }
+        let unknown = self.unknown_text(Unk::Code, span);
         let acc = self.scans.last_mut().expect("the scan is in flight");
         acc.tail.extend(kept);
         (acc.depth, acc.own) = (depth, own);
@@ -715,14 +720,14 @@ impl<'a> Machine<'a> {
         // A `}` closing a brace the scan made before the cut is its own:
         // kept, text after it unknown again.
         for closer in closers {
-            let t = closer.unwrap_or_else(|| self.unknown_text(Unk::Any, span));
+            let t = closer.unwrap_or_else(|| self.unknown_text(Unk::Code, span));
             self.scans.last_mut().expect("the scan is in flight").tail.push(t);
         }
         // Its `}` comes from code below the scan (`\if_false: { \fi: }`).
         if body && !closed && depth == 0 {
             self.close_from_below(span);
         }
-        self.keep_dropped_text(span);
+        self.keep_dropped_text();
         let acc = self.scans.last_mut().expect("the scan is in flight");
         (acc.depth, acc.done) = (depth, true);
         acc.freeze();
@@ -1150,11 +1155,18 @@ impl<'a> Machine<'a> {
         let scanner = std::mem::replace(&mut self.scanner, if def { Scanner::Defining } else { Scanner::Absorbing });
         let id = self.scan_begin();
         let mut body = self.scan_expanded_body_in(def);
-        if self.scan_end(id) {
-            body.push(self.unknown_text(Unk::Any, self.position_span()));
-        }
+        self.end_expanded(id, &mut body);
         self.scanner = scanner;
         body
+    }
+
+    /// Ends the scan `id` of a text TeX expands: where a cut dropped its rest, `text` goes on with what that may be.
+    fn end_expanded(&mut self, id: usize, text: &mut Vec<Token>) {
+        if self.scan_end(id) {
+            let at = self.position_span();
+            text.push(self.unknown_text(Unk::Code, at));
+            self.keep_dropped_text();
+        }
     }
 
     /// Whether `token` is the document's own text rather than a macro's.
@@ -1237,9 +1249,9 @@ impl<'a> Machine<'a> {
                     self.pop_conditional();
                 }
                 let at = self.position_span();
-                out = vec![self.unknown_text(Unk::Any, at)];
+                out = vec![self.unknown_text(Unk::Code, at)];
                 self.skip_unknown_text(true, &mut own, &mut 0, &mut Vec::new(), |m| m.text_levels() >= base);
-                self.keep_dropped_text(at);
+                self.keep_dropped_text();
                 break;
             }
             let mine = self.text_levels() <= base;

@@ -1786,8 +1786,6 @@ area! {
         pub unloaded_seed: BTreeMap<String, String> = BTreeMap::new(),
         /// Letters typed before names of packages not loaded are offered.
         pub unloaded_min: usize = 3,
-        /// Expansions a command's body is followed to find math-only material, which ranks it first in math.
-        pub math_depth: u8 = 2,
         /// A math-only command completed in text is set in math (`conventions.math.inline`), the caret inside.
         pub wrap_math: bool = true,
         /// Environments whose body is math, where completion ranks math commands first.
@@ -2180,6 +2178,7 @@ area! {
         pub rejoin_steps: u64 = 1 << 19,
         /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
         /// (its reads and its effect, in segments) and served where the state agrees with what it read.
+        /// Served, it sets no text yet: what reads the typeset text (`query typeset`, the typographic lints) misses it.
         pub files: bool = false,
         /// Whether satex prepares the kernels and installed packages in a
         /// low-priority background process (`satex cache build --background`).

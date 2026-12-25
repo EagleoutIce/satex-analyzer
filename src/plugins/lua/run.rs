@@ -1190,7 +1190,7 @@ fn enter(
         // A run inside another may write what only that one made, which is no change by the VM's count.
         let kept = wrote || !outer || calls.iter().any(|c| !c.runs.is_empty());
         if kept || failed {
-            let what = if lost { What::Lost } else { what };
+            let what = if lost { What::Lost } else { what.clone() };
             let calls = kept.then_some(calls);
             shared.runs.borrow_mut().push(Rc::new(LuaRun {
                 what,
@@ -1205,6 +1205,15 @@ fn enter(
         return None;
     }
     let mut unknown = false;
+    let lacks = |out: &[Pending]| out.iter().any(|p| matches!(p, Pending::Unknown));
+    let of = match lacks(&out) || texts.iter().any(|(out, _)| lacks(out)) {
+        true => match (&what, &origin) {
+            (What::Chunk(code), _) => super::may_print(m, &Code::Chunk(code), span),
+            (_, Some(origin)) => super::may_print(m, &Code::Function(origin), span),
+            _ => Unk::Any,
+        },
+        false => Unk::Any,
+    };
     let mut spell = |m: &mut Machine, out: Vec<Pending>, ends: bool| {
         let (mut tokens, mut state, n) = (Vec::new(), LineState::New, out.len());
         for (i, pending) in out.into_iter().enumerate() {
@@ -1215,7 +1224,7 @@ fn enter(
                 Pending::Tokens(t) => tokens.extend(t),
                 Pending::Unknown => {
                     unknown = true;
-                    tokens.push(m.unknown_text(Unk::Any, span));
+                    tokens.push(m.unknown_text(of, span));
                 }
             }
         }

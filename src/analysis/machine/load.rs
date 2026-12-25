@@ -132,10 +132,13 @@ impl<'a> Machine<'a> {
 
     /// XeTeX reads the lines to come `how`, in every open file or in the innermost: what that changes is unknown there.
     pub(crate) fn read_foreign(&mut self, how: Foreign, every: bool, by: Sym, span: Span) {
+        // No kept effect of a call says this again.
+        self.env.effective += 1;
+        self.side_effects += 1;
         let mut changed = false;
         for frame in self.input.iter_mut().rev() {
             if let Frame::File { mouth, .. } = frame {
-                changed |= Rc::make_mut(mouth).blur_rest(how);
+                changed |= Rc::make_mut(mouth).read_as(how);
                 if !every {
                     break;
                 }
@@ -146,21 +149,28 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The text of a file as it is opened, by `\XeTeXdefaultencoding` and `\XeTeXinputnormalization`.
-    pub(crate) fn opened_text(&mut self, text: String, span: Span) -> String {
-        if !self.out.plugins.engine.has_xetex() || text.is_ascii() {
-            return text;
+    /// How XeTeX reads a file opened now, by `\XeTeXdefaultencoding` and `\XeTeXinputnormalization`, which it names.
+    fn opened_as(&mut self) -> Vec<(Foreign, &'static str)> {
+        if !self.out.plugins.engine.has_xetex() {
+            return Vec::new();
         }
+        // The engine's own look: no read of the code that opens the file.
+        let quiet = self.env.watch_quiet(true);
         let encoding = match self.engine_value(DEFAULT_ENCODING) {
             Value::Int(0) => None,
             Value::Unknown if !self.engine_value_set(DEFAULT_ENCODING) => None,
             Value::Int(1) => Some(Foreign::Bytes),
             _ => Some(Foreign::Any),
         };
-        let mut text = text;
-        for (how, by) in [(encoding, "XeTeXdefaultencoding"), (self.normalization(), "XeTeXinputnormalization")] {
-            let blurred = how.and_then(|h| h.blur(&text.chars().collect::<Vec<_>>()));
-            if let Some(blurred) = blurred {
+        let how = [(encoding, "XeTeXdefaultencoding"), (self.normalization(), "XeTeXinputnormalization")];
+        self.env.watch_quiet(quiet);
+        how.into_iter().filter_map(|(how, by)| Some((how?, by))).collect()
+    }
+
+    /// The text of a stream's file as it is opened ([`Machine::opened_as`]).
+    pub(crate) fn opened_text(&mut self, mut text: String, span: Span) -> String {
+        for (how, by) in self.opened_as() {
+            if let Some(blurred) = how.blur(&text.chars().collect::<Vec<_>>()) {
                 text = blurred.into_iter().collect();
                 let by = self.intern(by);
                 self.note_gap("foreign-input", by, span);
@@ -317,8 +327,7 @@ impl<'a> Machine<'a> {
             if texts_of(&text).len() > 1 {
                 ends_at = Some(self.source_progress + text.chars().count() as u64 + 1);
             }
-            let text = self.pick_text(site, span, text);
-            self.opened_text(text, span)
+            self.pick_text(site, span, text)
         });
         if source.is_some() {
             status = LoadStatus::Read;
@@ -416,10 +425,16 @@ impl<'a> Machine<'a> {
         if kind.is_package() {
             self.watch_load(id);
         }
-        let mut mouth = match self.pending_eof() || about.is_some() || product.is_some() {
-            true => Mouth::file(&source, id),
-            false => self.open_package(&source, id, name, kind, span),
-        };
+        let mut mouth = Mouth::file(&source, id);
+        for (how, by) in self.opened_as() {
+            if mouth.read_as(how) {
+                let by = self.intern(by);
+                self.note_gap("foreign-input", by, span);
+            }
+        }
+        if !(self.pending_eof() || about.is_some() || product.is_some()) {
+            mouth = self.open_package(mouth, source.lines().count() as u64, name, kind, span);
+        }
         if let Some(product) = &product {
             mouth = mouth.from_origins(self.origins_of(product));
         }

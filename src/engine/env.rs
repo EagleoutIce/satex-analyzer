@@ -79,11 +79,66 @@ impl std::fmt::Display for NodeId {
     }
 }
 
-/// A name's definition sites. Usually one or two, so copies stay off the heap.
-pub type Defs = smallvec::SmallVec<[NodeId; 2]>;
+/// A definition a binding has: its site, and the call of the document whose run made it there. Every call that runs a
+/// body shares its sites, so only the binding knows the call, and a group's end gives both back (tex.web § 282).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct Made {
+    pub site: NodeId,
+    /// The site itself where no call made it.
+    by: NodeId,
+}
+
+impl Made {
+    /// In a kept effect: the call that replays it. No graph has so many vertices.
+    const REPLAY: NodeId = NodeId(NONE);
+    /// In a kept effect: what the name has where the effect is made again. The run left it as it was, on some path.
+    pub const HELD: Self = Self { site: NodeId(NONE), by: NodeId(NONE) };
+    /// So many calls at most are kept apart at one site. An earlier one is not lost: a call that defines a name under
+    /// a condition is charged with those before it (`Machine::def_sites`).
+    pub const CALLS: usize = 16;
+
+    pub fn new(site: NodeId, by: Option<NodeId>) -> Self {
+        Self { site, by: by.unwrap_or(site) }
+    }
+
+    /// The call whose run made it.
+    #[inline]
+    pub fn by(self) -> Option<NodeId> {
+        (self.by != self.site).then_some(self.by)
+    }
+
+    /// As the effect of a run by one of `calls` keeps it.
+    pub fn kept(self, calls: [Option<NodeId>; 2]) -> Self {
+        match self.by() {
+            Some(by) if calls.contains(&Some(by)) => Self { by: Self::REPLAY, ..self },
+            Some(_) => Self::HELD,
+            None => self,
+        }
+    }
+
+    /// As `reader` makes a [`Made::kept`] one again, at `site`.
+    pub fn again(self, site: NodeId, reader: Option<NodeId>) -> Self {
+        Self::new(site, if self.by == Self::REPLAY { reader } else { self.by() })
+    }
+
+    /// With each vertex as `at` finds it.
+    pub fn moved(self, mut at: impl FnMut(NodeId) -> Option<NodeId>) -> Option<Self> {
+        if self == Self::HELD {
+            return Some(self);
+        }
+        let by = match self.by() {
+            Some(by) if by != Self::REPLAY => Some(at(by)?),
+            by => by,
+        };
+        Some(Self::new(at(self.site)?, by))
+    }
+}
+
+/// A name's definitions. Usually one or two, so copies stay off the heap.
+pub type Defs = smallvec::SmallVec<[Made; 2]>;
 
 /// What a control sequence is bound to: its [`Meaning`], [`Value`], and the
-/// [`NodeId`]s that defined it. [`Env`] stores one per active [`Sym`].
+/// definitions that [`Made`] it. [`Env`] stores one per active [`Sym`].
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Binding {
     pub meaning: Meaning,
@@ -122,7 +177,7 @@ impl Binding {
         }
     }
 
-    pub fn new(meaning: Meaning, def: NodeId) -> Self {
+    pub fn new(meaning: Meaning, def: Made) -> Self {
         Self { meaning, value: Value::Unknown, defs: smallvec::smallvec![def], certain: true, global: false, may: None }
     }
     pub fn builtin(meaning: Meaning) -> Self {
@@ -2037,14 +2092,14 @@ impl Env {
     }
 
     /// The global binding a local assignment in the innermost group saved for `sym`:
-    /// what the group's end restores (tex.web § 283).
-    pub fn saved_global(&self, sym: u32) -> Option<Binding> {
+    /// what the group's end restores (tex.web § 283), and the assignment that made it.
+    pub fn saved_global(&self, sym: u32) -> Option<(Binding, u64)> {
         let (from, mut journal) = (self.marks.last()?.journal, self.journal.clone());
         while journal.len() > from {
-            if let Some(Entry::Meaning { sym: s, old, level, .. }) = journal.pop()
+            if let Some(Entry::Meaning { sym: s, old, level, stamp, .. }) = journal.pop()
                 && s == sym
             {
-                return old.filter(|_| level == 0);
+                return old.filter(|_| level == 0).map(|old| (old, stamp));
             }
         }
         None
@@ -2436,13 +2491,22 @@ impl Env {
         format!("{:?}{:?}", self.marks, &self.journal[from.min(self.journal.len())..])
     }
 
-    /// The slots `other` binds differently, in order.
+    /// The slots `other` binds differently, in order, whoever made what they hold.
+    pub fn bound_otherwise(&self, other: &Env) -> Vec<u32> {
+        self.slots_apart(other, |_, _| false)
+    }
+
+    /// The slots `other` binds differently or by other definitions, in order: a graph names the calls that made them.
     pub fn differing(&self, other: &Env) -> Vec<u32> {
         self.differing_by(other, |_, _| false)
     }
 
     /// [`Env::differing`], also counting a name bound alike as differing where `other_wise` tells the two bindings apart.
     pub fn differing_by(&self, other: &Env, other_wise: impl Fn(&Binding, &Binding) -> bool) -> Vec<u32> {
+        self.slots_apart(other, |a, b| a.defs != b.defs || other_wise(a, b))
+    }
+
+    fn slots_apart(&self, other: &Env, other_wise: impl Fn(&Binding, &Binding) -> bool) -> Vec<u32> {
         let same = |a: Option<&Option<Binding>>, b: Option<&Option<Binding>>| match (a, b) {
             (Some(a), Some(b)) => same_slot(a, b) && !matches!((a, b), (Some(x), Some(y)) if other_wise(x, y)),
             (a, b) => a.is_none_or(Option::is_none) && b.is_none_or(Option::is_none),
@@ -5463,7 +5527,8 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
                 },
                 (false, false, _) => (Meaning::Unknown, None),
             };
-            Some(Binding { meaning, may, value, defs, certain: x.certain && y.certain, global: x.global && y.global })
+            let (certain, global) = (x.certain && y.certain, x.global && y.global);
+            Some(Binding { meaning, may, value, defs, certain, global })
         }
     }
 }
@@ -5471,13 +5536,13 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
 /// The definitions of either side, sorted, each once. Sorted sides merge linearly: a name redefined in many arms holds
 /// thousands, and a sort per join made a run quadratic.
 fn union_defs(a: Defs, b: &Defs) -> Defs {
-    let sorted = |d: &[NodeId]| d.is_sorted_by(|x, y| x < y);
+    let sorted = |d: &[Made]| d.is_sorted_by(|x, y| x < y);
     if !sorted(&a) || !sorted(b) {
         let mut d = a;
         d.extend(b.iter().copied());
         d.sort_unstable();
         d.dedup();
-        return d;
+        return few_calls(d);
     }
     if a == *b || b.is_empty() {
         return a;
@@ -5491,7 +5556,17 @@ fn union_defs(a: Defs, b: &Defs) -> Defs {
         d.push(next);
     }
     d.extend(a[i..].iter().chain(&b[j..]).copied());
-    d
+    few_calls(d)
+}
+
+/// `defs`, sorted, with the last [`Made::CALLS`] calls of each site.
+fn few_calls(mut defs: Defs) -> Defs {
+    if defs.len() > Made::CALLS {
+        let all = std::mem::take(&mut defs);
+        let past = |i: usize| all.get(i + Made::CALLS).is_some_and(|later| later.site == all[i].site);
+        defs = (0..all.len()).filter(|&i| !past(i)).map(|i| all[i]).collect();
+    }
+    defs
 }
 
 /// The one meaning of `set` besides being undefined, when that is all it holds.

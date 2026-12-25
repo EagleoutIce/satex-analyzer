@@ -8,7 +8,7 @@ use crate::util::slot::Held;
 ///
 /// Names a learned run's writes use (`calls::HANDED`) are among them: made when first learned,
 /// they numbered every later name by how the earlier calls ran.
-const FIRST_NAMES: [&str; 17] = [
+const FIRST_NAMES: [&str; 18] = [
     "\u{2}handed argument:0",
     "\u{2}handed argument:1",
     "\u{2}handed argument:2",
@@ -18,6 +18,7 @@ const FIRST_NAMES: [&str; 17] = [
     "\u{2}handed argument:6",
     "\u{2}handed argument:7",
     "\u{2}handed argument:8",
+    "\u{2}cut texts:",
     "\u{2}notexpanded:",
     "par",
     END_TEMPLATE,
@@ -69,8 +70,18 @@ impl<'a> Machine<'a> {
         let resolver = Resolver::for_project(cfg, &project);
         let engine = plugins.engine;
         let (mut interner, env) = Self::initex(cfg, engine);
-        let [.., dont_expand, par, end_template, unknown, unknown_digits, unknown_more, pseudo_file, output_sym] =
-            FIRST_NAMES.map(|name| interner.intern(name));
+        let [
+            ..,
+            cut_texts,
+            dont_expand,
+            par,
+            end_template,
+            unknown,
+            unknown_digits,
+            unknown_more,
+            pseudo_file,
+            output_sym,
+        ] = FIRST_NAMES.map(|name| interner.intern(name));
         // No format yet: INITEX's table. A format installs its own.
         let mut catcodes = CatcodeTable::initex();
         catcodes.at_letter(cfg.at_letter);
@@ -337,6 +348,7 @@ impl<'a> Machine<'a> {
             walked: 0,
             unknown_digits,
             unknown_more,
+            cut_texts,
             typed_syms: None,
             kind_constants: Default::default(),
             minted: Default::default(),

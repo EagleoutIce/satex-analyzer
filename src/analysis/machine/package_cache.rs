@@ -39,7 +39,7 @@ use crate::analysis::facts::{
 use crate::analysis::graph::{CallEvent, ControlDep, EdgeKind, Vertex, VertexTag};
 use crate::caches::format::{Digest, SEVERITIES, leak};
 use crate::engine::builtins::{DefMode, LoadKind, OccKind};
-use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, NodeId, ReadKind, Src, Touched};
+use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, Made, NodeId, ReadKind, Src, Touched};
 use crate::engine::tex::codec::{self, Mode, Packed, Packer, Unpacker};
 use crate::engine::tex::{
     Body, CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Texts, Token,
@@ -442,18 +442,22 @@ impl Packed for CachedFact {
         to.num(self.arguments.len() as u64);
         self.arguments.iter().for_each(|text| to.list(text));
         to.list(&self.cds);
-        to.num(self.depth.into());
+        to.num(u64::from(self.depth) << 1 | u64::from(self.tokenized));
     }
     fn unpack(from: &mut Unpacker) -> Option<CachedFact> {
-        Some(CachedFact {
+        let mut fact = CachedFact {
             package: Packed::unpack(from)?,
             node: Packed::unpack(from)?,
             meaning: (from.num()? as u8, Packed::unpack(from)?),
             within: Packed::unpack(from)?,
             arguments: (0..from.num()?).map(|_| from.list().map(Into::into)).collect::<Option<_>>()?,
             cds: from.list()?,
-            depth: from.num()? as u16,
-        })
+            depth: 0,
+            tokenized: false,
+        };
+        let last = from.num()?;
+        (fact.depth, fact.tokenized) = ((last >> 1) as u16, last & 1 != 0);
+        Some(fact)
     }
 }
 
@@ -545,6 +549,7 @@ struct CachedFact {
     arguments: Vec<Box<[Token]>>,
     cds: Vec<(VRef, u32)>,
     depth: u16,
+    tokenized: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -561,6 +566,7 @@ struct CachedLoad {
     depth: u16,
     certain: bool,
     case_mismatch_on_disk: Option<Sym>,
+    call: Option<Span>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1233,7 +1239,7 @@ impl Before {
             let mut owner = HashMap::default();
             for (i, slot) in self.slots.iter().enumerate() {
                 for def in slot.iter().flat_map(|b| b.defs.iter()) {
-                    owner.entry(*def).or_insert(Sym(i as u32));
+                    owner.entry(def.site).or_insert(Sym(i as u32));
                 }
             }
             Rc::new(owner)
@@ -1330,6 +1336,9 @@ struct Rest {
     /// A document's own file: what it leaves for `observe::relate` is part of its effect
     /// ([`Effect::left`]), so a line it wrote or a name it read ends no stretch at rest.
     own: bool,
+    /// How XeTeX was told to read the file ([`crate::engine::tex::Mouth::read_as`]): a segment speaks for the text its
+    /// load began to read, and a replay tells no open file to be read otherwise.
+    read_as: Vec<crate::engine::source::Reading>,
 }
 
 /// Ends the path of a file a recording asked only the size class of ([`Machine::note_sized`]):
@@ -2020,7 +2029,13 @@ impl Machine<'_> {
     }
 
     /// Tree selector: state every segment assumes (beyond read checks).
-    fn root_state(&self, site: Span, path: &str, own: bool) -> Vec<(String, u64)> {
+    fn root_state(
+        &self,
+        site: Span,
+        path: &str,
+        own: bool,
+        read_as: &[crate::engine::source::Reading],
+    ) -> Vec<(String, u64)> {
         let mut parts = self.fixed_state(site);
         let mut hash = Digest::new();
         hash.put(&(self.catcodes.changes(&CatcodeTable::latex()), self.end_line.0, self.name(self.par)));
@@ -2047,6 +2062,9 @@ impl Machine<'_> {
         let lua: Vec<String> = self.lua.files().iter().map(|f| roots.canonical(&f.display().to_string())).collect();
         hash.put(&lua);
         parts.push(("the Lua files read".into(), hash.0));
+        let mut hash = Digest::new();
+        hash.put(&read_as);
+        parts.push(("the encoding it is read in".into(), hash.0));
         parts
     }
 
@@ -2296,7 +2314,7 @@ impl Machine<'_> {
     }
 
     /// Interpreter state that must match for checkpoints. Every machine field is listed with its cache role.
-    fn rest_state(&self, input: usize, own: bool) -> Rest {
+    fn rest_state(&self, input: usize, own: bool, read_as: &[crate::engine::source::Reading]) -> Rest {
         let Machine {
             // Their own roles: [`Carried`] in the effect, [`Scratch`] forgotten at the end.
             carried: _,
@@ -2360,6 +2378,7 @@ impl Machine<'_> {
             walked: _,
             unknown_digits: _,
             unknown_more: _,
+            cut_texts: _,
             typed_syms: _,
             kind_constants: _,
             minted: _,
@@ -2656,6 +2675,7 @@ impl Machine<'_> {
             after: env.after_len(),
             local: (env.depth() != 0).then(|| (self.catcodes.changes(&CatcodeTable::latex()), self.end_line.0)),
             own,
+            read_as: read_as.to_vec(),
         }
     }
 
@@ -2685,9 +2705,18 @@ impl Machine<'_> {
         self.cfg.cache.index.auto || self.cfg.cache.index.building
     }
 
-    pub(super) fn open_package(&mut self, source: &str, id: FileId, name: &str, kind: LoadKind, span: Span) -> Mouth {
+    /// `mouth`, about to read a file of `lines` lines from its start, past what its cache serves.
+    pub(super) fn open_package(
+        &mut self,
+        mut mouth: Mouth,
+        lines: u64,
+        name: &str,
+        kind: LoadKind,
+        span: Span,
+    ) -> Mouth {
+        let id = mouth.file;
         if !self.cacheable_at_push(kind, name, id) {
-            return Mouth::file(source, id);
+            return mouth;
         }
         // Only an outermost load waits for another process building its cache, so no two
         // processes wait on each other. A cache already there is read without waiting.
@@ -2705,7 +2734,7 @@ impl Machine<'_> {
         }
         self.cacheable_load = Some(id);
         self.guard.held = (std::mem::take(&mut self.guard.lines), std::mem::take(&mut self.guard.forks));
-        let Some(dir) = self.cache_dir() else { return Mouth::file(source, id) };
+        let Some(dir) = self.cache_dir() else { return mouth };
         let path = self.out.files[id as usize].path.clone();
         if kind == LoadKind::Class {
             self.out.class_caches.insert(name.to_string());
@@ -2739,12 +2768,12 @@ impl Machine<'_> {
                 cache
             },
             site: span,
-            root: self.root_state(span, &path, kind == LoadKind::Input),
-            rest: self.rest_state(frame + 1, kind == LoadKind::Input),
+            root: self.root_state(span, &path, kind == LoadKind::Input, &mouth.readings),
+            rest: self.rest_state(frame + 1, kind == LoadKind::Input, &mouth.readings),
             parent: None,
             parent_id: None,
         };
-        let end = self.replay_from(load, None, source.lines().count() as u64);
+        let end = self.replay_from(load, None, lines);
         // Served whole inside a recording: the nested file is read as part of its parent's,
         // which its end hands back to ([`Machine::end_nested_load`]).
         if let Some(parent) = parent
@@ -2752,10 +2781,10 @@ impl Machine<'_> {
         {
             self.served_inside = Some((id, parent));
         }
-        match end {
-            Some((mark, _)) => Mouth::resumed(source, id, mark),
-            None => Mouth::file(source, id),
+        if let Some((mark, _)) = end {
+            mouth.seek(mark);
         }
+        mouth
     }
 
     /// A cacheable load's file ended: a nested load served inside a recording ends as a read
@@ -2907,7 +2936,8 @@ impl Machine<'_> {
         if self.natural.peek().is_some_and(|n| n.para.items.is_some_and(|list| list > 0)) {
             return false;
         }
-        let now = self.rest_state(frame, rest.own);
+        let Some(Frame::File { mouth, .. }) = self.input.last() else { return false };
+        let now = self.rest_state(frame, rest.own, &mouth.readings);
         now == *rest || (rest.reader && Rest { reader: true, ..now } == *rest)
     }
 
@@ -3675,6 +3705,10 @@ impl Machine<'_> {
         if st.scalars.finished_call {
             self.finish_shape();
         }
+        // What the recording around the load wrote before it: there a definition does not hang on that recording's start.
+        let around = self.package_capture.is_some().then(|| st.definitions.iter().filter(|d| d.relative));
+        let settled: HashSet<Sym> =
+            around.into_iter().flatten().map(|d| d.name).filter(|&name| self.env.meaning_written(name)).collect();
         // Vertices, in the order the segment first reached them.
         let mut ids: Vec<Option<NodeId>> = vec![None; st.vertices.len()];
         let reached: HashSet<u32> = st.reached.iter().map(|(i, _)| *i).collect();
@@ -3684,6 +3718,13 @@ impl Machine<'_> {
             self.out.graph.set_reader(reader);
             self.resolve_vertex(&st, &mut ids, &reached, before, site, VRef::Table(*i), 0);
             self.out.graph.set_reader(charged);
+            // Reached in the order of the read and within the call it was, for a recording around the load: a vertex
+            // that hangs on this one names it before its turn.
+            let recorded = self.package_capture.is_some().then(|| &st.vertices[*i as usize]).filter(|v| !v.reader);
+            if let (Some(v), Some(id)) = (recorded, ids[*i as usize]) {
+                let within = v.within.and_then(|w| self.resolve_one(&st, &mut ids, &reached, before, site, w));
+                self.out.graph.reach(id, within);
+            }
         }
         // Table entries already made resolve without a lookup.
         fn made(ids: &[Option<NodeId>], r: &VRef) -> Option<NodeId> {
@@ -3706,13 +3747,13 @@ impl Machine<'_> {
                 }
             };
             let one_to;
-            let tos: &[NodeId] = match made(&ids, to) {
+            let tos: &[Made] = match made(&ids, to) {
                 Some(id) => {
-                    one_to = [id];
+                    one_to = [Made::new(id, self.out.graph.maker(id))];
                     &one_to
                 }
                 None => {
-                    many_to = self.resolve_vertex(&st, &mut ids, &reached, before, site, *to, 0);
+                    many_to = self.resolve_defs(&st, &mut ids, &reached, before, site, *to);
                     &many_to
                 }
             };
@@ -3721,7 +3762,7 @@ impl Machine<'_> {
             if kind == EdgeKind::default() {
                 for d in froms {
                     if let Some(c) = tos.first() {
-                        self.out.graph.made_by(*d, *c);
+                        self.out.graph.made_by(*d, c.site);
                     }
                 }
                 continue;
@@ -3734,14 +3775,14 @@ impl Machine<'_> {
                 self.out.graph.set_reader(reader);
                 for f in froms {
                     for t in tos {
-                        self.out.graph.edge(*f, *t, kind);
+                        self.out.graph.read(*f, *t, kind);
                     }
                 }
                 self.out.graph.set_reader(charged);
             } else {
                 for f in froms {
                     for t in tos {
-                        self.out.graph.add_raw_edge(*f, *t, kind);
+                        self.out.graph.add_raw_edge(*f, t.site, kind);
                     }
                 }
             }
@@ -3777,7 +3818,7 @@ impl Machine<'_> {
             if b.splice.is_some() {
                 carried.push(*sym);
             }
-            match (&b.amb, texts.remove(sym)) {
+            match (&b.amb, b.amb.as_ref().and_then(|_| texts.remove(sym))) {
                 (Some(Amb::Text(_)), Some((text, holes))) => {
                     meaning =
                         with_text(&meaning, |_| Some(text)).ok_or(("a value it passes on is not known here", true))?;
@@ -3786,7 +3827,8 @@ impl Machine<'_> {
                 (Some(amb), _) => _ = ambs.insert(*sym, amb.clone()),
                 (None, _) => _ = ambs.remove(sym),
             }
-            let mut value = values.get(sym).map_or_else(|| b.value.clone(), |v| Value::Int(*v));
+            let known = values.get(sym).filter(|_| b.amb.is_some());
+            let mut value = known.map_or_else(|| b.value.clone(), |v| Value::Int(*v));
             if let Meaning::Register(kind, index) = meaning {
                 let new = relocate(kind, i64::from(index));
                 if let Value::Int(v) = value
@@ -3802,14 +3844,14 @@ impl Machine<'_> {
             {
                 value = Value::Int(after + delta);
             }
-            let mut defs = Vec::new();
+            let mut defs = crate::engine::env::Defs::new();
             for d in &b.defs {
-                defs.extend(self.resolve_vertex(&st, &mut ids, &reached, before, site, *d, 0));
+                defs.extend(self.resolve_defs(&st, &mut ids, &reached, before, site, *d));
             }
             let binding = Binding {
                 meaning,
                 value,
-                defs: defs.into(),
+                defs,
                 certain: b.certain,
                 global: b.global,
                 may: b.may.clone().map(Into::into),
@@ -3825,11 +3867,11 @@ impl Machine<'_> {
             let sym = self.register_sym(RegKind::Count, i64::from(*counter));
             let mut binding = self.env.get(sym).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
             binding.value = Value::Int(after + shift.get(counter).copied().unwrap_or(0));
-            let mut resolved = Vec::new();
+            let mut resolved = crate::engine::env::Defs::new();
             for d in defs {
-                resolved.extend(self.resolve_vertex(&st, &mut ids, &reached, before, site, *d, 0));
+                resolved.extend(self.resolve_defs(&st, &mut ids, &reached, before, site, *d));
             }
-            binding.defs = resolved.into();
+            binding.defs = resolved;
             ambs.remove(&sym);
             self.env.set(sym, binding, true);
         }
@@ -3854,18 +3896,10 @@ impl Machine<'_> {
             };
             let (span, key) = (span_in(d.span, site), span_in(d.key, site));
             let def_site = (key, d.name, d.package, super::nest_id(&d.context));
-            let existing = self.definition_sites.get(&def_site).copied();
             let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &d.cds);
-            if let Some(i) = existing {
-                self.definition_again(i, d.certain, mac, Rc::new(cds));
-                let fact = self.out.facts.defs[i].clone();
-                if let Some(rec) = self.package_capture.as_mut() {
-                    rec.log.define(fact, d.relative);
-                }
-                continue;
-            }
-            self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
-            self.out.facts.defs.push(Definition {
+            let held = || before.slots.get(d.name.0 as usize).and_then(|b| b.as_ref()).is_some_and(surely_defined);
+            // As the read makes it, for a recording around the load, whatever the site held before.
+            let fact = Definition {
                 key,
                 name: d.name,
                 by: d.by,
@@ -3878,29 +3912,28 @@ impl Machine<'_> {
                 mac,
                 depth: d.depth,
                 global: d.global,
-                redefines: if d.relative {
-                    before
-                        .slots
-                        .get(d.name.0 as usize)
-                        .and_then(|b| b.as_ref())
-                        .is_some_and(|b| b.meaning.latex_defined())
-                } else {
-                    d.redefines
-                },
+                redefines: if d.relative { held() } else { d.redefines },
                 certain: d.certain,
                 spelled: d.own.0,
                 stated: d.own.1,
                 cds,
                 context: Rc::from(d.context.clone()),
                 via: d.via,
-            });
+            };
+            let existing = self.definition_sites.get(&def_site).copied();
             if self.package_capture.is_some() {
-                let fact = self.out.facts.defs.last().cloned().expect("pushed");
-                let holes = (!d.holes.is_empty() && self.env.amb(d.name).is_some()).then(|| d.holes.clone());
+                let holes = existing.is_none() && !d.holes.is_empty() && self.env.amb(d.name).is_some();
                 let Some(rec) = self.package_capture.as_mut() else { unreachable!("checked") };
-                rec.log.define(fact, d.relative);
-                if let Some(holes) = holes {
-                    rec.log.def_holes.insert(rec.log.definitions.len() - 1, holes);
+                rec.log.define(fact.clone(), d.relative && !settled.contains(&d.name));
+                if holes {
+                    rec.log.def_holes.insert(rec.log.definitions.len() - 1, d.holes.clone());
+                }
+            }
+            match existing {
+                Some(i) => self.definition_again(i, fact.certain, fact.mac, Rc::new(fact.cds)),
+                None => {
+                    self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
+                    self.out.facts.defs.push(fact);
                 }
             }
         }
@@ -3921,6 +3954,7 @@ impl Machine<'_> {
                 continue;
             }
             let Some(f) = &e.fact else { continue };
+            let node_id = f.node.and_then(|n| self.resolve_one(&st, &mut ids, &reached, before, site, n));
             let meaning = match f.meaning {
                 (0, _) => MeaningKind::Primitive,
                 (1, Some(n)) => self
@@ -3931,9 +3965,13 @@ impl Machine<'_> {
                 (4, _) => MeaningKind::Undefined,
                 (6, _) => MeaningKind::UndefinedApproximated,
                 (7, _) => MeaningKind::UndefinedOnArm,
+                (8, _) => {
+                    let known =
+                        before.slots.get(e.name.0 as usize).and_then(|b| b.as_ref()?.defs.first().map(|d| d.site));
+                    known.or(node_id).map_or(MeaningKind::Unknown, MeaningKind::Macro)
+                }
                 _ => MeaningKind::Unknown,
             };
-            let node_id = f.node.and_then(|n| self.resolve_one(&st, &mut ids, &reached, before, site, n));
             let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &f.cds);
             let fact = self.out.facts.expansions.len();
             self.out.facts.expansions.push(Expansion {
@@ -3948,8 +3986,7 @@ impl Machine<'_> {
                 count: e.count,
                 mode: e.mode,
                 depth: f.depth,
-                // a package's own site: no lint reads it
-                tokenized: false,
+                tokenized: f.tokenized,
             });
             self.expansion_sites
                 .insert_mut(key, Site { repeats: e.repeats, progress: 0, source: 0, unread: 1, ..Site::fresh(fact) });
@@ -3979,7 +4016,7 @@ impl Machine<'_> {
                 provided: l.provided.clone(),
                 depth: l.depth,
                 certain: l.certain,
-                call: None,
+                call: l.call.map(|at| span_in(at, site)),
             });
         }
         for (load, provided) in &st.identifications {
@@ -4259,6 +4296,24 @@ impl Machine<'_> {
         self.resolve_vertex(st, ids, reached, before, site, r, 0).first().copied()
     }
 
+    /// The definitions a reference stands for, each with the call that made it last: a load makes all of its own for one.
+    fn resolve_defs(
+        &mut self,
+        st: &Effect,
+        ids: &mut [Option<NodeId>],
+        reached: &HashSet<u32>,
+        before: &Before,
+        site: Span,
+        r: VRef,
+    ) -> Vec<Made> {
+        if let VRef::Before(sym) = r {
+            let held = before.slots.get(sym.0 as usize).and_then(|b| b.as_ref());
+            return held.map(|b| b.defs.to_vec()).unwrap_or_default();
+        }
+        let at = self.resolve_vertex(st, ids, reached, before, site, r, 0);
+        at.into_iter().map(|id| Made::new(id, self.out.graph.maker(id))).collect()
+    }
+
     /// Vertices a reference stands for: table entry (found/made) or pre-load definitions.
     #[allow(clippy::too_many_arguments)]
     fn resolve_vertex(
@@ -4277,7 +4332,7 @@ impl Machine<'_> {
                     .slots
                     .get(sym.0 as usize)
                     .and_then(|b| b.as_ref())
-                    .map(|b| b.defs.to_vec())
+                    .map(|b| b.defs.iter().map(|d| d.site).collect())
                     .unwrap_or_default();
             }
             VRef::Table(i) => i as usize,
@@ -4294,7 +4349,6 @@ impl Machine<'_> {
         let tag = TAGS[v.tag as usize];
         if let Some(id) = self.out.graph.find(span, v.name, tag) {
             ids[i] = Some(id);
-            self.out.graph.reach(id);
             return vec![id];
         }
         // Unreached or too-deep vertices won't be made by reading the package.
@@ -4322,7 +4376,6 @@ impl Machine<'_> {
             }
         }
         ids[i] = Some(id);
-        self.out.graph.reach(id);
         vec![id]
     }
 
@@ -4343,6 +4396,15 @@ impl Machine<'_> {
             }
         }
         out
+    }
+}
+
+/// Whether a definition of what `held` holds redefines it for sure ([`Machine::redefines`]).
+fn surely_defined(held: &Binding) -> bool {
+    match (&held.meaning, &held.may) {
+        (_, Some(may)) => may.iter().all(Meaning::latex_defined),
+        (Meaning::Unknown, None) => false,
+        (meaning, None) => meaning.latex_defined(),
     }
 }
 
@@ -4459,11 +4521,7 @@ impl Machine<'_> {
     pub(crate) fn redefines(&self, name: Sym) -> (bool, bool) {
         // Redefines only if certainly defined: a join leaving it undefined or `\relax` on some
         // path, or an unknown meaning, redefines nothing for sure.
-        let defined = self.env.slot_kind(name).is_some_and(|b| match (&b.meaning, &b.may) {
-            (_, Some(may)) => may.iter().all(crate::engine::tex::Meaning::latex_defined),
-            (crate::engine::tex::Meaning::Unknown, None) => false,
-            (meaning, None) => meaning.latex_defined(),
-        });
+        let defined = self.env.slot_kind(name).is_some_and(surely_defined);
         if self.package_capture.is_some() && !self.env.meaning_written(name) {
             return (defined, true);
         }
@@ -4604,17 +4662,17 @@ impl Machine<'_> {
     }
 
     /// `from` reads what defines `name`: recorded as read if pre-load definitions unchanged; replay links.
-    pub(crate) fn link_reads(&mut self, from: NodeId, name: Sym, defs: &[NodeId]) {
+    pub(crate) fn link_reads(&mut self, from: NodeId, name: Sym, defs: &[Made]) {
         self.link_edges(from, name, defs, EdgeKind::READS);
     }
 
     /// Macro body `from` mentions `name`: depends on its definition; no call charged.
-    pub(crate) fn link_mentions(&mut self, from: NodeId, name: Sym, defs: &[NodeId]) {
+    pub(crate) fn link_mentions(&mut self, from: NodeId, name: Sym, defs: &[Made]) {
         self.link_edges(from, name, defs, EdgeKind(EdgeKind::READS.0 | EdgeKind::MENTION.0));
     }
 
     /// `from` depends on the definitions `defs` of `name`, as `kind` says.
-    pub(crate) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind) {
+    pub(crate) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[Made], kind: EdgeKind) {
         let linked = self.package_capture.is_some() && !self.env.meaning_written(name);
         if linked {
             self.out.graph.begin_link(from, name, kind);
@@ -5098,15 +5156,14 @@ impl Machine<'_> {
                 continue;
             }
             let (Some(from), Some(now)) = (*from, now) else { return None };
-            let defs = binding.map(|b| b.defs.iter().map(|d| vref(*d)).collect()).unwrap_or_default();
+            let defs = binding.map(|b| b.defs.iter().map(|d| vref(d.site)).collect()).unwrap_or_default();
             moved.push((*counter, from, now, defs));
         }
         let moved_syms: HashSet<Sym> =
             counters.iter().filter(|(c, ..)| moved.iter().any(|(m, ..)| m == c)).map(|(_, s, _)| *s).collect();
-        // In a group a replay writes each name once: globally if the read left it at level 0,
-        // else locally at the load's level (`Binding::global` says only that some write was
-        // global). A global then a local write makes the group's end restore the global value
-        // (tex.web § 283), which one write cannot.
+        // In a group a replay writes a name globally if the read left it at level 0, else locally at the load's level
+        // (`Binding::global` says only that some write was global). A global write before the local one is what the
+        // group's end restores (tex.web § 283): both replay, in that order.
         let depth = rec.rest.depth;
         let local = |sym: Sym, b: &Binding| if depth > 0 { self.env.level_of(sym.0) != 0 } else { !b.global };
         // A text grown or edited where it stood: only the change is stored.
@@ -5119,11 +5176,30 @@ impl Machine<'_> {
             let middle = with_body(mac, |t| Some(t[head..t.len() - tail].iter().copied().collect()))?;
             Some((middle, (head as u32, tail as u32, self.text_digest(&base))))
         };
+        // Pre-load definitions stand for what defines it where replayed.
+        let sites = |sym: Sym, b: &Binding, bits: u8| {
+            let own = before.slots.get(sym.0 as usize).and_then(|b| b.as_ref()).map(|b| &b.defs);
+            let known = |d: &NodeId| (graph.stamp(*d) as usize) < before.vertices && !reached_all.contains(d);
+            let mut defs: Vec<VRef> = (b.defs.iter().map(|d| d.site))
+                .map(|d| match own {
+                    Some(own) if own.iter().any(|o| o.site == d) && known(&d) => VRef::Before(sym),
+                    _ => vref(d),
+                })
+                .collect();
+            defs.dedup();
+            // A value set in a slot no definition had made: the sites it has where it is replayed.
+            let bare = own.is_none_or(|own| own.is_empty())
+                && bits & MEANING == 0
+                && !self.env.written_part(sym, ReadKind::Meaning);
+            if defs.is_empty() && bare {
+                defs.push(VRef::Before(sym));
+            }
+            defs
+        };
         let bindings: Vec<(Sym, Option<CachedBinding>, u8)> = dirty
             .iter()
             .filter(|(sym, bits)| *bits != 0 && !moved_syms.contains(sym))
-            .map(|(sym, bits)| {
-                let own = before.slots.get(sym.0 as usize).and_then(|b| b.as_ref()).map(|b| &b.defs);
+            .flat_map(|(sym, bits)| {
                 // Held as a function of what the load found: stored whole, filled in when served.
                 let amb = self.env.amb(*sym);
                 let below = base_of(*sym);
@@ -5148,38 +5224,33 @@ impl Machine<'_> {
                         _ => b.meaning.clone(),
                     },
                     value: b.value.clone(),
-                    // Pre-load definitions stand for what defines it where replayed.
-                    defs: {
-                        let mut defs: Vec<VRef> = b
-                            .defs
-                            .iter()
-                            .map(|d| match own {
-                                Some(own)
-                                    if (graph.stamp(*d) as usize) < before.vertices
-                                        && own.contains(d)
-                                        && !reached_all.contains(d) =>
-                                {
-                                    VRef::Before(*sym)
-                                }
-                                _ => vref(*d),
-                            })
-                            .collect();
-                        defs.dedup();
-                        // A value set in a slot no definition had made: the sites it has where it is replayed.
-                        let bare = own.is_none_or(|own| own.is_empty())
-                            && bits & MEANING == 0
-                            && !self.env.written_part(*sym, ReadKind::Meaning);
-                        if defs.is_empty() && bare {
-                            defs.push(VRef::Before(*sym));
-                        }
-                        defs
-                    },
+                    defs: sites(*sym, b, *bits),
                     certain: b.certain,
                     global: b.global,
                     local: local(*sym, b),
                     amb: amb.clone(),
                 });
-                (*sym, b, *bits)
+                let saved =
+                    (depth > 0 && self.env.level_of(sym.0) != 0).then(|| self.env.saved_global(sym.0)).flatten();
+                let under = saved.filter(|(_, at)| *at > before.assignments).map(|(b, _)| {
+                    if self.env.carries(*sym) {
+                        whole.borrow_mut().push(*sym);
+                    }
+                    let b = CachedBinding {
+                        defs: sites(*sym, &b, *bits),
+                        meaning: b.meaning,
+                        value: b.value,
+                        certain: b.certain,
+                        global: b.global,
+                        local: false,
+                        splice: None,
+                        edit: None,
+                        may: b.may.map(|may| may.to_vec()),
+                        amb: None,
+                    };
+                    (*sym, Some(b), *bits)
+                });
+                under.into_iter().chain([(*sym, b, *bits)])
             })
             .collect();
 
@@ -5252,6 +5323,10 @@ impl Machine<'_> {
                 node: template.node.map(vref),
                 meaning: match template.meaning {
                     MeaningKind::Primitive => (0, None),
+                    // No definition known, and none by the load: another run may know one.
+                    MeaningKind::Macro(id) if template.node == Some(id) && !self.env.meaning_written(key.1) => {
+                        (8, None)
+                    }
                     MeaningKind::Macro(id) => (1, Some(vref(id))),
                     MeaningKind::Register => (2, None),
                     MeaningKind::Char => (3, None),
@@ -5264,6 +5339,7 @@ impl Machine<'_> {
                 arguments: template.arguments.clone(),
                 cds: cds(&template.cds),
                 depth: template.depth,
+                tokenized: template.tokenized,
             });
             expansions.push(CachedExpansion {
                 name: key.1,
@@ -5377,6 +5453,7 @@ impl Machine<'_> {
                     depth: l.depth,
                     certain: l.certain,
                     case_mismatch_on_disk,
+                    call: l.call.map(|at| span_out(at, site)),
                 }
             })
             .collect();
@@ -5474,7 +5551,7 @@ impl Machine<'_> {
                 reader: before.reader == Some(id),
                 span: span_out(v.span, site),
                 cds: cds(&v.cds),
-                within: v.within.map(vref),
+                within: graph.reached_within(id).map(vref),
             });
             i += 1;
         }

@@ -2340,6 +2340,12 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
     };
     let down =
         r"\def\r#1{\ifnum#1>0 \expandafter\r\expandafter{\the\numexpr#1-1\expandafter}\fi}\expandafter\r\expandafter";
+    // `body` in each pass, before `\o` takes the pass's number.
+    let kept = |body: &str, last: &str| {
+        format!(
+            r"\count1=\pdfuniformdeviate 1000 \def\o{{2000}}\def\z{{}}\def\r#1{{{body}\edef\o{{#1}}\ifnum#1>0 \expandafter\r\expandafter{{\the\numexpr#1-1\expandafter}}\fi}}\expandafter\r\expandafter{{\the\count1}}\edef\R{{{last}}}"
+        )
+    };
     let rows = [
         // The number the recursion counts down is not the register it began with: its last value, 0, was that of both.
         (format!(r"\countdef\K=1 \K=\pdfuniformdeviate 5 \relax {down}{{\the\K}}\edef\R{{\the\K}}"), ["0", "4"]),
@@ -2364,9 +2370,57 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
         // What a cut drops from an `\edef` runs where the text does, after what stands between.
         (deep(r"\count7=5 ", r"\edef\t{\r{0}}\count7=0 \t\edef\R{\ifnum\count7=0 z\else n\fi}"), ["z", "n"]),
         (deep(r"\noexpand\gdef\noexpand\late{2}", r"\edef\t{\r{0}}\def\late{1}\t\edef\R{\late}"), ["1", "2"]),
+        // So it does where a join left the macro that holds it one of two, and where another macro calls it.
+        (
+            deep(
+                r"\noexpand\gdef\noexpand\late{2}",
+                r"\edef\t{\r{0}}\ifnum\pdfuniformdeviate 2=0 \def\t{}\fi\def\late{1}\t\edef\R{\late}",
+            ),
+            ["1", "2"],
+        ),
+        (
+            deep(
+                r"\noexpand\gdef\noexpand\late{2}",
+                r"\edef\t{\r{0}}\def\u{\t}\ifnum\pdfuniformdeviate 2=0 \def\u{\relax}\fi\def\late{1}\u\edef\R{\late}",
+            ),
+            ["1", "2"],
+        ),
+        // Two such texts look alike where they are read, in arms of one test and copied on: neither is lost.
+        (
+            deep(r"\noexpand\gdef\noexpand\late{2}", r"\edef\t{\r{0}}\let\s\r\def\late{1}\edef\q{\s{0}}\t\edef\R{\late}"),
+            ["1", "2"],
+        ),
+        (
+            deep(
+                r"\noexpand\gdef\noexpand\late{2}",
+                r"\ifnum\pdfuniformdeviate 2=0 \edef\t{\r{0}}\else\def\t{}\fi\def\late{1}\t\edef\R{\late}",
+            ),
+            ["1", "2"],
+        ),
+        (
+            deep(
+                r"\noexpand\gdef\noexpand\late{2}",
+                r"\edef\t{\r{0}}\edef\u{\unexpanded\expandafter{\t}}\def\late{1}\u\edef\R{\late}",
+            ),
+            ["1", "2"],
+        ),
+        // A macro holds the number of the pass before: the loop's number, one more, may be the same token but not the
+        // same value. Counted down from up to 999: the two never agree and differ by one.
+        (kept(r"\ifnum\o=#1 \def\z{eq}\else\def\z{ne}\fi", r"\z"), ["ne", "ne"]),
+        (kept(r"\ifnum\o>#1 \def\z{gt}\else\def\z{le}\fi", r"\z"), ["gt", "gt"]),
+        (kept(r"\ifnum\o<1500 \ifnum\o=#1 \def\z{eq}\else\def\z{ne}\fi\fi", r"\z"), ["ne", ""]),
+        (kept(r"\edef\n{#1}\ifx\o\n \def\z{eq}\else\def\z{ne}\fi", r"\z"), ["ne", "ne"]),
+        (kept(r"\let\p\o", r"\ifx\p\o e\else d\fi"), ["d", "d"]),
     ];
-    for (code, texts) in rows {
-        let analysis = crate::support::analyze_plain(&code);
+    // Where a LaTeX document begins, the paths have joined: `\t` is one of two macros, and its call does not split.
+    let latex = format!(
+        "\\documentclass{{article}}\n{}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
+        deep(r"\noexpand\gdef\noexpand\late{2}", r"\ifnum\pdfuniformdeviate 2=0 \edef\t{\r{0}}\else\def\t{}\fi"),
+        r"\def\late{1}\t\edef\R{\late}"
+    );
+    let rows = rows.map(|(code, texts)| (crate::support::analyze_plain(&code), code, texts));
+    let document = (crate::support::installed()).then(|| (crate::support::analyze_latex(&latex), latex, ["1", "2"]));
+    for (analysis, code, texts) in rows.into_iter().chain(document) {
         let def = crate::support::last_definition(&analysis, "R").expect("\\R is defined");
         let bodies = crate::support::site_bodies(&analysis, def);
         let wide = bodies.iter().any(|b| b.contains('\u{2}'));

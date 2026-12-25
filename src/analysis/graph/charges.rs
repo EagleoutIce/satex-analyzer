@@ -4,8 +4,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{ControlDep, DependencyGraph, EdgeKind, Vertex, VertexTag};
-use crate::engine::env::NodeId;
+use super::{ControlDep, DependencyGraph, EdgeKind, Vertex, VertexTag, charges};
+use crate::engine::env::{Made, NodeId};
 use crate::engine::tex::{Span, Sym};
 
 /// In a kept edge, the call the run was charged to: a replay's own. No graph has so many vertices.
@@ -25,13 +25,13 @@ type Charge = (NodeId, NodeId, EdgeKind);
 /// Definitions a read found: one or two with no allocation, as nearly all have.
 #[derive(Debug, Clone, PartialEq)]
 enum Found {
-    Few([NodeId; 2], u8),
-    Many(Rc<[NodeId]>),
+    Few([Made; 2], u8),
+    Many(Rc<[Made]>),
 }
 
 impl Found {
-    fn new(defs: &[NodeId]) -> Found {
-        let mut few = [NodeId(0); 2];
+    fn new(defs: &[Made]) -> Found {
+        let mut few = [Made::new(NodeId(0), None); 2];
         match few.get_mut(..defs.len()) {
             Some(to) => {
                 to.copy_from_slice(defs);
@@ -41,7 +41,7 @@ impl Found {
         }
     }
 
-    fn all(&self) -> &[NodeId] {
+    fn all(&self) -> &[Made] {
         match self {
             Found::Few(few, n) => &few[..usize::from(*n)],
             Found::Many(defs) => defs,
@@ -116,8 +116,6 @@ struct Again {
     out: Box<[(NodeId, EdgeKind)]>,
     into: Box<[Charge]>,
     here: Box<[Charge]>,
-    /// The definitions read: their makers are charged to the caller.
-    read: Box<[NodeId]>,
 }
 
 /// So many edges at least are worth a part.
@@ -190,7 +188,6 @@ impl Edges {
             let all = self.own.borrow().clone();
             // Of those with an end at a token of the call's file, and of the others.
             let mut spots = [0, 0];
-            // A read charges the maker of what it reads to the caller ([`DependencyGraph::edge`]).
             let class = |e: &Charge| {
                 let at = [span(e.0), span(e.1)];
                 let away = || at.into_iter().flatten().filter(|at| *at != place);
@@ -198,7 +195,7 @@ impl Edges {
                 spots[other] = away().fold(spots[other], |all, at| all | spot(place, at));
                 let hangs = match () {
                     () if at.contains(&Some(place)) => 2,
-                    () if e.0 == CALLER || e.1 == CALLER || e.2.intersects(EdgeKind::READS) => 1,
+                    () if e.0 == CALLER || e.1 == CALLER => 1,
                     () => 0,
                 };
                 3 * other + hangs
@@ -246,30 +243,27 @@ impl Edges {
         self.own.borrow().iter().any(|e| here(e.0) || here(e.1)) || self.parts.iter().any(|p| p.0.any_here(graph))
     }
 
-    /// All but those that hang on no caller: where made at its place, to it, from it, and reads.
-    fn hanging(&self, graph: &DependencyGraph, [here, into, out, read]: [&mut Vec<Charge>; 4]) {
+    /// All but those that hang on no caller: where made at its place, to it, and from it.
+    fn hanging(&self, graph: &DependencyGraph, [here, into, out]: [&mut Vec<Charge>; 3]) {
         let sorted = self.sorted(graph);
         let [first, last] = sorted.ends.map(|n| n as usize);
         here.extend(&sorted.own[last..]);
         for e in &sorted.own[first..last] {
             if e.1 == CALLER {
                 into.push(*e);
-            } else if e.0 == CALLER {
+            } else {
                 out.push(*e);
-            }
-            if e.2.intersects(EdgeKind::READS) && !e.2.intersects(EdgeKind::MENTION) {
-                read.push((CALLER, e.1, EdgeKind::default()));
             }
         }
         let parts = self.parts.iter().chain(&sorted.rest);
-        parts.for_each(|p| p.0.hanging(graph, [&mut *here, &mut *into, &mut *out, &mut *read]));
+        parts.for_each(|p| p.0.hanging(graph, [&mut *here, &mut *into, &mut *out]));
     }
 
     fn again(&self, graph: &DependencyGraph) -> Option<&Again> {
         let new = || {
-            let mut all = <[Vec<Charge>; 4]>::default();
+            let mut all = <[Vec<Charge>; 3]>::default();
             self.hanging(graph, all.each_mut());
-            let [here, into, out, read] = all.map(|mut edges| {
+            let [here, into, out] = all.map(|mut edges| {
                 edges.sort_unstable_by_key(|e| (e.0, e.1, e.2.0));
                 edges.dedup();
                 edges
@@ -283,7 +277,7 @@ impl Edges {
                     _ => row.push((to, kind)),
                 }
             }
-            Again { here: here.into(), into: into.into(), out: row.into(), read: read.iter().map(|e| e.1).collect() }
+            Again { here: here.into(), into: into.into(), out: row.into() }
         };
         self.again.get_or_init(|| self.all_at(self.place).then(new)).as_ref()
     }
@@ -295,9 +289,9 @@ impl Edges {
     }
 }
 
-/// When a kept effect's links were made last, what they found, and each definition the first so many read.
+/// When a kept effect's links were made last, and what they found.
 #[derive(Debug, Default, Clone)]
-struct LastRead(Turn, Reading, Option<(usize, Box<[NodeId]>)>);
+struct LastRead(Turn, Reading);
 
 /// The links and makers of [`CallEdges`] by where their vertex stands.
 #[derive(Debug, Clone)]
@@ -559,7 +553,7 @@ impl CallLog {
         }
     }
 
-    pub(super) fn link(&mut self, from: NodeId, name: Sym, kind: EdgeKind, written: u64, defs: &[NodeId]) {
+    pub(super) fn link(&mut self, from: NodeId, name: Sym, kind: EdgeKind, written: u64, defs: &[Made]) {
         let alike = |l: &Link| (l.0, l.1, l.2, l.3) == (from, name, kind, written) && l.4.all() == defs;
         let new = || (from, name, kind, written, Found::new(defs));
         logged(&mut self.links, &mut self.lately[1], [from.0, name.0, u32::from(kind.0)], self.inner.at[1], alike, new);
@@ -619,19 +613,23 @@ impl CallLog {
         let (own, reads) = (self.links.get(link..)?, self.reads.get(read..)?);
         let many = |(names, n, _): &Reads| n.checked_sub(1).map_or(0, |i| names.ends[i] as usize);
         let mut links = Vec::with_capacity(own.len() + reads.iter().map(many).sum::<usize>());
+        // What a run reads of its own is its own. Where its write may not have reached the name, or it gave the name back,
+        // the read finds what the name has at the replay.
+        let mut own_of = |from: NodeId, defs: &Found, kind: EdgeKind| {
+            let mine = |d: &&Made| d.by().is_none_or(|by| [is_reader, is_call].contains(&by));
+            edges.extend(defs.all().iter().filter(mine).map(|d| (end(from), end(d.site), kind)));
+            !defs.all().iter().all(|d| mine(&d))
+        };
         for &(from, name, kind, written, ref defs) in own {
-            match written > began {
-                true => edges.extend(defs.all().iter().map(|&d| (end(from), end(d), kind))),
-                false => links.push((end(from), name, kind)),
+            if written <= began || own_of(from, defs, kind) {
+                links.push((end(from), name, kind));
             }
         }
         for (names, n, found) in reads {
             for (i, (written, defs)) in found[..*n].iter().enumerate() {
                 let row = names.of(i).iter();
-                match *written > began {
-                    true => edges.extend(row.flat_map(|l| defs.all().iter().map(|&d| (end(l.0), end(d), l.2)))),
-                    false => links.extend(row.map(|l| (end(l.0), l.1, l.2))),
-                }
+                let here = row.filter(|l| *written <= began || own_of(l.0, defs, l.2));
+                links.extend(here.map(|l| (end(l.0), l.1, l.2)));
             }
         }
         let deep = |p: &Part| p.0.depth >= DEEPEST;
@@ -674,7 +672,7 @@ impl DependencyGraph {
         call: NodeId,
         cds: &[ControlDep],
         moved: Arrived,
-        defs: impl Fn(Sym) -> (&'e [NodeId], u64),
+        defs: impl Fn(Sym) -> (&'e [Made], u64),
     ) {
         if self.vertices_only {
             return;
@@ -689,7 +687,7 @@ impl DependencyGraph {
             let def = if stays { def } else { self.there(def, &to) };
             self.made_by_times(def, reader, times);
         }
-        self.charge_part(&kept.edges, &to, &unmade, true, &mut calls);
+        self.charge_part(&kept.edges, &to, &unmade, true);
         if let Some(reader) = to.reader {
             self.edges.add_all(reader, &calls);
         }
@@ -706,7 +704,7 @@ impl DependencyGraph {
         &mut self,
         kept: &CallEdges,
         to: &There,
-        defs: impl Fn(Sym) -> (&'e [NodeId], u64),
+        defs: impl Fn(Sym) -> (&'e [Made], u64),
         calls: &mut Vec<(NodeId, EdgeKind)>,
     ) -> Vec<NodeId> {
         let mut unmade = Vec::new();
@@ -738,30 +736,33 @@ impl DependencyGraph {
             }
             let moves = moves && hangs;
             let same = known && !moves && found.1[i].1.all() == defs;
+            // The call charged last meets the name as it did then.
+            let met = same && last == now && found.1[i].0 == written;
             if same && log && found.1[i].0 != written {
                 Rc::make_mut(&mut found.1)[i].0 = written;
             }
             let there = same && (last == now || !hangs);
-            let charged = !there || last != now && to.reader.is_none();
-            for &(from, name, kind) in row.iter().filter(|_| charged || log && hangs) {
+            for &(from, name, kind) in row.iter().filter(|_| !there || !met && to.reader.is_none() || log && hangs) {
                 let from = if hangs { self.there(from, to) } else { from };
                 if log && hangs {
                     self.calls.link(from, name, kind, written, defs);
                 }
                 match there {
-                    false => defs.iter().for_each(|&d| self.edge_as(from, d, kind, false)),
-                    true if charged && !kind.intersects(EdgeKind::MENTION) => {
+                    false => defs.iter().for_each(|&d| self.read_as(from, d, kind, false)),
+                    true if !met && to.reader.is_none() && charges(kind) => {
                         defs.iter().for_each(|&d| self.charge_maker(from, d));
                     }
                     true => {}
                 }
             }
             if there {
+                if let Some(reader) = to.reader.filter(|_| !met && row.iter().any(|l| charges(l.2))) {
+                    self.charge_makers(reader, defs, calls);
+                }
                 continue;
             }
             // What moved has its edges from another vertex.
             let here = (written, if moves { Found::new(&[]) } else { Found::new(defs) });
-            found.2 = None;
             let found = Rc::make_mut(&mut found.1);
             match known {
                 true => found[i] = here,
@@ -771,35 +772,15 @@ impl DependencyGraph {
         if log {
             self.calls.read((names.clone(), stay, found.1.clone()));
         }
-        if known && last != now && to.reader.is_some() {
-            let LastRead(_, reading, read) = &mut *found;
-            if read.as_ref().is_none_or(|r| r.0 != stay) {
-                let reads = |row: &[(NodeId, Sym, EdgeKind)]| row.iter().any(|l| !l.2.intersects(EdgeKind::MENTION));
-                let rows = (0..stay).filter(|&i| reads(names.of(i)));
-                let mut all: Vec<NodeId> = rows.flat_map(|i| reading[i].1.all()).copied().collect();
-                all.sort_unstable();
-                all.dedup();
-                *read = Some((stay, all.into()));
-            }
-            let read = read.as_ref().map_or(&[][..], |r| &r.1[..]);
-            self.charge_makers(to.reader, to.call, read, calls);
-        }
         unmade
     }
 
-    /// [`Self::charge_maker`] for each of `defs`, its call noted in `calls` where `reader` is charged:
-    /// most that a run read is one call's, and one edge to it is enough.
-    fn charge_makers(
-        &mut self,
-        reader: Option<NodeId>,
-        from: NodeId,
-        defs: &[NodeId],
-        calls: &mut Vec<(NodeId, EdgeKind)>,
-    ) {
-        let Some(reader) = reader else { return defs.iter().for_each(|&d| self.charge_maker(from, d)) };
+    /// [`Self::charge_maker`] for each of `defs`, its call noted in `calls`: most that a run read is one
+    /// call's, and one edge to it is enough.
+    fn charge_makers(&mut self, reader: NodeId, defs: &[Made], calls: &mut Vec<(NodeId, EdgeKind)>) {
         for &def in defs {
-            let Some(call) = self.maker(def) else { continue };
-            if call != reader && !calls.iter().rev().any(|c| c.0 == call) && !self.scratch(def) {
+            let Some(call) = def.by() else { continue };
+            if call != reader && !calls.iter().rev().any(|c| c.0 == call) {
                 self.log_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
                 calls.push((call, EdgeKind::SIDE_EFFECT_ON_CALL));
             }
@@ -810,17 +791,18 @@ impl DependencyGraph {
     pub(crate) fn def_there(
         &mut self,
         kept: &CallEdges,
-        def: NodeId,
+        def: Made,
         call: NodeId,
         cds: &[ControlDep],
         moved: Arrived,
-    ) -> NodeId {
+    ) -> Made {
         let heads = kept.sorted(self);
         let from = if !moved.was.is_empty() { 0 } else { heads.here as usize };
-        match heads.makers[from..].iter().any(|m| m.0 == def) {
-            true => self.there(def, &self.stands(kept, call, cds, moved)),
-            false => def,
-        }
+        let site = match heads.makers[from..].iter().any(|m| m.0 == def.site) {
+            true => self.there(def.site, &self.stands(kept, call, cds, moved)),
+            false => def.site,
+        };
+        def.again(site, self.reader)
     }
 
     fn stands<'a>(&self, kept: &CallEdges, own: NodeId, cds: &'a [ControlDep], moved: Arrived<'a>) -> There<'a> {
@@ -858,14 +840,7 @@ impl DependencyGraph {
 
     /// An edge is added once, so there is nothing to add where `part` was charged this turn, and
     /// for another call only what hangs on it. `log`: no part around it is logged.
-    fn charge_part(
-        &mut self,
-        part: &Part,
-        to: &There,
-        unmade: &[NodeId],
-        log: bool,
-        calls: &mut Vec<(NodeId, EdgeKind)>,
-    ) {
+    fn charge_part(&mut self, part: &Part, to: &There, unmade: &[NodeId], log: bool) {
         let to = &to.of(&part.0);
         // What stands at a token that moved is this replay's alone.
         let moves = to.mask != 0 && part.0.sorted(self).spots & to.mask != 0;
@@ -888,12 +863,8 @@ impl DependencyGraph {
             for &(a, _, kind) in &again.into {
                 self.edges.add(a, to.call, EdgeKind(kind.0 & !EdgeKind::MENTION.0));
             }
-            self.charge_makers(to.reader, to.call, &again.read, calls);
             for &(a, b, kind) in again.here.iter().filter(|e| !unmade.contains(&e.1)) {
                 let (a, b) = (self.there(a, to), self.there(b, to));
-                if kind.intersects(EdgeKind::READS) && !kind.intersects(EdgeKind::MENTION) {
-                    self.charge_maker(to.reader.unwrap_or(a), b);
-                }
                 self.edges.add(a, b, EdgeKind(kind.0 & !EdgeKind::MENTION.0));
             }
             return;
@@ -907,15 +878,12 @@ impl DependencyGraph {
                 true => (if a == CALLER { to.call } else { a }, if b == CALLER { to.call } else { b }),
                 false => (self.there(a, to), self.there(b, to)),
             };
-            if kind.intersects(EdgeKind::READS) && !kind.intersects(EdgeKind::MENTION) {
-                self.charge_maker(to.reader.unwrap_or(a), b);
-            }
             if moves {
                 self.calls.edge(a, b, kind);
             }
             self.edges.add(a, b, EdgeKind(kind.0 & !EdgeKind::MENTION.0));
         }
-        part.parts.iter().chain(&sorted.rest).for_each(|p| self.charge_part(p, to, unmade, log && moves, calls));
+        part.parts.iter().chain(&sorted.rest).for_each(|p| self.charge_part(p, to, unmade, log && moves));
     }
 }
 

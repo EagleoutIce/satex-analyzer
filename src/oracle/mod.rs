@@ -4,6 +4,7 @@
 
 pub mod mutant;
 pub mod mutate;
+pub mod rows;
 pub mod session;
 pub mod shrink;
 pub mod slice;

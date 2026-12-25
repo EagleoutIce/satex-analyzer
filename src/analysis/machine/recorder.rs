@@ -2,6 +2,7 @@
 //! ([`super::fast`]) share this code, so the facts and graph do not depend on which ran.
 
 use super::*;
+use crate::engine::env::Made;
 
 impl Machine<'_> {
     /// Notes on a control sequence read to be run or expanded, before its meaning acts.
@@ -69,7 +70,7 @@ impl Machine<'_> {
         }
         self.observe_call(sym, span);
         self.note_callee(sym);
-        (node, defs.first().copied())
+        (node, defs.first().map(|d| d.site))
     }
 
     /// A call a kept effect makes again ([`Machine::remake_sites`]), as the run made it, wired to
@@ -99,12 +100,12 @@ impl Machine<'_> {
 
     /// The vertex of a use or call (`tag`) of `sym` at `span`, wired to the definitions it reads.
     /// A site met again in the same context adds nothing ([`crate::analysis::graph::DependencyGraph::call`]).
-    pub(super) fn site_vertex(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[NodeId]) -> NodeId {
+    pub(super) fn site_vertex(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[Made]) -> NodeId {
         self.site_vertex_met(tag, sym, span, defs).0
     }
 
     /// [`Machine::site_vertex`], and whether the call was met before in the same context.
-    fn site_vertex_met(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[NodeId]) -> (NodeId, bool) {
+    fn site_vertex_met(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[Made]) -> (NodeId, bool) {
         let within = self.within.last().copied();
         if self.package_capture.is_none() {
             let written = self.env.stamp_of(sym);

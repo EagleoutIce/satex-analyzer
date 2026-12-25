@@ -8,7 +8,7 @@ use std::process::Command;
 
 use crate::cli::compile::operand;
 
-use crate::analysis::machine::Machine;
+use crate::analysis::machine::{Analysis, Machine};
 use crate::queries::query::{self, At, Direction};
 
 /// What one criterion came to.
@@ -233,38 +233,62 @@ impl Document {
         out
     }
 
-    /// The standalone slices for `criteria`, each in its own directory. The run happens once for all of them.
-    pub fn slice_all(&self, criteria: &[(String, u32)], trim: bool) -> Vec<(String, u32, PathBuf)> {
+    /// The original analyzed, its slices to be files of their own.
+    fn analyze(&self, trim: bool) -> (Analysis, String) {
         let path = self.work.join("original").join(&self.main);
         let source = std::fs::read_to_string(&path).unwrap_or_default();
         let mut cfg = crate::project::config::Config::discover(&self.work.join("original"));
         cfg.slice.standalone = true;
         cfg.slice.trim = trim;
-        let analysis = Machine::analyze(&source, Some(&path), &cfg);
+        (Machine::analyze(&source, Some(&path), &cfg), source)
+    }
+
+    /// Puts the document `records` make into `dir`, and where it holds `line` of `file`: the slice's line that comes from it.
+    fn put(
+        &self,
+        (analysis, source): &(Analysis, String),
+        records: &[query::Record],
+        (file, line): (&str, u32),
+        dir: &Path,
+    ) -> String {
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::create_dir_all(dir);
+        let (text, origin) = query::reconstruct_mapped(analysis, records, source);
+        let _ = std::fs::write(dir.join(&self.main), &text);
+        let here =
+            origin.iter().position(|o| o.as_ref().is_some_and(|(f, l)| *l == line && Path::new(f).ends_with(file)));
+        let _ = std::fs::write(dir.join("line"), here.map_or(String::new(), |i| (i + 1).to_string()));
+        text
+    }
+
+    /// The standalone slices for `criteria`, each in its own directory. The run happens once for all of them.
+    pub fn slice_all(&self, criteria: &[(String, u32)], trim: bool) -> Vec<(String, u32, PathBuf)> {
+        let run = self.analyze(trim);
         let mut out = Vec::new();
         for (file, line) in criteria {
             let dir = self.work.join(format!("{}-{line}", file.replace('/', "_")));
             if !dir.join("verdict").is_file() {
-                let _ = std::fs::remove_dir_all(&dir);
-                let _ = std::fs::create_dir_all(&dir);
                 let at = At {
                     file: (file != &self.main).then(|| file.clone()),
                     line: *line,
                     col: 1,
                     end: Some((*line, u32::MAX)),
                 };
-                let records = query::slice(&analysis, &[], Some(&at), Direction::Backward);
-                let (text, origin) = query::reconstruct_mapped(&analysis, &records, &source);
-                let _ = std::fs::write(dir.join(&self.main), text);
-                // Where the criterion's line went: the slice's line that comes from it.
-                let here = origin
-                    .iter()
-                    .position(|o| o.as_ref().is_some_and(|(f, l)| l == line && Path::new(f).ends_with(file)));
-                let _ = std::fs::write(dir.join("line"), here.map_or(String::new(), |i| (i + 1).to_string()));
+                let records = query::slice(&run.0, &[], Some(&at), Direction::Backward);
+                self.put(&run, &records, (file, *line), &dir);
             }
             out.push((file.clone(), *line, dir));
         }
         out
+    }
+
+    /// The standalone slice on `names`, and whether `line` of the main file typesets in it as in the original.
+    pub fn slice_on(&self, names: &[&str], line: u32, direction: Direction) -> (String, Verdict) {
+        let run = self.analyze(true);
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        let dir = self.work.join("slice");
+        let text = self.put(&run, &query::slice(&run.0, &names, None, direction), (&self.main, line), &dir);
+        (text, self.check(&self.main, line, &dir))
     }
 
     /// Builds the slice in `dir` and compares the criterion's region. The verdict is kept there, so a run can resume.

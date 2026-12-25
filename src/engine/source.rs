@@ -131,7 +131,7 @@ pub(crate) const DEFAULT_ENCODING: &str = "input.encoding";
 
 /// How XeTeX turns a file into characters where satex does not: another encoding than UTF-8, one whose bytes below 80
 /// are ASCII or any, or `\XeTeXinputnormalization` 1 (composed) and others.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Foreign {
     Bytes,
     Any,
@@ -179,6 +179,15 @@ impl Foreign {
         }
         Some(out)
     }
+}
+
+/// Where a file began to be read `how` ([`crate::engine::tex::Mouth::read_as`]): the characters before it, and whether
+/// that changed any after it.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Reading {
+    pub at: usize,
+    pub how: Foreign,
+    pub changed: bool,
 }
 
 /// `text` where no run of satex's wrote it: its [`reserved`](crate::engine::tex::reserved) characters stand for any.

@@ -8,7 +8,7 @@ pub(crate) mod edges;
 
 use serde::Serialize;
 
-use crate::engine::env::NodeId;
+use crate::engine::env::{Made, NodeId};
 use crate::engine::tex::{FileId, Interner, Span, Sym};
 
 named_enum! {
@@ -142,7 +142,8 @@ pub struct DependencyGraph {
     /// stopped being it. Later vertices were not readable by its expansion.
     ends: HashMap<NodeId, NodeId>,
     /// While a package cache is captured: the vertices reached, new or not, in first-reached order.
-    touched: Option<(crate::fixed::HashSet<NodeId>, Vec<NodeId>)>,
+    /// With the vertex each was then reached within: what a run without it so far makes it with.
+    touched: Option<(HashMap<NodeId, Option<NodeId>>, Vec<NodeId>)>,
     /// The call read from a file when each touched vertex was first reached, in the same order.
     touched_readers: Vec<Option<NodeId>>,
     /// While a package cache is captured: every edge added in order, with the call a read
@@ -320,16 +321,21 @@ impl Vertex {
     }
 }
 
-/// Limits a slice: a last vertex, and the file whose calls a body vertex answers to.
+/// Limits a slice: a last vertex, and the files whose calls a body vertex answers to.
 pub struct SliceBound {
     pub limit: NodeId,
-    pub home: Option<crate::engine::tex::FileId>,
+    pub home: crate::fixed::HashSet<FileId>,
     /// Calls reached only through what they define, never whole: a load is used via its file's definitions.
     pub opaque: crate::fixed::HashSet<NodeId>,
 }
 
 /// Definitions after which a name counts as scratch state.
 const SCRATCH_DEFS: u32 = 16;
+
+/// Whether a read as `kind` says depends on the call that made what it found: a body's mention of a name does not.
+fn charges(kind: EdgeKind) -> bool {
+    kind.intersects(EdgeKind::READS) && !kind.intersects(EdgeKind::MENTION)
+}
 
 impl DependencyGraph {
     /// After an edit: `self`, the last run's graph, takes this run's vertices up to where the
@@ -658,19 +664,26 @@ impl DependencyGraph {
         cds: &[ControlDep],
     ) -> NodeId {
         let id = self.push_site(tag, name, key, span, within, cds);
-        self.touch(id);
+        self.touch(id, within);
         id
     }
 
     /// A vertex a replayed segment reached: reached by a recording around it too.
-    pub fn reach(&mut self, id: NodeId) {
-        self.touch(id);
+    pub fn reach(&mut self, id: NodeId, within: Option<NodeId>) {
+        self.touch(id, within);
     }
 
-    fn touch(&mut self, id: NodeId) {
+    /// The vertex `id` was first reached within while recording, else the one it was made within.
+    pub fn reached_within(&self, id: NodeId) -> Option<NodeId> {
+        let noted = self.touched.as_ref().and_then(|(seen, _)| seen.get(&id).copied());
+        noted.unwrap_or_else(|| self.vertex(id).and_then(|v| v.within))
+    }
+
+    fn touch(&mut self, id: NodeId, within: Option<NodeId>) {
         if let Some((seen, order)) = &mut self.touched
-            && seen.insert(id)
+            && let std::collections::hash_map::Entry::Vacant(first) = seen.entry(id)
         {
+            first.insert(within);
             order.push(id);
             self.touched_readers.push(self.reader);
         }
@@ -1023,13 +1036,13 @@ impl DependencyGraph {
         span: Span,
         within: Option<(Sym, NodeId)>,
         cds: &[ControlDep],
-        (defs, written): (&[NodeId], u64),
+        (defs, written): (&[Made], u64),
     ) -> (NodeId, bool) {
         let rows = ROWS.get() && cds.is_empty() && defs.len() <= 2 && !self.vertices_only;
         let rows = rows && self.log.is_none() && self.touched.is_none();
         let mut read = [NodeId(0); 2];
         if rows {
-            read[..defs.len()].copy_from_slice(defs);
+            read.iter_mut().zip(defs).for_each(|(to, def)| *to = def.site);
         }
         let key = (span, name, tag, within.map(|w| w.0), read, defs.len());
         let at = (span.line.wrapping_mul(0x9e37) ^ span.col.wrapping_mul(0x85eb) ^ name.0.wrapping_mul(0xc2b3))
@@ -1068,13 +1081,13 @@ impl DependencyGraph {
     }
 
     /// `from` reads `name`, last `written` then, whose definitions are `defs`.
-    pub(crate) fn link(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind, written: u64) {
+    pub(crate) fn link(&mut self, from: NodeId, name: Sym, defs: &[Made], kind: EdgeKind, written: u64) {
         let log = self.calls.record().is_some() && !self.vertices_only;
         if log {
             self.calls.link(from, name, kind, written, defs);
         }
         for def in defs {
-            self.edge_as(from, *def, kind, !log);
+            self.read_as(from, *def, kind, !log);
         }
     }
 
@@ -1087,41 +1100,41 @@ impl DependencyGraph {
         self.edge_as(from, to, kind, true);
     }
 
+    /// `from` reads the definition `def`, and so depends on the call that made it.
+    pub(crate) fn read(&mut self, from: NodeId, def: Made, kind: EdgeKind) {
+        self.read_as(from, def, kind, true);
+    }
+
+    fn read_as(&mut self, from: NodeId, def: Made, kind: EdgeKind, own: bool) {
+        if charges(kind) {
+            self.charge_maker(self.reader.unwrap_or(from), def);
+        }
+        self.edge_as(from, def.site, kind, own);
+    }
+
     /// [`DependencyGraph::edge`], `own` where the call records log it as an edge, not a link.
     fn edge_as(&mut self, from: NodeId, to: NodeId, kind: EdgeKind, own: bool) {
         if self.vertices_only {
             return;
         }
-        let mention = kind.intersects(EdgeKind::MENTION);
-        let logged = kind;
-        let kind = EdgeKind(kind.0 & !EdgeKind::MENTION.0);
-        if kind.intersects(EdgeKind::READS) && !mention {
-            self.charge_maker(self.reader.unwrap_or(from), to);
-        }
         // Logged as given: a replayed mention charges no maker either.
-        self.log_edge(from, to, logged);
+        self.log_edge(from, to, kind);
         if own {
-            self.calls.edge(from, to, logged);
+            self.calls.edge(from, to, kind);
         }
-        self.edges.add(from, to, kind);
+        self.edges.add(from, to, EdgeKind(kind.0 & !EdgeKind::MENTION.0));
     }
 
     /// `reader` read the definition `def`. A macro-body vertex stands for every expansion, so the
     /// dependency on the call that made `def` goes to the call of the file being read.
-    fn charge_maker(&mut self, reader: NodeId, def: NodeId) {
-        if let Some(call) = self.maker(def)
+    pub(crate) fn charge_maker(&mut self, reader: NodeId, def: Made) {
+        if let Some(call) = def.by()
             && call != reader
-            && !self.scratch(def)
         {
             // The call records log the read: a replay's read charges again.
             self.log_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
             self.edges.add(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
         }
-    }
-
-    /// Whether the name `def` defines is defined too often to tell its reader anything.
-    fn scratch(&self, def: NodeId) -> bool {
-        self.defs_of.get(self.vertices[def.index()].name).is_some_and(|n| n >= SCRATCH_DEFS)
     }
 
     /// An edge as it is given, without what [`DependencyGraph::edge`] infers.
@@ -1231,7 +1244,15 @@ impl DependencyGraph {
     /// Backward: what the criteria depend on. Forward: what depends on them. Both walk one
     /// relation. Vertices past `bound.limit` are not followed: a body vertex stands for every
     /// expansion, so its edges reach calls that ran after the criterion.
-    pub fn slice_until(&self, criteria: &[NodeId], kinds: EdgeKind, forward: bool, bound: &SliceBound) -> Vec<NodeId> {
+    ///
+    /// Each criterion comes with the call its run is asked for ([`DependencyGraph::entry`]), if one alone is.
+    pub fn slice_until(
+        &self,
+        criteria: impl IntoIterator<Item = (NodeId, Option<NodeId>)>,
+        kinds: EdgeKind,
+        forward: bool,
+        bound: &SliceBound,
+    ) -> Vec<NodeId> {
         let transposed = forward.then(|| self.transposed());
         let mut kept = vec![false; self.vertices.len()];
         // Each vertex travels with the home-file call it was reached from: only that call made what it defines.
@@ -1241,15 +1262,16 @@ impl DependencyGraph {
         // Each vertex also travels with the last vertex it may be: what an expansion read was
         // made before it ended (`ends`). The highest bound first meets each vertex once per call.
         let mut open: std::collections::BinaryHeap<(NodeId, NodeId, Option<NodeId>)> =
-            criteria.iter().map(|&c| (bound.limit, c, None)).collect();
+            criteria.into_iter().map(|(c, entry)| (bound.limit, c, entry)).collect();
         let mut seen: crate::fixed::HashSet<(NodeId, Option<NodeId>)> = Default::default();
+        let runs = self.runs(|v| bound.home.contains(&v.span.file));
         while let Some((last, node, entry)) = open.pop() {
             let index = node.index();
             if index >= kept.len() || node > last || !seen.insert((node, entry)) {
                 continue;
             }
             kept[index] = true;
-            let at_home = |id: NodeId| bound.home.is_some_and(|h| self.vertices[id.index()].span.file == h);
+            let at_home = |id: NodeId| bound.home.contains(&self.vertices[id.index()].span.file);
             let next = match &transposed {
                 Some(incoming) => &incoming[index],
                 None => self.outgoing(node),
@@ -1287,7 +1309,29 @@ impl DependencyGraph {
                 // Only an expansion runs a call's body: what a home vertex reads
                 // was made by whichever call made it.
                 let expands = at_home(node) && kind.intersects(EdgeKind::EXPANDS);
+                // A body vertex reads what each of its calls found there: this call's only.
+                if let (false, false, true, Some(call)) = (forward, at_home(node), at_home(*other), entry)
+                    && self.vertices[other.index()].tag != VertexTag::MacroCall
+                    && !self.reached(call, *other, &runs)
+                {
+                    continue;
+                }
+                // Forwards, a body vertex that reads what `node` holds answers to the calls that read it there.
+                if let (true, false, true, Some(read)) = (forward, at_home(node), at_home(*other), entry)
+                    && !self.reached(*other, read, &runs)
+                {
+                    continue;
+                }
                 let entry = match (at_home(node), expands) {
+                    _ if forward => {
+                        if at_home(node) {
+                            Some(node)
+                        } else {
+                            entry
+                        }
+                    }
+                    // A call in a body of the document's own charges nothing: the call that ran the body does.
+                    (true, true) if self.entry(node, &bound.home).is_some() => entry,
                     (true, true) => Some(node),
                     (true, false) => None,
                     (false, _) => entry,
@@ -1300,6 +1344,59 @@ impl DependencyGraph {
             }
         }
         (0..kept.len()).map(NodeId::at).filter(|&id| kept[id.index()]).collect()
+    }
+
+    /// The call read from a `home` file whose expansion first met `id`: what it reads is charged to this one.
+    pub fn entry(&self, id: NodeId, home: &crate::fixed::HashSet<FileId>) -> Option<NodeId> {
+        std::iter::successors(self.vertices[id.index()].within, |w| self.vertices.get(w.index())?.within)
+            .filter(|w| self.vertices.get(w.index()).is_some_and(|v| home.contains(&v.span.file)))
+            .last()
+    }
+
+    /// Whether the call, or a call that ran the definition, `at` in the document read what `read` there holds: it is
+    /// charged with the call that made it.
+    fn reached(&self, at: NodeId, read: NodeId, runs: &HashMap<NodeId, Vec<NodeId>>) -> bool {
+        let of = |id: NodeId| runs.get(&id).map_or(&[][..], |calls| &calls[..]);
+        let readers = match self.vertices[at.index()].tag {
+            VertexTag::MacroCall => std::slice::from_ref(&at),
+            _ => of(at),
+        };
+        let made = of(read);
+        let charged =
+            |reader: NodeId| made.contains(&reader) || self.outgoing(reader).iter().any(|e| made.contains(&e.0));
+        // What no call made or ran is told apart by nothing.
+        readers.is_empty() || made.is_empty() || readers.iter().any(|&reader| charged(reader))
+    }
+
+    /// The calls in `home` files that ran each definition site.
+    fn runs(&self, home: impl Fn(&Vertex) -> bool) -> HashMap<NodeId, Vec<NodeId>> {
+        let mut runs: HashMap<NodeId, Vec<NodeId>> = HashMap::default();
+        for (from, targets) in self.edges.table().iter().enumerate() {
+            if self.vertices[from].tag != VertexTag::MacroCall || !home(&self.vertices[from]) {
+                continue;
+            }
+            let made = targets.iter().filter(|e| e.1.intersects(EdgeKind::EXPANDS)).map(|e| e.0);
+            for site in made.filter(|site| {
+                matches!(self.vertices[site.index()].tag, VertexTag::MacroDefinition | VertexTag::VariableDefinition)
+            }) {
+                runs.entry(site).or_default().push(NodeId::at(from));
+            }
+        }
+        // A register set in a body stands at the place of the call that set it.
+        let calls: HashMap<Span, NodeId> = (0..self.vertices.len())
+            .rev()
+            .filter(|&i| self.vertices[i].tag == VertexTag::MacroCall && home(&self.vertices[i]))
+            .map(|i| (self.vertices[i].span, NodeId::at(i)))
+            .collect();
+        for (i, vertex) in self.vertices.iter().enumerate() {
+            if vertex.tag == VertexTag::VariableDefinition
+                && home(vertex)
+                && let Some(&call) = calls.get(&vertex.span)
+            {
+                runs.entry(NodeId::at(i)).or_insert_with(|| vec![call]);
+            }
+        }
+        runs
     }
 
     pub fn to_dot(&self, it: &Interner, files: &[String]) -> String {

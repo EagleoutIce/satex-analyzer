@@ -2144,6 +2144,8 @@ pub(crate) struct Accum {
     /// A scan of text ([`Unit::Expand`], [`Unit::Body`]), which may end as a whole in unknown
     /// text ([`Machine::end_text_scan`]).
     pub(crate) text: bool,
+    /// That text is a list of its own ([`Unit::Expand`]): what is read there is all of it.
+    list: bool,
     /// It ended in unknown text ([`Machine::end_text_scan`]), standing for what every path of it
     /// makes.
     pub(crate) hole: bool,
@@ -2174,7 +2176,7 @@ impl Clone for Accum {
         spell.clone_from(&o.spell);
         paired.clone_from(&o.paired);
         (self.depth, self.own, self.done, self.number) = (o.depth, o.own, o.done, o.number);
-        (self.base, self.conds, self.text, self.hole) = (o.base, o.conds, o.text, o.hole);
+        (self.base, self.conds, self.text, self.list, self.hole) = (o.base, o.conds, o.text, o.list, o.hole);
         self.born = o.born;
     }
 }
@@ -2243,6 +2245,7 @@ impl Accum {
             base,
             paired: Vec::new(),
             text: self.text,
+            list: self.list,
             hole: self.hole,
             born: self.born,
         }
@@ -2722,8 +2725,6 @@ pub(crate) struct Scratch {
     /// What the cut under way dropped from a text TeX only expands ([`Machine::may_run_dropped`]).
     #[serde(skip)]
     pub(crate) dropped_text: Vec<Token>,
-    /// The same, by the place of the unknown token that stands for it: it runs where that token does.
-    pub(crate) cut_texts: HashMap<Span, Vec<Vec<Token>>>,
     /// How often satex approximated so far: a limitation reported, a widening, unknown text made.
     /// Only monotone.
     pub(crate) approximations: u64,
@@ -3235,6 +3236,8 @@ pub struct Machine<'a> {
     /// Unknown digits that may be none: what is left of unknown digits
     /// once one of them was taken as a token.
     pub(crate) unknown_more: Sym,
+    /// The slot that holds what unknown text may be ([`Machine::may_stand_for`]).
+    pub(crate) cut_texts: Sym,
     /// The names of typed unknown text ([`Machine::unknown_text`]), one per class and lower bound,
     /// once made: widening at a loop head names them without the interner.
     typed_syms: Option<Rc<[Sym]>>,
@@ -4075,7 +4078,13 @@ pub(crate) type Recut = (u64, std::collections::VecDeque<(Span, Vec<Place>)>, u3
 /// expansions of one macro are separate lists but the same continuation.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Place {
-    File(FileId, usize, bool, #[serde(with = "crate::fixed::shared")] Rc<[char]>),
+    /// With whether it ends at this line and how XeTeX reads it.
+    File(
+        FileId,
+        usize,
+        (bool, Vec<crate::engine::source::Reading>),
+        #[serde(with = "crate::fixed::shared")] Rc<[char]>,
+    ),
     Tokens(#[serde(with = "crate::fixed::shared")] Rc<[Token]>, usize),
     Pseudo(Span, #[serde(with = "crate::fixed::shared")] Rc<[char]>, usize),
     Returned(Vec<Token>),
@@ -5284,8 +5293,10 @@ pub(crate) const BOUNDED_BASE: usize = 2 * TextClass::COUNT + (TextClass::COUNT 
 /// What unknown text is known to hold ([`Machine::unknown_text`]).
 #[derive(Clone, Copy)]
 pub(crate) enum Unk<'a> {
-    /// Nothing.
+    /// Nothing, but that it holds characters.
     Any,
+    /// Nothing: it may hold any control sequence, as what a cut dropped ([`Machine::may_stand_for`]).
+    Code,
     /// Tokens of a class or these control sequences, at least one when set, at most a bound.
     Class(TextClass, bool, Option<u32>, &'a [Sym]),
     /// Any of these texts; unknown text in them stands for its own text.
@@ -5452,10 +5463,10 @@ impl Machine<'_> {
     #[track_caller]
     pub(crate) fn unknown_text(&mut self, of: Unk<'_>, span: Span) -> Token {
         let (class, one, len, cs) = match of {
-            Unk::Any => {
+            Unk::Any | Unk::Code => {
                 self.scratch.approximations += 1;
                 self.approximated = true;
-                (TextClass::WIDE, false, None, Vec::new())
+                (if matches!(of, Unk::Code) { TextClass::ANY } else { TextClass::WIDE }, false, None, Vec::new())
             }
             Unk::Class(class, one, len, cs) => (class, one, len, cs.to_vec()),
             Unk::Of(texts) => match self.cover(texts) {
@@ -5636,7 +5647,8 @@ impl Machine<'_> {
                             // Its length is not kept: a join of loop passes would grow it every pass.
                             (c, None, s)
                         }
-                        explore::Nested::No if t.cs().is_some() => (TextClass::WIDE, None, false),
+                        // The untyped marker.
+                        explore::Nested::No if t.cs().is_some() => (TextClass::ANY, None, false),
                         explore::Nested::No => (TextClass::of(t.tok), Some(1), true),
                     },
                 };

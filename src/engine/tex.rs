@@ -2381,6 +2381,8 @@ pub struct Mouth {
     /// Where each line of `src` came from, for a text another run wrote from its sources ([`Mouth::from_origins`]).
     #[serde(skip)]
     origins: Option<std::rc::Rc<[Span]>>,
+    /// How XeTeX was told to read lines of this file, in order ([`Mouth::read_as`]).
+    pub(crate) readings: Vec<crate::engine::source::Reading>,
 }
 
 /// What a `^^` stands for: its character, its width, whether it took the appended `\endlinechar`, and the digits a
@@ -2420,7 +2422,7 @@ macro_rules! mouth_clone {
     };
 }
 
-mouth_clone!(src pos line col state force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts origins);
+mouth_clone!(src pos line col state force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts origins readings);
 
 impl std::fmt::Debug for Mouth {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -2445,11 +2447,12 @@ impl std::fmt::Debug for Mouth {
             reading,
             starts: _,
             origins: _,
+            readings,
         } = self;
         let all: (&dyn std::fmt::Debug, &dyn std::fmt::Debug, &dyn std::fmt::Debug) = (
             &(src.len().saturating_sub(*pos), line, col, state, force_eof, line_end),
             &(last_unknown, undecided, written, digit, number, choices, reduced),
-            &(file, directives, lines, reading),
+            &(file, directives, lines, reading, readings),
         );
         write!(f, "Mouth{all:?}")
     }
@@ -2575,6 +2578,7 @@ impl Mouth {
             reading: LineRead::default(),
             starts: Default::default(),
             origins: None,
+            readings: Vec::new(),
         }
     }
 
@@ -2759,7 +2763,7 @@ impl Mouth {
         self.starts = Default::default();
     }
 
-    /// Where the mouth stands, if at a line start or the file end: a [`Mouth::resumed`] there reads on the same.
+    /// Where the mouth stands, if at a line start or the file end: a mouth [sought](Mouth::seek) there reads on the same.
     /// The source text from `line`:`col` up to where the mouth stands.
     pub fn text_since(&self, line: u32, col: u32) -> String {
         self.chars_since(line, col).iter().collect()
@@ -2872,20 +2876,24 @@ impl Mouth {
         }
     }
 
-    /// The lines not yet read are not read as `how` would: whether that changes any.
-    pub(crate) fn blur_rest(&mut self, how: crate::engine::source::Foreign) -> bool {
+    /// The lines not yet read are read `how`, not as satex reads: whether that changes any. Kept with the mouth: the
+    /// file's text alone no longer says what is read of it.
+    pub(crate) fn read_as(&mut self, how: crate::engine::source::Foreign) -> bool {
         let line = self.src[self.pos..].iter().take_while(|c| self.col > 1 && !matches!(c, '\n' | '\r')).count();
-        let at = self.pos + line;
-        let Some(rest) = how.blur(&self.src[at..]) else { return false };
-        self.src = self.src[..at].iter().copied().chain(rest).collect();
-        true
+        self.read_from(self.pos + line, how)
     }
 
-    /// A mouth over the file `src` standing at `mark`.
-    pub fn resumed(src: &str, file: FileId, mark: LineMark) -> Self {
-        let mut mouth = Mouth::file(src, file);
-        mouth.seek(mark);
-        mouth
+    fn read_from(&mut self, at: usize, how: crate::engine::source::Foreign) -> bool {
+        let rest = self.src.get(at..).and_then(|rest| how.blur(rest));
+        let changed = rest.is_some();
+        // Told so again before reading on: a loop that does meets its own state.
+        if self.readings.last().is_none_or(|r| (r.at, r.how) != (at, how)) {
+            self.readings.push(crate::engine::source::Reading { at, how, changed });
+        }
+        if let Some(rest) = rest {
+            self.src = self.src[..at].iter().copied().chain(rest).collect();
+        }
+        changed
     }
 
     /// A line left before its end counts as read without a comment, which no incremental plugin trusts.
@@ -2963,7 +2971,16 @@ impl Mouth {
 
     /// This mouth reading what `fresh` reads, which begins with what it has read; else the line where they differ.
     /// A begun line counts whole: TeX buffers it (tex.web § 31), and a token may look past its end (`\use`).
+    /// The new text is read as this mouth was told to read ([`Mouth::read_as`]). Told so in vain in one text and not in
+    /// the other, a full run says another row of the command: the file differs from its first line.
     pub fn retext(&self, fresh: &Mouth) -> Result<Self, u32> {
+        let mut told = std::borrow::Cow::Borrowed(fresh);
+        for r in &self.readings {
+            if told.to_mut().read_from(r.at, r.how) != r.changed {
+                return Err(1);
+            }
+        }
+        let fresh = &*told;
         let begun = self.pos > 0 && self.src.get(self.pos - 1).is_some_and(|&c| c != '\n');
         let held = match begun {
             true => self.src[self.pos..].iter().position(|&c| c == '\n').map_or(self.src.len(), |i| self.pos + i + 1),

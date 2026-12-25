@@ -132,27 +132,139 @@ impl<'a> Machine<'a> {
             return;
         }
         // An expansion assigns nothing: what it dropped runs where its text does, too.
-        let expanded = !self.scan_cut && self.scans.last().is_some_and(|s| s.text && self.text_levels() >= s.base);
-        if expanded {
-            self.scratch.dropped_text.extend_from_slice(text);
+        let end = self.expanded_to(text);
+        if end > 0 {
+            self.scratch.dropped_text.extend_from_slice(&text[..end]);
+            self.dropped_runs(&text[..end], groups, but, true, span);
         }
-        self.dropped_runs(text, groups, but, expanded, span);
+        // The `}` between closes the expanded text, no group.
+        let rest = text.get(end + usize::from(end > 0 || self.scans.iter().any(|s| s.text))..).unwrap_or_default();
+        if !rest.is_empty() {
+            self.dropped_runs(rest, groups, but, false, span);
+        }
     }
 
-    /// The unknown token at `at` stands for what a cut dropped from an expanded text ([`Machine::may_run_dropped`]).
-    pub(super) fn keep_dropped_text(&mut self, at: Span) {
+    /// How many tokens of `text`, dropped where the run stands, belong to a text being expanded: all in a list expanded
+    /// to its own end, else up to the `}` that closes the outermost body (tex.web § 477).
+    fn expanded_to(&self, text: &[Token]) -> usize {
+        let mut open = 0;
+        for scan in self.scans.iter().filter(|s| s.text) {
+            if scan.list {
+                return text.len();
+            }
+            open += scan.depth + 1;
+        }
+        if open == 0 {
+            return 0;
+        }
+        for (i, t) in text.iter().enumerate() {
+            match t.tok {
+                Tok::Chr(_, Catcode::Begin) => open += 1,
+                Tok::Chr(_, Catcode::End) if open == 1 => return i,
+                Tok::Chr(_, Catcode::End) => open -= 1,
+                _ => {}
+            }
+        }
+        text.len()
+    }
+
+    /// The unknown text ([`Unk::Code`]) an expanded text goes on with stands for what a cut dropped there
+    /// ([`Machine::may_run_dropped`]).
+    pub(super) fn keep_dropped_text(&mut self) {
         let text = std::mem::take(&mut self.scratch.dropped_text);
-        self.may_stand_for(at, vec![text]);
+        self.may_stand_for(vec![text]);
     }
 
-    /// The unknown token at `at` may stand for any of `texts`: they run where it does.
-    pub(crate) fn may_stand_for(&mut self, at: Span, texts: Vec<Vec<Token>>) {
-        for text in texts.into_iter().filter(|text| text.iter().any(|t| t.cs().is_some())) {
-            let known = self.scratch.cut_texts.entry(at).or_default();
+    /// Unknown text that may hold control sequences may be any of `texts`, wherever it runs. They are state, in the slot
+    /// [`Machine::cut_texts`]: a join of paths, a kept call and a package cache treat them as such.
+    pub(crate) fn may_stand_for(&mut self, texts: Vec<Vec<Token>>) {
+        let code = |text: &Vec<Token>| text.iter().any(|t| t.cs().is_some());
+        let texts: Vec<_> = texts.into_iter().filter(code).collect();
+        if texts.is_empty() {
+            return;
+        }
+        let mut known = self.cut_texts();
+        let before = known.len();
+        for text in texts {
             if !known.iter().any(|t| super::explore::same_text(t, &text)) {
                 known.push(text);
             }
         }
+        if known.len() > before {
+            let end = Token::new(Tok::Cs(self.cut_texts), Span::default());
+            let all: Vec<Token> = known.into_iter().flat_map(|text| text.into_iter().chain([end])).collect();
+            let binding = Binding::builtin(super::explore::text_meaning(Rc::from(all)));
+            self.env.set(self.cut_texts, binding, true);
+        }
+    }
+
+    /// What unknown text that may hold control sequences may be ([`Machine::may_stand_for`]). Each ends in the slot's name.
+    pub(crate) fn cut_texts(&self) -> Vec<Vec<Token>> {
+        let meaning = self.env.observed_meaning(self.cut_texts);
+        let may = self.env.slot(self.cut_texts).and_then(|b| b.may.clone());
+        let mut texts: Vec<Vec<Token>> = Vec::new();
+        for m in may.as_deref().unwrap_or(std::slice::from_ref(&meaning)).iter().filter_map(Meaning::as_macro) {
+            for text in m.replacement_text.split(|t| t.tok == Tok::Cs(self.cut_texts)) {
+                if !text.is_empty() && !texts.iter().any(|t| super::explore::same_text(t, text)) {
+                    texts.push(text.to_vec());
+                }
+            }
+        }
+        texts
+    }
+
+    /// Whether `sym`, of unknown meaning, may stand for control sequences no list names: its type says so, or a join
+    /// left it none.
+    pub(crate) fn may_be_code(&self, sym: Sym) -> bool {
+        self.typed_shape(Token::new(Tok::Cs(sym), Span::default()))
+            .map_or(self.env.slot(sym).is_none_or(|b| b.may.is_none()), |(class, ..)| {
+                class.meets(crate::engine::tex::TextClass::CS)
+            })
+    }
+
+    /// The unknown text for `texts`, which no type covers: code where one of them may be.
+    pub(crate) fn unknown_of(&mut self, texts: &[&[Token]], span: Span) -> Token {
+        let own = |t: &Token| t.cs().filter(|&cs| self.out.interner.own(cs));
+        let direct = |t: &Token| own(t).is_some_and(|cs| self.may_be_code(cs));
+        let code = texts.iter().flat_map(|text| text.iter()).any(|t| {
+            direct(t) || self.one_of_members(*t).is_some_and(|m| m.iter().any(|text| text.iter().any(direct)))
+        });
+        self.unknown_text(if code { Unk::Code } else { Unk::Any }, span)
+    }
+
+    /// What `cs`, of unknown meaning, may do before `rest`: each macro a join left it one of, and what cuts dropped where
+    /// it may be that ([`Machine::may_stand_for`]). Returns the groups open after it, as [`Machine::follow`].
+    fn unknown_effects(
+        &mut self,
+        (cs, rest): (Sym, &[Token]),
+        (level, grouped): (u8, i64),
+        dropped: bool,
+        fx: &mut Effects,
+        span: Span,
+    ) -> i64 {
+        let was = fx.expanded;
+        let mut texts: Vec<(Rc<[Token]>, bool)> = Vec::new();
+        if self.may_be_code(cs) {
+            // Its text was cut while TeX expanded it.
+            texts.extend(self.cut_texts().into_iter().map(|text| (Rc::from(text), true)));
+        }
+        let may = self.env.slot(cs).and_then(|b| b.may.clone());
+        for m in may.iter().flat_map(|may| may.iter()).filter_map(Meaning::as_macro) {
+            let filled = arguments_in(m, rest).and_then(|(args, _)| substitute(m, &args, fx.left));
+            texts.push((filled.unwrap_or_else(|| m.replacement_text.rc()), was));
+        }
+        let mut left = grouped;
+        for (text, expanded) in texts {
+            let body = (None, text.iter().map(|t| t.tok).collect());
+            if level >= self.limits.may_run_depth {
+                fx.deeper |= !fx.seen.contains_key(&body);
+                continue;
+            }
+            fx.expanded = expanded;
+            left = left.min(self.follow(body, text, (level + 1, grouped), dropped, fx, span));
+        }
+        fx.expanded = was;
+        left
     }
 
     /// Lua that did not run to its end may have set these: each holds any value of its kind from here on.
@@ -193,11 +305,11 @@ impl<'a> Machine<'a> {
         self.join_effects(fx, by, "Lua that did not run to its end", span);
     }
 
-    /// Unknown text runs at `span`: what a cut dropped from it may run. Whether a cut dropped any.
-    pub(super) fn cut_text_runs(&mut self, span: Span) -> bool {
-        let Some(texts) = self.scratch.cut_texts.get(&span).cloned() else { return false };
-        texts.iter().for_each(|text| self.dropped_runs(text, 0, &[], true, span));
-        true
+    /// Unknown text that may hold control sequences runs at `span`: what a cut dropped from it may run.
+    pub(super) fn cut_texts_run(&mut self, span: Span) {
+        for text in self.cut_texts() {
+            self.dropped_runs(&text, 0, &[], true, span);
+        }
     }
 
     /// [`Machine::may_run_dropped`] of text that runs, `expanded` before it does.
@@ -623,6 +735,9 @@ impl<'a> Machine<'a> {
                             _ => fx.redefined.push((target, None, false)),
                         }
                     }
+                }
+                Meaning::Unknown if called => {
+                    left = left.min(self.unknown_effects((cs, &text[i + 1..]), (level, inside), dropped, fx, span));
                 }
                 Meaning::Register(kind, _) if !read && assignable(kind) && kept(&mut global) => {
                     let reg = self.storage(cs);

@@ -246,10 +246,6 @@ impl Machine<'_> {
             return TokenClass { chars, cs: Some(Vec::new()), empty: false, several, ..TokenClass::default() };
         }
         if let Some((class, one, cs)) = self.typed_shape(t) {
-            // It stands for text a cut dropped, control sequences and braces with it: its type names none of them.
-            if self.scratch.cut_texts.contains_key(&t.span) {
-                return TokenClass::any();
-            }
             return TokenClass::of_text(class, one, cs);
         }
         if self.is_unknown_marker(sym) {

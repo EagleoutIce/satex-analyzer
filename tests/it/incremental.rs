@@ -117,6 +117,84 @@ fn a_resumed_run_says_what_a_full_run_says() {
     assert!(resumed >= 5, "only {resumed} runs resumed from a checkpoint");
 }
 
+/// XeTeX reads the lines after `\XeTeXinputencoding` in that encoding, and a file opened under `\XeTeXdefaultencoding`
+/// or `\XeTeXinputnormalization` by those. A checkpoint holds the open files, and an edit gives them their new text.
+/// Pins: the new text was read as it stands, so `é` typed under `latin1` was character 233, as sure: XeTeX reads 195
+/// and 169. An edit whose text reads the same still resumes.
+#[test]
+fn an_edit_in_text_xetex_reads_otherwise_says_what_a_full_run_says() {
+    use satex::project::config::{Engine, Load};
+    let dir = crate::support::tmp_root().join("incremental-foreign");
+    let work = "\\edef\\y{\\y x}\\def\\z{\\y}\\edef\\w{\\z}\n".repeat(60);
+    let first = |c: u32| format!("\\def\\first#1#2\\end{{\\ifnum`#1={c} \\def\\Hit{{}}\\fi}}\\def\\y{{}}\n");
+    let own = |how: &str, c: u32| (format!("{}{how}\n{work}\\first ex\\end\n", first(c)), String::new());
+    let input = |how: &str, c: u32| (format!("{}{how}\n\\input part\n", first(c)), format!("{work}\\first ex\\end\n"));
+    let rows = [
+        ("this file's", own("\\XeTeXinputencoding \"latin1\"", 195), "\u{e9}"),
+        ("a new file's", input("\\XeTeXdefaultencoding \"latin1\"", 195), "\u{e9}"),
+        ("normalized", own("\\XeTeXinputnormalization=1", 233), "e\u{301}"),
+        ("a new file normalized", input("\\XeTeXinputnormalization=1", 233), "e\u{301}"),
+    ];
+    let bare = crate::support::bare();
+    let mut cfg = satex::project::config::Config {
+        engine: Some(Engine::XeTeX),
+        kernel: Some(satex::plugins::Kernel::None),
+        load: Load { inputs: true, ..bare.load.clone() },
+        ..bare
+    };
+    cfg.limits.checkpoints = 1000;
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(_, (main, part), typed)| {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("main.tex");
+            let mut checkpoints = Checkpoints::new(&cfg).every(16);
+            let mut run = |to: &str| {
+                let edited = |text: &str| text.replace("\\first ex", &format!("\\first {to}"));
+                let main = format!("{}{}", crate::support::PRELUDE, edited(main));
+                std::fs::write(&path, &main).unwrap();
+                std::fs::write(dir.join("part.tex"), edited(part)).unwrap();
+                let now = checkpoints.analyze(&main, &path);
+                let full = Machine::analyze_once(&main, Some(&path), &cfg);
+                let apart = first_difference(&said(&now), &said(&full));
+                (now, checkpoints.resumed.clone(), apart)
+            };
+            run("ex");
+            let (_, resumed, plain) = run("ax");
+            let (now, _, apart) = run(&format!("{typed}x"));
+            let hit = crate::support::maybe_defined(&now, "Hit");
+            let right = resumed.is_some() && plain.is_none() && apart.is_none() && hit;
+            (!right).then(|| format!("resumed {resumed:?}, plain {plain:?}, typed {apart:?}, may be the byte {hit}"))
+        },
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The second run of a build resumes at `\begin{document}`, behind a preamble that says how the file is read. Pins: it
+/// read the body as it stands, so every XeLaTeX document with an `.aux` lost its `\XeTeXinputencoding`.
+#[test]
+fn a_rerun_reads_the_body_as_the_preamble_told_xetex_to() {
+    if !installed() || !crate::support::tool_runs("xelatex", &["--version"], &crate::support::tmp_root()) {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-rerun-foreign");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = "\\documentclass{article}\n\\def\\first#1#2\\end{\\ifnum`#1=195 \\gdef\\Hit{}\\fi}\n\
+                \\XeTeXinputencoding \"latin1\"\n\\begin{document}\n\\section{One}\\label{one}\n\
+                \\first \u{e9}\\end See \\ref{one}.\n\\end{document}\n";
+    std::fs::write(&main, text).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.engine = Some(satex::project::config::Engine::XeTeX);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let analysis = Machine::build(&mut checkpoints, text, &main, &cfg, false);
+    assert!(analysis.build_runs > 1 && checkpoints.resumed.is_some(), "the build resumed no second run");
+    assert!(crate::support::maybe_defined(&analysis, "Hit"), "XeTeX reads the bytes of `\u{e9}`");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A rerun after the `.aux` changed resumes at the line opening the document: the preamble read nothing that changed.
 #[test]
 fn a_rerun_resumes_where_the_document_begins() {
@@ -2549,7 +2627,7 @@ fn a_carried_definition_keeps_its_site() {
         let sym = a.interner.lookup("gotbig");
         let b = sym.and_then(|s| a.env.slot(s)).cloned();
         let defs = b.map(|b| b.defs.to_vec()).unwrap_or_default();
-        defs.iter().filter_map(|&d| a.graph.vertex(d)).map(|v| at(a, v.span)).collect()
+        defs.iter().filter_map(|d| a.graph.vertex(d.site)).map(|v| at(a, v.span)).collect()
     };
     assert!(!sites(rerun_off).is_empty(), "\\gotbig has a definition site");
     assert_eq!(sites(rerun), sites(rerun_off), "go-to-definition of a carried definition");

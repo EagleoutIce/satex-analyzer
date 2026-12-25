@@ -15,7 +15,7 @@ use super::Machine;
 use crate::analysis::facts::Severity;
 use crate::analysis::graph::DependencyGraph;
 use crate::analysis::graph::charges::CallEdges;
-use crate::engine::env::{Binding, NodeId};
+use crate::engine::env::{Binding, Defs, Made, NodeId};
 use crate::engine::tex::{Meaning, Span, Sym, Tok, Token};
 
 /// Identifies a call: the macro's definition, the call site, and a hash of
@@ -1917,6 +1917,15 @@ impl Machine<'_> {
             && run.iter().zip(now).all(|(a, b)| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y)))
     }
 
+    /// `b`, what runs before left `sym` with, as this call writes it: all but what `sym` has already is its own.
+    fn made_here(&self, sym: Sym, mut b: Binding) -> Binding {
+        let has = self.env.link_defs(sym);
+        b.defs.iter_mut().filter(|d| !has.contains(&**d)).for_each(|d| *d = self.made(d.site));
+        b.defs.sort_unstable();
+        b.defs.dedup();
+        b
+    }
+
     /// Applies the joined effect of the recorded runs. Returns `false` when a run
     /// wrote a typed number from its own arguments that this call's arguments
     /// do not hold, since that number does not belong to this call.
@@ -2003,6 +2012,7 @@ impl Machine<'_> {
         }
         self.mint();
         for (sym, b) in writes {
+            let b = self.made_here(sym, b);
             self.env.set_summed(sym, b, runs.iter().any(|r| r.global.contains(&sym)));
         }
         let reported = std::mem::replace(&mut self.runs_of(key).reported, true);
@@ -2474,6 +2484,7 @@ impl Machine<'_> {
             let kept = !matches!(kind, Some(Written::Register)) && (!sampled || constant && runs.iter().all(at_rest));
             b.certain = false;
             self.mint();
+            let b = self.made_here(sym, b);
             self.env.set_summed(sym, b, runs.iter().any(|r| r.global.contains(&sym)));
             if !kept {
                 let typed = crate::engine::env::typed!(self, typed_syms);
@@ -3754,7 +3765,7 @@ impl Machine<'_> {
                 return None;
             }
             if global && local && !last_global {
-                let saved = self.env.saved_global(sym.0).filter(|_| opens.groups.is_empty())?;
+                let (saved, _) = self.env.saved_global(sym.0).filter(|_| opens.groups.is_empty())?;
                 writes[0].push((sym, saved, true));
             } else if !global && !local {
                 return None;
@@ -3768,7 +3779,14 @@ impl Machine<'_> {
                 ((from - w.len()) as u32, kind, at)
             })
             .collect();
-        let writes = writes.concat();
+        let mut writes = writes.concat();
+        // A call read from a file is its own reader, which the token after it has left.
+        let mine = [self.out.graph.reader, start.context.2];
+        let kept = |defs: &mut Defs| {
+            defs.iter_mut().for_each(|d| *d = d.kept(mine));
+            defs.dedup();
+        };
+        writes.iter_mut().for_each(|w| kept(&mut w.1.defs));
         // Whether a written heading is one hangs on its level's mark being defined
         // ([`crate::analysis::observe`]): asked where the replay stands, before its assignments.
         let levels = |line: &WriteText, level: &str| self.text_of(&line.text).contains(level);
@@ -4078,6 +4096,9 @@ impl Machine<'_> {
             crate::analysis::observe::read_sym(self, name);
         }
         // Each group it left open opens in front of the assignments made in it.
+        // What its names have now, where the run left it.
+        let held = memo.writes.iter().filter(|w| w.1.defs.contains(&Made::HELD));
+        let held: Vec<(Sym, Defs)> = held.map(|w| (w.0, self.env.link_defs(w.0))).collect();
         let mut opens = memo.opens.iter().peekable();
         let mut boxes = memo.boxes.iter().peekable();
         for i in 0..=memo.writes.len() {
@@ -4087,7 +4108,15 @@ impl Machine<'_> {
             }
             let Some((sym, b, global)) = memo.writes.get(i) else { break };
             let mut b = moved_binding(b, &places).unwrap_or_else(|| b.clone());
-            b.defs.iter_mut().for_each(|d| *d = self.out.graph.def_there(&memo.edges, *d, call.1, &self.cds, arrived));
+            let mut there = |d: Made| self.out.graph.def_there(&memo.edges, d, call.1, &self.cds, arrived);
+            match b.defs.contains(&Made::HELD) {
+                true => {
+                    let own: Defs = b.defs.iter().copied().filter(|d| *d != Made::HELD).map(there).collect();
+                    let had = held.iter().find(|h| h.0 == *sym).map(|h| h.1.clone()).unwrap_or_default();
+                    b.defs = own.into_iter().fold(had, |defs, made| self.defs_with(defs, made));
+                }
+                false => b.defs.iter_mut().for_each(|d| *d = there(*d)),
+            }
             self.env.set(*sym, b, *global);
             if let Some(&(_, n)) = boxes.next_if(|b| b.0 as usize == i) {
                 self.set_box_chars(Some(n), Vec::new(), *global);
@@ -4432,7 +4461,7 @@ impl Machine<'_> {
         let mut writes = m.writes.clone();
         for (_, b, _) in &mut writes {
             for def in b.defs.iter_mut() {
-                *def = self.vertex_here(carry, *def, &mut moved)?;
+                *def = def.moved(|v| self.vertex_here(carry, v, &mut moved))?;
             }
         }
         let edges = m.edges.moved(|v| self.vertex_here(carry, v, &mut moved))?;

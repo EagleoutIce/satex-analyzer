@@ -3187,12 +3187,13 @@ impl Machine<'_> {
     /// same meaning. With more than `meaning_set` texts it is unknown text.
     pub(crate) fn one_of(&mut self, texts: Vec<Rc<[Token]>>, span: Span) -> Token {
         let prefix = format!("{UNKNOWN_NAME}{ONE_OF}");
+        // Unknown text already contains every text.
+        if texts.iter().any(|text| matches!(&**text, [t] if t.tok == Tok::Cs(self.unknown))) {
+            let texts: Vec<&[Token]> = texts.iter().map(|t| &**t).collect();
+            return self.unknown_of(&texts, span);
+        }
         let mut members: Vec<Rc<[Token]>> = Vec::new();
         for text in texts {
-            // Unknown text already contains every text.
-            if matches!(&*text, [t] if t.tok == Tok::Cs(self.unknown)) {
-                return self.unknown_text(Unk::Any, span);
-            }
             let set = match &*text {
                 [t] => t
                     .cs()
@@ -3434,7 +3435,7 @@ impl Machine<'_> {
     pub(crate) fn repeat_join(&mut self, x: &[Token], y: &[Token], span: Span) -> Vec<Token> {
         let (short, long) = if x.len() <= y.len() { (x, y) } else { (y, x) };
         if !same_text(short, &long[..short.len()]) || !balanced(&long[short.len()..]) {
-            return vec![self.unknown_text(Unk::Any, span)];
+            return vec![self.unknown_of(&[x, y], span)];
         }
         let added = &long[short.len()..];
         let rep = self.repeat_token(added, span);
@@ -3999,7 +4000,7 @@ impl Machine<'_> {
         let last_unknown = text.last().is_some_and(|t| t.tok == unknown);
         if last_unknown {
         } else if widen && mp.iter().chain(mq).any(|t| t.tok == unknown) {
-            text.push(self.unknown_text(Unk::Any, span));
+            text.push(self.unknown_of(&[mp, mq], span));
         } else if !balanced(mp) || !balanced(mq) {
             // One token cannot stand for a brace. It covers the characters of
             // both sides, with braces counted as other characters.
@@ -4011,7 +4012,7 @@ impl Machine<'_> {
                     let class = if braces { class.union(TextClass::OTHER) } else { class };
                     self.unknown_text(Unk::Class(class, one, None, &cs), span)
                 }
-                None => self.unknown_text(Unk::Any, span),
+                None => self.unknown_of(&[mp, mq], span),
             };
             text.push(token);
         } else if widen {
@@ -4194,9 +4195,12 @@ fn text_left<'f>(input: impl Iterator<Item = &'f Frame>) -> Vec<usize> {
 /// The position of one input level, `None` once it is used up.
 pub(super) fn place(frame: &Frame) -> Option<Place> {
     match frame {
-        Frame::File { mouth, .. } => {
-            Some(Place::File(mouth.file, mouth.offset(), mouth.ending(), mouth.source().clone()))
-        }
+        Frame::File { mouth, .. } => Some(Place::File(
+            mouth.file,
+            mouth.offset(),
+            (mouth.ending(), mouth.readings.clone()),
+            mouth.source().clone(),
+        )),
         Frame::Tokens { toks, pos, .. } => (*pos < toks.len()).then(|| Place::Tokens(toks.clone(), *pos)),
         Frame::Pseudo { mouth, at, pos, .. } => Some(Place::Pseudo(*at, mouth.text().clone(), mouth.offset() + pos)),
         Frame::Returned(tokens) => (!tokens.is_empty()).then(|| Place::Returned(tokens.clone())),

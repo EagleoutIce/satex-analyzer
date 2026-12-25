@@ -1714,16 +1714,19 @@ fn open_mouths(input: &super::Input) -> impl DoubleEndedIterator<Item = &Rc<Mout
     input.iter().filter_map(|f| if let Frame::File { mouth, .. } = f { Some(mouth) } else { None })
 }
 
+type FileAt<'m> = (&'m str, (u32, u32), &'m [char], &'m [crate::engine::source::Reading]);
+
 /// Each open file of `input` by its path, with its position and the text still to read. By path, not
 /// by number: a run numbers its files as it first reads them, so a rerun reading one earlier (a `.toc`
-/// from the run before) numbers every later one apart.
-fn files_at<'m>(input: &'m super::Input, files: &'m [super::FileInfo]) -> Vec<(&'m str, (u32, u32), &'m [char])> {
+/// from the run before) numbers every later one apart. With how XeTeX reads it: a later edit asks.
+fn files_at<'m>(input: &'m super::Input, files: &'m [super::FileInfo]) -> Vec<FileAt<'m>> {
     open_mouths(input)
         .map(|mouth| {
             (
                 files.get(usize::from(mouth.file)).map_or("", |f| f.path.as_str()),
                 mouth.position(),
                 &mouth.source()[mouth.offset().min(mouth.source().len())..],
+                &mouth.readings[..],
             )
         })
         .collect()
@@ -1744,7 +1747,9 @@ pub(super) fn edited_lines(
 ) -> Option<Window> {
     let mouths = |input: &super::Input| open_mouths(input).cloned().collect::<Vec<_>>();
     let (new, old) = (mouths(new), mouths(old));
-    let same = |a: &Rc<Mouth>, b: &Rc<Mouth>| Rc::ptr_eq(a.source(), b.source()) || a.source() == b.source();
+    let same = |a: &Rc<Mouth>, b: &Rc<Mouth>| {
+        a.readings == b.readings && (Rc::ptr_eq(a.source(), b.source()) || a.source() == b.source())
+    };
     let edited = |m: &Rc<Mouth>| files.get(usize::from(m.file)).is_some_and(|f| Path::new(&f.path) == edit);
     if !new.iter().chain(&old).any(edited) {
         let alike = new.len() == old.len() && new.iter().zip(&old).all(|(a, b)| a.file == b.file && same(a, b));
@@ -1754,6 +1759,7 @@ pub(super) fn edited_lines(
     let (was, was_below) = old.split_last()?;
     if Path::new(&files.get(usize::from(top.file))?.path) != edit
         || below.len() != was_below.len()
+        || top.readings != was.readings
         || !below.iter().zip(was_below).all(|(a, b)| same(a, b))
     {
         return None;

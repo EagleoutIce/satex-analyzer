@@ -92,16 +92,15 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 Some((tokens, unknown)) => {
                     if unknown {
                         m.note_gap("lua-output", by, span);
-                        may_print(m, &run::Code::Chunk(&code), span);
                     }
                     put_back(m, tokens);
                 }
                 None => {
                     m.adds_anything();
                     unfinished(m, &code, span, 0);
-                    may_have_run(m, by, &run::Code::Chunk(&code), span);
+                    let (_, of) = may_have_run(m, by, &run::Code::Chunk(&code), span);
                     m.note_gap("lua-output", by, span);
-                    let unknown = m.unknown_text(Unk::Any, span);
+                    let unknown = m.unknown_text(of, span);
                     m.push_tokens(Rc::from(vec![unknown]));
                 }
             }
@@ -415,30 +414,30 @@ fn unfinished(m: &mut Machine, code: &str, span: Span, depth: usize) {
 
 /// Lua `text` did not run to its end: what it and the functions it reaches may do to TeX is done, over-approximated
 /// ([`reach`]). Registers, parameters and codes hold any value, names defined through the token library any meaning, and
-/// the unknown text at `span` that stands for what it puts back may be any of the texts it may print. `home`: the file
-/// it is a function of.
-fn may_have_run(m: &mut Machine, by: Sym, code: &run::Code, span: Span) -> Rc<reach::Reached> {
+/// the unknown text, of the type returned, that stands for what it puts back may be any of the texts it may print.
+fn may_have_run(m: &mut Machine, by: Sym, code: &run::Code, span: Span) -> (Rc<reach::Reached>, Unk<'static>) {
     let reached = run::reached(m, code, &[]);
     for name in &reached.defines {
         let sym = m.intern_named(name);
         m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Unknown), true);
     }
     m.lua_may_have_set(&reached.sets, by, span);
-    stands_for(m, &reached, span);
+    let of = stands_for(m, &reached, span);
     if reached.moves {
         m.change_directory(by, span);
     }
-    reached
+    (reached, of)
 }
 
-/// Lua `code` ran to its end and printed the text of an unknown value: that may be any of the texts it may print.
-fn may_print(m: &mut Machine, code: &run::Code, span: Span) {
+/// Lua `code` ran to its end and printed the text of an unknown value: that may be any of the texts it may print. The
+/// type of its token.
+fn may_print(m: &mut Machine, code: &run::Code, span: Span) -> Unk<'static> {
     let reached = run::reached(m, code, &[]);
-    stands_for(m, &reached, span);
+    stands_for(m, &reached, span)
 }
 
-/// The unknown text at `span` may be any of the texts and names of `reached`.
-fn stands_for(m: &mut Machine, reached: &reach::Reached, span: Span) {
+/// Unknown text Lua put back at `span` may be any of the texts and names of `reached`. The type of its token.
+fn stands_for(m: &mut Machine, reached: &reach::Reached, span: Span) -> Unk<'static> {
     let mut texts = Vec::new();
     for text in &reached.texts {
         // Read with the catcodes in force, or with LaTeX's, as packages print.
@@ -453,7 +452,9 @@ fn stands_for(m: &mut Machine, reached: &reach::Reached, span: Span) {
             texts.push(vec![Token::new(Tok::Cs(sym), span)]);
         }
     }
-    m.may_stand_for(span, texts);
+    let code = texts.iter().flatten().any(|t| t.cs().is_some());
+    m.may_stand_for(texts);
+    if code { Unk::Code } else { Unk::Any }
 }
 
 /// The name that holds what `\latelua` may have printed: LuaTeX reads it before the output of the next Lua that prints.
@@ -469,7 +470,7 @@ fn put_back(m: &mut Machine, mut tokens: Vec<Token>) {
             let text = match waits {
                 Value::Toks(text) => text.to_vec(),
                 // paths that shipped something else
-                _ => vec![m.unknown_text(Unk::Any, Span::default())],
+                _ => vec![m.unknown_text(Unk::Code, Span::default())],
             };
             tokens.splice(..0, text);
         }
@@ -491,11 +492,11 @@ pub(crate) fn shipped(m: &mut Machine, code: &LateLua, by: Sym, span: Span) {
             }
         }
     };
-    let reached = may_have_run(m, by, &code, span);
+    let (reached, of) = may_have_run(m, by, &code, span);
     run::may_have_written(m, &reached.writes);
     if reached.prints {
         let slot = m.intern(PRINTED);
-        let text = m.unknown_text(Unk::Any, span);
+        let text = m.unknown_text(of, span);
         m.env.set_value(slot, Value::Toks(Rc::from(vec![text])), true);
     }
 }
@@ -675,20 +676,18 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
         Some((tokens, unknown)) => {
             if unknown {
                 m.note_gap("lua-function", by, span);
-                if let Some(origin) = &origin {
-                    may_print(m, &run::Code::Function(origin), span);
-                }
             }
             put_back(m, tokens);
             true
         }
         None => {
-            if let Some(origin) = &origin {
-                may_have_run(m, by, &run::Code::Function(origin), span);
-            }
+            let of = match &origin {
+                Some(origin) => may_have_run(m, by, &run::Code::Function(origin), span).1,
+                None => Unk::Any,
+            };
             m.note_gap("lua-function", by, span);
             m.widen_mode(true);
-            let unknown = m.unknown_text(Unk::Any, span);
+            let unknown = m.unknown_text(of, span);
             m.push_tokens(Rc::from(vec![unknown]));
             false
         }

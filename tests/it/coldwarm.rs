@@ -10,8 +10,14 @@ fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
     format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
 }
 
-/// Everything a run said, in order: diagnostics, definitions, uses, occurrences and its steps.
+/// Everything a run said, in order: [`reported`], then all it holds ([`rows`](satex::oracle::rows::rows)).
 pub fn said(analysis: &Analysis) -> Vec<String> {
+    reported(analysis).into_iter().chain(satex::oracle::rows::rows(analysis)).collect()
+}
+
+/// Diagnostics, definitions, uses, occurrences and steps, in order. A document's own file served by the experimental
+/// `cache.files` sets no text yet, so of such a run only these are compared.
+fn reported(analysis: &Analysis) -> Vec<String> {
     let name = |sym| analysis.interner.name(sym).to_string();
     let f = &analysis.facts;
     let diagnostics = f
@@ -35,6 +41,9 @@ pub fn said(analysis: &Analysis) -> Vec<String> {
     diagnostics.chain(defs).chain(uses).chain(occurrences).chain(summary).collect()
 }
 
+/// Characters shown of a row that differs, around the first place where it does.
+const ROW: usize = 400;
+
 /// The rows only one of two runs has, as a short report; empty when they agree.
 pub fn difference(a: &[String], b: &[String]) -> String {
     if a == b {
@@ -47,14 +56,16 @@ pub fn difference(a: &[String], b: &[String]) -> String {
     };
     let (x, y) = (count(a), count(b));
     let mut out = Vec::new();
-    for (row, n) in &x {
-        if y.get(row) != Some(n) {
-            out.push(format!("< {row}"));
-        }
-    }
-    for (row, n) in &y {
-        if x.get(row) != Some(n) {
-            out.push(format!("> {row}"));
+    for (sign, these, those) in [('<', &x, &y), ('>', &y, &x)] {
+        for (row, _) in these.iter().filter(|(row, n)| those.get(*row) != Some(n)) {
+            // The rows are sorted: the most alike stands beside.
+            let beside = [those.range(row.clone()..).next(), those.range(..row.clone()).next_back()];
+            let alike = |o: &String| o.chars().zip(row.chars()).take_while(|(a, b)| a == b).count();
+            let same = beside.iter().flatten().map(|(o, _)| alike(o)).max().unwrap_or(0);
+            let from = if row.chars().count() <= ROW { 0 } else { same.saturating_sub(ROW / 2) };
+            let kind = row.split('|').next().unwrap_or_default();
+            let shown: String = row.chars().skip(from).take(ROW).collect();
+            out.push(if from == 0 { format!("{sign} {shown}") } else { format!("{sign} {kind}|…{shown}") });
         }
     }
     if out.is_empty() {
@@ -393,6 +404,47 @@ fn a_load_that_was_cut_leaves_the_same_doubt_built_and_served() {
     let (built, served) = built_and_served("cut-load", package, body, SHORT_LINE);
     assert!(built.iter().any(|row| row.contains("line-budget-cut")), "the package's loop was not cut");
     assert_eq!(difference(&built, &served), "", "packages built vs served");
+}
+
+/// A cut inside an `\edef` leaves an unknown token for the text it dropped, which runs where the token does (tex.web
+/// § 366 expands it, § 1206 stores it). A cache holds the token, so it must hold what it stands for. Pins: a served
+/// package's `\t` could not write `\late`, so `\late` held 1 for sure, where the run that read the package said it may
+/// hold 2. And a package that runs such a token of the document was served where the token stood for other text.
+#[test]
+fn what_a_cut_dropped_is_the_same_built_and_served() {
+    if !installed() {
+        return;
+    }
+    // `\r` recurses to 58 or not at all, and writes `name` in round 40: past the cut.
+    let cut = |name: &str| {
+        format!(
+            r"\count1=\pdfuniformdeviate 2 \multiply\count1 by 58 \def\r#1{{\ifnum#1=40 \noexpand\gdef\noexpand{name}{{2}}\fi\ifnum#1<\count1 \expandafter\r\expandafter{{\the\numexpr#1+1\relax}}\fi}}\edef\t{{\r{{0}}}}"
+        )
+    };
+    let (built, served) = built_and_served("cut-text", &cut(r"\late"), r"\def\late{1}\t\edef\R{\late}", 0);
+    let told =
+        |rows: &[String]| rows.iter().any(|r| r.contains("text a cut dropped may have run") && r.contains("\\late"));
+    assert!(told(&built), "the cut kept no text: {built:#?}");
+    assert_eq!(difference(&built, &served), "", "packages built vs served");
+
+    let dir = crate::support::tmp_root().join("coldwarm-cut-text-of-the-document");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n\\def\\late{1}\\def\\lately{1}\n\\t\n").unwrap();
+    let mut cfg = crate::support::config();
+    cfg.cache.document = false;
+    let mut run = |cache: &str, name: &str| {
+        let head = format!("\\documentclass{{article}}\n{}\n\\usepackage{{own}}\n", cut(name));
+        let text = format!("{head}\\begin{{document}}\n\\edef\\R{{\\late\\lately}}\n\\end{{document}}\n");
+        std::fs::write(dir.join("main.tex"), &text).unwrap();
+        cfg.cache.dir = Some(dir.join(cache));
+        crate::support::seed_kernel(&cfg);
+        said(&Machine::analyze(&text, Some(&dir.join("main.tex")), &cfg))
+    };
+    run("shared", "\\late  ");
+    let (served, alone) = (run("shared", "\\lately"), run("alone", "\\lately"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(difference(&alone, &served), "", "served after a document whose cut dropped other text");
 }
 
 /// A limit is named once per run. A load that reached it, served from its
@@ -868,7 +920,7 @@ fn files_read_and_served(tag: &str, files: &[(&str, &str)], main: &str) -> (Vec<
     cfg.cache.document = false;
     cfg.cache.files = true;
     let all = |a: &Analysis| -> Vec<String> {
-        said(a).into_iter().chain(satex::linter::lint(a).iter().map(|f| format!("{f:?}"))).collect()
+        reported(a).into_iter().chain(satex::linter::lint(a).iter().map(|f| format!("{f:?}"))).collect()
     };
     let read = all(&Machine::analyze(main, Some(&path), &cfg));
     let second = Machine::analyze(main, Some(&path), &cfg);
@@ -991,7 +1043,7 @@ fn a_file_is_read_again_where_the_state_it_read_differs() {
         cfg.cache.files = files;
         let text = main(shared);
         std::fs::write(&path, &text).unwrap();
-        said(&Machine::analyze(&text, Some(&path), &cfg))
+        reported(&Machine::analyze(&text, Some(&path), &cfg))
     };
     run(true, "\\emph{#1}");
     let served = run(true, "\\undefinedinshared #1");
@@ -999,4 +1051,117 @@ fn a_file_is_read_again_where_the_state_it_read_differs() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(difference(&alone, &served), "", "no cache against a cache recorded in another state");
     assert!(served.iter().any(|row| row.contains("undefinedinshared")), "{served:#?}");
+}
+
+/// Documents whose packages bring what a cache must keep: options, key trees, fonts, category codes, counters,
+/// labels, files read inside files, expl3 code, tables, floats and theorems.
+const DOCUMENTS: &[(&str, &str, &str)] = &[
+    ("hyperref", "\\usepackage[hidelinks]{hyperref}", "\\section{A}\\label{a}\\ref{a}\\href{u}{t}"),
+    ("tikz", "\\usepackage{tikz}\\usetikzlibrary{calc}", "\\tikz\\draw (0,0) -- ($(1,1)!0.5!(2,0)$);"),
+    ("ams", "\\usepackage{amsmath,amsthm}\\newtheorem{T}{T}", "\\begin{T}x\\end{T}\\begin{align}a&=b\\end{align}"),
+    ("siunitx", "\\usepackage{siunitx}", "\\qty{3}{\\metre}"),
+    ("listings", "\\usepackage{listings}\\lstset{language=C}", "\\begin{lstlisting}\nint x;\n\\end{lstlisting}"),
+    ("babel", "\\usepackage[ngerman]{babel}\\usepackage{csquotes}", "\\enquote{\"Ubung}"),
+    ("tables", "\\usepackage{booktabs,xcolor,graphicx}", "\\begin{tabular}{l}\\toprule a\\\\\\end{tabular}"),
+];
+
+/// A run served from the cache holds what the run holds that reads the files, whoever filled the cache: every kind of
+/// fact, every vertex and call, and every binding at the end ([`satex::oracle::rows::rows`]). Each document is run
+/// alone, from the cache it filled, and from one the other documents filled first, once as it stands and once with
+/// what its own first run there added.
+#[test]
+fn every_kind_of_fact_is_the_same_read_served_and_served_from_a_shared_cache() {
+    if !installed() {
+        return;
+    }
+    let root = crate::support::tmp_root().join("coldwarm-kinds");
+    let _ = std::fs::remove_dir_all(&root);
+    let run = |cache: &str, (name, preamble, body): &(&str, &str, &str)| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        let text = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        std::fs::write(&main, &text).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.cache.dir = Some(root.join(cache));
+        crate::support::seed_kernel(&cfg);
+        cfg.cache.document = false;
+        said(&Machine::analyze(&text, Some(&main), &cfg))
+    };
+    let alone: Vec<_> = DOCUMENTS.iter().map(|d| [run(d.0, d), run(d.0, d)]).collect();
+    let shared = [(); 2].map(|()| DOCUMENTS.iter().map(|d| run("shared", d)).collect::<Vec<_>>());
+    let _ = std::fs::remove_dir_all(&root);
+    let rows: Vec<_> = (0..DOCUMENTS.len()).collect();
+    crate::support::table(
+        &rows,
+        |&i| DOCUMENTS[i].0,
+        |&i| {
+            let [read, served] = &alone[i];
+            let runs = [("served", served), ("filled by others", &shared[0][i]), ("again", &shared[1][i])];
+            let apart = runs.map(|(how, said)| (how, difference(read, said)));
+            let apart: Vec<_> =
+                apart.iter().filter(|(_, d)| !d.is_empty()).map(|(how, d)| format!("{how}:\n{d}")).collect();
+            (!apart.is_empty()).then(|| apart.join("\n"))
+        },
+    );
+}
+
+/// How a file is read is no part of its text: XeTeX reads the lines after `\XeTeXinputencoding`, and every file under
+/// `\XeTeXdefaultencoding` or `\XeTeXinputnormalization`, otherwise than they stand. Pins: a package served up to a
+/// line that asks the document something read its rest as it stands, and `é` was character 233, as sure, where XeTeX
+/// reads the bytes 195 and 169. Each second document holds what it holds with no cache.
+#[test]
+fn a_package_xetex_reads_otherwise_is_read_so_behind_its_served_part() {
+    if !installed() || !crate::support::tool_runs("xelatex", &["--version"], &crate::support::tmp_root()) {
+        return;
+    }
+    // Longer than a segment, so that a part is served.
+    let long = "\\count255=0 \\loop\\ifnum\\count255<4000 \\advance\\count255 1 \\repeat\n";
+    let ask = "\\ifdefined\\late\\def\\seen{}\\fi\n";
+    let first = |c: u32| format!("\\def\\first#1#2\\end{{\\ifnum`#1={c} \\def\\Hit{{}}\\fi}}\n");
+    let (byte, both) = (first(195), first(233));
+    let rows = [
+        (
+            "the encoding of the file",
+            format!("\\XeTeXinputencoding \"latin1\"\n{long}{ask}{byte}\\first \u{e9}\\end\n"),
+            "\\def\\late{}",
+            "",
+        ),
+        (
+            "the encoding files open in",
+            format!("{long}{byte}\\first \u{e9}\\end\n"),
+            "\\XeTeXdefaultencoding \"latin1\"",
+            "",
+        ),
+        ("normalized", format!("{long}{both}\\first e\u{301}x\\end\n"), "\\XeTeXinputnormalization=1", ""),
+        ("a package normalizes", format!("{both}{long}\\XeTeXinputnormalization=1\n"), "", "\\first e\u{301}x\\end"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(name, package, before, after)| {
+            let dir = crate::support::tmp_root().join(format!("coldwarm-foreign-{}", name.replace(' ', "-")));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("own.sty"), format!("\\ProvidesPackage{{own}}\n{package}")).unwrap();
+            let mut cfg = crate::support::config();
+            cfg.engine = Some(satex::project::config::Engine::XeTeX);
+            cfg.cache.document = false;
+            let mut run = |cache: &str, before: &str| {
+                let text = format!(
+                    "\\documentclass{{article}}\n{before}\n\\usepackage{{own}}\n\\begin{{document}}\n{after}\n\\end{{document}}\n"
+                );
+                std::fs::write(dir.join("main.tex"), &text).unwrap();
+                cfg.cache.dir = Some(dir.join(cache));
+                crate::support::seed_kernel(&cfg);
+                Machine::analyze(&text, Some(&dir.join("main.tex")), &cfg)
+            };
+            run("shared", "");
+            let (served, alone) = (run("shared", before), run("alone", before));
+            let _ = std::fs::remove_dir_all(&dir);
+            let apart = difference(&said(&alone), &said(&served));
+            let ruled_out = !crate::support::maybe_defined(&served, "Hit");
+            (ruled_out || !apart.is_empty()).then(|| format!("ruled out {ruled_out}\n{apart}"))
+        },
+    );
 }

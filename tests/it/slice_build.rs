@@ -766,6 +766,241 @@ fn playground_slices_typeset_their_line_like_the_original() {
     assert!(failures.is_empty(), "slices typeset differently:\n{}", failures.join("\n"));
 }
 
+/// A document, the label it is sliced on, and what the slice leaves out.
+struct Small {
+    name: &'static str,
+    body: &'static str,
+    label: &'static str,
+    kept: &'static [&'static str],
+    gone: &'static [&'static str],
+}
+
+/// A float `kind` with `caption` and `label`.
+macro_rules! float {
+    ($kind:literal, $body:literal, $caption:literal, $label:literal) => {
+        concat!(
+            "\\begin{",
+            $kind,
+            "}[ht]\n  \\centering\n  ",
+            $body,
+            "\n  \\caption{",
+            $caption,
+            "}\\label{",
+            $label,
+            "}\n\\end{",
+            $kind,
+            "}\n"
+        )
+    };
+}
+
+/// Text and floats of every sort before and after the criterion, and what stays of them.
+const SMALL: &[Small] = &[
+    Small {
+        name: "one-table",
+        body: concat!(
+            "\\section{Cost}\\label{sec:cost}\nA run of $n$ lines costs\n",
+            "\\begin{equation}\\label{eq:cost}\n  T(n, k) = n k\n\\end{equation}\nso Equation~\\ref{eq:cost} bounds it.\n",
+            float!(
+                "table",
+                "\\begin{tabular}{lr}\n    article & 1.6 \\\\\n  \\end{tabular}",
+                "Measured runs",
+                "tab:runs"
+            ),
+            "\\section{Discussion}\nThe runs are fast, see Table~\\ref{tab:runs}.\n",
+            float!("figure", "Sketch.", "A sketch", "fig:sketch"),
+        ),
+        label: "tab:runs",
+        kept: &["\\begin{tabular}"],
+        gone: &["\\section", "equation", "bounds it", "The runs are fast", "figure"],
+    },
+    Small {
+        name: "second-table",
+        body: concat!(
+            float!("figure", "Sketch.", "A sketch", "fig:sketch"),
+            float!("table", "\\begin{tabular}{l}\n    first body \\\\\n  \\end{tabular}", "First", "tab:a"),
+            "Text between.\n\n",
+            float!("table", "\\begin{tabular}{l}\n    second body \\\\\n  \\end{tabular}", "Second", "tab:b"),
+            float!("table", "\\begin{tabular}{l}\n    third body \\\\\n  \\end{tabular}", "Third", "tab:c"),
+        ),
+        label: "tab:b",
+        // the first table counts, its body does not
+        kept: &["\\caption{First}", "second body"],
+        gone: &["first body", "third body", "Text between", "figure"],
+    },
+    Small {
+        name: "label-after-a-float",
+        body: concat!(
+            "\\section{One}\nFirst text.\n\n\\section{Two}\n",
+            float!("table", "Inside.", "Inner", "tab:in"),
+            "Here\\label{sec:two} it stands.\n\n\\section{Three}\nLast text.\n",
+        ),
+        label: "sec:two",
+        kept: &["\\section{One}", "\\section{Two}"],
+        gone: &["First text", "\\section{Three}", "Last text"],
+    },
+    Small {
+        name: "equation",
+        body: concat!(
+            "\\newcommand\\used{u}\n\\newcommand\\unused{v}\n",
+            "\\begin{equation}\\label{eq:a}\n  a = 1\n\\end{equation}\nSome words.\n\n",
+            "\\begin{equation}\\label{eq:b}\n  b = \\used\n\\end{equation}\nOther words \\unused.\n",
+        ),
+        label: "eq:b",
+        kept: &["\\newcommand\\used", "eq:a"],
+        gone: &["\\unused", "Some words", "Other words"],
+    },
+    Small {
+        name: "contents",
+        body: concat!(
+            "\\tableofcontents\n\\section{Alpha}\\label{sec:alpha}\nAlpha text.\n\n\\section{Beta}\nBeta text.\n",
+            float!("figure", "Sketch.", "A sketch", "fig:sketch"),
+        ),
+        label: "fig:sketch",
+        kept: &["A sketch"],
+        gone: &["\\tableofcontents", "Alpha", "Beta"],
+    },
+    Small {
+        // From the 16th definition on, a name is scratch state to the graph: the number still counts them all.
+        name: "many-sections",
+        body: concat!(
+            "\\section{A}\\section{B}\\section{C}\\section{D}\\section{E}\\section{F}\n",
+            "\\section{G}\\section{H}\\section{I}\\section{J}\\section{K}\\section{L}\n",
+            "\\section{M}\\section{N}\\section{O}\\section{P}\\section{Q}\\section{R}\n",
+            "Early text.\n\\section{Last}\n\\label{sec:last}\n\\section{After}\nLate text.\n",
+        ),
+        label: "sec:last",
+        kept: &["\\section{A}", "\\section{R}", "\\section{Last}"],
+        gone: &["Early text", "\\section{After}", "Late text"],
+    },
+    Small {
+        name: "own-counter",
+        body: concat!(
+            "\\newcounter{rule}\n\\newcommand\\rul[1]{\\par\\refstepcounter{rule}Rule \\therule: #1\\par}\n",
+            "\\newcounter{other}\n",
+            "\\rul{First}\\label{r:a}\n\n\\stepcounter{other}\n\nWords between.\n\n\\rul{Second}\\label{r:b}\n\n",
+            "\\rul{Third}\\label{r:c}\n",
+        ),
+        label: "r:b",
+        kept: &["\\rul{First}", "\\rul{Second}"],
+        gone: &["\\stepcounter{other}", "Words between", "\\rul{Third}"],
+    },
+    Small {
+        name: "group-restores",
+        body: concat!(
+            "\\newcommand\\unit{s}\n{\\renewcommand\\unit{ms}Inside \\unit.}\n\nMore words.\n\n",
+            "\\begin{equation}\\label{eq:u}\n  t = 3\\,\\mathrm{\\unit}\n\\end{equation}\n",
+        ),
+        label: "eq:u",
+        kept: &["\\newcommand\\unit{s}"],
+        gone: &["Inside", "More words"],
+    },
+];
+
+/// Intuition: a slice on a label is what the label's number and its float are made of. A counter's earlier steps
+/// stay (an earlier table keeps its caption, not its body), and the text, floats and headings around go. Bug pinned:
+/// a line of the `.aux` stood for every call that writes to it, so a label kept each heading, caption and label of
+/// the document, and with them all of it.
+#[test]
+fn a_slice_on_a_label_leaves_out_what_it_does_not_need() {
+    if ["synctex", "pdftocairo"].iter().any(|t| satex::project::paths::which(t).is_err())
+        || engine("pdflatex").is_none()
+    {
+        return;
+    }
+    let mut failures = Vec::new();
+    for case in SMALL {
+        let root = scratch(&format!("small-{}", case.name));
+        let (from, work) = (root.join("from"), root.join("work"));
+        std::fs::create_dir_all(&from).unwrap();
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n", case.body);
+        std::fs::write(from.join("main.tex"), &source).unwrap();
+        let doc = satex::oracle::slice::Document::prepare(&from, "main.tex", &work).expect("the document builds");
+        let line = line_of(&source, &format!("\\label{{{}}}", case.label));
+        let (text, verdict) = doc.slice_on(&[case.label], line, Direction::Backward);
+        let kept = case.kept.iter().filter(|part| !text.contains(**part)).map(|part| format!("lost {part:?}"));
+        let gone = case.gone.iter().filter(|part| text.contains(**part)).map(|part| format!("kept {part:?}"));
+        let mut wrong: Vec<String> = kept.chain(gone).collect();
+        if verdict != satex::oracle::slice::Verdict::Pass {
+            wrong.push(format!("{verdict:?}"));
+        }
+        if !wrong.is_empty() {
+            failures.push(format!("{}: {}\n--- slice\n{text}", case.name, wrong.join(", ")));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Forwards, a slice holds what the criterion reaches, also through the `.aux`: the sentence that refers to the
+/// equation, not the table beside it.
+#[test]
+fn a_forward_slice_holds_the_references_and_not_the_rest() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n", SMALL[0].body);
+    let analysis = Machine::analyze(&source, None, &config(&scratch("forward")));
+    let records = query::slice(&analysis, &["eq:cost".into()], None, Direction::Forward);
+    let text = query::reconstruct(&analysis, &records, &source);
+    assert!(text.contains("\\ref{eq:cost}") && text.contains("T(n, k)"), "{text}");
+    for part in ["table", "Discussion", "figure"] {
+        assert!(!text.contains(part), "{part} does not depend on the equation:\n{text}");
+    }
+}
+
+/// Intuition: a conditional is one construct. A slice with a line of an arm may leave the conditional out, as the run
+/// took the arm, but its `\else` or `\fi` alone is "Extra \fi" (tex.web § 510) or skips other text. And a file of the
+/// installation is no part of the document, also one TeX reads as input: the line that has it read stands for it.
+/// Bugs pinned: a paragraph that ran past a `\fi` kept that line without the `\ifdefined` of it, and a slice of a
+/// document with `\DocumentMetadata` held 370 lines of latex-lab. Neither compiled.
+#[test]
+fn a_slice_of_a_document_compiles_as_one() {
+    if !crate::support::installed() {
+        return;
+    }
+    let Some(binary) = engine("pdflatex") else { return };
+    let conditional = "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{a}\nText\n\\ifdefined\\undefinedthing\n  one\n\\else\n  two\n\\fi\nand more.\n\\end{document}\n";
+    let metadata = "\\DocumentMetadata{lang=en}\n\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{a}\nText.\n\\end{document}\n";
+    for (name, source, line) in
+        [("conditional", conditional, 4), ("conditional-end", conditional, 9), ("metadata", metadata, 4)]
+    {
+        let directory = scratch(&format!("whole-{name}"));
+        std::fs::write(directory.join("main.tex"), source).unwrap();
+        let analysis = Machine::analyze(source, Some(&directory.join("main.tex")), &config(&directory));
+        let at = At { file: None, line, col: 1, end: Some((line, u32::MAX)) };
+        let records = query::slice(&analysis, &[], Some(&at), Direction::Backward);
+        let text = query::reconstruct(&analysis, &records, source);
+        assert!(text.lines().all(|l| source.contains(l)), "{name}: a line of another file\n{text}");
+        let marks = ["\\ifdefined", "\\else", "\\fi\n"].map(|mark| text.contains(mark));
+        assert!(marks == [marks[0]; 3], "{name}: a part of a conditional\n{text}");
+        std::fs::write(directory.join("slice.tex"), &text).unwrap();
+        let run = compile(&binary, &directory, "slice.tex", 1);
+        assert!(run.ok, "{name}: {}\n{text}", tail(&run.log));
+    }
+}
+
+/// Intuition: who asks for an environment by its `\begin` asks for all of it, and a float's text is a paragraph of
+/// its own (tex.web § 1100: an insertion or box is built apart), so the sentence the float stands in is not part of it.
+/// Bugs pinned: a slice on a table lost its `\caption`, and one on a line in a float held the text around the float.
+#[test]
+fn a_slice_on_a_float_holds_the_float_alone() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nWords before\n\\begin{figure}\n\\centering\nInside.\n\\caption{Seen}\n\\end{figure}\nand after.\n\\end{document}\n";
+    let analysis = Machine::analyze(source, None, &config(&scratch("float-alone")));
+    for (needle, kept) in
+        [("\\begin{figure}", &["\\centering", "Inside.", "\\caption"][..]), ("Inside.", &["\\begin{figure}"])]
+    {
+        let line = line_of(source, needle);
+        let at = At { file: None, line, col: 1, end: Some((line, u32::MAX)) };
+        let records = query::slice(&analysis, &[], Some(&at), Direction::Backward);
+        let text = query::reconstruct(&analysis, &records, source);
+        assert!(kept.iter().all(|part| text.contains(part)), "{needle}:\n{text}");
+        assert!(!text.contains("Words before") && !text.contains("and after"), "{needle}:\n{text}");
+    }
+}
+
 /// A slice is a copy beside the project. `slice --out .` wrote the cut-down text over the document it
 /// was cut from, and nothing said so: the document was gone. The folder holding the document is refused.
 #[test]

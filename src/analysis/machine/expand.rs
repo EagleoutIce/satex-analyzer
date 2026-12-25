@@ -22,9 +22,10 @@ impl<'a> Machine<'a> {
         if unknown {
             self.approximated = true;
             let may = self.env.slot(sym).and_then(|b| b.may.clone());
-            if self.out.interner.own(sym) && self.cut_text_runs(span) {
-                // Done there.
-            } else if let Some((_, _, named)) = self.typed_shape(Token::new(Tok::Cs(sym), span))
+            if self.may_be_code(sym) {
+                self.cut_texts_run(span);
+            }
+            if let Some((_, _, named)) = self.typed_shape(Token::new(Tok::Cs(sym), span))
                 && !named.is_empty()
             {
                 self.may_run(sym, &named, &[], span);
@@ -100,7 +101,7 @@ impl<'a> Machine<'a> {
                                 // chose) sets a character of the code's: it is set where the name was defined.
                                 let at = match self.carried.foreign_names.contains(&(sym, span)) {
                                     true => {
-                                        let made = self.env.link_defs(sym).first().map(|n| n.index());
+                                        let made = self.env.link_defs(sym).first().map(|d| d.site.index());
                                         let made = made.and_then(|n| self.out.graph.vertices.get(n)).map(|v| v.span);
                                         made.or_else(|| self.out.kernel_sites.get(&sym).copied()).unwrap_or_default()
                                     }
@@ -294,7 +295,7 @@ impl<'a> Machine<'a> {
             Some(b) if b.may.as_ref().is_some_and(|m| m.contains(&Meaning::Undefined)) && !meaning.undefined() => {
                 let graph = &m.out.graph;
                 let mut deps = m.cds.to_vec();
-                deps.extend(b.defs.iter().filter_map(|&d| graph.vertex(d)).flat_map(|v| v.cds.iter().copied()));
+                deps.extend(b.defs.iter().filter_map(|d| graph.vertex(d.site)).flat_map(|v| v.cds.iter().copied()));
                 deps.dedup();
                 (if deps.is_empty() { MeaningKind::UndefinedOnArm } else { MeaningKind::Undefined }, deps)
             }
@@ -1063,6 +1064,7 @@ impl<'a> Machine<'a> {
         if head && self.replay_memo(&m, &arguments, (sym, node)) {
             return;
         }
+        self.charge_to(node);
         if self.summarize_call(call_key, &arguments) {
             return;
         }
@@ -1454,9 +1456,9 @@ impl<'a> Machine<'a> {
                 }
                 (_, Some(body)) => {
                     let meaning = self.make_macro(crate::engine::tex::ParameterText::default(), body);
-                    self.env.set(target, crate::engine::env::Binding::new(meaning, node), true);
+                    self.env.set(target, crate::engine::env::Binding::new(meaning, self.made(node)), true);
                 }
-                _ => self.env.set(target, crate::engine::env::Binding::new(Meaning::Unknown, node), true),
+                _ => self.env.set(target, crate::engine::env::Binding::new(Meaning::Unknown, self.made(node)), true),
             }
         }
         match &stub.result {

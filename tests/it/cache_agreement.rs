@@ -488,8 +488,8 @@ fn a_tiny_package_in_a_group_says_the_same_cold_and_from_either_cache() {
 
 /// A package in a group writes a name globally, then locally. At the group's end TeX restores the global
 /// value, not the one from before the load (tex.web § 283: a save entry made after a global write holds
-/// that value). Guards the open case of the write kind a replay takes from the save stack, which one
-/// local write would break. Green so far, as this replay does not reach the case.
+/// that value). Pins: a replay wrote each name once, so after the group `\ver@mix.sty`, written by
+/// `\xdef` and then `\let` (ltclass.dtx), was the one from before the load.
 #[test]
 fn a_global_then_local_write_in_a_group_load_leaves_the_global_value() {
     if !installed() {
