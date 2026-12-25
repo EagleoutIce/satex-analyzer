@@ -777,10 +777,11 @@ fn reaches_test(
 const PREAMBLE_MAY: &str = ": the document that reads this file may load or define it";
 
 fn undefined_control_sequences(report: &mut Report) {
-    // A file that never loaded may define any name, so an undefined name is only maybe undefined.
+    // A file that never loaded may define any name, so a name undefined behind it is only maybe undefined.
+    let uses = &report.analysis.facts.expansions;
     let unread = (report.analysis.facts.diagnostics.iter())
         .find(|d| d.severity == crate::analysis::facts::Severity::Unsupported && d.code.starts_with("unresolved-"))
-        .map(|d| report.place(d.origin.unwrap_or(d.span)));
+        .map(|d| (super::shared::asked(report.analysis, d), report.place(d.origin.unwrap_or(d.span))));
     let fragment = report.analysis.preamble_unknown().is_some();
     let mut known: Option<Vec<String>> = None;
     // Per name: other definitions, the package that defines it, and the nearest known name (looked up once).
@@ -789,7 +790,7 @@ fn undefined_control_sequences(report: &mut Report) {
     let mut nearest: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
     let local: crate::fixed::HashSet<Sym> =
         report.analysis.facts.defs.iter().filter(|d| !d.global).map(|d| d.name).collect();
-    for expansion in &report.analysis.facts.expansions {
+    for (met, expansion) in uses.iter().enumerate() {
         if !expansion.meaning.undefined() || !report.wanted(expansion.span) {
             continue;
         }
@@ -813,7 +814,7 @@ fn undefined_control_sequences(report: &mut Report) {
             (Severity::Warning, format!("`{name}` is undefined on a path satex could not decide"))
         } else if let Some(inside) = &elsewhere {
             (Severity::Error, format!("`{name}` is undefined here: the run defines it only {inside}"))
-        } else if let Some(at) = &unread {
+        } else if let Some((_, at)) = unread.as_ref().filter(|(asked, _)| *asked <= met) {
             (Severity::Warning, format!("`{name}` is undefined unless the file missing at {at} defines it"))
         } else {
             (Severity::Error, format!("`{name}` is never defined in this run"))

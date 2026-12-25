@@ -226,6 +226,13 @@ pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
     gap_between(analysis, 0, index)
 }
 
+/// Where, among the uses in run order, the command stands that raised the row `d`: what was met before it does not rest
+/// on it. The first, where no use is known.
+pub fn asked(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) -> usize {
+    let at = [Some(d.span), d.origin];
+    analysis.facts.expansions.iter().position(|e| at.contains(&Some(e.span))).unwrap_or(0)
+}
+
 /// Whether code the run did not follow (an undecided conditional whose arms were skipped, a call
 /// or loop summarized, an expansion cut) lies between the `from`th and the `to`th occurrence:
 /// what it wrote there is unknown.
@@ -611,7 +618,7 @@ impl<'a> Index<'a> {
                 let rows = a.facts.diagnostics.iter().filter(|d| d.rest() == Some(rest));
                 let d = rows.min_by_key(|d| d.after)?;
                 let row = a.facts.diagnostics.iter().position(|r| std::ptr::eq(r, d))?;
-                Some(((d.after, row), [Some(d.span), d.origin], gap_between(a, 0, d.after)?))
+                Some(((d.after, row, asked(a, d)), [Some(d.span), d.origin], gap_between(a, 0, d.after)?))
             };
             let firsts = [first(Rest::Gap), first(Rest::Assumed)];
             // a file that is not there is missing whatever an earlier gap hid
@@ -619,10 +626,11 @@ impl<'a> Index<'a> {
             let lacking: crate::fixed::HashSet<Span> =
                 a.facts.diagnostics.iter().filter(lacks).map(|d| d.span).collect();
             let mut at: HashMap<Span, Option<Unsure>> = HashMap::default();
-            // `index`: the occurrences before the fact, and for a row its place among the rows.
-            let mut fact = |span: Span, error: bool, certain: bool, index: (usize, Option<usize>)| {
-                let rests = |((after, row), own, _): &&((usize, usize), [Option<Span>; 2], Unsure)| {
+            // `index`: the occurrences before the fact, and for a row its place among the rows. `met`: an expansion's place.
+            let mut fact = |span: Span, error: bool, certain: bool, index: (usize, Option<usize>), met: usize| {
+                let rests = |((after, row, asked), own, _): &&((usize, usize, usize), [Option<Span>; 2], Unsure)| {
                     index.1.map_or(*after <= index.0, |at| *row < at)
+                        && *asked <= met
                         && !own.contains(&Some(span))
                         && !lacking.contains(&span)
                 };
@@ -635,7 +643,7 @@ impl<'a> Index<'a> {
             };
             let occurrences = &a.facts.occurrences;
             for (i, o) in occurrences.iter().enumerate() {
-                fact(o.span, is_error(a, o), o.certain, (i, None));
+                fact(o.span, is_error(a, o), o.certain, (i, None), usize::MAX);
             }
             let exact =
                 |d: &&crate::analysis::facts::Diagnostic| d.severity == crate::analysis::facts::Severity::Warning;
@@ -643,16 +651,16 @@ impl<'a> Index<'a> {
                 [Some(d.span), d.origin]
                     .into_iter()
                     .flatten()
-                    .for_each(|span| fact(span, true, true, (d.after, Some(row))));
+                    .for_each(|span| fact(span, true, true, (d.after, Some(row)), usize::MAX));
             }
             use crate::analysis::facts::MeaningKind::Undefined;
             // Expansions and vertices come in run order. An undefined name has no vertex, so the occurrences before
             // the next expansion with one bound those before it. An expansion under an undecided conditional is
             // also unsure: its place differs per run.
             let mut index = usize::MAX;
-            for e in a.facts.expansions.iter().rev() {
+            for (met, e) in a.facts.expansions.iter().enumerate().rev() {
                 index = e.node.map_or(index, |n| occurrences.partition_point(|o| o.node <= n));
-                fact(e.span, e.meaning == Undefined, e.cds.is_empty(), (index, None));
+                fact(e.span, e.meaning == Undefined, e.cds.is_empty(), (index, None), met);
             }
             at
         };

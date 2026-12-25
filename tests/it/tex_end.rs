@@ -280,3 +280,22 @@ fn an_error_never_follows_from_a_later_one() {
         assert!(said.is_some_and(|f| !f.contains("may follow from")), "{tag}: {found:#?}");
     }
 }
+
+/// Intuition: a file TeX could not find may define a name used behind it, never one used before it.
+/// Bug class pinned: any missing file, even one read last, made every undefined name a mere warning.
+#[test]
+fn a_missing_file_excuses_only_what_is_used_behind_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source =
+        "\\documentclass{article}\n\\begin{document}\n\\before\n\n\\input{gone}\n\n\\behind\n\\end{document}\n";
+    let found = lint("excused", source);
+    let excused = |name: &str| {
+        let mut of = found.iter().filter(|f| f.contains("undefined-control-sequence") && f.contains(name));
+        of.next().unwrap_or_else(|| panic!("{name}: {found:#?}")).contains("unless the file missing at")
+    };
+    assert_eq!((excused("\\before"), excused("\\behind")), (false, true), "{found:#?}");
+    // nor does the use before it follow from the gap the file leaves
+    assert!(found.iter().all(|f| !(f.contains("\\before") && f.contains("may follow from"))), "{found:#?}");
+}
