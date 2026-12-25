@@ -965,16 +965,23 @@ fn the_stored_answers_are_the_engines() {
     for engine in ENGINES {
         let Some(banner) = banner(engine) else { continue };
         let cases = cases(engine);
-        let recorded = record(engine, &cases);
-        let now = write_answers(&banner, &cases, &recorded);
+        let mut recorded = record(engine, &cases);
         let file = data().join(format!("answers/{}.txt", binary(engine)));
         if write {
+            let now = write_answers(&banner, &cases, &recorded);
             std::fs::create_dir_all(data().join("answers")).expect("a directory");
             std::fs::write(&file, now).expect("the answers");
             continue;
         }
         let stored = text(&format!("answers/{}.txt", binary(engine)));
         if stored.lines().next() == Some(&format!("% {banner}")) {
+            // a time may be the same in both runs by chance
+            for (now, stored) in recorded.iter_mut().zip(read_answers(engine, &cases)) {
+                if stored.answers.contains(&Answer::Volatile) {
+                    now.answers = stored.answers;
+                }
+            }
+            let now = write_answers(&banner, &cases, &recorded);
             let differs = stored.lines().zip(now.lines()).filter(|(a, b)| a != b).take(10);
             let differs: Vec<String> = differs.map(|(a, b)| format!("-{a}\n+{b}")).collect();
             assert!(stored == now, "{}: renew with\n  {RENEW}\n{}", file.display(), differs.join("\n"));
