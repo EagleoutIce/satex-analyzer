@@ -743,9 +743,6 @@ def probe_doc(probes, name):
 AS_SERVER = ["--set", "record_arguments=true"]
 
 
-# The classes whose commands' arguments the first download brings.
-WARM = ["article.cls", "report.cls", "book.cls"]
-
 # Kernels: the sample's files and the cache entries of running it. A kernel's
 # cache directory stays from the last build: satex rebuilds what this binary cannot use, and
 # `cache export` writes only the valid entries.
@@ -755,7 +752,7 @@ def kernel_caches(satex, work, project, kernel, flags):
     shared, alone = work / f"cache-{kernel}", work / f"cache-{kernel}-sample"
     archive = work / f"satex-cache-{kernel}.bin"
     stamp = archive.with_suffix(".key")
-    want = f"{KEY} {digest(json.dumps([SAMPLE, WARM, *((project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]), *AS_SERVER]).encode())}"
+    want = f"{KEY} {digest(json.dumps([SAMPLE, *((project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]), *AS_SERVER]).encode())}"
     built = stamp.read_text() if stamp.is_file() else None
     if archive.is_file() and built == want:
         return archive
@@ -772,15 +769,6 @@ def kernel_caches(satex, work, project, kernel, flags):
         shutil.copy2(f, alone / f.name)
     kenv = dict(os.environ, SATEX_CACHE=str(alone))
     proc([str(satex), *flags, *AS_SERVER, "lint", "-f", SAMPLE], cwd=project, env=kenv, capture_output=True, check=False)
-    # what the commands authors type most take at the end of the sample and of an empty document of each standard class, found by running
-    # each once: the page's first question of one has its answer (src/analysis/answers.rs)
-    warm = json.dumps({"queries": [{"type": "scope", "lean": True}]})
-    held = set(alone.iterdir())
-    for doc in [project / SAMPLE, *(probe_doc(alone.parent, c) for c in WARM)]:
-        run(str(satex), *flags, *AS_SERVER, "query", "--request", "-", "-f", str(doc), cwd=doc.parent, env=kenv, input=warm)
-    # their class caches are no part of the sample's
-    for f in set(alone.glob("package-*")) - held:
-        f.unlink()
     # another kernel's format the sample's run built (XeTeX's, ~25 MB) is no part of this one's first download
     for f in alone.glob("format-*"):
         if not f.name.startswith(own):
