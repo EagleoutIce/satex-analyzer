@@ -678,21 +678,25 @@ fn bind_loop(t: &[String], k: usize, binds: &mut HashMap<String, Vec<Bind>>) {
 /// The places of an expression, whether they are all, the outermost open one it leads back to and the fields followed.
 type Partial = (Vec<Place>, bool, usize, usize);
 
+/// An expression: its source, its first token and where it ends at the latest ([`WHOLE`]: where Lua ends it).
+type Expression = (usize, usize, usize);
+const WHOLE: usize = usize::MAX;
+
 /// What tables an expression gives, over all the sources: every value a name is given, in no order.
 struct Tables<'s> {
     sources: &'s [(String, Rc<Source>)],
     library: &'s dyn Fn(&str, &str) -> bool,
-    /// The places of each expression by source and first token, and whether they are all.
-    known: HashMap<(usize, usize), (Vec<Place>, bool)>,
+    /// The places of each expression, and whether they are all.
+    known: HashMap<Expression, (Vec<Place>, bool)>,
     /// Those of expressions that lead back to one still read, with the outermost such and the fields followed there: they
     /// hold while it is read.
-    partial: HashMap<(usize, usize), Partial>,
+    partial: HashMap<Expression, Partial>,
     /// The expressions being read: how deep, and the fields followed on the way there.
-    open: HashMap<(usize, usize), (usize, usize)>,
+    open: HashMap<Expression, (usize, usize)>,
     /// The outermost open expression the present one leads back to.
     back: usize,
     /// The expressions read so far.
-    read: usize,
+    count: usize,
     /// The fields and calls followed on the way to where it stands.
     followed: usize,
     /// All tables the expression may give are told.
@@ -708,37 +712,44 @@ const PLACES: usize = 64;
 impl<'s> Tables<'s> {
     fn new(sources: &'s [(String, Rc<Source>)], library: &'s dyn Fn(&str, &str) -> bool) -> Self {
         let (known, partial, open) = Default::default();
-        Tables { sources, library, known, partial, open, back: usize::MAX, read: 0, followed: 0, told: true }
+        Tables { sources, library, known, partial, open, back: usize::MAX, count: 0, followed: 0, told: true }
     }
 
     /// The tables of the expression at token `k` of source `s`.
     fn value(&mut self, s: usize, k: usize) -> Vec<Place> {
-        if let Some((places, told)) = self.known.get(&(s, k)) {
+        self.read((s, k, WHOLE))
+    }
+
+    /// The tables of an expression. All that lead from one to another come through here, so none is read inside itself.
+    fn read(&mut self, expression: Expression) -> Vec<Place> {
+        let (s, k, stop) = expression;
+        if let Some((places, told)) = self.known.get(&expression) {
             self.told &= told;
             return places.clone();
         }
-        if let Some((places, told, followed, back)) = self.partial.get(&(s, k)) {
+        if let Some((places, told, followed, back)) = self.partial.get(&expression) {
             self.told &= *told && *followed == self.followed;
             self.back = self.back.min(*back);
             return places.clone();
         }
         // `x = x or {}` says nothing new, `x = x.next` any depth.
-        if let Some((depth, followed)) = self.open.get(&(s, k)) {
+        if let Some((depth, followed)) = self.open.get(&expression) {
             self.told &= *followed == self.followed;
             self.back = self.back.min(*depth);
             return Vec::new();
         }
         let depth = self.open.len();
-        if self.read >= EXPRESSIONS || depth >= NESTED {
+        if self.count >= EXPRESSIONS || depth >= NESTED {
             self.told = false;
             return Vec::new();
         }
-        self.read += 1;
-        self.open.insert((s, k), (depth, self.followed));
+        self.count += 1;
+        self.open.insert(expression, (depth, self.followed));
         let outer = (std::mem::replace(&mut self.told, true), std::mem::replace(&mut self.back, usize::MAX));
         let source = self.sources[s].1.clone();
         let t = &source.tokens;
         let (mut places, end) = match at(t, k) {
+            _ if stop != WHOLE => (self.prefix(s, k, stop).0, t.len()),
             "{" => (Vec::new(), closing(t, k) + 1),
             "function" => (Vec::new(), t.len()),
             "(" => {
@@ -766,14 +777,14 @@ impl<'s> Tables<'s> {
             places.clear();
             self.told = false;
         }
-        self.open.remove(&(s, k));
+        self.open.remove(&expression);
         if self.back >= depth {
-            self.known.insert((s, k), (places.clone(), self.told));
+            self.known.insert(expression, (places.clone(), self.told));
             // What led back to this one was read without all of it.
             self.partial.retain(|_, (.., back)| *back < depth);
             self.back = usize::MAX;
         } else {
-            self.partial.insert((s, k), (places.clone(), self.told, self.followed, self.back));
+            self.partial.insert(expression, (places.clone(), self.told, self.followed, self.back));
         }
         self.told &= outer.0;
         self.back = self.back.min(outer.1);
@@ -920,7 +931,7 @@ impl<'s> Tables<'s> {
                     let method = usize::from(before(t, k) == ":");
                     if method > n {
                         match target(t, k - 1) {
-                            Some((start, _)) if is_name(&t[start]) => places.extend(self.prefix(i, start, k - 1).0),
+                            Some((start, _)) if is_name(&t[start]) => places.extend(self.read((i, start, k - 1))),
                             _ => self.told = false,
                         }
                     } else if let Some(&value) = arguments(t, k + 1).get(n - method) {
@@ -1127,6 +1138,18 @@ mod tests {
         let loaded = ["done".to_string()].into_iter().collect();
         let sources = Sources { all, function: None, loaded, stopped: Vec::new() };
         reached(&sources, |library, _| matches!(library, "tex" | "token" | "string" | "node"))
+    }
+
+    /// Intuition: a method that calls itself on what it was handed (`o:go()` inside `go(o)`) hands on the table it got,
+    /// so asking which table that is leads back to the question. Bug pinned: a method's receiver was read past the guard
+    /// against such circles, and pgfplots under LuaTeX overflowed the stack.
+    #[test]
+    fn a_method_called_on_its_own_receiver_ends() {
+        let module = "local T = {}\nfunction T.go(o) o:go() o.next:go() end\nfunction run() T:go() end";
+        let printing =
+            format!("{module} function T.say(o) o:say() tex.sprint('\\\\yes') end function top() T:say() end");
+        of(&["run()", module]);
+        assert!(of(&["top()", &printing]).texts.contains("\\yes"), "the rest is still read");
     }
 
     /// The code a call reaches prints and sets, not the rest of its file.
