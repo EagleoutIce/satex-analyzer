@@ -1699,6 +1699,8 @@ declare global {
     // TeX's total fit like any other, its lines justified, a formula broken at its penalties; greedy where none fits
     const lastPar = pieces.findLastIndex((q) => q.par), tail = line.fit && lastPar > 0 && !line.rows.length ? pieces.slice(lastPar) : null;
     const tailFit = tail && !tail.some((q, j) => q.disp != null || q.brk || j && q.par) ? lines(tail, line.right - line.left - line.indent, line.right - line.left, PLAIN, line.passes ?? PASSES) : null;
+    // no line ends before piece `k`: after a `~`, or in a formula but after its relations and binary operators
+    const held = (k: number) => { const q = queue[k]!; return !q.par && !q.brk && q.disp == null && !!(q.tie || q.mg && queue[k - 1]?.pen == null); };
     const lay = () => {
       for (; i < queue.length; i++) {
         const q = queue[i]!;
@@ -1724,9 +1726,10 @@ declare global {
           break;
         }
         const own = q.disp != null || after != null;
-        // (a formula breaks only after its relations and binary operators: never before a part its own space precedes; no line at a `~`)
-        const bound = !q.tie && (!q.mg || queue[i - 1]?.pen != null);
-        if (own || r.out.length && (q.par || q.brk || bound && q.n > 0 && x + q.gap + q.n - shrink * (gaps + q.gap) > line.right + 0.5)) {
+        // a piece fits a row with all that is held to it, else they go down together
+        let n = q.n, gap = q.gap;
+        for (let k = i + 1; k < queue.length && held(k); k++) { n += queue[k]!.gap + queue[k]!.n; gap += queue[k]!.gap; }
+        if (own || r.out.length && (q.par || q.brk || !held(i) && n > 0 && x + q.gap + n - shrink * (gaps + gap) > line.right + 0.5)) {
           // a `\\\\` breaks here whatever room is left: a new row at the margin, no indent nor \\parskip, no page row taken
           sunk ||= own || !!q.brk;
           const s = !q.par && !sunk && (slots.shift() ?? (ri < line.rows.length ? take() : null));

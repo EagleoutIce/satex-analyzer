@@ -394,15 +394,26 @@ mod every {
     }
 }
 
-/// `text`, run as `main.tex`, and what is offered after `typed` in `edited` (the text now, which the run may not know).
-fn ask(tag: &str, text: &str, edited: &str, typed: &str, after: &str) -> Vec<CompletionItem> {
+/// A snippet as typed, its fields left empty.
+fn bare(snippet: &str) -> String {
+    Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(snippet, "").into_owned()
+}
+
+/// `text`, run as a `main.tex` of its own, and its path: a list is asked of the file the run read.
+fn read(tag: &str, text: &str) -> (Analysis, String) {
     let dir = support::tmp_root().join(format!("satex-offer-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
     std::fs::write(&main, text).unwrap();
     let analysis = satex::analysis::machine::Machine::analyze(text, Some(&main), &support::config());
-    let found = offers(&analysis, &main.display().to_string(), edited, typed, after).0;
-    std::fs::remove_dir_all(dir).ok();
+    (analysis, main.display().to_string())
+}
+
+/// `text`, run as `main.tex`, and what is offered after `typed` in `edited` (the text now, which the run may not know).
+fn ask(tag: &str, text: &str, edited: &str, typed: &str, after: &str) -> Vec<CompletionItem> {
+    let (analysis, path) = read(tag, text);
+    let found = offers(&analysis, &path, edited, typed, after).0;
+    std::fs::remove_dir_all(Path::new(&path).parent().unwrap()).ok();
     found
 }
 
@@ -504,29 +515,33 @@ fn every_source_writes_a_name_the_same() {
     if !support::installed() {
         return;
     }
-    let config = support::config();
     let fields = |args: &str| args.matches('m').count();
-    let of = |text: &str| satex::analysis::machine::Machine::analyze(text, None, &config);
     let braces = |i: &CompletionItem| written(i).matches("{}").count();
     // asked of the page's list first, before any question to the server probed the name
-    let whole = of(&document("\\usepackage{graphicx}\n\\usepackage{booktabs}\n"));
+    let (whole, main) = read("kept", &document("\\usepackage{graphicx}\n\\usepackage{booktabs}\n"));
     satex::queries::query::probe_offered(&whole, false);
     let rows = satex::queries::query::scope_lean(&whole, true);
     for (name, want) in [("usepackage", 1), ("documentclass", 1), ("section", 1), ("frac", 2), ("includegraphics", 1)] {
         let row = rows.iter().find(|r| r["name"].as_str() == Some(format!("\\{name}").as_str())).expect(name);
         let args = row.get("args").and_then(|a| a.as_str()).unwrap_or_default();
         assert_eq!(fields(args), want, "the kept list's {name}: {args:?}");
-        let items = offers(&whole, "main.tex", &document(""), &format!("\\{name}"), "").0;
+        let items = offers(&whole, &main, &document(""), &format!("\\{name}"), "").0;
         let item = items.iter().find(|i| i.label == name).expect(name);
         assert_eq!(braces(item), want, "the server's {name}: {}", written(item));
     }
     // a package's names: from the index before a run read it, and from the run after
-    let (before, after) = (of(&document("")), of(&document("\\usepackage{xcolor}\n\\usepackage{hyperref}\n")));
     let now = document("\\usepackage{xcolor}\n\\usepackage{hyperref}\n");
+    let (before, after) = (read("before", &document("")), read("after", &now));
     for name in ["definecolor", "colorlet", "hypersetup", "autoref"] {
-        let ask = |a: &Analysis| {
-            let items = offers(a, "main.tex", &now, &format!("\\{name}"), "").0;
-            items.iter().find(|i| i.label == name).map(written)
+        // an item that does not know the arguments has them asked once it is taken
+        let ask = |(a, path): &(Analysis, String)| {
+            let items = offers(a, path, &now, &format!("\\{name}"), "").0;
+            let item = items.iter().find(|i| i.label == name)?;
+            let data = item.data.clone().unwrap_or_default();
+            match data["args"].is_string() || data["known"] == true {
+                true => Some(written(item)),
+                false => satex::lsp::insertion(a, name, data["package"].as_str(), &[]).map(|s| bare(&s)),
+            }
         };
         let (index, run) = (ask(&before), ask(&after));
         assert!(run.is_some() && index == run, "{name}: the index {index:?}, the run {run:?}");
@@ -543,8 +558,6 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
     }
     use satex::lsp::insertion;
     use satex::queries::query::{probe_offered, scope_lean};
-    let of = |text: &str| satex::analysis::machine::Machine::analyze(text, None, &support::config());
-    let bare = |s: &str| Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(s, "").into_owned();
     let want = [
         ("usepackage", "usepackage{}"),
         ("includegraphics", "includegraphics{}"),
@@ -558,7 +571,9 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
         ("noindent", "noindent"),
     ];
     let loads = document("\\usepackage{graphicx}\n");
-    let (blank, plain, whole) = (of(""), of(&document("")), of(&loads));
+    // a server's run of no document answers for one it has not read yet
+    let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
+    let ((plain, at_plain), (whole, at_whole)) = (read("plain", &document("")), read("whole", &loads));
     let mut wrong = Vec::new();
     // An item's own text where it knows, else what the server says once it is taken, else the name alone: all a
     // page can write of a call no state lets one make (`\\maketitle` without a title is an error). Before a run the
@@ -594,13 +609,13 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
         }
     }
     // the server's lists: of a document no run read, of one without the package, after its run
-    for (source, run, text) in [
-        ("the preamble's names", &blank, &loads),
-        ("a package not loaded", &plain, &document("")),
-        ("the run's", &whole, &loads),
+    for (source, run, path, text) in [
+        ("the preamble's names", &blank, "main.tex", &loads),
+        ("a package not loaded", &plain, &*at_plain, &document("")),
+        ("the run's", &whole, &*at_whole, &loads),
     ] {
         for (name, _) in want {
-            let items = offers(run, "main.tex", text, &format!("\\{name}"), "").0;
+            let items = offers(run, path, text, &format!("\\{name}"), "").0;
             let item = items.iter().find(|i| i.label == name).unwrap_or_else(|| panic!("{source}: no \\{name}"));
             let data = item.data.clone().unwrap_or_default();
             let known = data["args"].is_string() || data["known"] == true || written(item) != name;
@@ -646,7 +661,8 @@ fn listed(mut items: Vec<CompletionItem>) -> Vec<String> {
 
 /// `\\end{` names the open environment first and closes no brace the text has; `\\begin{tab` puts the common ones and
 /// those the document uses before the rest; a colour's name comes before xcolor's `.`. Bugs pinned: `\\end{` offering
-/// `list`, environments in alphabetical order, a first entry that read as a bare "#000000" (testers, 2026-12-24).
+/// `list`, environments in alphabetical order, a first entry that read as a bare "#000000" (testers, 2026-12-24), and no
+/// colour at all while the `enumerate` was open: `\\protect` stayed `\\noexpand` after the last page's writes.
 #[test]
 fn offers_are_ordered_by_what_fits() {
     if !support::installed() {
@@ -676,7 +692,9 @@ fn names_of_other_packages_are_ordered_by_use() {
     }
     let text = document("");
     for (typed, name) in [("\\geo", "geometry"), ("\\lipsu", "lipsum"), ("\\xspac", "xspace")] {
-        let items = ask("geo", &text, &text, typed, "");
+        // what the document has comes before them, however it fits (article's `\\indexspace` for `\\xspac`)
+        let mut items = ask("geo", &text, &text, typed, "");
+        items.retain(|i| i.additional_text_edits.is_some());
         let found = listed(items.clone());
         assert_eq!(found.first().map(String::as_str), Some(name), "{found:?}");
         let load = items.iter().find(|i| i.label == name).and_then(|i| i.additional_text_edits.clone());

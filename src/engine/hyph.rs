@@ -140,7 +140,8 @@ impl Machine<'_> {
     /// [`crate::analysis::facts::Text::hyphens`], unless it is one line. Unknown text marks every gap.
     /// Where the lines are known, the points the breaker did not take go to [`crate::analysis::facts::Text::passed`].
     pub(crate) fn mark_hyphens(&mut self, one_line: bool, language: Option<Language>) {
-        let from = std::mem::replace(&mut self.out.facts.text.hyphenated, self.out.facts.text.at.len() as u32) as usize;
+        let set = self.out.facts.text.at.len() as u32;
+        let from = std::mem::replace(&mut self.out.facts.text.hyphenated, set) as usize;
         if one_line {
             return;
         }
@@ -208,7 +209,7 @@ impl Machine<'_> {
         }
         marks.dedup();
         // Lines the breaker set (§ 903): the points it did not take set no hyphen.
-        let text = &mut self.out.facts.text;
+        let text = &mut *self.out.facts.text;
         let lines = &text.lines[text.lines.partition_point(|l| l.0 as usize <= from)..];
         if lines.last().is_some_and(|l| l.0 as usize == text.at.len()) && lines.iter().all(|l| l.1 != LineEnd::Unknown)
         {

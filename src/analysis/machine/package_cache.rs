@@ -2132,14 +2132,14 @@ impl Machine<'_> {
                 found: self.out.facts.found.clone(),
                 raw_read: self.out.facts.raw_read.clone(),
                 written_files: self.out.facts.written_files.clone(),
-                types: self.out.facts.types.clone(),
-                slots: self.out.facts.slots.clone(),
-                length_fonts: self.out.facts.length_fonts.clone(),
-                lines: self.out.facts.lines.clone(),
-                spaces: self.out.facts.spaces.clone(),
-                kept_spaces: self.out.facts.kept_spaces.clone(),
+                types: (*self.out.facts.types).clone(),
+                slots: (*self.out.facts.slots).clone(),
+                length_fonts: (*self.out.facts.length_fonts).clone(),
+                lines: (*self.out.facts.lines).clone(),
+                spaces: (*self.out.facts.spaces).clone(),
+                kept_spaces: (*self.out.facts.kept_spaces).clone(),
                 paragraph_enders: self.out.facts.paragraph_enders.clone(),
-                overfull: self.out.facts.overfull.clone(),
+                overfull: (*self.out.facts.overfull).clone(),
             },
         }
     }
@@ -4039,6 +4039,7 @@ impl Machine<'_> {
             let Some(node_id) = self.resolve_one(&st, &mut ids, &reached, before, site, o.node) else {
                 continue;
             };
+            let certain = o.certain && self.exact();
             self.out.facts.occurrences.push(Occurrence {
                 kind: o.kind,
                 key: relocate_text(&o.key, &relocate),
@@ -4052,7 +4053,7 @@ impl Machine<'_> {
                 package: o.package,
                 node: node_id,
                 section: o.section.as_deref().map(Rc::from),
-                certain: o.certain && self.exact(),
+                certain,
             });
         }
         for c in &st.colors {

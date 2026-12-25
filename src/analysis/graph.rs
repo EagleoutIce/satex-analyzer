@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::engine::env::{Made, NodeId};
 use crate::engine::tex::{FileId, Interner, Span, Sym};
+use crate::util::seen::{self, Seen};
 
 named_enum! {
     /// A program point: a value, a use, a macro call, or a variable or macro definition.
@@ -118,13 +119,13 @@ pub struct Vertex {
 #[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DependencyGraph {
     /// Shared in chunks by checkpoints and forks, stored as a plain list.
-    #[serde(with = "crate::fixed::flat")]
-    pub vertices: crate::fixed::Chunked<Vertex>,
+    #[serde(with = "crate::util::seen::flat")]
+    pub vertices: Seen<crate::fixed::Chunked<Vertex>, { seen::VERTICES }>,
     /// `limits.vertices` (0: none): past it, a new site shares one overflow vertex.
     pub cap: usize,
     overflow: Option<NodeId>,
     /// Outgoing edges by source vertex ([`edges::Edges`]).
-    edges: edges::Edges,
+    edges: Seen<edges::Edges, { seen::EDGES }>,
     /// One vertex per source site. A macro body read several times (a package under
     /// both arms of an undecided conditional, or an unrolled loop) is one program point.
     sites: crate::fixed::HotMap<(Span, Sym, VertexTag), NodeId>,
@@ -185,6 +186,11 @@ struct Seed {
 /// Whether `span` stands on `lines` of a file.
 fn on((file, lo, hi): (FileId, u32, u32), span: &Span) -> bool {
     span.file == file && (lo..=hi).contains(&span.line)
+}
+
+/// Tells who asks ([`crate::util::seen`]) of what hangs on more than the vertices.
+fn noted() {
+    seen::note(seen::EDGES);
 }
 
 /// The stamp of a vertex not made yet ([`Seed::stamps`]).
@@ -630,6 +636,16 @@ impl DependencyGraph {
         g
     }
 
+    /// Whether all but the vertices is `old`'s, by vertex number. Who reads any of it reads [`EDGES`].
+    pub fn edges_alike(&self, old: &Self) -> bool {
+        let seeds = |g: &Self| g.seed.as_ref().map(|s| (s.lo, s.hi, s.made));
+        self.edges == old.edges
+            && self.extents == old.extents
+            && (&self.made_by, &self.defs_of) == (&old.made_by, &old.defs_of)
+            && (&self.ends, self.overflow, seeds(self)) == (&old.ends, old.overflow, seeds(old))
+            && (self.seed.as_ref().map(|s| &s.stamps)) == old.seed.as_ref().map(|s| &s.stamps)
+    }
+
     /// Whether the graph is `old` apart from where a vertex stands: the same vertices and edges.
     pub fn alike_but_places(&self, old: &Self) -> bool {
         let moved = |i: usize| Vertex { span: old.vertices[i].span, ..self.vertices[i].clone() } == old.vertices[i];
@@ -796,6 +812,7 @@ impl DependencyGraph {
     /// When vertex `id` was made: how many were made before it. [`UNMADE`] if a seeded one is
     /// not made yet. Outside a seeded rerun, its number.
     pub fn stamp(&self, id: NodeId) -> u32 {
+        noted();
         match &self.seed {
             Some(seed) if id.0 >= seed.lo => seed.stamps.get((id.0 - seed.lo) as usize).copied().unwrap_or(UNMADE),
             _ => id.0,
@@ -809,6 +826,7 @@ impl DependencyGraph {
 
     /// How many vertices were made: the stamp the next one gets.
     pub fn made(&self) -> usize {
+        noted();
         self.seed.as_ref().map_or(self.vertices.len(), |s| s.made as usize)
     }
 
@@ -994,10 +1012,12 @@ impl DependencyGraph {
 
     /// The last line of the construct at `span`, if it ran past its first line.
     pub fn extent(&self, span: Span) -> Option<u32> {
+        noted();
         self.extents.get(&span).copied()
     }
 
     pub fn extents(&self) -> &HashMap<Span, u32> {
+        noted();
         &self.extents
     }
 
@@ -1013,6 +1033,7 @@ impl DependencyGraph {
 
     /// The call read from a file whose expansion last ran `def`.
     pub fn maker(&self, def: NodeId) -> Option<NodeId> {
+        noted();
         self.made_by.get(def)
     }
 
@@ -1218,6 +1239,7 @@ impl DependencyGraph {
 
     /// Whether the graph reached [`DependencyGraph::cap`].
     pub fn full(&self) -> bool {
+        noted();
         self.overflow.is_some()
     }
 
@@ -1250,6 +1272,7 @@ impl DependencyGraph {
 
     /// How often each name was defined so far.
     pub fn definitions(&self) -> impl Iterator<Item = (Sym, u32)> + '_ {
+        noted();
         self.defs_of.iter()
     }
 
@@ -1767,6 +1790,11 @@ impl CallGraph {
             CallEvent::Edge(from, to) => self.add(from, to),
             CallEvent::Clear(s) => self.clear(s),
         }
+    }
+
+    /// Room for the names below `n`: a copy grows no index.
+    pub(crate) fn fit(&mut self, n: usize) {
+        self.index.resize(self.index.len().max(n), Self::NONE);
     }
 
     pub fn node(&mut self, s: Sym) -> usize {

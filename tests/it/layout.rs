@@ -150,7 +150,7 @@ fn overfull_facts_survive_the_cache_encoding() {
     std::fs::write(&main, document).unwrap();
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(document, Some(&main), &cfg);
-    let facts = &analysis.facts.overfull;
+    let facts = &*analysis.facts.overfull;
     assert!(facts.values().any(|o| o.count == 1 && !o.unsure), "{facts:?}");
     let bytes = postcard::to_allocvec(facts).unwrap();
     let back: satex::fixed::HashMap<_, satex::analysis::facts::Overfull> = postcard::from_bytes(&bytes).unwrap();

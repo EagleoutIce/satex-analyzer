@@ -10,10 +10,12 @@ pub(crate) mod markdown;
 pub mod nearest;
 pub mod process;
 pub mod progress;
+pub mod seen;
 pub(crate) mod slot;
 pub(crate) mod stamp;
 pub mod timing;
 pub mod url;
+pub mod work;
 
 /// `count word`, with an `s` unless the count is one ("1 file", "3 files").
 pub fn plural(count: usize, word: &str) -> String {

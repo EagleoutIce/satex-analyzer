@@ -80,6 +80,13 @@ export default [
   { name: 'fz-hyphen', source: `\\documentclass{article}\n\\usepackage[textwidth=5cm]{geometry}\n\\begin{document}\n${Array.from({ length: 14 }, (_, i) => `Sentence ${i} carries several plain words, like river${i} and stone${i}.`).join(' ')}\n\\end{document}\n`, example: 'hello.tex',
     word: { match: '^\\p{L}{2,}-$' }, src: (t, w) => { const m = [...t.matchAll(new RegExp(w.slice(0, -1) + '\\p{L}+', 'gu'))].find((x) => !/(^|\n\s*\n|\\begin\{document\}\s*)$/.test(t.slice(0, x.index))); return m ? m.index + w.length - 1 : -1; }, keys: ['Q'], expect: () => null, contains: [/\p{L}Q\p{L}/u],
     steps: 'a paragraph TeX hyphenates; click the end of a hyphenated word\'s first part ("car-"); type Q: it lands at the break, inside the source word that row\'s end hyphenated (a head ends a row: never the paragraph\'s first word, `Sentence 0`, which the click went to while the same-word count went by the page spelling `Sen-`) (was: refused, "comes from code satex cannot place")' },
+  { kind: 'user', name: 'caret-hyphenated-end', pdf: true, example: 'hello.tex', source: '\\documentclass{article}\n\\begin{document}\n\\noindent\\hsize=60pt\\tolerance=10000 the extraordinary once more it goes on here.\n\\end{document}\n', word: { word: 'once' },
+    do: [{ pdf: 'once', at: 'start' }, { key: 'ArrowLeft' }, { wait: 600 },
+      { js: `(() => { const ws = satexPdfWords(), i = ws.findIndex((v) => v[5] === 'once'), w = ws[i - 1], e = document.querySelector('#play-pdf .pdf-page img'), r = e.getBoundingClientRect(), c = document.querySelector('#play-pdf .pdf-caret').getBoundingClientRect();
+        const k = r.width / (e.naturalWidth * 72 / satexPdfWordIndex().dpi), dx = Math.round(c.left - r.left - w[3] * k), dy = Math.round(c.top - r.top - w[2] * k);
+        return ws[i - 2][5].slice(-1) + ' ' + (Math.max(Math.abs(dx), Math.abs(dy)) <= 2 ? 'behind it' : dx + ',' + dy + ' px off'); })()` }],
+    expect: [{ js: /^- behind it$/ }],
+    steps: 'a word TeX hyphenated over a row\'s end (`extraor-` / `dinary`); click before the word after it, ArrowLeft: the caret stands after its second part (was: at the end of the row above, 330 px off as a build landed)' },
   { kind: 'shift', name: 'compile-shift', source: MARKUP, example: 'hello.tex',
     steps: 'a small doc built once; Compile again: the pages never move while the status and timer change (user report 16:40)' },
   // references typed after their labels (preview wish 4, 2026-11-21): the echo shows the number the run set, never the

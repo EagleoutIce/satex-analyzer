@@ -2,7 +2,7 @@
 //! of the change is read from the source there, tokenized as TeX's mouth tokenizes it.
 
 use crate::fixed::HashMap;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::rc::Rc;
@@ -56,6 +56,12 @@ impl Fix {
 pub struct Sources {
     /// The files asked for since the last [`Sources::read`].
     read: RefCell<Vec<String>>,
+    /// Whether what an answer hangs on is noted ([`Sources::basis`]).
+    pub(super) noting: Cell<bool>,
+    /// The answers the one being made hangs on.
+    pub(super) made: RefCell<Vec<Rc<super::kept::Basis>>>,
+    /// While noting: what reading the texts asked of the disk. The lines read of them say more.
+    pub(super) disk: RefCell<Vec<crate::project::overlay::Read>>,
     /// The buffer opened last: the text a request is about.
     asked: RefCell<Option<String>>,
     texts: RefCell<HashMap<String, Option<Rc<Text>>>>,
@@ -69,12 +75,20 @@ pub struct Sources {
     found: RefCell<HashMap<std::path::PathBuf, Rc<crate::plugins::discovery::Texts>>>,
     cats: RefCell<HashMap<FileId, CatcodeTable>>,
     /// [`Edits::calls`], once per file and kind of load.
-    calls: RefCell<HashMap<(FileId, bool), Calls>>,
+    calls: RefCell<HashMap<(FileId, bool), (Calls, Rc<super::kept::Basis>)>>,
+    /// [`crate::linter::shared::takes_a_name`], once per package: every finding of a rule may plan its load.
+    takes: RefCell<HashMap<String, (bool, Rc<super::kept::Basis>)>>,
 }
 
 /// A file a rule asked for, its text then (`None`: not there), and what the rule read of it.
 #[derive(Clone)]
 pub struct Read(String, Option<(Rc<Text>, Rc<Reads>)>);
+
+impl Read {
+    pub(super) fn path(&self) -> &str {
+        &self.0
+    }
+}
 
 impl Sources {
     /// `text` as the open buffer of `path`: what edits to the file are planned against, editable where it lies.
@@ -87,7 +101,16 @@ impl Sources {
     pub fn get(&self, path: &str) -> Option<Rc<Text>> {
         let known = self.texts.borrow().get(path).cloned();
         let text = known.unwrap_or_else(|| {
-            let text = crate::project::overlay::read_to_string(Path::new(path)).ok().map(|t| Rc::new(Text::new(t)));
+            let read = || crate::project::overlay::read_to_string(Path::new(path)).ok();
+            let text = match self.noting.get() {
+                true => {
+                    let (text, disk) = crate::project::overlay::held(read);
+                    self.disk.borrow_mut().extend(disk);
+                    text
+                }
+                false => read(),
+            };
+            let text = text.map(|t| Rc::new(Text::new(t)));
             self.texts.borrow_mut().insert(path.to_string(), text.clone());
             text
         });
@@ -187,6 +210,7 @@ impl Sources {
 /// A file a fix may change: one of the project's, beside or below the main file, not in the TeX installation.
 /// No literate source: a fix there would change every file docstrip makes of it.
 pub fn editable(analysis: &Analysis, path: &str) -> bool {
+    crate::util::work::did("editable");
     let path = Path::new(path);
     if crate::project::literate::Literate::of(path).is_some() {
         return false;
@@ -641,7 +665,20 @@ impl<'a> Edits<'a> {
     /// ([`crate::linter::shared::takes_a_name`]).
     pub fn ensure_package(&self, package: &str) -> Option<Vec<Edit>> {
         let load = self.load("usepackage", &[package], "")?;
-        (load.is_empty() || !crate::linter::shared::takes_a_name(self.analysis, package)).then_some(load)
+        if load.is_empty() {
+            return Some(load);
+        }
+        let known = self.sources.takes.borrow().get(package).cloned();
+        let (takes, basis) = known.unwrap_or_else(|| {
+            let ask = || crate::linter::shared::takes_a_name(self.analysis, package);
+            let made = self.sources.basis(ask);
+            if !crate::linter::shared::planning() {
+                self.sources.takes.borrow_mut().insert(package.to_string(), made.clone());
+            }
+            made
+        });
+        self.sources.hang(&basis);
+        (!takes).then_some(load)
     }
 
     /// The one planner of package and library loads: the edits that make the run load `items` by `\\cmd`
@@ -725,13 +762,13 @@ impl<'a> Edits<'a> {
             .filter_map(|file| {
                 let (path, text) = self.text(file)?;
                 let known = self.sources.calls.borrow().get(&(file, cmd == "usepackage")).cloned();
-                // found by an earlier rule or not, they hang on the text up to `\begin{document}`
-                text.body();
-                Some(known.unwrap_or_else(|| {
-                    let found = Rc::new(self.calls(file, &path, &text, kinds));
-                    self.sources.calls.borrow_mut().insert((file, cmd == "usepackage"), found.clone());
-                    found
-                }))
+                let (found, basis) = known.unwrap_or_else(|| {
+                    let made = self.sources.basis(|| Rc::new(self.calls(file, &path, &text, kinds)));
+                    self.sources.calls.borrow_mut().insert((file, cmd == "usepackage"), made.clone());
+                    made
+                });
+                self.sources.hang(&basis);
+                Some(found)
             })
             .collect();
         calls.push(Rc::new(self.asked_calls(kinds)));

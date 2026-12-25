@@ -1,5 +1,5 @@
 use crate::fixed::{HashMap, HashSet};
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::analysis::facts::{Load, Occurrence, Rest};
@@ -7,6 +7,7 @@ use crate::analysis::graph::ControlDep;
 use crate::analysis::machine::{Analysis, Recursion};
 use crate::engine::builtins::{OccKind, Primitive};
 use crate::engine::tex::{FileId, Span, Sym};
+use crate::linter::kept::Once;
 
 /// Whether the author can write `name` as a command: its characters are letters in the document (catcode 11),
 /// or it is one character (`\\,`). `@`, `_` and `:` (`\\reserved@a`, expl3's `\\l__foo_tl`) are letters only in
@@ -364,36 +365,52 @@ impl Names {
     }
 }
 
+/// An answer and what it hangs on ([`Index::derived`]).
+pub(super) type Derived = (std::rc::Rc<dyn std::any::Any>, std::rc::Rc<super::kept::Basis>);
+/// [`Derived`] by type and key.
+pub(super) type Shared = HashMap<(std::any::TypeId, String), Derived>;
+
 /// Maps the rules would each rebuild over the fact list: built once per lint run and shared via
 /// [`crate::linter::Report`], lazily where a map costs more than its users.
 pub struct Index<'a> {
     analysis: &'a Analysis,
+    sources: &'a super::fix::Sources,
     /// Leftmost column of a load on each line it stands on.
     load_col: HashMap<(FileId, u32), u32>,
-    expanded: OnceCell<Names>,
-    first_loads: OnceCell<HashMap<&'a str, (Vec<String>, Span)>>,
-    definition_order: OnceCell<HashMap<Sym, Span>>,
-    labels: OnceCell<BTreeMap<&'a str, &'a Occurrence>>,
-    label_counters: OnceCell<crate::linter::numbering::LabelCounters<'a>>,
-    bodies: OnceCell<HashSet<Span>>,
-    document_start: OnceCell<Option<Span>>,
-    recursion: OnceCell<Vec<Recursion>>,
-    load_spans: OnceCell<HashSet<Span>>,
-    error_spans: OnceCell<HashMap<Span, Span>>,
-    unsure: OnceCell<HashMap<Span, Option<Unsure>>>,
-    sites: OnceCell<Sites>,
+    expanded: Once<Names>,
+    first_loads: Once<HashMap<&'a str, (Vec<String>, Span)>>,
+    definition_order: Once<HashMap<Sym, Span>>,
+    labels: Once<BTreeMap<&'a str, &'a Occurrence>>,
+    label_counters: Once<crate::linter::numbering::LabelCounters<'a>>,
+    bodies: Once<HashSet<Span>>,
+    document_start: Once<Option<Span>>,
+    recursion: Once<Vec<Recursion>>,
+    load_spans: Once<HashSet<Span>>,
+    error_spans: Once<HashMap<Span, Span>>,
+    unsure: Once<HashMap<Span, Option<Unsure>>>,
+    sites: Once<Sites>,
     origins: RefCell<Vec<Option<bool>>>,
-    live: OnceCell<Vec<bool>>,
-    looked: OnceCell<HashSet<crate::engine::env::NodeId>>,
-    objects: OnceCell<Vec<(Span, Span, &'static str)>>,
+    live: Once<Vec<bool>>,
+    looked: Once<HashSet<crate::engine::env::NodeId>>,
+    objects: Once<Vec<(Span, Span, &'static str)>>,
     /// The `.bib` databases and the style's model, for the rules on them.
-    pub(crate) bib: OnceCell<crate::linter::bibdb::Bib>,
+    pub(crate) bib: Once<crate::linter::bibdb::Bib>,
     /// What rules read off the whole run and more than one asks for ([`Index::derived`]), by type and key.
-    derived: RefCell<HashMap<(std::any::TypeId, String), std::rc::Rc<dyn std::any::Any>>>,
+    pub(super) derived: RefCell<Shared>,
+    /// The last lint: what it read off the run stands like its findings.
+    last: Option<&'a super::kept::Last<'a>>,
 }
 
 impl<'a> Index<'a> {
-    pub fn of(analysis: &'a Analysis) -> Index<'a> {
+    pub fn of(analysis: &'a Analysis, sources: &'a super::fix::Sources) -> Index<'a> {
+        Index::after(analysis, sources, None)
+    }
+
+    pub(super) fn after(
+        analysis: &'a Analysis,
+        sources: &'a super::fix::Sources,
+        last: Option<&'a super::kept::Last<'a>>,
+    ) -> Index<'a> {
         let mut load_col: HashMap<(FileId, u32), u32> = HashMap::default();
         for load in &analysis.facts.loads {
             load_col
@@ -403,25 +420,27 @@ impl<'a> Index<'a> {
         }
         Index {
             analysis,
+            sources,
             load_col,
-            expanded: OnceCell::new(),
-            first_loads: OnceCell::new(),
-            definition_order: OnceCell::new(),
-            labels: OnceCell::new(),
-            label_counters: OnceCell::new(),
-            bodies: OnceCell::new(),
-            document_start: OnceCell::new(),
-            recursion: OnceCell::new(),
-            load_spans: OnceCell::new(),
-            error_spans: OnceCell::new(),
-            unsure: OnceCell::new(),
-            sites: OnceCell::new(),
+            expanded: Once::default(),
+            first_loads: Once::default(),
+            definition_order: Once::default(),
+            labels: Once::default(),
+            label_counters: Once::default(),
+            bodies: Once::default(),
+            document_start: Once::default(),
+            recursion: Once::default(),
+            load_spans: Once::default(),
+            error_spans: Once::default(),
+            unsure: Once::default(),
+            sites: Once::default(),
             origins: RefCell::new(vec![None; analysis.files.len()]),
-            live: OnceCell::new(),
-            looked: OnceCell::new(),
-            objects: OnceCell::new(),
-            bib: OnceCell::new(),
+            live: Once::default(),
+            looked: Once::default(),
+            objects: Once::default(),
+            bib: Once::default(),
             derived: RefCell::default(),
+            last,
         }
     }
 
@@ -430,14 +449,18 @@ impl<'a> Index<'a> {
     /// each rule that made its own paid for the whole document again.
     pub fn derived<T: 'static>(&self, key: &str, make: impl FnOnce() -> T) -> std::rc::Rc<T> {
         let id = (std::any::TypeId::of::<T>(), key.to_string());
-        if let Some(found) = self.derived.borrow().get(&id) {
+        if let Some((found, basis)) = self.derived.borrow().get(&id) {
+            self.sources.hang(basis);
             return found.clone().downcast().expect("stored under its type");
         }
         // `make` may ask for another derivation: no borrow is held meanwhile
-        let made = std::rc::Rc::new(make());
-        let kept: std::rc::Rc<dyn std::any::Any> = made.clone();
-        self.derived.borrow_mut().insert(id, kept);
-        made
+        let (made, basis) = self.last.and_then(|last| last.shared(&id)).unwrap_or_else(|| {
+            let (made, basis) = self.sources.basis(|| std::rc::Rc::new(make()));
+            (made, basis)
+        });
+        self.sources.hang(&basis);
+        self.derived.borrow_mut().insert(id, (made.clone(), basis));
+        made.downcast().expect("stored under its type")
     }
 
     /// [`crate::queries::xref::Kin`] of `listed`, once per list.
@@ -461,11 +484,11 @@ impl<'a> Index<'a> {
 
     /// Every name the run expanded.
     pub fn expanded(&self) -> &Names {
-        self.expanded.get_or_init(|| Names::of(self.analysis.facts.expansions.iter().map(|e| e.name)))
+        self.expanded.get_or_init(self.sources, || Names::of(self.analysis.facts.expansions.iter().map(|e| e.name)))
     }
 
     pub fn first_loads(&self) -> &HashMap<&'a str, (Vec<String>, Span)> {
-        self.first_loads.get_or_init(|| first_loads(self.analysis))
+        self.first_loads.get_or_init(self.sources, || first_loads(self.analysis))
     }
 
     /// Each package load after that package's first, with the options the
@@ -482,21 +505,21 @@ impl<'a> Index<'a> {
     }
 
     pub fn definition_order(&self) -> &HashMap<Sym, Span> {
-        self.definition_order.get_or_init(|| definition_order(self.analysis))
+        self.definition_order.get_or_init(self.sources, || definition_order(self.analysis))
     }
 
     pub fn labels(&self) -> &BTreeMap<&'a str, &'a Occurrence> {
-        self.labels.get_or_init(|| labels(self.analysis))
+        self.labels.get_or_init(self.sources, || labels(self.analysis))
     }
 
     /// The counter each label was set after.
     pub(crate) fn label_counters(&self) -> &crate::linter::numbering::LabelCounters<'a> {
-        self.label_counters.get_or_init(|| crate::linter::numbering::LabelCounters::of(self.analysis))
+        self.label_counters.get_or_init(self.sources, || crate::linter::numbering::LabelCounters::of(self.analysis))
     }
 
     /// The places of every token of the document's own macro bodies.
     pub fn bodies(&self) -> &HashSet<Span> {
-        self.bodies.get_or_init(|| {
+        self.bodies.get_or_init(self.sources, || {
             let defs = self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file));
             defs.filter_map(|d| d.mac.as_ref()).flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
         })
@@ -542,13 +565,13 @@ impl<'a> Index<'a> {
     }
 
     pub fn document_start(&self) -> Option<Span> {
-        *self.document_start.get_or_init(|| document_start(self.analysis))
+        *self.document_start.get_or_init(self.sources, || document_start(self.analysis))
     }
 
     /// The outermost table or figure around `span`, as `table@line:col`:
     /// findings on one object share it.
     pub fn group(&self, span: Span) -> Option<String> {
-        let objects = self.objects.get_or_init(|| objects(self.analysis));
+        let objects = self.objects.get_or_init(self.sources, || objects(self.analysis));
         let (begin, _, kind) = objects.iter().find(|(b, e, _)| b.file == span.file && (*b..=*e).contains(&span))?;
         Some(format!("{kind}@{}:{}", begin.line, begin.col))
     }
@@ -556,16 +579,16 @@ impl<'a> Index<'a> {
     /// [`Analysis::recursion`] runs two strongly-connected-component passes
     /// over the call graph, and several rules want the same answer.
     pub fn recursion(&self) -> &[Recursion] {
-        self.recursion.get_or_init(|| self.analysis.recursion())
+        self.recursion.get_or_init(self.sources, || self.analysis.recursion())
     }
 
     pub fn load_spans(&self) -> &HashSet<Span> {
-        self.load_spans.get_or_init(|| self.analysis.facts.loads.iter().map(|l| l.span).collect())
+        self.load_spans.get_or_init(self.sources, || self.analysis.facts.loads.iter().map(|l| l.span).collect())
     }
 
     /// The places of errors, and of the macro body commands they came from, each with the place it is reported at.
     pub fn error_spans(&self) -> &HashMap<Span, Span> {
-        self.error_spans.get_or_init(|| {
+        self.error_spans.get_or_init(self.sources, || {
             let errors = self.analysis.facts.occurrences.iter().filter(|o| is_error(self.analysis, o));
             let mut places: HashMap<Span, Span> = HashMap::default();
             for o in errors {
@@ -633,7 +656,7 @@ impl<'a> Index<'a> {
             }
             at
         };
-        self.unsure.get_or_init(build).get(&span)?.as_ref()
+        self.unsure.get_or_init(self.sources, build).get(&span)?.as_ref()
     }
 
     /// Whether `file` is the document's own ([`Analysis::project_file`], which compares
@@ -656,7 +679,7 @@ impl<'a> Index<'a> {
 
     /// Whether what `def` made may be read: its graph vertex is live.
     pub fn used_definition(&self, def: &crate::analysis::facts::Definition) -> bool {
-        let live = self.live.get_or_init(|| live_vertices(self));
+        let live = self.live.get_or_init(self.sources, || live_vertices(self));
         live.get(def.node.index()).copied().unwrap_or(true)
     }
 
@@ -664,7 +687,7 @@ impl<'a> Index<'a> {
     pub fn looked_at(&self, def: &crate::analysis::facts::Definition) -> bool {
         use crate::analysis::graph::{EdgeKind, VertexTag};
         let graph = &self.analysis.graph;
-        let read = self.looked.get_or_init(|| {
+        let read = self.looked.get_or_init(self.sources, || {
             let uses = (0..graph.len()).map(crate::engine::env::NodeId::at);
             let uses = uses.filter(|&v| graph.vertex(v).is_some_and(|v| v.tag == VertexTag::Use));
             let reads = uses.flat_map(|v| graph.outgoing(v)).filter(|(_, kind)| kind.intersects(EdgeKind::READS));
@@ -677,7 +700,7 @@ impl<'a> Index<'a> {
     /// `def` that name's implementation rather than a definition of its own:
     /// `\newcommand` writes both `\fe` and its `\\fe`.
     pub fn implements_sibling(&self, def: &crate::analysis::facts::Definition) -> bool {
-        let sites = self.sites.get_or_init(|| Sites::of(self.analysis));
+        let sites = self.sites.get_or_init(self.sources, || Sites::of(self.analysis));
         sites.group(def.span, def.by).any(|i| {
             let other = &self.analysis.facts.defs[i];
             other.name != def.name
@@ -968,7 +991,10 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
         }
     }
     let run = || crate::analyze(&text, None, &settings);
-    let probed = crate::caches::document::once(&text, roots, &settings, run, |run| judge(run, &loads));
+    let probed = trial_once(&text, roots, &settings, run, |run| judge(run, &loads));
+    if probed.timed || probed.missing {
+        crate::util::seen::note(crate::util::seen::OPEN);
+    }
     if let Some(why) = &probed.cut {
         let what = match call {
             _ if !own.is_empty() => format!("whether `{package}` leaves the document's own names"),
@@ -1001,6 +1027,23 @@ fn loads(with: &[String], package: &str) -> Vec<String> {
 fn trial(class: &str, loads: &[String], own: &str, call: &str) -> String {
     let loads: String = loads.iter().map(|p| format!("\\usepackage{{{p}}}\n")).collect();
     format!("\\documentclass{{{class}}}\n{loads}{own}\\begin{{document}}\n{call}\n\\end{{document}}\n")
+}
+
+/// [`crate::caches::document::once`] for a trial: one the clock stopped says nothing to keep, yet stands for this
+/// process. Each asker ran it again, three times the clock's limit in one lint.
+fn trial_once(
+    text: &str,
+    roots: &[std::path::PathBuf],
+    settings: &crate::project::config::Config,
+    run: impl FnOnce() -> Analysis,
+    judge: impl FnOnce(&Analysis) -> (Probed, bool),
+) -> Probed {
+    let probed = crate::caches::document::once(text, roots, settings, run, judge);
+    // one stopped as unwanted was not tried at all
+    if probed.timed && !crate::analysis::probe::unwanted() {
+        crate::caches::document::remember(text, roots, settings, &probed);
+    }
+    probed
 }
 
 /// What the run of a [`trial`] of `loads` says, and whether another may take its word. The names are the last load's.
@@ -1062,6 +1105,7 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
 impl Probed {
     /// The answer to a trial not made yet: a search it is asked in ends.
     fn open() -> Probed {
+        crate::util::seen::note(crate::util::seen::OPEN);
         let (own, made) = Default::default();
         Probed { clean: false, absent: true, timed: true, missing: false, own, made, cut: None }
     }
@@ -1091,6 +1135,11 @@ thread_local!(static LEFT: std::cell::Cell<u64> = const { std::cell::Cell::new(0
 /// guess, and stands open.
 pub(crate) fn left() -> u64 {
     LEFT.get()
+}
+
+/// Whether an ask made now only plans trials ([`ahead`]): the next one may find them answered.
+pub(crate) fn planning() -> bool {
+    OPEN.with_borrow(|plan| !matches!(plan, Plan::Off))
 }
 
 /// Plans no more when it goes, as when an ask unwinds.
@@ -1180,7 +1229,7 @@ fn trials(
             // states held beside the run weigh on `limits.memory`: a cut here may be none alone
             (probed.clone(), keep && (calls.len() == 1 || probed.cut.is_none()))
         };
-        crate::caches::document::once(&text, roots, settings, run, judge);
+        trial_once(&text, roots, settings, run, judge);
     }
 }
 
@@ -1197,9 +1246,15 @@ pub fn provider(analysis: &Analysis, name: &str) -> Option<String> {
 /// the run's class that loads it and makes the call reaches `\end{document}` with no certain error,
 /// TeX's verdict on the package's real code (graphics' `\includegraphics[width=1cm]{x}` reads to the
 /// end for `[llx,lly]`'s comma). `with`: the packages the same write loads for the call's other names.
+///
+/// A package of the name's own that defines it (`multirow` for `\multirow`) is taken untried: a trial of a whole
+/// table fails for faults of the table, and a package that merely loads it, stopped by the clock, would win.
 pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]) -> Option<String> {
     let tries = analysis.settings.limits.provider_probes as usize;
     let first = provider(analysis, name);
+    if first.as_deref() == Some(name) {
+        return first;
+    }
     let others =
         exports(analysis)?.candidates(name).into_iter().filter_map(|f| f.strip_suffix(".sty").map(str::to_string));
     // The usual provider first: the others are tried only when the call fails under it.
@@ -1262,6 +1317,7 @@ pub fn fits(analysis: &Analysis, package: &str, call: &str, math: bool) -> bool 
 /// which LaTeX refuses or the package loses. A trial with the names made in the preamble says so: a package may give a
 /// name only where it is free (siunitx' `\\ms`, at `\\begin{document}`).
 pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
+    analysis.timings.made("names a package takes");
     let facts = &analysis.facts;
     let made = |d: &&crate::analysis::facts::Definition| {
         d.package.is_none() && d.spelled && !d.redefines && guard(analysis.interner.name(d.by)) != Guard::Keeps
@@ -1577,6 +1633,8 @@ type NameIndex = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::caches
 fn index(analysis: &Analysis) -> (NameIndex, std::sync::Arc<Vec<String>>) {
     type Held = (u64, std::sync::Arc<Vec<String>>, NameIndex);
     static INDEX: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
+    // a thread may still build it, and the trees it is of change: no answer made of it is kept
+    crate::util::seen::note(crate::util::seen::OPEN);
     let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
     let mine = run_definers(analysis);
     let mut held = crate::util::lock(&INDEX);
@@ -1806,6 +1864,23 @@ mod readable_tests {
 
 #[cfg(test)]
 mod probe_tests {
+    /// Intuition: a trial is made once a process, whatever stopped it. Bug pinned: one the clock stopped was kept by
+    /// nobody, so every asker of a lint ran it again.
+    #[test]
+    fn a_trial_the_clock_stopped_is_made_once() {
+        let cfg = crate::project::config::Config::default();
+        let (text, mut runs) = ("% a trial the clock stops\n\\bye\n", 0);
+        for _ in 0..3 {
+            let run = || {
+                runs += 1;
+                crate::analyze(text, None, &cfg)
+            };
+            let probed = super::trial_once(text, &[], &cfg, run, |_| (super::Probed::open(), false));
+            assert!(probed.timed);
+        }
+        assert_eq!(runs, 1);
+    }
+
     /// A probe is bounded by `limits.provider_steps`, the same on every machine: past them the package does not
     /// take the call, under any load. Pins a wall-clock budget (`probe_seconds`) that let a loaded machine change
     /// the answer, which the memo then kept.

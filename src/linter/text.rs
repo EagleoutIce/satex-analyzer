@@ -17,6 +17,7 @@ use crate::engine::mode::Modes;
 use crate::engine::tex::{FileId, Span};
 use crate::linter::Severity;
 use crate::linter::fix::{Applicability, Edit, Pos, Sources};
+use crate::linter::kept::Once;
 use crate::queries::query::{Ligatures, Set};
 
 /// The punctuation the typographic rules follow, as chktex lists it.
@@ -49,14 +50,22 @@ pub struct View<'a> {
     at_span: OnceCell<HashMap<Span, usize>>,
     analysis: &'a Analysis,
     /// What each font state of the run makes of its slots. Built on first use.
-    glyphs: OnceCell<crate::queries::query::Glyphs<'a>>,
+    glyphs: Once<crate::queries::query::Glyphs<'a>>,
     ligatures: std::cell::RefCell<Ligatures<'a>>,
+    sources: &'a Sources,
+    /// What it was built of.
+    pub(super) basis: std::rc::Rc<super::kept::Basis>,
 }
 
 impl<'a> View<'a> {
     /// The characters a *document* set. Packages, classes and literate sources
     /// are code, so their view is empty and prose rules stay silent.
-    pub fn of(analysis: &'a Analysis, sources: &Sources) -> View<'a> {
+    pub fn of(analysis: &'a Analysis, sources: &'a Sources) -> View<'a> {
+        let (view, basis) = sources.basis(|| View::build(analysis, sources));
+        View { basis, ..view }
+    }
+
+    fn build(analysis: &'a Analysis, sources: &'a Sources) -> View<'a> {
         thread_local! {
             /// One per thread, never freed.
             static NOTHING: &'static crate::analysis::facts::Text = Box::leak(Box::default());
@@ -93,8 +102,10 @@ impl<'a> View<'a> {
             expansions: &analysis.facts.expansions,
             at_span: OnceCell::new(),
             analysis,
-            glyphs: OnceCell::new(),
+            glyphs: Once::default(),
             ligatures: Ligatures::of(analysis).into(),
+            sources,
+            basis: Default::default(),
         }
     }
 
@@ -321,6 +332,8 @@ impl<'a> View<'a> {
     /// Whether the font joins the character with the one before or after it into another
     /// (tex.web § 1035): `,,` is `„` in T1, `` !` `` is `¡`.
     pub fn in_ligature(&self, index: usize) -> bool {
+        // the fonts met before are not read again
+        crate::util::seen::note(crate::util::seen::OPEN);
         let mut fonts = self.ligatures.borrow_mut();
         let mut pair = |a: usize, b: usize| {
             let (Some(x), Some(y)) = (self.char_at(a), self.char_at(b).filter(|_| self.joined(b))) else {
@@ -396,7 +409,7 @@ impl<'a> View<'a> {
     /// The characters of `range` as the reader sees them: each slot of an 8-bit font read through the encoding the
     /// run loaded for it (T1 slot 255 is `ß`, not Latin-1 `ÿ`). For messages; matching works on [`View::chars`].
     pub fn shown(&self, range: std::ops::Range<usize>) -> String {
-        let glyphs = self.glyphs.get_or_init(|| crate::queries::query::Glyphs::of(self.analysis));
+        let glyphs = self.glyphs.get_or_init(self.sources, || crate::queries::query::Glyphs::of(self.analysis));
         range
             .filter_map(|i| {
                 let (state, c) = (self.spot(i)?.font_state, self.char_at(i)?);

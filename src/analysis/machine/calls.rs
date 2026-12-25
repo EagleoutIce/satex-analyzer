@@ -541,7 +541,7 @@ type Calling = (Sym, Box<[Sym]>, Box<[Sym]>);
 /// site, so it is read again instead of looked up ([`Machine::met_fact`]). And [`Memo::wrote`],
 /// once asked (0: not yet). A copy starts anew.
 #[derive(Debug, Default)]
-struct Met(std::cell::OnceCell<Box<[std::cell::Cell<u32>]>>, std::cell::Cell<u64>);
+struct Met(std::cell::OnceCell<Box<[std::cell::Cell<u32>]>>, std::cell::Cell<u64>, std::cell::OnceCell<Spots>);
 
 impl Clone for Met {
     fn clone(&self) -> Self {
@@ -550,7 +550,7 @@ impl Clone for Met {
 }
 
 /// A set of places, sorted: a bit per line turns most questions away unsearched.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Spots {
     lines: u64,
     at: Vec<Span>,
@@ -658,10 +658,86 @@ impl Memo {
         if Part::read_alike(now, own.as_ref(), *value) { self.steps } else { other().map_or(self.steps, |m| m.2) }
     }
 
+    /// Where a call of `code` on `args` in `env` has the tokens its run met or wrote; empty where all stand as they did.
+    fn places(
+        &self,
+        env: &crate::engine::env::Env,
+        args: &[Vec<Token>],
+        code: &crate::engine::tex::MacroDef,
+    ) -> Option<Places> {
+        let mut places = self.wrote_at(env, args)?;
+        self.met_at(env, args, code, &mut places).then_some(places)
+    }
+
+    /// Adds where a call has the tokens its run met or wrote, that an argument or a read holds from another place now:
+    /// one text a package gives two names stands at two places. `false` where two places hold one of them.
+    fn met_at(
+        &self,
+        env: &crate::engine::env::Env,
+        args: &[Vec<Token>],
+        code: &crate::engine::tex::MacroDef,
+        places: &mut Places,
+    ) -> bool {
+        let texts = || {
+            self.reads.iter().enumerate().filter_map(|(i, (sym, value, own))| {
+                let (own, now) = (own.as_deref()?, env.peek(*sym)?);
+                let more = self.more.iter().filter(move |m| m.0 as usize == i).filter_map(|m| m.1.as_deref());
+                let was = std::iter::once(own).chain(more);
+                Some((was, now, *value))
+            })
+        };
+        let spans = || self.args.iter().flatten().zip(args.iter().flatten()).map(|(a, b)| (a.span, b.span));
+        let mut moved: Vec<(Span, Span)> = spans().filter(|(a, b)| a != b).collect();
+        for (mut was, now, value) in texts() {
+            if was.clone().any(|b| one_text(b, now)) {
+                continue;
+            }
+            let Some(was) = was.find(|b| crate::engine::env::same_part(Some(now), Some(b), value)) else { continue };
+            stands_at(was, now, value, &mut |a, b| {
+                if a != b {
+                    moved.push((a, b));
+                }
+                true
+            });
+        }
+        if !moved.is_empty() {
+            let met = self.met.2.get_or_init(|| self.met_or_wrote());
+            moved.retain(|(a, _)| met.has(a) && !places.contains_key(a));
+        }
+        if moved.is_empty() {
+            return true;
+        }
+        let from = Spots::of(moved.iter().map(|m| m.0));
+        let mut put = |was: Span, now: Span| !from.has(&was) || *places.entry(was).or_insert(now) == now;
+        moved.into_iter().all(|(a, b)| put(a, b))
+            && code.replacement_text.iter().all(|t| put(t.span, t.span))
+            && spans().all(|(a, b)| put(a, b))
+            && texts().all(|(mut was, now, value)| {
+                let Some(was) = was.find(|b| crate::engine::env::same_part(Some(now), Some(b), value)) else {
+                    return true;
+                };
+                stands_at(was, now, value, &mut put)
+            })
+            // Said at its own place, a thing was said by the run's call and not by another.
+            && !self.said().iter().any(|s| matches!(s, SaidAgain::Occurrence(.., Some(at)) if from.has(at)))
+    }
+
+    /// Where the tokens stand that its run met, wrote or left to read.
+    fn met_or_wrote(&self) -> Spots {
+        let mut at: Vec<Span> = Vec::new();
+        at.extend(self.uses.iter().filter_map(|(u, _)| match *u {
+            Use::Expansion(at, ..) | Use::Type(at, _) | Use::Slot(at, _) => Some(at),
+            Use::Definition(..) | Use::Call(..) => None,
+        }));
+        self.writes.iter().for_each(|w| at.extend(spans_of(&w.1)));
+        at.extend(self.rest.iter().flat_map(|r| r.1.iter()).chain(self.after()).map(|t| t.span));
+        Spots::of(at)
+    }
+
     /// Where a call on `args` in `env` has the user's tokens the run wrote ([`Memo::carried_spans`]).
     /// An argument or read with the run's text holds its tokens. `None` where two places hold one
     /// text: no run here would say which one it wrote.
-    fn places(&self, env: &crate::engine::env::Env, args: &[Vec<Token>]) -> Option<Places> {
+    fn wrote_at(&self, env: &crate::engine::env::Env, args: &[Vec<Token>]) -> Option<Places> {
         let mut places = Places::default();
         if self.carried_spans.is_empty()
             || stay(&self.args, args)
@@ -871,6 +947,17 @@ fn uses_alike(e: &Memo, n: &Memo) -> bool {
 /// than `values` values. A guard over two differing reads would admit pairs neither run met.
 fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<Memo> {
     use crate::engine::env::same_part;
+    // Every part of an effect is compared below or named here: one left out was replayed for a run that had another.
+    #[rustfmt::skip]
+    let Memo {
+        args: _, stand: _, end: _, ops: _, kinds: _, logged: _, told: _, uses: _, names: _, writes: _, opens: _,
+        boxes: _, breaks: _, texts: _, calling: _, nest: _, vars: _, rest: _, approximated: _, minted: _, carried: _,
+        foreign: _, colors: _, edges: _, carried_spans: _, pinned: _, fixed: _, sites: _,
+        // Widened: which run's value a read holds tells its steps ([`Memo::stood`]).
+        reads: _, more: _, steps: _,
+        // Its use here, no part of the effect.
+        hits: _, met: _, held: _,
+    } = e;
     // The prints first: a key's variants mostly write and read the same names, and comparing
     // equal texts costs their length.
     let part = |a: &Option<Part>, b: &Option<Part>, value| {
@@ -892,6 +979,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         s == t
             && g == h
             && same_part(Some(b), Some(c), true)
+            && stands_at(b, c, true, &mut |x, y| x == y)
             && (b.global, &b.defs, &b.may) == (c.global, &c.defs, &c.may)
     });
     if !same_writes {
@@ -925,7 +1013,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         && e.colors == n.colors
         && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
-        && e.opens == n.opens
+        && (&e.opens, &e.boxes) == (&n.opens, &n.boxes)
         && e.calling == n.calling
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
@@ -1308,6 +1396,31 @@ fn spans_of(b: &Binding) -> Vec<Span> {
         false
     });
     out
+}
+
+/// Asks `at` where each token of `was` stands and where `now`, the same part of a binding, has it: whether all agree.
+fn stands_at(was: &Binding, now: &Binding, value: bool, at: &mut impl FnMut(Span, Span) -> bool) -> bool {
+    use crate::engine::value::Value;
+    fn tokens(a: &[Token], b: &[Token], at: &mut impl FnMut(Span, Span) -> bool) -> bool {
+        a.iter().zip(b).all(|(a, b)| at(a.span, b.span))
+    }
+    fn held(a: &Value, b: &Value, at: &mut impl FnMut(Span, Span) -> bool) -> bool {
+        match (a, b) {
+            (Value::Toks(a), Value::Toks(b)) => tokens(a, b, at),
+            (Value::OneOf(a), Value::OneOf(b)) => a.iter().zip(b.iter()).all(|(a, b)| held(a, b, at)),
+            _ => true,
+        }
+    }
+    let mut text = |a: &Meaning, b: &Meaning| match (a.as_macro(), b.as_macro()) {
+        (Some(a), Some(b)) => tokens(&a.replacement_text, &b.replacement_text, at),
+        _ => true,
+    };
+    // The meanings a name may have stand in no order.
+    let may = || was.may.iter().flat_map(|m| m.iter());
+    let same = |m: &Meaning| now.may.iter().flat_map(|q| q.iter()).find(|q| *q == m);
+    text(&was.meaning, &now.meaning)
+        && may().all(|m| same(m).is_none_or(|q| text(m, q)))
+        && (!value || held(&was.value, &now.value, at))
 }
 
 /// Whether `a` and `b` hold one text, by allocation, and no other.
@@ -3350,7 +3463,13 @@ impl Machine<'_> {
     /// whose reads print as the state's now where the variants part is compared ([`Sieve`]); the
     /// one used last is compared outright: the comparison stops at the first read that differs.
     /// `stand` is taken when first needed. Also where the call has the tokens it wrote.
-    fn native_memo(&mut self, key: u64, args: &[Vec<Token>], call: NodeId) -> Option<(Rc<Memo>, Places)> {
+    fn native_memo(
+        &mut self,
+        key: u64,
+        code: &crate::engine::tex::MacroDef,
+        args: &[Vec<Token>],
+        call: NodeId,
+    ) -> Option<(Rc<Memo>, Places)> {
         let stand = &std::cell::OnceCell::new();
         let places = &Default::default();
         let reader = self.out.graph.reader.unwrap_or(call);
@@ -3372,7 +3491,7 @@ impl Machine<'_> {
         self.memo_stats[MemoStat::Lookups as usize] += 1;
         self.memo_stats[MemoStat::Variants as usize] += kept.len() as u64;
         let (last, rest) = kept.split_last()?;
-        let at = if self.stands(last, args, stand, one, places) {
+        let at = if self.stands(last, code, args, stand, one, places) {
             rest.len()
         } else if rest.is_empty() {
             return None;
@@ -3386,8 +3505,9 @@ impl Machine<'_> {
                 let closes = m.rest.as_ref().is_some_and(|r| r.0.is_some());
                 m.stand.fits(stand.get_or_init(|| self.stand()), closes, m.end)
             };
-            rest.iter()
-                .rposition(|m| fits.contains(&Rc::as_ptr(m)) && alike(m) && self.stands(m, args, stand, one, places))?
+            rest.iter().rposition(|m| {
+                fits.contains(&Rc::as_ptr(m)) && alike(m) && self.stands(m, code, args, stand, one, places)
+            })?
         };
         let mut memo = kept[at].clone();
         if memo.carried {
@@ -3986,7 +4106,7 @@ impl Machine<'_> {
             self.memo_refused_at(key, self.limits.call_memo_dry / 2);
             return false;
         }
-        let memo = self.native_memo(key, args, call.1);
+        let memo = self.native_memo(key, code, args, call.1);
         // A lookup that stands is what the records are for: the probing starts over. Counted for the
         // definition and for these arguments, the latter from their first miss on, while there is room.
         let room = self.memo_codes.len() < self.limits.call_memo_entries as usize;
@@ -4151,8 +4271,12 @@ impl Machine<'_> {
         for t in memo.after() {
             self.env.save_after(Token { span: places.get(&t.span).copied().unwrap_or(t.span), ..*t });
         }
-        // The rest first, as the run had it left to read when it closed the group: a recorded
-        // run around this one that ends at that close keeps it ([`Self::note_group_closed`]).
+        // All the run did stands before its group closes: a recorded run around this one that ends at that close
+        // keeps what this one added ([`Self::note_group_closed`]). So its rest too, as it was left to read there.
+        self.approximated |= memo.approximated;
+        self.mints += u64::from(memo.minted);
+        self.out.call_memo[1] += 1;
+        self.out.call_memo[2] += steps;
         if let Some((token, rest, left)) = &memo.rest {
             let rest = if places.is_empty() { rest.clone() } else { moved_tokens(rest, &places) };
             self.push_left(rest, left, &places, call.1);
@@ -4160,15 +4284,11 @@ impl Machine<'_> {
                 self.close_group(crate::engine::env::GroupKind::SemiSimple, *token);
             }
         }
-        self.approximated |= memo.approximated;
-        self.mints += u64::from(memo.minted);
         // Only a write moves it (a close above did so already). Asked always, it would read the records around.
         let end_line = self.intern_static("endlinechar");
         if memo.writes.iter().any(|w| w.0 == end_line) {
             self.sync_end_line();
         }
-        self.out.call_memo[1] += 1;
-        self.out.call_memo[2] += steps;
         true
     }
 
@@ -4307,6 +4427,7 @@ impl Machine<'_> {
     fn stands(
         &self,
         m: &Memo,
+        code: &crate::engine::tex::MacroDef,
         args: &[Vec<Token>],
         stand: &std::cell::OnceCell<Stand>,
         one: [bool; 2],
@@ -4352,10 +4473,11 @@ impl Machine<'_> {
                 }
                 m.stand.fits(stand, closes, m.end) && (m.ops.is_empty() || self.exact() && self.adds_no_tokens())
             },
-            &|| m.places(env, args).map(|p| places.replace(p)).is_some(),
+            &|| m.places(env, args, code).map(|p| places.replace(p)).is_some(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
-                let (moved, nest) = (Moved::of(&m.args, args), self.nest());
+                let (mut moved, nest) = (Moved::of(&m.args, args), self.nest());
+                moved.read(&places.borrow());
                 m.sites.iter().all(|s| self.site_ready(s))
                     && m.rest.iter().flat_map(|r| r.2.iter()).filter_map(|c| c.2.as_ref()).all(|k| {
                         self.left_open(k, &places.borrow()).is_some()
@@ -4380,9 +4502,7 @@ impl Machine<'_> {
                     SaidAgain::Did(_, None, _) => self.file_call.is_some(),
                     SaidAgain::Did(_, Some(k), _) => {
                         let mut moved = Moved::of(&m.args, args);
-                        if m.carried_spans.binary_search_by_key(&span_key(k.0), |s| span_key(*s)).is_ok() {
-                            moved.read(&m.places(env, args).unwrap_or_default());
-                        }
+                        moved.read(&places.borrow());
                         let at = moved.at(k.0);
                         self.file_call.is_some() && self.out.graph.find(at, k.1, k.2).is_some()
                     }
@@ -4402,7 +4522,7 @@ impl Machine<'_> {
             memos: self.memos.map.clone(),
             seen: self.memo_seen.clone(),
             paths: self.out.files.iter().map(|f| Rc::from(f.path.as_str())).collect(),
-            vertices: self.out.graph.vertices.clone(),
+            vertices: (*self.out.graph.vertices).clone(),
         })
     }
 

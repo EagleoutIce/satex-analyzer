@@ -14,7 +14,7 @@ export default [
     land: ['ok'], ever: [/⋅/, /α/], never: [/a\s*b\+/],
     steps: 'hello.tex as MARKUP; click the end of "paragraph."; type " so $a\\cdot b+\\alpha$ ok": the echo shows a ⋅ b+α (was: "a b"), ok lands where the preview drew it' },
   { name: 'math-cdot-into', source: '\\documentclass{article}\n\\begin{document}\nSome text with $x$ in it and more words.\n\\end{document}\n', example: 'hello.tex', word: { word: ['x'] }, src: /\$x/, keys: ['\\cdot y+\\alpha'], expect: () => null, contains: [/\$x\\cdot y\+\\alpha *\$/],
-    land: ['in'], ever: [/⋅/, /α/], never: [/x\s*y\+/],
+    land: ['in'], ever: [/⋅/, /α/], never: [/x\s*y\+/], math: [['x', 'y', 'beside'], ['y', 'α', 'beside']], italic: ['x', 'y'],
     steps: 'a line with $x$; click the end of the math x; type "\\cdot y+\\alpha" into the formula: the echo shows x ⋅ y+α, "in" lands where the preview drew it' },
   { name: 'math-display-preview', source: MARKUP, example: 'hello.tex', word: is('paragraph.'), src: /second paragraph\./, keys: [' so', 'MathDisplay', 'y=\\frac{a}{b}', 'Escape', ' ok'], expect: () => null, contains: [/\\\[\s*y=\\frac\{a\}\{b\}\s*\\\]\s*ok/],
     land: ['ok'], math: [['so', 'y', 'below'], ['y', 'ok', 'below'], ['a', 'b', 'over']],

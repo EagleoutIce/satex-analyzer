@@ -889,11 +889,11 @@ pub struct Sources {
     /// Each key whose value in a key list the run typed, with the type.
     values: Vec<(String, Ty)>,
     /// Only for [`evidence`]: most runs ask no role of a command the run left open.
-    calls: std::sync::OnceLock<Calls>,
+    calls: crate::project::told::Told<Calls>,
     /// The arguments TeX scanned a number or length from ([`group_columns`]).
     scanned: Vec<Scanned>,
     /// The last macro definition of each name in the project's files, by its place in `facts.defs`.
-    bodies: std::sync::OnceLock<crate::fixed::HashMap<crate::engine::tex::Sym, usize>>,
+    bodies: crate::project::told::Told<crate::fixed::HashMap<crate::engine::tex::Sym, usize>>,
 }
 
 impl Sources {
@@ -1498,6 +1498,8 @@ mod tests {
         let mut cfg = crate::project::config::Config::default();
         (cfg.load.format, cfg.record_arguments) = (false, true);
         let main = dir.join("main.tex");
+        // a call's arguments are read off its file
+        std::fs::write(&main, source).unwrap();
         let analysis = crate::analysis::machine::Machine::analyze(source, Some(&main), &cfg);
         let sources = sources(&analysis);
         let seen = sources.calls.get_or_init(|| calls(&analysis));
@@ -1513,7 +1515,10 @@ mod tests {
             let body = body.and_then(|d| Some(d.mac.as_ref()?.replacement_text.rc()));
             assert_eq!(format!("{:?}", project_body(&analysis, sources, name)), format!("{body:?}"), "\\{name}");
             found += through.len();
-            looked += seen.named.get(name_run(name)).map_or(0, Vec::len);
+            // the source's own `\\catcode` calls only set up the characters INITEX has not
+            if name != "catcode" {
+                looked += seen.named.get(name_run(name)).map_or(0, Vec::len);
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(found >= 3, "the calls are seen: {found}");

@@ -57,6 +57,42 @@ fn rename(
     Ok(edits.iter().map(|e| format!("{}:{}={}", e.start.line, e.start.col, e.replacement)).collect())
 }
 
+/// Intuition: an editor asks on every caret move what stands under it, and a run records hundreds of thousands of calls:
+/// the answer builds the rows of the name asked for, those a look through all rows finds. Bug pinned: each highlight
+/// built every row of the run, twice.
+#[test]
+fn the_sites_of_a_name_are_read_without_the_others() {
+    use satex::queries::query::{self, Filter, Query, Record};
+    const OTHERS: usize = 200;
+    let others = "\\other ".repeat(OTHERS);
+    let source = format!("\\def\\greet#1{{Hi #1}}\\def\\other{{}}\n\\greet{{a}}{others}\\greet{{b}}\n");
+    let fixture = plain("sites", &source);
+    let of = |query: Query| -> Vec<Record> {
+        let named = |r: &Record| r.get("name").and_then(|n| n.as_str()) == Some("\\greet");
+        query::run(&fixture.analysis, query, &Filter::Always).into_iter().filter(named).collect()
+    };
+    let ask = || query::calls_and_definitions_of(&fixture.analysis, "\\greet");
+    let ((calls, defs), rows) = satex::util::work::during("place", ask);
+    assert_eq!((&calls, &defs), (&of(Query::Expansions), &of(Query::Definitions)));
+    assert_eq!((calls.len(), defs.len()), (2, 1));
+    // a definition's comment has a place, too
+    assert!(rows <= 2 * (calls.len() + defs.len()) as u64, "{rows} places made for 3 rows");
+}
+
+/// Intuition: whether a name can be renamed is asked with every menu, and whether a file may be written is a look at the
+/// disk: only the files that define the name are asked for. Bug pinned: each definition of the run was.
+#[test]
+fn a_rename_asks_only_for_the_files_of_the_name() {
+    const OTHERS: usize = 50;
+    let others: String = (0..OTHERS).map(|i| format!("\\def\\x{}{{}}", "i".repeat(i + 1))).collect();
+    let fixture = plain("asked", &format!("\\def\\greet#1{{Hi}}{others}\n\\greet{{a}}\n"));
+    let path = fixture.path.to_string_lossy().to_string();
+    let line = PRELUDE.lines().count() as u32 + 2;
+    let ask = || rename::target(&fixture.analysis, &path, Pos::new(line, 1), "greet", true);
+    let (key, asked) = satex::util::work::during("editable", ask);
+    assert_eq!((key.as_deref(), asked), (Ok("greet"), 1));
+}
+
 #[test]
 fn a_macro_moves_with_every_site_that_spells_it() {
     let fixture = plain(

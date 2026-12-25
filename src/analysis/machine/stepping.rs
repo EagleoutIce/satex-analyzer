@@ -276,7 +276,7 @@ impl<'a> Machine<'a> {
                 if !self.mode.within(crate::engine::mode::Modes::ANY_VERTICAL) {
                     let held = self.packages.is_empty() && self.held_by_capital();
                     self.note_text(' ', token.span);
-                    let text = &mut self.out.facts.text;
+                    let text = &mut *self.out.facts.text;
                     let at = (text.at.len() as u32).saturating_sub(1);
                     if held && text.chars.ends_with(' ') && text.held.last() != Some(&at) {
                         text.held.push(at);
@@ -357,7 +357,7 @@ impl<'a> Machine<'a> {
         let at = self.out.facts.text.at.len() as u32;
         self.note_char(c, token.span);
         let num = token.cs().and_then(|s| self.typed_digits_of(s)).filter(|n| n.lo < n.hi);
-        let text = &mut self.out.facts.text;
+        let text = &mut *self.out.facts.text;
         if let Some(num) = num.filter(|_| text.at.len() as u32 > at) {
             text.numbers.push((at, num));
         }

@@ -1928,9 +1928,14 @@ fn a_style_command_named_after_citing_completes_no_keys() {
         return;
     }
     let text = "\\documentclass{article}\n\\usepackage{natbib}\n\\begin{document}\n\\citep{}\n\\citestyle{}\n\\bibliography{refs}\n\\end{document}\n";
-    let (mut server, uri, _, dir) = open_loaded("citestyle", text);
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-citestyle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    // there before the run, which keeps the entries it read
     std::fs::write(dir.join("refs.bib"), "@article{knuth84, author = {Donald E. Knuth}, title = {T}, year = 1984}\n")
         .unwrap();
+    let mut server = serve(&dir, true);
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
     assert!(labels(&complete(&mut server, &uri, 3, 7)).contains(&"knuth84"));
     assert!(!labels(&complete(&mut server, &uri, 4, 11)).contains(&"knuth84"));
     server.shutdown();
@@ -7503,19 +7508,19 @@ fn every_plugin_has_integration_support() {
     assert_eq!(works_in(&["view"]).iter().find(|(k, _)| *k == "intellij").unwrap().1, "partial");
 }
 
-/// Each `publishDiagnostics` of a run of `uri` until the one of `version` and a quiet while after it, as
+/// Each `publishDiagnostics` of a run of `uri` until the one of `version` and a while without another, as
 /// `(rule, message, source)` per finding. The early set of a first open ([`Server::published`]) is passed over.
 fn publishes(server: &mut Server, uri: &str, version: i64) -> Vec<Vec<(String, String, String)>> {
     const QUIET: Duration = Duration::from_secs(2);
     let mut sequence = Vec::new();
     // a run says so (`satex/runInfo`) right before its findings; one answered from the kept run does not
     let (mut ran, mut reached) = (false, false);
+    // what idle work says in between (`satex/status`) goes on for minutes and is no finding
+    let mut since = std::time::Instant::now();
     loop {
-        let msg = match server.messages.recv_timeout(match (reached, ran) {
-            (true, true) => QUIET,
-            (true, false) => crate::support::under_load(QUIET),
-            _ => SILENCE,
-        }) {
+        let quiet = if ran { QUIET } else { crate::support::under_load(QUIET) };
+        let wait = if reached { quiet.saturating_sub(since.elapsed()) } else { SILENCE };
+        let msg = match server.messages.recv_timeout(wait) {
             Ok(Some(msg)) => msg,
             Err(mpsc::RecvTimeoutError::Timeout) if reached => return sequence,
             other => panic!("the server ended or went silent: {other:?}"),
@@ -7524,6 +7529,7 @@ fn publishes(server: &mut Server, uri: &str, version: i64) -> Vec<Vec<(String, S
         if msg["method"] != "textDocument/publishDiagnostics" || msg["params"]["uri"] != uri || provisional(&msg) {
             continue;
         }
+        since = std::time::Instant::now();
         reached |= msg["params"]["version"] == version;
         let text = |d: &Value, k: &str| d[k].as_str().unwrap_or_default().to_string();
         let findings = msg["params"]["diagnostics"].as_array().unwrap();
@@ -7952,7 +7958,8 @@ fn a_second_session_builds_on_from_the_files_the_last_one_left() {
 /// Intuition: a page that ships what a session kept opens as if the reader had been there before. The next session
 /// answers an unchanged document without a step, and an edit runs from the state before it. Both say what a session
 /// from nothing says. States of another text, of other settings or of a damaged file are a start at most, never an
-/// answer: the preamble's edit runs whole.
+/// answer: the preamble's edit runs whole. Bug pinned: an empty document ran at each start for the names to offer
+/// before the first run's, also where that run took no step.
 #[test]
 fn a_session_goes_on_from_the_states_the_last_one_kept() {
     if !crate::support::installed() {
@@ -7990,6 +7997,8 @@ fn a_session_goes_on_from_the_states_the_last_one_kept() {
         // the reply to `satex/keep` ends the session: a closed stdin would stop the run under way
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut found = Value::Null;
+        // whether the names every document has came first, for a text no run has read
+        let mut unread = false;
         for message in messages {
             writeln!(stdin, "{message}").unwrap();
             loop {
@@ -7998,6 +8007,7 @@ fn a_session_goes_on_from_the_states_the_last_one_kept() {
                 let said: Value = serde_json::from_str(&line).unwrap();
                 let end = said.is_array();
                 for m in said.as_array().cloned().unwrap_or_else(|| vec![said]) {
+                    unread |= m["method"] == "satex/names" && m["params"]["file"].is_null();
                     if m["method"] == "textDocument/publishDiagnostics" && !provisional(&m) {
                         found = m["params"]["diagnostics"].clone();
                     }
@@ -8014,6 +8024,7 @@ fn a_session_goes_on_from_the_states_the_last_one_kept() {
         let run = |l: &str| l.split_once(" of ")?.0.rsplit('(').next()?.parse::<u64>().ok();
         let steps: Vec<u64> = said.lines().filter(|l| l.contains(" steps run, ")).filter_map(run).collect();
         assert!(!steps.is_empty() && !found.is_null(), "{said}");
+        assert_eq!(unread, steps[0] > 0, "an empty document runs before a run that takes steps, else never: {steps:?}");
         (found, steps)
     };
     let same = "limits.build_runs=5";
@@ -8967,10 +8978,20 @@ fn lean_scope_records_carry_arguments_math_and_doc() {
     let _ = complete(&mut server, &uri, 3, 4);
     let file = dir.join("main.tex").display().to_string();
     let request = json!({ "file": file, "queries": [{ "type": "scope", "all": false, "lean": true }] });
-    let id = server.request("workspace/executeCommand", json!({ "command": "satex/query", "arguments": [request] }));
-    let records = server.response(id)["result"][0]["records"].as_array().cloned().unwrap_or_default();
-    let row =
-        |name: &str| records.iter().find(|r| r["name"] == name).cloned().unwrap_or_else(|| panic!("{name} listed"));
+    let find = |records: &[Value], name: &str| records.iter().find(|r| r["name"] == name).cloned();
+    // whether a macro needs math is worked out by the idle server
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let records = loop {
+        let asked = json!({ "command": "satex/query", "arguments": [request.clone()] });
+        let id = server.request("workspace/executeCommand", asked);
+        let records = server.response(id)["result"][0]["records"].as_array().cloned().unwrap_or_default();
+        let known = find(&records, "\\frac").is_some_and(|r| r.get("math").is_some());
+        if known || std::time::Instant::now() > until {
+            break records;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let row = |name: &str| find(&records, name).unwrap_or_else(|| panic!("{name} listed"));
     assert_eq!(row("\\textbf")["args"], "m", "{}", row("\\textbf"));
     assert_eq!(row("\\emph")["args"], "m", "{}", row("\\emph"));
     assert_eq!(row("\\frac")["args"], "mm", "{}", row("\\frac"));
@@ -8987,6 +9008,76 @@ fn lean_scope_records_carry_arguments_math_and_doc() {
     assert!(!doc.is_empty() && doc.chars().count() <= satex::queries::query::DOC_CHARS + 1, "{}", row("\\textbf"));
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a command is wrapped in `\(…\)` only where TeX says so: its call in a paragraph raises an error, and the
+/// same call in a formula none. What its text holds says nothing: `\dag` and `\ldots` ask for the mode, `\maketitle`
+/// numbers its notes by `\@fnsymbol`. Bug pinned: `\maketitle` completed as `\(\maketitle\)`.
+#[test]
+fn only_what_text_mode_refuses_is_math() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = crate::support::analyze_latex(
+        "\\documentclass{article}\n\\usepackage{amsmath,amssymb}\n\\begin{document}\nx\n\\end{document}\n",
+    );
+    let math = |name: &&str| {
+        let sym = analysis.interner.lookup(name).unwrap_or_else(|| panic!("\\{name} met"));
+        satex::analysis::probe::needs_math(&analysis, sym) == Some(true)
+    };
+    let text = [
+        "maketitle",
+        "footnote",
+        "thanks",
+        "title",
+        "dag",
+        "ddag",
+        "ldots",
+        "dots",
+        "pounds",
+        "copyright",
+        "S",
+        "LaTeX",
+        "textbf",
+        "emph",
+        "section",
+        "item",
+        "caption",
+        "ref",
+        "eqref",
+        "cite",
+        "label",
+        "newcommand",
+        "usepackage",
+        "tableofcontents",
+        "ensuremath",
+        "underline",
+        "par",
+        "today",
+        "hspace",
+        "quad",
+    ];
+    let wrapped: Vec<_> = text.iter().filter(|n| math(n)).collect();
+    assert!(wrapped.is_empty(), "text taken for math: {wrapped:?}");
+    let only = [
+        "alpha",
+        "sum",
+        "int",
+        "frac",
+        "leq",
+        "mathbb",
+        "mathcal",
+        "mathrm",
+        "sqrt",
+        "left",
+        "times",
+        "infty",
+        "cdot",
+        "prod",
+        "rightarrow",
+    ];
+    let missed: Vec<_> = only.iter().filter(|n| !math(n)).collect();
+    assert!(missed.is_empty(), "math not known as such: {missed:?}");
 }
 
 /// In math, command items rank math commands first and carry `math`. `\textbf` brings its braces and a short

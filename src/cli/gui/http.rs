@@ -152,7 +152,7 @@ pub fn send(
 
 /// What a page of this server may do: run the site's scripts, and none that came in with a text as an attribute
 /// (`onfocus=`). No text moves its links to another base.
-const PAGE: &str = "script-src-attr 'none'; base-uri 'none'";
+const PAGE: &str = "script-src-attr 'none'; base-uri 'none'"; // not prose
 
 /// [`send`] with another status: `409 Conflict` and the like, with a body.
 pub fn answer(

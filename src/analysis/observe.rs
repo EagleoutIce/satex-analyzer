@@ -1344,8 +1344,14 @@ fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
         body.split(|t| char_of(t).is_none_or(|c| "{}".contains(c)))
             .any(|word| word.iter().filter_map(char_of).eq(prefix.iter().copied()))
     };
-    let write = |s: Sym| m.env.peek(s.0).is_some_and(|b| b.meaning.prim() == Some(Primitive::Write));
-    m.env.macros().any(|(_, body)| spells(body) && body.iter().any(|t| t.cs().is_some_and(write)))
+    // `\\write` may be a macro around TeX's own (latex2e-first-aid-for-external-files.ltx)
+    let prim = |s: Sym| m.env.peek(s.0).and_then(|b| b.meaning.prim()) == Some(Primitive::Write);
+    let around = |s: Sym| {
+        let mac = m.env.peek(s.0).and_then(|b| b.meaning.as_macro());
+        mac.is_some_and(|mac| mac.replacement_text.iter().any(|t| t.cs().is_some_and(prim)))
+    };
+    let write = |t: &Token| t.cs().is_some_and(|s| prim(s) || around(s));
+    m.env.macros().any(|(_, body)| spells(body) && body.iter().any(write))
 }
 
 /// Gives a key read back from a file the run wrote to the call that wrote it there: a margin
@@ -1456,16 +1462,16 @@ pub fn relate(m: &mut Machine) {
     trace_back(m, &mut lines, &reads);
     // A key the call's text gives (`fragile` of `\begin{frame}[fragile]`), stored as a macro taking its value:
     // not the keys the package's own code sets on the way (a theme's colour boxes).
-    let given = |r: &NameRead| {
+    let given = |m: &Machine, r: &NameRead| {
         let items = r.context.parts.iter().flat_map(|p| p.text.split(','));
         let keys: Vec<&str> = items.filter_map(|i| Some(i.split('=').next()?.trim())).collect();
         within(m.name(r.name), &keys).is_some()
     };
     let taking = |m: &Machine, s| m.env.meaning(s).as_macro().is_some_and(|d| d.arity() > 0);
     let mut kept: Vec<_> =
-        reads.iter().filter(|r| taking(m, r.name) && given(r)).map(|r| (r.call, r.span, r.name)).collect();
+        reads.iter().filter(|r| taking(m, r.name) && given(m, r)).map(|r| (r.call, r.span, r.name)).collect();
     kept.dedup();
-    m.out.facts.reads = kept;
+    m.out.facts.reads = kept.into();
     let mut shapes: Vec<Shape> = Vec::new();
     let mut declared: Vec<(usize, String, usize)> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -1531,6 +1537,7 @@ pub fn relate(m: &mut Machine) {
         loads_at.entry(span).or_default().push(name);
     }
     let file = |l: &str, key: &str| l == key || l.rsplit_once('.').is_some_and(|(stem, _)| stem == key);
+    let loads = |line: &WrittenLine, key: &str| loads_at.get(&line.span).into_iter().flatten().any(|l| file(l, key));
     let mut named: Vec<(usize, String, usize)> = Vec::new();
     let mut named_at: crate::fixed::HashSet<(String, usize)> = crate::fixed::HashSet::default();
     // `\bibdata` and `\bibstyle` name the bibliography tool's files, never entries
@@ -1562,7 +1569,7 @@ pub fn relate(m: &mut Machine) {
                 let at = shape(&mut shapes, &prefix, &suffix);
                 shapes[at].3.get_or_insert_with(|| line.head.clone());
                 // the file the call loads (`\include{k}` writes `\@setckpt{k}`), no citation
-                let loaded = loads_at.get(&line.span).into_iter().flatten().any(|l| file(l, &key));
+                let loaded = loads(line, &key);
                 if named_before(&key) {
                     package.insert(&line.head);
                 } else if !loaded && named_at.insert((key.clone(), i)) {
@@ -1579,15 +1586,22 @@ pub fn relate(m: &mut Machine) {
     };
     declared.retain(|d| !state(d.0));
     named.retain(|n| !state(n.0));
-    // A shape the document declares and never uses: its macros tell what uses it.
+    // A shape the document declares and never uses: its macros tell what uses it. `\end{document}`, which reads the
+    // `.aux` back, uses none, nor does the call that declares it (natbib's `\bibitem`). The name of a
+    // file the call loads (`\include`) is no key.
     let heads: crate::fixed::HashSet<&str> = shapes.iter().filter_map(|s| s.2.as_deref()).collect();
-    let used: crate::fixed::HashSet<&str> =
-        reads.iter().filter(|r| !heads.contains(m.name(r.call))).map(|r| m.name(r.name)).collect();
+    let declarers: crate::fixed::HashSet<Span> = declaring.iter().map(|&i| lines[i].span).collect();
+    let used: crate::fixed::HashSet<&str> = reads
+        .iter()
+        .filter(|r| !heads.contains(m.name(r.call)) && !declarers.contains(&r.span) && given(m, r))
+        .map(|r| m.name(r.name))
+        .collect();
     let cited: Vec<usize> = (0..shapes.len())
         .filter(|&at| shapes[at].2.is_some() && shapes[at].3.is_none() && !shapes[at].0.is_empty())
         .filter(|&at| {
             let (prefix, suffix, ..) = &shapes[at];
             !declared.iter().any(|d| d.0 == at && used.contains(format!("{prefix}{}{suffix}", d.1).as_str()))
+                && !declared.iter().any(|d| d.0 == at && loads(&lines[d.2], &d.1))
                 && cited_by_macros(m, prefix)
         })
         .collect();
@@ -2143,7 +2157,7 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
         _ if typed => span,
         _ => here,
     };
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     let (at, marks) = (text.at.len() as u32, text.align.len() as u32);
     if text.rules.len() < m.cfg.limits.facts && !text.rules.ends_with(&[(at, kind, site, marks)]) {
         text.rules.push((at, kind, site, marks));
@@ -2202,7 +2216,7 @@ pub fn align(m: &mut Machine, mark: crate::analysis::facts::Align) {
     if m.package().is_some() || m.reading_format() {
         return;
     }
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     let at = text.at.len() as u32;
     m.side_effects += 1;
     if text.align.len() < m.cfg.limits.facts && !text.align.ends_with(&[(at, mark)]) {
@@ -2214,7 +2228,7 @@ pub fn align(m: &mut Machine, mark: crate::analysis::facts::Align) {
 /// LaTeX's `\everypar` ends each paragraph so, then begins it again after the hooks.
 pub fn cell_paragraph_ends(m: &mut Machine, null: bool) {
     use crate::analysis::facts::Align;
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     if null && matches!(text.align.last(), Some(&(at, Align::Par(_))) if at as usize == text.at.len()) {
         text.align.pop();
         m.side_effects += 1;
@@ -2260,7 +2274,7 @@ pub fn page_fill(m: &mut Machine) {
             "the page fills or may fill here, and pages are assumed to break only where forced: page numbers from here on may be larger (`analysis.assume_forced_page_breaks`)".into(),
         );
     }
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     let shipped = text.pages.len() as u32;
     // the length counts all since the last page: once bounded again, it bounds the fills before
     match (open, text.open_pages.last() == Some(&shipped)) {
@@ -2328,7 +2342,7 @@ pub fn page(m: &mut Machine, span: Span) {
     let site = m.call_site(span);
     // a page only some paths ship may not exist
     let sure = m.exact();
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     if text.pages.len() < m.cfg.limits.facts {
         text.pages.push((text.at.len() as u32, site, sure));
     }
@@ -2429,7 +2443,7 @@ pub fn unskip(m: &mut Machine) {
     if m.package().is_some() || m.reading_format() || !m.exact() {
         return;
     }
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     if text.chars.ends_with(' ') {
         text.unskips.push(text.at.len() as u32);
     }
@@ -2441,14 +2455,14 @@ pub fn eaten_space(m: &mut Machine, span: Span) {
     if m.package().is_some() || m.reading_format() || m.last_file != Some(span.file) {
         return;
     }
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     text.eaten.push((text.at.len() as u32, span));
 }
 
 /// A `\/` or a paragraph's end: the last character's overhang is taken
 /// back or has nothing after it on its line.
 pub fn close_overhang(m: &mut Machine) {
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     let at = text.at.len() as u32;
     if text.closed.last() != Some(&at) {
         text.closed.push(at);
@@ -2545,7 +2559,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     let certain = m.exact();
     let first = m.cds.first().copied().or(m.parted_by);
     let site = m.call_site(span);
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     // Both paths through an undecided conditional digest what follows it,
     // so the one character on the page arrives here once per path.
     if !certain && text.at.last().is_some_and(|last| last.span == span) && text.chars.ends_with(c) {
@@ -2615,7 +2629,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
             parindent: m.dimen_parameter("parindent").known(),
             margin,
         });
-    let text = &mut m.out.facts.text;
+    let text = &mut *m.out.facts.text;
     if let Some(skip) = skip {
         text.skips.push((text.at.len() as u32, skip));
     }

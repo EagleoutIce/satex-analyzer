@@ -179,12 +179,9 @@ pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products>
         return kept.products.clone();
     }
     drop(memo);
-    let recorder = overlay::Recorder::start();
+    let recorder = overlay::Recorder::with_open();
     let run = Machine::unpack(&source, batch, &cfg);
-    // The log leaves out files the overlay holds (an editor's buffers): those the run opened count too.
-    let held = run.files.iter().map(|f| Path::new(&f.path)).filter(|p| overlay::holds(p)).map(Read::of);
-    let mut reads = crate::caches::document::reads_of(&run, recorder.reads());
-    reads.extend(held);
+    let reads = crate::caches::document::reads_of(&run, recorder.reads());
     overlay::served(&reads);
     let installation = run.distribution.installation.clone();
     let products = Arc::new(written(&run));

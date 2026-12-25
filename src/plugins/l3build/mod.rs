@@ -299,6 +299,8 @@ fn inside(root: &Path, name: &str) -> Option<PathBuf> {
 fn evaluate(root: &Path, build: &str, source: &str, defaults: Option<&Path>, seconds: u32) -> Option<Evaluated> {
     type Stopped = std::collections::HashSet<(PathBuf, Option<std::time::SystemTime>)>;
     static STOPPED: std::sync::Mutex<Option<Stopped>> = std::sync::Mutex::new(None);
+    // the script reads what it wants, unlogged
+    crate::util::seen::note(crate::util::seen::OPEN);
     let path = root.join(build);
     let state = (path.clone(), std::fs::metadata(&path).and_then(|m| m.modified()).ok());
     if crate::util::lock(&STOPPED).get_or_insert_default().contains(&state) {

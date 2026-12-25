@@ -65,6 +65,8 @@ pub struct Shaping {
     glyph_heights: bool,
     /// LuaTeX: each glyph and kern is a node of its own.
     lua: bool,
+    /// luaotfload's HarfBuzz loader (`mode=harf`) opened the font.
+    harf: bool,
     /// The legacy `kern` table kerns where `GPOS` has no `kern` feature.
     legacy_kern: Option<bool>,
     touched: RefCell<HashMap<u16, bool>>,
@@ -147,14 +149,15 @@ impl Shaping {
             let certain = !lua || LUA_CERTAIN.contains(t);
             on.insert(Tag::from_bytes(t), if certain { On::Certain } else { On::Maybe });
         }
-        let (mut script, mut language, mut mapped) = (None, None, Vec::new());
+        let (mut script, mut language, mut mapped, mut harf) = (None, None, Vec::new(), false);
         for item in features.split([';', ',']).map(str::trim).filter(|s| !s.is_empty()) {
             let (key, value) = item.split_once('=').map_or((item, None), |(k, v)| (k.trim(), Some(v.trim())));
             match (key, value) {
                 ("mapping", Some(m)) => mapped.extend(mapping(m)?),
                 ("script", Some(s)) => script = Some(tag(s)?),
                 ("language", Some(l)) => language = Some(tag(l)?),
-                ("mode", Some("node" | "base" | "harf")) | ("color", _) | ("shaper", Some("ot")) => {}
+                ("mode", Some(mode @ ("node" | "base" | "harf"))) => harf = mode == "harf",
+                ("color", _) | ("shaper", Some("ot")) => {}
                 // luaotfload's TeX ligatures and replacements (`tex-text`).
                 ("+tlig" | "tlig" | "+trep" | "trep", None | Some("yes" | "true")) if lua => {
                     mapped.extend(mapping("tex-text")?)
@@ -186,6 +189,7 @@ impl Shaping {
             mapped,
             glyph_heights,
             lua,
+            harf,
             legacy_kern: None,
             touched: RefCell::default(),
             kerns: RefCell::default(),
@@ -496,36 +500,43 @@ impl Shaping {
         Some([self.extent(adv, size), up(hi.into()), up(-i64::from(lo))])
     }
 
-    /// luaotfload's `\fontdimen k` at `size` (`fontloader-font-otl.lua`): an interval over choices made from metadata
-    /// satex does not read (`syncspace`, `monospaced`, the x-height). `None` if not followed.
+    /// luaotfload's `\fontdimen k` at `size` (`fontloader-font-otl.lua`, `luaotfload-harf-define.lua`,
+    /// `luaotfload-auxiliary.lua`'s `set_xheight`). `None` if not followed.
     pub fn lua_param(&self, k: usize, size: i64) -> Option<Dim> {
         let em = i64::from(self.map.units_per_em.max(1));
         let space = self.map.glyphs.get(&32).and_then(|&g| self.map.advances.get(g as usize)).map(|&a| i64::from(a));
-        let x = |face: ttf_parser::Face| {
-            let glyph = self.map.glyphs.get(&u32::from('x'))?;
-            Some(face.glyph_bounding_box(GlyphId(*glyph as u16)).map_or(0, |b| i64::from(b.y_max)))
+        let face = self.map.face()?;
+        let of = |units: i64, d: i64| rounded(units, size, d * em, Rule::Nearest);
+        // A font of one width has a rigid space. HarfBuzz' loader takes only `post`'s word for it, not the font's class
+        // (panose, byte 32 of `OS/2`), and leaves it the extra space.
+        let flag = face.tables().post.is_some_and(|p| p.is_monospaced);
+        let class = face.raw_face().table(Tag::from_bytes(b"OS/2")).and_then(|t| t.get(35)) == Some(&9);
+        let rigid = match k {
+            7 => !self.harf && (flag || class),
+            _ => flag || !self.harf && class,
         };
-        // Twice the units keep halves and thirds exact.
-        let candidates: Vec<(i64, i64)> = match k {
-            1 if self.map.italic_angle == 0.0 => return Some(Dim::exact(0)),
+        let part = |d: i64| Some(if rigid { Dim::exact(0) } else { of(space?, d) });
+        Some(match k {
+            1 if self.map.italic_angle == 0.0 => Dim::exact(0),
             // `-tan(italicangle)` per point (`fontloader-font-con.lua`), a scaled point either way.
             1 => {
                 let x = -self.map.italic_angle.to_radians().tan() * 65536.0;
-                return Some(Dim::range(x.floor() as i64 - 1, x.ceil() as i64 + 1));
+                Dim::range(x.floor() as i64 - 1, x.ceil() as i64 + 1)
             }
-            2 => vec![(space?, 1)],
-            3 => vec![(em, 2), (space?, 2), (0, 1)],
-            4 | 7 => vec![(em, 3), (space?, 3), (0, 1)],
-            5 => [self.map.x_height.map(i64::from), self.map.face().and_then(x)]
-                .into_iter()
-                .flatten()
-                .map(|u| (u, 1))
-                .chain([(2 * em, 5)])
-                .collect(),
-            6 => return Some(Dim::exact(size)),
+            2 => of(space?, 1),
+            3 => part(2)?,
+            4 | 7 => part(3)?,
+            // `OS/2` from version 2 on names it. Where it is absent or 0, it is the glyph's.
+            5 => match face.tables().os2.and_then(|o| o.x_height()).filter(|&h| h != 0) {
+                Some(h) => of(h.into(), 1),
+                None => match self.map.glyphs.get(&u32::from('x')) {
+                    Some(&x) => of(face.glyph_bounding_box(GlyphId(x as u16)).map_or(0, |b| b.y_max.into()), 1),
+                    None => Dim::ANY,
+                },
+            },
+            6 => Dim::exact(size),
             _ => return None,
-        };
-        candidates.into_iter().map(|(u, d)| rounded(u, size, d * em, Rule::Nearest)).reduce(Dim::join)
+        })
     }
 
     /// Whether the font has no glyph for `c`, as XeTeX and LuaTeX ask it before they log `Missing character`. Not for

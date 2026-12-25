@@ -87,9 +87,8 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
             own.map(|(from, to)| format!("{what}|{}|{:?}", name(from), to.into_iter().map(name).collect::<Vec<_>>())),
         );
     }
-    // Not what it read, which only `analysis::footprint` asks. A read that a later write for good makes moot
-    // ([`crate::engine::env::Env::moot_reads`]) stays one where a recorded segment ends between them, and a kept call
-    // notes each of its reads as one of the whole meaning ([`crate::engine::env::Env::replay_reads`]).
+    // Not what it read, which only `analysis::footprint` asks: served, a load lacks some of its reads and has others more
+    // (tikz: `xcolor.sty` lacks its test of `\reset@color`), cause not known.
     for (file, crate::engine::env::Touched { reads: _, writes, kept }) in &analysis.facts.touched {
         let file = analysis.file_name(*file);
         for (what, names) in [("writes", writes), ("keeps", kept)] {

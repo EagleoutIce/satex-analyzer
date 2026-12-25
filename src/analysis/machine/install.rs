@@ -1052,7 +1052,7 @@ will look undefined",
         self.out.facts.spaces = Default::default();
         self.out.facts.kept_spaces = Default::default();
         self.out.facts.overfull.clear();
-        self.out.facts.text = crate::analysis::facts::Text::default();
+        self.out.facts.text = Default::default();
         self.out.font_states.truncate(1);
         self.font_watch = FontWatch::default();
         self.out.facts.conditionals.clear();

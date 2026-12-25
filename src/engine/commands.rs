@@ -1593,7 +1593,7 @@ impl Machine<'_> {
     /// (`DejaVu Serif/B:features`), as XeTeX opens it.
     pub(crate) fn native_file(&mut self, name: &str) -> Option<Rc<crate::engine::otf::CharMap>> {
         if name.trim_matches('"').starts_with("name:") {
-            // A family of one file: that is the face, whatever style is asked.
+            // One file it may pick: that is the face.
             let files = self.named_font_files(name)?;
             let [path] = &files[..] else { return None };
             self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
@@ -1621,10 +1621,11 @@ impl Machine<'_> {
     }
 
     /// The files of the faces luaotfload may pick for `name:Family/style:features`.
-    fn named_font_files(&mut self, name: &str) -> Option<Vec<std::path::PathBuf>> {
-        let family = name.trim_matches('"').strip_prefix("name:")?.split([':', '/']).next()?;
+    fn named_font_files(&mut self, name: &str) -> Option<Rc<[std::path::PathBuf]>> {
+        let spec = name.trim_matches('"').strip_prefix("name:")?.split(':').next()?;
+        let (family, style) = spec.split_once('/').unwrap_or((spec, ""));
         let roots = self.resolver_mut().distribution().roots.clone();
-        crate::engine::tfm::named_files(&roots, family)
+        crate::engine::tfm::named_files(&roots, family, style)
     }
 
     fn find_tfm(&mut self, name: &str) -> Option<Rc<crate::engine::tfm::Metrics>> {
@@ -4180,7 +4181,7 @@ impl Machine<'_> {
     }
 
     /// The faces one of which luaotfload opens for a `name:` font (`name:Latin Modern Roman/B:…`): which one it picks by
-    /// style and design size is not followed. Empty where a face it may pick is not read.
+    /// design size is not followed. Empty where a face it may pick is not read.
     fn named_faces(&mut self, font: u32) -> Vec<Rc<crate::engine::native::Shaping>> {
         if !self.luaotfload_font(font) {
             return Vec::new();

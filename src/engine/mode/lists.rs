@@ -163,7 +163,7 @@ impl Machine<'_> {
             self.par_kept = false;
         }
         if matches!(item, Item::Penalty(Some(INF_PENALTY..))) && self.mode == Modes::VERTICAL && self.par_kept {
-            let text = &mut self.out.facts.text;
+            let text = &mut *self.out.facts.text;
             let at = text.at.len() as u32;
             if text.pars.last() == Some(&at) && text.kept.last() != Some(&at) {
                 text.kept.push(at);
@@ -1113,7 +1113,7 @@ impl Machine<'_> {
             (Some(Some((c, span))), Some(g)) => {
                 let at = self.out.facts.text.len();
                 self.note_char(c, span);
-                let text = &mut self.out.facts.text;
+                let text = &mut *self.out.facts.text;
                 if text.len() > at {
                     text.accents.push((at as u32, a as u16));
                 }

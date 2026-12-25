@@ -211,6 +211,7 @@ fn load(dir: Option<&Path>) -> HashMap<String, Kept> {
 /// At most `net.concurrency` requests run at once, one per host per `net.host_interval`,
 /// and answers younger than `net.cache_days` are reused.
 pub fn answers(probes: &[Probe], net: &Net, wait: Duration) -> HashMap<Probe, Answer> {
+    crate::util::seen::note(crate::util::seen::OPEN);
     let deadline = Instant::now() + wait;
     let fresh = i64::from(net.cache_days) * 86_400;
     let mut guard = crate::util::lock(&STATE);

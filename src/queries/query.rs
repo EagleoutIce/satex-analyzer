@@ -2748,6 +2748,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
 }
 
 pub fn place(analysis: &Analysis, span: Span) -> Record {
+    crate::util::work::did("place");
     let mut record = Map::new();
     record.insert("file".into(), json!(analysis.short_name(span.file)));
     record.insert("path".into(), json!(analysis.file_name(span.file)));
@@ -2770,10 +2771,15 @@ pub fn origin(analysis: &Analysis, file: crate::engine::tex::FileId) -> &'static
 }
 
 fn definitions(analysis: &Analysis) -> Vec<Record> {
+    definitions_among(analysis, |_| true)
+}
+
+fn definitions_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts::Definition) -> bool) -> Vec<Record> {
     analysis
         .facts
         .defs
         .iter()
+        .filter(|def| keep(def))
         .map(|def| {
             let mut record = place(analysis, def.span);
             record.insert("name".into(), json!(analysis.interner.cs(def.name)));
@@ -2802,10 +2808,15 @@ fn definitions(analysis: &Analysis) -> Vec<Record> {
 }
 
 fn expansions(analysis: &Analysis) -> Vec<Record> {
+    expansions_among(analysis, |_| true)
+}
+
+fn expansions_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts::Expansion) -> bool) -> Vec<Record> {
     analysis
         .facts
         .expansions
         .iter()
+        .filter(|use_| keep(use_))
         .map(|use_| {
             let mut record = place(analysis, use_.span);
             record.insert("name".into(), json!(analysis.interner.cs(use_.name)));
@@ -2868,13 +2879,31 @@ fn occurrences(analysis: &Analysis) -> Vec<Record> {
     occurrences_of(analysis, |_| true)
 }
 
+/// The `expansions` records of the control sequence printed as `name`, and its `definitions`: no record is built of
+/// another name, of which a run has hundreds of thousands.
+pub fn calls_and_definitions_of(analysis: &Analysis, name: &str) -> (Vec<Record>, Vec<Record>) {
+    let known: std::cell::RefCell<HashMap<Sym, bool>> = Default::default();
+    // by what it prints as: two names may print alike
+    let is = |sym: Sym| *known.borrow_mut().entry(sym).or_insert_with(|| analysis.interner.cs(sym) == name);
+    (expansions_among(analysis, |e| is(e.name)), definitions_among(analysis, |d| is(d.name)))
+}
+
 /// The `occurrences` records of one kind: a reader of the sections builds no record of the rest.
 pub fn occurrences_of(analysis: &Analysis, keep: impl Fn(OccKind) -> bool) -> Vec<Record> {
+    occurrences_among(analysis, |occ| keep(occ.kind))
+}
+
+/// The `occurrences` records of one key.
+pub fn occurrences_with(analysis: &Analysis, key: &str) -> Vec<Record> {
+    occurrences_among(analysis, |occ| occ.key == key)
+}
+
+fn occurrences_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts::Occurrence) -> bool) -> Vec<Record> {
     analysis
         .facts
         .occurrences
         .iter()
-        .filter(|occ| keep(occ.kind))
+        .filter(|occ| keep(occ))
         .map(|occ| {
             let mut record = place(analysis, occ.span);
             record.insert("kind".into(), json!(occ.kind.as_str()));
@@ -3331,12 +3360,17 @@ fn resolve(analysis: &Analysis, names: &[String], at: Option<&At>, direction: Di
         .map(|v| (v.name, v.span))
         .collect();
     if direction == Direction::Backward && !declared.is_empty() {
+        let vertices = analysis.graph.vertices.iter().enumerate();
+        // The commands there. A key's own vertex may be made at the end of the run, with all of the document before it.
+        let commands = vertices.filter(|(_, v)| !v.key && declared.iter().any(|d| d.1 == v.span));
+        let commands: Vec<NodeId> = commands.map(|(id, _)| NodeId::at(id)).collect();
+        let stands: BTreeSet<Span> = commands.iter().map(|id| vertex(id).span).collect();
         out.retain(|id| {
             let v = vertex(id);
-            !v.key || declared.contains(&(v.name, v.span)) || !declared.iter().any(|d| d.0 == v.name)
+            let alone = declared.contains(&(v.name, v.span)) && !stands.contains(&v.span);
+            !v.key || alone || !declared.iter().any(|d| d.0 == v.name)
         });
-        let vertices = analysis.graph.vertices.iter().enumerate();
-        out.extend(vertices.filter(|(_, v)| declared.iter().any(|d| d.1 == v.span)).map(|(id, _)| NodeId::at(id)));
+        out.extend(commands);
     }
     if let Some(at) = at {
         out.extend(at_position(analysis, at));
@@ -3554,15 +3588,32 @@ fn line_records(analysis: &Analysis, file: FileId, first: u32, last: u32) -> imp
     })
 }
 
+/// Whether one box or insert holds all the text set from `begin` to `end`, whose lines are one file's.
+fn in_a_box(analysis: &Analysis, begin: &Span, end: &Span) -> bool {
+    let text = &analysis.facts.text;
+    let set =
+        |s: &crate::analysis::facts::Spot| s.span.file == begin.file && (begin.line..=end.line).contains(&s.span.line);
+    let mut set = text.at.iter().enumerate().filter(|(_, s)| set(s)).map(|(i, _)| i);
+    let Some(first) = set.next() else { return false };
+    let last = set.next_back().unwrap_or(first);
+    text.boxed.iter().chain(&text.inserts).any(|&(from, to)| from as usize <= first && last < to as usize)
+}
+
 fn slice_from(analysis: &Analysis, criteria: Vec<NodeId>, direction: Direction) -> Vec<Record> {
     let forward = direction == Direction::Forward;
     let bound = slice_bound(analysis, if forward { NodeId(u32::MAX) } else { slice_limit(analysis, &criteria) }, true);
-    // An environment asked for is one box: its body sets its size.
+    // An environment asked for is kept whole. So is the innermost one around what is asked for, which sets one formula
+    // or list, and each set in a box (a float): all of it makes the box's size.
     let asked: BTreeSet<Span> = criteria.iter().filter_map(|&id| analysis.graph.vertex(id)).map(|v| v.span).collect();
-    let whole: Vec<(Span, Span, String)> = match forward {
-        true => Vec::new(),
-        false => environments(analysis).into_iter().filter(|(begin, ..)| asked.contains(begin)).collect(),
+    let holds = |(begin, end, _): &(Span, Span, String), at: &Span| {
+        at.file == begin.file && (begin.line..=end.line).contains(&at.line)
     };
+    let mut whole = if forward { Vec::new() } else { environments(analysis) };
+    whole.retain(|env| asked.iter().any(|at| holds(env, at)));
+    let innermost: BTreeSet<Span> =
+        asked.iter().filter_map(|at| whole.iter().filter(|env| holds(env, at)).map(|env| env.0).next_back()).collect();
+    whole
+        .retain(|(begin, end, _)| asked.contains(begin) || innermost.contains(begin) || in_a_box(analysis, begin, end));
     let mut criteria = runs(analysis, &criteria);
     let kept = loop {
         let kept = analysis.graph.slice_until(criteria.iter().map(|&c| (c, None)), SLICE_EDGES, forward, &bound);
@@ -3582,7 +3633,12 @@ fn slice_from(analysis: &Analysis, criteria: Vec<NodeId>, direction: Direction) 
             record.insert("name".into(), json!(vertex.render(&analysis.interner)));
             Some(record)
         })
-        .chain(whole.iter().flat_map(|(begin, end, _)| line_records(analysis, begin.file, begin.line, end.line)))
+        .chain(whole.iter().flat_map(|(begin, end, name)| {
+            line_records(analysis, begin.file, begin.line, end.line).map(move |mut record| {
+                record.insert("name".into(), json!(name));
+                record
+            })
+        }))
         .collect()
 }
 
@@ -3619,6 +3675,8 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
             .filter_map(|id| Some((id, analysis.graph.vertex(id)?)))
             .filter(|(_, v)| inlined(analysis, v.span.file))
             .filter(|(_, v)| !(v.span.file == main && frame.ends.contains(&v.span.line)))
+            // A key is made at its command's place when the run ends.
+            .filter(|(_, v)| !(v.key && v.tag == crate::analysis::graph::VertexTag::VariableDefinition))
             .max_by_key(|(id, _)| *id);
         match last {
             Some((id, last)) => analysis
@@ -4028,7 +4086,14 @@ fn on_kept_lines(
         // read on its line too, so not only straight vertices count.
         let own = !(v.span.file == main && ends.contains(&v.span.line))
             && lines.get(&v.span.file).is_some_and(|kept| kept.contains(&v.span.line));
-        let called = v.within.is_some_and(|w| !opaque.contains(&w) && kept.get(w.index()) == Some(&true));
+        // What stands in the document after a call and its arguments is in no body the call ran: it only looked there.
+        let beyond = |w: NodeId| {
+            let call = analysis.graph.vertices[w.index()].span;
+            call.file == v.span.file
+                && inlined(analysis, call.file)
+                && v.span.line > analysis.graph.extent(call).unwrap_or(call.line).max(call.line)
+        };
+        let called = v.within.is_some_and(|w| !opaque.contains(&w) && kept.get(w.index()) == Some(&true) && !beyond(w));
         kept.push(own || called && !opaque.contains(&NodeId::at(id)));
     }
     (0..kept.len()).filter(|&i| kept[i]).map(NodeId::at).collect()
@@ -4202,7 +4267,8 @@ fn enclosing_paragraphs(
     // The frame's lines are kept whatever the criterion.
     let mine = |s: &crate::analysis::facts::Spot| !(s.span.file == analysis.main_file && frame.contains(&s.span.line));
     // Per paragraph: its lines by file, and whether a kept line sets a character of it.
-    let mut spans: BTreeMap<usize, (BTreeMap<FileId, (u32, u32)>, bool)> = BTreeMap::new();
+    type Lines = BTreeMap<FileId, (u32, u32)>;
+    let mut spans: BTreeMap<usize, (Lines, bool)> = BTreeMap::new();
     for ((of, spot), c) in paragraphs(text).into_iter().zip(&text.at).zip(text.chars.chars()) {
         if !shows(spot, c) || !inlined(analysis, spot.span.file) {
             continue;
@@ -5500,28 +5566,32 @@ pub(crate) fn origin_of(analysis: &Analysis, package: Option<Sym>, file: FileId)
 pub fn scope(analysis: &Analysis, before: Option<(FileId, u32, u32)>, all: bool) -> Vec<Record> {
     // the most typed names are worked out for a listing: all of them take minutes with some packages
     probe_offered(analysis, false);
-    let late = late_args(analysis);
-    let rows: Vec<_> = scope_named(analysis, before, all, |_| true).into_iter().map(|row| (late(row), row)).collect();
-    let full = rows.into_iter().map(|(args, row)| {
+    let rows: Vec<_> =
+        scope_named(analysis, before, all, |_| true).into_iter().map(|row| (late(analysis, row), row)).collect();
+    let full = rows.into_iter().map(|(known, row)| {
         let mut record = row.full(analysis);
-        record.extend(args.map(|args| ("args".to_string(), json!(args))));
+        record.extend(known);
         record
     });
     full.collect()
 }
 
-/// The arguments of a row's name where they are worked out: a row is made once, maybe before its name was asked.
-fn late_args(analysis: &Analysis) -> impl Fn(&ScopeRow) -> Option<String> {
-    move |row| arg_letters(analysis, analysis.interner.lookup(&row.name)?)
+/// What is worked out of a row's name by now ([`completion_fields`]): a row is made once, maybe before its name was
+/// asked.
+fn late(analysis: &Analysis, row: &ScopeRow) -> Record {
+    let mut known = Record::new();
+    if let Some(sym) = analysis.interner.lookup(&row.name) {
+        completion_fields(analysis, sym, &mut known);
+    }
+    known
 }
 
 /// [`scope`] lean: each name with its tag, shape (`effective`) and package only, what a
 /// completion list shows; the rest (`usage`, `does`, the place) is what [`ScopeRow::full`] adds.
 pub fn scope_lean(analysis: &Analysis, all: bool) -> Vec<Record> {
-    let late = late_args(analysis);
     let lean = |row: &ScopeRow| {
         let mut record = row.lean_known();
-        record.extend(late(row).map(|args| ("args".to_string(), json!(args))));
+        record.extend(late(analysis, row));
         record
     };
     scope_named(analysis, None, all, |_| true).into_iter().map(lean).collect()
@@ -5923,12 +5993,12 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
 /// What a completion list needs of `sym` beyond its shape, cheap enough for every name in scope:
 /// `args`, the arguments a call reads as letters (`m` mandatory, `o` optional, `s` a star:
 /// `\\section` is `som`, empty for none) when they are all of these, absent while not known ([`call_items`]),
-/// and `math` where its expansion reaches material only math mode takes (tex.web § 1046).
+/// and `math` where it is known to need math ([`crate::analysis::probe::needs_math`]).
 fn completion_fields(analysis: &Analysis, sym: Sym, record: &mut Record) {
     if let Some(args) = arg_letters(analysis, sym) {
         record.insert("args".into(), json!(args));
     }
-    if math_only(analysis, sym, analysis.settings.conventions.completion.math_depth) {
+    if crate::analysis::probe::known_math(analysis, sym) == Some(true) {
         record.insert("math".into(), json!(true));
     }
 }
@@ -5937,6 +6007,7 @@ fn completion_fields(analysis: &Analysis, sym: Sym, record: &mut Record) {
 /// `completion.pick`), with `all` every name [`scope_lean`] lists: so the list writes them as a hover does. A run of
 /// the engine each ([`crate::analysis::probe::work_out`]): for a listing or an idle server, never for an answer.
 pub fn probe_offered(analysis: &Analysis, all: bool) {
+    crate::analysis::probe::prepare(analysis);
     let cfg = &analysis.settings.conventions.completion;
     let first: Vec<Sym> = cfg.common.iter().chain(&cfg.pick).filter_map(|n| analysis.interner.lookup(n)).collect();
     let rest = match all {
@@ -5946,6 +6017,15 @@ pub fn probe_offered(analysis: &Analysis, all: bool) {
     let rest = rest.iter().filter(|row| row.plain).filter_map(|row| analysis.interner.lookup(&row.name));
     let defined = |sym: &Sym| !matches!(analysis.env.meaning(*sym), Meaning::Undefined);
     crate::analysis::probe::work_out(analysis, first.iter().copied().chain(rest).filter(defined));
+}
+
+/// Ends what a list had no time for ([`crate::analysis::probe::in_time`]): for an idle server, as [`probe_offered`].
+pub fn probe_left(analysis: &Analysis) {
+    let next = || crate::util::lock(&analysis.sandboxes.left).last().copied();
+    while let Some(sym) = next() {
+        crate::analysis::probe::work_out(analysis, [sym]);
+        crate::util::lock(&analysis.sandboxes.left).retain(|s| *s != sym);
+    }
 }
 
 /// The arguments a call of `sym` reads as `m`, `o` and `s` letters ([`completion_fields`]), from
@@ -5986,27 +6066,6 @@ pub fn call_items(analysis: &Analysis, sym: Sym, probe: bool) -> Option<Vec<crat
         }
     }
     Some(items)
-}
-
-/// Whether `sym` sets material only math mode takes (tex.web § 1046): a math character
-/// constant, a math primitive, or a macro whose replacement text reaches one within `depth`
-/// expansions (`\\frac` holds `\\over`, amsmath's `\\sum` hands off to a `\\mathchardef`).
-pub fn math_only(analysis: &Analysis, sym: Sym, depth: u8) -> bool {
-    // tokens of a body looked at
-    const BODY_SCAN_TOKENS: usize = 24;
-    match analysis.env.meaning(sym) {
-        Meaning::Register(crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar, _) => true,
-        Meaning::Primitive(p) => {
-            let name = analysis.interner.name(sym);
-            crate::engine::builtins::math_material(name) == Some(true)
-                && crate::engine::builtins::primitive_names(analysis.plugins.engine).get(name) == Some(&p)
-        }
-        Meaning::Macro(m) if depth > 0 => m.replacement_text.iter().take(BODY_SCAN_TOKENS).any(|t| match t.tok {
-            crate::engine::tex::Tok::Cs(s) => s != sym && math_only(analysis, s, depth - 1),
-            _ => false,
-        }),
-        _ => false,
-    }
 }
 
 /// Arguments a command consumes, as a range: its parameter text, plus what it dispatches on (a star, the next character).

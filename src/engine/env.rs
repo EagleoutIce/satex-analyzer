@@ -2383,6 +2383,27 @@ impl Env {
         all
     }
 
+    /// The slots used in any way since uses were noted, one used in two ways twice.
+    pub fn used(&self) -> Vec<usize> {
+        const BLOCK: usize = 64;
+        let mut all = Vec::new();
+        for of in [&self.touched, &self.kind_touched] {
+            let last = of.last.borrow();
+            // most of a format's names are never used: a block of them is passed over at once
+            for (block, times) in last.chunks(BLOCK).enumerate().filter(|(_, t)| t.iter().fold(0, |a, t| a | t) != 0) {
+                all.extend(times.iter().enumerate().filter(|&(_, &t)| t > 0).map(|(i, _)| block * BLOCK + i));
+            }
+        }
+        all
+    }
+
+    /// Room in the tables a run grows by name for the names below `n`: a copy then takes them as they are, and grows none.
+    pub fn fit(&self, n: usize) {
+        if let Some(last) = n.checked_sub(1) {
+            self.rows.hold(last as u32);
+        }
+    }
+
     /// Whether `other` binds `sym` alike for a read of its kind alone ([`Env::kind_touched`]).
     pub fn kind_alike(&self, other: &Env, sym: Sym) -> bool {
         let kind = |b: Option<&Binding>| b.map(|b| (outer_macro(&b.meaning), b.meaning.prim(), b.may.clone()));
@@ -2543,21 +2564,14 @@ impl Env {
     /// A closer meets an innermost widened group. With `more`, one of them closes, the entry stays,
     /// and its saves become unknown. Otherwise the entry goes and its saves move to the group below.
     pub fn unfold(&mut self, more: bool, catcodes: &mut CatcodeTable, typed: &Typed) {
+        if !more {
+            self.discard_group();
+            return;
+        }
         let Some(mark) = self.marks.last().cloned() else { return };
         self.memo_odd();
         self.effective += 1;
-        let mut journal = self.journal.clone();
-        let mut saved = Vec::new();
-        while journal.len() > mark.journal {
-            saved.push(journal.pop().expect("length checked"));
-        }
-        if !more {
-            self.pop_mark();
-            self.lower();
-            self.clamp_levels(&saved);
-            return;
-        }
-        for entry in saved {
+        for entry in self.saved_since(mark.journal) {
             match entry {
                 Entry::Meaning { sym, .. } => self.widen_in_place(Sym(sym), typed),
                 Entry::Catcode { character, .. } => catcodes.set_unknown(character),
@@ -2582,6 +2596,16 @@ impl Env {
                 };
             }
         }
+    }
+
+    /// The saves made since the journal held `from`, latest first.
+    fn saved_since(&self, from: usize) -> Vec<Entry> {
+        let mut journal = self.journal.clone();
+        let mut saved = Vec::new();
+        while journal.len() > from {
+            saved.push(journal.pop().expect("length checked"));
+        }
+        saved
     }
 
     /// Slots in `saved` written deeper than the open groups count as written in the innermost one.
@@ -2613,11 +2637,7 @@ impl Env {
         }
         self.memo_odd();
         self.effective += 1;
-        let mut journal = self.journal.clone();
-        let mut saved = Vec::new();
-        while journal.len() > first.journal {
-            saved.push(journal.pop().expect("length checked"));
-        }
+        let saved = self.saved_since(first.journal);
         let marks = self.marks_mut();
         marks[from].many = true;
         marks.truncate(from + 1);
@@ -3031,11 +3051,14 @@ impl Env {
     }
 
     /// Drops a group without undoing it: its assignments join the enclosing group (file end inside open groups).
+    /// So does the level of what it wrote: a group opened later has to save it.
     pub fn discard_group(&mut self) -> bool {
+        let Some(mark) = self.pop_mark() else { return false };
+        self.memo_odd();
         self.effective += 1;
-        let popped = self.pop_mark().is_some();
         self.lower();
-        popped
+        self.clamp_levels(&self.saved_since(mark.journal));
+        true
     }
 
     /// `\aftergroup⟨token⟩`: save token, insert at group end (tex.web §§ 326, 282).

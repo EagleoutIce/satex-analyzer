@@ -6,6 +6,7 @@ use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{DefMode, LoadKind, OccKind};
 use crate::engine::env::NodeId;
 use crate::engine::tex::{FileId, MacroDef, Span, Sym, Token};
+use crate::util::seen::{self, Seen};
 
 /// A name an expl3 module function took as its variable, passed by the user's file.
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -989,22 +990,22 @@ pub struct Facts {
     /// What each command was seen to read: `{}` mandatory, `[]` optional, `*` star. Observed, not declared.
     pub shapes: crate::fixed::HashMap<Sym, String>,
     /// What TeX read each token of the user's files as, joined over the run ([`crate::analysis::roles::Ty`]).
-    pub types: crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>,
+    pub types: Seen<crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>, { seen::TYPES }>,
     /// The font states where a length was scanned: what its `em` and `ex` mean there.
-    pub length_fonts: crate::fixed::LookupMap<Span, Vec<u16>>,
+    pub length_fonts: Seen<crate::fixed::LookupMap<Span, Vec<u16>>, { seen::FONTS_OF_LENGTHS }>,
     /// Each expl3 variable a module function of the user's files made or set ([`crate::analysis::roles::VarKind::of_function`]).
     /// The conventions lints check names against it.
     pub vars: Vec<VarUse>,
     /// Where a non-letter became a letter or stopped being one (`\makeatletter`). Line 0 holds the letters a file opened with.
     pub letters: Vec<(crate::engine::tex::Span, char, bool)>,
-    #[serde(with = "crate::fixed::flat")]
-    pub expansions: crate::fixed::Chunked<Expansion>,
+    #[serde(with = "crate::util::seen::flat")]
+    pub expansions: Seen<crate::fixed::Chunked<Expansion>, { seen::EXPANSIONS }>,
     pub loads: Vec<Load>,
-    #[serde(with = "crate::fixed::flat")]
-    pub occurrences: crate::fixed::Chunked<Occurrence>,
+    #[serde(with = "crate::util::seen::flat")]
+    pub occurrences: Seen<crate::fixed::Chunked<Occurrence>, { seen::OCCURRENCES }>,
     /// Every `\pdfliteral` the run wrote, in order: what a picture draws.
-    #[serde(with = "crate::fixed::flat")]
-    pub literals: crate::fixed::Chunked<Literal>,
+    #[serde(with = "crate::util::seen::flat")]
+    pub literals: Seen<crate::fixed::Chunked<Literal>, { seen::LITERALS }>,
     pub diagnostics: Vec<Diagnostic>,
     /// Where code was not followed ([`SKIPS`]), each time: the count of occurrences then, in
     /// order. A row says only its first time ([`Diagnostic::after`]); a site skipped again later
@@ -1012,10 +1013,10 @@ pub struct Facts {
     #[serde(default)]
     pub skips: Vec<usize>,
     /// What each `\csname` site formed its control sequence for, at its first run.
-    pub csnames: crate::fixed::HashMap<Span, CsnameRole>,
+    pub csnames: Seen<crate::fixed::HashMap<Span, CsnameRole>, { seen::CSNAMES }>,
     /// Per first character the user typed into a `\csname` name, the prefix the code put before it
     /// (`pgf@sh@ns@` for a node, `r@` for a label). Completion offers names with that prefix.
-    pub slots: crate::fixed::HashMap<Span, String>,
+    pub slots: Seen<crate::fixed::HashMap<Span, String>, { seen::CSNAMES }>,
     /// `\begingroup … \endgroup` read from a user's file over several lines: where each opened and closed.
     pub groups: Vec<(Span, Span)>,
     /// Real `\errmessage`s the run reached, attributed to every name on the call stack (`explain` filters by name).
@@ -1023,9 +1024,9 @@ pub struct Facts {
     pub raised: Vec<RaisedError>,
     /// The modes each space token was read in outside package code
     /// (tex.web § 1043: glue in horizontal mode, nothing otherwise).
-    pub spaces: crate::fixed::HotMap<Span, crate::engine::mode::Modes>,
+    pub spaces: Seen<crate::fixed::HotMap<Span, crate::engine::mode::Modes>, { seen::SPACES }>,
     /// Spaces whose glue a character, box or rule followed, so it shows (not taken by § 816 or § 1105).
-    pub kept_spaces: crate::fixed::HotMap<Span, ()>,
+    pub kept_spaces: Seen<crate::fixed::HotMap<Span, ()>, { seen::SPACES }>,
     /// The document's commands whose code ran `\par` (tex.web § 1094), e.g. `\section` via `\@startsection`.
     #[serde(default)]
     pub paragraph_enders: crate::fixed::HashSet<Sym>,
@@ -1033,14 +1034,14 @@ pub struct Facts {
     /// whose name holds a key the call's text gives: the keys a setter looked up (`\hypersetup{colorlinks}`
     /// reads `\KV@Hyp@colorlinks`). Made when the run ends.
     #[serde(default)]
-    pub reads: Vec<(Sym, Span, Sym)>,
+    pub reads: Seen<Vec<(Sym, Span, Sym)>, { seen::READS }>,
     /// What TeX packs wider than its target (tex.web §§ 664-666), keyed by the user's call that ended it and the [`Wide`] kind.
     #[serde(default)]
-    pub overfull: crate::fixed::HashMap<(Span, Wide), Overfull>,
+    pub overfull: Seen<crate::fixed::HashMap<(Span, Wide), Overfull>, { seen::OVERFULL }>,
     /// Every conditional the run evaluated outside package code.
     pub conditionals: Vec<Conditional>,
     /// Numbers with letters set right after them, outside package code.
-    pub quantities: Vec<Quantity>,
+    pub quantities: Seen<Vec<Quantity>, { seen::QUANTITIES }>,
     /// The colors the run defined, in order.
     #[serde(with = "crate::fixed::flat")]
     pub colors: crate::fixed::Chunked<ColorDef>,
@@ -1057,10 +1058,11 @@ pub struct Facts {
     /// Every `\pdfcolorstack` the run executed, in order.
     pub color_stack: Vec<ColorStack>,
     /// Every character set outside package code, in order.
-    pub text: Text,
+    pub text: Seen<Text, { seen::TEXT }>,
     /// Each line of the user's files a mouth read to its end, merged over every read: the
     /// comment column all of them had, the spaces all of them skipped.
-    pub lines: crate::fixed::HashMap<(crate::engine::tex::FileId, u32), crate::engine::tex::LineRead>,
+    pub lines:
+        Seen<crate::fixed::HashMap<(crate::engine::tex::FileId, u32), crate::engine::tex::LineRead>, { seen::LINES }>,
 }
 
 /// A conditional the run evaluated (tex.web §§ 487-510), merged over every
@@ -1117,6 +1119,18 @@ pub enum CsnameRole {
 }
 
 impl Facts {
+    /// The [`Spot::font_state`]s characters are set in. Who asks reads no more of the text than that.
+    pub fn fonts_set(&self) -> crate::fixed::HashSet<u16> {
+        seen::note(seen::FONTS_SET);
+        let (mut states, mut last) = (crate::fixed::HashSet::default(), None);
+        for state in self.text.unnoted().at.iter().map(|spot| spot.font_state) {
+            if last.replace(state) != Some(state) {
+                states.insert(state);
+            }
+        }
+        states
+    }
+
     /// Whether code the run did not follow ([`SKIPS`]) lies between occurrences `from` and `to`.
     pub fn skipped_between(&self, from: usize, to: usize) -> bool {
         let first = self.skips.partition_point(|&m| m < from);

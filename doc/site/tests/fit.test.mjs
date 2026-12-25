@@ -150,9 +150,9 @@ test('no line ends at a tie', () => {
   const line = (tie) => [...small, { n: 20, ...g, hy: true, hw: 3 }, { n: 24, gap: 0, st: 0, sh: 0 }, { n: 8, ...g, tie }, { n: 60, ...g }];
   assert.deepEqual([false, true].map((tie) => E.fit(line(tie), 100, 100, 10000).breaks), [[7], [6]]);
   assert.deepEqual(E.prose('Section~1 and').map((q) => [q.t, q.gap, !!q.tie]), [['Section', false, false], ['1', true, true], ['and', true, false]]);
-  // greedy too: the word before the tie goes down with the one after it
-  const rows = E.reflow([{ n: 80, gap: 0 }, { n: 15, gap: 3 }, { n: 8, gap: 3, tie: true }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [] }).rows;
-  assert.ok(rows.length >= 1 && !rows.slice(1).some((r) => r.out[0].tie), 'no row starts after a tie');
+  // greedy too (no total fit): both words of the tie go down, neither stands past the edge (`programming~[1]`, 14 px off)
+  const { rows } = E.reflow([{ n: 80, gap: 0 }, { n: 15, gap: 3 }, { n: 8, gap: 3, tie: true }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [] });
+  assert.deepEqual(rows.map((r) => r.out.map((q) => q.x)), [[0], [0, 18]]);
 });
 
 // Intuition: TeX tries a paragraph without hyphenation, then with it, then with \emergencystretch, and at last leaves a

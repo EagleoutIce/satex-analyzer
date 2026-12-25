@@ -12,7 +12,7 @@ use super::mutate::{found_in, page, write};
 use crate::analysis::facts::MeaningKind;
 use crate::analysis::machine::{Analysis, Checkpoints, Machine};
 use crate::engine::tex::Span;
-use crate::linter::{KEPT, Kept};
+use crate::linter::Kept;
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
@@ -427,10 +427,8 @@ impl<R: Runner> Checked<R> {
         if w.ran > w.all {
             wrong.push(format!("ran {} of {} steps", w.ran, w.all));
         }
-        if m.class == Class::Nothing
-            && let Some(lost) = KEPT.iter().find(|rule| !w.stood.contains(*rule))
-        {
-            wrong.push(format!("an edit TeX does not see, and `{lost}` ran again"));
+        if m.class == Class::Nothing && w.stood.is_empty() {
+            wrong.push("an edit TeX does not see, and every rule ran again".into());
         }
         if let (Some((edited, at)), Some((file, from))) = (&w.edited, &w.entered)
             && file == edited

@@ -75,7 +75,7 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     let engine = analysis.settings.plugins.docs && primitive && meaning.as_macro().is_none();
     let index = crate::plugins::docs::index(&analysis.settings.docs);
     let look = |file: &Path| if wait { index.lookup_now(file, name) } else { index.lookup(file, name) };
-    let run = crate::util::progress::built(&analysis.said, || Run::of(analysis));
+    let run = analysis.said.get_or_init(|| Run::of(analysis));
     let mut defs: Vec<&Definition> = analysis.defs_of(sym).iter().map(|&i| &analysis.facts.defs[i]).collect();
     defs.sort_by_key(|d| (d.tag == "alias", d.node));
     // the document's own definition is not what a manual says of its namesake

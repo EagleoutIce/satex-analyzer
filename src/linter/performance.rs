@@ -323,7 +323,7 @@ fn unused_package(report: &mut Report) {
     // The font values the text was set in (`T1`, `lmr`, `m`, `n`). A package setting a default
     // to one acts on every character set so, whoever reads the default (`\\normalfont` at
     // `\\begin{document}`), not only the document's own call: fontenc's `\\encodingdefault`.
-    let states: crate::fixed::HashSet<u16> = analysis.facts.text.runs().map(|run| run.font_state).collect();
+    let states = analysis.facts.fonts_set();
     let set_in: crate::fixed::HashSet<&str> = (states.iter())
         .filter_map(|&state| analysis.font_states.get(state as usize).filter(|_| state != 0))
         .flat_map(|f| [&*f.encoding, &*f.family, &*f.series, &*f.shape])

@@ -29,6 +29,7 @@ use crate::engine::tex::{
 use crate::plugins::Plugins;
 use crate::project::build_files::Project;
 use crate::project::config::{Config, stack_here};
+use crate::util::seen::{self, Seen};
 use crate::util::timing::{Phase, Timings};
 use explore::Choice;
 
@@ -41,6 +42,7 @@ pub mod directive;
 mod gullet;
 pub(crate) use checkpoint::setup_key;
 pub use checkpoint::{BetweenRuns, Checkpoints, Lax, Packing, Preview, RunHooks};
+mod apart;
 pub(crate) mod explore;
 mod inspect;
 mod package_cache;
@@ -622,7 +624,7 @@ pub struct Analysis {
     /// [`crate::analysis::facts::Spot::font_state`] indexes them.
     pub font_states: Vec<crate::analysis::facts::FontState>,
     /// The meaning of every control sequence at the end of the run.
-    pub env: Env,
+    pub env: Seen<Env, { seen::ENV }>,
     /// The names it may have defined besides, built of partly unknown text ([`Analysis::may_be_named`]).
     #[serde(default)]
     pub(crate) wild: Wild,
@@ -699,7 +701,7 @@ pub struct Analysis {
     /// positions ([`crate::project::literate`]).
     pub origins: Option<std::collections::BTreeMap<String, Vec<Span>>>,
     /// `written` of each run of the build, first run first.
-    pub written_runs: Vec<Vec<(String, Option<String>)>>,
+    pub written_runs: Seen<Vec<Vec<(String, Option<String>)>>, { seen::BUILD }>,
     /// Runs the build took to reach the fixpoint ([`Machine::analyze_build`]).
     pub build_runs: u32,
     /// Set when `limits.seconds` left no time for the build's next run: where it starts
@@ -723,45 +725,49 @@ pub struct Analysis {
     pub kernel: Option<Box<Env>>,
     /// What [`crate::analysis::probe`] found per name and view, computed on demand.
     #[serde(skip)]
-    pub probes: crate::fixed::Mutex<HashMap<(Sym, crate::analysis::probe::State), crate::analysis::probe::Found>>,
+    pub probes: Seen<
+        crate::fixed::Mutex<HashMap<(Sym, crate::analysis::probe::State), crate::analysis::probe::Found>>,
+        { seen::OPEN },
+    >,
     /// The error calling each name on unknown arguments raises ([`crate::analysis::probe::call_faults`]).
     #[serde(skip)]
-    pub faults: crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<String>>>>,
+    pub faults: Seen<crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<String>>>>, { seen::OPEN }>,
     /// The machines made from this run's state to answer questions in ([`Machine::sandbox`]).
     #[serde(skip)]
-    pub sandboxes: crate::fixed::Mutex<u32>,
+    pub sandboxes: crate::analysis::probe::Sandboxes,
     /// Cache for [`crate::analysis::probe::probe_contexts`]: environments worth probing a name
     /// inside, and what that found.
     #[serde(skip)]
-    pub context_probes: crate::fixed::Mutex<ContextProbes>,
+    pub context_probes: Seen<crate::fixed::Mutex<ContextProbes>, { seen::OPEN }>,
     /// The fewest arguments each defined name takes, for completion: built once.
     #[serde(skip)]
-    pub takes: std::sync::OnceLock<crate::fixed::HashMap<String, u8>>,
+    pub takes: crate::project::told::Told<crate::fixed::HashMap<String, u8>>,
     /// What [`crate::analysis::roles`] reads of the sources: read once.
     #[serde(skip)]
-    pub role_sources: std::sync::OnceLock<crate::analysis::roles::Sources>,
+    pub role_sources: crate::project::told::Told<crate::analysis::roles::Sources>,
     /// What [`crate::analysis::tagging::of`] reads of the run: read once.
     #[serde(skip)]
-    pub tagging: std::sync::OnceLock<Option<Box<crate::analysis::tagging::Tagging>>>,
+    pub tagging: crate::project::told::Told<Option<Box<crate::analysis::tagging::Tagging>>>,
     /// Cache for [`crate::analysis::probe::argument_roles`]: roles a probe found for commands the
     /// run never called, by name.
     #[serde(skip)]
-    pub probed_roles: crate::fixed::Mutex<crate::fixed::HashMap<String, Vec<crate::analysis::roles::Role>>>,
+    pub probed_roles:
+        Seen<crate::fixed::Mutex<crate::fixed::HashMap<String, Vec<crate::analysis::roles::Role>>>, { seen::OPEN }>,
     /// The entries of the document's bibliography databases, for completion: read once.
     #[serde(skip)]
-    pub bib: std::sync::OnceLock<Vec<crate::plugins::bib::Entry>>,
+    pub bib: crate::project::told::Told<Vec<crate::plugins::bib::Entry>>,
     /// The definitions of each name, by place in `facts.defs`, and how many there were ([`Analysis::defs_of`]).
     #[serde(skip)]
     pub(crate) defined: std::sync::OnceLock<(usize, crate::fixed::HashMap<Sym, Vec<usize>>)>,
     /// What [`crate::queries::query::scope`] shows of each name: built once.
     #[serde(skip)]
-    pub scope_rows: std::sync::OnceLock<crate::queries::query::ScopeRows>,
+    pub scope_rows: Seen<std::sync::OnceLock<crate::queries::query::ScopeRows>, { seen::OPEN }>,
     /// What [`crate::queries::query::explain`] reads of the whole run for each definition: built once.
     #[serde(skip)]
-    pub explained: std::sync::OnceLock<crate::queries::query::Explained>,
+    pub explained: Seen<std::sync::OnceLock<crate::queries::query::Explained>, { seen::OPEN }>,
     /// What [`crate::queries::said`] reads of the run: built once.
     #[serde(skip)]
-    pub said: std::sync::OnceLock<crate::queries::said::Run>,
+    pub said: crate::project::told::Told<crate::queries::said::Run>,
     /// The run's number among this process's runs, from 1: what [`Since::run`] names.
     #[serde(skip)]
     pub run: u64,
@@ -904,6 +910,7 @@ pub struct Recursion {
 impl Analysis {
     /// The steps TeX takes: those run, and those kept call effects stood for.
     pub fn tex_steps(&self) -> u64 {
+        seen::note(seen::STEPS);
         self.steps + self.call_memo[2]
     }
 
@@ -1146,8 +1153,8 @@ impl Analysis {
                 let _ = to.set(built.clone());
             }
         }
-        take(&self.takes, &prior.takes);
-        take(&self.tagging, &prior.tagging);
+        self.takes.take(&prior.takes);
+        self.tagging.take(&prior.tagging);
         take(&self.scope_rows, &prior.scope_rows);
         take(&self.explained, &prior.explained);
         true

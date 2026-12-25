@@ -577,16 +577,10 @@ impl<'a> Machine<'a> {
     /// A machine starting where `analysis` ended, or at `\begin{document}` with `preamble`, to run [`crate::analysis::probe`]s in.
     /// Its findings are recorded nowhere, and `cfg` bounds it.
     pub fn sandbox(cfg: &'a Config, analysis: &Analysis, at: crate::analysis::probe::State) -> Option<Self> {
-        use crate::analysis::probe::State;
-        let (env, catcodes) = match (at, &analysis.preamble, &analysis.kernel) {
-            (State::Preamble, Some(state), _) => (state.0.snapshot(), state.1.clone()),
-            (State::Start, Some(state), Some(kernel)) => (kernel.snapshot(), state.1.clone()),
-            (State::Preamble | State::Start, ..) => return None,
-            (State::End | State::Inside, ..) => (analysis.env.snapshot(), analysis.catcodes.clone()),
-        };
-        *crate::util::lock(&analysis.sandboxes) += 1;
+        let (env, catcodes) = at.bindings(analysis).map(|(env, codes)| (env.snapshot(), codes.clone()))?;
+        *crate::util::lock(&analysis.sandboxes.count) += 1;
         // files beside the document are found from any folder satex runs in
-        let mut m = Machine::new(cfg, Self::base_of(Some(analysis.main_path())));
+        let mut m = crate::util::seen::own(|| Machine::new(cfg, Self::base_of(Some(analysis.main_path()))));
         if let Some(started) = crate::analysis::probe::run_started() {
             m.started = started;
         }
@@ -605,6 +599,8 @@ impl<'a> Machine<'a> {
         // Nobody answers, but a terminal read (a file the probe named that does not exist) must not end the run.
         let mode = m.intern("interactionmode");
         m.env.set_value(mode, crate::engine::value::Value::Unknown, true);
+        m.env.fit(m.out.interner.len());
+        [&mut m.out.calls, &mut m.out.observed].into_iter().for_each(|calls| calls.fit(m.out.interner.len()));
         Some(m)
     }
 }

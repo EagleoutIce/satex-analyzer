@@ -262,8 +262,8 @@ fn a_family_of_one_file_is_that_file() {
         out_in(Engine::LuaTeX, &source.replace("FONT", font))
     };
     let named = of("name:Latin Modern Math");
+    assert_eq!(named, "5.28pt,4.31pt");
     assert_eq!(named, of("[latinmodern-math.otf]"));
-    assert!(named.starts_with("5.28pt,"), "{named}");
 }
 
 /// `\pdfextension` (pgf's `\pgfsys@invoke`) adds a whatsit or nothing, so a box
@@ -598,9 +598,38 @@ fn luatex_font_parameters_and_name_are_known() {
         r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}
         \font\a="[lmroman10-regular]:+tlig;" at 10pt \a
         \skip0\glueexpr-3.5ex plus -1ex\relax
-        \edef\out{\fontname\a,\the\fontdimen2\a,\the\fontdimen6\a,\ifdim\fontdimen5\a>3pt \ifdim\fontdimen5\a<5pt x\fi\fi,\ifdim\skip0<-13pt neg\fi}"#,
+        \edef\out{\fontname\a,\the\fontdimen2\a,\the\fontdimen6\a,\the\fontdimen5\a,\the\skip0}"#,
     );
-    assert_eq!(out, "[lmroman10-regular]:+tlig; at 10.0pt,3.33pt,10.0pt,x,neg");
+    assert_eq!(out, "[lmroman10-regular]:+tlig; at 10.0pt,3.33pt,10.0pt,4.31pt,-15.08499pt plus -4.31pt");
+}
+
+/// Intuition: a font's space and `ex` stand in its file, so the box of `\TeX`, whose E hangs by `.5ex`, has a known
+/// height and depth. Values: `lualatex` (TeX Live 2026); a font of one width has a rigid space, and keeps the extra space where HarfBuzz
+/// loads it.
+/// Bug pinned: they were ranges, so a TikZ node with `\TeX` in it had no known size and each test of it forked: a
+/// picture with rounded corners took more than 100 seconds.
+#[test]
+fn luatex_font_parameters_are_the_files() {
+    if !installed() {
+        return;
+    }
+    let rows = [
+        ("[lmroman10-regular.otf]:mode=node;", "3.33pt,1.665pt,1.11pt,4.31pt,1.11pt"),
+        ("[lmmono10-regular.otf]:mode=node;", "5.25pt,0.0pt,0.0pt,4.31pt,0.0pt"),
+        ("[lmmono10-regular.otf]:mode=harf;", "5.25pt,0.0pt,0.0pt,4.31pt,1.75pt"),
+        ("[texgyrepagella-italic.otf]:mode=node;", "2.5pt,1.25pt,0.83333pt,5.28pt,0.83333pt"),
+        ("[latinmodern-math.otf]:mode=node;", "3.32pt,1.66pt,1.10667pt,4.31pt,1.10667pt"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(font, expected)| {
+            let source = r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}\font\x="FONT" at 10pt
+        \edef\out{\the\fontdimen2\x,\the\fontdimen3\x,\the\fontdimen4\x,\the\fontdimen5\x,\the\fontdimen7\x}"#;
+            let out = out_in(Engine::LuaTeX, &source.replace("FONT", font));
+            (out != expected).then(|| format!("{out}, lualatex {expected}"))
+        },
+    );
 }
 
 /// Intuition: luaotfload opens one of a family's faces, and `ex` is positive in each of them, so a skip in `ex` has a

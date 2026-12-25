@@ -162,7 +162,9 @@ impl Text {
         if self.body == other.body {
             return true;
         }
-        let line = |t: &Text, n: u32| t.range_of(n).map(|(start, end)| t.body[start..end].to_owned());
+        fn line(t: &Text, n: u32) -> Option<&str> {
+            t.range_of(n).map(|(start, end)| &t.body[start..end])
+        }
         !reads.whole.get()
             && (!reads.count.get() || self.starts.len() == other.starts.len())
             && reads.lines().into_iter().all(|n| line(self, n) == line(other, n))

@@ -31,7 +31,9 @@ engine.project(dir, Object.fromEntries(files.map((n) => [n, encode(texts[n])])))
 engine.reset([...kernel.args, '--config', '/work/satex.yaml', ...process.env.VISIT_LOG ? ['-vv'] : [], '-f', example], dir);
 let id = 0;
 const ask = async (method, params) => (await engine.lsp({ jsonrpc: '2.0', id: ++id, method, params })).find((m) => m.id === id)?.result;
-const tell = async (method, params = {}) => notes.push(...await engine.lsp({ jsonrpc: '2.0', method, params }));
+// The idle work goes on for as long as names are left to try: what is done by then ships, the page goes on from there.
+const IDLE_MS = 60_000;
+const tell = async (method, params = {}) => { const end = performance.now() + IDLE_MS; notes.push(...await engine.lsp({ jsonrpc: '2.0', method, params }, undefined, () => performance.now() > end)); };
 await ask('initialize', { processId: null, rootUri: `file://${dir}`, capabilities: {} });
 await tell('initialized');
 for (const n of [...files.slice(1), example]) await tell('textDocument/didOpen', { textDocument: { uri: uri(n), languageId: 'latex', version: 1, text: texts[n] } });
@@ -52,8 +54,9 @@ await tell('satex/keep');
 const findings = {};
 for (const m of notes) if (m.method === 'textDocument/publishDiagnostics') findings[m.params.uri.replace(`file://${dir}/`, '')] = m.params.diagnostics;
 const made = engine.caches().filter((c) => !shipped.has(c.path));
-// The run's own: a package's caches come with its bundle, in the form every document reads.
-const own = made.filter((c) => /^\/cache\/(build|checkpoints)-/.test(c.path));
+// The run's own, with the verdicts of the small runs its findings and rows asked for (`kept-`): a package's caches come
+// with its bundle, in the form every document reads.
+const own = made.filter((c) => /^\/cache\/(build|checkpoints|kept)-/.test(c.path));
 mkdirSync(out, { recursive: true });
 writeFileSync(`${out}/files`, Buffer.concat(own.map((c) => engine.read(c.path).data)));
 writeFileSync(`${out}/view.json`, JSON.stringify({ findings, rows, seeds: [...loaded].filter((e) => !named.has(e)).map((e) => e.id), files: own.map((c) => [c.path, c.size]) }));

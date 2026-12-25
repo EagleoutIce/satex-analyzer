@@ -1389,6 +1389,8 @@ struct Engine {
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
     /// Per root (empty: no document), a hash of the names last sent ([`NAMES`]).
     named: HashMap<PathBuf, u64>,
+    /// The run whose names an installed document listed last, and whether the index was there ([`Self::install`]).
+    listed: Option<(std::rc::Weak<Analysis>, bool)>,
     /// Per document no run has read, what its root's preamble loads as its names were last sent ([`Self::send_unread`]).
     unread: HashMap<PathBuf, Vec<String>>,
     /// Such documents with their root and its text whose names wait for the index a thread builds.
@@ -1481,6 +1483,7 @@ impl Engine {
             searches: Vec::new(),
             lints: HashMap::default(),
             named: HashMap::default(),
+            listed: None,
             unread: HashMap::default(),
             unnamed: Vec::new(),
         };
@@ -1560,6 +1563,9 @@ impl Engine {
             if same {
                 carry_probes(old, &analysis);
             }
+        }
+        if let Some(old) = doc.analysis.as_ref().filter(|_| changed) {
+            crate::analysis::probe::carry_left(old, &analysis);
         }
         let prior = changed.then(|| doc.analysis.clone()).flatten();
         // The `satex/typeset` rows of this run, sent before the rules run.
@@ -1675,7 +1681,13 @@ impl Engine {
             self.refresh_hovers(uri);
             let _ = self.outbox.send(Notification::new(REFRESH.into(), Json::Null));
         }
-        self.send_names(analysis, Some(analysis.main_path()));
+        // a run's names are its root's: listed for the first file it answers for, again once the index brings more
+        let ready = self.inbox.is_none() && crate::linter::shared::exports_ready(analysis);
+        let same = |(run, had): &(std::rc::Weak<Analysis>, bool)| *had == ready && run.as_ptr() == Rc::as_ptr(analysis);
+        if !self.listed.as_ref().is_some_and(same) {
+            self.listed = Some((Rc::downgrade(analysis), ready));
+            self.send_names(analysis, Some(analysis.main_path()));
+        }
     }
 
     /// [`NAMES`] of `analysis`, the run of `root` (none: of no document), unless the same went out last. Only to the
@@ -1717,13 +1729,57 @@ impl Engine {
         }
     }
 
+    /// What the installation gives every document: an empty one's run, made for the first text no run has read.
+    fn blank(&mut self) -> Rc<Analysis> {
+        if let Some(blank) = &self.blank {
+            return blank.clone();
+        }
+        // Not stored: the kernel's names written and packed take longer than this run.
+        let mut cfg = self.cfg.clone();
+        cfg.cache.document = false;
+        let blank = Rc::new(Machine::analyze("", None, &cfg));
+        self.send_names(&blank, None);
+        self.keep_names(&blank, false);
+        self.blank = Some(blank.clone());
+        blank
+    }
+
+    /// Whether the run that reads `uri` is the one the last session kept, as all it read stands: it takes no step, so
+    /// its names come before an empty document's would.
+    fn read_before(&mut self, uri: &Uri) -> bool {
+        let Some(doc) = self.docs.get(uri) else { return false };
+        // the run is of the texts typed, the last session's was of the files
+        if crate::project::overlay::peek(&doc.path).as_ref() != Some(&doc.text) {
+            return false;
+        }
+        let (root, text) = self.unread_root(doc);
+        let cfg = self.settings_of(&root, &text);
+        discovery::is_document(&text) && self.states(&root, cfg).stands(&text, &root)
+    }
+
+    /// The states a build of the document `root` under `cfg` starts from. The first in a session starts from the
+    /// states and files the last session's left.
+    fn states(&mut self, root: &Path, cfg: &'static Config) -> &mut crate::analysis::machine::Checkpoints<'static> {
+        let key = canonical(root);
+        // other settings: nothing made under the last ones stands
+        if self.checkpoints.get(&key).is_some_and(|c| !std::ptr::eq(c.cfg(), cfg)) {
+            self.checkpoints.remove(&key);
+        }
+        self.checkpoints.entry(key.clone()).or_insert_with(|| {
+            let mut new = crate::analysis::machine::Checkpoints::from_disk(cfg, &key);
+            new.pending = crate::caches::document::left_build(cfg, root).map(|left| (None, left));
+            new
+        })
+    }
+
     /// The names of a document no run has read, by the class and packages its root's text loads, again when these
     /// change: to the page ([`NAMES`]), else for the completions that do not wait ([`offers`]).
     fn send_unread(&mut self, uri: &Uri) {
-        let (Some(blank), Some(doc)) = (self.blank.clone(), self.docs.get(uri)) else { return };
-        if doc.analysis.is_some() {
+        if self.docs.get(uri).is_none_or(|d| d.analysis.is_some()) || self.blank.is_none() && self.read_before(uri) {
             return;
         }
+        let blank = self.blank();
+        let Some(doc) = self.docs.get(uri) else { return };
         let (root, text) = self.unread_root(doc);
         if !crate::linter::shared::exports_ready(&blank) {
             self.unnamed.retain(|(waits, ..)| waits != uri);
@@ -2306,10 +2362,6 @@ impl Engine {
         let stale = self.newer_text();
         let shows = self.shows();
         let (between_runs, stream) = (self.between_runs(root, cfg, shows.clone()), self.stream(root, cfg, shows));
-        // other settings: nothing made under the last ones stands
-        if self.checkpoints.get(&key).is_some_and(|c| !std::ptr::eq(c.cfg(), cfg)) {
-            self.checkpoints.remove(&key);
-        }
         if self.runs.get(&key).is_some_and(|r| !std::ptr::eq(r.cfg, cfg)) {
             self.lints.remove(&key);
         }
@@ -2318,14 +2370,10 @@ impl Engine {
                 match discovery::is_document(&source) {
                     // The build's files (`.aux`, the `.bbl`) stay for the next run.
                     true => {
-                        // a root's first build starts from the states and files its last session's build left
-                        let checkpoints = engine.checkpoints.entry(key.clone()).or_insert_with(|| {
-                            let mut new = crate::analysis::machine::Checkpoints::from_disk(cfg, &key);
-                            new.pending = crate::caches::document::left_build(cfg, root).map(|left| (None, left));
-                            new
-                        });
+                        let alone = engine.inbox.is_none();
+                        let checkpoints = engine.states(root, cfg);
                         checkpoints.between_runs = Some(between_runs);
-                        checkpoints.defer_drops = engine.inbox.is_none();
+                        checkpoints.defer_drops = alone;
                         checkpoints.hooks = std::mem::take(hooks);
                         let build = || Machine::build(checkpoints, &source, root, cfg, true);
                         let analysis = crate::analysis::machine::streaming(stream, build);
@@ -2584,7 +2632,10 @@ impl Engine {
             return;
         }
         let (queue, had) = (self.deferred.clone(), self.deferred.borrow().len());
+        #[cfg(not(target_os = "emscripten"))]
         let newer = self.inbox.is_none().then(|| self.newer_text());
+        #[cfg(target_os = "emscripten")]
+        let newer = Some(wasm::waits);
         let waits = move || queue.borrow().len() > had || newer.as_ref().is_some_and(|newer| newer());
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
             self.serving(|engine| {
@@ -2594,6 +2645,7 @@ impl Engine {
                     caret.and_then(|(uri, line)| Some((engine.docs.get(uri)?.path.display().to_string(), line)));
                 handlers::warm(&analysis, caret.as_ref().map(|(path, line)| (path.as_str(), *line)));
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
+                crate::queries::query::probe_left(&analysis);
                 crate::queries::query::probe_offered(&analysis, true);
                 // the page's first key may need the whole index: read while it is quiet, not at the start
                 if engine.inbox.is_none() && crate::linter::shared::exports_ready(&analysis) {
@@ -2839,15 +2891,6 @@ impl Engine {
             EngineMsg::Files => self.unlooked = true,
             EngineMsg::Open(uri, path, text, version) => {
                 handlers::VIEW.with_borrow_mut(|view| view.add(&path));
-                if self.blank.is_none() {
-                    // Not stored: the kernel's names written and packed take longer than this run.
-                    let mut cfg = self.cfg.clone();
-                    cfg.cache.document = false;
-                    let blank = Rc::new(Machine::analyze("", None, &cfg));
-                    self.send_names(&blank, None);
-                    self.keep_names(&blank, false);
-                    self.blank = Some(blank);
-                }
                 self.docs.insert(uri.clone(), Doc { text, version, path, analysis: None, analyzed: None, shift: None });
                 self.send_unread(&uri);
                 self.first(&uri);
@@ -2965,6 +3008,10 @@ impl Engine {
                     }
                 }
                 answer(&self.docs, &self.hovers, self.blank.as_deref(), msg);
+                // what the answer had no time for is worked out before the next one
+                let left = |a: &&Rc<Analysis>| !crate::util::lock(&a.sandboxes.left).is_empty();
+                let next = || self.docs.values().filter_map(|d| d.analysis.as_ref()).find(left).cloned();
+                self.settle = self.settle.take().or_else(next);
             }
             EngineMsg::Highlight(uri, pos, reply) => {
                 self.shown(&uri);

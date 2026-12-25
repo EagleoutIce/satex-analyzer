@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 16;
+const VERSION: u32 = 17;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
@@ -700,7 +700,8 @@ impl Exports {
         let of = known.iter().find(|(f, _)| Some(*f) == own).or_else(|| known.iter().find(|(f, _)| reach.contains(f)));
         // the shipped index names one file a name, its package's own; another definer's say nothing of it
         let first = self.defines.get(name).filter(|_| self.definers.is_empty()).and_then(|f| f.first());
-        let only = || known.iter().find(|(f, _)| Some(f) == first);
+        let itself = self.also.get(name).zip(own).is_some_and(|(also, f)| also.contains(&f));
+        let only = || known.iter().find(|(f, _)| Some(f) == first && !itself);
         of.or_else(only).map(|(_, args)| args.as_str())
     }
 
@@ -755,7 +756,8 @@ impl Exports {
     }
 
     /// The class `name` is of where no package is worth loading for it (`\\chapter`, book's): no package defines it, or
-    /// fewer packages than classes do and none that another file loads. Of several the one most files build on.
+    /// fewer packages than classes do and each is read by no other file or by one class alone, whose part it is
+    /// (gridslides.sty and its `\\let\\chapter\\undefined`). Of several the one most files build on.
     pub fn class_for(&self, name: &str) -> Option<String> {
         let count = self.load_counts();
         let class = |f: &u32| self.files[*f as usize].ends_with(".cls");
@@ -763,9 +765,13 @@ impl Exports {
         let (classes, others): (Vec<u32>, Vec<u32>) = self.definers_of(name).chain(also).partition(class);
         // the shipped index names the file a name is of first ([`Exports::names`])
         let named = self.definers.is_empty().then(|| self.defines.get(name).and_then(|f| f.first())).flatten();
+        let part = |f: &u32| {
+            let by = &self.loaded_by()[*f as usize];
+            by.iter().all(|c| class(c) && *c == by[0])
+        };
         let own = match named {
             Some(first) => class(first),
-            None => others.is_empty() || others.len() < classes.len() && others.iter().all(|&f| count[f as usize] == 0),
+            None => others.is_empty() || others.len() < classes.len() && others.iter().all(part),
         };
         let best = classes
             .iter()
@@ -899,21 +905,41 @@ type Scanned = (Vec<String>, Vec<(String, bool)>, Vec<String>, HashSet<String>);
 /// Of each token, whether it stands outside every group (an option's code, a macro's body), and whether it also stands
 /// in no branch of a switch the file made itself (`\\newif\\ifHy@backref`, set by an option), so it is run whenever the file
 /// is read. What tests the engine or the format (soul's `\\ifx\\documentclass\\@undefined`) counts as always.
+///
+/// A reading of the text alone does not follow category changes, which can swallow a brace (hyperref's
+/// `\\gdef\\Hy@ActiveCarriageReturn{^^M}` reads as an end of line here): every group counted from the start then
+/// never closed, and hyperref's `\\autoref` was no definition of its own. So a token stands in as many groups as are
+/// open before it and as are closed after it, whichever is fewer.
 fn levels(tokens: &[crate::engine::tex::Token], names: &crate::engine::tex::Interner) -> Vec<(bool, bool)> {
     use crate::engine::tex::{Catcode, Tok};
     let is = |at: usize, of: &[&str]| tokens[at].cs().is_some_and(|cs| of.contains(&names.name(cs)));
     let switches: HashSet<crate::engine::tex::Sym> =
         (1..tokens.len()).filter(|&i| is(i - 1, &["newif"])).filter_map(|i| tokens[i].cs()).collect();
+    // per token, the ends after it that no begin after it matches
+    let mut after = 0usize;
+    let mut closed: Vec<usize> = (tokens.iter().rev())
+        .map(|t| {
+            let here = after;
+            match t.tok {
+                Tok::Chr(_, Catcode::End) => after += 1,
+                Tok::Chr(_, Catcode::Begin) => after = after.saturating_sub(1),
+                _ => {}
+            }
+            here
+        })
+        .collect();
+    closed.reverse();
     // the conditionals open outside groups, true for a switch
     let (mut open, mut depth): (Vec<bool>, usize) = (Vec::new(), 0);
     let mut out = Vec::with_capacity(tokens.len());
     for (i, t) in tokens.iter().enumerate() {
-        out.push((depth == 0, depth == 0 && !open.contains(&true)));
+        let outer = depth.min(closed[i]) == 0;
+        out.push((outer, outer && !open.contains(&true)));
         match t.tok {
             Tok::Chr(_, Catcode::Begin) => depth += 1,
             // one group closed too often leaves the file's own level, not a level below it
             Tok::Chr(_, Catcode::End) => depth = depth.saturating_sub(1),
-            Tok::Cs(cs) if depth == 0 => {
+            Tok::Cs(cs) if outer => {
                 let name = names.name(cs);
                 // `\\newif\\ifx`, `\\let\\ifx`, and `\\ifthenelse{` open none
                 let given = i > 0 && is(i - 1, &["newif", "let"]);
@@ -1072,6 +1098,16 @@ fn group(tokens: &[crate::engine::tex::Token]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Intuition: one brace the reading loses must not put the rest of a file inside a group. Bug pinned: the
+    /// `^^M` in hyperref's `{^^M}` swallowed its `}`, `\autoref` was no definition of hyperref's, and lwarp's copy
+    /// was tried in its place.
+    #[test]
+    fn a_brace_the_reading_loses_leaves_later_definitions_at_the_top() {
+        let text = "\\gdef\\lost{^^M}\n\\def\\top{a}\n{\\def\\grouped{b}}\n";
+        let (.., outer) = super::scan(text, &["def", "gdef"].into_iter().collect());
+        assert!(outer.contains("top") && !outer.contains("grouped"), "{outer:?}");
+    }
+
     /// What a scan reads, its loads without their levels.
     fn names((defined, loaded, mentioned, _): super::Scanned) -> (Vec<String>, Vec<String>, Vec<String>) {
         (defined, loaded.into_iter().map(|(name, _)| name).collect(), mentioned)
@@ -1331,7 +1367,9 @@ mod tests {
         for class in ["book", "report", "memoir"] {
             write(&format!("{class}.cls"), "\\newcommand\\chapter[1]{x}\\newcommand\\framed{x}\\newcommand\\only{x}");
         }
-        write("mine.cls", "\\LoadClass{book}");
+        write("mine.cls", "\\LoadClass{book}\\RequirePackage{inside}");
+        // a class's own part is no package to load. Bug pinned: gridslides.sty, which lets `\\chapter` to nothing
+        write("inside.sty", "\\newcommand\\chapter{x}");
         write("book.sty", "\\newcommand\\chapter{x}\\newcommand\\lone{x}");
         write("framed.sty", "\\newcommand\\framed{x}\\newcommand\\lone[1]{x}");
         write("user.sty", "\\RequirePackage{framed}");
@@ -1342,9 +1380,14 @@ mod tests {
             let line = |(f, n): (String, Vec<String>)| format!("{f}#{}\t{}\n", e.load_count(&f), n.join("\t"));
             by.into_iter().map(line).collect::<String>()
         };
-        // one definer's arguments are not another's. Bug pinned: glossaries' `\\entryname` with apacdoc's `[1]`
-        assert_eq!([native.arguments("lone", "book"), native.arguments("lone", "framed")], [None, Some("m")]);
-        let shipped = super::Exports::of_names(&text(&native));
+        // the shipped index knows arguments from calls on trial. One definer's are not another's. Bug pinned:
+        // glossaries' `\\entryname` with apacdoc's `[1]`
+        let shipped = super::Exports::of_names(&text(&native).replace("\tlone", "\tlone#m"));
+        let lone = |e: &super::Exports, p: &str| e.arguments("lone", p).map(str::to_string);
+        assert_eq!(
+            [lone(&native, "framed"), lone(&shipped, "book"), lone(&shipped, "framed")],
+            [None, None, Some("m".into())]
+        );
         for (index, e) in [("native", &native), ("shipped", &shipped)] {
             let class = |n: &str| e.class_for(n);
             assert_eq!(class("chapter").as_deref(), Some("book"), "{index}");

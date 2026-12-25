@@ -25,7 +25,7 @@ impl<'a> Machine<'a> {
         self.out.exhausted = false;
         self.rebase_steps(0);
         self.budget = Some(budget);
-        self.run();
+        crate::util::seen::own(|| self.run());
         self.budget = None;
         let defined = self.line_defined.take().unwrap_or_default();
         let defined: Vec<_> = defined

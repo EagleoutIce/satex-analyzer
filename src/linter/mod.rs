@@ -17,6 +17,7 @@ pub mod files;
 pub mod fix;
 pub mod ignored;
 pub mod italics;
+pub mod kept;
 pub mod labels;
 pub mod languages;
 pub mod layout;
@@ -49,6 +50,7 @@ use serde_json::json;
 
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Span, Sym};
+pub use crate::linter::kept::Kept;
 use crate::linter::shared::Index;
 use crate::queries::query::{Filter, Record};
 
@@ -473,6 +475,10 @@ impl<'a> Report<'a> {
     fn check(&mut self) {
         let (bug, gaps) =
             crate::analysis::probe::collecting(|| crate::util::guard::caught(|| (self.rule.run)(self)).err());
+        if bug.is_some() {
+            // what it read is not known whole
+            crate::util::seen::note(crate::util::seen::OPEN);
+        }
         let code = self.rule.code;
         let mut said =
             bug.map(|bug| (Severity::Error, None, bug.message(&format!("in rule `{code}`")))).into_iter().collect();
@@ -570,7 +576,7 @@ impl<'a> Report<'a> {
 
     /// A finding over characters `rewrite` covers; its fix writes the replacement there.
     pub fn rewrite(&mut self, rewrite: text::Rewrite) {
-        let view = self.text;
+        let view = self.text();
         let Some(span) = view.span(rewrite.range.start) else { return };
         let edits = rewrite.want.as_ref().and_then(|want| text::replace(&self.edits(), view, rewrite.range, want));
         let description = rewrite.fix.unwrap_or_else(|| format!("write `{}`", rewrite.want.unwrap_or_default()));
@@ -583,6 +589,7 @@ impl<'a> Report<'a> {
 
     /// The characters the document set, built once for every rule.
     pub fn text(&self) -> &'a text::View<'a> {
+        self.sources.hang(&self.text.basis);
         self.text
     }
 
@@ -593,7 +600,7 @@ impl<'a> Report<'a> {
 
     /// The `.bib` databases the document loads and its style's data model.
     pub fn bib(&self) -> &'a bibdb::Bib {
-        self.index.bib.get_or_init(|| bibdb::Bib::of(self.analysis, self.sources))
+        self.index.bib.get_or_init(self.sources, || bibdb::Bib::of(self.analysis, self.sources))
     }
 
     pub fn edits(&self) -> fix::Edits<'a> {
@@ -1155,7 +1162,8 @@ fn unchecked_products(analysis: &Analysis, names: Vec<String>) -> Vec<Record> {
     };
     let mut said = Vec::new();
     said_unchecked(&mut said, "the lint", names.into_iter().map(what).collect());
-    let (sources, index) = (fix::Sources::default(), Index::of(analysis));
+    let sources = fix::Sources::default();
+    let index = Index::of(analysis, &sources);
     let text = text::View::of(analysis, &sources);
     let gap = explanation(GAP).expect("the gap rule");
     let mut report = Report::new(analysis, (&sources, &text, &index), gap, false);
@@ -1233,7 +1241,7 @@ pub fn lint_document(analysis: &Analysis) -> Vec<Record> {
 /// [`lint_document`], keeping the findings the previous lint (`prior`) left where they stand ([`Kept`]), and
 /// leaving what the next needs.
 pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kept)>) -> (Vec<Record>, Kept) {
-    let mut kept = Kept::of(analysis);
+    let mut kept = Kept::noting(analysis);
     let lint = || lint_kept(analysis, true, |_| true, prior, &mut kept);
     let records = crate::analysis::probe::within_run(analysis.started, lint);
     (standing(served(analysis, records)), kept)
@@ -1272,57 +1280,6 @@ pub fn decided(r: &Record) -> bool {
     ![Category::Precision.as_str(), Category::Performance.as_str()].contains(&category)
 }
 
-/// The rules whose findings survive an edit that changed only what is typeset. Each reads the run's bindings,
-/// calls, graph (never vertex places), definitions, loads, diagnostics, expansions and occurrences. Places are
-/// compared only with each other, source text only via [`fix::Sources`] (checked by [`Analysis::same_but_text`]
-/// and [`Kept`]). Not the typeset text ([`text::View`]).
-pub const KEPT: [&str; 3] = ["unused-definition", "unguarded-recursion", "duplicate-label"];
-
-/// What a lint leaves for the next run: per [`KEPT`] rule, its findings and what it read of the source files.
-pub struct Kept {
-    /// The [`Analysis::run`] linted.
-    run: u64,
-    rules: crate::fixed::HashMap<&'static str, (Vec<Record>, Vec<fix::Read>)>,
-    /// The rules whose findings this lint took from the last one.
-    pub stood: Vec<&'static str>,
-    /// Whether a finding that may explain a raised error stood on the line of one.
-    beside_raised: bool,
-}
-
-impl Kept {
-    fn of(analysis: &Analysis) -> Kept {
-        Kept { run: analysis.run, rules: Default::default(), stood: Vec::new(), beside_raised: false }
-    }
-
-    /// `rule`'s findings of the last lint, where they still hold: the run is `prior` apart from typeset text,
-    /// the lines the rule read of its files are unchanged, and no finding names an edited line (its place moved, and a fix's
-    /// writes changed).
-    fn stands(
-        &self,
-        rule: &Rule,
-        analysis: &Analysis,
-        sources: &fix::Sources,
-    ) -> Option<&(Vec<Record>, Vec<fix::Read>)> {
-        let found = self.rules.get(rule.code)?;
-        let window = analysis.since.as_ref()?.window;
-        let edited = |line: u64| window.is_some_and(|(_, lo, hi)| (u64::from(lo)..=u64::from(hi)).contains(&line));
-        // any line number of an edited line, of whichever file, and any place written out (`file:line:col`)
-        fn names(value: &serde_json::Value, edited: &dyn Fn(u64) -> bool) -> bool {
-            match value {
-                serde_json::Value::Object(map) => (map.iter())
-                    .any(|(key, v)| key.ends_with("line") && v.as_u64().is_some_and(edited) || names(v, edited)),
-                serde_json::Value::Array(list) => list.iter().any(|v| names(v, edited)),
-                serde_json::Value::String(text) => {
-                    (text.split(':').skip(1)).any(|part| !part.is_empty() && part.parse().is_ok_and(edited))
-                }
-                _ => false,
-            }
-        }
-        let unread = found.1.iter().all(|read| sources.same(read));
-        (unread && !found.0.iter().any(|r| r.values().any(|v| names(v, &edited)))).then_some(found)
-    }
-}
-
 /// Warns once for each `lint_off` entry that names no rule (a misspelling would silence nothing).
 fn warn_unknown_off(off: &[String]) {
     let codes: Vec<String> = all().map(|r| r.code.to_string()).collect();
@@ -1356,11 +1313,15 @@ fn lint_kept(
     let mut out = Vec::new();
     let mut laps = crate::util::progress::Laps::new(analysis.settings.verbose >= 2, "lint");
     let sources = fix::Sources::default();
+    sources.noting.set(kept.noting);
+    crate::util::seen::noting(kept.noting);
     crate::util::progress::bar(crate::util::progress::Stage::Rules, 0.0, "the text as set", 0, None, None);
     let text = text::View::of(analysis, &sources);
     laps.lap("text view");
     crate::util::progress::phase("what the run defined and used");
-    let index = Index::of(analysis);
+    let (apart, last) = prior.map_or_else(Default::default, |prior| kept::Last::of(analysis, prior, &sources));
+    laps.lap("apart");
+    let index = Index::after(analysis, &sources, last.as_ref());
     laps.lap("index");
     let mut raised: crate::fixed::HashSet<usize> = crate::fixed::HashSet::default();
     warn_unknown_off(&analysis.settings.lint_off);
@@ -1381,9 +1342,6 @@ fn lint_kept(
     let seconds = analysis.settings.limits.seconds;
     let deadline = rules_deadline(analysis.started, std::time::Instant::now(), seconds);
     let mut skipped = Vec::new();
-    // The last lint's findings, where this run is that one apart from the text typeset.
-    let prior = prior.filter(|(run, last)| last.run == run.run && analysis.same_but_text(run)).map(|(_, last)| last);
-    laps.lap("same but text");
     for (i, &rule) in rules.iter().enumerate() {
         if seconds > 0 && std::time::Instant::now() > deadline {
             skipped.push(rule.code);
@@ -1400,20 +1358,21 @@ fn lint_kept(
         crate::util::progress::pause();
         let mut report = Report::new(analysis, (&sources, &text, &index), rule, document);
         let since = std::time::Instant::now();
-        let keeps = KEPT.contains(&rule.code);
-        let stands = prior.filter(|_| keeps).and_then(|last| last.stands(rule, analysis, &sources));
-        let read = match stands {
-            Some((found, read)) => {
+        let stands = last.as_ref().and_then(|last| last.stands(rule.code));
+        let basis = match stands {
+            Some((found, basis)) => {
                 report.out = found.clone();
-                read.clone()
+                kept.stood.push(rule.code);
+                analysis.timings.rule(rule.code, since.elapsed(), found.len());
+                basis.clone()
             }
             None => {
-                sources.read();
-                report.check();
-                sources.read()
+                let made = sources.basis(|| report.check()).1;
+                analysis.timings.rule(rule.code, since.elapsed(), report.out.len());
+                kept.ran.push((rule.code, last.as_ref().map(|last| last.why(rule.code)).unwrap_or_default()));
+                made
             }
         };
-        analysis.timings.rule(rule.code, since.elapsed(), report.out.len());
         // One finding per source site: a rule met again there (a macro body used several times) adds nothing.
         // TeX's errors are a separate list: two messages at one place are two errors (`Missing { inserted`, then
         // `Missing } inserted`).
@@ -1426,11 +1385,9 @@ fn lint_kept(
             }
             _ => true,
         });
-        if keeps && stands.is_none() {
-            kept.rules.insert(rule.code, (report.out.clone(), read));
-        } else if let Some(found) = stands {
-            kept.rules.insert(rule.code, found.clone());
-            kept.stood.push(rule.code);
+        // what a rule stopped as unwanted found is nobody's
+        if kept.noting && !crate::analysis::probe::unwanted() {
+            kept.keep(rule.code, &report.out, basis);
         }
         // How a file's own text is written is judged by its kind: a package's lines by the package's style
         // rules. What it uses (a package no one calls) is judged by the run, which knows the users.
@@ -1457,7 +1414,18 @@ fn lint_kept(
             .map(|(code, t, _)| format!("{code} {:.2}s", t.as_secs_f64()))
             .collect();
         crate::util::progress::note!("satex: slowest rules: {}", slow.join(", "));
+        crate::util::progress::note!("satex: apart from the last run linted: {apart}");
+        if last.is_some() {
+            let why = kept.ran.iter().map(|(rule, why)| format!("{rule} ({why})"));
+            crate::util::progress::note!("satex: rules run again: {}", why.collect::<Vec<_>>().join(", "));
+        }
     }
+    kept.apart = apart;
+    if kept.noting && !crate::analysis::probe::unwanted() {
+        kept.share(index.derived.take(), last.as_ref());
+    }
+    crate::project::overlay::relog(&sources.disk.take());
+    crate::util::seen::noting(false);
     for (by, of) in COVERS {
         // by line: one rule may stand at the command, the other at its argument
         let at = |r: &Record| (r.get("path").cloned(), r.get("line").cloned());
@@ -1855,7 +1823,8 @@ mod tests {
             ..Default::default()
         };
         let analysis = crate::analysis::machine::Machine::analyze("a\\bye\n", None, &cfg);
-        let (sources, index) = (fix::Sources::default(), Index::of(&analysis));
+        let sources = fix::Sources::default();
+        let index = Index::of(&analysis, &sources);
         let text = text::View::of(&analysis, &sources);
         let rule: &'static Rule =
             Box::leak(Box::new(Rule { run: buggy, ..*explanation("unused-label").expect("a rule") }));

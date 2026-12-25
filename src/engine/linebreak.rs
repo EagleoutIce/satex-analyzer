@@ -394,8 +394,8 @@ impl Machine<'_> {
             g.shrink.order *= u8::from(!infinite);
             infinite
         });
-        let breaks = &mut self.out.facts.text.breaks;
         let at = self.out.facts.text.at.len() as u32;
+        let breaks = &mut self.out.facts.text.breaks;
         if breaks.last() != Some(&(at, params)) {
             breaks.push((at, params));
         }

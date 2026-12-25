@@ -1527,8 +1527,8 @@ fn random_edit_sequences_build_what_a_fresh_build_does() {
         &FOUND,
     ];
     let cfg = crate::support::config();
-    // how often a rule's findings stood from the lint before
-    let mut stood = 0;
+    // the rules whose findings stood from the lint before, across any edit
+    let mut stood = std::collections::BTreeSet::new();
     for (k, files) in fixtures.iter().enumerate() {
         for seed in 0..SEEDS {
             let _ = std::fs::remove_dir_all(&dir);
@@ -1564,12 +1564,14 @@ fn random_edit_sequences_build_what_a_fresh_build_does() {
                     "fixture {k}, seed {seed}, edit {n} in {name}: kept {:?}\n{edited}",
                     kept.stood
                 );
-                stood += kept.stood.len();
+                stood.extend(kept.stood.iter().copied());
                 linted = Some((incremental, kept));
             }
         }
     }
-    assert!(stood > 0, "no finding stood across any edit");
+    println!("{} rules stood across an edit: {stood:?}", stood.len());
+    // no list says which: all rules but those of the text as set stand somewhere
+    assert!(stood.len() > satex::linter::all().count() / 3, "few rules' findings stand across an edit: {stood:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1615,8 +1617,9 @@ fn findings_stand_across_a_typed_word_only_where_it_left_what_they_read() {
         assert!(codes(&found).iter().any(|c| c == code), "{code} finds nothing in the fixture: {:?}", codes(&found));
     }
     let mut linted = (first, kept);
-    // (file, text replaced, its replacement, the rules whose findings may stand)
-    let all = vec!["unused-definition", "unguarded-recursion", "duplicate-label"];
+    // (file, text replaced, its replacement, of the three rules those whose findings may stand)
+    let three = ["unused-definition", "unguarded-recursion", "duplicate-label"];
+    let all = three.to_vec();
     let edits: [(&Path, &str, &str, Vec<&str>); 6] = [
         // a word before a `\ref` on its line: the reference moves, no rule reads where it stands
         (&chapter, "A paragraph of", "A typed paragraph of", all.clone()),
@@ -1637,7 +1640,7 @@ fn findings_stand_across_a_typed_word_only_where_it_left_what_they_read() {
         let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.0, &linted.1)));
         assert_eq!(found, satex::linter::lint_document(&run), "typed {now}");
         // never more than may stand; fewer where the runs number their names apart
-        let wrong: Vec<_> = kept.stood.iter().filter(|code| !stand.contains(code)).collect();
+        let wrong: Vec<_> = kept.stood.iter().filter(|code| three.contains(code) && !stand.contains(code)).collect();
         assert!(wrong.is_empty(), "typed {now}: findings stood that the edit touched: {wrong:?}");
         linted = (run, kept);
     }
@@ -1657,7 +1660,8 @@ fn findings_stand_by_the_lines_read_not_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let text = "\\documentclass{article}\n\\newcommand\\never{unused}\n\\begin{document}\nA first paragraph.\n\nA second paragraph of words.\n\n";
+    // An empty line below `\begin{document}`: looking for an argument behind the macro reads up to there.
+    let text = "\\documentclass{article}\n\\newcommand\\never{unused}\n\\begin{document}\n\nA first paragraph.\n\nA second paragraph of words.\n\n";
     // Paragraphs behind the edit: the run takes the rest of the last one only from a state below it.
     let text = &format!("{text}{}\\end{{document}}\n", "One more paragraph.\n\n".repeat(12));
     let cfg = crate::support::config();
@@ -1679,7 +1683,63 @@ fn findings_stand_by_the_lines_read_not_the_file() {
         let run = build(&now);
         let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.1, &linted.0)));
         assert_eq!(found, satex::linter::lint_document(&run), "typed {typed}");
-        assert_eq!(kept.stood.contains(&"unused-definition"), stands, "typed {typed}: {:?}", kept.stood);
+        assert_eq!(
+            kept.stood.contains(&"unused-definition"),
+            stands,
+            "typed {typed}: {:?}, apart: {}",
+            kept.ran,
+            kept.apart
+        );
+        linted = (kept, run);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: an edit of one line runs again the rules that read what it changed: the text as set and that line. The
+/// others (packages, options, macros, labels) read what stands and are not asked. A lint after no edit asks next to
+/// none. The word stands at the end of its line: before a call it moves that call, which every rule on calls reads.
+/// Counted in rules, so the bound holds on a loaded machine.
+/// Bug class pinned: all but three rules by name ran after every edit, whatever they read.
+#[test]
+fn an_edit_of_one_line_runs_few_rules_again() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-rules-run");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in report(4, 3) {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    let mut build = || Machine::build(&mut checkpoints, &read(&main), &main, &cfg, true);
+    let first = build();
+    let mut linted = (satex::linter::lint_document_keeping(&first, None).1, first);
+    let all = linted.0.ran.len();
+    let rows = [
+        ("nothing", "", "", 20),
+        // The first run after the opening build numbers names in its own order: nothing is kept over it.
+        ("a word", "the page here\n", "the page here typed\n", 1),
+        ("a second word", "here typed\n", "here typed twice\n", 2),
+        ("a comment", "\n\n", "% typed\n\n", 2),
+    ];
+    let last = dir.join("ch2.tex");
+    for (what, was, typed, share) in rows {
+        std::fs::write(&last, read(&last).replacen(was, typed, 1)).unwrap();
+        let run = build();
+        let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.1, &linted.0)));
+        assert_eq!(found, satex::linter::lint_document(&run), "typed {what}");
+        println!("{what}: {} of {all} rules ran, apart: {}", kept.ran.len(), kept.apart);
+        assert!(
+            kept.ran.len() * share <= all,
+            "{what}: {} of {all} rules ran again, apart {}: {:?}",
+            kept.ran.len(),
+            kept.apart,
+            kept.ran
+        );
         linted = (kept, run);
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -2956,6 +3016,67 @@ fn a_call_that_ends_early_replays_its_steps() {
 fn spun(defs: &str, uses: &str) -> String {
     let spin = "\\def\\spin{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step}";
     format!("\\documentclass{{article}}\n{COUNTING}{spin}{defs}\n\\begin{{document}}\n{uses}\n\\end{{document}}\n")
+}
+
+/// Intuition: a call that calls another which closes the group around both ends at that close, and its effect holds all
+/// the inner one did. Bug class pinned: a replay of the inner call closed the group first and then told its steps, that
+/// it approximated and that it named an unknown value, so the outer effect kept at the close lacked them.
+#[test]
+fn a_call_that_ends_in_a_replay_holds_all_that_replay_did() {
+    if !installed() {
+        return;
+    }
+    let defs = "\\def\\in{\\spin\\endgroup}\\def\\out{\\spin\\relax\\in}";
+    let uses = "\\begingroup\\in\\begingroup\\in\\begingroup\\out\\begingroup\\out\\begingroup\\out x";
+    let (on, off) = memo_on_off(&spun(defs, uses));
+    assert!(on.call_memo[1] > 2, "the outer call replays, and the inner within it: {:?}", on.call_memo);
+    assert_eq!(on.tex_steps(), off.tex_steps(), "{:?}", on.call_memo);
+}
+
+/// Intuition: one text given to two names stands at two places. A call that reads it by either name does the same,
+/// but the commands in the text are used where the name now read has them. Bug class pinned: a replay named every use
+/// at the place of the recorded run, so the first name's text counted twice and the second's never. Only the user's
+/// tokens that a run wrote were followed, not those it ran.
+#[test]
+fn a_replay_uses_a_read_text_where_it_stands_now() {
+    if !installed() {
+        return;
+    }
+    let defs = "\\def\\hook{}\n\\def\\one{\\hook x}\n\\def\\two{\\hook x}\n\\def\\put{\\spin\\now}\\def\\keep#1{\\spin\\def\\kept{#1}}";
+    for uses in [
+        "\\let\\now\\one\\put\\put\\let\\now\\two\\put\\put",
+        "\\edef\\now{\\unexpanded\\expandafter{\\one}}\\put\\put\\edef\\now{\\unexpanded\\expandafter{\\two}}\\put\\put",
+        "\\expandafter\\keep\\expandafter{\\one}\\kept\\expandafter\\keep\\expandafter{\\two}\\kept\\expandafter\\keep\\expandafter{\\one}\\kept",
+    ] {
+        let (on, off) = memo_on_off(&spun(defs, uses));
+        assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+        assert_eq!(first_difference(&said(&on), &said(&off)), None, "{uses}");
+    }
+}
+
+/// Intuition: a build from nothing ends with its first run where that run left nothing to read, and reports that the
+/// file was not there. The build of an edit begins with the last build's files and must end alike. Bug class pinned:
+/// an edit that took `\begin{document}` away reran on the empty `.toc` its first run left, which no build from nothing
+/// reads.
+#[test]
+fn an_edit_that_leaves_nothing_to_read_ends_as_a_build_from_nothing() {
+    if !installed() {
+        return;
+    }
+    let cfg = crate::support::config();
+    let dir = crate::support::tmp_root().join("nothing-to-read");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.tex");
+    let text = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{One}\n\\end{document}\n";
+    let edited = text.replace("\\begin{document}", "\\bgein{document}");
+    std::fs::write(&path, text).unwrap();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    Machine::build(&mut checkpoints, text, &path, &cfg, true);
+    let now = Machine::build(&mut checkpoints, &edited, &path, &cfg, true);
+    drop(checkpoints);
+    let fresh = Machine::build(&mut Checkpoints::new(&cfg), &edited, &path, &cfg, true);
+    assert_eq!(first_difference(&said(&now), &said(&fresh)), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Intuition: a call whose last word looks at what follows (`\@ifnextchar`, the `\ignorespaces` of a colour change)

@@ -1377,13 +1377,11 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
     let mut records = if is_command {
         query::explain(analysis, std::slice::from_ref(&name), true).ok()?.0
     } else {
-        let keys: Vec<Record> = query::run(analysis, Query::Occurrences, &Filter::Always)
+        let keys: Vec<Record> = query::occurrences_with(analysis, &name)
             .into_iter()
             .filter(|r| {
-                r.get("key").and_then(Json::as_str) == Some(name.as_str())
-                    && r.get("kind")
-                        .and_then(Json::as_str)
-                        .is_some_and(|k| matches!(k, "label" | "bibitem" | "entry" | "key"))
+                let kind = r.get("kind").and_then(Json::as_str);
+                kind.is_some_and(|k| matches!(k, "label" | "bibitem" | "entry" | "key"))
             })
             // A citation key is defined by its database entry.
             .chain(crate::plugins::bib::known(analysis).iter().filter(|e| e.key == name).map(|e| {
@@ -1444,31 +1442,10 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
     (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
 }
 
-/// Every expansion (and, with `declarations`, definition) of a control
-/// sequence, or every occurrence of a label/citation/environment key.
-fn sites(analysis: &Analysis, name: &str, is_command: bool, declarations: bool) -> Vec<Record> {
-    let named = |record: &Record, field: &str, want: &str| record.get(field).and_then(Json::as_str) == Some(want);
-    if !is_command {
-        return query::run(analysis, Query::Occurrences, &Filter::Always)
-            .into_iter()
-            .filter(|r| named(r, "key", name))
-            .collect();
-    }
-    let target = format!("\\{name}");
-    let mut kinds = vec![Query::Expansions];
-    if declarations {
-        kinds.push(Query::Definitions);
-    }
-    kinds
-        .into_iter()
-        .flat_map(|q| query::run(analysis, q, &Filter::Always))
-        .filter(|r| named(r, "name", &target))
-        .collect()
-}
-
-/// The sites of the name under the cursor that share its meaning: its definition and the
-/// calls resolving to it, not a redefinition or another binding. Falls back to every site
-/// of the name when the cursor is on none of them.
+/// The sites of the name under the cursor: every expansion (and, with `declarations`, definition) of a control
+/// sequence, or every occurrence of a label/citation/environment key. A control sequence's share its meaning: its
+/// definition and the calls resolving to it, not a redefinition or another binding, or every site of the name when the
+/// cursor is on none of them.
 fn bound_sites(
     analysis: &Analysis,
     path: &str,
@@ -1477,22 +1454,20 @@ fn bound_sites(
     is_command: bool,
     declarations: bool,
 ) -> Vec<Record> {
-    let all = sites(analysis, name, is_command, declarations);
     if !is_command {
-        return all;
+        return query::occurrences_with(analysis, name);
     }
+    let (calls, defs) = query::calls_and_definitions_of(analysis, &format!("\\{name}"));
     let binding = |r: &Record| r.get("definition").or_else(|| r.get("node")).and_then(Json::as_u64);
     let sources = Sources::default();
     let here = (position.line, position.character);
-    let at_cursor = sites(analysis, name, is_command, true).into_iter().find_map(|r| {
-        let (p, range) = site_range(&r, &sources, name, is_command)?;
+    let at_cursor = calls.iter().chain(&defs).find_map(|r| {
+        let (p, range) = site_range(r, &sources, name, is_command)?;
         let inside = (range.start.line, range.start.character) <= here && here <= (range.end.line, range.end.character);
-        (p == path && inside).then(|| binding(&r)).flatten()
+        (p == path && inside).then(|| binding(r)).flatten()
     });
-    match at_cursor {
-        Some(id) => all.into_iter().filter(|r| binding(r) == Some(id)).collect(),
-        None => all,
-    }
+    let all = calls.into_iter().chain(defs.into_iter().filter(|_| declarations));
+    all.filter(|r| at_cursor.is_none_or(|id| binding(r) == Some(id))).collect()
 }
 
 /// `textDocument/references`: every expansion of a control sequence, or
@@ -3138,7 +3113,7 @@ pub fn warm(analysis: &Analysis, caret: Option<(&str, u32)>) {
 
 /// The fewest arguments each defined name takes, once per analysis.
 fn takes(analysis: &Analysis) -> &crate::fixed::HashMap<String, u8> {
-    crate::util::progress::built(&analysis.takes, || {
+    analysis.takes.get_or_init(|| {
         let defs = analysis.facts.defs.iter();
         defs.filter_map(|d| Some((analysis.interner.cs(d.name), query::takes_min(analysis, d)?))).collect()
     })
@@ -3215,6 +3190,11 @@ fn command_items(
         .filter_map(|r| Some(crate::engine::tex::bare_name(r.get("name")?.as_str()?)))
         .collect();
     let ranks = Ranks::of(analysis);
+    // as known by now: the row was made before the idle server asked
+    let needs_math = |label: &str| {
+        let sym = analysis.interner.lookup(label);
+        sym.and_then(|sym| crate::analysis::probe::known_math(analysis, sym)) == Some(true)
+    };
     // ranked first: a letter fits thousands of names, and a list shows few
     let mut ranked: Vec<(Ranked, &query::ScopeRow)> = rows
         .into_iter()
@@ -3241,7 +3221,7 @@ fn command_items(
             };
             let count = analysis.interner.lookup(label).map_or(0, |sym| query::uses_beside(analysis, sym, at));
             // in math, math commands first: `!` sorts before the tiers' digits
-            let is_math = record.get("math").and_then(Json::as_bool).unwrap_or(false);
+            let is_math = needs_math(label);
             let prior = ranks.prior(tier, count, label);
             let lead = if math && is_math { "!" } else { "" };
             // A name that starts with what is typed before one that only holds it, in math a math one first,
@@ -3257,7 +3237,7 @@ fn command_items(
     let items = ranked.into_iter().filter_map(|((.., sort_text), row)| {
         let record = row.lean();
         let label = crate::engine::tex::bare_name(record.get("name")?.as_str()?).to_string();
-        let is_math = record.get("math").and_then(Json::as_bool).unwrap_or(false);
+        let is_math = needs_math(&label);
         // The argument is a name to pick: the editor asks again inside
         // the braces, and an environment brings its `\end`.
         let pick = analysis.settings.conventions.completion.pick.contains(&label);
@@ -3316,7 +3296,22 @@ fn command_items(
         item.detail = item.detail.take().map(|d| typed_usage(&d, &roles));
         // what a call reads: the best few probed where they can be called, the rest from what the run knows
         let Some(sym) = analysis.interner.lookup(&item.label) else { continue };
-        let Some(read) = query::call_items(analysis, sym, i < probes) else {
+        // a probe the answer has no time for is left where it is, as nobody else is answered meanwhile
+        let ask = || {
+            let math = if i < probes { crate::analysis::probe::needs_math(analysis, sym) } else { None };
+            (query::call_items(analysis, sym, i < probes), math)
+        };
+        let Some((read, math)) =
+            (if i < probes { crate::analysis::probe::in_time(analysis, sym, ask) } else { Some(ask()) })
+        else {
+            left = true;
+            item.detail = Some(format!("  ({by})"));
+            continue;
+        };
+        if let (Some(math), Some(data)) = (math, item.data.as_mut()) {
+            data["math"] = serde_json::json!(math);
+        }
+        let Some(read) = read else {
             // not worked out yet, or its end not seen: say so, the name alone is written until it is asked
             let said = "arguments not known, writes the name only";
             item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
@@ -3430,7 +3425,19 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     let seeded: Vec<(String, String)> = seeded.map(|(n, p)| (n.to_string(), p.clone())).collect();
     found.retain(|(n, _)| !seeded.iter().any(|(m, _)| m == n));
     found.splice(0..0, seeded);
-    let found = crate::linter::shared::compatible(analysis, found);
+    let mut found = crate::linter::shared::compatible(analysis, found);
+    let had: std::collections::HashSet<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+    let keep = |n: &str| spelled(n) && new(n) && !had.contains(n);
+    let mut classes = crate::linter::shared::offered_classes(analysis, keep, env, rank, cfg.unloaded);
+    // the names nearest to what is typed share the list: `\\chapte` leaves room for a class's `\\chapter` beside
+    // twenty longer names of packages
+    let of_package = found.iter().map(|(n, _)| (rank(n), n.len(), false));
+    let mut best: Vec<_> = of_package.chain(classes.iter().map(|b| (rank(&b.name), b.name.len(), true))).collect();
+    best.sort();
+    best.truncate(cfg.unloaded);
+    let packages = best.iter().filter(|(.., class)| !class).count();
+    found.truncate(packages);
+    classes.truncate(best.len() - packages);
     out.extend(found.into_iter().enumerate().filter_map(|(i, (name, package))| {
         // none planned: the text loads the package already, and the index knew no name of it
         let load = super::plugins::ensure_package(analysis, doc, path, &package, "").ok()?;
@@ -3452,10 +3459,6 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         Some(it)
     }));
     // after every other: what only another class has, with its class said
-    let had: std::collections::HashSet<String> = out.iter().map(|i| i.label.clone()).collect();
-    let left = (cfg.unloaded + brought.len()).saturating_sub(out.len());
-    let keep = |n: &str| spelled(n) && new(n) && !had.contains(n);
-    let classes = crate::linter::shared::offered_classes(analysis, keep, env, rank, left);
     out.extend(classes.into_iter().enumerate().map(|(i, Brought { name, package: class, args })| {
         let mut it = made(&name, &class, args.clone(), format!("({class} class)"));
         it.sort_text = Some(format!("~~{i:04}{name}"));

@@ -136,6 +136,28 @@ fn what_follows_every_run_calls_nothing_on_trial() {
     assert!(asked(&analysis) > before, "a listing asks them");
 }
 
+/// Intuition: whether a package can be loaded is asked once per lint, however many findings plan its load.
+/// Bug pinned: each `prefer-cleveref` finding asked for the trial of cleveref again, a check of every file that trial
+/// read: half the time of all rules on a document of sixty references.
+#[test]
+fn a_package_s_trial_is_asked_for_once_per_lint() {
+    let named = "See Section~\\ref{sec:a} there.\n\n".repeat(4);
+    let source = format!(
+        "\\documentclass{{article}}\n\\newcommand\\own{{x}}\n\\begin{{document}}\n\\section{{A}}\\label{{sec:a}}\n{named}\\own\n\\end{{document}}\n"
+    );
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-cost-trial"));
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &source).expect("main.tex");
+    let analysis: Analysis = Machine::analyze(&source, Some(&main), &crate::support::discover(&dir));
+    let found = lint_products(&analysis, &source, &Filter::Always);
+    let planned = found.iter().filter(|r| r["code"] == "prefer-cleveref").count();
+    assert!(planned >= 2, "{found:?}");
+    let makes = analysis.timings.makes();
+    let asked = makes.iter().find(|m| m.0 == "names a package takes").map_or(0, |m| m.1);
+    // one per package some fix loads (cleveref, microtype)
+    assert!((1..planned).contains(&asked), "{asked} of {planned} findings: {makes:?}");
+}
+
 /// Intuition: four rules read the document's tables and three its references by number, so the first that asks
 /// reads them and the others take what it read ([`satex::linter::shared::Index::derived`]). Bug pinned: each rule
 /// read them from the whole document again, a multiple of the lint's time on every key.

@@ -88,11 +88,12 @@ fn family<'a>(
     name: &str,
     is_command: bool,
 ) -> Result<(Vec<&'a Definition>, String, bool), String> {
-    let defs: Vec<&Definition> =
-        analysis.facts.defs.iter().filter(|d| writable(analysis, d.span.file).is_some()).collect();
+    // by name first: whether a file may be written costs a look at the disk
+    let ours = |d: &&Definition| writable(analysis, d.span.file).is_some();
     let sym = analysis.interner.lookup(name);
     let spans: HashSet<Span> = if is_command {
-        let named: Vec<&&Definition> = defs.iter().filter(|d| Some(d.name) == sym).collect();
+        let of = sym.map(|sym| analysis.defs_of(sym)).unwrap_or_default();
+        let named: Vec<&Definition> = of.iter().map(|&i| &analysis.facts.defs[i]).filter(ours).collect();
         if named.is_empty() {
             return Err(format!("`\\{name}` is not defined in this project"));
         }
@@ -108,9 +109,10 @@ fn family<'a>(
             None => named.iter().map(|d| d.span).collect(),
         }
     } else {
-        defs.iter().filter(|d| sym.is_some() && d.subject == sym).map(|d| d.span).collect()
+        let defs = analysis.facts.defs.iter();
+        defs.filter(|d| sym.is_some() && d.subject == sym).filter(ours).map(|d| d.span).collect()
     };
-    let members: Vec<&Definition> = defs.into_iter().filter(|d| spans.contains(&d.span)).collect();
+    let members: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| spans.contains(&d.span)).collect();
     // A key no declaration turned into a name: a label, a citation. An environment or a command
     // whose definition the project may not edit is no such key: renaming it changes only its uses.
     if members.is_empty() {

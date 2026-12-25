@@ -2528,7 +2528,7 @@ impl Machine<'_> {
             return;
         }
         self.side_effects += 1;
-        let text = &mut self.out.facts.text;
+        let text = &mut *self.out.facts.text;
         for &r in ranges.iter().filter(|r| r.0 < r.1) {
             if text.boxed.len() < self.cfg.limits.facts && text.boxed.last() != Some(&r) {
                 text.boxed.push(r);
@@ -2595,7 +2595,7 @@ impl Machine<'_> {
             {
                 continue;
             }
-            let text = &mut self.out.facts.text;
+            let text = &mut *self.out.facts.text;
             if text.dropped.len() < self.cfg.limits.facts {
                 text.dropped.push(r);
             }
@@ -2627,7 +2627,7 @@ impl Machine<'_> {
         let carried = self.carried_chars.split_off((nest.carried as usize).min(self.carried_chars.len()));
         let (mut ranges, mut within): (Vec<_>, Vec<_>) = carried.into_iter().partition(|r| r.0 < from);
         // no text of its own, boxes made before used in it, rules both ways at its place: a frame around them
-        let text = &mut self.out.facts.text;
+        let text = &mut *self.out.facts.text;
         let ruled = |k| text.rules.iter().rev().take_while(|r| r.0 == from).any(|r| r.1 == k);
         if from == now
             && ruled(crate::analysis::facts::Rule::Vertical)

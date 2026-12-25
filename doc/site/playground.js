@@ -289,7 +289,8 @@
   let worker = newWorker();
   /** Texts sent to the server, shared with the worker where the page is cross-origin isolated: a run
    * stops once a newer text was sent (src/lsp/wasm.rs), instead of being waited for. */
-  const textsSent = self.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4)) : null;
+  // (beside it the messages sent to the worker: its idle work ends for one it has not taken)
+  const textsSent = self.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(8)) : null;
   /** The worker's mailbox for a question that only reads, asked while a run holds it (worker.ts `mailTake`): sent and
    * taken counts, a length, then the bytes; one question at a time, the others wait in `mails`. The run's pauses answer
    * it from the last finished run (src/lsp/mod.rs `serving`); what they cannot is asked again in the worker's order. */
@@ -609,6 +610,7 @@
       w.onmessage = (e) => onWorkerMessage(e);
       w.onerror = (e) => onWorkerError(e);
       worker = w;
+      if (textsSent) Atomics.store(textsSent, 1, mirrored.length + 1); // those just sent it, uncounted
       lastHeard = performance.now();
       recovering = false;
       for (const [msg, transfer] of held.splice(0)) post(msg, transfer);
@@ -670,6 +672,7 @@
     }
     if (MIRROR.has(msg.type) && runner && !runner.busy) runner.stop();
     if (MIRROR.has(msg.type) || msg.type === 'project') runner?.send(msg).catch(() => {});
+    if (textsSent) Atomics.add(textsSent, 1, 1);
     worker.postMessage(msg, transfer);
   }
   function startRunner() {
@@ -710,6 +713,7 @@
   function lspSend(message, runs) {
     order.set(++lspLast, runs);
     running += +runs;
+    if (textsSent) Atomics.add(textsSent, 1, 1);
     worker.postMessage({ type: 'lsp', req: lspLast, message, sent: textsSent ? Atomics.load(textsSent, 0) : null });
   }
   /** Questions a newer text overtook: asked again behind the run of that text. Asked before it, one ran the older text
@@ -14086,7 +14090,9 @@
       else if (t) {
         // a token's span holds the commands before its word (`\\greet{world}`): at a call's start, before its output
         const n = pdfPlainOf(B.slice(t.s, g.at), verb).length, lead = !n && pdfCallLead(b, B, g.at, t, prev);
-        w = lead || t.w; cx = lead ? w[1] : pdfBounds(page(w[0]), w)[Math.min(w[5].length, n + pdfCallTail(B, g.at, w[5].slice(n)))];
+        // past the part a row's end left of a hyphenated word (`lyre-` / `bird|`): in the part on the next row
+        const [head, tail] = !lead && pdfHyphPair(pdfWordsOn(t.w[0], b), t.w) || [t.w], over = tail && head === t.w ? Math.max(0, n - head[5].length + 1) : 0, k = over || n;
+        w = lead || (over ? tail : t.w); cx = lead ? w[1] : pdfBounds(page(w[0]), w)[Math.min(w[5].length, k + pdfCallTail(B, g.at, w[5].slice(k)))];
       }
       // in an inline formula (`$…$`, `\\(…\\)`): its glyphs pair with no source word but share the row with the words
       // around it: after the last glyph between the word before and the word after, never the line's last box (past
@@ -14116,6 +14122,9 @@
       // after it, the row before it as the page set it
       const N = A && /\\[A-Za-z@\]]|\$\$/.test(B.slice(A.e, P)) && para.find((t) => t.s > A.e && t.s <= P && !/\\/.test(B.slice(t.s, P)));
       if (N) A = { s: N.s, e: N.s, w: [N.w[0], N.w[1], N.w[2], N.w[1], N.w[4], ''] };
+      // a word the build broke at its row's end (`din-` / `go`) ends on the next row: the echo sets it whole again, from its
+      // start (after its first part, at the row's edge, all that follows went a row down as the build landed)
+      if (A && pdfHyphPair(pdfWordsOn(A.w[0], b), A.w)?.[0] === A.w) A = { s: A.s, e: A.s, w: [A.w[0], A.w[1], A.w[2], A.w[1], A.w[4], ''] };
       // a word whose span starts with a call (`\\model,` set as `TinyNet,`): the glyphs before its own text are the
       // call's, the page's as they stand; the echo starts after them, at the call's end (else it drops them: `,2`)
       // (such a word often pairs with no token: then it is the page word right after A's, paired with none)

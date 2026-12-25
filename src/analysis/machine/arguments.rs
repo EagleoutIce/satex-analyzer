@@ -407,6 +407,13 @@ impl<'a> Machine<'a> {
                     self.unread(rest);
                     return vec![Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), t.span)];
                 }
+                // Empty, it would leave a library call the `}` around it (tex.web § 395): it is not.
+                if self.end_refutes_empty() {
+                    let full = self.unknown_text(Unk::Class(class, true, self.text_len(t), &[]), t.span);
+                    self.narrow_pending(t, &[full], false);
+                    self.unread(full);
+                    return self.read_undelimited();
+                }
                 if self.split_rest(t, class) {
                     return self.read_undelimited();
                 }
@@ -495,6 +502,12 @@ impl<'a> Machine<'a> {
                 }
             }
         }
+    }
+
+    /// Whether an unmatched `}` is next and library code calls: text before it that may be empty holds
+    /// the argument, as the code compiles (`\edef\a{\expandafter\@gobbletwo\a}`, [`Machine::may_refute`]).
+    fn end_refutes_empty(&mut self) -> bool {
+        self.reading.is_some_and(|at| self.may_refute(at)) && self.peek().is_some_and(|t| t.is_cat(Catcode::End))
     }
 
     /// Typed digits `t` in `num` as TeX reads them, put back on a path per

@@ -128,6 +128,30 @@ pub fn abandonable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -
     }
 }
 
+/// `f`, a question about `sym`, left at its next budget check once the time the answer has is over
+/// ([`crate::util::progress::late`]): then `None`, and the idle work ends it ([`Sandboxes::left`]).
+pub fn in_time<T>(analysis: &Analysis, sym: Sym, f: impl FnOnce() -> T) -> Option<T> {
+    if !crate::util::progress::timed() {
+        return Some(f());
+    }
+    let outer = CONTEXT.with_borrow(|c| c.cancel.clone());
+    let over = move || crate::util::progress::late() || outer.as_ref().is_some_and(|c| c());
+    let found = abandonable(Box::new(over), f);
+    if found.is_none() {
+        let mut left = crate::util::lock(&analysis.sandboxes.left);
+        left.retain(|s| *s != sym);
+        left.push(sym);
+    }
+    found
+}
+
+/// Hands `new` the questions `old` left.
+pub(crate) fn carry_left(old: &Analysis, new: &Analysis) {
+    let left = std::mem::take(&mut *crate::util::lock(&old.sandboxes.left));
+    let names = left.into_iter().filter_map(|sym| new.interner.lookup(old.interner.name(sym)));
+    crate::util::lock(&new.sandboxes.left).extend(names);
+}
+
 /// Unwinds an [`abandonable`] question that went stale. `resume_unwind` runs no panic hook.
 pub(crate) fn abandon_if_stale() {
     if CONTEXT.with_borrow(|c| c.abandon) && stale() {
@@ -204,6 +228,13 @@ impl Spent {
         let watch = run()?;
         self.read.set(self.read.get() + watch.steps);
         Some(watch)
+    }
+
+    /// Charges a run made before, of `steps`; whether the question has the tokens for it.
+    fn again(&self, steps: u64) -> bool {
+        let left = self.read.get() < self.budget;
+        self.read.set(self.read.get() + if left { steps } else { 0 });
+        left
     }
 }
 /// Mandatory arguments offered. TeX's parameter texts stop at nine (The TeXbook, chapter 20), so reading all of them means reading on.
@@ -419,19 +450,47 @@ pub enum State {
     End,
     /// Its end, inside an environment that takes the call ([`takes`]).
     Inside,
+    /// Its end, inside this one environment.
+    Within(Sym),
     /// `\begin{document}`.
     Preamble,
     /// The document's start: the format's meanings.
     Start,
 }
 
+impl State {
+    /// Which sandbox it starts from: the end's, `\begin{document}`'s or the start's.
+    fn starts(self) -> usize {
+        match self {
+            State::End | State::Inside | State::Within(_) => 0,
+            State::Preamble => 1,
+            State::Start => 2,
+        }
+    }
+
+    /// The bindings and category codes `analysis` kept of it.
+    pub(crate) fn bindings(
+        self,
+        analysis: &Analysis,
+    ) -> Option<(&crate::engine::env::Env, &crate::engine::tex::CatcodeTable)> {
+        match (self.starts(), &analysis.preamble, &analysis.kernel) {
+            (0, ..) => Some((&analysis.env, &analysis.catcodes)),
+            (1, Some(state), _) => Some((&state.0, &state.1)),
+            (_, Some(state), Some(kernel)) => Some((&**kernel, &state.1)),
+            _ => None,
+        }
+    }
+}
+
 /// What is known of `sym` at `at` without a run: an answer kept, or that there is none to ask for.
 fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
-    // A name of the document's own is none yet at a state before its definition: that says nothing of it.
+    // A name of the document's own is none yet at a state before its definition, and one an environment makes is none
+    // after it (TikZ's `\\node`): that says nothing of it.
     let env = match at {
         State::Preamble => analysis.preamble.as_ref().map(|state| &state.0),
         State::Start => analysis.kernel.as_deref(),
-        State::End | State::Inside => None,
+        State::End => Some(&*analysis.env),
+        State::Inside | State::Within(_) => None,
     };
     if env.is_some_and(|env| !env.defined_unread(sym)) {
         return Some(None);
@@ -441,8 +500,7 @@ fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
 
 /// What `sym` takes at state `at`, computed once per name and view.
 pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
-    known(analysis, sym, at)
-        .unwrap_or_else(|| probe_on(analysis, sym, &Base::of(&sandbox_config(&analysis.settings), analysis, at)))
+    known(analysis, sym, at).unwrap_or_else(|| probe_on(analysis, sym, &Base::of(analysis, at)))
 }
 
 /// [`probe`] in copies of `base`.
@@ -450,28 +508,103 @@ fn probe_on(analysis: &Analysis, sym: Sym, base: &Base) -> Option<Probed> {
     if let Some(found) = known(analysis, sym, base.at) {
         return found;
     }
-    let kept = crate::util::progress::because("its arguments", || Prober::new(base, sym, None).answer());
+    let kept = crate::util::progress::because("its arguments", || Prober::new(*base, sym).answer());
     remember(&analysis.probes, base.cfg, (sym, base.at), kept.clone());
     kept.found
 }
 
-/// The sandbox of one state, made once. Each run goes on a copy, so no answer hangs on what was asked before it.
-struct Base<'c> {
-    cfg: &'c Config,
-    analysis: &'c Analysis,
-    at: State,
-    made: std::cell::OnceCell<Option<Box<Machine<'c>>>>,
+/// The sandboxes of a run, one a state, made when first asked and kept with it: an answer asks many commands, and
+/// making one costs as much as many calls. Each call goes on a copy, so no answer hangs on what was asked before it.
+#[derive(Default)]
+pub struct Sandboxes {
+    /// How many were made.
+    pub count: std::sync::Mutex<u32>,
+    /// The names a question had no time for ([`in_time`]).
+    pub left: std::sync::Mutex<Vec<Sym>>,
+    /// What calls with nothing after them raised, alone or in an environment ([`probe_bare_error`]), and their tokens.
+    bare: BareCalls,
+    cfg: std::sync::OnceLock<&'static Config>,
+    /// Which commands need math ([`needs_math`]).
+    math: std::sync::Mutex<crate::fixed::HashMap<Sym, Kept<bool>>>,
+    /// The document's body inside a paragraph and inside a formula ([`Base::inside`]).
+    bodies: [std::sync::OnceLock<Option<Body>>; 2],
+    /// At the end, `\begin{document}` and the document's start, each with what making it read.
+    made: [std::sync::OnceLock<Made>; 3],
 }
 
-impl<'c> Base<'c> {
-    fn of(cfg: &'c Config, analysis: &'c Analysis, at: State) -> Self {
-        Base { cfg, analysis, at, made: Default::default() }
+/// A machine, if its start ran, and what making it read.
+type Made = (Option<Box<Machine<'static>>>, Vec<Read>);
+
+/// A machine to call commands on, with what getting there read.
+type Body = (Box<Machine<'static>>, Reads, Vec<Read>);
+
+type BareCalls = std::sync::Mutex<crate::fixed::HashMap<(Sym, Option<Sym>), Kept<(Option<String>, u64)>>>;
+
+/// A copy of a run makes its own.
+impl Clone for Sandboxes {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// One state of a run, to call commands at.
+#[derive(Clone, Copy)]
+struct Base<'b> {
+    cfg: &'static Config,
+    analysis: &'b Analysis,
+    at: State,
+}
+
+impl<'b> Base<'b> {
+    fn of(analysis: &'b Analysis, at: State) -> Self {
+        let cfg = analysis.sandboxes.cfg.get_or_init(|| settled(&analysis.settings));
+        Base { cfg, analysis, at }
     }
 
-    fn copy(&self) -> Option<Machine<'c>> {
-        let make = || Machine::sandbox(self.cfg, self.analysis, self.at).map(Box::new);
-        Some(self.made.get_or_init(make).as_ref()?.beside())
+    fn copy(&self) -> Option<Machine<'static>> {
+        let made = &self.analysis.sandboxes.made[self.at.starts()];
+        // an answer stands on what the sandbox read, too, whoever had it made
+        made.get().into_iter().for_each(|(_, reads)| crate::project::overlay::logged_again(reads));
+        let make = || logged(|| Machine::sandbox(self.cfg, self.analysis, self.at).map(Box::new));
+        Some(crate::util::progress::built(made, make).0.as_ref()?.beside())
     }
+
+    /// The document's body once it has read `text`.
+    fn body(&self, text: &str) -> Option<Body> {
+        let mut machine = self.copy()?;
+        let ((), files) = logged(|| {
+            machine.note_reads();
+            machine.enter_document();
+            if !text.is_empty() {
+                machine.run_line_budget(text, self.cfg.limits.probe_steps);
+            }
+        });
+        let mut reads = Reads::default();
+        reads.add(self.analysis, &machine);
+        Some((Box::new(machine), reads, files))
+    }
+
+    /// The body inside a paragraph, or inside a formula of it, kept with the run.
+    fn inside(&self, math: bool) -> Option<&'b Body> {
+        let text = if math { "x$" } else { "x" };
+        crate::util::progress::built(&self.analysis.sandboxes.bodies[usize::from(math)], || self.body(text)).as_ref()
+    }
+}
+
+/// [`sandbox_config`] of `base`, kept for good as a kept sandbox holds it: equal settings are one, so an edit's run
+/// takes no more memory.
+fn settled(base: &Config) -> &'static Config {
+    static KEPT: std::sync::Mutex<std::collections::BTreeMap<String, &'static Config>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    // where they were read from is not in their text
+    let text = |c: &Config| format!("{:?} {}", c.source, serde_json::to_string(c).unwrap_or_default());
+    let key = text(base) + &base.user.as_deref().map(text).unwrap_or_default();
+    crate::util::lock(&KEPT).entry(key).or_insert_with(|| Box::leak(Box::new(sandbox_config(base))))
+}
+
+/// Makes the sandbox the first question of a run needs, ahead of it.
+pub fn prepare(analysis: &Analysis) {
+    drop(Base::of(analysis, State::End).copy());
 }
 
 /// The names a probe's runs read. Its answer holds in a later run that binds them all alike.
@@ -487,7 +620,7 @@ impl Reads {
     /// Adds what `machine` read since it noted its reads ([`Machine::note_reads`]), over `analysis`' names.
     fn add(&mut self, analysis: &Analysis, machine: &Machine) {
         let known = analysis.interner.len();
-        for (i, _) in machine.env.use_times().into_iter().enumerate().filter(|&(_, t)| t > 0) {
+        for i in machine.env.used() {
             if i < known {
                 self.syms.insert(i as u32);
             } else if i < machine.out.interner.len() {
@@ -515,18 +648,36 @@ pub struct Kept<T> {
 /// What a name's probe kept.
 pub type Found = Kept<Option<Probed>>;
 
-/// Hands `new` each answer about `old`'s end whose names `new` binds alike at its own.
+/// Hands `new` each answer of `old` whose names `new` binds alike at the state it was asked of.
 pub fn carry_ends(old: &Analysis, new: &Analysis) {
-    // all a sandbox starts from beside the bindings ([`Machine::sandbox`])
-    if !new.interner.holds(&old.interner) || old.document_depth != new.document_depth || old.catcodes != new.catcodes {
+    // all a sandbox starts from beside the bindings and category codes ([`Machine::sandbox`])
+    if !new.interner.holds(&old.interner) || old.document_depth != new.document_depth {
         return;
     }
     let Some(standing) = Standing::between(old, new) else { return };
-    let differs: crate::fixed::HashSet<u32> = new.env.bound_otherwise(&old.env).into_iter().collect();
-    let undefined = |name: &String| new.interner.lookup(name).is_none_or(|s| new.env.peek(s.0).is_none());
-    standing.hand(old, new, |at, reads| {
-        at == State::End && reads.is_some_and(|r| differs.is_disjoint(&r.syms) && r.made.iter().all(undefined))
+    let bindings = [State::End, State::Preamble, State::Start].map(|at| {
+        let ((was, codes), (is, now)) = (at.bindings(old)?, at.bindings(new)?);
+        let differs = || is.bound_otherwise(was).into_iter().collect::<crate::fixed::HashSet<u32>>();
+        (codes == now).then(|| (differs(), is))
     });
+    let rebound = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    standing.hand(old, new, |at, reads| {
+        // which environments the document's text has tried is no name's to say
+        let Some((differs, env)) = bindings[at.starts()].as_ref().filter(|_| at != State::Inside) else { return false };
+        let undefined = |name: &String| new.interner.lookup(name).is_none_or(|s| env.peek(s.0).is_none());
+        let stands = reads.is_some_and(|r| differs.is_disjoint(&r.syms) && r.made.iter().all(undefined));
+        if let Some(reads) = reads.filter(|_| !stands && new.settings.verbose >= 2) {
+            rebound
+                .borrow_mut()
+                .extend(reads.syms.intersection(differs).map(|s| new.interner.name(Sym(*s)).to_string()));
+        }
+        stands
+    });
+    const SHOWN: usize = 12;
+    let rebound: Vec<String> = rebound.into_inner().into_iter().take(SHOWN).collect();
+    if !rebound.is_empty() {
+        crate::util::progress::note!("satex: probes made anew, as the edit bound otherwise: {}", rebound.join(" "));
+    }
 }
 
 /// Which answers of one run may stand in the next: none where the settings or the trees differ, else those whose
@@ -550,17 +701,21 @@ impl Standing {
 
     /// Hands `new` the answers of `old` that `bound` takes too: by state, and what they read.
     fn hand(&self, old: &Analysis, new: &Analysis, bound: impl Fn(State, Option<&Reads>) -> bool) {
-        {
-            let (from, mut to) = (crate::util::lock(&old.probes), crate::util::lock(&new.probes));
-            for (key, kept) in from.iter().filter(|((_, at), k)| bound(*at, k.reads.as_ref()) && self.holds(k)) {
-                to.entry(*key).or_insert_with(|| kept.clone());
-            }
-        }
-        {
-            let (from, mut to) = (crate::util::lock(&old.faults), crate::util::lock(&new.faults));
-            for (sym, kept) in from.iter().filter(|(_, k)| bound(State::End, k.reads.as_ref()) && self.holds(k)) {
-                to.entry(*sym).or_insert_with(|| kept.clone());
-            }
+        self.pass(&old.probes, &new.probes, |(_, at), reads| bound(*at, reads));
+        self.pass(&old.faults, &new.faults, |_, reads| bound(State::End, reads));
+        self.pass(&old.sandboxes.math, &new.sandboxes.math, |_, reads| bound(State::End, reads));
+        self.pass(&old.sandboxes.bare, &new.sandboxes.bare, |_, reads| bound(State::End, reads));
+    }
+
+    fn pass<K: std::hash::Hash + Eq + Copy, T: Clone, S: std::hash::BuildHasher>(
+        &self,
+        old: &std::sync::Mutex<std::collections::HashMap<K, Kept<T>, S>>,
+        new: &std::sync::Mutex<std::collections::HashMap<K, Kept<T>, S>>,
+        bound: impl Fn(&K, Option<&Reads>) -> bool,
+    ) {
+        let (from, mut to) = (crate::util::lock(old), crate::util::lock(new));
+        for (key, kept) in from.iter().filter(|(key, k)| bound(key, k.reads.as_ref()) && self.holds(k)) {
+            to.entry(*key).or_insert_with(|| kept.clone());
         }
     }
 }
@@ -610,18 +765,24 @@ pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     if let Some(before) = earlier(|at| probe(analysis, sym, at)) {
         return Some(before);
     }
-    let cfg = sandbox_config(&analysis.settings);
-    let base = Base::of(&cfg, analysis, State::Inside);
-    let inside = |env| Prober::new(&base, sym, Some(env)).derive().filter(|p| p.complete && !p.refused());
+    let base = Base::of(analysis, State::Inside);
+    // each kept with what it read, so the next run asks only which environments to try ([`carry_ends`])
+    let inside = |env| {
+        let at = State::Within(env);
+        let found = probe_on(analysis, sym, &Base { at, ..base }).filter(|p| p.complete && !p.refused());
+        let files = crate::util::lock(&analysis.probes).get(&(sym, at)).map(|kept| kept.files.clone());
+        crate::project::overlay::logged_again(&files.unwrap_or_default());
+        found
+    };
     // where the document calls it first, then the closest by code
     let tried = || called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
     // An environment where the call raises the same error lets nobody call it: one run says so, before the many of a
     // trial. So the trials go to the first that do, however far down the order they stand (`figure` for `\caption`
     // in a document without a float, where no run recorded what `\@float` defines).
     let refusal = bare.as_ref().and_then(|b| b.error.clone());
-    let spent = Spent::of(&cfg);
+    let spent = Spent::of(base.cfg);
     let refuses = |env: &Sym| {
-        let raised = probe_bare_error(analysis, sym, Some(*env), &spent);
+        let raised = probe_bare_error(&base, sym, Some(*env), &spent);
         raised.is_some() && raised.as_deref().and_then(|e| e.lines().next()).map(str::trim) == refusal.as_deref()
     };
     let callable = || tried().filter(|env| !refuses(env));
@@ -629,7 +790,7 @@ pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     // nowhere to call it: the refusal is the answer
     let found = found.or(bare);
     // which environment answers is the document's to say, not the names'
-    remember(&analysis.probes, &cfg, (sym, State::Inside), Kept { found: found.clone(), reads: None, files });
+    remember(&analysis.probes, base.cfg, (sym, State::Inside), Kept { found: found.clone(), reads: None, files });
     found
 }
 
@@ -654,6 +815,7 @@ pub fn work_out(analysis: &Analysis, syms: impl IntoIterator<Item = Sym>) {
         if taken(analysis, sym).is_none() {
             takes(analysis, sym);
         }
+        needs_math(analysis, sym);
         crate::util::progress::pause();
     }
 }
@@ -736,11 +898,11 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
     if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name).cloned() {
         return found;
     }
-    let cfg = sandbox_config(&analysis.settings);
+    let base = Base::of(analysis, State::End);
     let markers: Vec<String> = (0..TAIL).map(|i| format!("satexprobe{}", char::from(b'a' + i as u8))).collect();
     let text: String = markers.iter().map(|m| format!("{{{m}}}")).collect();
     let mut found = Vec::new();
-    if let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) {
+    if let Some(mut machine) = base.copy() {
         machine.run_probe(sym, &text);
         // a citation shows only once what the call wrote is set against what it read
         crate::analysis::observe::relate(&mut machine);
@@ -763,7 +925,7 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
             }
         }
     }
-    remember(&analysis.probed_roles, &cfg, name, found.clone());
+    remember(&analysis.probed_roles, base.cfg, name, found.clone());
     found
 }
 
@@ -784,8 +946,8 @@ pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bo
     if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name).cloned() {
         return !found.is_empty();
     }
-    let cfg = sandbox_config(&analysis.settings);
-    let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) else { return true };
+    let base = Base::of(analysis, State::End);
+    let Some(mut machine) = base.copy() else { return true };
     let watch = machine.run_probe(sym, &text);
     let names = &machine.out.interner;
     let store = (analysis.interner.len() as u32..names.len() as u32).find_map(|i| {
@@ -795,7 +957,7 @@ pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bo
     let kind = RoleKind::Type(Ty::Key(KeyKind::Option));
     let found: Vec<Role> = store.map(|(prefix, suffix)| Role { arg: 0, kind, prefix, suffix }).into_iter().collect();
     if !(found.is_empty() && watch.exhausted) {
-        remember(&analysis.probed_roles, &cfg, name, found.clone());
+        remember(&analysis.probed_roles, base.cfg, name, found.clone());
     }
     !found.is_empty()
 }
@@ -886,18 +1048,31 @@ fn candidate_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
 /// The `\errmessage` a bare call to `sym` reaches: nothing follows it, as `\item` alone in a document. Outside any
 /// environment when `context` is `None`, else after really entering it (`\begin{name}`, run to completion).
 /// Asks what a real use answers (`raised`), not the signature: an optional item the run decides on no longer counts as the plain call taking nothing.
-fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: &Spent) -> Option<String> {
-    let cfg = sandbox_config(&analysis.settings);
-    let watch = spent.run(|| {
-        let mut machine = Machine::sandbox(&cfg, analysis, State::End)?;
-        // Something always follows a real call (at least `\end{…}`), and a lookahead such as `\@ifnextchar[` needs a real token to compare.
-        // `.` is inert as text and, at catcode 12, never a delimiter.
-        Some(run_in(&mut machine, context, sym, "."))
-    })?;
-    if watch.exhausted {
-        return None;
+/// Kept with what it read, so neither the next run ([`carry_ends`]) nor a question left half way ([`in_time`]) asks anew.
+fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) -> Option<String> {
+    let kept = crate::util::lock(&base.analysis.sandboxes.bare).get(&(sym, context)).cloned();
+    if let Some(Kept { found: (error, steps), files, .. }) = kept {
+        // the budget is the question's, whoever made the run
+        return spent.again(steps).then(|| crate::project::overlay::logged_again(&files)).and(error);
     }
-    watch.error
+    let mut reads = Reads::default();
+    let (watch, files) = logged(|| {
+        spent.run(|| {
+            crate::util::work::did("probe");
+            let mut machine = base.copy()?;
+            // Something always follows a real call (at least `\end{…}`), and a lookahead such as `\@ifnextchar[` needs a real token to compare.
+            // `.` is inert as text and, at catcode 12, never a delimiter.
+            let watch = run_in(&mut machine, context, sym, ".");
+            reads.add(base.analysis, &machine);
+            Some(watch)
+        })
+    });
+    let watch = watch?;
+    reads.syms.extend([Some(sym), context].into_iter().flatten().map(|s| s.0));
+    let error = watch.error.filter(|_| !watch.exhausted);
+    let kept = Kept { found: (error.clone(), watch.steps), reads: Some(reads), files };
+    remember(&base.analysis.sandboxes.bare, base.cfg, (sym, context), kept);
+    error
 }
 
 /// The errors TeX raises when each of `syms` is called on unknown arguments in the document body: mandatory and
@@ -905,20 +1080,10 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
 /// the arguments are counts. A name whose call ran clean, ran out of budget, or has an item no call text spells
 /// (a `\def`'s parameter text) gives none: no guess.
 pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
-    let cfg = sandbox_config(&analysis.settings);
     let kept = |sym| Some(crate::util::lock(&analysis.faults).get(&sym)?.found.clone());
-    let base = Base::of(&cfg, analysis, State::End);
+    let base = Base::of(analysis, State::End);
     // the document's body, where each call starts, and what getting there read
-    let body = std::cell::LazyCell::new(|| {
-        let mut machine = base.copy()?;
-        let ((), files) = logged(|| {
-            machine.note_reads();
-            machine.enter_document();
-        });
-        let mut reads = Reads::default();
-        reads.add(analysis, &machine);
-        Some((machine, reads, files))
-    });
+    let body = std::cell::LazyCell::new(|| base.body(""));
     let mut out = Vec::new();
     for &(sym, at) in syms {
         if let Some(found) = kept(sym) {
@@ -931,13 +1096,50 @@ pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, Strin
         match found {
             Ok(found) => {
                 files.extend(looked);
-                remember(&analysis.faults, &cfg, sym, Kept { found: found.clone(), reads: Some(reads), files });
+                remember(&analysis.faults, base.cfg, sym, Kept { found: found.clone(), reads: Some(reads), files });
                 out.extend(found.map(|error| (sym, error)));
             }
-            Err((why, cut)) => unchecked_call(analysis, &cfg, sym, at, why, cut),
+            Err((why, cut)) => unchecked_call(analysis, base.cfg, sym, at, why, cut),
         }
     }
     out
+}
+
+/// [`needs_math`] as far as it is worked out, with no run. What the engine itself refuses in text (tex.web § 1046) is
+/// known from the meaning.
+pub fn known_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
+    use crate::engine::tex::{Meaning, RegKind};
+    match analysis.env.meaning(sym) {
+        Meaning::Register(RegKind::MathChar | RegKind::UMathChar, _) => Some(true),
+        Meaning::Primitive(_) => {
+            let name = analysis.interner.name(analysis.env.identity(sym));
+            Some(crate::engine::builtins::math_material(name) == Some(true))
+        }
+        Meaning::Macro(_) => Some(crate::util::lock(&analysis.sandboxes.math).get(&sym)?.found),
+        _ => Some(false),
+    }
+}
+
+/// Whether `sym` needs math: called on unknown arguments inside a paragraph it raises an error (`Missing $ inserted`,
+/// `\mathbb allowed only in math mode`), and the same call inside a formula raises none. `None` where a run could not
+/// say ([`call_faults`]).
+pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
+    if let Some(known) = known_math(analysis, sym) {
+        return Some(known);
+    }
+    let base = Base::of(analysis, State::End);
+    let (mut reads, mut files) = (Reads::default(), Vec::new());
+    let mut fails = |math: bool| {
+        let (machine, read, looked) = base.inside(math)?;
+        reads.join(read);
+        files.extend(looked.iter().cloned());
+        let (found, looked) = logged(|| call_fault(&base, machine, sym, &mut reads, &mut files));
+        files.extend(looked);
+        Some(found.ok()?.is_some())
+    };
+    let found = fails(false)? && !fails(true)?;
+    remember(&analysis.sandboxes.math, base.cfg, sym, Kept { found, reads: Some(reads), files });
+    Some(found)
 }
 
 /// The error a call of `sym` from `body` raises, with what the runs that say so read. `Err`: why none could say,
@@ -1078,6 +1280,9 @@ pub fn unchecked(gap: Unchecked) {
     UNCHECKED.with_borrow_mut(|u| {
         if let Some(u) = u {
             CLOCKED.set(CLOCKED.get() || gap.clock);
+            if gap.cut || gap.clock {
+                crate::util::seen::note(crate::util::seen::OPEN);
+            }
             u.push(gap);
         }
     });
@@ -1100,11 +1305,11 @@ pub fn probe_contexts(analysis: &Analysis, sym: Sym) -> Vec<(Option<Sym>, Option
     if let Some(found) = crate::util::lock(&analysis.context_probes).get(&sym).cloned() {
         return found;
     }
-    let spent = Spent::of(&analysis.settings);
+    let (base, spent) = (Base::of(analysis, State::End), Spent::of(&analysis.settings));
     let bare = |env: Option<Sym>| {
         let why = env
             .map_or("what it raises alone".into(), |e| format!("what it raises in {{{}}}", analysis.interner.name(e)));
-        (env, crate::util::progress::because(why, || probe_bare_error(analysis, sym, env, &spent)))
+        (env, crate::util::progress::because(why, || probe_bare_error(&base, sym, env, &spent)))
     };
     let mut found = vec![bare(None)];
     found.extend(candidate_environments(analysis, sym).into_iter().map(|env| bare(Some(env))));
@@ -1150,8 +1355,8 @@ pub(crate) fn sandbox_config(base: &Config) -> Config {
     }
 }
 
-struct Prober<'b, 'c> {
-    base: &'b Base<'c>,
+struct Prober<'b> {
+    base: Base<'b>,
     analysis: &'b Analysis,
     sym: Sym,
     /// An environment to really `\begin` in the sandbox before probing `sym`: what `sym` takes and raises inside it.
@@ -1168,9 +1373,10 @@ struct Prober<'b, 'c> {
     reads: std::cell::RefCell<Reads>,
 }
 
-impl<'b, 'c> Prober<'b, 'c> {
-    /// Finds what `sym` takes in copies of `base`, inside `context` if given.
-    fn new(base: &'b Base<'c>, sym: Sym, context: Option<Sym>) -> Self {
+impl<'b> Prober<'b> {
+    /// Finds what `sym` takes in copies of `base`.
+    fn new(base: Base<'b>, sym: Sym) -> Self {
+        let context = if let State::Within(env) = base.at { Some(env) } else { None };
         let (seen, body, early, bare, reads) = Default::default();
         let spent = Spent::of(base.cfg);
         Prober { base, analysis: base.analysis, sym, context, seen, spent, body, early, bare, reads }
@@ -1212,6 +1418,7 @@ impl<'b, 'c> Prober<'b, 'c> {
                 let watch = self
                     .spent
                     .run(|| {
+                        crate::util::work::did("probe");
                         let mut machine = self.base.copy()?;
                         let watch = run_in(&mut machine, self.context, self.sym, &text);
                         self.reads.borrow_mut().add(self.analysis, &machine);
@@ -1589,7 +1796,18 @@ impl<'b, 'c> Prober<'b, 'c> {
                 }
                 // Wanted further on: what comes before it is read first.
                 Some(_) => {}
-                None if base == 0 => break,
+                None if base == 0 => {
+                    // One it looks for and reads on from, in no form found above (TikZ's `\\node` goes on through its
+                    // whole path): what a call reads is open.
+                    let looked = plain.looked_for.iter().filter(|(p, _)| *p == at).map(|(_, c)| *c);
+                    let left = |c: &char| !(*c == '*' && star_seen || *c == '[' && bare == Some(at));
+                    let reads_on = |c: char| {
+                        let given = if c == '[' { "[P]".to_string() } else { c.to_string() };
+                        self.run(&prefix, &given).is_some_and(|(n, _)| n > 0)
+                    };
+                    complete = !std::iter::once('[').chain(looked).filter(left).any(reads_on);
+                    break;
+                }
                 // Everything offered was read up to the environment's `\end`: from here its body, no argument,
                 // or an argument before it
                 None if base >= TAIL * ARG.len() && self.body_at(&prefix) => {

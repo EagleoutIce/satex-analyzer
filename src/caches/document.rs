@@ -221,12 +221,8 @@ struct Slot {
 /// The slot of a run of `source` at `path`. `None`: nothing is served or stored. `anywhere`: a run that
 /// is the same from any folder ([`folder_free`]).
 fn slot(source: &str, path: Option<&Path>, cfg: &Config, anywhere: bool) -> Option<Slot> {
-    use crate::project::overlay;
-    // `satex cache build` prepares packages; another run's files in the overlay
-    // (`lint --fix`, the language server) are no input a key holds. `--stats`
-    // reports a run's phases, which the stored run keeps.
-    let off = !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace;
-    if off || !overlay::is_empty() {
+    // `satex cache build` prepares packages. `--stats` reports a run's phases, which the stored run keeps.
+    if !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace {
         return None;
     }
     let dir = crate::caches::format::cache_dir(cfg)?;
@@ -251,7 +247,8 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config, anywhere: bool) -> Opti
 /// What a caller keeps of a run of a text without a file, in place of the run: a verdict of
 /// some bytes where the [`Analysis`] is megabytes, one file per text. It is served on the
 /// document cache's terms: the same key, and the trees and every file the run read or looked
-/// for as they were.
+/// for as they were. An editor's unsaved texts are files like any other: each read is asked again
+/// where it stands now.
 pub(crate) struct Kept {
     file: PathBuf,
     recorder: crate::project::overlay::Recorder,
@@ -303,7 +300,7 @@ impl Kept {
             format::touch(&file);
             return Ok(found);
         }
-        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::start(), keep: cfg.eviction(), here }))
+        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::with_open(), keep: cfg.eviction(), here }))
     }
 
     /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make. The reads it stands on.
@@ -408,7 +405,7 @@ where
         Err(open) => *open,
     };
     // kept nowhere, the answer still knows what it read
-    let log = kept.is_none().then(crate::project::overlay::Recorder::start);
+    let log = kept.is_none().then(crate::project::overlay::Recorder::with_open);
     // Under its own encoding, put back after: a XeTeX run left the columns of the pdfTeX run around it in bytes.
     let (run, (value, keep)) = crate::engine::source::with(crate::engine::source::encoding(), || {
         let run = run();
@@ -429,10 +426,21 @@ where
     value
 }
 
+/// `value` as [`once`]'s answer for `source` in this process alone: never stored, so another process asks again.
+pub(crate) fn remember<T>(source: &str, roots: &[PathBuf], cfg: &Config, value: &T)
+where
+    T: Clone + Send + serde::de::DeserializeOwned + 'static,
+{
+    if let Err(open) = held::<T>(source, roots, cfg) {
+        answer(open.0, value, Vec::new());
+    }
+}
+
 /// The served analysis, or the recording a run makes, for `source` at `path`.
 pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
     // A run inside a recorded one: served, the recorder's log would lack what it read.
-    if crate::project::overlay::recording() {
+    // Another run's files in the overlay (`lint --fix`, the language server) are no input its key holds.
+    if crate::project::overlay::recording() || !crate::project::overlay::is_empty() {
         return Lookup::Off;
     }
     let Some(Slot { dir, document: absolute, settings: run, found, key }) = slot(source, path, cfg, false) else {
@@ -720,7 +728,7 @@ impl Recording {
             reads,
             pending: pending.clone(),
             files: std::mem::take(&mut analysis.build_files),
-            runs: analysis.written_runs.clone(),
+            runs: (*analysis.written_runs).clone(),
             phases: analysis.timings.phases(),
         };
         let label = Label { version: VERSION, document: self.document.clone() };
@@ -811,6 +819,39 @@ mod tests {
                 once("a\\bye\n", &[], &cfg, run, |_| (crate::engine::source::encoding() == Encoding::Utf8, false));
             assert_eq!((inside, crate::engine::source::encoding()), (true, Encoding::Bytes));
         });
+    }
+
+    /// Intuition: what a probe says of the kernel's files is the same with a document open in an editor. Its verdict is
+    /// kept there too, and holds while each file it read stands as the editor has it. Bug pinned: an unsaved text
+    /// anywhere kept every verdict from the disk, so each session of the page made the table of the text symbols anew.
+    #[test]
+    fn a_verdict_is_kept_beside_open_documents() {
+        use crate::project::overlay;
+        let d = dir("beside");
+        let part = d.join("part.tex");
+        let source = format!("\\input{{{}}}\\bye\n", part.display());
+        let mut cfg = Config::default();
+        (cfg.load.format, cfg.cache.dir) = (false, Some(d.join("cache")));
+        let runs = std::cell::Cell::new(0);
+        // as another process asks: nothing is remembered in this one
+        let ask = || {
+            *crate::util::lock(&ANSWERS) = None;
+            let run = || {
+                runs.set(runs.get() + 1);
+                crate::analyze(&source, None, &cfg)
+            };
+            once(&source, &[], &cfg, run, |run| (run.file_names().len(), true));
+            runs.get()
+        };
+        overlay::set(&d.join("open.tex"), "open\n".into());
+        overlay::set(&part, "\\relax\n".into());
+        assert_eq!((ask(), ask()), (1, 1), "kept beside an open document");
+        overlay::set(&d.join("open.tex"), "typed\n".into());
+        assert_eq!(ask(), 1, "a text it did not read");
+        overlay::set(&part, "\\relax\\relax\n".into());
+        assert_eq!((ask(), ask()), (2, 2), "a text it read, unsaved");
+        [d.join("open.tex"), part].iter().for_each(|p| overlay::remove(p));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Intuition: the stored print must belong to the text that was judged, not to the file as it is

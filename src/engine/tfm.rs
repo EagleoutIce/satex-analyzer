@@ -268,10 +268,15 @@ pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     }
 }
 
+/// A face looked for: the trees, its name and its style.
+type Face = (Vec<PathBuf>, String, String);
+
 thread_local! {
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<Metrics>>>> = RefCell::new(HashMap::default());
     static INSTALLED: RefCell<Option<Option<Installed>>> = const { RefCell::new(None) };
     static NAMED: RefCell<HashMap<Vec<PathBuf>, Rc<Named>>> = RefCell::new(HashMap::default());
+    /// What [`named_files`] found, by trees, name and style.
+    static FACE_FILES: RefCell<HashMap<Face, Option<Rc<[PathBuf]>>>> = RefCell::new(HashMap::default());
 }
 
 /// The font directories kpathsea searches for `\font`: TFM files, METAFONT sources
@@ -423,9 +428,19 @@ pub fn named_font(roots: &[PathBuf], name: &str) -> bool {
     !wanted.is_empty() && (named.faces.contains_key(&wanted) || named.names.contains(&wanted))
 }
 
-/// The files of all faces luaotfload may pick for `name`, whatever style is asked: those the trees and fontconfig know
-/// under it. `None` past [`MOST_FACES`] and for a collection, whose faces are not told apart.
-pub fn named_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
+/// The files of all faces luaotfload may pick for `name` and a style (`""`, `B`, `I`, `BI`): those the trees and
+/// fontconfig know under it. `None` past [`MOST_FACES`] and for a collection, whose faces are not told apart.
+pub fn named_files(roots: &[PathBuf], name: &str, style: &str) -> Option<Rc<[PathBuf]>> {
+    let key = (roots.to_vec(), name.to_string(), style.to_string());
+    if let Some(found) = FACE_FILES.with(|f| f.borrow().get(&key).cloned()) {
+        return found;
+    }
+    let found = family_files(roots, name).map(|files| styled_files(files, name, style).into());
+    FACE_FILES.with(|f| f.borrow_mut().insert(key, found.clone()));
+    found
+}
+
+fn family_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
     let wanted = sanitized(name);
     let named = named(roots);
     let mut files: Vec<PathBuf> =
@@ -441,6 +456,49 @@ pub fn named_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
     let single =
         |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("otf") || e.eq_ignore_ascii_case("ttf"));
     ((1..=MOST_FACES).contains(&files.len()) && files.iter().all(single)).then_some(files)
+}
+
+/// Those of `files`, the faces of the family `name`, that luaotfload may pick for `style` (`""`, `B`, `I`, `BI`).
+/// Its scores (luaotfload-database.lua, `group_modifiers`) put every upright face named like the style before all
+/// that are named otherwise. So where each place and format has one, the pick is named so. Else it is any of them.
+fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
+    // Bold and italic are taken where the group has a regular face, both at once where it has each alone.
+    let needed: &[u8] = match style.to_uppercase().as_str() {
+        "" | "R" => &[1],
+        "B" => &[2, 1],
+        "I" => &[4, 1],
+        "BI" | "IB" => &[8, 4, 2, 1],
+        _ => return files,
+    };
+    let kind = |sub: &String| match sanitized(sub).as_str() {
+        "medium" => 1,
+        sub => style_bit(sub),
+    };
+    let wanted = sanitized(name);
+    // Per file: the styles it may count as, and the one it does for sure in this family.
+    let faces: Vec<(u8, u8)> = (files.iter())
+        .map(|file| {
+            let faces = font_names(file);
+            let [face] = &faces[..] else { return (u8::MAX, 0) };
+            let family = if face.typographic.is_empty() { &face.families } else { &face.typographic };
+            let of_family = !family.is_empty() && family.iter().all(|f| sanitized(f) == wanted);
+            let may = face.windows.iter().map(kind).reduce(|a, b| a | b).unwrap_or(u8::MAX);
+            let slanted = may & 12 != 0;
+            let upright = || crate::engine::otf::load(file).is_some_and(|f| f.italic_angle == 0.0);
+            let sure = of_family && face.windows.iter().all(|w| kind(w) == may) && (slanted || upright());
+            (may, if sure { may } else { 0 })
+        })
+        .collect();
+    let group =
+        |file: &PathBuf| (file.parent().map(Path::to_path_buf), file.extension().map(|e| e.to_ascii_lowercase()));
+    let mut groups: HashMap<_, u8> = HashMap::default();
+    for (file, (_, sure)) in files.iter().zip(&faces) {
+        *groups.entry(group(file)).or_default() |= sure;
+    }
+    if !groups.values().all(|have| needed.iter().all(|n| have & n != 0)) {
+        return files;
+    }
+    files.into_iter().zip(faces).filter(|(_, (may, _))| may & needed[0] != 0).map(|(file, _)| file).collect()
 }
 
 /// A family with more faces than this is not read face by face.
@@ -478,6 +536,9 @@ struct FaceNames {
     families: Vec<String>,
     subfamily: Vec<String>,
     names: Vec<String>,
+    /// The typographic families (16) and Windows' subfamily (2) in the one language luaotfload's database reads.
+    typographic: Vec<String>,
+    windows: Vec<String>,
 }
 
 /// The names in the `name` tables of an OpenType or TrueType file, one
@@ -529,13 +590,21 @@ fn font_names(path: &Path) -> Vec<FaceNames> {
                 _ => continue,
             };
             let Some(bytes) = table.get(strings + offset..strings + offset + length) else { continue };
-            into.push(match platform {
+            let text: String = match platform {
                 // Macintosh Roman, read as Latin-1: names are ASCII in practice.
                 1 => bytes.iter().map(|&b| b as char).collect(),
                 _ => String::from_utf16_lossy(
                     &bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>(),
                 ),
-            });
+            };
+            into.push(text.clone());
+            /// Windows' code of US English.
+            const ENGLISH: usize = 0x409;
+            match (id, platform) {
+                (16, _) if platform != 3 || field(4) == Some(ENGLISH) => face.typographic.push(text),
+                (2, 3) if field(4) == Some(ENGLISH) => face.windows.push(text),
+                _ => {}
+            }
         }
         names.push(face);
     }

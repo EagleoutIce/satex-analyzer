@@ -380,15 +380,15 @@ In a [request](#json-requests), an `explain` entry takes the same place as `"at"
 
 The criterion is a name, `--at [FILE:]LINE:COL[-LINE[:COL]]` (a range, to the end of the last line without a column), or `--where EXPR` over the `occurrences`/`definitions` records, e.g. `--where 'kind=begin-environment and key=figure'` for every figure.
 
-**What a slice keeps.** The slice is the smallest set of the document's lines SaTeX can show to be needed so that the criterion comes out the same, its number included:
+**What a slice keeps.** The slice holds the document's lines that SaTeX cannot show to be unneeded, so that the criterion comes out the same, its number included:
 
-- The lines the criterion stands on, an environment whole where its `\begin` is asked for, and for a label the command that sets it. A `\ref` to the label depends on the label, not the other way round, so it is part of the forward slice only.
+- The lines the criterion stands on, for a label the command that sets it, and all of the environment around them. A `\ref` to the label depends on the label, not the other way round, so it is part of the forward slice only.
 - What these lines read: definitions, registers, counters, options and packages, with everything those read in turn. A name a group gave back when it ended is traced to the call before the group.
 - What they read from the `.aux` file: the commands that wrote those lines, wherever they stand.
 - What makes a kept line stand in the same place: the environment and the group around it, and the rest of its paragraph. A float or a footnote is no part of the paragraph it stands in. Of a conditional all of `\if`, `\else` and `\fi` stays, or none.
 - The class, `\begin{document}` and `\end{document}`.
 
-A number counts what stood before it. The commands that stepped the counter stay, and the rest of their floats and sections does not: an earlier table stays as `\begin{table}`, `\caption` and `\end{table}`, without its body. Everything else goes: other text, figures, equations and headings.
+A number counts what stood before it, so the commands that stepped the counter stay, and so does what these read. A heading leaves settings behind that the next block reads (whether a page may break there, for one), so a float or heading often keeps the heading before it.
 
 A forward slice starts from the commands the criterion can reach, through the `.aux` file too, and adds what those need to compile.
 

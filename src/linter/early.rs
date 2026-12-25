@@ -240,7 +240,7 @@ pub fn sketch(source: &str, main: &Path, cfg: &Config) -> Analysis {
     guess.missing_inputs(&dir, cfg);
     let paths: Vec<PathBuf> = guess.files.iter().map(|(p, _)| p.clone()).collect();
     let mut analysis = Analysis::sketch(source, &paths, cfg, guess.loads);
-    analysis.facts.occurrences = guess.occurrences.into();
+    *analysis.facts.occurrences = guess.occurrences.into();
     analysis
 }
 

@@ -129,7 +129,7 @@ impl Machine<'_> {
             // the letter that began it, else the call read from the user's file that set it
             let call = self.file_call.map(|c| c.1).filter(|c| self.own_file(c.file));
             let start = if self.own_file(span.file) { Some(span) } else { call };
-            let text = &mut self.out.facts.text;
+            let text = &mut *self.out.facts.text;
             let at = text.at.len() as u32;
             if let Some(start) = start
                 && text.par_starts.last().is_none_or(|s| s.0 < at)
@@ -860,7 +860,7 @@ impl Machine<'_> {
         if self.in_inner_list() {
             return;
         }
-        let text = &mut self.out.facts.text;
+        let text = &mut *self.out.facts.text;
         let at = text.at.len() as u32;
         if text.pars.last() != Some(&at) {
             text.pars.push(at);
@@ -971,7 +971,7 @@ impl Machine<'_> {
             && rigid(self.glue_parameter("rightskip"))
         {
             // One inside an outer paragraph ends none of its own ([`Machine::block_ended`]).
-            let text = &mut self.out.facts.text;
+            let text = &mut *self.out.facts.text;
             let at = text.at.len() as u32;
             if text.pars.last() == Some(&at) && text.rigid.last() != Some(&at) {
                 text.rigid.push(at);
@@ -980,7 +980,7 @@ impl Machine<'_> {
         n.para.lost |= self.engine_value_set("localbox");
         // one line, though the breaker was not followed: it ends with the paragraph
         if n.para.lines == (1, 1) && !n.para.lost && !self.in_inner_list() {
-            let text = &mut self.out.facts.text;
+            let text = &mut *self.out.facts.text;
             let (at, start) = (text.at.len() as u32, text.par_starts.last().map_or(0, |s| s.0));
             let k = text.lines.partition_point(|l| l.0 <= start);
             if text.lines[k..] == [(at, crate::analysis::facts::LineEnd::Unknown)] {

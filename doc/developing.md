@@ -270,7 +270,7 @@ Write the documentation in American English, in short sentences.
   Built against the installation, the package caches would not serve the bundle: their key names the roots.
 - pdfTeX's files, its format and the samples are one gzip file, its package caches another. Each other kernel is a gzip file of what it adds, fetched when it is chosen.
   The build unpacks the exported archives, so a bundle holds the cache files as the page's engine reads them.
-- The build opens each LaTeX example in the page's own engine (`doc/site/visit.mjs`, `visits` in `build.py`) and ships the states its run kept, a gzip file per example.
+- The build opens each LaTeX example in the page's own engine (`doc/site/visit.mjs`, `visits` in `build.py`) and ships the states its run kept and the verdicts of the small runs beside it, a gzip file per example.
   A first visit then runs no step, and an edit resumes from the last state before it. The start document's file loads with the page.
   Every asset name carries its content hash, so browsers cache it for good.
 - Further packages are a gzip file each: those `doc/site/packages.txt` names, then `cache.index.common` of satex.yaml.

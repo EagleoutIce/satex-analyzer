@@ -730,21 +730,21 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let checks = [
         (joined || rows(&n.defs, &a.defs, defs, |r| span(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
         (rows(&n.letters, &a.letters, letters, |r| span(&r.0)), "letters"),
-        (joined || rows(&n.expansions, &a.expansions, expansions, |r| span(&r.span)), "expansions"),
+        (joined || rows(&*n.expansions, &*a.expansions, &mut **expansions, |r| span(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| span(&r.span)), "loads"),
-        (rows(&n.reads, &a.reads, reads, |r| span(&r.1)), "names read"),
+        (rows(&*n.reads, &*a.reads, &mut **reads, |r| span(&r.1)), "names read"),
         // Raised in a package's file by a call on an edited line: that call's place moved.
-        (rows(&n.occurrences, &a.occurrences, occurrences, |r| {
+        (rows(&*n.occurrences, &*a.occurrences, &mut **occurrences, |r| {
             span(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1), r.arg.map(|a| a.1)].iter().flatten().any(span)
         }), "occurrences"),
-        (rows(&n.literals, &at_literals, literals, |r| span(&r.at)), "literals"),
+        (rows(&*n.literals, &at_literals, &mut **literals, |r| span(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.
         (n.diagnostics.len() == a.diagnostics.len() && rows(&n.diagnostics, &a.diagnostics, diagnostics, |r| span(&r.span)), "diagnostics"),
         // Skips stand at occurrence counts: alike, so the end's stand.
         (n.skips == a.skips, "skips"), (n.touched == a.touched, "touched"),
         (rows(&n.groups, &a.groups, groups, |r| span(&r.0)), "groups"), (rows(&n.raised, &a.raised, raised, |r| span(&r.span)), "raised"),
         (rows(&n.conditionals, &a.conditionals, conditionals, |r| span(&r.at)), "conditionals"),
-        (rows(&n.quantities, &a.quantities, quantities, |r| span(&r.span)), "quantities"),
+        (rows(&*n.quantities, &*a.quantities, &mut **quantities, |r| span(&r.span)), "quantities"),
         (rows(&n.colors, &a.colors, colors, |r| span(&r.span)), "colors"), (rows(&n.items, &a.items, items, |r| span(&r.span)), "items"),
         // Keyed by label, not place: the end keeps the last run's where they agree.
         (n.label_counters == a.label_counters, "label counters"),

@@ -1046,7 +1046,9 @@ mod convergence {
     /// of no known shape: missing numbers, runaway arguments, unit errors, and other files' text run
     /// as code. pdflatex compiles this with no error and defines `\color@c1`. Bug (2026-12-08): inside
     /// a `tikzpicture` the same chain drops `\XC@sdef` (xcolor.sty 122, argument-ends-in-unknown) and
-    /// `fill=c1` reads no color. Red until the learned effect keeps a bound or xcolor's parts accept a typed decimal.
+    /// `fill=c1` reads no color. Bug (2026-12-25): the text of `\XC@clean` (354-357) was one token or more, and on the
+    /// path of one token `\@gobbletwo` met the `}` of the `\edef`: its `\par` went into the color. The library's call
+    /// compiles, so its text holds both arguments (pdflatex: `,,` and then the values).
     #[test]
     fn colorlet_of_a_learned_pgfmath_result() {
         let body = r"\pgfmathparse{1+2}\pgfmathparse{3*4}
@@ -1135,6 +1137,22 @@ mod convergence {
         // hyperref's Unicode conversion (`\HyPsd@DoConvert`, a test per character) runs here since group
         // ends restore exact meanings; a leaked unknown meaning skipped it before (18k forks).
         converged(&a, 32_000);
+    }
+
+    /// Intuition: expl3's `\tl_build` text ends in its mark, which is read as a delimiter. After a loop of unknown
+    /// length the text is known by its class alone, and the mark is somewhere in it. Bug pinned: the walk over such
+    /// text took its last rest for text without the mark, met the `}` after it and reported "Argument of
+    /// \__tl_build_get:w has an extra }". fontspec's `\newfontfamily\greekfont{FreeSerif}[Script=Greek]` showed it.
+    /// pdflatex raises no error, however often the loop runs.
+    #[test]
+    fn a_built_text_of_unknown_length_holds_its_end_mark() {
+        let preamble = r"\ExplSyntaxOn \tl_new:N \l_x_tl \tl_build_begin:N \l_x_tl
+            \int_do_while:nn { \pdfuniformdeviate 9 > 0 } { \tl_build_put_right:Nn \l_x_tl {z} }
+            \tl_build_end:N \l_x_tl \ExplSyntaxOff";
+        let Some(a) = latex("expl3-build", &document(preamble, "Text."), |_| {}) else { return };
+        let codes = crate::support::codes(&a);
+        let wrong = |c: &String| matches!(c.as_str(), "extra-right-brace" | "runaway-argument" | "raised-error");
+        assert!(!codes.iter().any(wrong), "{codes:?}");
     }
 
     /// (3) An expl3 loop whose bound is `\pdfelapsedtime`.

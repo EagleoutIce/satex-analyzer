@@ -15,6 +15,8 @@ thread_local! {
     static LOG: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
     /// What [`record`] logs: the reads of files the run did not write itself.
     static OUTSIDE: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
+    /// The files the overlay held when a [`Recorder::with_open`] began: texts a user has open, never the run's own.
+    static OPEN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     /// Whether [`log`] took a read of a build's own file since [`own_read`] last asked.
     static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -154,13 +156,22 @@ pub fn recording() -> bool {
 pub struct Recorder {
     /// The outer log, set aside while this one logs.
     outer: Option<Vec<Read>>,
+    /// The outer log's [`OPEN`].
+    open: Vec<PathBuf>,
     live: bool,
 }
 
 impl Recorder {
     pub fn start() -> Recorder {
         let outer = OUTSIDE.with_borrow_mut(|log| log.replace(Vec::new()));
-        Recorder { outer, live: true }
+        Recorder { outer, open: OPEN.take(), live: true }
+    }
+
+    /// [`Recorder::start`], for an answer kept beside open documents: the texts the overlay holds now count as files.
+    pub fn with_open() -> Recorder {
+        let recorder = Recorder::start();
+        OPEN.set(FILES.with_borrow(|files| files.keys().cloned().collect()));
+        recorder
     }
 
     /// What was logged since the start.
@@ -173,9 +184,10 @@ impl Recorder {
             return Vec::new();
         }
         let inner = recorded();
-        if let Some(mut outer) = self.outer.take() {
-            outer.extend(inner.iter().cloned());
+        OPEN.set(std::mem::take(&mut self.open));
+        if let Some(outer) = self.outer.take() {
             OUTSIDE.set(Some(outer));
+            served(&inner);
         }
         inner
     }
@@ -191,9 +203,19 @@ impl Drop for Recorder {
 /// a run taken from an earlier one read, as it was found then.
 pub fn served(reads: &[Read]) {
     if recording() {
-        let outside: Vec<Read> = reads.iter().filter(|r| !r.own()).cloned().collect();
+        let outside: Vec<Read> = reads.iter().filter(|r| outside(&r.path, r.asked)).cloned().collect();
         OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.extend(outside)));
     }
+}
+
+/// Logs `reads` in every log that is open, as when they were made: what is kept of work done before stands on them.
+pub(crate) fn logged_again(reads: &[Read]) {
+    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.extend(reads.iter().cloned()))).is_some()
+        && reads.iter().any(Read::own)
+    {
+        OWN.set(true);
+    }
+    served(reads);
 }
 
 /// Stops [`record`]: what it logged.
@@ -221,6 +243,22 @@ pub fn tried<T, E>(f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         OWN.set(own);
     }
     out
+}
+
+/// `f`, and what it read, kept from the logs around it: the caller hands it to them later ([`relog`]).
+pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
+    let logs = (Held::new(&LOG, Some(Vec::new())), Held::new(&OUTSIDE, Some(Vec::new())));
+    let out = f();
+    let mut reads = logs.0.end().unwrap_or_default();
+    reads.extend(logs.1.end().unwrap_or_default());
+    crate::caches::document::distinct(&mut reads);
+    (out, reads)
+}
+
+/// Logs `reads` as if they were made now.
+pub(crate) fn relog(reads: &[Read]) {
+    LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.extend_from_slice(reads)));
+    served(reads);
 }
 
 /// `f`, and what it read or looked for, the overlay's files included: what an answer it gives stands on. A log
@@ -251,10 +289,15 @@ fn own(path: &Path, asked: Asked) -> bool {
     asked == Asked::Own || !matches!(asked, Asked::Variable | Asked::Zone) && holds(path)
 }
 
+/// Whether [`record`]'s log takes a question: of a file the run did not write.
+fn outside(path: &Path, asked: Asked) -> bool {
+    !own(path, asked) || asked != Asked::Own && OPEN.with_borrow(|open| !open.is_empty() && open.contains(&key(path)))
+}
+
 /// Notes a question in the logs that are open. Its print is taken before a log is held: taking it may ask in turn.
 fn push(path: &Path, asked: Asked, print: impl FnOnce() -> u64) {
     let logged = LOG.with_borrow(Option::is_some);
-    let outside = recording() && !own(path, asked);
+    let outside = recording() && outside(path, asked);
     if !logged && !outside {
         return;
     }

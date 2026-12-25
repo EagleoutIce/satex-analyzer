@@ -214,6 +214,10 @@ impl<'a> Machine<'a> {
             // (balanced) that cannot hold all of the delimiter can only straddle
             // it ([`straddles`]), so it is read on as it is: its most tokens.
             let walked = depth == 0 && self.walked_rest(t);
+            // No delimiter after it: it lay in the rest.
+            if walked && self.may_hold(t, first) != Some(false) {
+                unknown_at = unknown_at.or(Some(out.len()));
+            }
             let mut close = None;
             let short = match (depth, self.typed_shape(t)) {
                 _ if walked => None,

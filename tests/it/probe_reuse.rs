@@ -25,7 +25,7 @@ fn kept(analysis: &Analysis) -> Vec<String> {
 }
 
 fn sandboxes(analysis: &Analysis) -> u32 {
-    *analysis.sandboxes.lock().unwrap()
+    *analysis.sandboxes.count.lock().unwrap()
 }
 
 /// Every order of a few things.
@@ -157,6 +157,81 @@ fn an_answer_does_not_hang_on_the_questions_before() {
             assert_eq!(questions[i].1(&one), alone[i].1, "{} in the order {order:?}", alone[i].0);
         }
     }
+}
+
+/// Intuition: a completion list asks what several commands take, and a sandbox costs as much to make as many calls in it.
+/// One a state is made and kept with the run, and the answers are those a run asked nothing else gives. Bug pinned: each
+/// command made sandboxes of its own, a third of what the first list of a word cost.
+#[test]
+fn the_questions_of_a_run_share_its_sandboxes() {
+    if !installed() {
+        return;
+    }
+    const STATES: [State; 3] = [State::End, State::Preamble, State::Start];
+    let source =
+        "\\documentclass{article}\n\\newcommand\\pair[2][x]{#1#2}\n\\begin{document}\n\\pair{a}\n\\end{document}\n";
+    let run = Machine::analyze(source, None, &crate::support::config());
+    let ask = |on: &Analysis, name: &str| STATES.map(|at| format!("{:?}", probe::probe(on, sym(on, name), at)));
+    let names = ["pair", "section", "includeonly", "caption", "textbf", "parbox"];
+    // a copy has no sandbox
+    let one = run.clone();
+    let had = sandboxes(&one);
+    let together = names.map(|name| ask(&one, name));
+    assert_eq!(sandboxes(&one) - had, STATES.len() as u32, "one a state");
+    for (name, said) in names.iter().zip(together) {
+        assert_eq!(said, ask(&run.clone(), name), "\\{name}");
+    }
+}
+
+/// Intuition: a command only an environment takes is tried in several, and an edit elsewhere leaves what each showed.
+/// Bug pinned: only bare answers went to the next run, so after every edit the first list that held `\includeonly` or
+/// `\caption` tried the environments again, and each question behind it waited out its deadline.
+#[test]
+fn what_environments_showed_of_a_command_outlives_an_edit() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("probes-within");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let mut run = |text: &str| {
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n");
+        std::fs::write(&main, &text).unwrap();
+        checkpoints.analyze(&text, &main)
+    };
+    // one an environment takes, one the preamble does
+    let ask = |on: &Analysis| ["caption", "includeonly"].map(|n| format!("{:?}", probe::takes(on, sym(on, n))));
+    let old = run("word");
+    let (first, runs) = satex::util::work::during("probe", || ask(&old));
+    assert!(runs > 0, "tried: {first:?}");
+    let new = run("other word");
+    let _ = std::fs::remove_dir_all(&dir);
+    let alone = ask(&new.clone());
+    probe::carry_ends(&old, &new);
+    assert_eq!(satex::util::work::during("probe", || ask(&new)), (alone, 0));
+}
+
+/// Intuition: the server answers one question at a time, so one that is out of time leaves the engine to the next.
+/// Bug pinned: a list looked at the clock between two names, never inside the half second one name's probe took.
+#[test]
+fn a_probe_out_of_time_is_left() {
+    if !installed() {
+        return;
+    }
+    let run = Machine::analyze(
+        "\\documentclass{article}\n\\begin{document}\n\\end{document}\n",
+        None,
+        &crate::support::config(),
+    );
+    let caption = sym(&run, "caption");
+    let ask = || probe::in_time(&run, caption, || format!("{:?}", probe::takes(&run, caption)));
+    let late = || satex::util::progress::due(std::time::Instant::now(), ask);
+    assert_eq!(satex::util::work::during("probe", late), (None, 0));
+    let whole = format!("{:?}", probe::takes(&run.clone(), caption));
+    satex::queries::query::probe_left(&run);
+    assert_eq!(satex::util::work::during("probe", ask), (Some(whole), 0), "the idle work ended it");
 }
 
 /// Intuition: a package is linted the same under any name of its file. Bug pinned: `satex lint -f p.sty` held `./p.sty`,

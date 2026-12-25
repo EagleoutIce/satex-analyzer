@@ -1360,7 +1360,7 @@ impl Machine<'_> {
         let window = None;
         let moved = provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false, joined.is_some())?;
         if let Some((defs, expansions)) = joined {
-            (end.out.facts.defs, end.out.facts.expansions) = (defs, expansions);
+            (end.out.facts.defs, end.out.facts.expansions) = (defs, expansions.into());
         }
         // When each definition was made again, as this run counts ([`crate::engine::env::LastUse`]).
         let (mine, then) = (self.out.facts.defs.len(), &last.scratch.defs_made);
@@ -2196,13 +2196,33 @@ impl<'a> Checkpoints<'a> {
 
     fn analyze_at(&mut self, source: &str, path: Option<&Path>) -> Analysis {
         let (_run, _entered) = crate::analysis::budget::Run::start();
-        let at = path.unwrap_or(Path::new(crate::project::overlay::NO_FILE));
-        let found = Machine::discovered(self.cfg, &Machine::base_of(path));
-        let key = setup_key(self.cfg, source, at, &found);
-        let mut analysis = self.analyze_in(source, path, (at.to_path_buf(), key));
+        let (setup, found) = self.setup_of(source, path);
+        let mut analysis = self.analyze_in(source, path, setup);
         // A run resumed holds the files the project had when its states were kept.
         analysis.plugins.discovery = found;
         analysis
+    }
+
+    /// The setup a run of `source` at `path` has ([`setup_key`]), and the project's files it takes.
+    fn setup_of(&self, source: &str, path: Option<&Path>) -> ((PathBuf, u64), crate::plugins::Discovery) {
+        let at = path.unwrap_or(Path::new(crate::project::overlay::NO_FILE));
+        let found = Machine::discovered(self.cfg, &Machine::base_of(path));
+        ((at.to_path_buf(), setup_key(self.cfg, source, at, &found)), found)
+    }
+
+    /// The last run's end where it is that of a run of `source` now: nothing it read changed (another file opened in
+    /// the editor).
+    fn standing(&self, source: &str) -> Option<&Rc<Machine<'a>>> {
+        let end = self.end.as_ref().filter(|e| !e.out.exhausted && self.source == source)?;
+        self.log.iter().all(crate::project::overlay::Read::holds).then_some(end)
+    }
+
+    /// Whether a build of `source` at `path` takes no step: the last one's end stands, beside the files it left.
+    pub fn stands(&self, source: &str, path: &Path) -> bool {
+        let _files = self.placed_files();
+        self.end.is_some()
+            && self.setup.as_ref() == Some(&self.setup_of(source, Some(path)).0)
+            && self.standing(source).is_some()
     }
 
     /// [`Checkpoints::analyze_at`] in the `setup` the run has ([`setup_key`]).
@@ -2217,10 +2237,7 @@ impl<'a> Checkpoints<'a> {
         if self.meet {
             self.entered = None;
         }
-        // Nothing the last run read changed (another file opened in the editor): its end is this run's.
-        if let Some(end) = self.end.as_ref().filter(|e| !e.out.exhausted && self.source == source)
-            && self.log.iter().all(crate::project::overlay::Read::holds)
-        {
+        if let Some(end) = self.standing(source) {
             let mut m = (**end).clone();
             let id = m.out.main_file;
             if self.cfg.verbose >= 2 {

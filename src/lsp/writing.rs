@@ -99,7 +99,8 @@ struct Site<'a> {
 
 impl<'a> Site<'a> {
     fn new(a: &'a Analysis, text: &'a Text, file: FileId) -> Site<'a> {
-        let view = crate::linter::text::View::of(a, &crate::linter::fix::Sources::default());
+        let sources = crate::linter::fix::Sources::default();
+        let view = crate::linter::text::View::of(a, &sources);
         let mut prose: crate::fixed::HashMap<Span, Option<char>> = Default::default();
         for i in 0..view.len() {
             let Some(span) = view.span(i).filter(|s| s.file == file) else { continue };

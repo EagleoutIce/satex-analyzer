@@ -1086,6 +1086,55 @@ fn a_provider_probe_is_kept_across_documents() {
     assert_eq!(second.len(), first.len() + 1, "only the second document's own findings are new");
 }
 
+/// Intuition: what a package defines is the same with a document open in an editor, so a server session keeps the
+/// probe's verdict for the next as a lint does. Bug pinned: an unsaved text anywhere kept every verdict from the disk,
+/// so each visit of the page paid for each probe again.
+#[test]
+fn a_provider_probe_is_kept_across_sessions() {
+    use std::io::{BufRead, BufReader, Write};
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-probe-sessions"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    let kept = |word: &str| {
+        let text = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\textcolor{{red}}{{x}} {word}\n\\end{{document}}\n"
+        );
+        std::fs::write(dir.join("main.tex"), &text).unwrap();
+        let uri = format!("file://{}", dir.join("main.tex").display());
+        let document = serde_json::json!({ "uri": uri, "languageId": "latex", "version": 1, "text": text });
+        let messages = [
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "processId": null, "rootUri": null, "capabilities": {} } }),
+            serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": document } }),
+            serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }),
+        ];
+        let mut child = crate::support::satex()
+            .args(["--no-config", "lsp", "--lines"])
+            .env("SATEX_CACHE", &cache)
+            .current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut said = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+        // the array of replies ends a message
+        for message in messages {
+            writeln!(stdin, "{message}").unwrap();
+            assert!(said.any(|line| line.starts_with('[')), "the server ended");
+        }
+        drop(stdin);
+        child.wait().unwrap();
+        let names = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.starts_with("kept-")).collect::<std::collections::BTreeSet<_>>()
+    };
+    let first = kept("one");
+    assert!(!first.is_empty(), "a probe's verdict is kept beside an open document");
+    assert_eq!(kept("two"), first, "the next session asks nothing anew");
+}
+
 /// Intuition: a probe's text is satex's own, so what a package defines is the same from every folder and under every
 /// project's lint settings, unless the folder has a file the package's lookups find first. Bug pinned: the verdict's
 /// key held the folder, so each new folder paid for every probe again.

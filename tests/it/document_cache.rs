@@ -1366,9 +1366,7 @@ fn a_font_a_bundle_lacks_is_not_missing() {
         let mut cmd = crate::support::satex();
         cmd.args(["--set", "kernel=none", "--set", "engine=pdftex", "--set", "texmf.kpsewhich=false"]);
         cmd.args(["--set", "texmf.fallback=false"]);
-        if bundle {
-            cmd.args(["--set", "texmf.bundle=texmf"]);
-        }
+        cmd.args(["--set", if bundle { "texmf.bundle=texmf" } else { "texmf.roots=[texmf]" }]);
         let out = cmd.args(["lint", "-f", "doc.tex"]).env("SATEX_CACHE", dir.join("cache")).current_dir(&dir);
         String::from_utf8_lossy(&out.output().expect("satex starts").stdout).into_owned()
     };

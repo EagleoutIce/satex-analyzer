@@ -776,6 +776,11 @@ pub fn due<T>(due: std::time::Instant, f: impl FnOnce() -> T) -> T {
     crate::util::slot::within(&DUE, Some(due), f).0
 }
 
+/// Whether [`due`] gives a time.
+pub fn timed() -> bool {
+    DUE.get().is_some()
+}
+
 /// Whether the time [`due`] gives is over.
 pub fn late() -> bool {
     DUE.get().is_some_and(|due| due <= std::time::Instant::now())

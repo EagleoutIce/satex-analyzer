@@ -909,6 +909,26 @@ fn a_fonts_scripts_do_not_hang_on_its_features() {
     assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
 }
 
+/// Intuition: `name:Family/I` opens an italic face, so what the family's other faces have says nothing of it. Bug
+/// pinned: of FreeSerif's four faces only the italic lacks Greek, so `Script=Greek` was unknown for the upright one,
+/// `\newfontfamily\greekfont{FreeSerif}[Script=Greek]` forked and raised errors in a correct document.
+/// Checked with `lualatex` (TeX Live 2026).
+#[test]
+fn a_fonts_scripts_are_those_of_the_face_its_style_opens() {
+    if !crate::support::installed() || !crate::support::installed_file_has("FreeSerif.otf", "") {
+        return;
+    }
+    let analysis = analyze_latex(
+        "% !TeX program = lualatex\n\\documentclass{article}\n\
+         \\font\\r=\"name:FreeSerif:mode=node;\" at 10pt \\font\\b=\"name:FreeSerif/B:mode=node;\" at 10pt\n\
+         \\font\\i=\"name:FreeSerif/I:mode=node;\" at 10pt \\font\\z=\"name:FreeSerif/BI:mode=node;\" at 10pt\n\
+         \\directlua{local function has(f) return luaotfload.aux.provides_script(font.id(f), 'grek') end\n\
+         if has('r') and has('b') and has('z') and not has('i') then tex.print('\\string\\\\gdef\\string\\\\known{}') end}\n\
+         \\begin{document}\\end{document}\n",
+    );
+    assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
+}
+
 /// More tests of unknown values than `lua.outcomes` runs can follow: the result is unknown,
 /// as before, never the text of some of the outcomes.
 #[test]

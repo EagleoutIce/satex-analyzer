@@ -9,6 +9,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::builtins::Primitive;
+use crate::util::seen;
 
 pub type FileId = u16;
 
@@ -1246,10 +1247,10 @@ impl Interner {
     }
 
     pub fn intern(&mut self, s: &str) -> Sym {
-        let sym = match self.lookup(s) {
+        let sym = match self.place(s) {
             Some(sym) => sym,
             None => {
-                let sym = Sym(self.len() as u32);
+                let sym = Sym((self.base.len() + self.rest.len()) as u32);
                 if s.starts_with(OWN_NAME) {
                     let (own, i) = (Rc::make_mut(&mut self.own), sym.0 as usize);
                     own.resize(own.len().max(i / 64 + 1), 0);
@@ -1306,7 +1307,7 @@ impl Interner {
         if let Some(sym) = self.key_sym(&key, cell) {
             return Some(sym);
         }
-        let sym = self.lookup(name)?;
+        let sym = self.place(name)?;
         self.keep_key(key, cell, sym);
         Some(sym)
     }
@@ -1358,7 +1359,16 @@ impl Interner {
         let previous = std::mem::replace(&mut self.touched, on.then(|| (Vec::new(), Vec::new())));
         previous.map(|(_, order)| order).unwrap_or_default()
     }
+    /// The symbol of a name the run met. Who asks reads the names ([`crate::util::seen`]).
     pub fn lookup(&self, s: &str) -> Option<Sym> {
+        let found = self.place(s);
+        match found {
+            Some(_) => seen::note(seen::NAMES_HELD),
+            None => seen::missed(s),
+        }
+        found
+    }
+    fn place(&self, s: &str) -> Option<Sym> {
         let i = self.base.lookup(s).or_else(|| Some(self.base.len() + self.rest.lookup(s)?))?;
         Some(Sym(i as u32))
     }
@@ -1395,6 +1405,7 @@ impl Interner {
     }
 
     pub fn len(&self) -> usize {
+        seen::note(seen::NAMES);
         self.base.len() + self.rest.len()
     }
     pub fn is_empty(&self) -> bool {
@@ -1412,6 +1423,7 @@ impl Interner {
 
     /// Every name, in symbol order, sharing the interner's tables.
     pub fn names(&self) -> Names {
+        seen::note(seen::NAMES);
         Names { base: self.base.clone(), rest: self.rest.clone() }
     }
 }

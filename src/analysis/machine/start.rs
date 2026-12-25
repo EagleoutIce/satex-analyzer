@@ -129,7 +129,7 @@ impl<'a> Machine<'a> {
                 format: None,
                 fonts: Default::default(),
                 font_states: vec![crate::analysis::facts::FontState::default()],
-                env: Env::default(),
+                env: Env::default().into(),
                 wild: Default::default(),
                 catcodes: CatcodeTable::latex(),
                 timings: Timings::new(cfg.timings),
@@ -162,7 +162,7 @@ impl<'a> Machine<'a> {
                 package_caches: Vec::new(),
                 written: Vec::new(),
                 origins: None,
-                written_runs: Vec::new(),
+                written_runs: Vec::new().into(),
                 build_runs: 1,
                 build_pending: None,
                 build_files: Vec::new(),
@@ -729,7 +729,7 @@ impl<'a> Machine<'a> {
             }
             widened = pending.widened.into_iter().collect();
             written = pending.written.into_iter().map(|(at, texts)| (at, texts.into_iter().collect())).collect();
-            history = earlier.as_ref().map(|e| e.written_runs.clone()).unwrap_or_default();
+            history = earlier.as_ref().map(|e| (*e.written_runs).clone()).unwrap_or_default();
             complete = earlier.and_then(|e| Report::keep(*e, cfg.verbose >= 2));
         }
         let in_build = (Held::new(&IN_BUILD, true), Held::new(&LINE_CHOICES, cfg.limits.line_choices.into()));
@@ -932,6 +932,18 @@ impl<'a> Machine<'a> {
                     (now.as_deref() != Some(text.as_str())).then_some((at, Some(text), again))
                 })
                 .collect();
+            // A build from nothing ends with its first run where no file that run looked for got a line. A run on files
+            // the last build left, or on what a run made of them, goes again without them then: that one found none.
+            let looked_for = |at: &Path| looked.iter().any(|p| p.components().eq(at.components()));
+            let blank = |text: &Option<String>| text.as_ref().is_some_and(|t| t.trim().is_empty());
+            if leftovers
+                && !analysis.stopped()
+                && !analysis.written.iter().any(|(name, text)| looked_for(&base.join(name)) && !blank(text))
+            {
+                changed.retain(|(at, ..)| !looked_for(at));
+                let mine = analysis.written.iter().map(|(name, _)| base.join(name));
+                gone.extend(mine.filter(|at| looked_for(at) && crate::project::overlay::holds(at)));
+            }
             for at in gone {
                 let again = looked.iter().any(|p| p.components().eq(at.components()));
                 changed.push((at, None, again));
@@ -1074,7 +1086,7 @@ impl<'a> Machine<'a> {
         // the user's dependency file, not the one depp wrote during the build
         analysis.plugins.depp = crate::plugins::depp::Depp::read(&analysis);
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
-        analysis.written_runs = history;
+        analysis.written_runs = history.into();
         analysis
     }
 
@@ -1755,7 +1767,7 @@ impl<'a> Machine<'a> {
             m.env.constant(sym, Binding { may: Some(may.into()), ..Binding::builtin(Meaning::Unknown) });
         }
         m.env.run_over();
-        m.out.env = std::mem::take(&mut m.env);
+        m.out.env = std::mem::take(&mut m.env).into();
         m.out.wild = std::mem::take(&mut m.wild);
         m.out.catcodes = (*m.catcodes).clone();
         let live = std::mem::take(&mut m.diag_live);
