@@ -16,7 +16,7 @@
   find: {call: any}
   where: {part: body, args: 1, long: 2, not: [begin, end]}
   put: {at: open, replace: ""}
-  expect: {add: [{code: error, at: [site, tex]}], after: true}
+  expect: {add: [{code: error, at: [site, tex]}], after: true, info: true}
   tex: {error: ""}
   class: local
 - id: group-close-extra
@@ -32,7 +32,7 @@
   find: {char: letter}
   where: {part: body, mode: text, before: " ", once: line, env: [document]}
   put: {at: before, replace: "{"}
-  expect: {add: [{code: open-at-end, at: end}], after: true}
+  expect: {add: [{code: open-at-end, at: site}], after: true}
   tex: silent
   class: global
 
@@ -42,7 +42,7 @@
   find: {call: any}
   where: {part: body, not: [begin, end]}
   put: {at: name, replace: "{swap}"}
-  expect: {add: [{code: undefined-control-sequence, at: site}], after: true}
+  expect: {add: [{code: undefined-control-sequence, at: site}], after: true, info: true}
   tex: {error: Undefined control sequence}
   class: local
 - id: cs-misspell-in-def
@@ -51,7 +51,7 @@
   where: {part: preamble}
   allow: [in-definition]
   put: {at: name, replace: "{swap}"}
-  expect: {add: [{code: undefined-control-sequence, at: site}], after: true}
+  expect: {add: [{code: undefined-control-sequence, at: site}], after: true, info: true}
   tex: {error: Undefined control sequence}
   class: global
 - id: cs-backslash-drop
@@ -198,7 +198,7 @@
   find: {occurrence: ref}
   where: {part: body}
   put: {at: key, replace: "{key}x"}
-  expect: {add: [{code: undefined-reference, at: site}], may: [unused-label]}
+  expect: {add: [{code: undefined-reference, at: site}], may: [unused-label], info: true}
   tex: {warning: Reference}
   class: global
 - id: label-rename
@@ -238,7 +238,7 @@
   find: {occurrence: label}
   where: {part: body, follows: caption}
   put: [{at: whole, replace: ""}, {at: previous, replace: "{whole}{previous}"}]
-  expect: {add: [{code: label-before-caption, at: site}]}
+  expect: {add: [{code: unnumbered-label, at: site}]}
   tex: silent
   class: global
 
@@ -332,6 +332,7 @@
   find: {occurrence: label}
   where: {part: body, used: true}
   put: {at: key, replace: "{key}q", uses: true}
+  expect: {info: true}
   tex: same
   class: nothing
 - id: rename-command

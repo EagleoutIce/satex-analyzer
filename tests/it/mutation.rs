@@ -88,6 +88,29 @@ fn mutants(k: usize) {
 }
 parts!(mutants_say_what_their_operator_says => mutants);
 
+/// Intuition: rules read files as well as the run, so a mutant's lint has to see the mutant's files. Pins the main
+/// file's lint reading the document as it was, which hid a `%` typed in (`unescaped-percent`).
+#[test]
+fn a_mutant_is_linted_with_its_own_text() {
+    use satex::oracle::mutant::{Doc, Edit, Runner};
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\nUp 5 percent.\n\\end{document}\n";
+    let doc = Doc {
+        id: "own/text".into(),
+        main: "doc.tex".into(),
+        files: [("doc.tex".to_string(), text.to_string())].into_iter().collect(),
+        engine: "pdflatex".into(),
+        runs: 1,
+    };
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("mutants-own-text"));
+    let mut run = satex::oracle::mutate::Fresh::new(&doc, &dir, crate::support::config()).expect("written");
+    let at = text.find(" percent").unwrap();
+    let step = run.edit(&[Edit { file: "doc.tex".into(), at, old: String::new(), new: "%".into() }]);
+    assert!(step.found.iter().any(|f| f.code == "unescaped-percent"), "{:?}", step.found);
+}
+
 /// Intuition: an operator that finds no place in any document tests nothing.
 /// Guards the list against words that match no fact any more.
 #[test]

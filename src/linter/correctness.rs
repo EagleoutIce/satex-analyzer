@@ -1068,6 +1068,10 @@ fn open_at_end(report: &mut Report) {
     };
     // A runaway that took the rest of the file took what closes the levels around it.
     let runaway = !facts.job_ended && facts.diagnostics.iter().any(|d| d.code == "runaway-argument");
+    let end = report.edits().text(analysis.main_file).and_then(|(_, text)| {
+        let (_, line) = text.body().lines().zip(1u32..).filter(|(l, _)| !l.trim().is_empty()).last()?;
+        Some(Span::new(analysis.main_file, line, 1))
+    });
     let mut seen = crate::fixed::HashSet::default();
     for d in facts.diagnostics.iter().filter(|d| d.code == "open-at-end" && exact(d)) {
         // The levels one command opened are one fault.
@@ -1075,6 +1079,10 @@ fn open_at_end(report: &mut Report) {
             continue;
         }
         let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), d.span);
+        // the brace is what to repair; where the run noticed stays a place of the finding
+        if let Some(end) = end {
+            report.about(vec![report.at(end)]);
+        }
         let message = via.map_or_else(|| d.message.clone(), |via| format!("reading {via}: {}", d.message));
         match runaway {
             true => {

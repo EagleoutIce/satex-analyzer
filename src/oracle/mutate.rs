@@ -138,6 +138,8 @@ pub struct Expect {
     after: bool,
     /// Nothing is claimed: only TeX's word counts.
     any: bool,
+    /// The edit takes a use away or renames: what comes or goes below a warning is its consequence.
+    info: bool,
 }
 
 /// What TeX must say, checked when the truth is recorded.
@@ -440,7 +442,8 @@ impl<'a> Base<'a> {
 
     /// The environments whose `\begin` and `\end` the text spells, by nesting.
     fn environments(&self) -> Vec<Env> {
-        let (mut open, mut out): (Vec<(usize, String, Range<usize>)>, Vec<_>) = (Vec::new(), Vec::new());
+        let mut open: Vec<(usize, String, Range<usize>)> = Vec::new();
+        let mut out = Vec::new();
         for o in self.a.facts.occurrences.iter() {
             let begins = o.kind == OccKind::BeginEnvironment;
             if !begins && o.kind != OccKind::EndEnvironment {
@@ -1197,7 +1200,10 @@ pub fn verdict(op: &Op, site: &Site, tex: &Tex, doc: &Doc, base: &Step, step: &S
     }
     // what follows the first error is its echo
     let first = errs.iter().map(|f| f.3).chain(blamed.iter().map(|p| p.1)).min().unwrap_or(u32::MAX);
-    let excused = |f: &Key| op.expect.may.contains(&f.0) || op.expect.after && (f.3 >= first || f.2 != m.file);
+    let excused = |f: &Key| {
+        let consequence = op.expect.info && f.1 != ERROR && f.1 != "warning";
+        consequence || op.expect.may.contains(&f.0) || op.expect.after && (f.3 >= first || f.2 != m.file)
+    };
     let extra = added.iter().zip(&wanted).filter(|(f, w)| !**w && !excused(f));
     out.extend(extra.map(|(f, _)| (Kind::Extra, said(f))));
     out.extend(gone.iter().filter(|f| !excused(f)).map(|f| (Kind::Lost, said(f))));
@@ -1377,23 +1383,25 @@ pub fn write(dir: &Path, files: &Files) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A run of `files`, which stand in `dir` as `disk`.
+/// A run of `files`, which stand in `dir` as `disk`. What differs stays in the overlay until [`step`] has linted it:
+/// rules read the files too.
 fn analyze(dir: &Path, main: &str, disk: &Files, files: &Files, cfg: &Config) -> Analysis {
-    for (name, text) in files.iter().filter(|(n, t)| *n != main && disk.get(*n) != Some(t)) {
+    for (name, text) in files.iter().filter(|(n, t)| disk.get(*n) != Some(t)) {
         crate::project::overlay::set(&dir.join(name), text.clone());
     }
     let mut checkpoints = Checkpoints::new(cfg);
-    let analysis = Machine::build(&mut checkpoints, &files[main], &dir.join(main), cfg, false);
-    crate::project::overlay::clear();
-    analysis
+    Machine::build(&mut checkpoints, &files[main], &dir.join(main), cfg, false)
 }
 
+/// What `analysis` found and said; the overlay of its run goes with it.
 fn step(analysis: &Analysis) -> Step {
-    Step {
+    let step = Step {
         found: found(analysis),
         said: vec![format!("steps|{}", analysis.tex_steps()), page(analysis)],
         ..Step::default()
-    }
+    };
+    crate::project::overlay::clear();
+    step
 }
 
 impl Runner for Fresh {
