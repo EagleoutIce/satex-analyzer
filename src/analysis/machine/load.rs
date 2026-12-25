@@ -274,7 +274,7 @@ impl<'a> Machine<'a> {
             Some(None) if resolved.is_none() && self.engine_int(&format!("written.{name}")) != Some(1) => {
                 self.read_outside = true;
                 // the program's file, not the document's
-                Rc::make_mut(&mut self.outputs).insert(Self::output_name(&search), None);
+                self.output_anew(Self::output_name(&search), None);
                 Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))
             }
             text => text.flatten(),

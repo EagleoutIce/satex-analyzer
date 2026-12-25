@@ -140,7 +140,7 @@ const RECENT_SITES: &str = "recent call sites";
 const SHELL_ESCAPE: &str = "shell escape";
 /// The root part for the files written and the streams open on them: a file asked for by its name
 /// keys the segment alone ([`Node::written`]).
-const WRITTEN: &str = "files written";
+pub(super) const WRITTEN: &str = "files written";
 /// The root part for the writes that wait for the shipout: a load adds to them.
 const HELD_WRITES: &str = "deferred writes";
 /// The root part for the conditionals the load stands in.
@@ -2327,6 +2327,7 @@ impl Machine<'_> {
             state_used: _,
             stream_writes: _,
             streams_written: _,
+            output_uses: _,
             scratch: _,
             // Same throughout a load.
             cfg: _,
@@ -3417,7 +3418,7 @@ impl Machine<'_> {
         for (looked, kind, _) in &node.lookups {
             let _ = self.resolver.resolve(looked, *kind, base);
         }
-        node.written.iter().for_each(|(name, _)| self.note_written(name));
+        node.written.iter().for_each(|(name, _)| drop(self.written_entry(name)));
         let Ok(reads) = self.decode_reads(node) else {
             return self.spoil_recording("a nested segment cannot be decoded");
         };
@@ -4190,6 +4191,8 @@ impl Machine<'_> {
             let streams = patched(&from.streams, &lists.streams);
             self.streams =
                 Rc::new(streams.iter().map(|(n, texts)| (*n, Rc::new(texts.iter().map(at).collect()))).collect());
+            // How it changed a file is not kept: its text counts as read.
+            lists.outputs.iter().for_each(|(name, _)| self.output_read(name));
             self.outputs = Rc::new(patched(&from.outputs, &lists.outputs).into_iter().collect());
             self.pending = match &lists.held {
                 Some(held) if held.is_empty() => super::pending_of(&from.pending),

@@ -2997,6 +2997,29 @@ impl Mouth {
         }
     }
 
+    /// This mouth, past line `line`, reading what `fresh` reads, which differs up to that line alone and has as many.
+    /// Not where it was told to read otherwise: that names places.
+    pub fn retext_past(&self, fresh: &Mouth, line: u32) -> Option<Self> {
+        let past = |src: &[char]| {
+            let ends = src.iter().enumerate().filter(|&(_, &c)| c == '\n').map(|(i, _)| i + 1);
+            ends.take(line as usize).last().filter(|_| line > 0)
+        };
+        let (was, now) = (past(&self.src)?, past(&fresh.src)?);
+        let moved = |at: usize| at.checked_sub(was).map(|at| at + now);
+        let reduced = match self.reduced {
+            Some((at, r)) => Some((moved(at)?, r)),
+            None => None,
+        };
+        (self.readings.is_empty() && self.line > line && self.src[was..] == fresh.src[now..]).then_some(())?;
+        Some(Mouth {
+            src: fresh.src.clone(),
+            pos: moved(self.pos)?,
+            reduced,
+            starts: Default::default(),
+            ..self.clone()
+        })
+    }
+
     /// `\endinput` sets `force_eof` (tex.web §§ 362, 360).
     pub fn end_input(&mut self) {
         self.force_eof.get_or_insert(self.line);

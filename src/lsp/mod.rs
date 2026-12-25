@@ -3484,15 +3484,15 @@ fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) 
             // Only the rest of the window since the last run: typing after a pause runs at once.
             rx.recv_timeout(debounce.saturating_sub(engine.flushed.map_or(debounce, |t| t.elapsed())))
         } else if engine.caret.is_some() || engine.settle.is_some() || !engine.searches.is_empty() {
-            // Idle: the last run's data for requests, then the caret's checkpoints, then the packages of missing names,
-            // unless a message waits. Each stops for the next message; the first key may come soon.
+            // Idle: the caret's checkpoints, as the next key may come soon, then the last run's data for requests, then
+            // the packages of missing names, unless a message waits. Each stops for the next message; the first key may come soon.
             crate::analysis::probe::WANTED.store(false, std::sync::atomic::Ordering::Relaxed);
             match rx.try_recv() {
                 Ok(msg) => Ok(msg),
                 Err(TryRecvError::Empty) => {
-                    match (engine.settle.is_some(), engine.caret.is_some()) {
-                        (true, _) => engine.settle(),
-                        (_, true) => engine.place_ahead(),
+                    match (engine.caret.is_some(), engine.settle.is_some()) {
+                        (true, _) => engine.place_ahead(),
+                        (_, true) => engine.settle(),
                         _ => _ = engine.search(),
                     }
                     if engine.prefill.is_empty() {

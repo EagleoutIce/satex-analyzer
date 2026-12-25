@@ -12,6 +12,12 @@ impl<'a> Machine<'a> {
         if file.contains('.') { name.to_string() } else { format!("{name}.tex") }
     }
 
+    /// The file `name` holds `text` from here on, whatever it held before.
+    pub(super) fn output_anew(&mut self, name: String, text: Option<String>) {
+        *self.output_uses.opened.entry(name.clone()).or_default() += 1;
+        Rc::make_mut(&mut self.outputs).insert(name, text);
+    }
+
     /// `\immediate\openout`: the file exists, empty, from here on. Unknown text if the stream is unpinned.
     pub(crate) fn open_output(&mut self, name: &str, known: bool) {
         self.side_effects += 1;
@@ -25,7 +31,7 @@ impl<'a> Machine<'a> {
         if let Some(origins) = &mut self.out.origins {
             origins.remove(&name);
         }
-        Rc::make_mut(&mut self.outputs).insert(name, known.then(String::new));
+        self.output_anew(name, known.then(String::new));
     }
 
     /// The document hands `command` to the shell by `channel`: `|` (web2c's pipe files), or the Lua function that runs
@@ -40,7 +46,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn lua_wrote(&mut self, name: &str) {
         self.side_effects += 1;
         let name = name.strip_prefix("./").unwrap_or(name).to_string();
-        Rc::make_mut(&mut self.outputs).insert(name, None);
+        self.output_anew(name, None);
     }
 
     /// Lua may have changed the directory of the run: what it finds and makes from here on is not known.
@@ -115,7 +121,7 @@ impl<'a> Machine<'a> {
                     true,
                 );
             }
-            Rc::make_mut(&mut self.outputs).insert(name, None);
+            self.output_anew(name, None);
         }
         true
     }
@@ -337,7 +343,68 @@ impl<'a> Machine<'a> {
     /// [`Machine::written_named`] with the file's whole name: `\\input{a}` reads `a.tex`.
     pub(crate) fn written_entry(&self, name: &str) -> Option<(String, Option<String>)> {
         self.note_written(name);
-        self.entry_in(&self.outputs, name)
+        let found = self.entry_in(&self.outputs, name);
+        if let Some((name, _)) = &found {
+            self.output_read(name);
+        }
+        found
+    }
+
+    /// Counts a read of the text written to `name` ([`OutputUses`]).
+    pub(super) fn output_read(&self, name: &str) {
+        let mut read = self.output_uses.read.borrow_mut();
+        match read.get_mut(name) {
+            Some(n) => *n += 1,
+            None => _ = read.insert(name.to_string(), 1),
+        }
+    }
+
+    /// The files written at `t`, had the run it is a later state of held this run's at `c`, where both meet: what
+    /// it added since follows this run's text. With the uses counted on. `None` where one of the two wrote another
+    /// file, where that run read a text held otherwise since, or where what it added is not known alone.
+    pub(super) fn written_on(&self, c: &Machine, t: &Machine) -> Option<(Outputs, OutputUses)> {
+        if !self.outputs.keys().eq(c.outputs.keys()) {
+            return None;
+        }
+        // Of several texts, or after a line of unknown text, what a `\write` adds hangs on the text before it.
+        let plain =
+            |t: &str| !t.contains(crate::engine::tex::TEXT_OR) && !t.lines().next_back().is_some_and(is_unknown_line);
+        let mut end = t.outputs.clone();
+        for (name, mine) in self.outputs.iter() {
+            let (met, then) = (&c.outputs[name], t.outputs.get(name));
+            let since = |of: &std::collections::BTreeMap<_, u64>, at: &std::collections::BTreeMap<_, u64>| {
+                of.get(name) != at.get(name)
+            };
+            if mine == met {
+                continue;
+            }
+            if since(&t.output_uses.read.borrow(), &c.output_uses.read.borrow()) {
+                return None;
+            }
+            if since(&t.output_uses.opened, &c.output_uses.opened) {
+                continue;
+            }
+            let text = match (mine, met, then?) {
+                (mine, met, then) if met == then => mine.clone(),
+                (Some(mine), Some(met), Some(then)) if [mine, met, then].iter().all(|t| plain(t)) => {
+                    Some(format!("{mine}{}", then.strip_prefix(met.as_str())?))
+                }
+                _ => return None,
+            };
+            Rc::make_mut(&mut end).insert(name.clone(), text);
+        }
+        let on = |mine: &std::collections::BTreeMap<String, u64>,
+                  met: &std::collections::BTreeMap<_, u64>,
+                  then: &std::collections::BTreeMap<_, u64>| {
+            let mut sum = mine.clone();
+            for (name, n) in then {
+                *sum.entry(String::clone(name)).or_default() += n - met.get(name).copied().unwrap_or(0);
+            }
+            sum
+        };
+        let [a, b, d] = [self, c, t].map(|m| &m.output_uses);
+        let read = on(&a.read.borrow(), &b.read.borrow(), &d.read.borrow());
+        Some((end, OutputUses { opened: on(&a.opened, &b.opened, &d.opened), read: read.into() }))
     }
 
     /// [`Machine::written_entry`] in `outputs`.

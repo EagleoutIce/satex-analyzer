@@ -286,6 +286,7 @@ impl<'a> Machine<'a> {
             stream_writes: 0,
             streams_written: Rc::default(),
             outputs: Rc::default(),
+            output_uses: Default::default(),
             pending: Rc::default(),
             alone: None,
             lua: Default::default(),

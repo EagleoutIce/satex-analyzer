@@ -3948,7 +3948,8 @@ fn a_word_typed_in_an_included_chapter_meets_the_last_run_after_it() {
         (2, "epsilon", "mu", true),
         (2, "beta", "a longer word than beta", true),
         (2, "\\label{s:2}", "\\label{s:two}", false),
-        (2, "\\stepcounter{note}", "\\stepcounter{note}\\stepcounter{note}", false),
+        // the last run stands up to where the next chapter steps the counter
+        (2, "\\stepcounter{note}", "\\stepcounter{note}\\stepcounter{note}", true),
     ];
     for (c, from, to, meets) in edits {
         let text = chapters(&dir);
@@ -4270,6 +4271,50 @@ fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
         let run: Vec<_> = some.map(|(n, some)| s.spawn(move || check(some, dir.join(n.to_string())))).collect();
         run.into_iter().flat_map(|t| t.join().expect("the places are checked")).collect()
     });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Intuition: a key in a caption or a heading changes a file the build writes (`.aux`, `.lof`, `.toc`), so its text
+/// runs, the list of figures or contents that prints it, and what the next pages use of either. The rest is the last
+/// run's, in the edit's run and in the build's reruns.
+/// Bug pinned: a file written otherwise kept a run from every later state of the last run. Such a key ran the
+/// document to its end, then again from `\begin{document}` to the edited line (4.2M steps for one letter).
+#[test]
+fn a_key_that_changes_a_file_the_build_reads_runs_what_uses_it() {
+    if !installed() {
+        return;
+    }
+    /// The edited section, of how many, and the share of the document's steps the second key may run in all runs.
+    const AT: usize = 9;
+    const OF: usize = 30;
+    const SHARE: u64 = 6;
+    let text = every_kind_of_line(OF);
+    let dir = crate::support::tmp_root().join("incremental-written-otherwise");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let mut wrong = Vec::new();
+    for at in ["Heading @", "\\caption{Shown@"] {
+        let at = at.replace('@', &AT.to_string());
+        let place = text.find(&at).unwrap() + at.len();
+        let mut checkpoints = Checkpoints::new(&cfg);
+        std::fs::write(&main, &text).unwrap();
+        Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+        for key in ["x", "xy"] {
+            let edited = format!("{}{key}{}", &text[..place], &text[place..]);
+            std::fs::write(&main, &edited).unwrap();
+            let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+            let (ran, all) = checkpoints.ran;
+            let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+            if let Some(differs) = first_difference(&said(&run), &said(&full)) {
+                wrong.push(format!("{key:?} after {at:?}: not a fresh run's result, from {differs:?}"));
+            }
+            if key == "xy" && ran * SHARE > all {
+                wrong.push(format!("{key:?} after {at:?}: ran {ran} of {all} steps, skipped {}", checkpoints.skipped));
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

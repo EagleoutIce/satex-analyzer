@@ -178,6 +178,13 @@ struct Seed {
     /// Unmade build-file vertices by file, name and tag, in the last run's order, with how
     /// many this run took. Lines move between runs, so a vertex is the k-th of its kind.
     loose: HashMap<(FileId, Sym, VertexTag), (Vec<u32>, usize)>,
+    /// The edited lines, where a word typed moves what follows it: loose as a build file, and alone in their file.
+    lines: Option<(FileId, u32, u32)>,
+}
+
+/// Whether `span` stands on `lines` of a file.
+fn on((file, lo, hi): (FileId, u32, u32), span: &Span) -> bool {
+    span.file == file && (lo..=hi).contains(&span.line)
 }
 
 /// The stamp of a vertex not made yet ([`Seed::stamps`]).
@@ -767,7 +774,7 @@ impl DependencyGraph {
 
     /// The next unmade seeded vertex of `site`'s kind in a build file, if any.
     fn loose_placeholder(&mut self, (span, name, tag): (Span, Sym, VertexTag)) -> Option<NodeId> {
-        let seed = self.seed.as_mut()?;
+        let seed = self.seed.as_mut().filter(|s| s.lines.is_none_or(|w| w.0 != span.file || on(w, &span)))?;
         let (ids, taken) = seed.loose.get_mut(&(span.file, name, tag))?;
         while let Some(&id) = ids.get(*taken) {
             *taken += 1;
@@ -808,8 +815,13 @@ impl DependencyGraph {
     /// Seeds a build rerun's graph, at the state it resumed from, with the vertices of the last
     /// run's `end` past that state. Each keeps its number, unmade until made at its site, or as
     /// the k-th of its kind in a `loose` file ([`Seed::loose`]). Refused, with nothing seeded,
-    /// unless this graph is where `end` began.
-    pub(crate) fn seed(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) -> Result<(), &'static str> {
+    /// unless this graph is where `end` began. `lines`: the edited ones, for an edited text's run ([`Seed::lines`]).
+    pub(crate) fn seed(
+        &mut self,
+        end: &Self,
+        loose: impl Fn(FileId) -> bool,
+        lines: Option<(FileId, u32, u32)>,
+    ) -> Result<(), &'static str> {
         let n = self.vertices.len();
         let site = |v: &Vertex| (v.span, v.name, v.tag);
         // A build file's vertex may sit elsewhere at `end` (made later, at another line).
@@ -858,7 +870,10 @@ impl DependencyGraph {
         seed.hi = end.vertices.len() as u32;
         // In a build file each unmade one by its kind, in the order the last run made them.
         let mut order: Vec<(u32, u32)> = (seed.lo..self.vertices.len() as u32)
-            .filter(|&i| seed.stamps[(i - seed.lo) as usize] == UNMADE && loose(self.vertices[i as usize].span.file))
+            .filter(|&i| {
+                let at = &self.vertices[i as usize].span;
+                seed.stamps[(i - seed.lo) as usize] == UNMADE && (loose(at.file) || lines.is_some_and(|w| on(w, at)))
+            })
             .map(|i| (end.stamp(NodeId(i)), i))
             .collect();
         order.sort_unstable();
@@ -866,6 +881,7 @@ impl DependencyGraph {
             let v = &self.vertices[i as usize];
             seed.loose.entry((v.span.file, v.name, v.tag)).or_default().0.push(i);
         }
+        seed.lines = lines.filter(|w| !loose(w.0));
         self.seed = Some(seed);
         Ok(())
     }
@@ -878,9 +894,10 @@ impl DependencyGraph {
 
     /// An edited text's run goes on from this state of the last run, whose later states number every
     /// vertex here alike ([`DependencyGraph::holds`]), up to its `end`: where the edit before made vertices of
-    /// its own there, they keep their numbers ([`DependencyGraph::seed`]).
-    pub(crate) fn goes_on(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) {
-        if self.seed.is_none() || self.seed(end, loose).is_ok() {
+    /// its own there, they keep their numbers ([`DependencyGraph::seed`]). `lines`: the edited ones, where each stands
+    /// for one of the last text's. Without them only a graph seeded before goes on.
+    pub(crate) fn goes_on(&mut self, end: &Self, loose: impl Fn(FileId) -> bool, lines: Option<(FileId, u32, u32)>) {
+        if self.seed.is_none() && lines.is_none() || self.seed(end, loose, lines).is_ok() {
             return;
         }
         let n = self.vertices.len() as u32;
@@ -2145,7 +2162,7 @@ mod seeded {
         let (a, b, c) = (call(&mut end, 1, 1, 1), call(&mut end, 1, 2, 2), call(&mut end, 1, 3, 3));
         let mut g = DependencyGraph::default();
         assert_eq!(call(&mut g, 1, 1, 1), a);
-        assert!(g.seed(&end, |_| false).is_ok());
+        assert!(g.seed(&end, |_| false, None).is_ok());
         assert_eq!((g.len(), g.made()), (3, 1));
         assert_eq!(g.find(at(1, 2), Sym(2), VertexTag::MacroCall), None, "a seeded vertex stands for nothing yet");
         let d = call(&mut g, 1, 9, 4);
@@ -2175,7 +2192,7 @@ mod seeded {
         let first = call(&mut end, 7, 1, 5);
         let second = call(&mut end, 7, 2, 5);
         let mut g = DependencyGraph::default();
-        assert!(g.seed(&end, |f| f == 7).is_ok());
+        assert!(g.seed(&end, |f| f == 7, None).is_ok());
         let new_line = call(&mut g, 7, 1, 6);
         assert_eq!(new_line, NodeId::at(2), "another name is new");
         assert_eq!(call(&mut g, 7, 2, 5), first, "the first of its kind, moved a line down");
@@ -2192,11 +2209,11 @@ mod seeded {
         call(&mut first, 7, 4, 5);
         call(&mut first, 7, 5, 5);
         let mut end = DependencyGraph::default();
-        assert!(end.seed(&first, |f| f == 7).is_ok());
+        assert!(end.seed(&first, |f| f == 7, None).is_ok());
         let a = call(&mut end, 7, 5, 5);
         assert_eq!(a, NodeId::at(0), "the first of its kind, a line down");
         let mut g = DependencyGraph::default();
-        assert!(g.seed(&end, |f| f == 7).is_ok());
+        assert!(g.seed(&end, |f| f == 7, None).is_ok());
         assert_eq!(call(&mut g, 7, 5, 5), a);
         assert_eq!(g.find(at(7, 5), Sym(5), VertexTag::MacroCall), Some(a));
         assert_eq!(call(&mut g, 7, 5, 5), a, "met again: the same vertex");
@@ -2211,13 +2228,13 @@ mod seeded {
         let mut before = DependencyGraph::default();
         let x = call(&mut before, 7, 4, 5);
         let mut end = DependencyGraph::default();
-        assert!(end.seed(&before, |f| f == 7).is_ok());
+        assert!(end.seed(&before, |f| f == 7, None).is_ok());
         let resumed = end.clone();
         assert_eq!(call(&mut end, 7, 3, 5), x, "the first of its kind, a line up");
         let y = call(&mut end, 7, 4, 5);
         assert_eq!(y, NodeId::at(1), "its old line is new");
         let mut g = resumed;
-        assert_eq!(g.seed(&end, |f| f == 7), Ok(()));
+        assert_eq!(g.seed(&end, |f| f == 7, None), Ok(()));
         assert_eq!(g.len(), 2);
         assert_eq!(call(&mut g, 7, 3, 5), x);
         assert_eq!(call(&mut g, 7, 4, 5), y, "numbered as the last run did");
@@ -2232,13 +2249,13 @@ mod seeded {
         let mut first = DependencyGraph::default();
         let (x, y) = (call(&mut first, 1, 1, 5), call(&mut first, 1, 9, 5));
         let mut state = DependencyGraph::default();
-        assert!(state.seed(&first, |_| false).is_ok());
+        assert!(state.seed(&first, |_| false, None).is_ok());
         let mut end = state.clone();
         assert_eq!(call(&mut end, 1, 1, 5), x);
         let own = call(&mut end, 1, 2, 5);
         assert_eq!(call(&mut end, 1, 9, 5), y);
         let mut next = state;
-        next.goes_on(&end, |_| false);
+        next.goes_on(&end, |_| false, None);
         assert_eq!(call(&mut next, 1, 4, 5), NodeId::at(3), "a new one comes after them");
         assert_eq!(call(&mut next, 1, 2, 5), own);
         assert!(next.holds(&end));
@@ -2250,11 +2267,11 @@ mod seeded {
         let mut before = DependencyGraph::default();
         let (x, y) = (call(&mut before, 7, 3, 5), call(&mut before, 7, 4, 5));
         let mut end = DependencyGraph::default();
-        assert!(end.seed(&before, |f| f == 7).is_ok());
+        assert!(end.seed(&before, |f| f == 7, None).is_ok());
         assert_eq!(call(&mut end, 7, 4, 5), x, "the first of its kind, a line down");
         let mut g = end.clone();
         assert_eq!(call(&mut end, 7, 6, 5), y);
-        assert_eq!(g.seed(&end, |f| f == 7), Ok(()));
+        assert_eq!(g.seed(&end, |f| f == 7, None), Ok(()));
         assert_eq!(g.find(at(7, 4), Sym(5), VertexTag::MacroCall), Some(x));
         assert_eq!(call(&mut g, 7, 6, 5), y);
     }

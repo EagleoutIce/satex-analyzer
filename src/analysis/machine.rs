@@ -2358,6 +2358,13 @@ struct RoundWrites {
 /// unknown (a deferred `\write`, an unpinned stream). Ordered: states are compared as printed
 /// ([`provisional::comparable_path`]), and a hash table prints by how it grew.
 type Outputs = Rc<std::collections::BTreeMap<String, Option<String>>>;
+/// Per file written, how often its text began anew, and how often a text was read back. Counts of one run:
+/// where two of its states agree, the stretch between them only added to the file.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct OutputUses {
+    opened: std::collections::BTreeMap<String, u64>,
+    read: std::cell::RefCell<std::collections::BTreeMap<String, u64>>,
+}
 /// A deferred `\openout`, `\write` or `\closeout` (tex.web §§ 1341, 1350-1356),
 /// run at the next shipout (§ 1374): the stream is read now, a write's text
 /// expanded then (§ 1370). `Lost`: more alternatives than `limits.meaning_set`,
@@ -2868,6 +2875,8 @@ pub struct Machine<'a> {
     streams_written: Rc<HashMap<i64, u64>>,
     /// What this run has written to its `\openout` files.
     pub(crate) outputs: Outputs,
+    /// How often each was opened anew and its text read ([`Machine::written_on`]).
+    output_uses: OutputUses,
     pub(crate) pending: Pending,
     /// The main file's text where a document made for it loads it (`load.alone`), and the
     /// calls that load is made within: none of them is the file's own while it is read.
