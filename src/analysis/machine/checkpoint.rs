@@ -1117,8 +1117,12 @@ impl Machine<'_> {
         if self.env.logging() != c.env.logging() {
             return Err("read log");
         }
-        // The names bound otherwise ([`crate::engine::env::Env::touched`]).
-        let delta = self.env.differing_by(&c.env, told);
+        // The names bound otherwise ([`crate::engine::env::Env::touched`]). So is one by other definitions where
+        // the runs numbered their vertices apart (a full run's reads name this run's), and one whose text moved in
+        // a build file (an `.aux` that gained a line): the stretch's records would name the last run's places.
+        let delta = self
+            .env
+            .differing_by(&c.env, |a, b| told && a.defs != b.defs || crate::engine::env::text_moved(a, b, loose));
         // The stretch to `t`, used as `u`, leaves alone what differs here.
         let alone = |t: &Checkpoint, u: &Uses| -> Result<(), &'static str> {
             let t = &t.machine;

@@ -56,6 +56,9 @@ const TINY = '\\documentclass{article}\n\\begin{document}\nHi there.\n\\end{docu
 
 /** A title written in the preamble, a heading, two paragraphs: the document's first and last place are in other rows than its text's. */
 const ENDS = '\\documentclass{article}\n\\title{Ttone Tttwo}\n\\author{Aaone Aatwo}\n\\date{}\n\\begin{document}\n\\maketitle\n\\section{Heading words}\nAlpha beta gamma words.\n\nSecond paragraph\n\\end{document}\n';
+/** The reported title page: an empty `\\textbf{}` in the author, which no page word stands for. */
+const AUTHOR = '\\documentclass{article}\n\\title{Reading Words}\n\\author{A.\\textbf{} Student}\n\\date{}\n\\begin{document}\n\\maketitle\nSome words here.\n\\end{document}\n';
+const PAGE = { kind: 'user', pdf: true, settle: true, word: { word: 'words' } };
 /** 30 short pages, a word of its own on each (`zebra17` on page 17). */
 const LONG = `\\documentclass{article}\n\\begin{document}\n${Array.from({ length: 30 }, (_, i) => `This opens part ${i + 1} of the text.\n\nHere stands zebra${i + 1} among words.\n\\newpage`).join('\n')}\n\\end{document}\n`;
 export default [
@@ -494,4 +497,36 @@ export default [
     do: [{ pdf: 'c003', at: 'mid' }, { key: 'ArrowDown' }, { type: 'Q' }, { wait: 600 }],
     expect: [{ has: /c005 c006 & c0Q07 c008/ }, { caretSync: true }],
     steps: 'click in the middle of a cell of the first row, Down, type Q: the middle of the cell below (was: its left edge, as far off as the paragraph indent)' },
+  // the caret's stops (user 2026-12-24): a completion leaves the caret in the empty braces, and Left and Right on the page
+  // enter them, the source caret along at each stop
+  { ...PAGE, name: 'u-caret-completion-braces', source: AUTHOR.replace('\\textbf{}', ''),
+    do: [{ pdf: 'A.' }, { type: '\\textb' }, { wait: 1500 }, { key: 'Enter' }, { wait: 800 }, { type: 'Q' }, { wait: 800 }],
+    expect: [{ has: /\\author\{A\.\\textbf\{Q\} Student\}/ }, { caretSync: true }],
+    steps: 'click after "A." in the author, type \\textb, Enter, type Q: inside the braces' },
+  { ...PAGE, name: 'u-caret-completion-tab', source: AUTHOR.replace('\\textbf{}', ''),
+    do: [{ pdf: 'A.' }, { type: '\\textbf' }, { key: 'Tab' }, { wait: 1500 }, { type: 'Q' }, { wait: 800 }],
+    expect: [{ has: /\\author\{A\.\\textbf\{Q\} Student\}/ }, { caretSync: true }],
+    steps: 'click after "A.", type \\textbf and Tab at once, type Q: inside the braces' },
+  { ...PAGE, name: 'u-caret-left-into-empty', source: AUTHOR,
+    do: [{ pdf: 'Student', at: 'start' }, { key: 'ArrowLeft' }, { key: 'ArrowLeft' }, { wait: 600 },
+      { js: "document.querySelector('.pdf-caret').dataset.side" }, { type: 'Q' }, { wait: 800 }],
+    expect: [{ js: /^\\textbf\{‸\}$/ }, { has: /A\.\\textbf\{Q\} Student/ }, { caretSync: true }],
+    steps: 'click before "Student", Left twice (the space, then into \\textbf{}), the caret says \\textbf{‸}; type Q: inside (was: never reached)' },
+  { ...PAGE, name: 'u-caret-right-into-empty', source: AUTHOR,
+    do: [{ pdf: 'A.' }, { key: 'ArrowRight' }, { wait: 300 }, { key: 'ArrowRight' }, { key: 'ArrowLeft' }, { wait: 600 }, { type: 'Q' }, { wait: 800 }],
+    expect: [{ has: /A\.\\textbf\{Q\} Student/ }, { caretSync: true }],
+    steps: 'click after "A.", Right into the braces, Right out, Left back in, type Q: inside' },
+  { ...PAGE, name: 'u-caret-backspace-into-empty', source: AUTHOR,
+    do: [{ pdf: 'Student', at: 'start' }, { key: 'ArrowLeft' }, { key: 'Backspace' }, { wait: 600 },
+      { js: "document.querySelector('.pdf-caret').dataset.side" }, { key: 'Backspace' }, { wait: 800 }],
+    expect: [{ js: /^\\textbf\{‸\}$/ }, { has: /\\author\{A\. Student\}/ }, { caretSync: true }],
+    steps: 'click before "Student", Left, Backspace (into \\textbf{}), Backspace: the empty command goes' },
+  { ...PAGE, name: 'u-caret-end-past-empty', source: AUTHOR.replace('here.', 'here \\textbf{}'),
+    do: [{ pdf: 'words', at: 'mid' }, { key: 'End' }, { wait: 600 }, { type: 'Q' }, { wait: 800 }],
+    expect: [{ has: /here \\textbf\{\}Q/ }, { caretSync: true }],
+    steps: 'a line ending in \\textbf{}: End goes behind it' },
+  { ...PAGE, name: 'u-caret-typeset-into-empty', source: AUTHOR.replace('here.', 'here \\textbf{} now.'),
+    do: [{ ts: 'here' }, { key: 'ArrowRight' }, { key: 'ArrowRight' }, { wait: 600 }, { type: 'Q' }, { wait: 800 }],
+    expect: [{ has: /here \\textbf\{Q\} now/ }],
+    steps: 'the Typeset view: click after "here", Right twice, type Q: inside the braces' },
 ];

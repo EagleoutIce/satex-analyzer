@@ -171,7 +171,8 @@ test('Backspace behind a group: no dead key until the call is gone, the rest unt
       assert.ok(k <= call.length, `${call}: still ${JSON.stringify(t)} after ${k} presses`);
       const e = E.key(t, at, 'Backspace', { fresh: f });
       assert.notEqual(typeof e, 'string', `${call}, press ${k + 1} at ${JSON.stringify(t.slice(0, at))}: ${e}`);
-      assert.ok(e[0] < e[1] && e[0] >= head.length, `${call}, press ${k + 1}: took ${JSON.stringify(t.slice(e[0], e[1]))}`);
+      // (into an empty place: the caret moves, the next press takes it)
+      assert.ok(e[0] >= head.length && (e[0] < e[1] || e[0] !== at), `${call}, press ${k + 1}: took ${JSON.stringify(t.slice(e[0], e[1]))}`);
       t = apply(t, e); f = E.grow(f, e[0], e[1], e[2].length); at = e[0] + e[3];
       assert.ok(t.startsWith(head) && t.endsWith(tail), `${call}: ${JSON.stringify(t)}`);
     }

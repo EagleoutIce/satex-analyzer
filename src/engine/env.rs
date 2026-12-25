@@ -2438,15 +2438,13 @@ impl Env {
 
     /// The slots `other` binds differently, in order.
     pub fn differing(&self, other: &Env) -> Vec<u32> {
-        self.differing_by(other, false)
+        self.differing_by(other, |_, _| false)
     }
 
-    /// [`Env::differing`], also counting a name bound alike by other definitions as differing (where two
-    /// runs numbered their vertices apart, a full run's reads name this run's).
-    pub fn differing_by(&self, other: &Env, defs: bool) -> Vec<u32> {
-        let defs_of = |b: &Option<Binding>| b.as_ref().map(|b| b.defs.clone());
+    /// [`Env::differing`], also counting a name bound alike as differing where `other_wise` tells the two bindings apart.
+    pub fn differing_by(&self, other: &Env, other_wise: impl Fn(&Binding, &Binding) -> bool) -> Vec<u32> {
         let same = |a: Option<&Option<Binding>>, b: Option<&Option<Binding>>| match (a, b) {
-            (Some(a), Some(b)) => same_slot(a, b) && (!defs || defs_of(a) == defs_of(b)),
+            (Some(a), Some(b)) => same_slot(a, b) && !matches!((a, b), (Some(x), Some(y)) if other_wise(x, y)),
             (a, b) => a.is_none_or(Option::is_none) && b.is_none_or(Option::is_none),
         };
         let mut apart: Vec<u32> = self.slots.differing(&other.slots, same).into_iter().map(|i| i as u32).collect();
@@ -4520,6 +4518,15 @@ fn same_meaning(x: &Binding, y: &Binding) -> bool {
 /// reflexively, and paths mostly hold the definition they copied.
 fn one_meaning(a: &Meaning, b: &Meaning) -> bool {
     matches!((a, b), (Meaning::Macro(p), Meaning::Macro(q)) if Rc::ptr_eq(p, q)) || a == b
+}
+
+/// Whether two bindings alike hold texts whose tokens stand elsewhere in a file `moves` picks: meanings and
+/// values compare without places, and what is set from such a text names them.
+pub fn text_moved(a: &Binding, b: &Binding, moves: impl Fn(crate::engine::tex::FileId) -> bool) -> bool {
+    let moved = |p: &[Token], q: &[Token]| p.iter().zip(q).any(|(x, y)| x.span != y.span && moves(x.span.file));
+    matches!((&a.meaning, &b.meaning), (Meaning::Macro(p), Meaning::Macro(q))
+        if !Rc::ptr_eq(p, q) && moved(&p.replacement_text, &q.replacement_text))
+        || matches!((&a.value, &b.value), (Value::Toks(p), Value::Toks(q)) if !Rc::ptr_eq(p, q) && moved(p, q))
 }
 
 fn same_value(a: &Value, b: &Value) -> bool {

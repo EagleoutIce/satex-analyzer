@@ -73,8 +73,9 @@ test('Backspace and Delete at math delimiters', () => table([
   ['a $ $ b', 3, 'Backspace', 'a | b'],
 ]));
 
-// Intuition: braces go only in pairs; an empty group goes whole, with the command it is the argument of. Behind a `}`
-// Backspace takes the last character inside, never nothing (tester a3, 2026-12-20).
+// Intuition: braces go only in pairs; an empty place is a caret stop: a key beside it goes into it, the key in it takes it
+// whole, with the command it is the argument of. Behind a `}` Backspace takes the last character inside, never nothing
+// (tester a3, 2026-12-20; the stop: user 2026-12-24, `\textbf{}|` was past reach).
 test('Backspace and Delete at braces', () => table([
   ['a {} b', 3, 'Backspace', 'a | b'],
   ['a {} b', 3, 'Delete', 'a | b'],
@@ -82,13 +83,14 @@ test('Backspace and Delete at braces', () => table([
   ['a {x} b', 5, 'Backspace', 'a {|} b'],
   ['\\emph{x} b', 6, 'Backspace', /unbalance/],
   ['\\emph{} b', 6, 'Backspace', '| b'],
-  ['\\emph{} b', 7, 'Backspace', '| b'],
+  ['\\emph{} b', 7, 'Backspace', '\\emph{|} b'],
+  ['a \\emph{} b', 2, 'Delete', 'a \\emph{|} b'],
   ['\\emph{xy} b', 9, 'Backspace', '\\emph{x|} b'],
-  ['\\frac{a}{} b', 10, 'Backspace', '\\frac{|}{} b'],
+  ['\\frac{a}{} b', 10, 'Backspace', '\\frac{a}{|} b'],
   ['\\frac{a}{} b', 9, 'Backspace', '\\frac{|}{} b'],
-  ['\\frac{}{} b', 7, 'Backspace', '| b'],
+  ['\\frac{}{} b', 7, 'Backspace', '\\frac{|}{} b'],
   ['\\(x^{2}\\) b', 7, 'Backspace', '\\(x^{|}\\) b'],
-  ['\\(x^{}\\) b', 6, 'Backspace', '\\(x|\\) b'],
+  ['\\(x^{}\\) b', 6, 'Backspace', '\\(x^{|}\\) b'],
   ['\\label{sec:a} b', 13, 'Backspace', /key/],
   ['\\begin{center}\n\\end{center}', 14, 'Backspace', /unbalance/],
 ]));
@@ -232,11 +234,9 @@ test('Enter in a footnote: a paragraph inside it', () => {
 test('inline math: one line, slots as caret stops', () => {
   const t = 'In \\(\\sum_{42}^{}\\) ok', end = t.indexOf('\\)');
   table([[t, end, 'Enter', 'In \\(\\sum_{42}^{}\\)| ok'], [t, t.indexOf('_'), 'Enter', /one line/], ['a $x$ b', 4, 'Enter', 'a $x$| b']]);
-  assert.equal(E.slotStep(t, end, -1), end - 1, '^{}| Left: into the empty slot');
-  assert.equal(E.slotStep(t, end - 1, -1), t.indexOf('^'), '^{|} Left: before the script');
-  assert.equal(E.slotStep(t, t.indexOf('^'), 1), t.indexOf('^') + 2, 'Right over ^{ into its slot');
-  assert.equal(E.slotStep(t, t.indexOf('42') + 1, -1), null, 'a digit: the plain step');
-  assert.equal(E.slotStep('a_{b}', 4, -1), null, 'outside math: none');
+  assert.equal(E.step(t, end, -1, []), end - 1, '^{}| Left: into the empty slot');
+  assert.equal(E.step(t, end - 1, -1, []), t.indexOf('^'), '^{|} Left: before the script');
+  assert.equal(E.step(t, t.indexOf('^'), 1, []), t.indexOf('^') + 2, 'Right over ^{ into its slot');
 });
 
 // Intuition: an arrow key always gets on, and only to places a reader sees text at: markup is crossed whole, a line break
@@ -256,12 +256,12 @@ test('arrows: a step never sticks at markup', () => {
   assert.equal(E.step(l, 3, 1, []), 6, 'a line break and its indent: one space');
   assert.equal(E.step(l, 6, -1, []), 3);
   assert.equal(E.step(p, 4, 1, []), 5, 'to the next line');
-  assert.equal(E.step(p, 5, 1, []), p.indexOf('Foo') - 1, 'over the list\'s markup');
+  assert.equal(E.step(p, 5, 1, []), p.indexOf('Foo'), 'over the list\'s markup');
   const n = 'body\\footnote{A note} on', d = '\\newcommand{\\m}{Tin}\n\\begin{document}\nOne\n\\end{document}';
   assert.equal(E.step(n, 4, 1, []), n.indexOf(' on'), 'a note is its mark');
   assert.equal(E.step(n, n.indexOf(' on'), -1, []), 4);
   assert.equal(E.step(n, n.indexOf('note}'), 1, []), n.indexOf('note}') + 1, 'in the note: its text');
-  assert.equal(E.step(d, d.indexOf('One'), -1, []), d.indexOf('\nOne'), 'the body\'s start');
+  assert.equal(E.step(d, d.indexOf('One'), -1, []), d.indexOf('One'), 'the body\'s first place');
   assert.equal(E.step(d, d.indexOf('\nOne'), -1, []), d.indexOf('\nOne'), 'never into the preamble');
   assert.equal(E.step(d, d.indexOf('One') + 4, 1, []), d.indexOf('One') + 4, 'nor past the document');
 });

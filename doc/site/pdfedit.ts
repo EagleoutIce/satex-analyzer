@@ -2337,9 +2337,9 @@ declare global {
       advance(i);
       const why = editable(text, i, i, keys, st), seen = !why || why === 'it is math';
       for (let p = i; p < j;) {
-        const sp = /^\s+/.exec(text.slice(p, Math.min(j, p + 400)))?.[0].length ?? 0, e = p + (sp || Math.max(1, cluster(text, p, false) - p));
+        const sp = /^\s+/.exec(text.slice(p, Math.min(j, p + 400)))?.[0].length ?? 0, e = p + (sp || (text.charCodeAt(p) < 128 && !(text.charCodeAt(p + 1) >= 128) ? 1 : Math.max(1, cluster(text, p, false) - p)));
         if (seen) free.add(p);
-        put(p, e, sp ? 'B' : seen ? 'T' : 'M');
+        put(p, e, sp ? (st.math ? 'M' : 'B') : seen ? 'T' : 'M');
         p = e;
       }
     };
@@ -2393,30 +2393,46 @@ declare global {
     // a blank the page shows: seen text before it, braces and commands aside, and no break of the text between
     let text0 = false;
     const seen = list.map((u) => {
-      const t = u.k === 'T' || u.k === 'B' && text0 && !/\n[ \t]*\n/.test(text.slice(u.s, u.e)) && !readTo(text, u.s).math;
+      const t = u.k === 'T' || u.k === 'B' && text0;
       if (u.k === 'T') text0 = true; else if (u.k === 'X' || u.k === 'B' && !t) text0 = false;
       return t;
     });
     list.forEach((u, i) => {
-      const p = u.s, l = list[i - 1], breaks = u.k === 'X' || u.k === 'B' && text.slice(u.s, u.e).includes('\n');
+      const p = u.s, l = list[i - 1], breaks = u.k === 'X' || /^\s/.test(text[u.s] ?? '');
       if (p < a || p > b || !free.has(p)) return;
-      if (seen[i] || seen[i - 1] || l?.k === 'C' && (u.k === 'C' || u.k === 'S' || breaks) || l?.k === 'O' && u.k === 'O') got.add(p);
+      // a construct begins at `u`: its brace or formula, or a command with an argument
+      const begins = u.k === 'M' && list[i + 1]?.k === 'O';
+      if (seen[i] || seen[i - 1] || (l?.k === 'C' || l?.k === 'O') && (u.k === 'C' || begins) || l?.k === 'C' && (u.k === 'S' || breaks) || l?.k === 'O' && u.k === 'O') got.add(p);
     });
     const last = list.length - 1, end = list[last]?.e;
     if (end != null && end >= a && end <= b && free.has(end) && (seen[last] || list[last]!.k === 'C')) got.add(end);
     for (const s of slots(text, a, b, keys)) got.add(s.p);
     return [...got].sort((x, y) => x - y);
   }
-  /** Left (`dir` -1) or Right (1) at `at`: the caret's next stop (`stops`) in the body, or before it in the preamble the
-   * caret is in. `at` where there is none. */
+  /** The parts of `text` the page sets, in order: the body, and before it the title's, authors' and date's arguments
+   * where the body makes a title of them. */
+  function shownParts(text: string): [number, number][] {
+    const begin = /\\begin\s*\{document\}/.exec(text);
+    if (!begin) return [[0, text.length]];
+    const lo = begin.index + begin[0].length, end = text.indexOf('\\end{document}', lo), hi = end < 0 ? text.length : end, out: [number, number][] = [];
+    if (/\\(?:maketitle|titlepage)(?![A-Za-z@])/.test(text.slice(lo, hi))) for (const m of text.slice(0, begin.index).matchAll(/^[^%\n]*?\\(?:title|author|date)\s*(?:\[[^\]]*\]\s*)?\{/gm)) {
+      let close = -1;
+      for (let j = m.index + m[0].length - 1, d = 0; j < begin.index && close < 0; j++) { if (text[j] === '\\') j++; else if (text[j] === '{') d++; else if (text[j] === '}' && !--d) close = j; }
+      if (close >= 0) out.push([m.index + m[0].length, close]);
+    }
+    return [...out, [lo, hi]];
+  }
+  /** Left (`dir` -1) or Right (1) at `at`: the caret's next stop (`stops`) among the parts the page sets; a caret
+   * elsewhere in the preamble walks on from there. `at` where there is none. */
   function step(text: string, at: number, dir: number, keys: [number, number][]): number {
-    const begin = /\\begin\s*\{document\}/.exec(text), lo = begin && begin.index + begin[0].length <= at ? begin.index + begin[0].length : 0;
-    const end = text.indexOf('\\end{document}', at), hi = end < 0 ? text.length : end;
+    const parts = shownParts(text), inside = (p: number) => parts.some(([a, b]) => a <= p && p <= b), shown = inside(at);
+    const lo = shown ? parts[0]![0] : 0, hi = shown ? parts.at(-1)![1] : text.length;
     // a note the caret is not in stands as its mark, unless it is empty
     const note = noteAt(text, at)?.[0] ?? -1, mine = (p: number) => { const n = noteAt(text, p); return !n || n[0] === note || !/[^\s{}]/.test(text.slice(n[0], n[1]).replace(/^\\[A-Za-z@]+\*?/, '')); };
     for (let room = 200; ; room *= 8) {
       const a = dir > 0 ? at + 1 : Math.max(lo, at - room), b = dir > 0 ? Math.min(hi, at + room) : at - 1;
-      const got = a <= b ? stops(text, a, b, at, keys).filter(mine) : [], p = dir > 0 ? got[0] : got.at(-1);
+      const got = a <= b ? stops(text, a, b, at, keys) : [], want = (p: number) => (!shown || inside(p)) && mine(p);
+      const p = dir > 0 ? got.find(want) : got.findLast(want);
       if (p != null) return p;
       if (dir > 0 ? b >= hi : a <= lo) return at;
     }

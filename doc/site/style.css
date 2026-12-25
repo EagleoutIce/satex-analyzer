@@ -1966,6 +1966,9 @@ canvas.pdf-echo { display: block; }
 .pdf .pdf-caret b, #typeset-body .pdf-caret b, .live-ts .pdf-caret b { position: absolute; left: 3px; bottom: 100%; font: 600 .6rem/1.3 ui-monospace, Menlo, monospace; color: #fff; background: var(--accent, #2563eb); padding: 0 .25rem; border-radius: 3px; white-space: pre; animation: none; }
 /* a new paragraph's caret before its blank line is written: faint */
 .pdf .pdf-caret.pdf-ghost { opacity: .5; }
+/* the markup beside the caret (playground.js pdfCaretSide): it says which side of a brace one is on, so it does not blink */
+.pdf .pdf-caret[data-side], #typeset-body .pdf-caret[data-side], .live-ts .pdf-caret[data-side] { animation: none; }
+.pdf .pdf-caret[data-side]::after, #typeset-body .pdf-caret[data-side]::after, .live-ts .pdf-caret[data-side]::after { content: attr(data-side); position: absolute; left: 3px; top: 100%; font: 600 .6rem/1.3 ui-monospace, Menlo, monospace; color: #fff; background: var(--accent, #2563eb); padding: 0 .25rem; border-radius: 3px; white-space: pre; }
 .pdf .pdf-drop { position: absolute; z-index: 4; width: 2px; margin-left: -1px; background: var(--accent, #2563eb); pointer-events: none; }
 body.pdf-moving, body.pdf-moving * { cursor: grabbing !important; user-select: none; }
 @keyframes pdf-blink { 50% { opacity: 0; } } @media (prefers-reduced-motion: reduce) { .pdf .pdf-caret, #typeset-body .pdf-caret, .live-ts .pdf-caret { animation: none; } }

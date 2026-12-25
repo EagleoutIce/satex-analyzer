@@ -12809,6 +12809,8 @@
       if (!got || pdfCaret !== c) return;
       if (!await showFile(got.r.file, { line: (got.r.line ?? 1) - 1, character: 0 })) return;
       caretSet(got.c, got.r);
+      // Home and End past an empty argument no page word stands for (`word \\textbf{}` ends after its `}`)
+      if (m.by === 'line') pdfCaret.at = PE.lineSlot(editor.text(), pdfCaret.at, m.dir, pdfKeySpans(state.file, editor.text()));
       got.after?.();
       if (got.goal != null) pdfCaret.goal = { at: pdfCaret.at, dx: got.goal };
       caretMoved(from, shift);
@@ -14575,10 +14577,16 @@
   }
   function pdfCaretPaint() {
     const t0 = performance.now();
-    try { const r = pdfCaretDrawNow(); pdfCaretGhost(); return r; } finally {
+    try { const r = pdfCaretDrawNow(); pdfCaretGhost(); pdfCaretSide(); return r; } finally {
       performance.measure('pdf-echo', { start: t0 });
       if (performance.getEntriesByName('pdf-echo').length > 200) performance.clearMeasures('pdf-echo');
     }
+  }
+  /** Under the caret, the markup it touches (`\\textbf{‸}`, `}‸`): places the page draws at one point, told apart. */
+  function pdfCaretSide() {
+    const c = pdfCaret, el = c && !c.foot && !c.mirror && c.file === state.file && document.querySelector('.pdf-caret'), g = el && pdfSeen();
+    const tag = g ? PE.sideTag(g.text, g.at) : '';
+    if (tag) el.dataset.side = tag;
   }
   let pdfCursorTimer = 0;
   function pdfCaretDrawNow() {
