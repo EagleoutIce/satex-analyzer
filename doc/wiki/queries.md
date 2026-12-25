@@ -4,9 +4,11 @@
 
 # Queries
 
-This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)).
+This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results)).
 
-`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error, as is comparing with `<`, `<=`, `>` or `>=` to what is no number, or a name given to a query that takes none. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error, as is comparing a field that is not a number with `<`, `<=`, `>` or `>=`, or giving a name to a query that takes none. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `keys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+
+A value the run does not know shows as what it may be, alike in every query: `⟨0 to 9⟩` is a number in that range, `{a|b}` one of these texts, `⟨?⟩` or `…` any text.
 
 
 **[Names](#names)**
@@ -38,7 +40,7 @@ This page is the reference for the queries. A query prints facts one run of the 
 
 - [files](#files): every file read, in the order it was opened
 - [dependencies](#dependencies): files, packages and classes read, and what loaded each
-- [dependency-graph](#dependency-graph): the dependency graph between files and packages as records
+- [dependency-graph](#dependency-graph): the program dependence graph as records: calls, definitions and uses, and what each depends on
 - [project](#project): document class, engine and build settings detected or assumed
 - [distribution](#distribution): the detected TeX installation, version and searched trees
 - [compat](#compat): per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?` (since 0.2.11)
@@ -107,8 +109,8 @@ This needs call arguments recorded (`record_arguments`). `satex query options`, 
 
 ```text
 $ satex query options --for mybanner -f samples/mypackage.sty
-kind        name       detail                                                                                  
-positional  \mybanner  takes an optional argument (\mybanner[plain]) not read through a recognized key family  
+kind        name       detail                                                                                           
+positional  \mybanner  takes an optional argument (\begin{mybanner}[⟨arg1⟩ = plain] … \end{mybanner}) not read throug…  
 ```
 
 ### keys
@@ -117,18 +119,18 @@ Every key defined at the end of the run, whichever system stores it (`dialect`: 
 
 ```text
 $ satex query keys -f samples/keys.tex
-kind         name                      key                       value                     default                   detail    file            
-is family    \pgfk@/demo/.@cmd         /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex        @ keys.tex:5:1
-style        \pgfk@/demo/color/.@cmd   /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex        @ keys.tex:5:1
-is if        \pgfk@/demo/draft/.@cmd   /demo/draft               \pgfkeys@handle@boolean…  true                                keys.tex        @ keys.tex:5:1
-initial      \pgfk@/demo/family        /demo/family              /demo                                                         keys.tex        @ keys.tex:5:1
-code args    \pgfk@/demo/label/.@cmd   /demo/label               \def \demolabel {#1: #2}                                      keys.tex        @ keys.tex:5:1
+key                       dialect  kind         target                    argument   default                   initial                   choices                   value                     file            
+/demo                     pgfkeys  is family                                                                                                                       \edef \pgfkeysdefaultpa…  keys.tex        @ keys.tex:5:1
+/demo/color               pgfkeys  style                                             red                                                                           \pgfkeysalso {fill=#1, …  keys.tex        @ keys.tex:5:1
+/demo/draft               pgfkeys  is if                                             true                                                true, false               \pgfkeys@handle@boolean…  keys.tex        @ keys.tex:5:1
+/demo/family              pgfkeys  initial                                                                     /demo                                               /demo                     keys.tex        @ keys.tex:5:1
+/demo/label               pgfkeys  code args                                                                                                                       \def \demolabel {#1: #2}  keys.tex        @ keys.tex:5:1
 … 2083 more lines omitted
 ```
 
 ### exports
 
-The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out.
+The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out. `=name` is a further package or class that defines the name. A row without a name says what a file loads whatever its options (`always`).
 
 ### library
 
@@ -136,21 +138,48 @@ Every name a document or a package author writes that the installation defines (
 
 ### feature-model
 
-A package's options and keys as a feature model. `satex query feature-model PKG…` covers each named package, and without a name the packages the document loads (a `.sty` or `.cls` analyzed alone covers itself). Features are `\DeclareOption`s, keyval, kvoptions and xkeyval keys, pgfkeys and l3keys, each with its `type` (`flag`, `bool`, `choice`, `value`, `style`) and default. A choice's values stand under it as alternatives. A default is what the package stored for the key. It is `unknown` where the stored default is code SaTeX cannot read as a value.
+A package's options and keys as a feature model. `satex query feature-model PKG…` covers each named package or class, loaded by the document or not. Without a name it covers the packages the document loads, and a `.sty` or `.cls` analyzed alone covers itself. Features are `\DeclareOption`s, keyval, kvoptions and xkeyval keys, pgfkeys and l3keys, each with its `type` (`flag`, `bool`, `choice`, `value`, `style`) and default. A choice's values stand under it as alternatives. So do `true` and `false` under a switch whose `false` does more than undo `true`. `*` is the package's `\DeclareOption*`: any other option. A default is what the package stored for the key. It is `unknown` where the stored default is code SaTeX cannot read as a value.
 
-SaTeX sets each feature alone, from the state at `\begin{document}`, with an unknown value where it takes one, and records what the code read and wrote. A feature `implies` the features whose code it ran or whose value it stored. `applies` gives the value it gave them, so `a5paper` shows `paper=a5`. Two features `override` each other when they write the same state to different values. Features that each write one name to a value of their own form a `group`, named by what they write, with the other members as `alternatives`: article's `10pt`, `11pt` and `12pt` (`\@ptsize`) or amsart's `leqno` and `reqno` (`\iftagsleft@`). The document may give several, and one holds: the last that runs. `\ProcessOptions` runs options in the order the package declared them, `\ProcessOptions*` and key setters in the order given. Names defined over and over (`\reserved@a`, `\@gtempa`) are scratch and tie no features. One `excludes` another when setting both raises an error that neither raises alone. `sets` names the switches it sets, `loads` the packages it asks for. `effects` says how sure this is: `exact`, `may` where the run passed unknown values, and `unknown` where it was cut short or met code it could not follow.
+**The model is the package's.** SaTeX loads the package alone, without options, under the class `load.alone` names (`article`), and reads the model off that run. A package that needs others first, as a beamer theme needs beamer, is loaded after them. So every document gets the same model. Only two fields are the document's. `value` is the state a feature writes as the document leaves it, `?` where paths differ. `applied` lists the places the document set the feature.
 
-`initial` is true for the options the package's own `\ExecuteOptions` runs before the document's. `usage` is `load` for a key that may only be set while its package loads (l3keys' `.usage = load`): set later it raises an error, so its effects are those of the code it had at load. A `\DeclareOption{x}` beside a key `x` is one feature, the one the load ran. `governs` names what the package defines in the arm of a switch the feature sets, and `loads` adds the packages that arm loads: a `draft` option that sets `\ifpkg@draft` governs the code between `\ifpkg@draft` and its `\else` or `\fi` in the package's file. Only the arm the document's load took defined anything the run saw.
+**What one feature does.** SaTeX sets each feature alone, with an unknown value where it takes one, and records what the code read and wrote. Then it runs those statements of the package again that read what the feature changed, and the code left to `\begin{document}`. The fields are:
 
-`value` is the state a feature writes as the document leaves it, `?` where paths differ. `applied` lists the places the document set the feature. `may` is true when the feature is not defined on every path.
+| Field | What it says |
+| --- | --- |
+| `implies` | the features whose code it ran or whose value it stored |
+| `applies` | the values it gave them: `a5paper` shows `paper=a5` |
+| `sets` | the switches it sets, as `\ifpkg@draft=true` |
+| `loads` | the packages it asks for, itself or by the code that reads what it stored |
+| `passes` | the options it hands to another package, as `babel: ngerman` |
+| `governs` | the names the package's load defines differently once it is given |
+| `errors` | the errors it raises whatever else is set |
+| `overrides` | the features that replace what it writes, as it replaces what they write: the later one holds |
+| `group`, `alternatives` | the names several features write, each its own value, and the other features of these groups |
+| `excludes` | the features it raises an error with that neither raises alone |
+| `may_exclude` | the same where the error hangs on a value SaTeX does not know |
+| `initial` | true for the options the package's own `\ExecuteOptions` runs before the document's |
+| `usage` | `load` for a key that may only be set while its package loads (l3keys' `.usage = load`): its effects are those of the code it had at load |
+| `may` | true when the feature is not defined on every path |
+| `effects` | how sure this is: `exact`, `may` where the run passed unknown values, `unknown` where it was cut short or met code it could not follow, `none` for a feature without code of its own |
+| `note` | how many features it was not tried with |
 
-`--format uvl` writes the model in the [Universal Variability Language](https://universal-variability-language.github.io/), and `--format dot` as a Graphviz graph. Constraints that only may hold are UVL comments and dashed edges, so are overrides and groups: a configurator may select both, the later one wins.
+Groups come from what features write, not from their names: article's `10pt`, `11pt` and `12pt` (`\@ptsize`) or amsart's `leqno` and `reqno` (`\iftagsleft@`). The document may give several, and the last that runs holds. `\ProcessOptions` runs options in the order the package declared them, `\ProcessOptions*` and key setters in the order given, and SaTeX tries them in that order. Names that hold nothing from one use to the next tie no features: those defined over and over (`\reserved@a`, `\@gtempa`) and those every macro defines before it reads them.
+
+To find what features exclude each other, SaTeX sets two together where the second reads what the first wrote. Any other pair does what each does alone. A `\DeclareOption{x}` beside a key `x` is one feature, the one the load ran. `limits.feature_steps` bounds the trial runs of one query, shared by its packages. A feature whose run was cut short, or that was not tried with others, says so in `note`. To have more tried, name one package and raise the limit.
+
+`--format uvl` writes the model in the [Universal Variability Language](https://universal-variability-language.github.io/), and `--format dot` as a Graphviz graph. Constraints that only may hold are UVL comments and dashed edges, so are overrides and groups: a configurator may select both, the later one wins. A feature that always raises an error is ruled out. UVL names hold no dot, so `_` stands for it and the attribute `name` has the name as the package spells it.
 
 ```text
 $ satex query feature-model -f samples/mypackage.sty --format uvl
 features
-    document
+    "mypackage"
         optional
+            "mypackage/*"
+            "mypackage/draft"
+            "mypackage/final"
+            "mypackage/wide"
+    // one holds, the last set (mypackage/\ifmy@draft): "mypackage/draft" | "mypackage/final"
+    // overrides: "mypackage/draft" "mypackage/final"
 ```
 
 ## What the run did
@@ -165,13 +194,13 @@ A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-gro
 
 ```text
 $ satex trace -f samples/paper.tex
-index   step         name                      detail    arguments           file           
-678     expand       \documentclass                                          paper.tex      @ paper.tex:1:1
-8412    open-file    article                   /usr/lo…                      paper.tex      @ paper.tex:1:1
-10261   expand       \par                                                    paper.tex      @ paper.tex:2:1
-10268   expand       \newif                              \ifdraft            paper.tex      @ paper.tex:3:1
-10272   define       \ifdraft                  iffalse                       paper.tex      @ paper.tex:3:7
-… 148 more lines omitted
+index  step         name                      detail    arguments           file           
+0      expand       \documentclass                                          paper.tex      @ paper.tex:1:1
+2      open-file    article                   /usr/lo…                      paper.tex      @ paper.tex:1:1
+3      expand       \par                                                    paper.tex      @ paper.tex:2:1
+4      expand       \newif                              \ifdraft            paper.tex      @ paper.tex:3:1
+6      define       \ifdraft                  iffalse                       paper.tex      @ paper.tex:3:7
+… 198 more lines omitted
 ```
 
 Range options:
@@ -191,8 +220,8 @@ Other options:
 ```text
 $ satex trace -f samples/paper.tex --lines 10:11
 index  step    name         detail                        file       
-0      expand  \newcommand                                paper.tex  @ paper.tex:11:1
-105    define  \highlight   \long macro:#1->\textbf {#1}  paper.tex  @ paper.tex:11:13
+34     expand  \newcommand                                paper.tex  @ paper.tex:11:1
+35     define  \highlight   \long macro:#1->\textbf {#1}  paper.tex  @ paper.tex:11:13
 ```
 
 #### The stepper
@@ -217,9 +246,7 @@ index  step    name         detail                        file
 
 The mouse wheel steps too. `--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere.
 
-Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. Keys from a pipe work, and the end of the input runs on.
-
-`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead. Each line is one key: Enter or `e` for the next step, `o` over the call, `l` the next line, `s LINE` to a line, `c` to run on and `q` to quit. `?` lists the keys, and an unknown key says so and steps nowhere.
+Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. `?` lists the keys, and an unknown key says so and steps nowhere. Keys from a pipe work, and the end of the input runs on.
 
 In the playground, right-click a command and choose **Trace expansion**. The dialog shows the call's steps as a tree by `depth`. Steps of packages and the kernel fold into one row per call until *show package and kernel steps* is on, as `--include-internal` does. When the run forked, a menu picks one path or the joined view, which holds the steps all paths share and then those after the last choice. Right steps to the next step, Shift+Right over a call, Up out of it and Left back. The steps export as JSON or CSV.
 
@@ -280,8 +307,8 @@ Macros that call themselves, directly or through another macro.
 
 ```text
 $ satex query recursion -f doc/src/wiki/queries/demo.tex --filter 'name=\countdown'
-kind    name        file      
-direct  \countdown  demo.tex  @ demo.tex:8:12
+name        kind    cycle       file      
+\countdown  direct  \countdown  demo.tex  @ demo.tex:8:12
 ```
 
 ### side-effects
@@ -292,11 +319,11 @@ Definitions and assignments a macro makes as a side effect of being called. A di
 $ satex query side-effects -f samples/paper.tex --filter 'file=paper.tex'
 tag                  name                       detail                       file       
 macro-call           \documentclass             while expanding at 731:7     paper.tex  @ paper.tex:1:1
+macro-call           \newif                     while expanding at 1:1       paper.tex  @ paper.tex:3:1
 variable-definition  \ifdraft                   while expanding at 3:1       paper.tex  @ paper.tex:3:7
 variable-definition  \drafttrue                 while expanding at 3:1       paper.tex  @ paper.tex:3:7
 variable-definition  \draftfalse                while expanding at 3:1       paper.tex  @ paper.tex:3:7
-macro-call           \usepackage                while expanding at 1:1       paper.tex  @ paper.tex:4:1
-… 117 more lines omitted
+… 126 more lines omitted
 ```
 
 ### catcodes
@@ -362,11 +389,11 @@ Every file read while analyzing the document, in the order it was opened.
 $ satex query files -f samples/paper.tex
 id   kind     file                                      
 0    input    paper.tex                                 
-1    input    latex.ltx                                 
-2    input    texsys.cfg                                
-3    input    texsys.aux                                
-4    input    expl3.ltx                                 
-… 300 more lines omitted
+1    input    pdflatex.ini                              
+2    input    pdftexconfig.tex                          
+3    input    latex.ltx                                 
+4    input    texsys.cfg                                
+… 302 more lines omitted
 ```
 
 ### summary
@@ -395,12 +422,12 @@ The files, packages and classes the document reads, and what loaded each. Lua mo
 
 ```text
 $ satex query dependencies -f samples/paper.tex --filter 'kind=package'
-kind     status          name            by              file                
-package  read            amsmath                         paper.tex           @ paper.tex:4:1
-package  read            amstext         amsmath         amsmath.sty         @ amsmath.sty:126:1
-package  read            amsgen          amstext         amstext.sty         @ amstext.sty:27:1
-package  read            amsbsy          amsmath         amsmath.sty         @ amsmath.sty:127:1
-package  already-loaded  amsgen          amsbsy          amsbsy.sty          @ amsbsy.sty:27:1
+name            kind     options     status          file                
+amsmath         package              read            paper.tex           @ paper.tex:4:1
+amstext         package              read            amsmath.sty         @ amsmath.sty:126:1
+amsgen          package              read            amstext.sty         @ amstext.sty:27:1
+amsbsy          package              read            amsmath.sty         @ amsmath.sty:127:1
+amsgen          package              already-loaded  amsbsy.sty          @ amsbsy.sty:27:1
 … 49 more lines omitted
 ```
 
@@ -416,7 +443,7 @@ variable-definition  \pkgcls@targetdate                                         
 use                  @                                                             paper.tex  @ paper.tex:1:1
 use                  11pt                                                          paper.tex  @ paper.tex:1:1
 macro-call           \par                                                          paper.tex  @ paper.tex:2:1
-… 528 more lines omitted
+… 544 more lines omitted
 ```
 
 ### project
@@ -451,14 +478,14 @@ texmf-tree                                                                      
 texmf-tree                                                                        ~/.texliveYYYY/texmf-var  
 texmf-tree                                                                        /usr/local/texlive/texmf-local        
 texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-config  
-… 5384 more lines omitted
+… 5383 more lines omitted
 ```
 
 ## The typeset result
 
 ### typeset
 
-The text satex computes for the typeset document, one row per paragraph, then the named assumptions it rests on. `{a|b}` is a choice between the arms of an undecided conditional. `⟦x⟧` is text set in a box: it reaches the page only if the box is used. `⟨?⟩` is a character the run could not know. `│` is a table's `|`, `―` an `\hline` or other `\hrule`, `▬` a `\rule` bar. Rules of no width (struts) are left out. The [challenges](challenges.md) compare it with what pdflatex sets.
+The text satex computes for the typeset document, one row per paragraph, then the named assumptions it rests on. `{a|b}` is a choice between the arms of an undecided conditional, `{a|b|c}` of an `\ifcase`. `⟦x⟧` is text set in a box: it reaches the page only if the box is used. `⟨?⟩` is a character the run could not know. `│` is a table's `|`, `―` an `\hline` or other `\hrule`, `▬` a `\rule` bar. Rules of no width (struts) are left out. The [challenges](challenges.md) compare it with what pdflatex sets.
 
 ```text
 $ satex query typeset -f doc/src/wiki/challenges/04-typesetting.tex
@@ -493,7 +520,7 @@ PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel'
 
 ### diagnostics
 
-Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and the rest of the internal diagnostics distinct from the [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
+Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and other internal diagnostics that are not [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
 
 ```text
 $ satex query diagnostics -f samples/paper.tex
@@ -507,11 +534,7 @@ assumption  clock-assumed       1      the document is assumed to be…  expl3-c
 
 ### gaps
 
-Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list.
-
-```text
-$ satex query gaps -f doc/src/wiki/challenges/06-unknown.tex
-```
+Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list. Most documents have none, and the answer is empty.
 
 ### plugins
 
@@ -553,7 +576,7 @@ $ satex query explain '\itshape'
   tag            macro
   context        outside environments
   usage          \itshape
-  takes          not known
+  takes          0
   uses           0 times, in this run
   package        kernel
   by             \def
@@ -565,6 +588,8 @@ $ satex query explain '\itshape'
 ## Several definitions
 
 If the preamble meaning differs from the one at the end of the run, both are shown. `--all` lists every definition with its place.
+
+Where paths of an undecided conditional left a name several meanings, `body` shows all of them (`Alice | Bob`), `one_of` holds each with its line, and `defined` says `on some paths` if one path left the name undefined.
 
 ## Contexts
 
@@ -614,7 +639,7 @@ $ satex query explain '\itshape' --at preamble
   when     preamble
   context  outside environments
   usage    \itshape
-  takes    not known
+  takes    0
   package  kernel
   body     \not@math@alphabet \itshape \mathit \fontshape \itdefault \selectfont 
 … 1 more line omitted
@@ -657,7 +682,7 @@ $ satex slice -f samples/paper.tex --where 'kind=begin-environment and key=figur
 
 \RequirePackage{xcolor}
 
-… 89 more lines omitted
+… 109 more lines omitted
 ```
 
 `--out DIR` writes the slice as a standalone project: the main file plus the local packages, classes, graphics and bibliographies it needs, paths preserved.
@@ -730,6 +755,7 @@ $ satex query --request doc/src/wiki/request-example.json
     "hints": [],
     "records": [
       {
+        "args": "m",
         "arguments": [
           "⟨arg1⟩ the text to box"
         ],
@@ -744,6 +770,5 @@ $ satex query --request doc/src/wiki/request-example.json
         "does_from": "the source comment",
         "effective": "\\mybox{1}",
         "file": "mypackage.sty",
-        "line": 21,
-… 43 more lines omitted
+… 44 more lines omitted
 ```

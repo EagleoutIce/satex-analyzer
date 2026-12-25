@@ -106,7 +106,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `cache.answers` | `true` | keep what a command was found to take, for every run that binds all it reads alike |
+| `cache.answers` | `false` | keep what a command was found to take, for every run that binds all it reads alike |
 | `cache.background` | `"ask"` | prepare kernels and packages in a background process: ask, yes or no. Only your own config sets it. Unset: ask once. `ask`: ask once, on the first run in a terminal or in the editor. `yes`: prepare caches in a low-priority background process. `no`: never |
 | `cache.dir` | `null` | where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder. Only your own config sets it |
 | `cache.document` | `true` | keep each document's whole analysis: an unchanged rerun executes nothing |
