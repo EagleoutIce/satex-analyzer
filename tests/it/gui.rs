@@ -504,7 +504,8 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
 /// The rows must be the run's own, not a guess, and come before publishDiagnostics (2026-11-17).
 #[test]
 fn gui_sends_the_typeset_rows_before_the_findings() {
-    let text = "\\documentclass{article}\\begin{document}\nSome words\\undefinedname{} here.\n\\end{document}\n";
+    // no format is loaded: until a font is chosen, `\\nullfont` has none of the words (tex.web § 232)
+    let text = "\\font\\f=cmr10 \\f\\documentclass{article}\\begin{document}\nSome words\\undefinedname{} here.\n\\end{document}\n";
     let gui = Gui::start("rows", &[("main.tex", text)]);
     let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
     let flags = ["--no-packages", "--no-classes", "--set", "load.format=false", "--set", "texmf.kpsewhich=false"];

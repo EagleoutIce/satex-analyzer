@@ -653,8 +653,7 @@ impl Machine<'_> {
     /// What a token register or parameter is set to. tex.web § 1226 looks for it before `scan_toks` starts
     /// absorbing, so unlike `\message{…}`'s text it may stand behind the end of a file.
     pub(crate) fn read_toks_value(&mut self) -> Vec<Token> {
-        loop {
-            let Some(token) = self.next_non_blank_x_token() else { break };
+        while let Some(token) = self.next_non_blank_x_token() {
             let Some(sym) = token.cs() else {
                 self.unread(token);
                 break;

@@ -915,17 +915,6 @@
               ],
               "x-example": "`key_depth: 1`"
             },
-            "math_depth": {
-              "default": 2,
-              "description": "expansions a command's body is followed to find math-only material (\\over, a \\mathchardef), which ranks it first in math",
-              "minimum": 0,
-              "type": "integer",
-              "x-affects": [
-                "output",
-                "speed"
-              ],
-              "x-example": "`math_depth: 0`: only math characters and primitives count"
-            },
             "math_environments": {
               "default": [
                 "equation",

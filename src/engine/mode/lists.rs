@@ -765,7 +765,9 @@ impl Machine<'_> {
             // These can't be `\immediate`, so they always add a whatsit.
             Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
             | Primitive::Lua(LuaOp::Late | LuaOp::LateCall)
-            | Primitive::Command(Syntax::PdfColorStack | Syntax::PdfStartLink | Syntax::Whatsit) => Item::Node(WHATSIT),
+            | Primitive::Command(Syntax::PdfColorStack | Syntax::PdfStartLink | Syntax::PdfDest | Syntax::Whatsit) => {
+                Item::Node(WHATSIT)
+            }
             // What ends a cell or is misplaced, or keeps a catcode table, adds nothing.
             Primitive::AlignTab
             | Primitive::AlignMark

@@ -16,12 +16,15 @@ use crate::linter::Kept;
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
+/// Takes the name of a run before it begins.
+type Hear = Box<dyn Fn(String)>;
+
 thread_local! {
-    static HEAR: RefCell<Option<Box<dyn Fn(String)>>> = const { RefCell::new(None) };
+    static HEAR: RefCell<Option<Hear>> = const { RefCell::new(None) };
 }
 
 /// `f`, with what each run of this thread is told to `hear` before it begins: a run without an end has its name out.
-pub fn telling<T>(hear: Box<dyn Fn(String)>, f: impl FnOnce() -> T) -> T {
+pub fn telling<T>(hear: Hear, f: impl FnOnce() -> T) -> T {
     HEAR.set(Some(hear));
     let out = f();
     HEAR.set(None);

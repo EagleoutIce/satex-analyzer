@@ -2322,7 +2322,7 @@ impl<'a> Checkpoints<'a> {
             // An edit whose lines stand one for one numbers what the last run made as that run did, so it meets its
             // states where a table of its own (a label, a file written) grew before.
             let lines = change.as_ref().filter(|c| self.cfg.cache.rejoin && c.hi.0 == c.hi.1).and_then(|c| {
-                let of = |f: &super::FileInfo| c.path.as_deref().map_or(false, |p| Path::new(&f.path) == p);
+                let of = |f: &super::FileInfo| c.path.as_deref().is_some_and(|p| Path::new(&f.path) == p);
                 let file = match c.path {
                     Some(_) => end.out.files.iter().position(of)? as FileId,
                     None => end.out.main_file,

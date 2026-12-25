@@ -126,6 +126,21 @@ fn a_citation_number_follows_bibers_name_order() {
     assert!(got[2].starts_with("[1] Oe de Mo."), "{got:?}");
 }
 
+/// Intuition: a key may be a word of a name the run reads for another reason: the citation's text is set in
+/// `\\OT1/cmr/m/n`, so `n`, `m` and `cmr` stand in it, and `it` in the name of its italic. Bug pinned: such a name,
+/// known before the body, made the key a package's own, and the citation was gone (`[n]`).
+#[test]
+fn a_key_that_is_a_word_of_a_fonts_name_is_cited() {
+    if !crate::support::installed() {
+        return;
+    }
+    for key in ["n", "m", "cmr", "it"] {
+        let bib = format!("@misc{{{key}, author={{Al Ni}}, title={{D}}, year={{2000}}}}\n");
+        let got = typeset(&format!("font-{key}"), &biber(&format!("\\textit{{See \\cite{{{key}}}}}"), "numeric"), &bib);
+        assert_eq!(got[0], "See [1].", "{key}: {got:?}");
+    }
+}
+
 /// Intuition: `and others` is no author: biblatex prints its `et al.` for it, in the citation
 /// and in the list. Pins `Doe and others`.
 #[test]

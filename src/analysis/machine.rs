@@ -161,7 +161,7 @@ pub struct BuildPending {
     pub widened: Vec<PathBuf>,
     pub written: Vec<(PathBuf, Vec<String>)>,
     /// The runs of the finished build that left `files` ([`Analysis::written_runs`]).
-    pub runs: Vec<Vec<(String, Option<String>)>>,
+    pub runs: Vec<RunFiles>,
 }
 
 /// A build run kept while the next one runs, for the report should a budget stop that one.
@@ -577,6 +577,9 @@ pub(crate) fn compact_count(n: u64) -> String {
     crate::util::progress::compact(n)
 }
 
+/// What a run wrote to each file, by name: `None` where not known.
+pub type RunFiles = Vec<(String, Option<String>)>;
+
 /// Everything a run produced: the ending [`Env`] and [`CatcodeTable`], the recorded [`Facts`]
 /// and [`DependencyGraph`], and the bookkeeping every `satex` command reads instead of the live
 /// [`Machine`].
@@ -695,13 +698,13 @@ pub struct Analysis {
     /// `stored`, or `stale: …` and read again.
     pub package_caches: Vec<(String, String, String)>,
     /// What the run wrote to each file, by name: `None` where not known.
-    pub written: Vec<(String, Option<String>)>,
+    pub written: RunFiles,
     /// Where each line of `written` came from, by file: the place of the first token written to it. Kept (`Some`) by
     /// the run of a literate source or a batch file, whose written files are programs read back with their
     /// positions ([`crate::project::literate`]).
     pub origins: Option<std::collections::BTreeMap<String, Vec<Span>>>,
     /// `written` of each run of the build, first run first.
-    pub written_runs: Seen<Vec<Vec<(String, Option<String>)>>, { seen::BUILD }>,
+    pub written_runs: Seen<Vec<RunFiles>, { seen::BUILD }>,
     /// Runs the build took to reach the fixpoint ([`Machine::analyze_build`]).
     pub build_runs: u32,
     /// Set when `limits.seconds` left no time for the build's next run: where it starts

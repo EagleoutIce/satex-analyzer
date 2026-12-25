@@ -850,7 +850,7 @@ impl<'a> Machine<'a> {
                 at += 1;
                 None
             }
-            _ => digits(&mut at).and_then(|n| crate::engine::tex::char_of(n)),
+            _ => digits(&mut at).and_then(crate::engine::tex::char_of),
         };
         spaces(&mut at);
         if matches!(toks.get(at), Some(Tok::Chr('=', Catcode::Other))) {

@@ -1645,7 +1645,7 @@ impl<'a> Machine<'a> {
             _ => Mouth::file(text, file),
         };
         let body = around.is_none().then(|| m.body_around(code, path, kind)).flatten();
-        let made = body.is_some().then(|| m.register_file(ALONE.to_string(), LoadKind::Input)).unwrap_or(id);
+        let made = if body.is_some() { m.register_file(ALONE.to_string(), LoadKind::Input) } else { id };
         let (before, after) = body.unwrap_or_default();
         // The main file lies between the two halves, as one the document reads.
         if !after.is_empty() {

@@ -259,7 +259,8 @@ impl<'a> Machine<'a> {
                     | crate::engine::builtins::BoxCmd::VCenter,
                 )
                 | crate::engine::builtins::ModeCmd::Shift { vertical: true },
-            )) => true,
+            )
+            | P::Register(crate::engine::tex::RegKind::Box)) => true,
             // Nothing on any list: a font's settings (`\pdfnobuiltintounicode`, `\pdffontattr`, `\pdffontexpand`; pdfTeX manual).
             Meaning::Primitive(p) => {
                 crate::engine::builtins::expandable(p)

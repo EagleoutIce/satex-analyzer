@@ -114,6 +114,9 @@ pub struct Vertex {
     pub within: Option<NodeId>,
 }
 
+/// The vertices reached, each with the one it was reached within, and their order.
+type Touched = (HashMap<NodeId, Option<NodeId>>, Vec<NodeId>);
+
 /// Vertices for definitions, calls and uses, joined by [`EdgeKind`] edges.
 /// `satex slice` walks it with [`DependencyGraph::slice_until`].
 #[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -144,7 +147,7 @@ pub struct DependencyGraph {
     ends: HashMap<NodeId, NodeId>,
     /// While a package cache is captured: the vertices reached, new or not, in first-reached order.
     /// With the vertex each was then reached within: what a run without it so far makes it with.
-    touched: Option<(HashMap<NodeId, Option<NodeId>>, Vec<NodeId>)>,
+    touched: Option<Touched>,
     /// The call read from a file when each touched vertex was first reached, in the same order.
     touched_readers: Vec<Option<NodeId>>,
     /// While a package cache is captured: every edge added in order, with the call a read

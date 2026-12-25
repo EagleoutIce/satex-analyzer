@@ -51,6 +51,9 @@ impl Fix {
     }
 }
 
+/// An answer and what it stands on.
+type Based<T> = (T, Rc<super::kept::Basis>);
+
 /// The files the fixes read, each once, through the overlay so a rerun sees the edited text.
 #[derive(Default)]
 pub struct Sources {
@@ -75,9 +78,9 @@ pub struct Sources {
     found: RefCell<HashMap<std::path::PathBuf, Rc<crate::plugins::discovery::Texts>>>,
     cats: RefCell<HashMap<FileId, CatcodeTable>>,
     /// [`Edits::calls`], once per file and kind of load.
-    calls: RefCell<HashMap<(FileId, bool), (Calls, Rc<super::kept::Basis>)>>,
+    calls: RefCell<HashMap<(FileId, bool), Based<Calls>>>,
     /// [`crate::linter::shared::takes_a_name`], once per package: every finding of a rule may plan its load.
-    takes: RefCell<HashMap<String, (bool, Rc<super::kept::Basis>)>>,
+    takes: RefCell<HashMap<String, Based<bool>>>,
 }
 
 /// A file a rule asked for, its text then (`None`: not there), and what the rule read of it.

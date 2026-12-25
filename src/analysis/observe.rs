@@ -1332,18 +1332,25 @@ fn shape(shapes: &mut Vec<Shape>, prefix: &str, suffix: &str) -> usize {
     }
 }
 
-/// Whether some macro cites keys of the shape `prefix⟨key⟩`: one that writes a line and spells the prefix, as `\\@citex`
-/// writes `\\citation{k}` and reads `\\b@k`. It tells a `\\bibitem` from a `\\label` where the document cites nothing.
-fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
-    let prefix: Vec<char> = prefix.chars().collect();
+/// Whether a macro body holds `text` as a word of its own, as `\\csname b@#1\\endcsname` holds `b@`.
+fn spells(body: &[Token], text: &str) -> bool {
     let char_of = |t: &Token| match t.tok {
         Tok::Chr(c, _) => Some(c),
         _ => None,
     };
-    let spells = |body: &[Token]| {
-        body.split(|t| char_of(t).is_none_or(|c| "{}".contains(c)))
-            .any(|word| word.iter().filter_map(char_of).eq(prefix.iter().copied()))
-    };
+    body.split(|t| char_of(t).is_none_or(|c| "{}".contains(c)))
+        .any(|word| word.iter().filter_map(char_of).eq(text.chars()))
+}
+
+/// Whether some macro builds names of the shape `prefix⟨key⟩suffix`: it spells what stands around the key. A name put
+/// together of other parts (`\\OT1/cmr/m/n`, a font's family, series and shape) only holds a word like the key.
+fn built_by_macros(m: &Machine, prefix: &str, suffix: &str) -> bool {
+    m.env.macros().any(|(_, body)| [prefix, suffix].iter().all(|part| part.is_empty() || spells(body, part)))
+}
+
+/// Whether some macro cites keys of the shape `prefix⟨key⟩`: one that writes a line and spells the prefix, as `\\@citex`
+/// writes `\\citation{k}` and reads `\\b@k`. It tells a `\\bibitem` from a `\\label` where the document cites nothing.
+fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
     // `\\write` may be a macro around TeX's own (latex2e-first-aid-for-external-files.ltx)
     let prim = |s: Sym| m.env.peek(s.0).and_then(|b| b.meaning.prim()) == Some(Primitive::Write);
     let around = |s: Sym| {
@@ -1351,7 +1358,7 @@ fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
         mac.is_some_and(|mac| mac.replacement_text.iter().any(|t| t.cs().is_some_and(prim)))
     };
     let write = |t: &Token| t.cs().is_some_and(|s| prim(s) || around(s));
-    m.env.macros().any(|(_, body)| spells(body) && body.iter().any(write))
+    m.env.macros().any(|(_, body)| spells(body, prefix) && body.iter().any(write))
 }
 
 /// Gives a key read back from a file the run wrote to the call that wrote it there: a margin
@@ -1546,19 +1553,16 @@ pub fn relate(m: &mut Machine) {
     };
     // The heads of lines with a key a package named before the body.
     let mut package: crate::fixed::HashSet<&str> = crate::fixed::HashSet::default();
+    let mut built: crate::fixed::HashMap<(String, String), bool> = crate::fixed::HashMap::default();
     for (i, line) in lines.iter().enumerate().filter(citing) {
         let keys = line.keys();
         // A key with a name the run knew before the body (`\l@ngerman`) is a package's, written for itself
-        // (babel's language): the `.aux` or `.bbl` read in the body names an entry. A font's name (`\OT1/cmr/m/n/10`)
-        // spells family, series and shape, no key: a citation of `n` stays one.
-        let known = |name: Sym| {
-            m.out.preamble.as_ref().is_some_and(|start| {
-                start.0.is_defined(name) && !matches!(start.0.meaning(name).prim(), Some(Primitive::FontIdent(_)))
-            })
-        };
-        let named_before = |key: &String| {
-            let mut reads = reads_at.get(&line.span).into_iter().flatten();
-            reads.any(|r| known(r.name) && within(m.name(r.name), std::slice::from_ref(key)).is_some())
+        // (babel's language): the `.aux` or `.bbl` read in the body names an entry.
+        let known = |name: Sym| m.out.preamble.as_ref().is_some_and(|start| start.0.is_defined(name));
+        let mut named_before = |key: &String| {
+            let reads = reads_at.get(&line.span).into_iter().flatten().filter(|r| known(r.name));
+            let mut hits = reads.filter_map(|r| within(m.name(r.name), std::slice::from_ref(key)));
+            hits.any(|(_, p, s)| *built.entry((p, s)).or_insert_with_key(|(p, s)| built_by_macros(m, p, s)))
         };
         // a name built from unknown text shows no shape of a key
         let reads = reads_at.get(&line.span).into_iter().flatten();
