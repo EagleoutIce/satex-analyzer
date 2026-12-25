@@ -1,6 +1,7 @@
 // The look of the pages, measured: at each width and in both colour schemes nothing overflows the page, no two text
 // boxes overlap, the items of a row share their centre and every image drew. Scenario fields: `pages` (paths from the
-// site's root), `rows` ([row selector, item selector], measured on every page that has the row).
+// site's root), `rows` ([row selector, item selector,
+// one line at every width], measured on every page that has the row).
 import { ctx } from '../engine.mjs';
 
 const SIZES = [[360, 740], [768, 1000], [1280, 860], [1920, 1000]];
@@ -46,11 +47,14 @@ function measure(rows, off) {
     const a = boxes[i], b = boxes[j], w = Math.min(a.r, b.r) - Math.max(a.l, b.l), h = Math.min(a.b, b.b) - b.t;
     if (a.e !== b.e && w > 2 && h > .3 * Math.min(a.b - a.t, b.b - b.t) && layer(a.e) === layer(b.e)) out.push(`"${a.s}" (${name(a.e)}) overlaps "${b.s}" (${name(b.e)})`);
   }
-  for (const [row, items] of rows) for (const at of document.querySelectorAll(row)) {
+  for (const [row, items, single] of rows) for (const at of document.querySelectorAll(row)) {
     const set = [...at.querySelectorAll(items)].filter((e) => shown(e) && getComputedStyle(e).position !== 'absolute').map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
     for (const [i, [a, p]] of set.entries()) for (const [b, q] of set.slice(i + 1)) {
       // the same line: they share more than half of the lower one (a wrapped row has several)
-      if (Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) < .5 * Math.min(p.height, q.height)) continue;
+      if (Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) < .5 * Math.min(p.height, q.height)) {
+        if (single) out.push(`${row} wraps: ${name(b)} stands on another line than ${name(a)}`);
+        continue;
+      }
       const d = (q.top + q.bottom - p.top - p.bottom) / 2;
       if (Math.abs(d) > off) out.push(`in ${row}, ${name(b)} sits ${d.toFixed(1)}px off the centre of ${name(a)}`);
     }

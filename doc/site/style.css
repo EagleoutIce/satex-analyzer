@@ -534,6 +534,9 @@ button.small { padding: .05rem .6rem; font-size: .78rem; border-radius: var(--r-
 /* the status keeps room for a few words with an ellipsis; the pills and the time give way first, the time with an ellipsis too */
 /* the status text's slot has a fixed basis: its length never moves the pills; digits keep one width */
 .statusbar .actbox { min-width: min(24ch, 35%); flex: 1 1 24ch; } .statusbar { font-variant-numeric: tabular-nums; } .statusbar .pills { flex: none; } .statusbar .pills > * { flex: none; white-space: nowrap; }
+/* a half-width or phone status bar: the caches are their icon and count, so the status and the run time keep their words */
+@container (max-width: 46rem) { .statusbar { gap: .3rem .5rem; padding-inline: .6rem; } .statusbar #cache-open { font-size: 0; } .statusbar #cache-count { font-size: 12.5px; } }
+@container (max-width: 30rem) { #play-status .st-num:not(.st-left) { display: none; } }
 /* short of room the run's steps and time give way first: what is happening stays readable */
 .statusbar .statdetail { flex: 0 1000 auto; display: flex; min-width: 4ch; } .statusbar .stat-time { min-width: 0; } .statusbar #t-time-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .statusbar .stat-time svg { flex: none; }
 #play-status:has(.st-msg) { display: flex; align-items: center; gap: .5rem; } #play-status .st-msg { overflow: hidden; text-overflow: ellipsis; min-width: 4rem; flex: 1 1 auto; } #play-status button { flex: 0 1 auto; min-width: 3.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -553,7 +556,7 @@ button.small { padding: .05rem .6rem; font-size: .78rem; border-radius: var(--r-
 .stat-pop dt { color: var(--muted); } .stat-pop dd { margin: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .stat-pop dd:empty::before { content: "–"; color: var(--muted); }
 .toast { position: fixed; left: 50%; bottom: calc(var(--bar-h-bottom, 0px) + 1.4rem); transform: translate(-50%, 1rem); opacity: 0; pointer-events: none; z-index: 30; max-width: calc(100% - 32px);
-  background: var(--fg); color: var(--bg); padding: .5rem 1rem; border-radius: 999px; box-shadow: var(--shadow); font-size: .9rem; transition: opacity .2s var(--ease), transform .2s var(--ease); }
+  background: var(--fg); color: var(--bg); padding: .5rem 1rem; border-radius: 1.2rem; overflow-wrap: anywhere; box-shadow: var(--shadow); font-size: .9rem; transition: opacity .2s var(--ease), transform .2s var(--ease); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .toast:has(.toast-undo) { pointer-events: auto; }
 .toast-undo { margin-left: .5rem; font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 999px; padding: 0 .6rem; cursor: pointer; }
@@ -1673,9 +1676,9 @@ button.draw-cat { border: 0; font: inherit; font-size: .68rem; cursor: pointer; 
 :is(.draw-glyph, .draw-alike-glyph).copied { position: relative; }
 :is(.draw-glyph, .draw-alike-glyph).copied::after { content: "copied"; position: absolute; z-index: 3; bottom: 100%; left: 50%; translate: -50% -.15rem; padding: .05rem var(--d-2, .5rem);
   border-radius: 999px; background: var(--accent); color: var(--bg); font: 600 var(--d-tiny, .66rem)/1.3 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
-/* narrow: the search beside the icon buttons, the four dropdowns on one row, tighter rows */
+/* narrow: the search beside the icon buttons where its hint has room, the four dropdowns on one row, tighter rows */
 @media (max-width: 36rem) {
-  .draw-top .search { flex: 1 1 0; order: 0; min-width: 0; }
+  .draw-top .search { flex: 1 1 10rem; order: 0; min-width: 0; }
   .draw-top .draw-filters { flex: 1 1 100%; flex-wrap: nowrap; gap: var(--d-1, .25rem); }
   .draw-top .draw-filters > *, .draw-top .draw-filters .draw-pkg-wrap > #draw-pkgs { flex: 1 1 0; min-width: 0; }
   .draw-top select.dropdown, .draw-top #draw-pkgs { width: 100%; padding: 0 1.3rem 0 .5rem; font-size: .72rem; background-position: calc(100% - .75rem) 55%, calc(100% - .45rem) 55%; }
@@ -2319,8 +2322,11 @@ a.cmd-edit:hover, a.cmd-edit:focus-visible { background: color-mix(in srgb, var(
   .side-tabs { grid-row: 3; grid-column: 1; display: flex; padding: 0; gap: 0; border-top: 1px solid var(--border); background: var(--panel); overflow: hidden; }
   /* every bottom tab alike (the Editor one is no [role=tab]); a wide label with its count takes the room it needs */
   .side-tabs > button, .side-tabs > [role=tab] { flex: 1 1 auto; min-width: 0; justify-content: center; border-radius: 0; padding: .6rem .1rem .5rem; gap: .2rem; font-size: .7rem; }
-  /* the severity pills keep their counts: the word would be cut */
+  /* the severity pills keep their counts: the word would be cut. The pane has no box here, so no container query reaches the bar */
   .statusbar .pill-word { display: none; }
+  .statusbar { gap: .3rem .5rem; } .statusbar #cache-open { font-size: 0; } .statusbar #cache-count { font-size: 12.5px; } #play-status .st-num:not(.st-left) { display: none; }
+  /* a finding's words wrap: beside its place one line would hold the rule's name only */
+  #lsp-diagnostics li:not(.open) .msg { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
   .side-tabs .split-toggle { display: none; }
   .beside .side-tabs [data-panel=play-pdf] { display: inline-flex; }
   .phone-only { display: inline-flex; align-items: center; background: none; border: 0; color: var(--muted); font-weight: 500; position: relative; }
