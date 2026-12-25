@@ -262,6 +262,41 @@ fn a_shared_cache_reports_as_a_cold_run_after_each_kind_of_change() {
     assert_eq!(same(dir, "after-tree", &[]), without);
 }
 
+/// Intuition: a release ships kernels as a cache archive. `cache fetch` takes one only under its
+/// checksum, and a run then reads no `latex.ltx` and reports what a run that built its own reports.
+#[test]
+fn a_fetched_kernel_is_checked_and_spares_the_build() {
+    use sha2::Digest;
+    if !crate::support::installed() {
+        return;
+    }
+    let root = scratch("fetch");
+    let dir = project(&root.join("p"), MAIN);
+    let built = crate::support::own_cache(root.join("built"));
+    let archive = root.join("kernels.bin");
+    let satex = |args: &[&std::ffi::OsStr], cache: &Path| {
+        let mut command = crate::support::satex();
+        command.args(args).env("SATEX_CACHE", cache).current_dir(&root).stdin(Stdio::null()).output().unwrap()
+    };
+    let out = satex(&["cache".as_ref(), "export".as_ref(), archive.as_ref()], &built);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sum: String =
+        sha2::Sha256::digest(std::fs::read(&archive).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
+
+    let fetched = root.join("fetched");
+    let fetch = |sum: &str| {
+        let args = ["cache", "fetch", "--url"].map(std::ffi::OsStr::new);
+        let args = [&args[..], &[archive.as_ref(), "--sha256".as_ref(), sum.as_ref()]].concat();
+        satex(&args, &fetched).status.success()
+    };
+    assert!(!fetch(&"0".repeat(sum.len())), "another checksum");
+    assert!(!fetched.exists(), "nothing is written unverified");
+    assert!(fetch(&sum));
+    let (report, said) = lint(&dir, &fetched, &[]);
+    assert!(!said.contains("building kernel cache"), "{said}");
+    assert_eq!(report, cold(&dir, "fetch-cold", &[]));
+}
+
 /// Intuition: a run that stores only its document grows the directory too, so the size bound
 /// applies there as after a package. Pinned bug: only a stored package pruned, so one stored run
 /// and its checkpoints per document piled up past `limits.cache_size`. What the run uses stays,

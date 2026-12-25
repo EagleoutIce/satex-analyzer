@@ -83,6 +83,7 @@ case "${1:?key, before or after}" in
         ;;
     esac
     [ -s "$now" ] || save=false
+    output "changed=$changed"
     output "save=$save"
     output "state=$(sha "$now" | cut -c1-16)"
     rm -f "$now"

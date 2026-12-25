@@ -371,18 +371,21 @@ impl Roots {
         }
     }
 
-    /// The local path of a stored one. A tag without a root here resolves as a lookup would, to the first TeX root holding the file; none leaves it as written.
+    /// The local path of a stored one. A tag's own root answers first. Where it has no such file, or no root here has
+    /// the tag, it resolves as a lookup would, to the first TeX root holding the file: which root claims a plain tag
+    /// depends on what other trees a machine has (a user's `texmf-var` beside the system's). None leaves it as the tag
+    /// names it, or as written. What a cache read there is compared by content, whichever root served it.
     pub(crate) fn decode(&self, stored: &str) -> String {
         let Some((tag, rest)) = stored.strip_prefix('$').and_then(|s| s.split_once('/')) else {
             return stored.to_string();
         };
-        match self.0.iter().find(|(t, _)| t == tag) {
-            Some((_, root)) => root.join(rest).display().to_string(),
-            None => match self.1.iter().map(|root| root.join(rest)).find(|p| p.exists()) {
-                Some(found) if tag != "PROJECT" => found.display().to_string(),
-                _ => stored.to_string(),
-            },
+        let tagged = self.0.iter().find(|(t, _)| t == tag).map(|(_, root)| root.join(rest));
+        if let Some(at) = tagged.as_ref().filter(|at| tag == "PROJECT" || at.exists()) {
+            return at.display().to_string();
         }
+        let found =
+            (tag != "PROJECT").then(|| self.1.iter().map(|root| root.join(rest)).find(|p| p.exists())).flatten();
+        found.or(tagged).map_or_else(|| stored.to_string(), |p| p.display().to_string())
     }
 }
 
@@ -1615,6 +1618,29 @@ mod tests {
         prune_caches(&dir, Keep { bytes: 0, versions: 2 });
         let there = |files: &[PathBuf]| files.iter().filter(|f| f.exists()).count();
         assert_eq!([&editor, &shell, &old].map(|f| there(f)), [editor.len(), shell.len(), 0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a cache made on one machine names a file by its tree, and which tree has the plain name depends on
+    /// the others there: a user's `texmf-var` takes `TEXMF-VAR` from the system's. Bug pinned: a kernel built without
+    /// one was not used beside one, nor the other way round, though it read the same files.
+    #[test]
+    fn a_stored_path_finds_its_file_under_other_trees() {
+        let dir = scratch("tags");
+        let [user, system] = ["user/texmf-var", "system/texmf-var"].map(|t| dir.join(t));
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("language.dat"), "x").unwrap();
+        let file = system.join("language.dat").display().to_string();
+        let alone = Roots::new(std::slice::from_ref(&system), None, None);
+        let beside = Roots::new(&[user.clone(), system.clone()], None, None);
+        assert_ne!(alone.encode(&file), beside.encode(&file));
+        for (from, to) in [(&alone, &beside), (&beside, &alone)] {
+            assert_eq!(Path::new(&to.decode(&from.encode(&file))), Path::new(&file));
+        }
+        // the user's own file of that name comes first, as a lookup has it
+        std::fs::write(user.join("language.dat"), "y").unwrap();
+        assert_eq!(Path::new(&beside.decode(&alone.encode(&file))), user.join("language.dat"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -57,6 +57,9 @@ inputs:
   cache-dir:
     description: Folder of the caches, relative to the workspace. Empty is a folder in the runner's temporary directory.
     default: ''
+  kernel:
+    description: The interpreted kernel the release ships, fetched when the restored cache has none of this satex build. `auto` takes the one of `scheme-small` where the action installed TeX Live and of the full TeX Live otherwise, `small` or `full` name it, `false` builds the kernel here.
+    default: auto
   working-directory:
     description: Directory of the project.
     default: .
@@ -68,6 +71,9 @@ outputs:
   sarif-dir:
     description: Directory of the SARIF files, with `format` sarif.
     value: ${{ inputs.sarif-dir }}
+  cache-changed:
+    description: "`true` when the run made or changed a cache, `false` when it needed only what it had."
+    value: ${{ steps.cached.outputs.changed }}
 
 runs:
   using: composite
@@ -127,6 +133,20 @@ runs:
         restore-keys: |
           ${{ steps.key.outputs.prefix }}-
           ${{ steps.key.outputs.family }}
+
+    - name: Fetch the shipped kernel
+      if: inputs.cache == 'true' && inputs.kernel != 'false' && steps.install.outputs.version != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        KERNEL: ${{ inputs.kernel }}
+        INSTALLED: ${{ steps.tex.outputs.install }}
+      run: |
+        scheme=$KERNEL
+        if [ "$scheme" = auto ]; then
+          if [ "$INSTALLED" = true ]; then scheme=small; else scheme=full; fi
+        fi
+        satex cache fetch --scheme "$scheme" >/dev/null || echo "satex: no shipped kernel, so it is built here"
 
     - name: Note what the cache holds
       if: inputs.cache == 'true'

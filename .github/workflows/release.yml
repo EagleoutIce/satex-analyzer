@@ -171,9 +171,64 @@ jobs:
             satex-*-${{ matrix.target }}.zip
           if-no-files-found: error
 
+  # The kernel caches `satex cache fetch` downloads, built by the released Linux binary: one archive for each TeX Live
+  # release and installation. A kernel is used only where every file it was built from is the same, so a `latest`
+  # installation updated since builds its own. LuaTeX's is left out: its own file searches are not checked.
+  kernels:
+    name: Kernels of TeX Live ${{ matrix.texlive }} ${{ matrix.scheme }}
+    needs: build
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        texlive: ['2019', '2022', '2025', latest]
+        scheme: [small]
+        image: ['']
+        include:
+          - texlive: latest
+            scheme: full
+            image: texlive/texlive:latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: satex-x86_64-unknown-linux-gnu
+
+      - name: Install TeX Live
+        if: matrix.image == ''
+        uses: TeX-Live/setup-texlive-action@eb78d21f41941476d9121e3a0abcab73265c876f # v4
+        with:
+          version: ${{ matrix.texlive }}
+          packages: scheme-small
+
+      - name: Build and export the kernels
+        shell: bash
+        env:
+          SCHEME: ${{ matrix.scheme }}
+        run: |
+          tar -xzf satex-*-x86_64-unknown-linux-gnu.tar.gz
+          satex=$(echo "$PWD"/satex-*/satex)
+          export SATEX_NO_SETUP=1 XDG_CONFIG_HOME="$PWD/config" SATEX_CACHE="$PWD/built"
+          mkdir job ship
+          printf '%s\n' '\documentclass{article}' '\begin{document}' '\end{document}' > job/main.tex
+          for engine in pdftex xetex; do (cd job && "$satex" lint -f main.tex --set engine="$engine" --fail-on never); done
+          # the kernels alone: the other caches hold this machine's file times
+          cp built/format-*.postcard ship/
+          year=$(tex --version | sed -n '1s/.*TeX Live \([0-9]\{4\}\).*/\1/p')
+          SATEX_CACHE="$PWD/ship" "$satex" cache export "satex-kernels-tl$year-$SCHEME.bin"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: satex-kernels-${{ matrix.texlive }}-${{ matrix.scheme }}
+          path: satex-kernels-*.bin
+          if-no-files-found: error
+
   release:
     name: Publish the release
-    needs: build
+    needs: [build, kernels]
+    # a release without a kernel archive is complete: such a run builds its kernel
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # the release's files, then the dispatch of the bench and site workflows
@@ -307,7 +362,8 @@ jobs:
   crate:
     name: Publish to crates.io
     needs: [release, crate-check]
-    if: ${{ (github.event_name == 'push' || inputs.publish) && !contains(inputs.tag || github.ref_name, '-') }}
+    # by the results: a failed kernel job two needs back would skip it otherwise
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.crate-check.result == 'success' && (github.event_name == 'push' || inputs.publish) && !contains(inputs.tag || github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # its protection rules (repository settings) say who and which refs may publish

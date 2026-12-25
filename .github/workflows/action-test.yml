@@ -94,5 +94,36 @@ jobs:
           test "${{ steps.sarif.outcome }}" = success
           jq -e '[.runs[].results[]] | length >= 2' tests/fixtures/action/satex-sarif/satex-1.sarif
 
-      - name: Cache was keyed and saved
-        run: ls "$RUNNER_TEMP/satex-cache" | head
+      # An unchanged project needs nothing new the second time, and reports what a run without caches reports.
+      - name: SARIF with caches
+        id: first
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/dl/satex
+          working-directory: tests/fixtures/action
+          format: sarif
+          sarif-dir: first-sarif
+          fail-on: never
+          cache-dir: ${{ runner.temp }}/own-cache
+          cache-restore: 'false'
+      - name: SARIF again
+        id: second
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/dl/satex
+          working-directory: tests/fixtures/action
+          format: sarif
+          sarif-dir: second-sarif
+          fail-on: never
+          cache-dir: ${{ runner.temp }}/own-cache
+          cache-restore: 'false'
+          cache-save: 'false'
+      - name: Assert nothing new was built and the findings are those of a run without caches
+        working-directory: tests/fixtures/action
+        run: |
+          test "${{ steps.first.outputs.cache-changed }}" = true
+          test "${{ steps.second.outputs.cache-changed }}" = false
+          SATEX_CACHE="$RUNNER_TEMP/empty-cache" satex lint --format sarif --fail-on never > "$RUNNER_TEMP/cold.sarif"
+          for f in first-sarif second-sarif; do
+            diff <(jq -S '[.runs[].results[]]' "$RUNNER_TEMP/cold.sarif") <(jq -S '[.runs[].results[]]' "$f/satex-1.sarif")
+          done
