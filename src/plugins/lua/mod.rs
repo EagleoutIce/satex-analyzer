@@ -88,7 +88,13 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 return;
             }
             match run::chunk(m, &code, span) {
-                Some(tokens) => put_back(m, tokens),
+                Some((tokens, unknown)) => {
+                    if unknown {
+                        m.note_gap("lua-output", by, span);
+                        may_print(m, &run::Code::Chunk(&code), span);
+                    }
+                    put_back(m, tokens);
+                }
                 None => {
                     unfinished(m, &code, span, 0);
                     may_have_run(m, by, &run::Code::Chunk(&code), span);
@@ -394,6 +400,21 @@ fn may_have_run(m: &mut Machine, by: Sym, code: &run::Code, span: Span) -> Rc<re
         m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Unknown), true);
     }
     m.lua_may_have_set(&reached.sets, by, span);
+    stands_for(m, &reached, span);
+    if reached.moves {
+        m.change_directory(by, span);
+    }
+    reached
+}
+
+/// Lua `code` ran to its end and printed the text of an unknown value: that may be any of the texts it may print.
+fn may_print(m: &mut Machine, code: &run::Code, span: Span) {
+    let reached = run::reached(m, code, &[]);
+    stands_for(m, &reached, span);
+}
+
+/// The unknown text at `span` may be any of the texts and names of `reached`.
+fn stands_for(m: &mut Machine, reached: &reach::Reached, span: Span) {
     let mut texts = Vec::new();
     for text in &reached.texts {
         // Read with the catcodes in force, or with LaTeX's, as packages print.
@@ -409,10 +430,6 @@ fn may_have_run(m: &mut Machine, by: Sym, code: &run::Code, span: Span) -> Rc<re
         }
     }
     m.may_stand_for(span, texts);
-    if reached.moves {
-        m.change_directory(by, span);
-    }
-    reached
 }
 
 /// The name that holds what `\latelua` may have printed: LuaTeX reads it before the output of the next Lua that prints.
@@ -631,7 +648,15 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
     // A run that stops may leave another function under the number.
     let origin = id.and_then(|id| run::origin(m, id, bytecode));
     match id.and_then(|id| run::function(m, id, bytecode, span)) {
-        Some(tokens) => put_back(m, tokens),
+        Some((tokens, unknown)) => {
+            if unknown {
+                m.note_gap("lua-function", by, span);
+                if let Some(origin) = &origin {
+                    may_print(m, &run::Code::Function(origin), span);
+                }
+            }
+            put_back(m, tokens);
+        }
         None => {
             if let Some(origin) = &origin {
                 may_have_run(m, by, &run::Code::Function(origin), span);
@@ -663,6 +688,17 @@ fn block_end(tokens: &[String], at: usize) -> Option<usize> {
     None
 }
 
+/// The text of the `nth` function of `text`, from 1. Not its name, which it does not set, nor the rest of its lines:
+/// `register('name', function() … end)` runs none of the call around it.
+fn function_text(text: &str, nth: usize) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let (at, tokens): (Vec<usize>, Vec<String>) = lex_at(&chars).into_iter().unzip();
+    let start = (0..tokens.len()).filter(|&k| tokens[k] == "function").nth(nth.checked_sub(1)?)?;
+    let end = block_end(&tokens, start)?;
+    let open = (start..end).find(|&k| tokens[k] == "(")?;
+    Some(format!("function{}end", chars[at[open]..at[end]].iter().collect::<String>()))
+}
+
 /// The string a `require "x"` or `require("x")` names.
 fn argument(tokens: &[String], at: usize) -> Option<String> {
     let token = tokens.get(at)?;
@@ -680,16 +716,21 @@ fn argument(tokens: &[String], at: usize) -> Option<String> {
 /// value behind a `"`, and punctuation. Comments are dropped (Lua manual § 3.1).
 pub fn lex(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
+    lex_at(&chars).into_iter().map(|(_, token)| token).collect()
+}
+
+/// The tokens of [`lex`], each with where it starts.
+fn lex_at(chars: &[char]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < chars.len() {
-        let c = chars[at];
+        let (c, from) = (chars[at], at);
         if c.is_whitespace() {
             at += 1;
         } else if c == '-' && chars.get(at + 1) == Some(&'-') {
             at += 2;
-            match long_bracket(&chars, at) {
-                Some(level) => at = skip_long(&chars, at, level),
+            match long_bracket(chars, at) {
+                Some(level) => at = skip_long(chars, at, level),
                 None => {
                     while at < chars.len() && chars[at] != '\n' {
                         at += 1;
@@ -714,31 +755,30 @@ pub fn lex(text: &str) -> Vec<String> {
                 at += 1;
             }
             at += 1;
-            out.push(s);
-        } else if let Some(level) = long_bracket(&chars, at) {
+            out.push((from, s));
+        } else if let Some(level) = long_bracket(chars, at) {
             let start = at + level + 2;
-            let end = skip_long(&chars, at, level);
+            let end = skip_long(chars, at, level);
             let stop = end.saturating_sub(level + 2).max(start);
             // A newline right after the opening bracket is not part of the
             // string (Lua manual § 3.1).
             let start = if chars.get(start) == Some(&'\n') { start + 1 } else { start };
             let body: String = chars[start.min(stop)..stop].iter().collect();
-            out.push(format!("\"{body}"));
+            out.push((from, format!("\"{body}")));
             at = end;
         } else if c.is_alphanumeric() || c == '_' {
-            let start = at;
             while at < chars.len() && (chars[at].is_alphanumeric() || chars[at] == '_') {
                 at += 1;
             }
-            out.push(chars[start..at].iter().collect());
+            out.push((from, chars[from..at].iter().collect()));
         } else if c == '.' && chars.get(at + 1) == Some(&'.') {
-            out.push("..".into());
+            out.push((from, "..".into()));
             at += 2;
         } else if c == '=' && chars.get(at + 1) == Some(&'=') {
-            out.push("==".into());
+            out.push((from, "==".into()));
             at += 2;
         } else {
-            out.push(c.to_string());
+            out.push((from, c.to_string()));
             at += 1;
         }
     }
@@ -773,6 +813,16 @@ fn skip_long(chars: &[char], at: usize, level: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: code beside a function in its lines, such as the call that registers it, does not run with it.
+    #[test]
+    fn the_text_of_a_function_is_its_own() {
+        let text = "register('a', function(x)\n  f(function() end)\nend, 'global')\nfunction b.c() g() end";
+        let of = |nth| function_text(text, nth).unwrap_or_default();
+        assert_eq!(of(1), "function(x)\n  f(function() end)\nend");
+        assert_eq!((of(2).as_str(), of(3).as_str()), ("function() end", "function() g() end"));
+        assert_eq!(function_text(text, 0), None);
+    }
 
     #[test]
     fn reads_what_a_chunk_loads_and_defines() {

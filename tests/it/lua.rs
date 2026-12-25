@@ -733,6 +733,88 @@ fn luaotfloads_callbacks_are_not_known() {
     assert!(defined(&analysis, "free"));
 }
 
+/// Intuition: a value satex does not know is still printed, and all around it is known. Printing one ended the whole
+/// chunk, so what it printed before and set after was lost too (LaTeX's kernel prints the creation date).
+#[test]
+fn a_printed_unknown_value_is_unknown_text_and_the_chunk_goes_on() {
+    let prints = ["tex.sprint(s)", "tex.print(s)", "tex.write(s)", "tex.cprint(12, s)", "tex.sprint({'a', s})"];
+    for print in prints {
+        let analysis = primitives(&format!(
+            r"\directlua{{local s = os.clock() .. '' tex.sprint('\string\\def\string\\before{{}}\string\\def\string\\text{{') {print} tex.sprint('}}') n = 1}}
+\ifnum\directlua{{tex.print(n)}}=1 \def\after{{}}\fi"
+        ));
+        assert!(defined(&analysis, "before") && defined(&analysis, "after"), "{print}");
+        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"), "{print}: a gap is told");
+    }
+    // The text may be any the chunk may print.
+    let analysis = primitives(r"\directlua{local s = os.clock() .. '\string\\def\string\\made{}' tex.sprint(s)}");
+    assert!(!undefined(&analysis, "made"));
+}
+
+/// Intuition: a function that stops may have done what its own text does. The call that registered it ran long ago.
+/// Pins `\__tl_analysis_a_type:w`: once expl3.lua's function for `\Ucharcat` stopped, its first line
+/// `luacmd('tex_Ucharcat:D', function()` counted as run, so the command had no known meaning and every register
+/// `luacmd` may set no known value. LuaLaTeX's kernel then forked until `limits.format_line_steps`.
+#[test]
+fn a_stopped_function_did_not_run_the_call_that_registered_it() {
+    let dir = crate::support::scratch_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/it-lua-registered"),
+    );
+    let module = "local function register(name, f)\n  tex.setcount('global', next_free(), 3)\n  token.set_lua(name, 5)\n  \
+                  lua.get_functions_table()[5] = f\nend\nregister('stops', function()\n  if type(os.clock()) == 'number' then tex.count[8] = 4 end\nend)\n";
+    std::fs::write(dir.join("registers.lua"), module).unwrap();
+    let source = r"\catcode`\{=1 \catcode`\}=2 \directlua{function next_free() return 7 end require('registers')}
+\count7=1 \count8=1 \stops \ifnum\count7=1 \def\kept{}\fi \ifnum\count8=1 \def\same{}\fi";
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, source).unwrap();
+    let cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&path), &cfg);
+    let meaning = analysis.env.meaning(analysis.interner.lookup("stops").expect("named"));
+    assert!(matches!(meaning, satex::engine::tex::Meaning::Primitive(_)), "{meaning:?}");
+    assert!(defined(&analysis, "kept"), "the stopped function sets register 8 at most");
+    assert!(!defined(&analysis, "same"), "it may have set that");
+}
+
+/// Intuition: `tex.cprint` gives each character the category it is told, so 13 makes active ones, and a table's strings
+/// and tokens come in the table's order. Values of LuaTeX 1.24. Pins: 13 stopped the chunk, as the number 13 is another
+/// command in `token.new`, and a table's tokens came before its strings.
+#[test]
+fn printed_characters_have_the_category_and_the_order_told() {
+    let analysis = primitives(
+        r"\def\b{\directlua{tex.cprint(13, '\string~')}}\catcode`\~=13 \def~{\def\active{}}\b
+\def\c{\directlua{if token.create(126).active then tex.sprint('\string\\def\string\\created{}') end}}\c
+\edef\d{\directlua{tex.sprint({'a', token.create('relax'), 'b'})}}",
+    );
+    assert!(defined(&analysis, "active") && defined(&analysis, "created"));
+    assert_eq!(crate::support::body(&analysis, "d"), r"a\relax b");
+}
+
+/// Intuition: `token.new(n, token.command_id'lua_call')` is a call of Lua function `n` without a name, which LaTeX's
+/// `tuenc.def` puts back. Pins: a command that is no character stopped the chunk.
+#[test]
+fn a_token_of_a_lua_function_calls_it() {
+    let analysis = primitives(
+        r"\directlua{lua.get_functions_table()[7] = function() tex.sprint('\string\\def\string\\seven{}') end
+local t = token.new(7, token.command_id'lua_call') token.put_next(t)
+if t.csname == nil then token.set_macro('nameless', '') end}",
+    );
+    assert!(defined(&analysis, "seven") && defined(&analysis, "nameless"));
+}
+
+/// Intuition: LuaHBTeX has HarfBuzz built in and LuaTeX does not, and `fmtutil.cnf` tells which makes the format. Pins
+/// `pcall(require, 'luaharfbuzz')`, which stopped the kernel's chunk that names the engine.
+#[test]
+fn the_format_tells_whether_harfbuzz_is_there() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = analyze_latex(
+        "% !TeX program = lualatex\n\\documentclass{article}\n\\ExplSyntaxOn\\str_if_eq:VnT\\c_sys_engine_exec_str{luahbtex}{\\gdef\\hb{}}\
+\\ExplSyntaxOff\n\\begin{document}\n\\directlua{if pcall(require, 'luaharfbuzz') then tex.print('\\string\\\\gdef\\string\\\\module{}') end}\\end{document}\n",
+    );
+    assert!(defined(&analysis, "hb") && defined(&analysis, "module"));
+}
+
 /// More tests of unknown values than `lua.outcomes` runs can follow: the result is unknown,
 /// as before, never the text of some of the outcomes.
 #[test]

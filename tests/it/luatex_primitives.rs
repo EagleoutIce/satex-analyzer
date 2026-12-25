@@ -143,6 +143,19 @@ fn what_lua_told_the_engine_is_kept() {
         ("", r#"\directlua{tex.sprint(callback.register("wrapup_run", nil))}"#, "69"),
         ("", r#"\directlua{tex.sprint(select(2, callback.register("x", nil)))}"#, "No such callback exists."),
         (r"\directlua{tex.hsize = 65536}", r"\the\hsize", "1.0pt"),
+        // A callback that names the job as satex does changes nothing, so the chunk goes on.
+        (
+            r#"\directlua{callback.register("process_jobname", function(n) return n end) tex.count[7]=5}"#,
+            r"\the\count7",
+            "5",
+        ),
+        // The value is the parameter's, not the name's.
+        (
+            r#"\outputmode=1 \let\outputmode\undefined \directlua{tex.enableprimitives("", {"outputmode"})}"#,
+            r"\the\outputmode",
+            "1",
+        ),
+        (r#"\directlua{tex.enableprimitives("my", {"outputmode"})}\outputmode=1 "#, r"\the\myoutputmode", "1"),
         (r"", r#"\directlua{lua.setbytecode(9, function() tex.sprint("b") end) lua.bytecode[9]()}"#, "b"),
     ]);
 }

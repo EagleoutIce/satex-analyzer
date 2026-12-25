@@ -60,6 +60,20 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// LuaTeX's INITEX knows TeX's primitives and `\directlua`; the files of a format enable the rest (LuaTeX manual,
+    /// "tex.enableprimitives"). Known from the start, latex.ltx enabled none, and the names luatexconfig.tex takes away
+    /// after its use of them, `\outputmode` one, stayed away. Values stay with the names.
+    fn hide_luatex_primitives(&mut self) {
+        use crate::engine::builtins::{luatex_set, primitive_names};
+        let names = primitive_names(self.out.plugins.engine).keys();
+        for name in names.filter(|name| matches!(luatex_set(name), "etex" | "luatex")) {
+            let sym = self.intern(name);
+            if let Some(binding) = self.env.slot(sym).cloned() {
+                self.env.set(sym, Binding { meaning: Meaning::Undefined, ..binding }, true);
+            }
+        }
+    }
+
     /// tex.web § 241: `\year`, `\month`, `\day` and `\time` are set from the clock, which
     /// `\today` prints. `clock: unknown` leaves them unknown: a document may not rely on the
     /// date it is compiled at. Installed again once the format is in place: the kernel's clock
@@ -485,6 +499,9 @@ impl<'a> Machine<'a> {
                 let bytes = crate::project::overlay::read_bytes(&path).ok()?;
                 Some((path.display().to_string(), crate::engine::source::decode(&bytes)))
             });
+        if driver.is_some() && self.out.plugins.engine.has_luatex() {
+            self.hide_luatex_primitives();
+        }
         let below = self.input.len();
         let source_name = source.display().to_string();
         let (first, opening) = driver.as_ref().map_or((&source_name, &text), |(path, text)| (path, text));

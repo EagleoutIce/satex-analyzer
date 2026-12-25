@@ -582,7 +582,7 @@ impl Source {
                 _ => handed.then_some(Set::Register(kind, None)),
             };
         }
-        if let Some(name) = field.strip_prefix("set").or(Some("toks").filter(|_| field == "scantoks")) {
+        if let Some(name) = field.strip_prefix("set").or((field == "scantoks").then_some("toks")) {
             let codes = |table| Some(Set::Codes(table));
             match name {
                 "catcode" => return codes(None),
@@ -656,7 +656,7 @@ fn assigned(t: &[String], k: usize, writes: &mut Vec<(usize, Target)>) {
             None => Target::Name { at: start, kept },
             Some(last) => {
                 let literal = if t[last] == "[" { end == last + 3 } else { true };
-                let key = at(t, last + 1).strip_prefix('"').or(Some(at(t, last + 1)).filter(|_| t[last] != "["));
+                let key = at(t, last + 1).strip_prefix('"').or((t[last] != "[").then_some(at(t, last + 1)));
                 // `t[#t + 1] = …`
                 let appends = t[last] == "["
                     && at(t, last + 1) == "#"
@@ -690,6 +690,9 @@ fn bind_loop(t: &[String], k: usize, binds: &mut HashMap<String, Vec<Bind>>) {
     }
 }
 
+/// The places of an expression, whether they are all, the outermost open one it leads back to and the fields followed.
+type Partial = (Vec<Place>, bool, usize, usize);
+
 /// What tables an expression gives, over all the sources: every value a name is given, in no order.
 struct Tables<'s> {
     sources: &'s [(String, Rc<Source>)],
@@ -698,7 +701,7 @@ struct Tables<'s> {
     known: HashMap<(usize, usize), (Vec<Place>, bool)>,
     /// Those of expressions that lead back to one still read, with the outermost such and the fields followed there: they
     /// hold while it is read.
-    partial: HashMap<(usize, usize), (Vec<Place>, bool, usize, usize)>,
+    partial: HashMap<(usize, usize), Partial>,
     /// The expressions being read: how deep, and the fields followed on the way there.
     open: HashMap<(usize, usize), (usize, usize)>,
     /// The outermost open expression the present one leads back to.
@@ -1057,12 +1060,11 @@ pub(super) fn reached(
         let source = &sources[s].1;
         let bodies = if runs { vec![range.clone()] } else { bodies(&source.tokens, range) };
         for body in bodies {
-            for w in source.writes.partition_point(|(at, _)| *at < body.start)..source.writes.len() {
-                if source.writes[w].0 >= body.end {
-                    break;
-                }
+            let from = source.writes.partition_point(|(at, _)| *at < body.start);
+            let inside = source.writes.iter().enumerate().skip(from).take_while(|(_, (at, _))| *at < body.end);
+            for (w, (_, text)) in inside {
                 if wrote.insert((s, w)) {
-                    out.writes.extend(written(&mut tables, s, &source.writes[w].1));
+                    out.writes.extend(written(&mut tables, s, text));
                 }
             }
         }
@@ -1159,6 +1161,23 @@ mod tests {
         assert_eq!(of(&["go()", definer]).defines.into_iter().collect::<Vec<_>>(), ["a"]);
     }
 
+    /// Intuition: a value ends with its expression, not at the next keyword. Pins expl3.lua, where the calls behind
+    /// `local cprint = tex.cprint` counted as its value: a function that printed with `cprint` had made half of expl3's
+    /// names anew.
+    #[test]
+    fn a_value_ends_where_the_next_statement_begins() {
+        let file = r#"local cprint = tex.cprint
+            tex.count[1] = 2
+            local made = f 'x' .. g { 1 }
+            tex.count[2] = 2"#;
+        for text in ["cprint(12, 'b')", "print(made)"] {
+            let found = of(&[text, file]);
+            assert!(found.sets.is_empty(), "{text}: {:?}", found.sets);
+        }
+        let t = lex("x = f 'x' .. g { 1 } h()");
+        assert_eq!(at(&t, value_end(&t, 2)), "h");
+    }
+
     #[test]
     fn what_lua_sets_through_tex() {
         let named = |name: &str| Some(Key::Name(name.into()));
@@ -1197,7 +1216,6 @@ mod tests {
         let one = |name: &str, kept| vec![(name.to_string(), kept)];
         for (text, name) in [
             ("n = 1", "n"),
-            ("n, t.v = 1, 2", "n"),
             ("function n() end", "n"),
             ("_G.n = 1", "n"),
             ("_G['n'] = 1", "n"),
@@ -1213,6 +1231,7 @@ mod tests {
         }
         assert_eq!(globals("c = c or {}"), one("c", true), "a set value stays");
         assert_eq!(globals("t.v.w = 1"), one("t", true), "a table that is there stays");
+        assert_eq!(globals("n, t.v = 1, 2"), [one("n", false), one("t", true)].concat(), "each of a list");
         for text in [
             "local x = pcall(require, 'm') f(module.name, y) local function g(module, z) end",
             "if n == 1 then end",

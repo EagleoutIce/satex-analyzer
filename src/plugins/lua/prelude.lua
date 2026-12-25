@@ -95,6 +95,8 @@ dofile = function(name)
   return within(file, f)
 end
 
+-- LuaHBTeX holds its HarfBuzz as a loaded module, LuaTeX has none.
+local harfbuzz = { luaharfbuzz = true, luaharfbuzzsubset = true }
 -- Lua manual § 6.3, with satex's resolver as the file searcher.
 package = { loaded = {}, preload = {}, path = "", cpath = "", config = "/\n;\n?\n!\n-\n",
   searchpath = function() unknown() end, loadlib = function() unknown() end }
@@ -105,10 +107,12 @@ package.searchers = {
     return "\n\tno field package.preload['" .. name .. "']"
   end,
   function(name)
+    if harfbuzz[name] then return "\n\tno module '" .. name .. "'" end
     local f, path, file = satex.searcher(name)
     return function(...) return within(file, f, ...) end, path
   end,
 }
+setmetatable(package.loaded, { __index = function(_, name) if harfbuzz[name] then return _G[name] end end })
 local starts = {}
 function require(name)
   local loaded = package.loaded
@@ -191,6 +195,7 @@ lfs = partly({
   isfile = function(p) return libs.lfs.attributes(p, "mode") == "file" end,
   isdir = function(p) return libs.lfs.attributes(p, "mode") == "directory" end,
 }, "lfs")
+pdf = partly({ getcreationdate = libs.pdf.getcreationdate }, "pdf")
 md5 = partly({ sum = libs.md5.sum }, "md5")
 unicode = { utf8 = partly({ char = utf8.char }), ascii = partly(), latin1 = partly(), grapheme = partly() }
 -- Status values are unknown; its functions fail.
@@ -210,6 +215,12 @@ for _, n in ipairs {
   "input_level_string", "page_order_index",
 } do harmless[n] = true end
 local registered, numbers = {}, inverse("callback.register")
+-- `process_jobname`: whether `f` names the job as satex's `\jobname` does, as lualatexquotejobname.lua's quotes do.
+local function same_job(f)
+  local raw, shown = libs.callback.jobname()
+  local ok, name = rawpcall(f, raw)
+  return ok and not is_unknown(name) and name == shown
+end
 callback = partly({
   register = function(name, f)
     local number = numbers[name]
@@ -220,7 +231,7 @@ callback = partly({
     if ty ~= "function" and f then unknown() end
     registered[name] = f
     if ty == "function" then satex.note("callback", name) end
-    if not harmless[name] then unknown() end
+    if not harmless[name] and not (name == "process_jobname" and ty == "function" and same_job(f)) then unknown() end
     return number
   end,
   find = function(name) return registered[name] end,
@@ -313,7 +324,6 @@ for _, n in ipairs { "mkdir", "mkdirp", "rmdir", "touch", "link" } do lfs[n] = c
 
 -- Every other library LuaTeX has, with what satex lacks of it; LuaHBTeX's
 -- HarfBuzz only when the engine is known to be LuaHBTeX (below).
-local harfbuzz = { luaharfbuzz = true, luaharfbuzzsubset = true }
 for name, ty in pairs(globals) do
   if rawget(_G, name) == nil and not harfbuzz[name] then
     if ty == "table" then _G[name] = partly({}, name) else _G[name] = lacking(ty) end

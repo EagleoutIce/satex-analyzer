@@ -14,11 +14,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mlua::{
-    AnyUserData, IntoLuaMulti, Lua as State, LuaOptions, MetaMethod, MultiValue, StdLib, Table, UserData,
+    AnyUserData, IntoLua, IntoLuaMulti, Lua as State, LuaOptions, MetaMethod, MultiValue, StdLib, Table, UserData,
     UserDataMethods, Value as LV,
 };
 
-use crate::analysis::machine::Machine;
+use crate::analysis::machine::{Machine, Unk};
 use crate::engine::builtins::{LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Tok, Token};
 use crate::engine::value::Value;
@@ -548,6 +548,8 @@ impl<'r, 'a> Run<'r, 'a> {
 enum Pending {
     Print(Print),
     Tokens(Vec<Token>),
+    /// The text of an unknown value.
+    Unknown,
 }
 
 type Op = for<'r, 'a> fn(&RefCell<Run<'r, 'a>>, &State, MultiValue) -> R<MultiValue>;
@@ -603,11 +605,13 @@ const OPS: &[(&str, Op)] = &[
     ("tex.extraprimitives", extra_primitives),
     ("kpse.find_file", find_file),
     ("os.date", os_date),
+    ("pdf.getcreationdate", creation_date),
     ("status.luatex_engine", luatex_engine),
     ("status.ini_version", ini_version),
     ("status.shell_escape", shell_escape),
     ("status.safer_option", safer_option),
     ("status.filename", filename),
+    ("callback.jobname", job_name),
     ("lfs.attributes", attributes),
     ("md5.sum", md5_sum),
 ];
@@ -899,6 +903,9 @@ fn lines(lua: &State, path: &str, from: usize, to: usize) -> Option<String> {
     Some(text.lines().skip(from.saturating_sub(1)).take((to + 1).saturating_sub(from)).collect::<Vec<_>>().join("\n"))
 }
 
+/// What a run puts into the input, and whether the text of an unknown value stands in it.
+pub(super) type Printed = (Vec<Token>, bool);
+
 /// Runs `work` with the libraries acting on `m`: the tokens it puts into the input, or `None` if it did not finish or met
 /// an unknown.
 fn enter(
@@ -908,7 +915,7 @@ fn enter(
     text: Option<String>,
     origin: Option<Origin>,
     work: impl Fn(&State) -> R<()>,
-) -> Option<Vec<Token>> {
+) -> Option<Printed> {
     let starts = m.lua.depth < m.cfg.lua.depth && m.cfg.lua.run;
     let lua = state(m)?;
     let outer = m.lua.depth == 0;
@@ -1156,15 +1163,10 @@ fn enter(
             && let Some(file) = source_text(&lua, path)
         {
             let (from, to) = *span;
-            // From where the body stopped; on its first line, past the
-            // `function` that starts it, not the call it is handed to.
+            // From where the body stopped.
             let line = stopped_at(&trace, path).clamp(from, to.max(from));
-            let mut own = lines(&lua, path, line, to).unwrap_or_default();
-            if line == from
-                && let Some(at) = own.find("function")
-            {
-                own.drain(..at + "function".len());
-            }
+            let whole = texts[0].0.clone().filter(|_| line == from);
+            let own = whole.or_else(|| lines(&lua, path, line, to)).unwrap_or_default();
             super::undefine(m, &file, &own);
         }
         for (text, line) in &texts {
@@ -1200,12 +1202,17 @@ fn enter(
     if failed {
         return None;
     }
-    let spell = |m: &mut Machine, out: Vec<Pending>| {
+    let mut unknown = false;
+    let mut spell = |m: &mut Machine, out: Vec<Pending>| {
         let mut tokens = Vec::new();
         for pending in out {
             match pending {
                 Pending::Print(print) => tokens.extend(super::print_tokens(m, &print, span)),
                 Pending::Tokens(t) => tokens.extend(t),
+                Pending::Unknown => {
+                    unknown = true;
+                    tokens.push(m.unknown_text(Unk::Any, span));
+                }
             }
         }
         tokens
@@ -1222,7 +1229,7 @@ fn enter(
             .collect();
         tokens.push(m.one_of(texts, span));
     }
-    Some(tokens)
+    Some((tokens, unknown))
 }
 
 /// Makes what `writes` name unknown for this path. `false`: this state is no path's from here on.
@@ -1254,7 +1261,7 @@ pub(super) fn may_have_written(m: &mut Machine, writes: &Taint) {
 }
 
 /// Runs a `\directlua` chunk.
-pub(super) fn chunk(m: &mut Machine, code: &str, span: Span) -> Option<Vec<Token>> {
+pub(super) fn chunk(m: &mut Machine, code: &str, span: Span) -> Option<Printed> {
     // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
     let what = What::Chunk(code.to_string());
@@ -1302,12 +1309,15 @@ pub(super) fn origin(m: &mut Machine, id: i64, bytecode: bool) -> Option<Origin>
 /// command `token.set_lua` made does, with `id` as its argument.
 ///
 /// An empty slot of the table calls nothing; one of `lua.bytecode` ends LuaTeX.
-pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> Option<Vec<Token>> {
+pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> Option<Printed> {
     // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
-    // What the function may assign when it stops: its own lines.
+    // What the function may assign when it stops: its own text, else its lines.
     let origin = origin(m, id, bytecode);
-    let text = origin.as_ref().and_then(|o| lines(m.lua.state.as_ref()?, &o.file, o.lines.0, o.lines.1));
+    let text = origin.as_ref().and_then(|o| {
+        let lua = m.lua.state.as_ref()?;
+        super::function_text(&source_text(lua, &o.file)?, o.nth).or_else(|| lines(lua, &o.file, o.lines.0, o.lines.1))
+    });
     let what = What::Function(id, bytecode);
     enter(m, span, what.clone(), text, origin, |lua| what.run(lua))
 }
@@ -1572,6 +1582,14 @@ fn known<T>(lua: &State, v: Option<T>) -> R<T> {
     }
 }
 
+/// `v`, or the unknown value: the run goes on, and ends only where it looks at it.
+fn value<T: IntoLua>(lua: &State, v: Option<T>) -> R<MultiValue> {
+    match v {
+        Some(v) => ret(lua, v.into_lua(lua)?),
+        None => ret(lua, marker(lua)?),
+    }
+}
+
 fn token_value(lua: &State, t: Token) -> R<LV> {
     Ok(LV::UserData(lua.create_userdata(LTok(t))?))
 }
@@ -1596,6 +1614,12 @@ fn plain_catcode(lua: &State, cat: i64) -> R<Catcode> {
         | None => unknown(lua),
         Some(cat) => Ok(cat),
     }
+}
+
+/// The category of a character TeX reads: an active one too, whose number is another command's
+/// (LuaTeX: `token.create(126)` and `tex.cprint(13, "~")` give the active `~`).
+fn read_catcode(lua: &State, cat: i64) -> R<Catcode> {
+    if cat == Catcode::Active as i64 { Ok(Catcode::Active) } else { plain_catcode(lua, cat) }
 }
 
 /// The flags after a definition's operands: `"global"`, `"protected"`, …
@@ -1695,7 +1719,7 @@ fn field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R
     match key.as_str() {
         "csname" => {
             let cs = match t.tok {
-                Tok::Cs(sym) => Some(m.name(sym).to_string()),
+                Tok::Cs(sym) => Some(m.name(sym).to_string()).filter(|name| !name.starts_with(ANONYMOUS)),
                 Tok::Chr(c, Catcode::Active) => Some(c.to_string()),
                 _ => None,
             };
@@ -1767,12 +1791,12 @@ fn text_value(m: &mut Machine, lua: &State, body: &[Token]) -> R<MultiValue> {
 
 fn scan_int<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let n = run.borrow_mut().m.scan_int();
-    ret(lua, known(lua, n)?)
+    value(lua, n)
 }
 
 fn scan_dimen<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let n = run.borrow_mut().m.scan_dimen();
-    ret(lua, known(lua, n)?)
+    value(lua, n)
 }
 
 fn scan_keyword<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
@@ -1859,20 +1883,35 @@ fn capture<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, ())
 }
 
-/// `token.new(code, cmd)`: a character token of the category `cmd`.
+/// `token.new(code, cmd)`: a token of the command `cmd`.
 fn new_token<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let (n, cmd) = (int(lua, &arg(&args, 0))?, int(lua, &arg(&args, 1))?);
+    let tok = of_command(&mut run.borrow_mut(), lua, n, cmd)?;
     let span = run.borrow().span;
-    if let (true, Ok(id)) = (cmd == command("lua_call"), u32::try_from(n)) {
-        let mut run = run.borrow_mut();
-        let sym = run.m.intern(&format!("{ANONYMOUS}luatoken.lua_call.{id}"));
-        let meaning = Meaning::Primitive(Primitive::LuaCall { id, protected: false });
-        run.m.env.set(sym, crate::engine::env::Binding::builtin(meaning), true);
-        return ret(lua, token_value(lua, Token::new(Tok::Cs(sym), span))?);
+    ret(lua, token_value(lua, Token::new(tok, span))?)
+}
+
+/// The token of the command `cmd` with the code `n`: a character, or a constant or Lua function without a name.
+fn of_command(run: &mut Run, lua: &State, n: i64, cmd: i64) -> R<Tok> {
+    let name = usize::try_from(cmd).ok().and_then(|cmd| COMMANDS.get(cmd)).copied().unwrap_or_default();
+    let (meaning, value) = match name {
+        "char_given" | "math_given" => {
+            let kind = if name == "char_given" { RegKind::Char } else { RegKind::MathChar };
+            let Ok(index) = u16::try_from(n) else { return unknown(lua) };
+            (Meaning::Register(kind, index), Some(Value::Int(n)))
+        }
+        "lua_call" | "lua_expandable_call" => {
+            let Ok(id) = u32::try_from(n) else { return unknown(lua) };
+            (Meaning::Primitive(Primitive::LuaCall { id, protected: name == "lua_call" }), None)
+        }
+        _ => return Ok(Tok::Chr(char_of(lua, n)?, plain_catcode(lua, cmd)?)),
+    };
+    let sym = run.m.intern(&format!("{ANONYMOUS}luatoken.{name}.{n}"));
+    run.m.env.set(sym, crate::engine::env::Binding::builtin(meaning), true);
+    if let Some(value) = value {
+        run.m.env.set_value(sym, value, true);
     }
-    let c = char_of(lua, n)?;
-    let cat = plain_catcode(lua, cmd)?;
-    ret(lua, token_value(lua, Token::new(Tok::Chr(c, cat), span))?)
+    Ok(Tok::Cs(sym))
 }
 
 /// `token.create("name")`, `token.create(code)` in the current category,
@@ -1887,26 +1926,13 @@ fn create<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
         return ret(lua, token_value(lua, Token::new(Tok::Cs(sym), span))?);
     }
     let n = int(lua, &first)?;
-    let cmd = match arg(&args, 1) {
-        LV::Nil => None,
-        v => Some(int(lua, &v)?),
-    };
-    let tok = match cmd {
-        None => {
+    let tok = match arg(&args, 1) {
+        LV::Nil => {
             let c = char_of(lua, n)?;
             let Some(cat) = run.m.catcodes.cat(c) else { return unknown(lua) };
-            plain_catcode(lua, cat as i64)?;
-            Tok::Chr(c, cat)
+            Tok::Chr(c, read_catcode(lua, cat as i64)?)
         }
-        Some(cmd) if cmd == command("char_given") || cmd == command("math_given") => {
-            let kind = if cmd == command("char_given") { RegKind::Char } else { RegKind::MathChar };
-            let Ok(index) = u16::try_from(n) else { return unknown(lua) };
-            let sym = run.m.intern(&format!("{ANONYMOUS}luatoken.{}.{n}", COMMANDS[cmd as usize]));
-            run.m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Register(kind, index)), true);
-            run.m.env.set_value(sym, Value::Int(n), true);
-            Tok::Cs(sym)
-        }
-        Some(cmd) => Tok::Chr(char_of(lua, n)?, plain_catcode(lua, cmd)?),
+        cmd => of_command(&mut run, lua, n, int(lua, &cmd)?)?,
     };
     ret(lua, token_value(lua, Token::new(tok, span))?)
 }
@@ -2008,15 +2034,9 @@ fn set_lua<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
 
 // ---- the tex library -----------------------------------------------------
 
-/// A string, number or token list printed: strings to be read later, tokens as they are. Each byte is a token
-/// once read, and counts to `room` as one. A table nested deeper than `nesting` may hold itself: unknown.
-fn printed(
-    lua: &State,
-    v: &LV,
-    (room, nesting): (&mut usize, u32),
-    strings: &mut Vec<String>,
-    tokens: &mut Vec<Token>,
-) -> R<()> {
+/// The strings, tokens and unknown values `v` prints, in order. Each byte is a token once read, and counts to `room`
+/// as one. A table nested deeper than `nesting` may hold itself: unknown.
+fn printed(lua: &State, v: &LV, room: &mut usize, nesting: u32, out: &mut Vec<LV>) -> R<()> {
     let size = if let LV::String(s) = v { s.as_bytes().len() } else { 1 };
     *room = room.saturating_sub(size.saturating_mul(size_of::<Token>()));
     if *room == 0 || nesting == 0 {
@@ -2025,11 +2045,27 @@ fn printed(
     match v {
         LV::Table(table) => {
             for v in list(lua, table)? {
-                printed(lua, &v, (room, nesting - 1), strings, tokens)?;
+                printed(lua, &v, room, nesting - 1, out)?;
             }
         }
-        LV::UserData(_) => tokens.push(known(lua, token_of(v))?),
-        v => strings.push(text(lua, v)?),
+        LV::UserData(_) => _ = known(lua, token_of(v)).map(|_| out.push(v.clone()))?,
+        v if is_unknown(v) => out.push(v.clone()),
+        v => out.push(LV::String(lua.create_string(text(lua, v)?)?)),
+    }
+    Ok(())
+}
+
+/// Puts `v` into the input, each run of its strings as `strings` gives it. An unknown value leaves unknown text there.
+fn put(run: &mut Run, lua: &State, v: &LV, strings: impl Fn(Vec<String>, Span) -> Pending) -> R<()> {
+    let mut leaves = Vec::new();
+    printed(lua, v, &mut run.room, run.m.cfg.limits.nesting, &mut leaves)?;
+    let is_text = |v: &LV| matches!(v, LV::String(_));
+    for same in leaves.chunk_by(|a, b| is_text(a) && is_text(b)) {
+        let pending = match &same[0] {
+            v if is_text(v) => strings(same.iter().map(|v| text(lua, v)).collect::<R<_>>()?, run.span),
+            v => token_of(v).map_or(Pending::Unknown, |t| Pending::Tokens(vec![t])),
+        };
+        run.out.push(pending);
     }
     Ok(())
 }
@@ -2047,17 +2083,9 @@ fn print(run: &RefCell<Run>, lua: &State, args: MultiValue, lines: bool) -> R<Mu
     }
     let mut run = run.borrow_mut();
     for v in rest {
-        let (mut strings, mut tokens) = (Vec::new(), Vec::new());
-        let nesting = run.m.cfg.limits.nesting;
-        printed(lua, v, (&mut run.room, nesting), &mut strings, &mut tokens)?;
-        if !tokens.is_empty() {
-            if lines {
-                return unknown(lua);
-            }
-            run.out.push(Pending::Tokens(tokens));
-        }
-        if !strings.is_empty() {
-            run.out.push(Pending::Print(Print { lines, table, strings }));
+        put(&mut run, lua, v, |strings, _| Pending::Print(Print { lines, table, strings }))?;
+        if lines && matches!(run.out.last(), Some(Pending::Tokens(_))) {
+            return unknown(lua);
         }
     }
     ret(lua, ())
@@ -2074,29 +2102,25 @@ fn tex_tprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
 
 /// `tex.write`: other characters and spaces, tokens as they are.
 fn tex_write<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    written(&mut run.borrow_mut(), lua, args.iter(), super::string_tokens)
+    let chars = |strings: Vec<String>, span| Pending::Tokens(super::string_tokens(&strings.concat(), span));
+    args.iter().try_for_each(|v| put(&mut run.borrow_mut(), lua, v, chars))?;
+    ret(lua, ())
 }
 
 /// `tex.cprint(cat, …)`: every character in category `cat`.
 fn tex_cprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    let cat = plain_catcode(lua, int(lua, &arg(&args, 0))?)?;
-    let chars = |text: &str, span| text.chars().map(|c| Token::new(Tok::Chr(c, cat), span)).collect();
-    written(&mut run.borrow_mut(), lua, args.iter().skip(1), chars)
-}
-
-/// Puts each value into the input, its strings' characters as `chars` gives them.
-fn written<'v>(
-    run: &mut Run,
-    lua: &State,
-    values: impl Iterator<Item = &'v LV>,
-    chars: impl Fn(&str, Span) -> Vec<Token>,
-) -> R<MultiValue> {
-    for v in values {
-        let (mut strings, mut tokens) = (Vec::new(), Vec::new());
-        printed(lua, v, (&mut run.room, run.m.cfg.limits.nesting), &mut strings, &mut tokens)?;
-        tokens.extend(chars(&strings.concat(), run.span));
-        run.out.push(Pending::Tokens(tokens));
-    }
+    let cat = match arg(&args, 0) {
+        cat if is_unknown(&cat) => None,
+        cat => Some(read_catcode(lua, int(lua, &cat)?)?),
+    };
+    let chars = |strings: Vec<String>, span| match cat {
+        Some(cat) => {
+            let text = strings.concat();
+            Pending::Tokens(text.chars().map(|c| Token::new(Tok::Chr(c, cat), span)).collect())
+        }
+        None => Pending::Unknown,
+    };
+    args.iter().skip(1).try_for_each(|v| put(&mut run.borrow_mut(), lua, v, chars))?;
     ret(lua, ())
 }
 
@@ -2114,7 +2138,7 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             match run.m.env.meaning(sym) {
                 Meaning::Primitive(crate::engine::builtins::Primitive::IntegerParameter) => {
                     let v = run.m.int_parameter(&key);
-                    ret(lua, known(lua, v)?)
+                    value(lua, v)
                 }
                 _ => ret(lua, marker(lua)?),
             }
@@ -2181,7 +2205,7 @@ fn register_get<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
         RegKind::Count => value.as_int(),
         _ => value.as_dimen(),
     };
-    ret(lua, known(lua, n)?)
+    self::value(lua, n)
 }
 
 /// `tex.count[k] = v`, `tex.setcount(["global",] k, v)`, and `dimen`.
@@ -2233,7 +2257,7 @@ fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
 
 /// `tex.enableprimitives(prefix, names)` (LuaTeX manual,
 /// "tex.enableprimitives"): each primitive under the prefixed name too, where that means nothing yet. A name that
-/// starts with the prefix gets no second one (ltexlib.c).
+/// starts with the prefix gets no second one (ltexlib.c). A parameter keeps its value, whatever its name meant between.
 fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let prefix = text(lua, &arg(&args, 0))?;
     let LV::Table(names) = arg(&args, 1) else { return unknown(lua) };
@@ -2249,7 +2273,14 @@ fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: Mult
             Meaning::Unknown => return unknown(lua),
             _ => continue,
         }
-        run.m.env.set(target, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
+        let value = run.m.env.slot(target).map_or(Value::Unknown, |b| b.value.clone());
+        let enabled =
+            crate::engine::env::Binding { value, ..crate::engine::env::Binding::builtin(Meaning::Primitive(p)) };
+        run.m.env.set(target, enabled, true);
+        if !prefix.is_empty() {
+            let original = run.m.intern_named(&name);
+            run.m.env.aliases.insert(target, original);
+        }
     }
     ret(lua, ())
 }
@@ -2288,6 +2319,12 @@ fn filename<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R
     let name = run.m.out.file_name(file);
     let relative = !(name.starts_with('/') || name.starts_with("./") || name.starts_with("../"));
     ret(lua, if relative { format!("./{name}") } else { name.to_string() })
+}
+
+/// The job's name as LuaTeX hands it to `process_jobname`, and as `\jobname` prints it.
+fn job_name<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let run = run.borrow();
+    ret(lua, (crate::engine::source::recode(&run.m.job_name()).into_owned(), run.m.job_name_text()))
 }
 
 /// `status.safer_option`: 0, as without `--safer`, the command line of TeX Live's
@@ -2336,6 +2373,15 @@ fn os_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, format!("{sign}{:02}{:02}", h.unsigned_abs(), m.unsigned_abs()))
 }
 
+/// `pdf.getcreationdate()`: the text of `\\pdfcreationdate` (LuaTeX manual, "The pdf library").
+fn creation_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    let date = run.m.creation_date(span);
+    run.m.ambient_pin(std::slice::from_ref(&date));
+    text_value(run.m, lua, &date)
+}
+
 /// `math.random` draws a number: the C library's generator is no state a cache knows.
 fn random<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     run.borrow_mut().m.spoil_recording("its Lua draws random numbers");
@@ -2345,7 +2391,7 @@ fn random<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<M
 fn getenv<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     if !run.borrow().m.cfg.lua.shows(&name) {
-        return unknown(lua);
+        return ret(lua, marker(lua)?);
     }
     run.borrow_mut().m.spoil_recording("its Lua reads the environment");
     ret(lua, crate::project::overlay::variable(&name))
@@ -2555,14 +2601,14 @@ fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
     match arg(&args, 1) {
         LV::Nil => {
             let t = lua.create_table()?;
-            t.set("size", known(lua, size)?)?;
-            t.set("modification", known(lua, time)?)?;
+            t.set("size", size.map_or_else(|| marker(lua), |n| Ok(LV::Integer(n)))?)?;
+            t.set("modification", time.map_or_else(|| marker(lua), |n| Ok(LV::Integer(n)))?)?;
             t.set("mode", mode)?;
             ret(lua, t)
         }
         v => match text(lua, &v)?.as_str() {
-            "size" => ret(lua, known(lua, size)?),
-            "modification" => ret(lua, known(lua, time)?),
+            "size" => value(lua, size),
+            "modification" => value(lua, time),
             "mode" => ret(lua, mode),
             _ => unknown(lua),
         },

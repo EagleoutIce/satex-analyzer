@@ -706,69 +706,40 @@ fn every_evaluated_conditional_is_a_fact() {
     assert_eq!(at(9).fi.map(|s| s.line), Some(9));
 }
 
-/// The LuaLaTeX kernel builds to the end: `\newinsert` past e-TeX's
-/// register range must not weaken every register, which once sent the
-/// kernel into the missing-file loop. Skipped without `lualatex`.
+/// Intuition: a format is read once and kept, so an engine whose `latex.ltx` is cut short pays for it in every run and
+/// knows half of the kernel. Pins LuaLaTeX, twice: `\newinsert` past e-TeX's register range weakened every register, and
+/// `tex.cprint(13, …)`, which gives an active character, ended the Lua behind expl3's `\char_generate:nn`. Its unknown
+/// text went into a constant of l3tl-analysis and forked until `limits.format_line_steps`.
 #[test]
-fn the_lualatex_kernel_builds_without_broken_gaps() {
+fn every_engine_reads_its_latex_format_to_the_end_and_keeps_it() {
     use satex::analysis::facts::Severity;
-    if !crate::support::installed() || satex::project::paths::which("lualatex").is_err() {
-        eprintln!("no lualatex found; skipping the LuaLaTeX kernel build");
+    if !crate::support::installed() {
         return;
     }
-    let dir = crate::support::scratch_dir(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/it-lualatex-kernel"),
-    );
-    let source = "% !TeX program = lualatex\n\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n";
-    let path = dir.join("main.tex");
-    std::fs::write(&path, source).unwrap();
-    let cache = satex::project::config::Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() };
-    let cfg = Config { cache, ..crate::support::config() };
-    let analysis = Machine::analyze(source, Some(&path), &cfg);
-    let broken: Vec<String> = analysis
-        .facts
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Unsupported)
-        .map(|d| format!("{} {}:{} {}", d.code, analysis.file_name(d.span.file), d.span.line, d.message))
-        .collect();
-    assert!(broken.is_empty(), "{broken:#?}");
-}
-
-/// LuaTeX dumps no Lua state, so the LuaLaTeX kernel is cached like any
-/// other: the next run installs it, `\everyjob` runs the kernel's Lua
-/// again, and expl3's Lua-defined `\tex_strcmp:D` decides
-/// `\str_if_eq:nnTF`. Skipped without `lualatex`.
-#[test]
-fn the_lualatex_kernel_is_cached_and_expl3_works() {
-    if !crate::support::installed() || satex::project::paths::which("lualatex").is_err() {
-        eprintln!("no lualatex found; skipping the LuaLaTeX kernel cache");
-        return;
-    }
-    let dir = crate::support::scratch_dir(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/it-lualatex-cache"),
-    );
-    let source = "% !TeX program = lualatex\n\\documentclass{article}\n\\ExplSyntaxOn\n\
+    let source = "\\documentclass{article}\n\\ExplSyntaxOn\n\
 \\str_if_eq:nnTF {a} {a} { \\def\\same{} } { \\def\\different{} }\n\\ExplSyntaxOff\n\
 \\begin{document}\nText.\n\\end{document}\n";
-    let path = dir.join("main.tex");
-    std::fs::write(&path, source).unwrap();
-    let cache = satex::project::config::Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() };
-    let cfg = Config { cache, ..crate::support::config() };
-    let cold = Machine::analyze(source, Some(&path), &cfg);
-    let warm = Machine::analyze(source, Some(&path), &cfg);
-    assert!(cold.format.as_ref().is_some_and(|f| !f.cached), "the first run interpreted the kernel");
-    assert!(warm.format.as_ref().is_some_and(|f| f.cached), "the second run installed the cached kernel");
-    for a in [&cold, &warm] {
-        assert!(crate::support::defined(a, "same") && crate::support::undefined(a, "different"));
-        let missing: Vec<String> = a
-            .facts
-            .diagnostics
-            .iter()
-            .filter(|d| d.code == "missing-number" && a.file_name(d.span.file).ends_with("expl3-code.tex"))
-            .map(|d| format!("{}:{} {}", a.file_name(d.span.file), d.span.line, d.message))
-            .collect();
-        assert!(missing.is_empty(), "{missing:#?}");
+    for engine in [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX] {
+        let dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("target/scratch/it-format-{engine:?}"));
+        let dir = crate::support::scratch_dir(dir);
+        let path = dir.join("main.tex");
+        std::fs::write(&path, source).unwrap();
+        let cache =
+            satex::project::config::Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() };
+        let cfg = Config { engine: Some(engine), cache, ..crate::support::config() };
+        for kept in [false, true] {
+            let a = Machine::analyze(source, Some(&path), &cfg);
+            let format = a.format.as_ref().expect("a format");
+            assert!(format.complete(), "{engine:?}: read to line {} of {}", format.reached, format.lines);
+            assert_eq!(format.cached, kept, "{engine:?}: the first run reads the kernel, the second finds it");
+            assert!(crate::support::defined(&a, "same") && crate::support::undefined(&a, "different"), "{engine:?}");
+            let broken: Vec<String> = (a.facts.diagnostics.iter())
+                .filter(|d| d.severity == Severity::Unsupported || d.code == "missing-number")
+                .map(|d| format!("{} {}:{} {}", d.code, a.file_name(d.span.file), d.span.line, d.message))
+                .collect();
+            assert!(broken.is_empty(), "{engine:?}: {broken:#?}");
+        }
     }
 }
 
