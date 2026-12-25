@@ -551,7 +551,7 @@ fn run_engine(
     command.env("MKTEXTFM", "0").env("MKTEXPK", "0").env("MKTEXMF", "0");
     let ran = satex::util::process::output_unless(&mut command, late);
     // Ended by a signal (pdfTeX divides by zero on some input): not an answer of the engine.
-    let crashed = ran.is_ok_and(|o| o.status.code().is_none());
+    let crashed = ran.is_ok_and(|o| std::os::unix::process::ExitStatusExt::signal(&o.status).is_some());
     let out = std::fs::read(dir.join("zout.tex")).unwrap_or_default();
     // pdfTeX without a format writes ASCII, the others UTF-8.
     let text = String::from_utf8_lossy(&out);

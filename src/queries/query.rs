@@ -6016,7 +6016,14 @@ pub fn probe_offered(analysis: &Analysis, all: bool) {
     };
     let rest = rest.iter().filter(|row| row.plain).filter_map(|row| analysis.interner.lookup(&row.name));
     let defined = |sym: &Sym| !matches!(analysis.env.meaning(*sym), Meaning::Undefined);
-    crate::analysis::probe::work_out(analysis, first.iter().copied().chain(rest).filter(defined));
+    let first = || first.iter().copied().filter(defined);
+    crate::analysis::probe::work_out(analysis, first());
+    // of the others a list asks it for what it shows
+    for sym in first() {
+        crate::analysis::probe::needs_math(analysis, sym);
+        crate::util::progress::pause();
+    }
+    crate::analysis::probe::work_out(analysis, rest.filter(defined));
 }
 
 /// Ends what a list had no time for ([`crate::analysis::probe::in_time`]): for an idle server, as [`probe_offered`].

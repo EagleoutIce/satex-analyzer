@@ -524,8 +524,8 @@ pub struct Sandboxes {
     /// What calls with nothing after them raised, alone or in an environment ([`probe_bare_error`]), and their tokens.
     bare: BareCalls,
     cfg: std::sync::OnceLock<&'static Config>,
-    /// Which commands need math ([`needs_math`]).
-    math: std::sync::Mutex<crate::fixed::HashMap<Sym, Kept<bool>>>,
+    /// Which commands need math ([`needs_math`]), `None` where a run could not say.
+    math: std::sync::Mutex<crate::fixed::HashMap<Sym, Kept<Option<bool>>>>,
     /// The document's body inside a paragraph and inside a formula ([`Base::inside`]).
     bodies: [std::sync::OnceLock<Option<Body>>; 2],
     /// At the end, `\begin{document}` and the document's start, each with what making it read.
@@ -815,7 +815,6 @@ pub fn work_out(analysis: &Analysis, syms: impl IntoIterator<Item = Sym>) {
         if taken(analysis, sym).is_none() {
             takes(analysis, sym);
         }
-        needs_math(analysis, sym);
         crate::util::progress::pause();
     }
 }
@@ -1115,7 +1114,7 @@ pub fn known_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
             let name = analysis.interner.name(analysis.env.identity(sym));
             Some(crate::engine::builtins::math_material(name) == Some(true))
         }
-        Meaning::Macro(_) => Some(crate::util::lock(&analysis.sandboxes.math).get(&sym)?.found),
+        Meaning::Macro(_) => crate::util::lock(&analysis.sandboxes.math).get(&sym)?.found,
         _ => Some(false),
     }
 }
@@ -1127,6 +1126,9 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
     if let Some(known) = known_math(analysis, sym) {
         return Some(known);
     }
+    if crate::util::lock(&analysis.sandboxes.math).contains_key(&sym) {
+        return None;
+    }
     let base = Base::of(analysis, State::End);
     let (mut reads, mut files) = (Reads::default(), Vec::new());
     let mut fails = |math: bool| {
@@ -1137,9 +1139,9 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
         files.extend(looked);
         Some(found.ok()?.is_some())
     };
-    let found = fails(false)? && !fails(true)?;
+    let found = fails(false).and_then(|text| Some(text && !fails(true)?));
     remember(&analysis.sandboxes.math, base.cfg, sym, Kept { found, reads: Some(reads), files });
-    Some(found)
+    found
 }
 
 /// The error a call of `sym` from `body` raises, with what the runs that say so read. `Err`: why none could say,
