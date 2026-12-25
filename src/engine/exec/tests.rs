@@ -390,7 +390,7 @@ impl Machine<'_> {
 
     /// Notes what an `\ifx` of two tokens reads of their meanings ([`Env::note_read`]), and whether
     /// just one is a macro: then only that is read, not its text.
-    pub(crate) fn note_compared(&mut self, tokens: [Token; 2], meanings: [&Meaning; 2]) -> bool {
+    pub(crate) fn note_compared(&mut self, tokens: [Token; 2], meanings: [&Meaning; 2]) {
         use crate::engine::env::ReadKind;
         let one_macro = meanings[0].as_macro().is_some() != meanings[1].as_macro().is_some();
         let kind = if one_macro { ReadKind::Shape } else { ReadKind::Meaning };
@@ -399,7 +399,6 @@ impl Machine<'_> {
                 self.env.note_read(sym, kind);
             }
         }
-        one_macro
     }
 
     pub(crate) fn meaning_of(&mut self, token: Token) -> Meaning {

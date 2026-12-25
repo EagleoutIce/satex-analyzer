@@ -1691,9 +1691,17 @@ impl Machine<'_> {
         vec![Token::new(Tok::Cs(sym), span)]
     }
 
+    /// The few values the number in `num` read last is one of ([`Machine::abs_exact`]).
+    pub(crate) fn exacts_read(&mut self, num: Num) -> Option<Value> {
+        let exact = self.abs_exact.take()?;
+        let set = exact.iter().map(|&n| Value::Int(n)).reduce(|a, b| a.join(&b, self.env.sets))?;
+        set.num().is_some_and(|(_, held)| held == num).then_some(set)
+    }
+
     /// The digits of count register `reg`, holding a number in `num`. Read again
     /// before a write, it is the same token: a test narrowing one read narrows both.
     pub(crate) fn register_digits(&mut self, reg: Sym, num: Num, span: Span) -> Vec<Token> {
+        let set = self.exacts_read(num);
         let storage = self.storage(reg);
         let key = (storage, self.env.stamp_of(storage), num.lo, num.hi);
         if let Some(&sym) = self.scratch.read_digits.get(&key)
@@ -1701,9 +1709,6 @@ impl Machine<'_> {
         {
             return vec![Token::new(Tok::Cs(sym), span)];
         }
-        // The register's few values, where they are what was read.
-        let set = self.env.get(storage).map(|b| b.value.clone());
-        let set = set.filter(|v| v.num().is_some_and(|(_, held)| held == num));
         let tokens = self.digits_set(num, set, span);
         if let [Token { tok: Tok::Cs(sym), .. }] = tokens[..] {
             self.scratch.read_digits.insert(key, sym);

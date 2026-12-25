@@ -418,7 +418,7 @@ impl Machine<'_> {
         self.amb_base = self.count_slot(sym).and_then(|slot| self.env.scanning(slot).map(|scanning| (slot, scanning)));
         let level = self.read_level(sym);
         // Only the interval this quantity leaves may type its digits.
-        self.abs = None;
+        (self.abs, self.abs_exact) = (None, None);
         let value = self.internal_quantity(sym, span);
         self.amb_base = None;
         self.amb = self.amb.take().filter(|a| matches!(value, Some(Value::Int(n)) if n == a.value));
@@ -451,7 +451,10 @@ impl Machine<'_> {
                 Some(num) if matches!(self.env.meaning(sym), Meaning::Register(RegKind::Count, _)) => {
                     self.register_digits(sym, num, span)
                 }
-                Some(num) => self.digits_in(num, span),
+                Some(num) => {
+                    let set = self.exacts_read(num);
+                    self.digits_set(num, set, span)
+                }
                 // No interval: any 32-bit value, as an unknown count register prints (tex.web § 465).
                 None => self.digits_in(Num::range(value::WORD_MIN, value::WORD_MAX), span),
             },

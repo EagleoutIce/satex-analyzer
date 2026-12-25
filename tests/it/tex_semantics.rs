@@ -2322,24 +2322,24 @@ fn a_join_keeps_what_either_path_typeset() {
 /// Intuition: a `\vtop` is as high as its first item where that is a box or rule, else 0pt (tex.web § 1087), a penalty
 /// or mark included. Unboxing nothing or taking the item off again leaves the next one first.
 /// Fault pinned: a penalty or mark did not count as an item, and a list that may be empty counted as one of height 0,
-/// so the next box's height was ruled out. Each row lists what pdfTeX gives over the seeds.
+/// so the next box's height was ruled out. Each row lists what pdfTeX gives over the seeds. Heights are in sp.
 #[test]
 fn a_vtop_is_as_high_as_the_item_that_is_first() {
     let rule = r"\hrule height5pt";
     let rows = [
-        ("a penalty first", format!(r"\setbox0\vtop{{\penalty0{rule}}}"), &["0.0pt"][..]),
-        ("a mark first", format!(r"\setbox0\vtop{{\mark{{x}}{rule}}}"), &["0.0pt"]),
-        ("a penalty taken off", format!(r"\setbox0\vtop{{\penalty0\unpenalty{rule}}}"), &["5.0pt"]),
-        ("a penalty on one path", format!(r"\setbox0\vtop{{\ifnum\n=0 \penalty0 \fi{rule}}}"), &["0.0pt", "5.0pt"]),
-        ("a box on one path", format!(r"\setbox0\vtop{{\ifnum\n=0 \hrule height3pt\fi{rule}}}"), &["3.0pt", "5.0pt"]),
-        ("nothing unboxed", format!(r"\setbox1\vbox{{}}\setbox0\vtop{{\unvbox1{rule}}}"), &["5.0pt"]),
+        ("a penalty first", format!(r"\setbox0\vtop{{\penalty0{rule}}}"), &["0"][..]),
+        ("a mark first", format!(r"\setbox0\vtop{{\mark{{x}}{rule}}}"), &["0"]),
+        ("a penalty taken off", format!(r"\setbox0\vtop{{\penalty0\unpenalty{rule}}}"), &["327680"]),
+        ("a penalty on one path", format!(r"\setbox0\vtop{{\ifnum\n=0 \penalty0 \fi{rule}}}"), &["0", "327680"]),
+        ("a box on one path", format!(r"\setbox0\vtop{{\ifnum\n=0 \hrule height3pt\fi{rule}}}"), &["196608", "327680"]),
+        ("nothing unboxed", format!(r"\setbox1\vbox{{}}\setbox0\vtop{{\unvbox1{rule}}}"), &["327680"]),
         (
             "nothing or a rule unboxed",
             format!(r"\setbox1\vbox{{\ifnum\n=0 \hrule height3pt\fi}}\setbox0\vtop{{\unvbox1{rule}}}"),
-            &["3.0pt", "5.0pt"],
+            &["196608", "327680"],
         ),
     ];
-    let rows = rows.map(|(name, source, texts)| (name, format!(r"{source}\edef\R{{\the\ht0}}"), texts));
+    let rows = rows.map(|(name, source, texts)| (name, format!(r"{source}\edef\R{{\number\ht0}}"), texts));
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
