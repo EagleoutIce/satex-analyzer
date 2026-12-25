@@ -542,6 +542,19 @@ pub enum CacheAction {
         #[arg(value_name = "ARCHIVE", required = true)]
         archives: Vec<std::path::PathBuf>,
     },
+    /// Download the kernels this satex's release ships for the installed TeX Live, check their
+    /// SHA-256 and import them. Only where this command is run, never on its own.
+    Fetch {
+        /// The installation the kernels were built on.
+        #[arg(long, value_enum, default_value = "full")]
+        scheme: cache::Scheme,
+        /// An archive's URL or path instead of the release's.
+        #[arg(long)]
+        url: Option<String>,
+        /// The archive's SHA-256; a local file may have it beside it in `.sha256`.
+        #[arg(long, requires = "url")]
+        sha256: Option<String>,
+    },
     /// Delete every cache: the interpreted kernel and the package caches.
     Clear,
     /// Apply the size and staleness pruning now: caches no build can use, then the

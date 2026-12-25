@@ -895,11 +895,6 @@ impl<'a> Machine<'a> {
 
     pub(super) fn balance_file(&mut self, file: FileId, depth: usize) {
         let spans = self.env.open_group_spans();
-        // The document's input ran out: what is open is its own, as at `\end`.
-        let ran_out = !self.job_ended && !self.halted && !self.out.exhausted && self.alone.is_none();
-        if file == self.out.main_file && ran_out && spans.len() > depth {
-            self.note_open(&format!("end of {}", self.out.short_name(file)), depth);
-        }
         let mut open = 0;
         while self.env.depth() > depth && self.env.discard_group() {
             open += 1;

@@ -131,6 +131,84 @@ pub fn import(cfg: &Config, source: &std::path::Path, json: bool, out: &mut impl
     archive::import(&directory, source, json, out)
 }
 
+/// Where releases are published.
+const RELEASES: &str = "https://github.com/eagleoutice/satex-analyzer/releases/download";
+
+/// The kernels a release ships for each TeX Live release and installation scheme (release.yml).
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum Scheme {
+    /// Every package of TeX Live.
+    Full,
+    /// `scheme-small`, as the GitHub Action installs it.
+    Small,
+}
+
+/// `satex cache fetch`: the kernels shipped with a release, checked against their SHA-256, then
+/// imported. A kernel is still only used where every file and lookup of its build matches
+/// this machine, so a wrong or outdated one costs the download alone.
+pub fn fetch(
+    cfg: &Config,
+    (url, sha256): (Option<&str>, Option<&str>),
+    scheme: Scheme,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<(), String> {
+    let directory = dir_of(cfg)?;
+    if url.is_none() && !crate::caches::format::kernel_caches(&directory).is_empty() {
+        let _ = writeln!(out, "nothing fetched: this build's kernel is cached");
+        return Ok(());
+    }
+    let get = |url: &str| crate::cli::tlver::get(url).map_err(|e| e.to_string());
+    // A server's own checksum vouches for nothing: only satex's release may name it.
+    if sha256.is_none() && url.is_some_and(|u| u.contains("://") && !u.starts_with("file://")) {
+        return Err("`--url` needs `--sha256 HEX`, the checksum of that archive".into());
+    }
+    let (url, sums) = match url {
+        Some(url) => (url.to_string(), None),
+        None => {
+            let found = crate::caches::distribution::discover(&cfg.distribution_request());
+            let year = found.distribution.year.ok_or("the TeX Live release is unknown: no kernel to fetch")?;
+            let name = format!(
+                "satex-kernels-tl{year}-{}.bin",
+                match scheme {
+                    Scheme::Full => "full",
+                    Scheme::Small => "small",
+                }
+            );
+            let release = format!("{RELEASES}/v{}", env!("CARGO_PKG_VERSION"));
+            (format!("{release}/{name}"), Some((format!("{release}/SHA256SUMS"), name)))
+        }
+    };
+    let want = match (sha256, sums) {
+        (Some(hex), _) => hex.to_string(),
+        (None, Some((sums, name))) => checksum(&String::from_utf8_lossy(&get(&sums)?), &name)
+            .ok_or_else(|| format!("{name} is not in {sums}: this release ships no kernel for it"))?,
+        (None, None) => checksum_beside(&get(&format!("{url}.sha256"))?),
+    };
+    let bytes = get(&url)?;
+    let got = crate::util::digest::sha256(&bytes);
+    if !got.eq_ignore_ascii_case(want.trim()) {
+        return Err(format!("{url}: SHA-256 {got}, expected {}", want.trim()));
+    }
+    crate::util::private_dir(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+    let held = directory.join(format!("fetched-{}.tmp", std::process::id()));
+    std::fs::write(&held, &bytes).map_err(|e| format!("{}: {e}", held.display()))?;
+    let done = archive::import(&directory, &held, json, out);
+    let _ = std::fs::remove_file(&held);
+    done
+}
+
+/// The SHA-256 a `SHA256SUMS` file gives `name`.
+fn checksum(sums: &str, name: &str) -> Option<String> {
+    let rows = sums.lines().filter_map(|line| line.split_once(char::is_whitespace));
+    rows.into_iter().find(|(_, file)| file.trim().trim_start_matches('*') == name).map(|(hex, _)| hex.to_string())
+}
+
+/// The checksum a `.sha256` file holds.
+fn checksum_beside(file: &[u8]) -> String {
+    String::from_utf8_lossy(file).split_whitespace().next().unwrap_or_default().into()
+}
+
 /// The cache directory, for the commands that need one.
 fn dir_of(cfg: &Config) -> Result<std::path::PathBuf, String> {
     directory(cfg).ok_or_else(|| NO_DIRECTORY.into())

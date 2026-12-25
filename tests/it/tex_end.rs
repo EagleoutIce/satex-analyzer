@@ -46,6 +46,10 @@ fn a_group_open_at_the_end_is_said() {
     }
     let found = lint("group", "\\documentclass{article}\n\\begin{document}\nText {open group\n\\end{document}\n");
     assert!(found.iter().any(|f| f.contains("occurred inside a group at level 1")), "{found:#?}");
+    // without `\end` pdfTeX aborts ("no legal \end found") and notes no group: `missing-end` says it
+    let found = lint("group-unended", "\\documentclass{article}\n\\begin{document}\nText {open group\n");
+    assert!(found.iter().any(|f| f.contains("missing-end")), "{found:#?}");
+    assert!(found.iter().all(|f| !f.contains("open-at-end")), "{found:#?}");
 }
 
 /// Intuition: e-TeX's log lists every group and conditional open at the end with the line the document was on as it

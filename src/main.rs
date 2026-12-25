@@ -913,6 +913,9 @@ fn run_on(
             CacheAction::Import { archives } => {
                 archives.iter().try_for_each(|archive| satex::cli::cache::import(&cfg, archive, json, &mut out))
             }
+            CacheAction::Fetch { scheme, url, sha256 } => {
+                satex::cli::cache::fetch(&cfg, (url.as_deref(), sha256.as_deref()), *scheme, json, &mut out)
+            }
             CacheAction::Clear => satex::cli::cache::clear(&cfg, json, &mut out),
             CacheAction::Prune { size } => satex::cli::cache::prune(&cfg, *size, json, &mut out),
             CacheAction::Verify => satex::cli::cache::verify(&cfg, json, &mut out),

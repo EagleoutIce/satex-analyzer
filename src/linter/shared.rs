@@ -854,11 +854,6 @@ pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
 
 /// The package to offer for `name` of `package`: one that has all of it and is loaded more (xcolor for color, not amstex
 /// for amsfonts), else the one it is a part of ([`whole_package`]).
-pub fn package_instead(analysis: &Analysis, package: &str, name: &str) -> Option<String> {
-    let index = exports(analysis)?;
-    instead(&index, package, name)
-}
-
 fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -> Option<String> {
     let loads = |p: &str| index.load_count(&format!("{p}.sty"));
     let wider = index.wider(package, name).into_iter().find(|p| loads(p) > loads(package));
@@ -1240,7 +1235,7 @@ pub fn offered<K: Ord>(
 }
 
 /// The package to load for `name`: xcolor, not color, for `\\textcolor`, graphicx, not graphics, for
-/// `\\includegraphics` ([`package_instead`]), as the fix of `undefined-control-sequence` picks it.
+/// `\\includegraphics` ([`instead`]), as the fix of `undefined-control-sequence` picks it.
 fn package_of(index: &crate::caches::exports::Exports, name: &str) -> Option<String> {
     let package = index.package_for(name)?;
     Some(instead(index, &package, name).unwrap_or(package))
