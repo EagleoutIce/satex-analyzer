@@ -874,6 +874,9 @@ pub const SKIPS: &[&str] = &[
 /// Codes of code TeX runs and the run knew none of: with such a row it did not follow all of the document.
 pub const NOT_RUN: [&str; 2] = ["unknown-text-run", "unknown-token-list"];
 
+/// Codes of a part of the document the run lacks: a file it did not read, or did not find.
+pub const LACKS: [&str; 4] = ["file-not-read", "unresolved-input", "unresolved-package", "unresolved-class"];
+
 /// Whether all the run does after a row rests on it: no later finding is certain.
 /// Gaps, and assumptions standing in for state no value carries.
 pub fn rest(severity: Severity, code: &str) -> Option<Rest> {

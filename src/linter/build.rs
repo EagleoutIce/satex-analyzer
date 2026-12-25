@@ -714,6 +714,7 @@ fn with_option(command: &str, option: &str) -> String {
 }
 
 fn shell_escape_unneeded(report: &mut Report) {
+    report.absent("needed");
     let analysis = report.analysis();
     // A run that did not read the packages cannot say that none of them calls the shell.
     if !analysis.settings.load.packages {
@@ -893,6 +894,7 @@ fn bibliography_disabled(report: &mut Report) {
 }
 
 fn bibliography_unneeded(report: &mut Report) {
+    report.absent("needed");
     let analysis = report.analysis();
     if has_bibliography(analysis) || !analysis.settings.load.packages {
         return;
@@ -935,6 +937,7 @@ fn missing_custom_dependency(report: &mut Report) {
 }
 
 fn unused_custom_dependency(report: &mut Report) {
+    report.absent("used");
     let analysis = report.analysis();
     if !analysis.settings.load.packages {
         return;

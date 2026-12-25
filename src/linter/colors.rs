@@ -213,6 +213,7 @@ fn undefined_color(report: &mut Report) {
 }
 
 fn unused_color(report: &mut Report) {
+    report.absent("used");
     let analysis = report.analysis();
     if !definitions_matter(analysis) {
         return;
@@ -228,7 +229,7 @@ fn unused_color(report: &mut Report) {
         if def.package.is_some() || internal(&def.shown) || used.contains(def.name.as_str()) {
             continue;
         }
-        report.add_absent("used", def.span, &def.shown, format!("color `{}` is never used", def.shown), None);
+        report.add(def.span, &def.shown, format!("color `{}` is never used", def.shown), None);
     }
 }
 

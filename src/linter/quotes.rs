@@ -536,11 +536,12 @@ fn csquotes_available(report: &mut Report) {
         None => String::new(),
     };
     let marks = if count == 1 { "mark" } else { "marks" };
+    let message =
+        format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation {marks} by hand{follows}");
+    // a limit that cut a paragraph hides no load, an end the run missed may
+    if let Some(note) = report.unended("loaded") {
+        return report.add_imprecision(span, "csquotes", format!("{message}{note}"));
+    }
     let edits = report.edits().ensure_package("csquotes");
-    report.add_fix(
-        span,
-        "csquotes",
-        format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation {marks} by hand{follows}"),
-        Fix::new("load `\\usepackage{csquotes}`", Applicability::Unsafe, edits),
-    );
+    report.add_fix(span, "csquotes", message, Fix::new("load `\\usepackage{csquotes}`", Applicability::Unsafe, edits));
 }

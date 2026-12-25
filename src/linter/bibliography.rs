@@ -310,6 +310,7 @@ fn undefined_citation(report: &mut Report) {
 }
 
 fn missing_bibliography(report: &mut Report) {
+    report.absent("named");
     let analysis = report.analysis;
     let occurrences = &analysis.facts.occurrences;
     let Some(cite) = occurrences.iter().find(|o| o.kind == OccKind::Cite) else { return };
@@ -356,6 +357,7 @@ fn missing_bibliography(report: &mut Report) {
 /// biblatex reads its databases in the preamble and lists them where `\printbibliography` stands: nothing prints the
 /// list. Quiet for a style that cites a work in full (`verbose` and its kind have the macro `cite:full`).
 fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
+    report.absent("printed");
     let analysis = report.analysis;
     if !crate::linter::shared::loaded(analysis, "biblatex") || report.bib().loads.is_empty() {
         return;
@@ -372,9 +374,6 @@ fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     }
     let message = format!("`{key}` is cited, but no `\\printbibliography` lists it");
     let advice = "write `\\printbibliography` where the list belongs";
-    if report.unread("printed").is_some() {
-        return report.add_absent("printed", span, key, message, Some(advice.to_string()));
-    }
     let end = |o: &&crate::analysis::facts::Occurrence| o.kind == OccKind::EndEnvironment && o.key == "document";
     let end = analysis.facts.occurrences.iter().find(end).map(|o| o.span);
     let changes = end.and_then(|end| report.edits().insert_before(end, "\\printbibliography"));
@@ -403,6 +402,7 @@ fn missing_database(report: &mut Report) {
 }
 
 fn missing_bibliography_style(report: &mut Report) {
+    report.absent("named");
     let analysis = report.analysis;
     let called =
         |names: &[&str]| analysis.facts.expansions.iter().find(|x| names.contains(&analysis.interner.name(x.name)));
@@ -418,10 +418,6 @@ fn missing_bibliography_style(report: &mut Report) {
         return;
     }
     let message = "no `\\bibliographystyle` is named: BibTeX stops without one".to_string();
-    if report.unread("named").is_some() {
-        report.add_absent("named", span, "bibliography", message, None);
-        return;
-    }
     let edits = report.edits().insert_before(span, "\\bibliographystyle{plain}");
     let fix = Fix::new("write `\\bibliographystyle{plain}`", Applicability::Unsafe, edits);
     report.add_fix(span, "bibliography", message, fix);
@@ -461,6 +457,7 @@ fn duplicate_bibliography_entry(report: &mut Report) {
 }
 
 fn unused_bibitem(report: &mut Report) {
+    report.absent("cited");
     let analysis = report.analysis;
     let cited: BTreeSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite).map(|o| o.key.as_str()).collect();
@@ -477,6 +474,6 @@ fn unused_bibitem(report: &mut Report) {
         .collect();
     for (span, key) in unused {
         let fix = Some(format!("cite `{key}`, or delete its `\\bibitem`"));
-        report.add_absent("cited", span, &key, format!("`\\bibitem` `{key}` is never cited"), fix);
+        report.add(span, &key, format!("`\\bibitem` `{key}` is never cited"), fix);
     }
 }

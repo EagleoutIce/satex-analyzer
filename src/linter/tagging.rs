@@ -408,6 +408,7 @@ fn alt_edit(report: &Report, span: Span, item: &str) -> Option<Vec<Edit>> {
 }
 
 fn pdfua_without_title(report: &mut Report) {
+    report.absent("set");
     let a = report.analysis();
     let Some(t) = tagging::of(a) else { return };
     let Some(ua) = t.ua() else { return };
@@ -510,6 +511,7 @@ fn deprecated_testphase(report: &mut Report) {
 }
 
 fn tagging_without_language(report: &mut Report) {
+    report.absent("set");
     let a = report.analysis();
     let Some(t) = tagging::of(a).filter(|t| t.active()) else { return };
     // the document set none by `\begin{document}`; what LaTeX then guessed, if the run knows

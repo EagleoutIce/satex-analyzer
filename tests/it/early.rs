@@ -245,10 +245,11 @@ const KEYS: [&str; 3] = ["missing-graphic", "unresolved-file", "duplicate-packag
 /// what it finds at the end. Labels and citations stay with the run: their keys come from too many
 /// places (`label=` options of listings and floats) to guess.
 /// Bug pinned: a guessed key differed from the run's (a list of keys, a trailing space), so an
-/// early finding moved or vanished when the run ended.
+/// early finding moved or vanished when the run ended. The missing input stands last: it might have set a
+/// `\graphicspath`, so the run is in doubt about a graphic after it.
 #[test]
 fn keys_findings_are_the_run_s() {
-    let body = "\\section{A}\\label{a}\\label{a}\nSee \\ref{a}, \\ref{gone} and \\cite{known,unknown}.\n\\input{nothere}\n\\includegraphics{pic}\\includegraphics{nofile}\n";
+    let body = "\\section{A}\\label{a}\\label{a}\nSee \\ref{a}, \\ref{gone} and \\cite{known,unknown}.\n\\includegraphics{pic}\\includegraphics{nofile}\n\\input{nothere}\n";
     let png = "\u{89}PNG\r\n";
     let Some((early, last)) = of_codes("keys", body, &[("pic.png", png)], &KEYS) else { return };
     for code in KEYS {

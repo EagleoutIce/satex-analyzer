@@ -338,6 +338,7 @@ fn stray_space(report: &mut Report) {
 }
 
 fn unused_label(report: &mut Report) {
+    report.absent("referenced");
     let analysis = report.analysis();
     let referenced: BTreeSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Ref).map(|o| o.key.as_str()).collect();
@@ -355,10 +356,6 @@ fn unused_label(report: &mut Report) {
         .collect();
     for (span, via, key) in unused {
         let message = format!("label `{key}` is never referenced{}", via.as_deref().unwrap_or_default());
-        if report.unread("referenced").is_some() {
-            report.add_absent("referenced", span, &key, message, None);
-            continue;
-        }
         // Deleting the call would also remove its other effects.
         if via.is_some() {
             report.add(span, &key, message, Some(format!("reference `{key}`, or stop the macro writing it")));
@@ -780,6 +777,7 @@ fn unused_definition(report: &mut Report) {
         }
         candidates.push((def, name));
     }
+    report.absent("used");
     // Every other name is there to be used by the document, a hook or a library: what its text names is used too.
     if candidates.is_empty() {
         return;
@@ -804,10 +802,6 @@ fn unused_definition(report: &mut Report) {
             data.entry(def.span.file).or_default().push((def, name));
             continue;
         }
-        if report.unread("used").is_some() {
-            report.add_absent("used", def.span, &name, format!("{name} is never used"), None);
-            continue;
-        }
         report_one(report, def, &name);
     }
     for (file, unused) in data {
@@ -828,6 +822,7 @@ fn unused_definition(report: &mut Report) {
 }
 
 fn dead_definition(report: &mut Report) {
+    report.absent("used");
     let analysis = report.analysis();
     let index = report.index();
     let mut written: Vec<&crate::analysis::facts::Definition> = analysis

@@ -298,6 +298,7 @@ fn duplicate_package(report: &mut Report) {
 /// A package none of whose bindings reaches the document: no name it defines is used, no
 /// register it sets is read while typesetting, and it changes no parameter TeX reads then.
 fn unused_package(report: &mut Report) {
+    report.absent("used");
     let analysis = report.analysis();
     // The document's own package loads: none of them, none unused.
     let own = |load: &&crate::analysis::facts::Load| {
@@ -397,12 +398,7 @@ fn unused_package(report: &mut Report) {
         if acts.contains(&package) || names.iter().any(|n| consumed.contains(n) && !replaced_names.contains(n)) {
             continue;
         }
-        // a run that did not reach the end may not have met the use: a note, never a fix
         let message = format!("nothing {} adds to the format is used ({} names)", load.name, names.len());
-        if report.unread("used").is_some() {
-            report.add_absent("used", load.span, &load.name, message, None);
-            continue;
-        }
         let edits = report.edits().delete_load(load);
         report.add_fix(
             load.span,
@@ -647,6 +643,7 @@ fn missing_dependency(report: &mut Report) {
 }
 
 fn unused_dependency(report: &mut Report) {
+    report.absent("used");
     let analysis = report.analysis;
     let Some(depp) = &analysis.plugins.depp else { return };
     let Some(file) = &depp.file else { return };

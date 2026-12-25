@@ -928,6 +928,7 @@ fn undefined_string(report: &mut Report) {
 }
 
 fn uncited_entry(report: &mut Report) {
+    report.absent("cited");
     let analysis = report.analysis;
     let sources = report.edits().sources;
     let bib = report.bib();

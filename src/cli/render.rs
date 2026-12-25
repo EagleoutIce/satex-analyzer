@@ -993,7 +993,8 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
         };
     }
     let stop = analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory"));
-    let unread = analysis.facts.diagnostics.iter().filter(|d| d.code == "file-not-read").count();
+    let unread =
+        analysis.facts.diagnostics.iter().filter(|d| matches!(d.code, "file-not-read" | "unresolved-input")).count();
     let cut: Vec<String> = analysis
         .limits
         .iter()

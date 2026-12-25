@@ -226,3 +226,123 @@ fn how_often_a_tied_word_names_a_kind_is_a_setting() {
     let stricter = run_with("learned-more", source, &[], stricter).unwrap();
     assert_eq!(found(&stricter, "bare-reference"), source.matches("\\ref").count());
 }
+
+/// Intuition: kpathsea finds `x.tex` or `x` itself for `\input{x}`, as LaTeX's `File `appendix.tex' not found` says
+/// next to an installed `appendix.sty`. Bug pinned: the package was read as the document's text, and 36 errors of
+/// package code met in a paragraph hid the one missing file.
+#[test]
+fn an_input_never_reads_a_package_of_its_name() {
+    let source = "\\documentclass{article}\n\\begin{document}\n\\input{appendix}\n\\end{document}\n";
+    assert!(crate::support::engine_says(source, "File `appendix.tex' not found"));
+    let codes = |files: &[(&str, &[u8])]| {
+        let analysis = run_with("input-sty", source, files, config())?;
+        let records = satex::linter::lint_document(&analysis);
+        Some(records.iter().map(|r| r["code"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>())
+    };
+    const TEXT: &[u8] = b"A note.\n";
+    let Some(missing) = codes(&[("appendix.sty", b"\\ProvidesPackage{appendix}\n\\RequirePackage{array}\n")]) else {
+        return;
+    };
+    let missing: Vec<&str> = missing.iter().map(String::as_str).filter(|c| *c != "analysis-imprecision").collect();
+    assert_eq!(missing, ["unresolved-file"], "beside the document or installed, a package is no input");
+    for name in ["appendix.tex", "appendix"] {
+        assert_eq!(codes(&[(name, TEXT)]), Some(Vec::new()), "{name}");
+    }
+}
+
+/// Intuition: a file the document inputs and no folder holds is a part of the document the run lacks, whichever
+/// command names it. Its run is not the whole document's, though it goes on to the end. A file only tested for is no
+/// part. Bug pinned: `satex lint` ended with "complete: the run reached the end" after a missing chapter.
+#[test]
+fn a_missing_input_leaves_the_run_incomplete() {
+    let part: (&str, &[u8]) = ("part.tex", b"A note.\n");
+    for (name, call, lacks) in [
+        ("lacks-input", "\\input{part}", true),
+        ("lacks-primitive", "\\csname @@input\\endcsname part.tex ", true),
+        ("lacks-include", "\\include{part}", true),
+        ("lacks-tested", "\\InputIfFileExists{part}{}{}", false),
+    ] {
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\nText.\n{call}\n\\end{{document}}\n");
+        let said = |files: &[(&str, &[u8])]| {
+            Some(satex::cli::render::incomplete(&run_with(name, &source, files, config())?, 0))
+        };
+        let Some(alone) = said(&[]) else { return };
+        assert_eq!(alone, lacks.then(|| "1 file not read".to_string()), "{call}");
+        assert_eq!(said(&[part]), Some(None), "{call} with its file");
+    }
+}
+
+/// Intuition: "never used", "never cited" and "not defined" are claims about the whole document. A part that was not
+/// found may hold the use, so the claim is a precision note that names the part, and nothing offers to delete what
+/// the part needs. Each row's part takes the finding back when it is there, so a claim without it is a guess.
+/// Bug pinned: `knuth84` "is never cited", with a fix that deletes it, while the chapter citing it was missing.
+#[test]
+fn nothing_is_absent_while_a_part_is_missing() {
+    const BIB: (&str, &[u8]) =
+        ("refs.bib", b"@book{knuth84, author = {D. Knuth}, title = {T}, publisher = {P}, year = 1984}\n");
+    const NAMES: (&str, &[u8]) = ("names.tex", b"\\newcommand\\one{1}\n\\newcommand\\two{2}\n");
+    const RC: (&str, &[u8]) = ("latexmkrc", b"$bibtex_use = 2;\n");
+    const LIST: &str = "\\begin{thebibliography}{9}\\bibitem{k} K.\\end{thebibliography}\n";
+    // code, preamble, body with `@` where the part is read, the part, files beside
+    let rows: [(&str, &str, &str, &str, &[(&str, &[u8])]); 11] = [
+        (
+            "uncited-bibliography-entry",
+            "",
+            "@\\bibliographystyle{plain}\\bibliography{refs}",
+            "\\cite{knuth84}",
+            &[BIB],
+        ),
+        ("missing-bibliography", "", "\\cite{k}\n@", LIST, &[]),
+        (
+            "undefined-citation",
+            "",
+            "\\cite{k}\n@\\begin{thebibliography}{9}\\bibitem{j} J.\\end{thebibliography}",
+            LIST,
+            &[],
+        ),
+        (
+            "unused-bibitem",
+            "",
+            &format!("\\cite{{j}}\n@{}", LIST.replace("\\bibitem{k}", "\\bibitem{j} J.\\bibitem{k}")),
+            "\\cite{k}",
+            &[],
+        ),
+        ("unused-label", "", "\\section{A}\\label{sec:a}\n@", "\\ref{sec:a}", &[]),
+        ("undefined-reference", "", "\\ref{sec:p}\n@", "\\section{P}\\label{sec:p}", &[]),
+        ("unused-definition", "\\newcommand\\mine{x}", "@", "\\mine", &[]),
+        ("unused-definition", "\\input{names}", "@", "\\one\\two", &[NAMES]),
+        ("dead-definition", "", "\\def\\mine{x}\n@\n\\def\\mine{y}\\mine", "\\mine", &[]),
+        ("unused-color", "\\usepackage{xcolor}\\definecolor{mine}{rgb}{1,0,0}", "@", "\\textcolor{mine}{x}", &[]),
+        ("build-bibliography-unneeded", "", "@", "\\cite{k}", &[RC]),
+    ];
+    for (i, (code, preamble, body, part, files)) in rows.into_iter().enumerate() {
+        let claims = |call: &str, held: bool| {
+            let body = body.replace('@', call);
+            let source = format!(
+                "\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\nText.\n{body}\n\\end{{document}}\n"
+            );
+            let mut files = files.to_vec();
+            files.extend(held.then_some(("part.tex", part.as_bytes())));
+            let analysis = run_with(&format!("absent-{i}"), &source, &files, config())?;
+            let records = satex::linter::lint(&analysis);
+            Some(records.into_iter().filter(|r| r["code"] == code && !r.contains_key("suppressed")).collect::<Vec<_>>())
+        };
+        let Some(claimed) = claims("", false) else { return };
+        assert!(
+            claimed.iter().any(|r| r["category"] != "precision"),
+            "{code} says so of the whole document: {claimed:?}"
+        );
+        for call in ["\\input{part}", "\\include{part}"] {
+            let held = claims(call, true).unwrap();
+            assert!(held.len() < claimed.len(), "{code}: {call} takes it back: {held:?}");
+            for r in claims(call, false).unwrap() {
+                assert!(
+                    r["category"] == "precision" && r["fix"].is_null() && !r.contains_key("edits"),
+                    "{call}: {r:?}"
+                );
+                let said = r["message"].as_str().unwrap_or_default();
+                assert!(said.contains("`part.tex` was not found"), "{code} names the part: {said}");
+            }
+        }
+    }
+}

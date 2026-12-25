@@ -131,6 +131,7 @@ Fix by adding the `\\hypertarget`, or by correcting the name.  A label is linked
 
 /// The names typed in `\hyperlink` that no destination of the run has.
 fn missing_anchor(report: &mut Report) {
+    report.absent("made");
     let analysis = report.analysis();
     let made =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Pdf && o.detail.as_deref() == Some("dest"));
@@ -138,7 +139,7 @@ fn missing_anchor(report: &mut Report) {
     let Some(link) = analysis.interner.lookup("hyperlink").filter(|_| !made.is_empty()) else { return };
     let calls = analysis.facts.expansions.iter().filter(|e| e.name == link && analysis.project_file(e.span.file));
     let calls: BTreeSet<(u16, u32, u32)> = calls.map(|e| (e.span.file, e.span.line, e.span.col)).collect();
-    if calls.is_empty() || report.unread("made").is_some() {
+    if calls.is_empty() {
         return;
     }
     let edits = report.edits();
@@ -419,6 +420,7 @@ fn opener(operator: &Operator) -> &'static str {
 }
 
 fn undefined_optional_content(report: &mut Report) {
+    report.absent("declared");
     let analysis = report.analysis;
     let mut known = BTreeSet::new();
     let mut references = Vec::new();

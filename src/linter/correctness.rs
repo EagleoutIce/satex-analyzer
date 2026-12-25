@@ -1930,26 +1930,21 @@ fn undefined_reference(report: &mut Report) {
             }
         }
     }
+    report.absent("defined");
     for (span, via, keys_here) in sites {
         let [key] = keys_here.as_slice() else {
             let named: Vec<String> = keys_here.iter().map(|k| format!("`{k}`")).collect();
             let message = format!("the run defines no labels {}{}", named.join(" and "), via.unwrap_or_default());
             let hint = Some("add a `\\label` for each where it belongs".to_string());
-            report.add_absent("defined", span, &keys_here[0], message, hint);
+            report.add(span, &keys_here[0], message, hint);
             continue;
         };
         // What the run defines, not what the text types: amsmath drops a `\\label` in `align*`.
         let message = format!("the run defines no label `{key}`{}{}", blank_in(key), via.unwrap_or_default());
         let fix = respell_fix(report, span, key, &keys);
-        match fix.filter(|_| report.unread("defined").is_none()) {
+        match fix {
             Some(fix) => report.add_fix(span, key, message, fix),
-            None => report.add_absent(
-                "defined",
-                span,
-                key,
-                message,
-                Some(format!("add `\\label{{{key}}}` where it belongs")),
-            ),
+            None => report.add(span, key, message, Some(format!("add `\\label{{{key}}}` where it belongs"))),
         }
     }
     reference_past_one_arm(report);
@@ -2427,6 +2422,7 @@ fn environment_mismatch(report: &mut Report) {
 /// `Glossary entry `⟨label⟩' has not been defined`, acro's `You've requested
 /// acronym `⟨label⟩'` and acronym's `Acronym ⟨label⟩ is not defined`.
 fn undefined_glossary_entry(report: &mut Report) {
+    report.absent("declared");
     let mut seen = crate::fixed::HashSet::default();
     let missing: Vec<(Span, String)> = report
         .analysis

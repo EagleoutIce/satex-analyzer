@@ -480,12 +480,9 @@ impl<'a> Machine<'a> {
         product.origins.iter().map(|&(source, line, col)| Span { file: files[source], line, col }).collect()
     }
 
-    /// A `\documentclass`, `\usepackage` or `\RequirePackage` whose file was not found. Its
-    /// definitions are missing, so the run records the gap instead of assuming it defined nothing.
+    /// A load whose file was not found. What it defines and holds is missing, so the run records the gap instead of
+    /// assuming it held nothing.
     pub(super) fn note_unresolved(&mut self, name: &str, kind: LoadKind, status: LoadStatus, span: Span) {
-        if !kind.is_package() {
-            return;
-        }
         let reason = match status {
             LoadStatus::NotFound => "was not found".to_string(),
             LoadStatus::CaseMismatch { on_disk } => {
@@ -494,13 +491,24 @@ impl<'a> Machine<'a> {
             }
             _ => return,
         };
-        let Some(file) = crate::plugins::packages::file_of(name, kind) else { return };
-        self.note_missing_file(&file, &reason, span);
+        if matches!(kind, LoadKind::Input | LoadKind::Include) {
+            self.note_missing_input(name, &reason, Severity::Unsupported, span);
+        } else if let Some(file) = crate::plugins::packages::file_of(name, kind) {
+            self.note_missing_file(&file, &reason, span);
+        }
     }
 
     /// `\@missingfileerror` (latex.ltx) is raised only when `\@onefilewithoptions`'s `\IfFileExists`
     /// finds nothing. An optional file the document checks itself leaves no gap.
     pub(crate) fn note_missing_file_error(&mut self, text: &str, at: Span) {
+        // `\include` goes on without its file (latex.ltx `\@input@`): what follows is as LaTeX runs it
+        if let Some(file) = text.trim().strip_prefix("No file ").and_then(|t| t.strip_suffix('.'))
+            && file.ends_with(".tex")
+            && self.written_text(file).is_none()
+        {
+            let file = file.to_string();
+            return self.note_missing_input(&file, "was not found", Severity::Info, at);
+        }
         const MARKER: &str = "LaTeX Error: File `";
         let Some((_, rest)) = text.split_once(MARKER) else { return };
         let Some((file, _)) = rest.split_once("' not found") else { return };
@@ -522,11 +530,22 @@ impl<'a> Machine<'a> {
             self.give_up_lists(false, true, true);
             return;
         }
-        if !file.ends_with(".cls") && !file.ends_with(".sty") {
-            return;
-        }
         let file = file.to_string();
-        self.note_missing_file(&file, "was not found", at);
+        match file.ends_with(".cls") || file.ends_with(".sty") {
+            true => self.note_missing_file(&file, "was not found", at),
+            // only `\@missingfileerror`'s prompt names an extension: graphics says the same of an image
+            false if text.contains("Default extension") => {
+                self.note_missing_input(&file, "was not found", Severity::Unsupported, at)
+            }
+            false => {}
+        }
+    }
+
+    /// The gap a file of the document's text leaves that was not found: it may define, cite or label anything.
+    fn note_missing_input(&mut self, file: &str, reason: &str, severity: Severity, span: Span) {
+        let sym = self.intern(file);
+        let message = format!("input file `{file}` {reason}, so nothing it holds is in this analysis");
+        self.note_gap_with("unresolved-input", sym, span, severity, message);
     }
 
     /// The gap a class or package file that never loaded leaves behind.

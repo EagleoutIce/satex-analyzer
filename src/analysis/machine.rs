@@ -263,7 +263,7 @@ impl LimitHit {
 pub enum Gap<'a> {
     /// TeX's fatal stop (tex.web § 93): neither TeX nor the run reads past it.
     Fatal(Span),
-    /// A file left unread, a limit that cut a part, or every path dropped before the end.
+    /// A file left unread or not found, a limit that cut a part, or every path dropped before the end.
     Skipped(&'a Diagnostic),
     /// `\includeonly` leaves parts out; their `.aux` stays.
     IncludeOnly,
@@ -276,7 +276,8 @@ impl Gap<'_> {
     fn ends(&self) -> bool {
         match self {
             Gap::Fatal(_) | Gap::Budget(_) => true,
-            Gap::Skipped(d) => d.code == "analysis-ended-early",
+            // TeX stops at an `\input` of no file, LaTeX goes on past an `\include` (then no `rest`)
+            Gap::Skipped(d) => d.code == "analysis-ended-early" || d.code == "unresolved-input" && d.rest().is_some(),
             Gap::IncludeOnly => false,
         }
     }
@@ -1060,8 +1061,9 @@ impl Analysis {
     /// unused or never closed rests on.
     pub fn coverage(&self) -> Coverage<'_> {
         let mut gaps: Vec<Gap<'_>> = self.stopped.first().map(|&at| Gap::Fatal(at)).into_iter().collect();
-        let skipped = |d: &&Diagnostic| matches!(d.code, "file-not-read" | "analysis-ended-early" | "limit-reached");
-        gaps.extend(self.facts.diagnostics.iter().find(skipped).map(Gap::Skipped));
+        let cut = |code: &str| matches!(code, "analysis-ended-early" | "limit-reached");
+        let skipped = |d: &&Diagnostic| cut(d.code) || crate::analysis::facts::LACKS.contains(&d.code);
+        gaps.extend(self.facts.diagnostics.iter().filter(skipped).map(Gap::Skipped));
         if self.includeonly() {
             gaps.push(Gap::IncludeOnly);
         }
@@ -3690,7 +3692,8 @@ mod project_files {
         std::fs::write(dir.join("out.tex"), "\\relax\n").unwrap();
         let mut cfg = Config::default();
         cfg.load.format = false;
-        let source = "\\input{part/in}\\input{../out}\\input{part/in}\n";
+        // INITEX: no character is a brace yet
+        let source = "\\input part/in \\input ../out \\input part/in\n";
         let mut run = Machine::analyze(source, Some(&dir.join("project/main.tex")), &cfg);
         let own = |run: &Analysis| (0..run.files.len()).map(|f| run.project_file(f as FileId)).collect::<Vec<_>>();
         let first = own(&run);

@@ -432,6 +432,8 @@ pub struct Report<'a> {
     document: bool,
     /// The places the next finding is about ([`Report::about`]).
     related: Vec<Record>,
+    /// What the unread part may do that the findings say nothing does ([`Report::absent`]).
+    absent: Option<&'static str>,
     out: Vec<Record>,
 }
 
@@ -443,7 +445,7 @@ impl<'a> Report<'a> {
         document: bool,
     ) -> Self {
         let (reference, related, out) = (cites(rule), Vec::new(), Vec::new());
-        Report { analysis, sources, text, index, rule, reference, document, related, out }
+        Report { analysis, sources, text, index, rule, reference, document, related, absent: None, out }
     }
 
     pub fn analysis(&self) -> &'a Analysis {
@@ -675,14 +677,21 @@ impl<'a> Report<'a> {
         let fix = fix.map(|f| crate::linter::shared::readable(&f));
         // An error holds in every run. Where the facts there are unsure ([`Index::unsure`]), it is a possible
         // error and says why.
-        let (severity, message) = match unsure {
-            Some(unsure) => (unsure.severity(), format!("{message}{}", unsure.note())),
-            None => (severity, message),
+        let held = self.absent.and_then(|later| self.unread(later));
+        let unsure = unsure.filter(|_| held.is_none());
+        let (severity, message) = match (&held, unsure) {
+            (Some(note), _) => (Severity::Info, format!("{message}{note}")),
+            (None, Some(unsure)) => (unsure.severity(), format!("{message}{}", unsure.note())),
+            (None, None) => (severity, message),
         };
+        let (fix, edits) = if held.is_some() { (None, None) } else { (fix, edits) };
         if unsure.is_some() {
             record.insert(POSSIBLE.into(), json!(true));
         }
         self.stamp(&mut record, severity, name);
+        if held.is_some() {
+            record.insert("category".into(), json!(Category::Precision.as_str()));
+        }
         record.insert("origin".into(), json!(origin));
         record.insert("message".into(), json!(message));
         if let Some(group) = group {
@@ -696,7 +705,7 @@ impl<'a> Report<'a> {
         let edits = edits.filter(|(_, edits)| {
             !edits.is_empty() && edits.iter().all(|e| self.sources.editable(self.analysis, &e.path))
         });
-        let advice = edits.is_some() || origin == "document";
+        let advice = edits.is_some() || matches!(origin, "document" | "build");
         record.insert("fix".into(), json!(fix.filter(|_| advice)));
         if let Some((applicability, edits)) = edits {
             let edits = self.parted(edits);
@@ -751,18 +760,17 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// A finding that something is absent from the whole document: a `precision` note naming the part not read,
-    /// which may hold it.
-    pub fn add_absent(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
-        self.add_noted(self.unread(later), span, name, message, fix);
+    /// The rule's findings from here on say that something is absent from the whole document. When a part of it was
+    /// not read, which may hold it (`later`: "cited"), each is a `precision` note naming that part, with no fix.
+    pub fn absent(&mut self, later: &'static str) {
+        self.absent = Some(later);
     }
 
-    /// A finding, or the `precision` note naming why the run cannot say.
-    fn add_noted(&mut self, note: Option<String>, span: Span, name: &str, message: String, fix: Option<String>) {
-        match note {
-            Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
-            None => self.add(span, name, message, fix),
-        }
+    /// One finding of absence in a rule whose others are none ([`Report::absent`]).
+    pub fn add_absent(&mut self, later: &'static str, span: Span, name: &str, message: String, fix: Option<String>) {
+        let before = self.absent.replace(later);
+        self.add(span, name, message, fix);
+        self.absent = before;
     }
 
     /// The note for a finding that something is absent: when the run left part of the document unread, that
@@ -801,7 +809,10 @@ impl<'a> Report<'a> {
 
     /// A finding about where the run ended: a `precision` note if the run stopped early ([`Report::unended`]).
     pub fn add_at_end(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
-        self.add_noted(self.unended(later), span, name, message, fix);
+        match self.unended(later) {
+            Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
+            None => self.add(span, name, message, fix),
+        }
     }
 
     pub fn cs(&self, sym: Sym) -> String {
@@ -817,11 +828,8 @@ impl<'a> Report<'a> {
         record.insert("path".into(), json!(path.display().to_string()));
         record.insert("line".into(), json!(line));
         record.insert("col".into(), json!(1));
-        self.stamp(&mut record, self.rule.severity, name);
-        record.insert("origin".into(), json!("build"));
-        record.insert("message".into(), json!(message));
-        record.insert("fix".into(), json!(fix));
-        self.out.push(record);
+        let spot = Spot { record, origin: "build", group: None, unsure: None, related: Vec::new() };
+        self.finish(spot, self.rule.severity, name, message, fix, None);
     }
 }
 

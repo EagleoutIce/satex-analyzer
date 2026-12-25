@@ -6,20 +6,21 @@ use crate::caches::distribution::{self, Distribution, Request, Trees};
 pub(crate) use crate::caches::distribution::{font_file, fonts_with};
 use crate::engine::builtins::LoadKind;
 
+/// The extensions a search adds to a name. kpathsea adds only `.tex` to an `\input`'s: `\input{appendix}` never
+/// reads `appendix.sty`.
 fn extensions(kind: LoadKind) -> &'static [&'static str] {
     match kind {
         LoadKind::Class => &["cls"],
         LoadKind::Package | LoadKind::Inherited => &["sty", "cls"],
         LoadKind::Lua => &["lua"],
-        _ => &["tex", "ltx", "sty", "def", "cfg", "clo", "fd"],
+        _ => &["tex"],
     }
 }
 
-/// Whether `path` names a file TeX reads as source, by the loader's
-/// extensions: not an image, a `.bib` or a Lua module.
+/// Whether `path` names a file TeX reads as source: not an image, a `.bib` or a Lua module.
 pub fn tex_source(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str());
-    ext.is_none_or(|e| [LoadKind::Input, LoadKind::Package].iter().any(|k| extensions(*k).contains(&e)))
+    const SOURCES: [&str; 8] = ["tex", "ltx", "sty", "cls", "def", "cfg", "clo", "fd"];
+    path.extension().and_then(|e| e.to_str()).is_none_or(|e| SOURCES.contains(&e))
 }
 
 /// Finds a package, class or input file: first beside the document, then in
@@ -412,7 +413,7 @@ mod tests {
     /// and `\\input{notes}` reported as not installed, so what the file holds stayed unread. A package has its `.sty`.
     #[test]
     fn a_name_without_an_extension_is_read_after_its_tex_file() {
-        assert_eq!(candidates("notes", LoadKind::Input)[..2], ["notes.tex", "notes"]);
+        assert_eq!(candidates("notes", LoadKind::Input), ["notes.tex", "notes"]);
         assert_eq!(candidates("notes.txt", LoadKind::Input)[0], "notes.txt");
         assert!(!candidates("notes", LoadKind::Package).contains(&"notes".to_string()));
     }

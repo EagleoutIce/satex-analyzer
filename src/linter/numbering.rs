@@ -186,11 +186,8 @@ fn unreferenced_numbered_display(report: &mut Report) {
         let labels = body.labels.iter().map(|(at, _)| Span { file: occurrence.span.file, line: at.line, col: at.col });
         findings.push((occurrence.span, name.to_string(), message, edit, labels.collect::<Vec<_>>()));
     }
+    report.absent("referenced");
     for (span, name, message, edit, labels) in findings {
-        if report.unread("referenced").is_some() {
-            report.add_absent("referenced", span, &name, message, None);
-            continue;
-        }
         // Its labels stand with it: `unused-label` does not say them again (`COVERS`).
         let fix = Fix::new(format!("write the starred {name}"), Applicability::Unsafe, Some(edit));
         report.add_fix_related(span, &name, message, fix, &labels);

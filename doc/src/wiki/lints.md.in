@@ -33,7 +33,7 @@ Every finding goes through one point, `Report::add` and its variants. That point
 
 After all rules ran, a final pass keeps one finding per source site, hides a `raised-error` that another rule explains at the same place, drops findings in files the build wrote itself and findings behind a fatal stop, and then applies the [suppression comments](#suppressing-findings). Every output format reads the result of that one pass.
 
-A finding that says something is absent from the whole document, such as an unused label, is only sure when the run read everything. A rule uses `add_absent` for such a finding. It becomes a precision note when a budget stopped the run or a project file was left unread.
+A finding that says something is absent from the whole document, such as an unused label, is only sure when the run read everything. A rule says so with `Report::absent` before its first such finding. Each then becomes a precision note without a fix when a budget stopped the run, a project file was left unread, or an input, package or class was not found.
 
 ## Early findings
 
