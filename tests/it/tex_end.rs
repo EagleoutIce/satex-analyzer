@@ -379,3 +379,18 @@ fn a_field_nothing_set_has_no_value() {
     assert_eq!(fields(&format!("{tagged}\\title{{Tides}}\n")), ["title=Tides"]);
     assert_eq!(fields("\\documentclass{article}\n\\makeatletter\\def\\@title{Tides}\\makeatother\n"), ["title=Tides"]);
 }
+
+/// Intuition: at `\begin{document}` one list holds what many packages stored, with the options the document gave them. Only
+/// the command that raises the error and its arguments tell where its text was written.
+/// Bug class pinned: the first token of the document in the list was taken, babel's option for cleveref's error.
+#[test]
+fn an_error_of_a_shared_hook_names_no_text_of_another_package() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage[english]{babel}\n\\usepackage{cleveref}\n\\usepackage{glossaries}\n\
+                  \\begin{document}\n\\end{document}\n";
+    let found = lint("hook", source);
+    let error = found.iter().find(|f| f.contains("cleveref must be loaded after")).expect("cleveref's error");
+    assert!(!error.contains("<2>") && error.contains("<3>"), "babel stands on line 2: {found:#?}");
+}

@@ -1026,21 +1026,25 @@ impl<'a> Machine<'a> {
     }
 
     /// Where the document wrote the text the innermost unfinished token list holds, if a library kept that text and runs it
-    /// now, after its call: what TeX shows of the list below its message. The body of the document's own macro is no such text.
+    /// now, after its call: what TeX shows of the list below its message. The body of the document's own macro is no such text,
+    /// nor is what the list holds apart from the text of the command read last (a hook's code of another package).
     pub(crate) fn stored_text(&self) -> Option<Span> {
         let lists = self.input.iter().rev().take_while(|f| !matches!(f, Frame::File { .. } | Frame::Pseudo { .. }));
         lists
             .filter_map(|f| match f {
-                Frame::Tokens { toks, pos, expanding, .. } if *pos < toks.len() => Some((toks, *expanding)),
+                Frame::Tokens { toks, pos, expanding, .. } if *pos < toks.len() => Some((&toks[..*pos], *expanding)),
                 _ => None,
             })
             .filter(|(_, sym)| {
                 let made = sym.and_then(|s| self.out.facts.defs.iter().rev().find(|d| d.name == s));
                 made.is_none_or(|d| !d.spelled)
             })
-            .find_map(|(toks, _)| {
+            .find_map(|(read, _)| {
                 let own = |s: &Span| self.project_file(s.file) && !self.after_file_call(*s);
-                toks.iter().map(|t| t.span).find(own)
+                let from = last_command(read);
+                let met = from + read[from..].iter().position(|t| own(&t.span))?;
+                // the text it stands in: what was written on before it, up to other code
+                read[..=met].iter().rev().map(|t| t.span).take_while(own).last()
             })
     }
 
@@ -1248,4 +1252,19 @@ impl<'a> Machine<'a> {
             );
         }
     }
+}
+
+/// Where in `read` its last command outside its groups stands.
+fn last_command(read: &[Token]) -> usize {
+    let mut depth = 0usize;
+    let command = read.iter().rposition(|t| {
+        match t.tok {
+            Tok::Chr(_, Catcode::End) => depth += 1,
+            Tok::Chr(_, Catcode::Begin) => depth = depth.saturating_sub(1),
+            Tok::Cs(_) => return depth == 0,
+            _ => {}
+        }
+        false
+    });
+    command.unwrap_or(0)
 }
