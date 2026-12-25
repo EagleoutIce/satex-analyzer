@@ -1984,6 +1984,26 @@ fn a_restored_database_is_run_again_after_a_failure() {
     assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
 }
 
+/// Intuition: one missing image is one fault. graphics logs a warning and an error for it, and it is the user's file, not
+/// something to install. Bug pinned: two findings, both with the hint "file not installed".
+#[test]
+fn a_missing_image_is_one_error() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-image"));
+    let doc = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\
+               \\includegraphics{flow-chart.png}\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let about = |rows: &[serde_json::Value]| -> Vec<serde_json::Value> {
+        rows.iter().filter(|r| r["message"].as_str().is_some_and(|m| m.contains("flow-chart.png"))).cloned().collect()
+    };
+    let (rows, said) = satex_build(&dir, "doc.tex");
+    let [row] = &about(&rows)[..] else { panic!("{rows:?}\n{said}") };
+    assert!(row["severity"] == "error" && row["line"] == 4, "{row}");
+    assert!(row["fix"].as_str().is_some_and(|f| !f.contains("installed")), "{row}");
+}
+
 /// A watch whose main file is moved away waits for it, builds nothing and leaves no `texput.*`, then
 /// builds again when it is back. Pins a watch that ran pdfTeX on the vanished file: raw TeX
 /// failure lines, `texput.log` in the project, stale findings shown as current (2026-12-17).

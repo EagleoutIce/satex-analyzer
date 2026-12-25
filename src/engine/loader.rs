@@ -23,6 +23,17 @@ pub fn tex_source(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_none_or(|e| SOURCES.contains(&e))
 }
 
+/// The program that reads the source `path`, where it is one of kpathsea's other than TeX (kpathsea manual, "Supported
+/// file formats"): what it holds is no TeX.
+pub fn other_program(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()? {
+        "mp" => Some("MetaPost"),
+        "mf" => Some("Metafont"),
+        "bst" => Some("BibTeX"),
+        _ => None,
+    }
+}
+
 /// Finds a package, class or input file: first beside the document, then in
 /// the [`Trees`] of the configured [`Distribution`].
 /// [`crate::analysis::machine::Machine::load`] calls it once per `\usepackage`-family
@@ -377,10 +388,19 @@ fn exact_file(dir: &Path, rel: &str, fs: Fs) -> Option<PathBuf> {
     Some(path)
 }
 
+/// `~/sub/notes` with the home directory for its `~`, as kpathsea reads a name that begins so (kpathsea manual,
+/// "Tilde expansion"). `~user/` stays: that asks the system's user database.
+fn from_home(name: &str, home: impl Fn() -> Option<PathBuf>) -> Option<String> {
+    let rest = name.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with('/'))?;
+    Some(format!("{}{rest}", home()?.to_str()?.trim_end_matches('/')))
+}
+
 fn candidates(name: &str, kind: LoadKind) -> Vec<String> {
     if kind == LoadKind::Font {
         return vec![name.to_string()];
     }
+    let expanded = from_home(name, crate::project::paths::home_dir);
+    let name = expanded.as_deref().unwrap_or(name);
     let mut candidates: Vec<String> = Vec::with_capacity(4);
     // `.tex`, LaTeX's empty file for a Return at a missing file's prompt, has no extension to `Path`.
     let dotted = Path::new(name).file_name().is_some_and(|f| f.as_encoded_bytes().first() == Some(&b'.'));

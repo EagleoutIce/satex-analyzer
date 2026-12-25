@@ -1000,7 +1000,15 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
     }
     let stop = analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory"));
     let unread =
-        analysis.facts.diagnostics.iter().filter(|d| matches!(d.code, "file-not-read" | "unresolved-input")).count();
+        || analysis.facts.diagnostics.iter().filter(|d| matches!(d.code, "file-not-read" | "unresolved-input"));
+    // the first by name: a file library code asks for has no finding that names it
+    let first = unread().find_map(|d| unread_name(&d.message));
+    let unread = unread().count();
+    let lacking = || match (first, unread) {
+        (Some(name), 1) => format!("1 file not read ({name})"),
+        (Some(name), n) => format!("{n} files not read ({name} and {} more)", n - 1),
+        (None, n) => format!("{} not read", plural(n, "file")),
+    };
     let cut: Vec<String> = analysis
         .limits
         .iter()
@@ -1028,7 +1036,8 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
                 code => code.to_string(),
             };
             let at = |(code, d): &(&str, &crate::analysis::facts::Diagnostic)| match d.span.line {
-                0 => format!("{} in {}", name(code, d), analysis.short_name(d.span.file)),
+                // of the whole run, at no place: what it says, up to its details
+                0 => format!("{} ({})", d.message.split(": ").next().unwrap_or_default(), name(code, d)),
                 line => format!("{} at {}:{line}", name(code, d), analysis.short_name(d.span.file)),
             };
             let shown: Vec<String> = gaps.iter().take(3).map(at).collect();
@@ -1049,7 +1058,7 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
         return match (stop, analysis.exhausted, unread, cut.is_empty()) {
             (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.shown(), place(hit))),
             (None, true, ..) => (WARNING, "incomplete: budget ran out".to_string()),
-            (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
+            (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {}", lacking())),
             (None, false, _, _) if !gaps.is_empty() => (WARNING, format!("incomplete: {gaps}")),
             (None, false, _, false) => (IMPRECISION, format!("complete, approximated by {}", cut.join(", "))),
             _ => (GOOD, "complete".to_string()),
@@ -1061,13 +1070,19 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
         }
         (None, true, ..) if !cut.is_empty() => (WARNING, format!("incomplete: {} stopped the run", cut[cut.len() - 1])),
         (None, true, ..) => (WARNING, "incomplete: the run's budget ran out".to_string()),
-        (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
+        (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {}", lacking())),
         (None, false, _, _) if !gaps.is_empty() => {
             (WARNING, format!("incomplete: the run gave up or approximated, {gaps}"))
         }
         (None, false, _, false) => (IMPRECISION, format!("complete, approximated where {} cut it", cut.join(", "))),
         _ => (GOOD, "complete: the run reached the end".to_string()),
     }
+}
+
+/// The file a gap about an unread one names: `input file `x.tex` was not found…`, `x.tex exists but…`.
+fn unread_name(message: &str) -> Option<&str> {
+    let quoted = message.strip_prefix("input file `").and_then(|m| m.split_once('`'));
+    quoted.or_else(|| message.split_once(" exists but ")).map(|(name, _)| name)
 }
 
 fn position(record: &Record) -> String {

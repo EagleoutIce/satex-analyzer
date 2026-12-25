@@ -547,6 +547,48 @@ fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
     assert!(!bad.status.success(), "{}", String::from_utf8_lossy(&bad.stderr));
 }
 
+/// Intuition: TeX finds what kpathsea finds, and that reads a leading `~` as the home directory. Bug pinned: satex
+/// looked for a folder named `~` beside the document, and `\input{~/sub/notes}` was a file not found.
+#[test]
+fn a_name_that_begins_with_a_tilde_is_in_the_home_directory() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-tilde"));
+    let home = crate::support::scratch_dir(dir.join("home"));
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    std::fs::write(home.join("sub/notes.tex"), "A note.\n").unwrap();
+    std::fs::write(
+        dir.join("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\input{~/sub/notes}\n\\end{document}\n",
+    )
+    .unwrap();
+    let missing = |home: &std::path::Path| {
+        let mut satex = crate::support::satex();
+        satex.args(["lint", "-f", "main.tex", "--format", "json"]).env("HOME", home).env("USERPROFILE", home);
+        let out = satex.current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains("unresolved-file")
+    };
+    assert!(!missing(&home), "the file in the home directory is not read");
+    assert!(missing(&dir), "no such file in this home directory");
+}
+
+/// Intuition: satex reads TeX. A MetaPost file named to it gets no findings and no fixes, but the word that it is not
+/// analyzed. Bug pinned: it was read as LaTeX and got `Missing \begin{document}` with a fix that breaks it.
+#[test]
+fn a_source_of_another_program_is_not_read_as_tex() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-metapost"));
+    let source = "beginfig(1);\ndraw (0,0)--(1cm,0);\nendfig;\nend\n";
+    std::fs::write(dir.join("fig.mp"), source).unwrap();
+    let mut satex = crate::support::satex();
+    satex.args(["lint", "-f", "fig.mp", "--fix", "--unsafe-fixes"]).current_dir(&dir).stdin(Stdio::null());
+    let out = satex.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("MetaPost") && said.contains("not analyze"), "{said}");
+    assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert_eq!(std::fs::read_to_string(dir.join("fig.mp")).unwrap(), source);
+}
+
 /// Intuition: a report must not cost the user a file. Bug pinned: `--output json=main.tex` overwrote the document with
 /// exit 0, and so did a second report in the first one's place. `-` made a file named `-`.
 #[test]

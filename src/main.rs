@@ -846,6 +846,11 @@ fn run_on(
         cli.file = Some(root);
         through = Some(path);
     }
+    if let Some(path) = cli.file.as_deref().filter(|_| cli.command().needs_source())
+        && let Some(program) = satex::engine::loader::other_program(path)
+    {
+        return Err(format!("{}: read by {program}, not by TeX: satex does not analyze it", name_of(path)));
+    }
     if cli.file.is_none() && explaining && cli.command().needs_source() && source.trim().is_empty() {
         note_minimal_document("nothing was piped in");
         source = EMPTY_DOCUMENT.to_string();

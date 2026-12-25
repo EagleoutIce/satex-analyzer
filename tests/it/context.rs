@@ -41,6 +41,8 @@ fn a_context_document_gets_no_false_finding_and_is_never_complete() {
         assert!(found.is_empty(), "{name}: {found:?}");
         let end = satex::cli::render::lint_end(&analysis, &found);
         assert!(end.contains("incomplete") && end.contains("context-kernel"), "{name}: {end}");
+        // in words, not by the code alone
+        assert!(end.contains("ConTeXt's kernel is not interpreted"), "{name}: {end}");
         assert!(crate::support::diagnosed(&analysis, "no-format").is_empty(), "{name}: latex.ltx is not missed");
     }
 }

@@ -267,9 +267,19 @@ fn a_missing_input_leaves_the_run_incomplete() {
             Some(satex::cli::render::incomplete(&run_with(name, &source, files, config())?, 0))
         };
         let Some(alone) = said(&[]) else { return };
-        assert_eq!(alone, lacks.then(|| "1 file not read".to_string()), "{call}");
+        assert_eq!(alone, lacks.then(|| "1 file not read (part.tex)".to_string()), "{call}");
         assert_eq!(said(&[part]), Some(None), "{call} with its file");
     }
+}
+
+/// Intuition: who reads "a file is missing" asks which. Without `\\begin{document}` LaTeX's `\\end{document}` reads the
+/// `.aux` nobody wrote, from the kernel, so no finding of the document names it. Bug pinned: the verdict gave a number.
+#[test]
+fn the_verdict_names_a_file_only_the_kernel_asks_for() {
+    let source = "\\documentclass{article}\n\\section{Plan}\n\\end{document}\n";
+    let Some(analysis) = run_with("kernel-asks", source, &[], config()) else { return };
+    let said = satex::cli::render::incomplete(&analysis, 0).unwrap_or_default();
+    assert!(said.contains(".aux"), "{said}");
 }
 
 /// Intuition: a file is on the disk or it is not, whatever an earlier missing file would have defined. Each missing

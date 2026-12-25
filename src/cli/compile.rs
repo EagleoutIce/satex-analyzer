@@ -2904,7 +2904,7 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
         }
         track_files(line, dir, &mut files);
     }
-    fold_stop(out)
+    said_once(fold_stop(out))
 }
 
 /// TeX's stop (tex.web § 93) is no fault of its own: `Emergency stop.` takes the reason the log
@@ -2937,6 +2937,25 @@ fn fold_stop(logged: Vec<Logged>) -> Vec<Logged> {
         out.push(l);
     }
     out
+}
+
+/// Without the warnings about a missing file that an error of the same file tells again: graphics warns that an image
+/// is not found, then raises the error.
+fn said_once(mut logged: Vec<Logged>) -> Vec<Logged> {
+    let raised = logged.iter().filter(|l| l.error).filter_map(|l| missing_file(&l.message));
+    let raised: Vec<String> = raised.map(str::to_string).collect();
+    logged.retain(|l| l.error || missing_file(&l.message).is_none_or(|m| raised.iter().all(|r| r != m)));
+    logged
+}
+
+/// The key a message quotes: `` `knuth84' ``.
+fn quoted(message: &str) -> Option<&str> {
+    message.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key)
+}
+
+/// The file a message says TeX did not find.
+fn missing_file(message: &str) -> Option<&str> {
+    quoted(message).filter(|_| code_of(message) == Some("unresolved-file"))
 }
 
 /// How LuaTeX closes every error of Lua code, below its reason, the traceback and the text read.
@@ -3077,10 +3096,10 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     // A finding explains the message only when it is about the same thing:
     // the same rule, and the key the message quotes (`` `knuth84' ``). Only a rule's message quotes a key:
     // a tool's own quotes are its punctuation (BibTeX's `` `,' ``).
-    let key = code.and(logged.message.split_once('`')).and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
+    let key = code.and(quoted(&logged.message));
     // A message with no line (a file a dumped preamble looked for) is placed by its key alone. So is a missing
     // file: TeX logs where it looked, the finding is where the document asks for it.
-    let missing = key.is_some() && code == Some("unresolved-file");
+    let missing = missing_file(&logged.message).is_some();
     let here = |r: &&Record| r.get("path").and_then(|p| p.as_str()).is_some_and(same);
     let near = |r: &&Record| {
         here(r)
@@ -3097,7 +3116,9 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
             text.contains(k)
                 || missing && k.rsplit_once('.').is_some_and(|(stem, _)| text.contains(&format!("`{stem}`")))
         };
-        code.is_none_or(|c| r.get("code").and_then(|c| c.as_str()) == Some(c)) && key.is_none_or(named)
+        // a missing image has a rule of its own
+        let rule = r.get("code").and_then(|c| c.as_str());
+        (code.is_none_or(|c| rule == Some(c)) || missing && rule == Some("missing-graphic")) && key.is_none_or(named)
     };
     // TeX gives no place at a file's end: the finding that says TeX's own words has it
     let quoted = |r: &Record| {
@@ -3109,6 +3130,11 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     let by = findings.iter().position(|r| near(&r) && about(&r)).or_else(|| findings.iter().position(quoted));
     let finding = by.map(|i| &findings[i]);
     let by_rule = || {
+        // only a package or a class is installed
+        let installed = |k: &str| [".sty", ".cls"].iter().any(|e| k.ends_with(e));
+        if missing && !key.is_some_and(installed) {
+            return Some("no folder TeX searches holds a file of this name: correct the name or add the file".into());
+        }
         let rule = code.and_then(|c| crate::linter::all().find(|r| r.code == c)).map(|r| r.summary.to_string());
         rule.or_else(|| SAID.iter().find(|(text, _)| logged.message.contains(text)).map(|(_, why)| why.to_string()))
     };
@@ -3132,6 +3158,7 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         }
         None => before().or_else(by_rule),
     };
+    let code = finding.filter(|_| missing).and_then(|f| f.get("code")?.as_str()).or(code);
     let code = code.unwrap_or(if logged.error { "tex-error" } else { "tex-warning" });
     // an error stands where its cause is, which TeX may only pass later
     let found = finding.and_then(|f| f.get("line")?.as_u64());
