@@ -1426,7 +1426,10 @@ fn raised_errors(report: &mut Report) {
         }
         // The headline: what follows the first empty line is help.
         let headline = o.key.split("\n\n").next().unwrap_or_default();
-        let text = headline.split_whitespace().collect::<Vec<_>>().join(" ");
+        // `\MessageBreak` starts a line with the package's name in parentheses, which the log needs and a sentence not
+        let from = headline.split(' ').nth(1).map(|name| format!("({name})"));
+        let from = from.filter(|_| headline.starts_with("Package ") || headline.starts_with("Class "));
+        let text = headline.split_whitespace().filter(|w| Some(*w) != from.as_deref()).collect::<Vec<_>>().join(" ");
         let message = match via {
             Some(name) => format!("reading {name}: {text}"),
             None => text,

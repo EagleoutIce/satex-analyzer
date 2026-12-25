@@ -260,8 +260,18 @@ impl Machine<'_> {
                 let message = format!("`{key}` is set only in the user's own config");
                 return self.diagnose(Severity::Info, INVALID, span, message);
             }
+            let before = cfg.clone();
             if let Err(e) = cfg.set(&key, value.trim()) {
-                let message = format!("{e}. Settings: {}", setting_keys(&key));
+                return self.diagnose(Severity::Info, INVALID, span, e);
+            }
+            // what the run itself never reads (a rule, a report) is no setting of a stretch of text
+            let all = |c: &Config| serde_json::to_string(c).unwrap_or_default();
+            let run = |c: &Config| {
+                (all(&c.interpretation(&|p| p.clone(), Default::default())), c.limits.clone(), c.clock.clone())
+            };
+            if all(&before) != all(&cfg) && run(&before) == run(&cfg) {
+                let message =
+                    format!("`{key}` has no effect here, it goes into satex.yaml: only the run reads this line");
                 return self.diagnose(Severity::Info, INVALID, span, message);
             }
         }
@@ -566,25 +576,6 @@ fn combine(clauses: &[Vec<(bool, Atom)>]) -> Option<bool> {
         any_open |= !answers.contains(&Some(false));
     }
     (!any_open).then_some(false)
-}
-
-/// The keys `satex.yaml` takes under `key`'s section, or its sections.
-fn setting_keys(key: &str) -> String {
-    let keys = crate::project::config::keys();
-    let section = key.split('.').next().unwrap_or_default();
-    let under: Vec<&str> = keys
-        .keys()
-        .map(String::as_str)
-        .filter(|k| k.strip_prefix(section).is_some_and(|r| r.starts_with('.')))
-        .collect();
-    match under.is_empty() {
-        true => {
-            let mut sections: Vec<&str> = keys.keys().map(|k| k.split('.').next().unwrap_or_default()).collect();
-            sections.dedup();
-            sections.join(", ")
-        }
-        false => under.join(", "),
-    }
 }
 
 #[cfg(test)]

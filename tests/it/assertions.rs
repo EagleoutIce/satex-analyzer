@@ -100,12 +100,22 @@ fn configure_is_scoped_to_its_group() {
     }
 }
 
-/// An unknown key names the keys of its section.
+/// An unknown key names keys of its section, not the page of all of them.
 #[test]
 fn configure_with_an_unknown_key_lists_the_keys() {
-    let analysis = analyze("%\\satex@configure{limits.nope=1}\n\\relax\n");
+    let analysis = analyze("%\\satex@configure{limits.xyzzy=1}\n\\relax\n");
     let found = only(&analysis, "invalid-directive");
-    assert!(found.contains("limits.site_forks"), "{found}");
+    assert!(found.contains("Options there: ") && found.contains(" more"), "{found}");
+}
+
+/// Intuition: a rule judges the finished run, so no stretch of text turns it off. Bug class pinned: a directive that
+/// set `lint_off` or `lints.*` was taken without a word and changed nothing.
+#[test]
+fn configure_says_what_has_no_effect_in_a_document() {
+    for setting in ["lint_off=[missing-nonbreaking-space]", "lints.fail-on=warning"] {
+        let analysis = analyze(&format!("%\\satex@configure{{{setting}}}\n\\relax\n"));
+        assert!(only(&analysis, "invalid-directive").contains("has no effect here"), "{setting}");
+    }
 }
 
 /// Text a conditional skips is never read: its assertion is not checked.

@@ -265,7 +265,7 @@ fn math_material_in_a_cell_needs_its_dollar() {
         (r"\vbox{\halign{{#}\cr $a\cr b\cr}}", &latex[1..]),
         (r"\vbox{\halign{#&#\cr \bgroup a&b\cr c\cr}}", &latex[3..]),
         (r"\vbox{\halign{#&#\cr \begingroup a&b\cr c\cr}}", &["Missing \\endgroup inserted"][..]),
-        (r"\vbox{\halign{#\cr $\left(a\cr b\cr}}", &[script[1], "Missing \\right"][..]),
+        (r"\vbox{\halign{#\cr $\left(a\cr b\cr}}", &[script[1], "Missing \\right."][..]),
         (r"\begin{tabular}{l}x_y\\ $z_1$\end{tabular}", &latex[..]),
         // formulas by the template, by a nested alignment's and inside a box of a cell
         (r"\vbox{\halign{$#$\cr a_b\cr \hbox{$a_b$}\cr}}", &[][..]),

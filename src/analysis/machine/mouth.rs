@@ -1450,7 +1450,9 @@ impl<'a> Machine<'a> {
             }
             // tex.web § 1064 `off_save`: the closer the open group waits for is
             // inserted before this one, which is read again.
-            let msg = format!("missing {} inserted before {}", name_of(kind), name_of(closer));
+            // `\right` comes with a delimiter, the empty one
+            let empty = if kind == GroupKind::MathLeft { "." } else { "" };
+            let msg = format!("missing {}{empty} inserted before {}", name_of(kind), name_of(closer));
             self.diagnose(Severity::Warning, "mismatched-group", span, msg);
             self.unread(token);
             // The `}` put in is read, so a cell's `&` or `\cr` counts it (§ 1127 then puts a `{` before that).
