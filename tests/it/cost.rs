@@ -269,3 +269,32 @@ fn a_picture_under_luatex_leaves_protect_to_the_kernel() {
     }
     assert!(2 * round.steps <= 3 * plain.steps, "{} steps without rounded corners, {} with", plain.steps, round.steps);
 }
+
+/// Intuition: trials of two keys go side by side where there are cores, and say what they say one after another,
+/// the steps ending them at the same pair. A hundred keys that write one switch give thousands of pairs.
+#[test]
+fn trials_side_by_side_say_what_one_after_another_says() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cost-side"));
+    let keys: String = (0..60)
+        .map(|i| {
+            let other = (i + 1) % 60;
+            format!(
+                "\\newif\\iffmside@{i}\n\\DeclareOption{{k{i}}}{{\\fmside@{other}true\
+                 \\iffmside@{i}\\PackageError{{fmside}}{{both}}{{}}\\fi}}\n"
+            )
+        })
+        .collect();
+    let text = format!("\\ProvidesPackage{{fmside}}\n{keys}\\ProcessOptions\\relax\n");
+    std::fs::write(dir.join("fmside.sty"), text).expect("the package");
+    let asked = |threads: usize| {
+        let mut cfg = satex::project::config::Config { record_arguments: true, ..crate::support::discover(&dir) };
+        cfg.limits.threads = threads;
+        let source = "\\documentclass{article}\n\\usepackage{fmside}\n\\begin{document}\n\\end{document}\n";
+        let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+        let rows = satex::queries::features::feature_model(&analysis, &["fmside".to_string()]).expect("found");
+        serde_json::to_string(&rows).expect("rows")
+    };
+    let one = asked(1);
+    assert!(one.contains("fmside/k59"), "{one}");
+    assert_eq!(asked(4), one);
+}

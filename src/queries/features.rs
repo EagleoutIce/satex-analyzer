@@ -13,7 +13,7 @@ use crate::caches::document::Kept;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::Meaning;
 use crate::project::config::Config;
-use crate::queries::interface::{Dialect, Key, effects, fingerprint, interface, stem};
+use crate::queries::interface::{Again, Dialect, Key, effects, fingerprint, offered_keys, stem};
 use crate::queries::query::{Record, place};
 
 /// `satex query feature-model PKG…`: one record per feature of each named package, or of the
@@ -86,8 +86,12 @@ fn offered(document: &Analysis, package: &str, steps: u64) -> Result<Offered, St
         Err(kept) => kept,
     };
     document.timings.made("feature-model packages run");
-    let run = asked.run();
-    let offered = read_off(&run, stem(package), steps);
+    let began = std::time::Instant::now();
+    let (run, text) = asked.run();
+    let took = began.elapsed();
+    let (cfg, path) = (asked.cfg.clone(), asked.dir.join(SOURCE));
+    let again = move || Machine::analyze(&text, Some(&path), &cfg);
+    let offered = read_off(&run, stem(package), steps, Some(Again { run: &again, took }));
     // a run the clock or a newer text stopped is not what the files give
     if let Some(kept) = kept
         && crate::analysis::probe::whole(&asked.cfg)
@@ -146,7 +150,8 @@ impl<'d> Alone<'d> {
         crate::analysis::machine::setup_key(&self.cfg, "", &self.dir.join(SOURCE), &found)
     }
 
-    fn run(&self) -> Analysis {
+    /// The run, and the text it is of.
+    fn run(&self) -> (Analysis, String) {
         let Alone { root, class, ref dir, ref cfg, ref around, ref under, document, .. } = *self;
         let mut resolver = crate::engine::loader::Resolver::for_project(&document.settings, &document.project);
         let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, dir).is_some();
@@ -155,7 +160,7 @@ impl<'d> Alone<'d> {
                 true => format!("{before}\\documentclass{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
                 false => format!("{before}\\usepackage{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
             };
-            Machine::analyze(&source, Some(&dir.join(SOURCE)), cfg)
+            (Machine::analyze(&source, Some(&dir.join(SOURCE)), cfg), source)
         };
         let of = |class: &str| format!("\\documentclass{{{class}}}\n");
         let missing = |a: &Analysis| -> Vec<String> {
@@ -164,12 +169,12 @@ impl<'d> Alone<'d> {
             own.map(|e| a.interner.name(e.name).to_string()).collect::<BTreeSet<_>>().into_iter().collect()
         };
         let mut best = run(&if class { String::new() } else { of(around) });
-        let mut names = missing(&best);
+        let mut names = missing(&best.0);
         if names.is_empty() || class {
             return best;
         }
         let mut before: Vec<String> = under.iter().map(|c| of(c)).collect();
-        before.extend(Machine::expected_first(&best, &names).into_iter().map(|name| {
+        before.extend(Machine::expected_first(&best.0, &names).into_iter().map(|name| {
             match is(&name, LoadKind::Class) {
                 true => of(&name),
                 false => format!("{}\\RequirePackage{{{name}}}\n", of(around)),
@@ -177,7 +182,7 @@ impl<'d> Alone<'d> {
         }));
         for text in before {
             let second = run(&text);
-            let left = missing(&second);
+            let left = missing(&second.0);
             if left.len() < names.len() {
                 (best, names) = (second, left);
             }
@@ -204,10 +209,10 @@ fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Reco
 
 /// What the run `analysis` that loads `package` [`Alone`] says of its keys, internal ones aside, with their
 /// [`effects`], in at most `steps` steps.
-fn read_off(analysis: &Analysis, package: &str, mut steps: u64) -> Offered {
+fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Again>) -> Offered {
     let all = steps;
-    let keys: Vec<Key> = interface(analysis, package).into_iter().filter(|k| !k.internal).collect();
-    let effects = effects(analysis, package, &keys, &mut steps);
+    let keys: Vec<Key> = offered_keys(analysis, package);
+    let effects = effects(analysis, package, &keys, &mut steps, again);
     // A switch's two values stand below it only where setting it to `false` does more than undo `true`.
     let by_id: BTreeMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
     let acts = |i: usize| {

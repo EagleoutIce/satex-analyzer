@@ -25,6 +25,7 @@ use crate::analysis::machine::{Analysis, Machine};
 use crate::engine::builtins::LoadKind;
 use crate::engine::env::{ReadKind, Touched};
 use crate::engine::tex::{MacroDef, Meaning, Span, Sym, Token, detokenize};
+use crate::project::config::Config;
 use crate::queries::query::{Record, all_keys, declared_handler, option_families, option_handler};
 
 /// Keys a family needs before the state they all share counts as its machinery.
@@ -39,6 +40,9 @@ const IDLE: &str = concat!(
     "\\ifcsname keys_set:nn\\endcsname\\csname keys_define:nn\\endcsname{satexfm}{k.code:n={}}",
     "\\csname keys_set:nn\\endcsname{satexfm}{k=v}\\fi",
 );
+
+/// The most threads that run trials of two keys beside the caller's: each holds a run of the package of its own.
+const HELPERS: usize = 3;
 
 /// The name a key's text gives its value where it has none of its own: unknown text in the run.
 const VALUE: &str = "satexfm@value";
@@ -513,6 +517,24 @@ struct Run {
     steps: u64,
 }
 
+/// What a run of two keys one after the other says. It names what it names by text, which every run of the
+/// package reads alike, where a [`Sym`] is one run's own.
+struct Pair {
+    errors: BTreeMap<String, bool>,
+    /// Of the names asked about, what each holds.
+    held: Vec<(String, String)>,
+    cut: bool,
+    steps: u64,
+}
+
+/// [`Pair`] of setting the keys `text` sets, telling what it leaves in the `asked` names.
+fn pair(m: &mut Machine, text: &str, asked: &BTreeSet<String>, steps: u64) -> Pair {
+    let ran = run(m, text, steps).0;
+    let named = ran.held.into_iter().map(|(s, v)| (m.out.interner.name(s).to_string(), v));
+    let held = named.filter(|(name, _)| asked.contains(name)).collect();
+    Pair { errors: ran.errors, held, cut: ran.cut, steps: ran.steps.max(1) }
+}
+
 /// A statement or key, and what it read of the others: each name with its state.
 type Asked<S> = (usize, Vec<(Sym, S)>);
 
@@ -533,6 +555,103 @@ impl Purse {
     fn pay(&mut self, run: &Run) {
         self.left = self.left.saturating_sub(run.steps.max(1));
     }
+}
+
+/// Hands a trial, which answers a job by its number, to who asks for jobs.
+type Asker<'a, T> = dyn FnMut(&mut dyn FnMut(usize) -> T) + 'a;
+
+/// What each of `jobs` trials says, in their order, while more than `keep` steps are left: `None` for the jobs
+/// past that. No trial's run depends on another's, so `helpers` threads take jobs beside the caller, each on
+/// the trial `join` gives it (a run of the package of its own: nothing is shared). The steps are paid, and end
+/// the trials, in the jobs' order, as if run one after another by `own`, which runs what no thread answers.
+fn side_by_side<T: Send>(
+    jobs: usize,
+    purse: &mut Purse,
+    keep: u64,
+    helpers: usize,
+    steps: impl Fn(&T) -> u64,
+    mut own: impl FnMut(usize) -> T,
+    join: impl Fn(&mut Asker<T>) + Sync,
+) -> Vec<Option<T>> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let take = || Some(next.fetch_add(1, Ordering::Relaxed)).filter(|&job| job < jobs);
+    let (send, receive) = std::sync::mpsc::channel::<(usize, T)>();
+    let mut told: Vec<Option<T>> = (0..jobs).map(|_| None).collect();
+    let started = crate::analysis::probe::run_started();
+    std::thread::scope(|scope| {
+        for _ in 0..helpers.min(jobs) {
+            let (send, join, take, stop) = (send.clone(), &join, &take, &stop);
+            let help = move || {
+                // a thread that fails leaves its job to the caller
+                drop(crate::util::guard::caught(|| {
+                    crate::analysis::probe::within_run(started, || {
+                        join(&mut |trial| {
+                            while let Some(job) = (!stop.load(Ordering::Relaxed)).then(take).flatten() {
+                                if send.send((job, trial(job))).is_err() {
+                                    return;
+                                }
+                            }
+                        });
+                    });
+                }));
+            };
+            let stack = crate::project::config::Config::default().limits.stack.as_u64() as usize;
+            // where no thread starts (a browser), the caller does all of it
+            drop(std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, help));
+        }
+        drop(send);
+        for job in 0..jobs {
+            if purse.left <= keep {
+                told.truncate(job);
+                break;
+            }
+            // the caller takes further jobs while another thread has this one
+            while told[job].is_none() {
+                if let Ok((other, answer)) = receive.try_recv() {
+                    told[other] = Some(answer);
+                } else if let Some(other) = take() {
+                    told[other] = Some(own(other));
+                } else if let Ok((other, answer)) = receive.recv() {
+                    told[other] = Some(answer);
+                } else {
+                    told[job] = Some(own(job));
+                }
+            }
+            purse.left = purse.left.saturating_sub(told[job].as_ref().map_or(0, &steps));
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    told.resize_with(jobs, || None);
+    told
+}
+
+/// A machine where `analysis`, the run of the package, stands at `\begin{document}`, its recorded `keys` set.
+fn sandboxed<'c>(cfg: &'c Config, analysis: &Analysis, keys: &[Key]) -> Option<Machine<'c>> {
+    let at = if analysis.preamble.is_some() {
+        crate::analysis::probe::State::Preamble
+    } else {
+        crate::analysis::probe::State::End
+    };
+    let mut m = Machine::sandbox(cfg, analysis, at)?;
+    m.catcodes.set('@', crate::engine::tex::Catcode::Letter);
+    for k in keys {
+        if let (Some(code), Some(mac)) = (k.code, &k.recorded) {
+            m.env.set(code, crate::engine::env::Binding::builtin(Meaning::Macro(mac.clone())), true);
+        }
+    }
+    Some(m)
+}
+
+/// The keys of `package` a model is of: internal ones aside.
+pub(crate) fn offered_keys(analysis: &Analysis, package: &str) -> Vec<Key> {
+    interface(analysis, package).into_iter().filter(|k| !k.internal).collect()
+}
+
+/// Another run of the package, to try keys on a second thread, and how long the first one took.
+pub(crate) struct Again<'a> {
+    pub run: &'a (dyn Fn() -> Analysis + Sync),
+    pub took: std::time::Duration,
 }
 
 /// Temporaries (`\def\Hy@tempa{…}\ifx\Hy@tempa…`): names some text defines and then reads, and none of `texts`
@@ -591,23 +710,19 @@ fn temporaries<'t>(analysis: &'t Analysis, texts: impl Iterator<Item = &'t [Toke
 }
 
 /// [`Effects`] of setting each of `package`'s `keys`, in runs of at most `steps` steps together, which it takes off.
-pub fn effects(analysis: &Analysis, package: &str, keys: &[Key], steps: &mut u64) -> Effects {
+pub(crate) fn effects(
+    analysis: &Analysis,
+    package: &str,
+    keys: &[Key],
+    steps: &mut u64,
+    another: Option<Again>,
+) -> Effects {
     let n = keys.len();
     let cfg = crate::analysis::probe::sandbox_config(&analysis.settings);
-    let at = if analysis.preamble.is_some() {
-        crate::analysis::probe::State::Preamble
-    } else {
-        crate::analysis::probe::State::End
-    };
-    let Some(mut m) = Machine::sandbox(&cfg, analysis, at) else {
+    let Some(mut m) = sandboxed(&cfg, analysis, keys) else {
         return Effects { how: vec!["unknown"; n], ..Effects::sized(n) };
     };
-    m.catcodes.set('@', crate::engine::tex::Catcode::Letter);
-    for k in keys {
-        if let (Some(code), Some(mac)) = (k.code, &k.recorded) {
-            m.env.set(code, crate::engine::env::Binding::builtin(Meaning::Macro(mac.clone())), true);
-        }
-    }
+    let began = (std::time::Instant::now(), *steps);
     let mut purse = Purse { left: *steps, probe: analysis.settings.limits.probe_steps };
     // Half for each key alone, the rest for what follows from it.
     let keep = purse.left / 2;
@@ -930,7 +1045,7 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key], steps: &mut u64
         _ => true,
     };
     let cut = |i: usize| out.how[i] == "unknown";
-    let mut both: BTreeMap<Asked<&str>, Option<Run>> = BTreeMap::new();
+    let mut both: BTreeMap<Asked<&str>, Option<Pair>> = BTreeMap::new();
     // Per pair (first, second): the state the second read of the first, none where the second ran as alone.
     let mut after: BTreeMap<(usize, usize), Vec<(Sym, &str)>> = BTreeMap::new();
     let mut due: Vec<(u64, usize, usize)> = Vec::new();
@@ -945,24 +1060,48 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key], steps: &mut u64
             if read.is_empty() {
                 continue;
             }
-            if !both.contains_key(&(b, read.clone())) {
+            if let std::collections::btree_map::Entry::Vacant(new) = both.entry((b, read.clone())) {
                 due.push((r.steps + runs[a].as_ref().map_or(0, |r| r.steps), a, b));
-                both.insert((b, read.clone()), None);
+                new.insert(None);
             }
             after.insert((a, b), read);
         }
     }
+    let both_set =
+        |a: usize, b: usize| [&keys[a].set, &keys[b].set].into_iter().flatten().map(String::as_str).collect::<String>();
     // The cheapest first, so the steps try the most pairs. A part is left for the statements below.
     due.sort_unstable();
     let keep = if acted.iter().any(|a| a.len() > 1) { purse.left / 4 } else { 0 };
-    for (_, a, b) in due {
-        let (Some(ta), Some(tb)) = (&keys[a].set, &keys[b].set) else { continue };
-        if purse.left <= keep {
-            break;
+    let texts: Vec<String> = due.iter().map(|&(_, a, b)| both_set(a, b)).collect();
+    // What a pair leaves is asked about only where a single key left something.
+    let asked: BTreeSet<String> =
+        written.iter().flatten().flat_map(|w| w.keys()).map(|&s| m.out.interner.name(s).to_string()).collect();
+    let probe = purse.probe;
+    // A thread is worth its own run of the package only for trials that take longer than that run: by the
+    // time a step of the trials so far took, for the steps these are expected to take. A set
+    // `limits.threads` is the number whatever the work.
+    let expected: u64 = due.iter().map(|d| d.0).sum::<u64>().min(purse.left.saturating_sub(keep));
+    let helpers = another.as_ref().map_or(0, |another| {
+        let per_step = began.0.elapsed().as_secs_f64() / (began.1 - purse.left).max(1) as f64;
+        let worth = (expected as f64 * per_step / another.took.as_secs_f64().max(per_step)) as usize;
+        let limits = &analysis.settings.limits;
+        match limits.threads {
+            0 => limits.workers(HELPERS + 1).saturating_sub(1).min(worth),
+            set => set - 1,
         }
-        let ran = run(&mut m, &format!("{ta}{tb}"), purse.probe).0;
-        purse.pay(&ran);
-        both.insert((b, after[&(a, b)].clone()), Some(ran).filter(|r| !r.cut));
+    });
+    let join = |help: &mut Asker<Pair>| {
+        let Some(another) = &another else { return };
+        let analysis = (another.run)();
+        let cfg = crate::analysis::probe::sandbox_config(&analysis.settings);
+        let Some(mut m) = sandboxed(&cfg, &analysis, &offered_keys(&analysis, package)) else { return };
+        help(&mut |job| pair(&mut m, &texts[job], &asked, probe));
+    };
+    let own = |job: usize| pair(&mut m, &texts[job], &asked, probe);
+    let told = side_by_side(due.len(), &mut purse, keep, helpers, |p: &Pair| p.steps, own, join);
+    for (&(_, a, b), pair) in due.iter().zip(told) {
+        let Some(pair) = pair else { break };
+        both.insert((b, after[&(a, b)].clone()), Some(pair).filter(|r| !r.cut));
     }
     let ran = |a: usize, b: usize| after.get(&(a, b)).map(|read| &both[&(b, read.clone())]);
     for &(a, b) in after.keys() {
@@ -1034,7 +1173,10 @@ pub fn effects(analysis: &Analysis, package: &str, keys: &[Key], steps: &mut u64
     }
     // Whether `b` set after `a` leaves in `s` what it leaves alone: a key that adds to the name does not.
     let wins = |a: usize, b: usize, s: Sym, v: &str| match ran(a, b) {
-        Some(Some(r)) => r.held.get(&s).is_some_and(|h| h == v),
+        Some(Some(r)) => {
+            let name = m.out.interner.name(s);
+            r.held.iter().any(|(held, h)| held == name && h == v)
+        }
         _ => !follows(a, b) || written[b].as_ref().is_some_and(|w| w.contains_key(&s)),
     };
     let rivals = |a: usize, b: usize, s: Sym| {
