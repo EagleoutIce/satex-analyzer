@@ -1984,10 +1984,12 @@ impl Machine<'_> {
             _ => {
                 let base = self.base().to_path_buf();
                 let resolver = self.resolver_mut();
-                let bundle = resolver.distribution().bundle.is_some() || cfg!(target_arch = "wasm32");
+                // Nor does a search with no tree to look in say that TeX finds none.
+                let installed = resolver.distribution();
+                let partial = installed.bundle.is_some() || installed.roots.is_empty() || cfg!(target_arch = "wasm32");
                 match resolver.font(name, "mf", &base) {
                     Some(_) => FontSource::Unknown,
-                    None if bundle => FontSource::Unknown,
+                    None if partial => FontSource::Unknown,
                     None => FontSource::Missing,
                 }
             }

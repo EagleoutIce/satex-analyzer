@@ -308,6 +308,7 @@ impl<'a> Machine<'a> {
             // an empty main file is run as a document too: TeX aborts on it the same way.
             // A batch file is the job TeX was started on: docstrip's `\endbatchfile` is its end.
             || !(crate::plugins::discovery::is_document(source)
+                || self.out.plugins.source(crate::plugins::Kind::Kernel) == crate::plugins::BY_COMMANDS
                 || source.trim().is_empty()
                 || self.inputs_document()
                 || batch)

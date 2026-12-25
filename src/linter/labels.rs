@@ -60,6 +60,9 @@ Fix by moving the `\\label` after the command that numbers (`\\caption`,
     run: unnumbered_label,
 }];
 
+/// A `\ref` that prints nothing: where the label stands, its key and how many references read it.
+type Unread<'a> = (Span, &'a str, usize);
+
 fn unnumbered_label(report: &mut Report) {
     // References that print the number: those that set none of the record's other groups (the page, the title).
     let analysis = report.analysis();
@@ -74,7 +77,7 @@ fn unnumbered_label(report: &mut Report) {
     let empty = |o: &Occurrence| label_text(analysis, &o.key).is_some_and(|n| n.is_empty());
     // A `\label` in a macro body that is empty at every call is wrong there: said once, with the calls beside it.
     let mut places: HashMap<Span, usize> = HashMap::default();
-    let mut found: Vec<(Span, bool, Vec<(Span, &str, usize)>)> = Vec::new();
+    let mut found: Vec<(Span, bool, Vec<Unread>)> = Vec::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
         let (site, body) = (report.site(o).0, index.in_body(o));
         let at = body.unwrap_or(site);
@@ -88,7 +91,7 @@ fn unnumbered_label(report: &mut Report) {
         }
     }
     for (body, whole, calls) in found {
-        let said: Vec<(Span, &str, usize)> = match calls.first() {
+        let said: Vec<Unread> = match calls.first() {
             Some(&(_, key, _)) if whole => {
                 report.about(calls.iter().map(|c| report.at(c.0).noted("called here")).collect());
                 vec![(body, key, calls.iter().map(|c| c.2).sum())]
@@ -255,8 +258,8 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
     // What the label at `at` stands at, and what to do, where that is not what `counter` numbered. And whether a
     // reference is wrong even where it names `counter`.
     let place = |at: Span, counter: Option<&str>, special: bool| -> Option<(String, String, bool)> {
-        let around = holding(at).last();
-        let direct = |s: Span| holding(s).last().map(|e| e.0) == around.map(|e| e.0);
+        let around = holding(at).next_back();
+        let direct = |s: Span| holding(s).next_back().map(|e| e.0) == around.map(|e| e.0);
         let inside = |c: &str| around.is_some_and(|(b, e, _)| steps.range(*b..*e).any(|s| s.1 == c));
         // `counter` numbered something, and nothing in the label's own environment.
         let foreign = counter.filter(|c| steps.values().any(|s| s == c) && !inside(c));
@@ -305,7 +308,7 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
         let ended = holding(before).find(|e| e.1 < at);
         let (from, help) = match ended {
             Some((b, e, env)) => {
-                let mut own = steps.range(*b..*e).filter(|s| holding(*s.0).last().map(|h| h.0) == Some(*b));
+                let mut own = steps.range(*b..*e).filter(|s| holding(*s.0).next_back().map(|h| h.0) == Some(*b));
                 // several numbers in it (a list): the label is of none in particular
                 if own.next()?.1 != by || own.next().is_some() || steps.range(*b..*e).any(|s| s.1 == foreign) {
                     return None;

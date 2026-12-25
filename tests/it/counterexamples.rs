@@ -864,12 +864,14 @@ fn advance_through_an_unknown_register_number_reaches_every_register_it_may_name
 
 /// A number whose interval is too wide to list may name any register,
 /// including one nothing has written, which then no longer reads as the
-/// zero of tex.web § 232.  `pdftex`: `\count2=1234567 \count\count2=5`
-/// says "Bad register code" and sets `\count0` to `5` (tex.web § 433).
+/// zero of tex.web § 232.  `pdftex` with a random number below 1234567 sets
+/// that register up to 32767, and says "Bad register code" and sets `\count0`
+/// past it (tex.web § 433).  (The number was the width of an `x` without a
+/// font, which is 0pt: INITEX starts in `\nullfont`, which has no character.)
 #[test]
 fn a_wide_register_number_reaches_registers_satex_has_not_seen() {
     let analysis = analyze(
-        r"\setbox0\hbox{x}\count0=0 \count9=0 \count2=\wd0 \count\count2=5
+        r"\count0=0 \count9=0 \count2=\pdfuniformdeviate 1234567 \count\count2=5
           \ifnum\count0=5 \def\first{1}\fi \ifnum\count9=5 \def\ninth{1}\fi
           \ifnum\count5=5 \def\unseen{1}\fi \ifnum\count5=0 \def\still{1}\fi",
     );

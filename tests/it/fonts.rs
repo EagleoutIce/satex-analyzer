@@ -522,13 +522,14 @@ fn node_types_and_boundaries_follow_the_font() {
 }
 
 /// Without the font's metrics nothing about its ligatures is known, so the
-/// node type is unknown rather than a guess. LuaTeX's `define_font` callback may
-/// find a font no TFM file has. pdfTeX has none, so the name is `\nullfont`'s there: the box
-/// stays empty and `\lastnodetype` is -1 (checked with pdfTeX, TeX Live 2026).
+/// node type is unknown rather than a guess. Here there is no TeX tree to look in, so
+/// satex cannot say that TeX lacks the font: `pdftex -ini -etex` finds `ecrm1000` and gives
+/// 7. (A name no installation has is `\nullfont`'s, and gives -1.) LuaTeX's `define_font`
+/// callback may find a font no TFM file has.
 #[test]
 fn a_font_without_metrics_leaves_the_node_type_unknown() {
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\font\\r=ecrm1000 \\r\\setbox0\\hbox{fi\\ifnum\\lastnodetype=7 \\gdef\\L{lig}\\else\\gdef\\L{char}\\fi}";
-    for (engine, sure) in [(Engine::LuaTeX, &[false, false][..]), (Engine::PdfTeX, &[true][..])] {
+    for engine in [Engine::LuaTeX, Engine::PdfTeX] {
         let cfg = Config {
             engine: Some(engine),
             load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },
@@ -538,7 +539,8 @@ fn a_font_without_metrics_leaves_the_node_type_unknown() {
         let analysis = Machine::analyze(source, None, &cfg);
         let certain: Vec<bool> =
             analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "L").map(|d| d.certain).collect();
-        assert_eq!(certain, sure, "{engine:?}: one entry per arm that may run");
+        assert_eq!(certain, [false, false], "{engine:?}: both arms may run");
+        assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "font-not-loadable"), "{engine:?}");
     }
 }
 

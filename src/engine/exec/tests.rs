@@ -550,7 +550,7 @@ impl Machine<'_> {
                 // tex.web § 418: "Improper \spacefactor" and "Improper
                 // \prevdepth" read as zero, and as an integer under `\the`.
                 Some(false) => {
-                    let (message, span) = (format!("Improper \\{}", self.name(named)), self.position_span());
+                    let (message, span) = (format!("Improper \\{}", self.name(named)), self.read_at);
                     self.diagnose(Severity::Warning, "wrong-mode", span, message);
                     Some(Value::Int(0))
                 }

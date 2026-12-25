@@ -150,6 +150,9 @@ fn every_input_ends_and_names_its_limit() {
                      \\end{document}\n";
         rows.push(("database", vec![], vec![("t.tex".into(), cites.into()), ("t.bib".into(), doubling(60))], ""));
     }
+    // The documents' own work is bounded here. A kernel built first is more than they may take.
+    crate::support::warm_kernel("x\\bye\n", &[plain]);
+    crate::support::warm_kernel("x\\bye\n", &[plain, luatex]);
     let mut wrong = Vec::new();
     for (name, sets, files, says) in rows {
         let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();

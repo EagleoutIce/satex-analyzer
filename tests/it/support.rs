@@ -350,12 +350,15 @@ pub fn luatex_has(name: &str) -> bool {
 /// build) is cut before it stores the kernel, so every child would build it again and be cut.
 pub fn warm_suite_kernel() {
     static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    DONE.get_or_init(|| {
-        let dir = scratch_dir(tmp_root().join("warm-suite-kernel"));
-        std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\begin{document}x\\end{document}\n")
-            .expect("the warming document");
-        let _ = satex().args(["lint", "-f", "main.tex", "--set", "limits.seconds=0"]).current_dir(&dir).output();
-    });
+    DONE.get_or_init(|| warm_kernel("\\documentclass{article}\n\\begin{document}x\\end{document}\n", &[]));
+}
+
+/// Builds the kernel `text` runs on under `sets`, with no time limit ([`warm_suite_kernel`]).
+pub fn warm_kernel(text: &str, sets: &[&str]) {
+    let dir = scratch_dir(tmp_root().join("warm-suite-kernel"));
+    std::fs::write(dir.join("main.tex"), text).expect("the warming document");
+    let sets = ["limits.seconds=0"].iter().chain(sets).flat_map(|s| ["--set", s]);
+    let _ = satex().args(["lint", "-f", "main.tex"]).args(sets).current_dir(&dir).output();
 }
 
 /// How much slower than alone this machine runs a test: the one-minute load per core, at least once.

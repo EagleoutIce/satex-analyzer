@@ -213,6 +213,9 @@ fn label(view: &View, index: usize) -> Option<u32> {
         .or(chars.next().filter(|_| chars.next().is_none()).and_then(letter))
 }
 
+/// The closers of each of [`PAIRS`] no opener stands before, each with the value of the label it may end.
+type Surplus = [Vec<(Span, Option<u32>)>; 2];
+
 fn unbalanced_brackets(report: &mut Report) {
     let analysis = report.analysis;
     let view = report.text();
@@ -221,8 +224,7 @@ fn unbalanced_brackets(report: &mut Report) {
         analysis.facts.diagnostics.iter().map(|d| (d.span.file, d.span.line)).collect();
     let mut counts: HashMap<FileId, [[usize; 2]; 2]> = HashMap::default();
     let mut opened: HashMap<FileId, [Vec<Span>; 2]> = HashMap::default();
-    // the closers no opener stands before, each with the value of the label it may end
-    let mut surplus: HashMap<FileId, [Vec<(Span, Option<u32>)>; 2]> = HashMap::default();
+    let mut surplus: HashMap<FileId, Surplus> = HashMap::default();
     // An unplaced bracket proves nothing, nor does any count in its file: its partner may be placed.
     let mut unplaced: HashSet<FileId> = HashSet::default();
     // A bracket that may have been set in math or text is unplaced, not math.

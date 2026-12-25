@@ -795,20 +795,22 @@ fn an_error_some_runs_meet_is_said() {
 /// expandable error's `\???` scan runs off past `\end{document}`. Bug:
 /// the run said `missing-end`, a certain error, though pdflatex ends the
 /// document. An end reached past a gap is the analysis' end
-/// (`analysis-ended-early`), never a certain error.
+/// (`analysis-ended-early`), never a certain error. The document is a file, as
+/// for `satex lint`: the rule looks there for the ending the run did not reach.
 #[test]
 fn an_approximated_fp_round_is_no_missing_end() {
     if !installed() {
         return;
     }
-    let analysis = analyze(
-        r"\documentclass{article}
+    let source = r"\documentclass{article}
 \begin{document}
 \ExplSyntaxOn
 \fp_eval:n { round ( \pdfuniformdeviate 300 / 7 ) }
 \ExplSyntaxOff
-\end{document}",
-    );
+\end{document}";
+    let main = crate::support::scratch_dir(crate::support::tmp_root().join("fp-round-end")).join("main.tex");
+    std::fs::write(&main, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&main), &crate::support::config());
     let found = codes(&analysis);
     assert!(!found.iter().any(|c| c == "missing-end"), "{found:?}");
 }
@@ -6073,13 +6075,16 @@ fn an_outline_title_keeps_its_escaped_characters() {
 
 /// An alignment's rows go onto the enclosing list, so its cells reach the page
 /// as placed text, not box contents, and end a block of the page (tex.web
-/// §§ 800-812).
+/// §§ 800-812). A font is chosen first: INITEX starts in `\nullfont`, where
+/// `pdftex -ini` logs `Missing character` for each letter and sets none (§ 552).
 #[test]
 fn alignment_cells_are_placed_text() {
     if !installed() {
         return;
     }
-    let analysis = crate::support::analyze_plain("\\catcode`\\&=4 x\n\n\\halign{#&#\\cr a&b\\cr c&d\\cr}\ny\n\\end\n");
+    let analysis = crate::support::analyze_plain(
+        "\\catcode`\\&=4 \\font\\r=cmr10 \\r x\n\n\\halign{#&#\\cr a&b\\cr c&d\\cr}\ny\n\\end\n",
+    );
     let rows = satex::queries::query::run(
         &analysis,
         satex::queries::query::Query::Typeset,
@@ -6289,11 +6294,12 @@ fn typeset_reports_the_list_margin() {
 }
 
 /// A paragraph inside a box or alignment that goes into an outer paragraph is
-/// part of that one: `\vbox` and `\valign` do not end it.
+/// part of that one: `\vbox` and `\valign` do not end it. `pdftex` sets `x a y`
+/// and `z` for both, in `cmr10` (INITEX's `\nullfont` has no character).
 #[test]
 fn nested_lists_do_not_end_the_outer_paragraph() {
     for inner in ["\\vbox{a}", "\\valign{#\\cr a\\cr}"] {
-        let analysis = crate::support::analyze_plain(&format!("x {inner} y\n\nz\n\\end\n"));
+        let analysis = crate::support::analyze_plain(&format!("\\font\\r=cmr10 \\r x {inner} y\n\nz\n\\end\n"));
         let rows = satex::queries::query::run(
             &analysis,
             satex::queries::query::Query::Typeset,
@@ -8170,7 +8176,7 @@ fn a_sandbox_means_the_documents_definitions_by_their_numbers() {
         let sym = analysis.interner.lookup(made).expect("defined");
         let defs = sandbox.env.slot(sym).map(|b| b.defs.to_vec()).unwrap_or_default();
         assert!(!defs.is_empty(), "\\{made} has a definition");
-        assert!(defs.iter().all(|&d| name(&sandbox.out, d).as_deref() == Some(made)), "\\{made}: {defs:?}");
+        assert!(defs.iter().all(|d| name(&sandbox.out, d.site).as_deref() == Some(made)), "\\{made}: {defs:?}");
     }
 }
 

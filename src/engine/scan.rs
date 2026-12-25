@@ -225,19 +225,26 @@ impl Machine<'_> {
     /// `get_x_token` (tex.web § 380): the next token expansion leaves.
     #[inline]
     pub fn next_x_token(&mut self) -> Option<Token> {
-        self.next_x(false, false)
+        self.next_x(false, false, false)
     }
 
     /// As [`Machine::next_x_token`], but a `\protected` macro stays unexpanded
     /// where an alignment looks for a cell or row start (§§ 785, 791).
     #[inline]
     pub fn next_x_or_protected(&mut self) -> Option<Token> {
-        self.next_x(true, false)
+        self.next_x(true, false, true)
     }
 
-    /// With `signs`, a name of several texts that are all signs is left to the reader of a sign.
+    /// [`Machine::next_x_token`] for a command that only looks past spaces (tex.web § 1045): what it expands of the
+    /// file is no part of it, but the calls that stand there.
+    pub(crate) fn next_x_command(&mut self) -> Option<Token> {
+        self.next_x(false, false, true)
+    }
+
+    /// With `signs`, a name of several texts that are all signs is left to the reader of a sign. With `peek`, the token
+    /// is only looked at: a call the file holds before it is charged with what it does, not the call before.
     #[inline]
-    fn next_x(&mut self, protected: bool, signs: bool) -> Option<Token> {
+    fn next_x(&mut self, protected: bool, signs: bool, peek: bool) -> Option<Token> {
         loop {
             let token = self.next_token()?;
             if self.read_noexpanded(token) {
@@ -277,6 +284,9 @@ impl Machine<'_> {
             }
             // read again to be expanded: one step, as in TeX
             self.fast.many |= !protected;
+            if peek {
+                self.leave_reader(token.span);
+            }
             if !self.step_read(token) {
                 return None;
             }
@@ -366,7 +376,7 @@ impl Machine<'_> {
     fn scan_signs(&mut self) -> Option<(bool, Token)> {
         let mut negative = false;
         loop {
-            let token = self.next_x(false, true)?;
+            let token = self.next_x(false, true, false)?;
             if self.is_spacer(token) {
                 continue;
             }
@@ -1815,12 +1825,7 @@ impl Machine<'_> {
                 // tex.web § 454: each `l` past `filll` is an error of its own.
                 if order == MAX_FIL_ORDER {
                     let text = "Illegal unit of measure (replaced by filll)".into();
-                    self.diagnose(
-                        crate::analysis::facts::Severity::Warning,
-                        "illegal-unit",
-                        self.position_span(),
-                        text,
-                    );
+                    self.diagnose(crate::analysis::facts::Severity::Warning, "illegal-unit", self.read_at, text);
                 }
                 order = (order + 1).min(MAX_FIL_ORDER);
             }
@@ -1999,7 +2004,7 @@ impl Machine<'_> {
                 used.push(is);
             }
         }
-        let (span, certain) = (self.position_span(), errors.len() == pairs);
+        let (span, certain) = (self.read_at, errors.len() == pairs);
         for error in &errors {
             match certain {
                 true => self.tex_error(error, span),
@@ -2051,11 +2056,11 @@ impl Machine<'_> {
         if value.abs() < DIMEN_LIMIT {
             return if negative { -value } else { value };
         }
-        let span = self.position_span();
+        // the line TeX prints is the last token's: past a line's end the mouth stands on the next one
         self.diagnose(
             crate::analysis::facts::Severity::Warning,
             "dimension-too-large",
-            span,
+            self.read_at,
             "Dimension too large".into(),
         );
         if negative { -MAX_DIMEN } else { MAX_DIMEN }
@@ -2450,8 +2455,7 @@ impl Machine<'_> {
             let class = self.token_class(t, true);
             let operator = |c: char| (nested || c != ')') && class.may_be(Tok::Chr(c, Catcode::Other));
             let names = |&sym: &Sym| self.may_expand(sym) || self.expandable(sym) || self.env.meaning(sym).is_relax();
-            let goes_on =
-                "+-*/)".chars().any(operator) || class.cs.as_ref().is_none_or(|cs| cs.iter().any(|sym| names(sym)));
+            let goes_on = "+-*/)".chars().any(operator) || class.cs.as_ref().is_none_or(|cs| cs.iter().any(names));
             let sym = t.cs().or_else(|| self.active_cs(t)).unwrap_or(self.unknown);
             let mut arms = vec![(true, goes_on)];
             arms.extend(class.empty.then_some((false, false)));
@@ -2830,11 +2834,10 @@ impl Machine<'_> {
             self.possible_tex_error("Arithmetic overflow", site);
         }
         if (arith && !unknown) || err.1 {
-            let span = self.position_span();
             self.diagnose(
                 crate::analysis::facts::Severity::Warning,
                 "arithmetic-overflow",
-                span,
+                self.read_at,
                 "Arithmetic overflow".into(),
             );
         }
