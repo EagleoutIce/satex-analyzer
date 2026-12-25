@@ -1804,7 +1804,7 @@ impl Machine<'_> {
             return false;
         } else if self.cfg.trace
             // a file whose steps are numbered is run, whatever `--lines` keeps
-            && (kind == LoadKind::Input || !self.cfg.trace_document_only || self.traced_load())
+            && (kind == LoadKind::Input || self.traced_load())
         {
             "the run traces"
         } else if !self.cfg.opaque_conditionals.is_empty() && self.project_file(file) {
