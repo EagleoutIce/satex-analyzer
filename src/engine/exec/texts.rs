@@ -417,14 +417,7 @@ impl Machine<'_> {
         }
         // Prepared before the slot is looked at, as a number scan does.
         self.amb_base = self.count_slot(sym).and_then(|slot| self.env.scanning(slot).map(|scanning| (slot, scanning)));
-        let level = self.read_level(sym);
-        // LuaTeX's `\pdfvariable` of no variable: the token behind it is the wrong one, and gone.
-        if level.is_none()
-            && self.env.meaning(sym).prim() == Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable))
-        {
-            let Some(token) = self.next_x_token() else { return Vec::new() };
-            return self.the_nothing(token);
-        }
+        let level = self.internal_level(&self.env.meaning(sym));
         // Only the interval this quantity leaves may type its digits.
         (self.abs, self.abs_exact) = (None, None);
         let value = self.internal_quantity(sym, span);
@@ -1151,6 +1144,15 @@ impl Machine<'_> {
         if matches!(self.env.meaning(sym).prim(), Some(Primitive::Endcsname)) {
             self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan").closed = true;
             return true;
+        }
+        // LuaTeX's back end has tokens of no control sequence, which a name takes as it takes a character (probed).
+        if self.out.interner.name(sym).starts_with(crate::engine::tex::BACKEND) {
+            let escape = Some('\\');
+            let to = crate::engine::tex::Selector::File { newline: None, shows: crate::engine::tex::Shows::All };
+            let text = crate::engine::tex::detokenize_in(&[t], &self.out.interner, escape, &self.catcodes, to);
+            let n = self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan");
+            text.chars().for_each(|c| n.take_char(c, t.span, file_call));
+            return false;
         }
         // tex.web §§ 358, 372-373: `\relax` ends the name, and the token is read again without its marker.
         if self.reads_as_relax(t, sym) {

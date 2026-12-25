@@ -30,6 +30,8 @@ pub(crate) type Language = ([u16; 3], bool);
 
 /// tex.web §§ 898, 1091: the letters of a word that are hyphenated, and so the most either `\hyphenmin` asks.
 pub(crate) const MAX_HYPH_WORD: usize = 63;
+/// The engine value that is 1 once the patterns are packed ([`Machine::build_trie`]).
+pub(crate) const TRIE: &str = "hyph.trie";
 
 impl Patterns {
     /// § 923 of `word`, from the memo where it holds it.
@@ -52,6 +54,14 @@ impl Patterns {
 }
 
 impl Machine<'_> {
+    /// tex.web § 891: the first second pass of a paragraph packs the patterns, and no more are taken (§ 960). `built` is
+    /// [`Value::Unknown`] where the pass may have been needed. LuaTeX keeps no such trie.
+    pub(crate) fn build_trie(&mut self, built: Value) {
+        if self.no_format() && !self.out.plugins.engine.has_luatex() && self.engine_value(TRIE) != Value::Int(1) {
+            self.set_engine(TRIE, built, true);
+        }
+    }
+
     /// `\patterns` or `\hyphenation` (§§ 934, 960) appends its lowercased text to the
     /// current language's. Text that is not plain characters makes it unknown, and TeX still checks the rest.
     pub(crate) fn store_hyphenation(&mut self, patterns: bool, text: Vec<Token>) {

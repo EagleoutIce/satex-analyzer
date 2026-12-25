@@ -1,5 +1,5 @@
 % XeTeX 3.141592653-2.6-0.999998 (TeX Live 2026)
-% cases b46b78109bbd7c90
+% cases 678aff4267d124f1
 % renew with SATEX_COMPLIANCE=record cargo test --test it compliance_matrix::the_stored_answers_are_the_engines
 1;1.0pt;1.0pt plus 1.0pt;1.0mu;q;0.0pt;0.0pt;0.0pt;1;1.0pt;1.0pt;q;0.0pt	12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;\relax	1;0;V;I;E;E;0.0pt;10000;;nullfont
 :76	\Uchar
@@ -946,7 +946,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXcountselectors \zo 1 1 ]
 skipped	=or
 :76	\XeTeXcountvariations
-+output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[0	2.0=2
 parameter	=[0##	2.0=2
@@ -1006,7 +1006,7 @@ frozen	=3	1.10=\XeTeXdashbreakstate
 32767	=32767
 meaning	=[\XeTeXdashbreakstate]
 :79	\XeTeXdefaultencoding
-+output tokens bare relax undefined letter parameter else doubled
++rescan output tokens bare relax undefined letter parameter else doubled
 tokens	!
 meaning	=[\XeTeXdefaultencoding]
 everyhbox write aftergroup minus equals empty par huge spaceless digitletter equalsactive lineend	=\zR 
@@ -1038,7 +1038,7 @@ noalign	=done	2.0=5
 outer	=macro:->done
 skipped	=or
 :79	\XeTeXdelcode
-+output tokens
++rescan output tokens
 tokens	!
 *	=0
 futurelet let frozen	=0	1.10=\Udelcode
@@ -1069,7 +1069,7 @@ letter spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->0
 skipped	=or
 :93	\XeTeXdelcodenum
-+output tokens
++rescan output tokens
 tokens	!
 -1	=-1
 count	=-1	1.10=macro:->-1	2.2=H	2.3=O
@@ -1137,7 +1137,7 @@ the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hb
 spaceother digitletter	=\zR 	2.2=H	2.3=O
 skipped	=or
 :76	\XeTeXfeaturecode
-+output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1181,7 +1181,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfeaturecode \zo 1 1 ]
 skipped	=or
 :75	\XeTeXfeaturename
-+output tokens ifx if ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifcat ifnum	!
 bare undefined else doubled	=[	2.0=2
 parameter	=[##	2.0=2
@@ -1227,7 +1227,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[\outer 1]
 skipped	=or
 :76	\XeTeXfindfeaturebyname
-+output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1271,7 +1271,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfindfeaturebyname \zo 1 1 ]
 skipped	=or
 :76	\XeTeXfindselectorbyname
-+output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1315,7 +1315,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfindselectorbyname \zo 1 1 ]
 skipped	=or
 :76	\XeTeXfindvariationbyname
-+output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1359,7 +1359,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfindvariationbyname \zo 1 1 ]
 skipped	=or
 :77	\XeTeXfirstfontchar
-+output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if	!
 ifnum	=[0 1 ]	1.10=macro:->T
 expandafter long protected immediate	=[0\XeTeXfirstfontchar \zo 1 1 ]
@@ -1404,7 +1404,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfirstfontchar \zo 1 1 ]
 skipped	=or
 :77	\XeTeXfonttype
-+output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
++rescan output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if	!
 bare undefined else	=[0	2.0=2
 ifnum	=[0 1 ]	1.10=macro:->T

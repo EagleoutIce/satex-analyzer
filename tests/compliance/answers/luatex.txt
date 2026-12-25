@@ -1,5 +1,5 @@
 % This is LuaTeX, Version 1.24.0 (TeX Live 2026)
-% cases 01a84ce8c6c47fd1
+% cases 2f7ecb9b3a71231a
 % renew with SATEX_COMPLIANCE=record cargo test --test it compliance_matrix::the_stored_answers_are_the_engines
 1;1.0pt;1.0pt plus 1.0pt;1.0mu;q;0.0pt;0.0pt;0.0pt;1;1.0pt;1.0pt;q;0.0pt	12;97;65;1000;31457345;92;13;macro:->v;\char"7;undefined;\relax	1;0;V;I;E;E;0.0pt;10000;;nullfont
 :65	\Udelimiterover
@@ -3648,14 +3648,14 @@ edef	=\zR 	1.10=macro:->\edef \zR {[\relax]}
 spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[\outer\relax ]
 skipped	=or
-:66	\lastsavedboxresourceindex
-+everyhbox output tokens ifcat bare relax undefined letter minus equals empty par parameter else huge doubled equalsactive
-everyhbox tokens ifcat ifnum bare relax undefined letter minus equals empty par parameter huge	!
+:67	\lastsavedboxresourceindex
++everyhbox output tokens ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled equalsactive
+everyhbox tokens ifcat bare relax undefined letter minus equals empty par parameter huge	!
 else doubled	=	2.0=2	2.1=1
 fileend	=F
 count	=F	1.10=macro:->0	2.2=H	2.3=O
 glue	=F	1.10=macro:->0.0pt	2.2=H	2.3=O
-if	=F	1.10=macro:->T
+if ifnum	=F	1.10=macro:->T
 *	=T
 let frozen	=T	1.10=\lastsavedboxresourceindex
 setbox	=T	1.10=macro:->0.0pt
@@ -7675,8 +7675,8 @@ V\unhbox9␣V\xdef\zT{}	=24.50005pt;
 :2	tokens \toks9={a}\gtoksapp9{\zq}
 *	=[a\zq ]
 :2	tokens \toks9={a}\gtokspre9{\zq}
-\def	= 	0=\zX 
 \detokenize	=[\zq a]
+\def	=\the \count 255;\the \dimen 255;\the \skip 255;\the \muskip 255;\the \toks 255;\the \wd 255;\the \ht 255;\the \dp 255;\the \count 0;\the \dimen 0;\the \skip 0;\the \toks 0;\the \wd 0	0=\zX 
 :1	tokens \toks9={a}\toksapp9{\zq}
 \unexpanded	=[a\zq ]
 :1	tokens \toks9={a}\tokspre9{\zq}

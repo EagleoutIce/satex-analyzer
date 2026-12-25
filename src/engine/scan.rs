@@ -5,6 +5,7 @@
 
 use crate::analysis::machine::{Machine, Unk};
 use crate::engine::builtins::{Primitive, Special};
+use crate::engine::env::Binding;
 use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
     Exacts, Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, MAX_INT_DIGITS, Num, Scaled, Stretch, UNIT, Value, WORD_MAX,
@@ -457,22 +458,9 @@ impl Machine<'_> {
         }
     }
 
-    /// [`Machine::internal_level`] of a quantity about to be read. LuaTeX's
-    /// `\pdfvariable` has its level in the name it scans.
-    pub(crate) fn read_level(&mut self, sym: Sym) -> Option<RegKind> {
-        let meaning = self.env.meaning(sym);
-        match meaning.prim() {
-            Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable)) => {
-                self.scratch.pdf_variable = self.pdf_variable();
-                self.scratch.pdf_variable.map(|(kind, _)| kind)
-            }
-            _ => self.internal_level(&meaning),
-        }
-    }
-
-    /// LuaTeX manual, "PDF variables": the name after `\pdfvariable`, its level and slot. A name of none is left
-    /// in the input.
-    pub(crate) fn pdf_variable(&mut self) -> Option<(RegKind, Sym)> {
+    /// LuaTeX manual, "PDF variables": `\pdfvariable ⟨name⟩` expands to a token of no name, the parameter itself. A name
+    /// of none is left in the input.
+    pub(crate) fn expand_pdf_variable(&mut self, span: Span) {
         const DIMENS: [&str; 6] = ["horigin", "vorigin", "linkmargin", "destmargin", "threadmargin", "xformmargin"];
         const TEXTS: [&str; 7] =
             ["pageattr", "pageresources", "pagesattr", "xformattr", "xformresources", "trailerid", "pkmode"];
@@ -484,24 +472,26 @@ impl Machine<'_> {
             "uniqueresname", "omitcidset", "omitcharset", "omitinfodict", "omitmediabox", "omitprocset",
             "suppressoptionalinfo", "ignoreunknownimages", "ptexprefix",
         ];
-        let kinds = [(RegKind::Dimen, &DIMENS[..]), (RegKind::Toks, &TEXTS[..]), (RegKind::Count, &NUMBERS[..])];
-        for (kind, names) in kinds {
-            if let Some(name) = names.iter().find(|k| self.scan_keyword(k)) {
-                return Some((kind, self.engine_sym(&format!("pdfvariable.{name}"))));
+        // The kind as the engine prints it, the parameter, INITEX's value.
+        let kinds = [
+            ("dimension", &DIMENS[..], Primitive::DimenParameter, Value::Dimen(0)),
+            ("tokenlist", &TEXTS[..], Primitive::TokensParameter, Value::Toks(std::rc::Rc::from([]))),
+            ("integer", &NUMBERS[..], Primitive::IntegerParameter, Value::Int(0)),
+        ];
+        for (kind, names, parameter, initial) in kinds {
+            let Some(name) = names.iter().find(|k| self.scan_keyword(k)) else { continue };
+            let sym = self.intern(&format!("{}{kind}.{name}", crate::engine::tex::BACKEND));
+            if self.env.get(sym).is_none() {
+                self.env.set(sym, Binding::builtin(Meaning::Primitive(parameter)), true);
+                // A format may have set any.
+                let value = match (self.no_format(), *name) {
+                    (false, _) => Value::Unknown,
+                    (true, "majorversion") => Value::Int(1),
+                    (true, _) => initial,
+                };
+                self.env.set_value(sym, value, true);
             }
-        }
-        None
-    }
-
-    /// The value of the variable `slot`, INITEX's where none was set. A format may have set any.
-    pub(crate) fn pdf_variable_value(&mut self, slot: Sym, kind: RegKind) -> Value {
-        if self.env.get(slot).is_some() || !self.no_format() {
-            return self.env.value(slot);
-        }
-        match kind {
-            RegKind::Dimen => Value::Dimen(0),
-            RegKind::Toks => Value::Toks(std::rc::Rc::from([])),
-            _ => Value::Int(i64::from(self.name(slot).ends_with("majorversion"))),
+            return self.unread(Token::new(Tok::Cs(sym), span));
         }
     }
 
@@ -534,7 +524,7 @@ impl Machine<'_> {
             }
             _ => {}
         }
-        let level = self.read_level(sym)?;
+        let level = self.internal_level(&self.env.meaning(sym))?;
         // tex.web § 413: a token list where a number is due is "Missing
         // number", a zero dimension, and the token is read again.
         if level == RegKind::Toks {

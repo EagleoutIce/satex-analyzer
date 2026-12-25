@@ -39,7 +39,8 @@ const FONTS: &str = r#"\font\zrm=cmr10 \font\zrms=cmr7 \font\zrmss=cmr5 \font\zm
 const RESET: &str = r"\global\let\zR\relax \global\let\zT\relax \global\let\zX\relax \global\let\zY\relax \global\let\zZ\relax \global\let\zc\relax \count255=1 \dimen255=1pt \skip255=1pt plus 1pt \muskip255=1mu \toks255={q}\count0=1 \dimen0=1pt \skip0=1pt \toks0={q}\everyhbox={}\everyvbox={}\setbox255=\hbox{}\setbox0=\hbox{}\def\victim{v}\chardef\cvictim=7 \lccode`\A=`\a \uccode`\a=`\A \sfcode`\A=1000 \catcode`\@=12 \escapechar=92 \closein0 \closein3 \hsize=0pt \tolerance=10000 \nullfont ";
 
 /// A hook a case set globally runs when the next case's box opens, before its reset.
-const HOOKS: &str = r"\global\everyvbox={}\global\everyhbox={}\global\everypar={}\global\everymath={}";
+/// An interaction mode it set would end the run at a later case's error.
+const HOOKS: &str = r"\batchmode \global\everyvbox={}\global\everyhbox={}\global\everypar={}\global\everymath={}";
 
 /// The state a construct could have touched, whatever its own value: a widening has to cover all of it.
 const WITNESSES: &str = r"\edef\zX{\the\count255;\the\dimen255;\the\skip255;\the\muskip255;\the\toks255;\the\wd255;\the\ht255;\the\dp255;\the\count0;\the\dimen0;\the\skip0;\the\toks0;\the\wd0}\edef\zY{\the\catcode`\@;\the\lccode`\A;\the\uccode`\a;\the\sfcode`\A;\the\mathcode`\A;\the\escapechar;\the\endlinechar;\meaning\victim;\meaning\cvictim;\meaning\zabsent;\meaning\zc}\edef\zZ{\the\currentgrouplevel;\the\currentiflevel;\ifvmode V\else\ifhmode H\else\ifmmode M\else X\fi\fi\fi;\ifinner I\else O\fi;\ifeof0 E\else N\fi;\ifeof3 E\else N\fi;\the\hsize;\the\tolerance;\the\everypar;\fontname\font}\newlinechar=-1 \escapechar=92 ";
@@ -454,6 +455,8 @@ fn line(case: &Case, i: usize, written: bool) -> String {
         for slot in SLOTS {
             let _ = write!(payload, r"\immediate\write9{{Q{i}{slot}:\expandafter\detokenize\expandafter{{\{slot}}}}}");
         }
+        // Last: before them it would stand where a case's `\afterassignment` takes a token.
+        let _ = write!(payload, r"\immediate\write9{{Q{i}m:\meaning\zR}}");
     }
     let body = case.line.replace("%FILE%", &format!("zb{i} "));
     let body = if body.contains("%W%") { body.replace("%W%", &payload) } else { body + &payload };
@@ -480,7 +483,9 @@ fn document(cases: &[Case], first: &str, written: bool, runs: impl Fn(usize) -> 
     if written {
         out += &guard(cases.len());
     }
-    out + "\\immediate\\closeout9 \\end\n"
+    // Reading the terminal in batch mode ends the engine at once. `\end` would run the output routine a case left, for
+    // good where that never empties the page.
+    out + r"\immediate\closeout9 " + if written { r"\batchmode\read-1 to\zR " } else { r"\end" } + "\n"
 }
 
 /// A fresh directory with the files the cases read. What a probe asks of a file does not depend on when it was made.
@@ -545,14 +550,15 @@ fn run_engine(
     command.arg("-ini").args((engine != Engine::LuaTeX).then_some("-etex"));
     command.args(["-interaction=batchmode", "zbatch.tex"]).current_dir(dir);
     command.env("SOURCE_DATE_EPOCH", EPOCH.to_string()).env("FORCE_SOURCE_DATE", "1").env("TZ", "UTC");
-    // A case that loops has no answer.
+    // A run over its limit fails the test: how busy the machine is must not become an answer.
     let start = std::time::Instant::now();
-    let late = || (start.elapsed().as_secs() > 60).then(|| "it loops".to_string());
+    let late = || (start.elapsed().as_secs() > 60).then(|| "no end after a minute".to_string());
     // A font the probe lacks is not made: an answer must not depend on what a run leaves in the user's tree.
     command.env("MKTEXTFM", "0").env("MKTEXPK", "0").env("MKTEXMF", "0");
-    let ran = satex::util::process::output_unless(&mut command, late);
+    let ran =
+        satex::util::process::output_unless(&mut command, late).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     // Ended by a signal (pdfTeX divides by zero on some input): not an answer of the engine.
-    let crashed = ran.is_ok_and(|o| o.status.code().is_none());
+    let crashed = ran.status.code().is_none();
     let out = std::fs::read(dir.join("zout.tex")).unwrap_or_default();
     // pdfTeX without a format writes ASCII, the others UTF-8.
     let text = String::from_utf8_lossy(&out);
@@ -584,10 +590,18 @@ struct Recorded {
     answers: BTreeSet<Answer>,
 }
 
+/// The text of a macro with a parameter text, from its `\meaning`. Reading it out by its use is an error of the read-out.
+fn body(meaning: &str) -> Option<String> {
+    let (parameters, body) = meaning.split_once("macro:")?.1.split_once("->")?;
+    (!parameters.is_empty()).then(|| body.to_string())
+}
+
 fn answer(out: &BTreeMap<String, String>, i: usize) -> Answer {
     let slot = |s: &str| out.get(&format!("{i}{s}")).cloned();
     match SLOTS.map(slot) {
-        [Some(r), Some(x), Some(y), Some(z)] => Answer::Read([r, x, y, z]),
+        [Some(r), Some(x), Some(y), Some(z)] => {
+            Answer::Read([slot("m").as_deref().and_then(body).unwrap_or(r), x, y, z])
+        }
         _ if out.contains_key("crashed") => Answer::Volatile,
         _ => Answer::Stopped,
     }
@@ -600,14 +614,21 @@ fn record_batch(engine: Engine, tag: &str, cases: &[Case]) -> Vec<Recorded> {
     let writes = |c: &Case| c.line.contains("openout");
     let mut shared: Vec<bool> = cases.iter().map(|c| !c.own && !writes(c)).collect();
     let mut from = 0;
-    // Each round finds the first case after which the state is not the one before it.
+    // Each round finds the first case after which the state is not the one before it. The last is over all that are left:
+    // the document the answers are read from, where an early case may still stop a later one.
     loop {
         let live = |i: usize| i >= from && shared[i];
         let out = run_engine(engine, &dir, SEEDS[0], cases, live);
         let clean = |i: usize| out.get(&format!("{i}g")).is_some_and(|g| g == "0,0,V");
         let live: Vec<usize> = (0..cases.len()).filter(|i| live(*i)).collect();
         let next = |k: usize| live.get(k + 1).copied().unwrap_or(cases.len());
-        let Some(k) = (0..live.len()).find(|k| !clean(next(*k))) else { break };
+        let Some(k) = (0..live.len()).find(|k| !clean(next(*k))) else {
+            if from == 0 {
+                break;
+            }
+            from = 0;
+            continue;
+        };
         shared[live[k]] = false;
         from = live[k] + 1;
     }

@@ -738,11 +738,6 @@ impl Machine<'_> {
                 self.abs_from = from.filter(|_| self.abs.is_some());
                 read
             }
-            Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable)) => {
-                let (kind, slot) = self.scratch.pdf_variable.take()?;
-                let value = self.pdf_variable_value(slot, kind);
-                self.read_abstract(value)
-            }
             Some(Primitive::Mode(crate::engine::builtins::ModeCmd::MathStyle(code))) => Some(Value::Int(code.into())),
             // `\the\catcode⟨number⟩` is the category code in force (The TeXbook,
             // ch. 24). expl3 saves and restores its catcodes with it.

@@ -1283,7 +1283,7 @@ pub fn expandable(p: Primitive) -> bool {
                     | LuaOp::Def
             )
             | P::Accent
-            | P::Pdf(_)
+            | P::Pdf(PdfOp::Literal | PdfOp::Special | PdfOp::Object | PdfOp::Extension)
             | P::End
             | P::AlignMark
             | P::AlignTab
@@ -1347,7 +1347,6 @@ pub fn assignment(p: Primitive) -> bool {
                 | P::FontParam(_)
                 | P::FontIdent(_)
                 | P::Lua(LuaOp::Def | LuaOp::SelectCatcodes)
-                | P::Pdf(PdfOp::Variable)
                 | P::Command(Syntax::CombineToks(_) | Syntax::LetCharCode)
                 | P::Command(Syntax::Interaction(_) | Syntax::Hyphenation { .. } | Syntax::Font { ligatures: true })
                 | P::Command(Syntax::UMathCharDef { .. } | Syntax::SetFontId)
@@ -2963,7 +2962,7 @@ pub fn verdict(p: Primitive) -> Judgment {
         ),
         P::Pdf(PdfOp::Variable) => at!(
             V::Approximated,
-            "the manual's variables are set, read and undone as parameters are. It runs as a command, where LuaTeX expands it"
+            "expands to a token of its own that is the parameter the manual names, set, read and undone as one. No PDF is built, so no setting shows"
         ),
         P::Pdf(_) => at!(
             V::Approximated,

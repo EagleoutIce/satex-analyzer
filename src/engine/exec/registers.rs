@@ -563,17 +563,6 @@ impl Machine<'_> {
         self.keep_expr(kept.map(|a| (a.expr, a.value)), target);
     }
 
-    /// LuaTeX's `\pdfvariable ⟨name⟩ ⟨equals⟩ ⟨value⟩`: nothing where the name is of no variable.
-    pub(crate) fn assign_pdf_variable(&mut self) {
-        let Some((kind, slot)) = self.pdf_variable() else { return };
-        self.read_equals();
-        let value = self.scan_register_value(kind);
-        self.clear_abs();
-        self.amb = None;
-        let global = self.take_global();
-        self.env.set_value(slot, value, global);
-    }
-
     /// The count just scanned, as an expression over the recorded load's leaves, its exact reads taken back.
     /// The caller keeps it with the value ([`Machine::keep_expr`]).
     pub(super) fn scanned_kept(&mut self, kind: RegKind, value: &Value) -> Option<crate::engine::env::Scanned> {
@@ -598,7 +587,7 @@ impl Machine<'_> {
             RegKind::Skip | RegKind::MuSkip => {
                 self.scan_glue_hull(kind == RegKind::MuSkip).value(kind == RegKind::MuSkip)
             }
-            RegKind::Toks => Value::Toks(Rc::from(self.read_toks_value())),
+            RegKind::Toks => Value::Toks(self.read_toks_list()),
             _ => self.scan_number().map_or_else(|| self.scanned_abs(false), Value::Int),
         };
         value::trap_zero_glue(value)
@@ -668,6 +657,12 @@ impl Machine<'_> {
     /// What a token register or parameter is set to. tex.web § 1226 looks for it before `scan_toks` starts
     /// absorbing, so unlike `\message{…}`'s text it may stand behind the end of a file.
     pub(crate) fn read_toks_value(&mut self) -> Vec<Token> {
+        self.read_toks_list().to_vec()
+    }
+
+    /// [`Machine::read_toks_value`], the list of another register itself: two that share one differ from two alike
+    /// ([`Machine::combine_toks`]).
+    pub(crate) fn read_toks_list(&mut self) -> Rc<[Token]> {
         while let Some(token) = self.next_non_blank_x_token() {
             let Some(sym) = token.cs() else {
                 self.unread(token);
@@ -679,19 +674,19 @@ impl Machine<'_> {
                 Meaning::Primitive(Primitive::Register(RegKind::Toks)) => {
                     // An unpinned number names any token register: it holds unknown, not nothing.
                     let Some(index) = self.scan_named(Names::Register, token.span) else {
-                        return vec![self.unknown_text(Unk::Any, token.span)];
+                        return Rc::from([self.unknown_text(Unk::Any, token.span)]);
                     };
                     let source = self.register_sym(RegKind::Toks, index);
-                    return self.toks_of(source, token.span);
+                    return self.list_of(source, token.span);
                 }
                 Meaning::Register(RegKind::Toks, _) => {
                     let storage = self.storage(sym);
-                    return self.toks_of(storage, token.span);
+                    return self.list_of(storage, token.span);
                 }
                 // a parameter is copied alike (§ 1227): `\toks0=\everypar`, `\XeTeXinterchartoks 0 1`
                 Meaning::Primitive(p) if Self::extra_level(p) == Some(RegKind::Toks) => {
                     let value = self.extra_quantity(p, sym).unwrap_or(Value::Unknown);
-                    return self.toks_in(value, self.env.identity(sym), token.span);
+                    return self.toks_in(value, self.env.identity(sym), token.span).into();
                 }
                 _ => {
                     self.unread(token);
@@ -699,7 +694,7 @@ impl Machine<'_> {
                 }
             }
         }
-        self.read_general_text()
+        self.read_general_text().into()
     }
 
     pub fn read_general_text(&mut self) -> Vec<Token> {
@@ -776,6 +771,14 @@ impl Machine<'_> {
         self.toks_in(value, sym, span)
     }
 
+    /// [`Machine::toks_of`], the register's own list where it holds one.
+    fn list_of(&mut self, sym: Sym, span: Span) -> Rc<[Token]> {
+        match self.env.value(sym) {
+            Value::Toks(list) => list,
+            _ => self.toks_of(sym, span).into(),
+        }
+    }
+
     /// The tokens of `value`, which `sym` holds.
     fn toks_in(&mut self, value: Value, sym: Sym, span: Span) -> Vec<Token> {
         match value {
@@ -809,17 +812,17 @@ impl Machine<'_> {
             self.unread(next);
         }
         let mut more = match braced || list {
-            true => self.read_toks_value(),
+            true => self.read_toks_list(),
             false => match self.scan_named(Names::Register, next.span) {
                 Some(n) => {
                     let source = self.register_sym(RegKind::Toks, n);
-                    self.toks_of(source, next.span)
+                    self.list_of(source, next.span)
                 }
-                None => vec![self.unknown_text(Unk::Any, next.span)],
+                None => Rc::from([self.unknown_text(Unk::Any, next.span)]),
             },
         };
         if braced && how.expand {
-            more = self.expand_tokens(Rc::from(more));
+            more = self.expand_tokens(more).into();
         }
         let Some(target) = target else {
             return self.weaken_registers(RegKind::Toks, spread.as_deref(), Value::Unknown, how.global);
@@ -828,14 +831,28 @@ impl Machine<'_> {
             return;
         }
         let old = self.toks_of(target, span);
-        // An empty register takes another's list without saving its own: the list may outlive
-        // the group.
-        if old.is_empty() && !braced && !how.global && self.env.group_level() > 0 {
-            let both = Value::Toks(Rc::from(Vec::new())).join(&Value::Toks(Rc::from(&more[..])), self.env.sets);
+        // textoken.c, probed: a list this group set and no other register shares grows where it stands, and an empty
+        // register takes another's list so. Neither saves nor changes the level, whatever the prefix: the group that
+        // set the register undoes it, and a list an outer one set outlives this one.
+        self.env.memo_odd();
+        let own = self.env.own_level(target);
+        let refers = old.is_empty() && !braced;
+        let in_place = refers || !old.is_empty() && !self.env.shares_list(target);
+        if refers && self.env.group_level() > 0 && own != Some(true) && (!how.global || own.is_none()) {
+            let both = Value::Toks(Rc::from([])).join(&Value::Toks(more.clone()), self.env.sets);
             self.env.set_value(target, both, true);
         }
-        let text = if how.front { [more, old].concat() } else { [old, more].concat() };
-        self.assign(target, Value::Toks(Rc::from(text)), how.global, span);
+        let list = match refers {
+            true => more,
+            false => (if how.front { [&more[..], &old[..]] } else { [&old[..], &more[..]] }).concat().into(),
+        };
+        let new = Value::Toks(list);
+        // On a path of the join only, the group's end undoes it.
+        if how.global && in_place && own.is_none() {
+            self.env.weaken(target, &new, Value::Toks(Rc::from([])), true);
+        }
+        let global = how.global && !(in_place && own != Some(false));
+        self.assign(target, new, global, span);
     }
 
     /// `\count0=1`, `\toks@{…}`: a register named by number (tex.web § 1224).
@@ -1028,7 +1045,6 @@ impl Machine<'_> {
 
     /// tex.web § 1237: what `token` is, where it surely names neither a register nor a parameter with a number in it.
     fn no_register(&mut self, token: Token) -> Option<String> {
-        use crate::engine::builtins::PdfOp;
         let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
             return match token.tok {
                 Tok::Chr(c, _) if crate::engine::tex::is_unknown_char(c) => None,
@@ -1039,10 +1055,8 @@ impl Machine<'_> {
         let register = match self.env.meaning(sym) {
             Meaning::Register(kind, _) => !kind.is_constant() && kind != RegKind::Toks,
             Meaning::Primitive(Primitive::TokensParameter | Primitive::Register(RegKind::Toks)) => false,
-            // LuaTeX's `\pdfvariable` names a parameter, and `\undefined` is an error of its own.
-            Meaning::Primitive(p) => {
-                p.is_parameter() || matches!(p, Primitive::Register(_) | Primitive::Pdf(PdfOp::Variable))
-            }
+            // `\undefined` is an error of its own.
+            Meaning::Primitive(p) => p.is_parameter() || matches!(p, Primitive::Register(_)),
             Meaning::Undefined | Meaning::Unknown | Meaning::Macro(_) => return None,
             Meaning::Char(..) => false,
         };
@@ -1100,14 +1114,6 @@ impl Machine<'_> {
             return Some((target, target, kind, spread));
         }
         let sym = self.read_cs()?;
-        if self.env.meaning(sym).prim() == Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable)) {
-            let (kind, slot) = self.pdf_variable()?;
-            if self.env.get(slot).is_none() {
-                let value = self.pdf_variable_value(slot, kind);
-                self.env.set_value(slot, value, false);
-            }
-            return Some((Some(slot), Some(slot), kind, None));
-        }
         self.note_variable(sym, token.span);
         // `\advance\tex_escapechar:D` changes `\escapechar` itself.
         let sym = self.env.identity(sym);

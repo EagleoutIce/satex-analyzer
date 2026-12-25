@@ -2982,6 +2982,12 @@ impl Machine<'_> {
                 }
             }
             Syntax::Hyphenation { patterns } => {
+                // § 960: an error skips the text as an absorbed one, which no file may end in.
+                if patterns && self.no_format() && self.engine_value(crate::engine::hyph::TRIE) == Value::Int(1) {
+                    self.mode_error(span, "Too late for \\patterns".into());
+                    self.read_general_text();
+                    return;
+                }
                 // tex.web §§ 935, 960: no `scanner_status`, so a file may end within the text.
                 let text = self.read_general_text_absorbing();
                 // tex.web § 1252: only INITEX loads patterns, as a run without a format is one.

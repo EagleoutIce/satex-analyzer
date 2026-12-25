@@ -301,33 +301,16 @@ impl Machine<'_> {
                 // XeTeX looks for it among UTF-16 units, so one past U+FFFF parts nothing.
                 let units = self.out.plugins.engine.has_xetex();
                 let newline = self.newline_char().filter(|c| !units || c.len_utf16() == 1);
-                // `\scantextokens` has no pseudo file: its end is no end of file, so a
-                // definition or argument may go past it.
-                if pseudo_text {
-                    let lines: Vec<&str> = match newline {
-                        Some(c) => text.split(c).collect(),
-                        None => vec![text.as_str()],
-                    };
-                    let mut tokens = Vec::new();
-                    let last = lines.len().saturating_sub(1);
-                    for (i, line) in lines.into_iter().enumerate() {
-                        if i == last {
-                            let end_line = std::mem::replace(&mut self.end_line, crate::engine::tex::EndLineChar(-1));
-                            tokens.extend(self.tokenize_line_at(line, span));
-                            self.end_line = end_line;
-                        } else {
-                            tokens.extend(self.tokenize_line_at(line, span));
-                        }
-                    }
-                    self.push_tokens(Rc::from(tokens));
-                    return;
-                }
                 // The last line ends too, but `pseudo_start` makes no empty line (etex.ch).
                 let mut lines: String = match newline {
                     Some(c) if c != '\n' => text.replace(c, "\n"),
                     _ => text,
                 };
-                if !lines.is_empty() && !lines.ends_with('\n') {
+                // LuaTeX manual: `\scantextokens` adds no `\endlinechar` to it. Its end is no end of a file, so a
+                // definition or argument may go past it.
+                if pseudo_text {
+                    lines.truncate(lines.trim_end_matches(' ').len());
+                } else if !lines.is_empty() && !lines.ends_with('\n') {
                     lines.push('\n');
                 }
                 let eof: Rc<[Token]> = Rc::from(Vec::new());
@@ -337,7 +320,7 @@ impl Machine<'_> {
                 }
                 self.bump_expanding(self.pseudo_file, 1);
                 let mouth = Box::new(crate::engine::tex::Mouth::new(&lines, span.file));
-                self.push_pseudo(mouth, span, eof);
+                self.push_pseudo(mouth, span, eof, pseudo_text);
             }
             // pdfTeX's `\expanded` scans while expanding, so `\expanded{{#1\iffalse}}\fi …}`
             // passes the `}` a test skips (expl3's key paths).

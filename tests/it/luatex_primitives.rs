@@ -517,3 +517,67 @@ fn a_template_that_ends_in_a_test_is_no_relax() {
     let row = r"\setbox7\vbox{\halign{#\ifcat\relax\cr A\cr}\xdef\l{T}\else\xdef\l{F}\fi";
     assert_eq!(crate::support::body(&crate::umath::run(Engine::LuaTeX, row), "l"), "F");
 }
+
+/// `\pdfvariable ⟨name⟩` expands to a token that is the parameter: an `\edef` keeps it, `\noexpand` stops it. Fault
+/// pinned: it ran as a command, so the text held `\pdfvariable` and the letters.
+#[test]
+fn a_pdf_variable_expands_to_its_parameter() {
+    let read = r"\the\pdfvariable compresslevel";
+    reads(&[
+        (r"\edef\zq{\pdfvariable compresslevel}\zq=4 ", read, "4"),
+        (r"\edef\zq{\pdfvariable horigin x}", r"\meaning\zq", "macro:->[internal backend dimension] x"),
+        (r"\setbox0\hbox{\noexpand\pdfvariable compresslevel=3 }", read, "0"),
+        (r"\begingroup\pdfvariable compresslevel=5 \endgroup", read, "0"),
+        (r"\expandafter\let\expandafter\zq\csname\pdfvariable compresslevel=3 \endcsname", read, "0"),
+    ]);
+}
+
+/// `\gtoksapp` and `\gtokspre` grow a list where it stands if the group itself set it and no other register shares it:
+/// the group's end undoes that. Fault pinned: they always wrote globally.
+#[test]
+fn a_global_append_grows_the_groups_own_list_in_place() {
+    let group = |text: &str| format!(r"\toks8={{c}}\begingroup{text}\endgroup");
+    for (text, want) in [
+        (r"\gtoksapp8{a}", "ca"),
+        (r"\toks8={b}\gtoksapp8{a}", "c"),
+        (r"\toks8={b}\gtokspre8{a}", "c"),
+        (r"\toks8={}\gtoksapp8{a}", "a"),
+        (r"\toks9={a}\toks8={}\gtokspre8\toks9 ", "c"),
+        (r"\toks8={b}\toks7=\toks8 \gtoksapp8{d}", "bd"),
+        (r"\toks8={b}\begingroup\gtoksapp8{a}\endgroup", "ba"),
+    ] {
+        reads(&[(&group(text), r"\the\toks8", want)]);
+    }
+}
+
+/// `\scantextokens` reads its text as it goes: a category it sets holds for its rest, and line 1 is its first. Its end
+/// ends no argument and reads no `\everyeof`. Fault pinned: the whole text was made tokens first.
+#[test]
+fn scantextokens_reads_its_text_line_by_line() {
+    reads(&[
+        (r"\catcode`\@=12 \scantextokens{\catcode`\@=11 \def\a@b{X}\xdef\zq{\a@b}}", r"\zq", "X"),
+        (r"\scantextokens{\xdef\zq{\the\inputlineno}}", r"\zq", "1"),
+        (r"\def\zz#1.{\def\zq{#1}}\scantextokens{\zz a}b.", r"\zq", "ab"),
+        (r"\everyeof{E}\edef\zq{\scantextokens{ab }c}", r"\zq", "abc"),
+    ]);
+}
+
+/// tex.web §§ 891, 960: once a paragraph needed its second pass, `\patterns` is too late and skips its text. Fault
+/// pinned: the patterns were taken still.
+#[test]
+fn patterns_are_too_late_after_a_second_pass() {
+    let run = |before: &str| {
+        let text = format!(r"{before}\patterns{{a1b}}");
+        crate::umath::run(Engine::PdfTeX, &text).facts.diagnostics.iter().any(|d| d.message.contains("Too late"))
+    };
+    assert!(!run(""));
+    assert!(run(r"\font\zf=cmr10 \setbox1\vbox{\hsize=0pt \zf A B\par}"));
+    assert!(run(r"\setbox1\vbox{\parshape=2 1pt 2pt 3pt 4pt \indent\par}"));
+    assert!(run(r"\setbox1\vbox{\parshape=2 1pt 2pt 3pt 4pt \nullfont 2 ]\par}"));
+}
+
+/// `\special` takes the keyword `shipout` before its text. Fault pinned: the keyword and the text were typeset.
+#[test]
+fn a_special_takes_the_keyword_shipout() {
+    reads(&[(r"\font\zf=cmr10 \setbox1\hbox{\zf\special shipout{abc}}", r"\the\wd1", "0.0pt")]);
+}
