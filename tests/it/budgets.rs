@@ -487,9 +487,11 @@ fn a_build_run_holds_no_earlier_run() {
 }
 
 /// Intuition: amsmath asks in every cell of a display whether its box is the largest so far. A fraction or matrix is
-/// of a size satex only bounds, so both answers are followed, and they meet at the `\fi`: a row costs the same on a
-/// page of any length. Bug pinned: a display is one line of the document, so `limits.site_forks` ran out after some
-/// rows. The next ones ran on unknown text, for ten times the steps and with errors TeX never raises.
+/// of a size satex only bounds, so both answers are followed, and they meet at the `\fi`: a row parts as many paths on
+/// a page of any length. Choices are counted, not steps: amsmath writes the widths of all cells so far anew in every
+/// cell (`\field@lengths`), so TeX's own work grows with the square of the rows. Bug pinned: a display is one line of
+/// the document, so `limits.site_forks` ran out after some rows. The next ones ran on unknown text, for ten times the
+/// steps and with errors TeX never raises.
 #[test]
 fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
     const ROWS: usize = 6;
@@ -497,13 +499,13 @@ fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
     if !crate::support::installed() {
         return;
     }
-    let steps = |body: &str| {
+    let choices = |body: &str| {
         let source = format!(
             "\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
         );
         let analysis = run("display-rows", &source);
         without("display-rows", &analysis, &["site-forks-widened", "undecided-condition"]);
-        analysis_steps(&analysis)
+        analysis.forks
     };
     // An error only one path meets: that path waits for the end, and the display is as cheap.
     let dropped = "\\ifnum\\pdfuniformdeviate2=0 \\undefined\\fi\n\n";
@@ -517,13 +519,13 @@ fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
         (dropped, "align*", "", r"\frac{a}{b} & \begin{matrix} 1 & 2 \end{matrix}"),
     ];
     for (before, name, argument, row) in displays {
-        let page = steps(&format!("{before}x"));
+        let page = choices(&format!("{before}x"));
         let of = |rows: usize| {
             let rows = vec![row; rows].join("\\\\\n");
-            steps(&format!("{before}\\begin{{{name}}}{argument}\n{rows}\n\\end{{{name}}}")) - page
+            choices(&format!("{before}\\begin{{{name}}}{argument}\n{rows}\n\\end{{{name}}}")) - page
         };
         let (short, long) = (of(ROWS), of(LONGER * ROWS));
-        assert!(long <= short * LONGER as u64, "{name} of {row}: {short} steps, {LONGER} times as long {long}");
+        assert!(long <= short * LONGER as u64, "{name} of {row}: {short} choices, {LONGER} times as long {long}");
     }
 }
 

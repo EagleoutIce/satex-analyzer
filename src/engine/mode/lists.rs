@@ -602,9 +602,7 @@ impl Machine<'_> {
             // widths and add the sum recorded at packing.
             (BoxState::HBox, Some(true)) => {
                 self.end_word();
-                // Recorded items without a whatsit hold nothing that moves out (§ 655).
-                use crate::engine::linebreak::Kp;
-                if (list.as_ref()).is_none_or(|(l, _)| l.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..)))) {
+                if (list.as_ref()).is_none_or(|(l, _)| l.iter().any(|k| k.moves_out())) {
                     self.moves_out(Last::UNKNOWN);
                 }
                 let mut items = self.natural.and_then(|n| n.para.items);

@@ -558,12 +558,9 @@ impl Machine<'_> {
                 self.append_item(Item::Unknown);
             }
             // § 655: marks, inserts and adjusts in it follow it, unrecorded.
-            // A recorded list without them (whatsits stand for ins and adjust nodes) moves nothing.
-            let moves = |k: &crate::engine::linebreak::Kp| {
-                matches!(k, crate::engine::linebreak::Kp::Whatsit | crate::engine::linebreak::Kp::Mark(..))
-            };
+            // A recorded list without them moves nothing.
             if nest.code == Some(group::ADJUSTED_HBOX)
-                && n.para.items.is_none_or(|id| self.kp_list(id).iter().any(moves))
+                && n.para.items.is_none_or(|id| self.kp_list(id).iter().any(|k| k.moves_out()))
             {
                 self.record_item(None);
             }

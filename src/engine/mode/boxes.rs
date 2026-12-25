@@ -1077,6 +1077,7 @@ impl Machine<'_> {
             Item::Kern(Some(w)) => Some(Some(Kp::Kern { w, explicit: true })),
             // § 866: a math node breaks as an explicit kern does.
             Item::Node(MATH_NODE) => Some(Some(Kp::Kern { w: 0, explicit: true })),
+            Item::Node(INS | ADJUST) => Some(Some(Kp::Moved)),
             Item::Node(_) => Some(Some(Kp::Whatsit)),
             Item::Mark(k) if !horizontal => Some(k),
             Item::Box(b) => Some(

@@ -1802,6 +1802,37 @@ fn text_in_nullfont_measures_nothing() {
     );
 }
 
+/// Intuition: a colour or a `\write` in a line stays in it, and only marks, inserts and `\vadjust` material move out
+/// behind it (tex.web § 655), also out of a box that `\unhbox` opened. Bug pinned: the record of a box had one kind for
+/// all of them, so a `\special` left it open what a paragraph ends in, `\unskip` after it might take anything, and an
+/// inline list with coloured labels made a node's height unknown. Values from pdfTeX.
+#[test]
+fn a_whatsit_stays_in_its_line() {
+    const START: &str = r"\hsize100pt \font\rm=cmr10 \rm \parindent0pt \parfillskip0pt plus1fil ";
+    let rows = [
+        ("nothing", "", "1,0.0pt", false),
+        ("a special", r"\special{q}", "1,0.0pt", false),
+        ("a write", r"\write1{q}", "1,0.0pt", false),
+        ("a mark", r"\mark{m}", "5,0.0pt", true),
+        ("an insert", r"\insert100{}", "4,0.0pt", true),
+        ("an adjust", r"\vadjust{\kern1pt}", "12,1.0pt", true),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, item, want, moves)| {
+            let text = format!(
+                r"{START}\setbox3\hbox{{{item}x}}\setbox1\vbox{{A\unhbox3\par\xdef\R{{\the\lastnodetype,\the\lastkern}}\unskip}}\edef\H{{\the\ht1}}"
+            );
+            let analysis = analyze_plain(&text);
+            let (got, height) = (crate::support::last_body(&analysis, "R"), crate::support::last_body(&analysis, "H"));
+            // satex keeps no record of what moves out of an unboxed list, so it may leave that open
+            let open = moves && got.contains("unknown");
+            (!open && got != want || !moves && height != "6.83331pt").then(|| format!("{got}, {height}, pdfTeX {want}"))
+        },
+    );
+}
+
 /// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
 /// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]

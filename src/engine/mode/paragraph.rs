@@ -1080,7 +1080,7 @@ impl Machine<'_> {
         if before.prior || before.para.lines != (0, 0) || n.para.lost || !n.forced.is_empty() {
             return None;
         }
-        if hlist.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..))) {
+        if hlist.iter().any(|k| k.moves_out()) {
             return None;
         }
         // the lines the breaker set, else the one line the paragraph's size is

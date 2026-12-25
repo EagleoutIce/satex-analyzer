@@ -851,7 +851,6 @@ impl Machine<'_> {
     ) {
         let base = base.min(self.conds.len());
         let dep = on.is_some();
-        self.scratch.decided += u64::from(!dep);
         let open = |m: &mut Self, limit: CondLimit, at: usize| {
             m.enter_dep(on, u32::from(!holds), true);
             let site = CondSite(m.stood_at(span));
@@ -1064,6 +1063,14 @@ impl Machine<'_> {
         conds.0 == 0 && braces == 0
     }
 
+    /// The test at `at` compared the known numbers `a` and `b`. New ones tell a loop that counts from one that does not
+    /// ([`Machine::paths_met`]), so none are kept where no loop is followed.
+    pub(crate) fn note_numbers(&mut self, at: Span, a: i64, b: i64) {
+        if !self.scratch.followed.is_empty() {
+            self.scratch.numbers.insert((at, a, b));
+        }
+    }
+
     /// `\ifcase`: skip to the selected arm, or run them all when the number
     /// is not known (tex.web § 509).
     pub(super) fn case_conditional(
@@ -1076,7 +1083,9 @@ impl Machine<'_> {
         on: Option<crate::engine::env::NodeId>,
     ) {
         self.record_with(Step::Branch, by, span, || Some(format!("case {n}")));
-        self.scratch.decided += u64::from(on.is_none());
+        if on.is_none() {
+            self.note_numbers(span, n, 0);
+        }
         let mut remaining = if n < 0 { i64::MAX } else { n };
         let base = base.min(self.conds.len());
         let mut marks = Vec::new();

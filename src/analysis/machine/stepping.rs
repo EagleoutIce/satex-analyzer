@@ -190,7 +190,7 @@ impl<'a> Machine<'a> {
     /// A command the main loop takes from a file is read on no call's behalf, also in a file an
     /// expansion still running opened (`\input`). A package's lines, and the library files they
     /// read, stay their load's.
-    pub(super) fn leave_reader(&mut self, at: Span) {
+    pub(crate) fn leave_reader(&mut self, at: Span) {
         if self.last_file == Some(at.file)
             && (self.within.is_empty()
                 || self.own_file(at.file)
@@ -1107,7 +1107,12 @@ impl<'a> Machine<'a> {
     /// The number of choices made at `site` while this source line is read,
     /// as [`Machine::hot_site`] counts them.
     pub(crate) fn site_forked(&self, site: Span) -> u32 {
-        self.guard.forks.get(&(self.guard_key(self.position_span()), site)).copied().unwrap_or(0)
+        self.site_forks(site).all
+    }
+
+    /// [`Machine::site_forked`], and how many of them count for `limits.site_forks`.
+    pub(super) fn site_forks(&self, site: Span) -> SiteForks {
+        self.guard.forks.get(&(self.guard_key(self.position_span()), site)).copied().unwrap_or_default()
     }
 
     /// Counts a choice at `site` per source line, over all paths and replays. Past `limits.site_forks` no path
@@ -1128,8 +1133,8 @@ impl<'a> Machine<'a> {
             return false;
         }
         let key = (self.guard_key(self.position_span()), site);
-        let count = self.guard.forks.entry(key).or_default();
-        *count = count.saturating_add(1);
+        let SiteForks { all, fresh: count } = self.guard.forks.entry(key).or_default();
+        (*all, *count) = (all.saturating_add(1), count.saturating_add(1));
         if *count <= limit {
             return false;
         }

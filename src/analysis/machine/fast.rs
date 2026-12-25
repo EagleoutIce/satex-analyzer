@@ -1479,7 +1479,6 @@ impl Machine<'_> {
                 let site = CondSite(self.stood_at(t.span));
                 let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(kind), many: false, site };
                 let by = self.fast_sym(t).filter(|_| lists.record);
-                self.scratch.decided += 1;
                 if holds {
                     *steps += read + 1;
                     if let Some(by) = by {
@@ -1996,6 +1995,7 @@ impl Machine<'_> {
             }
             let a = self.fast_int(lists, steps, &mut taken)?;
             if cond == Cond::Odd {
+                self.note_numbers(t.span, a, 0);
                 return Some(a % 2 != 0);
             }
             // tex.web § 503: the relation after spaces.
@@ -2004,6 +2004,7 @@ impl Machine<'_> {
                 _ => return None,
             };
             let b = self.fast_int(lists, steps, &mut taken)?;
+            self.note_numbers(t.span, a, b);
             Some(match rel {
                 '<' => a < b,
                 '=' => a == b,
@@ -2517,7 +2518,7 @@ impl Machine<'_> {
         };
         let Some((found, end, passed, _, align)) = skipped else { return self.fast_give_back(lists, t, taken, steps) };
         *steps += passed;
-        self.scratch.decided += 1;
+        self.note_numbers(t.span, n.unwrap_or_default(), 0);
         lists.align += align;
         let site = CondSite(self.stood_at(t.span));
         let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(17), many: false, site };

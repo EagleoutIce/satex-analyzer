@@ -43,6 +43,9 @@ impl Machine<'_> {
                 let relation = self.scan_relation(operands[0], a.is_some());
                 let b = self.scan_dimen();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
+                if let (Some(a), Some(b)) = (a, b) {
+                    self.note_numbers(self.read_at, a, b);
+                }
                 let forms = (form, self.scanned_form(b, ys));
                 let forms = if cond == Cond::AbsDim { (None, None) } else { forms };
                 self.abs_exact = None;
@@ -69,6 +72,9 @@ impl Machine<'_> {
                 // A register (or sub-expression) a join left one of a few exact values keeps them (the set lift).
                 let xs_exact = a.map(|n| smallvec::smallvec![n]).or_else(|| self.abs_exact.take());
                 if cond == Cond::Odd {
+                    if let Some(a) = a {
+                        self.note_numbers(self.read_at, a, 0);
+                    }
                     let exact = xs_exact.as_ref().and_then(|xs| {
                         let mut odds = xs.iter().map(|n| n % 2 != 0);
                         let first = odds.next()?;
@@ -79,6 +85,9 @@ impl Machine<'_> {
                 let relation = self.scan_relation(operands[0], a.is_some());
                 let b = self.scan_number();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
+                if let (Some(a), Some(b)) = (a, b) {
+                    self.note_numbers(self.read_at, a, b);
+                }
                 let forms = (form, self.scanned_form(b, ys));
                 let forms = if cond == Cond::AbsNum { (None, None) } else { forms };
                 let from_b = self.abs_from.take();

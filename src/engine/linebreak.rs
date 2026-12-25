@@ -37,7 +37,10 @@ pub enum Kp {
         explicit: bool,
     },
     Penalty(i64),
+    /// It stays in its line, as a node of no size.
     Whatsit,
+    /// An insert or adjust: it leaves its line or box with what it holds (§ 655).
+    Moved,
     /// A discretionary: pre-break box (none after a `\hyphenchar`, § 1039), replaced item count
     /// (§ 145 `replace_count`), post-break box.
     Disc(Option<Dims>, u8, Option<Dims>),
@@ -68,7 +71,11 @@ impl Kp {
     }
     /// § 148 `precedes_break`: glue after it is a breakpoint.
     fn non_discardable(self) -> bool {
-        matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Disc(..) | Kp::Mark(..))
+        matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Moved | Kp::Disc(..) | Kp::Mark(..))
+    }
+    /// § 655: whether it leaves its line or box for the list around it.
+    pub(crate) fn moves_out(self) -> bool {
+        matches!(self, Kp::Moved | Kp::Mark(..))
     }
 }
 
@@ -327,7 +334,7 @@ impl Machine<'_> {
                 }
                 // The paragraph's indent: an empty box hangs no character out.
                 Kp::Box { w: 0.., h: 0, d: 0, chr: None, .. } if i == 0 && p.lines == (0, 0) => false,
-                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Mark(..) => false,
+                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Moved | Kp::Mark(..) => false,
                 Kp::Kern { w: 0.., .. } | Kp::Penalty(_) => true,
                 Kp::Glue { w, sh, sho, .. } => {
                     least(w, sh, sho)?;
@@ -666,7 +673,9 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         let ok = loop {
             match items.get(e) {
                 Some(Kp::Box { chr: Some(_), .. } | Kp::Kern { explicit: false, .. }) => e += 1,
-                None | Some(Kp::Whatsit | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. }) => break true,
+                None | Some(Kp::Whatsit | Kp::Moved | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. }) => {
+                    break true;
+                }
                 _ => break false,
             }
         };
@@ -1266,6 +1275,7 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
                 | Kp::Kern { explicit: true, .. }
                 | Kp::Penalty(_)
                 | Kp::Whatsit
+                | Kp::Moved
                 | Kp::Mark(..)
         )
     };

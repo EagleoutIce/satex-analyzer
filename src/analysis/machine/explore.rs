@@ -219,8 +219,10 @@ struct Loop {
 pub(crate) struct Followed {
     /// How often all paths were one again after the loop was met, or its choice was refused.
     meets: u32,
-    /// [`super::Scratch::decided`] at the last of them.
-    decided: u64,
+    /// The size of [`super::Scratch::numbers`] at the last of them.
+    numbers: usize,
+    /// The least text left to read at one of them ([`text_left`]).
+    least: Option<Vec<usize>>,
     /// A round left the state it began in, but for unknown text: later rounds count as passes.
     idle: bool,
     /// Its choice got `limits.site_forks` afresh, once, for the summary ([`Machine::forks_to_summarize`]).
@@ -897,9 +899,11 @@ impl Machine<'_> {
     /// the rest to run on unknown text: pgf parted 30 times as many paths on it as in 6 passes.
     /// Only while they get somewhere: once a round changed nothing but unknown text ([`Machine::goes_round`]),
     /// or past `limits.loop_steps` steps with no source read, they count as passes. A choice whose arms all met parts
-    /// no more paths than one: its site gets `limits.site_forks` afresh, unless no known test came since it was met
-    /// last. Then nothing satex knows ends the loop. amsmath reads a display as one line of the document and asks for
-    /// the largest box in every cell.
+    /// no more paths than one: its site gets `limits.site_forks` afresh where the loop came nearer to an end satex knows.
+    /// Either a test compared known numbers it had not compared before (a counter), or less text is left than ever
+    /// (amsmath reads a display as one line of the document and asks for the largest box in every cell). A walk over
+    /// unknown text does neither: it spends its forks and is summarized. Text left runs out. Numbers may be new for
+    /// ever, which `limits.loop_steps` bounds.
     fn paths_met(&mut self, paths: &mut Paths) {
         if self.passes_spent() {
             return;
@@ -907,17 +911,22 @@ impl Machine<'_> {
         let mut followed = std::mem::take(&mut self.scratch.followed);
         let (mut met, mut idle): (Vec<LoopId>, Vec<LoopId>) = Default::default();
         let line = self.guard_key(self.position_span());
+        let (left, numbers) = (text_left(self.input.iter()), self.scratch.numbers.len());
         for id in paths.loops.iter().chain(&paths.stopped).map(|l| l.id) {
             if met.contains(&id) {
                 continue;
             }
             met.push(id);
             let loop_ = followed.entry(id).or_default();
-            let tested = std::mem::replace(&mut loop_.decided, self.scratch.decided) != self.scratch.decided;
+            let counts = std::mem::replace(&mut loop_.numbers, numbers) != numbers;
+            let reads = loop_.least.as_ref().is_none_or(|least| left < *least);
+            if reads {
+                loop_.least = Some(left.clone());
+            }
             if self.goes_round(loop_) {
                 idle.push(id);
-            } else if tested {
-                self.guard.forks.remove(&(line, id.0));
+            } else if counts || reads {
+                self.renew_forks((line, id.0));
             }
         }
         self.scratch.followed = followed;
@@ -933,11 +942,19 @@ impl Machine<'_> {
         paths.stopped.retain(|l| idle.contains(&l.id));
     }
 
+    /// The site gets `limits.site_forks` afresh. All its choices still count for the texts of a name.
+    fn renew_forks(&mut self, site: (GuardKey, Span)) {
+        if let Some(forks) = self.guard.forks.get_mut(&site) {
+            forks.fresh = 0;
+        }
+    }
+
     /// Whether passes were followed for `limits.loop_steps` steps since source was last read.
     fn passes_spent(&mut self) -> bool {
         if self.source_progress > self.scratch.met.0 {
             self.scratch.met = (self.source_progress, self.out.steps);
             self.scratch.followed.clear();
+            self.scratch.numbers.clear();
         }
         self.out.steps.saturating_sub(self.scratch.met.1) >= self.limits.loop_steps
     }
@@ -955,7 +972,7 @@ impl Machine<'_> {
         if forks {
             (f.idle, f.renewed) = (true, true);
             let key = (self.guard_key(self.position_span()), span);
-            self.guard.forks.remove(&key);
+            self.renew_forks(key);
         }
         self.scratch.followed.insert(id, f);
         forks
@@ -1549,7 +1566,7 @@ impl Machine<'_> {
     /// forking in the next pass.
     fn site_affords(&self, span: Span) -> bool {
         let limit = self.limits.site_forks;
-        limit == 0 || self.site_forked(span) < limit
+        limit == 0 || self.site_forks(span).fresh < limit
     }
 
     /// Whether the loop of choices by `by` at `span` was entered more than
@@ -4160,6 +4177,18 @@ fn frames_text<'f>(frames: &'f [&Frame]) -> impl Iterator<Item = &'f Token> {
         Frame::Returned(tokens) => &tokens[..],
         _ => &[],
     })
+}
+
+/// How much each input level has left to read, the outermost first: what stands further out counts more, as reading it
+/// ends all that stands in it. A file is told by [`Machine::source_progress`].
+fn text_left<'f>(input: impl Iterator<Item = &'f Frame>) -> Vec<usize> {
+    let left = |f: &Frame| match f {
+        Frame::Tokens { toks, pos, .. } => toks.len() - pos,
+        Frame::Pseudo { mouth, pos, .. } => mouth.text().len().saturating_sub(mouth.offset() + pos),
+        Frame::Returned(tokens) => tokens.len(),
+        Frame::File { .. } | Frame::Boundary => 0,
+    };
+    input.map(left).filter(|&n| n > 0).collect()
 }
 
 /// The position of one input level, `None` once it is used up.

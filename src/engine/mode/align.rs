@@ -1556,9 +1556,7 @@ impl Machine<'_> {
                         self.set_box_slot(register, "vl", crate::engine::linebreak::list_value(value(&head)));
                         self.set_box_list(register, &head);
                         // § 970: a part of whatsits and marks alone holds no box.
-                        if head.iter().all(|k| {
-                            matches!(k, crate::engine::linebreak::Kp::Whatsit | crate::engine::linebreak::Kp::Mark(..))
-                        }) {
+                        if head.iter().all(|k| k.moves_out() || *k == crate::engine::linebreak::Kp::Whatsit) {
                             self.set_box_line(register, None);
                         }
                     }

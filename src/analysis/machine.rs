@@ -2675,8 +2675,8 @@ pub(crate) struct Scratch {
     /// Where the source stood as a drive's paths last became one, and the steps by then
     /// ([`Machine::paths_met`]).
     pub(crate) met: (u64, u64),
-    /// How many conditionals known values decided so far. Only monotone.
-    pub(crate) decided: u64,
+    /// The known numbers tests compared since then, by test ([`Machine::note_numbers`]).
+    pub(crate) numbers: HashSet<(Span, i64, i64)>,
     /// The loops met since then, for telling those that get somewhere from those that go round.
     pub(crate) followed: HashMap<LoopId, explore::Followed>,
     /// The loops whose summary this path continues: never dropped as their re-entry.
@@ -4343,6 +4343,15 @@ enum Undo {
     Count(usize, u32),
 }
 
+/// The choices made at a site while one source line is read ([`Machine::hot_site`]).
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct SiteForks {
+    /// All of them: `limits.meaning_set` of them part paths by a name's texts, later ones keep the name whole.
+    all: u32,
+    /// Those since its loop last came nearer to an end ([`Machine::paths_met`]), out of `limits.site_forks`.
+    fresh: u32,
+}
+
 /// The most categories the reader splits a path on, one per path; past them the character
 /// stands for unknown text.
 const SPLIT_CATS: u32 = 4;
@@ -4365,7 +4374,7 @@ const CUT_EXEMPT: [&str; 10] = [
 ];
 
 /// [`LineGuard`]'s line and fork charges, held over a cacheable load.
-type HeldCharges = (LookupMap<GuardKey, (u64, u8)>, LookupMap<(GuardKey, Span), u32>);
+type HeldCharges = (LookupMap<GuardKey, (u64, u8)>, LookupMap<(GuardKey, Span), SiteForks>);
 
 /// The termination guard: the steps spent while the run reads each source line, and how often
 /// that line overran `limits.line_steps`.
@@ -4381,7 +4390,7 @@ struct LineGuard {
     cuts: u32,
     /// The undecided choices made at each site while the run read each source line, over all
     /// paths ([`Machine::hot_site`]).
-    forks: LookupMap<(GuardKey, Span), u32>,
+    forks: LookupMap<(GuardKey, Span), SiteForks>,
     /// `lines` and `forks` before the cacheable load under way: a replay charges none of its
     /// lines, so a read forgets them too ([`Machine::end_cacheable_load`]).
     held: HeldCharges,
