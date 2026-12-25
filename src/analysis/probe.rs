@@ -615,7 +615,17 @@ pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     let inside = |env| Prober::new(&base, sym, Some(env)).derive().filter(|p| p.complete && !p.refused());
     // where the document calls it first, then the closest by code
     let tried = || called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
-    let (found, files) = logged(|| tried().take(analysis.settings.limits.probe_contexts).find_map(inside));
+    // An environment where the call raises the same error lets nobody call it: one run says so, before the many of a
+    // trial. So the trials go to the first that do, however far down the order they stand (`figure` for `\caption`
+    // in a document without a float, where no run recorded what `\@float` defines).
+    let refusal = bare.as_ref().and_then(|b| b.error.clone());
+    let spent = Spent::of(&cfg);
+    let refuses = |env: &Sym| {
+        let raised = probe_bare_error(analysis, sym, Some(*env), &spent);
+        raised.is_some() && raised.as_deref().and_then(|e| e.lines().next()).map(str::trim) == refusal.as_deref()
+    };
+    let callable = || tried().filter(|env| !refuses(env));
+    let (found, files) = logged(|| callable().take(analysis.settings.limits.probe_contexts).find_map(inside));
     // nowhere to call it: the refusal is the answer
     let found = found.or(bare);
     // which environment answers is the document's to say, not the names'

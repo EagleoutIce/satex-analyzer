@@ -54,7 +54,8 @@ fn a_name_is_not_known_until_the_sandbox_ran() {
 /// What a body reads past its own text only a call shows: the command called last lacks arguments, looks ahead, or
 /// is carried over a `\\fi`. Bugs pinned, each once a guess from the body's text: `\\tikzset` and `\\lacks` read
 /// nothing, `\\held` (its `\\expandafter`s counted as arguments of the macro between them), `\\sqrt` (its radical's
-/// math field left to the main loop), `\\back` (a parameter's text met again after a
+/// math field left to the main loop), `\\caption` (no environment tried that lets one call it, in a document without a
+/// float), `\\back` (a parameter's text met again after a
 /// lookahead counted as not read).
 #[test]
 fn a_call_on_trial_says_what_is_read() {
@@ -90,6 +91,7 @@ fn a_call_on_trial_says_what_is_read() {
         ("footnote", "om"),
         ("includegraphics", "soom"),
         ("sqrt", "om"),
+        ("caption", "om"),
     ];
     let mut wrong = Vec::new();
     for (name, want) in want {
