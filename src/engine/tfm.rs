@@ -339,6 +339,12 @@ pub fn installed_font(name: &str) -> Option<bool> {
     with_installed(|i| i.contains_key(&name.to_lowercase()))
 }
 
+/// Whether fontconfig answered and knows no font file by the name `file`, with its extension or without.
+pub fn system_lacks(file: &str) -> bool {
+    let is = |s: Option<&std::ffi::OsStr>| s.is_some_and(|s| s.eq_ignore_ascii_case(file));
+    with_installed(|i| !i.values().flatten().any(|(at, _)| is(at.file_name()) || is(at.file_stem()))) == Some(true)
+}
+
 /// The face XeTeX opens for a fontconfig name (`DejaVu Serif/BI`): the style the `/B`, `/I`
 /// asks for, else upright of normal weight (`Book` before `Condensed`).
 pub fn installed_font_file(name: &str, bold: bool, italic: bool) -> Option<PathBuf> {

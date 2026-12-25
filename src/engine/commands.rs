@@ -2063,6 +2063,7 @@ impl Machine<'_> {
             },
             Engine::XeTeX => FontSource::Missing,
             // luaotfload's `define_font` callback, which is Lua, may find it.
+            Engine::LuaTeX if self.luaotfload_lacks(name) => FontSource::Missing,
             Engine::LuaTeX => FontSource::Unknown,
             // mktextfm may make it from METAFONT source. A bundle (the playground) holds only
             // what was fetched, so a font not in it may still be installed where TeX runs.
@@ -2136,6 +2137,34 @@ impl Machine<'_> {
         }
         let roots = self.resolver_mut().distribution().roots.clone();
         crate::engine::tfm::named_font(&roots, family)
+    }
+
+    /// Whether luaotfload surely finds no such font: a `[file]`, `file:`, `name:` or bare name that names no TeX font,
+    /// no file of the trees or the system by its stem and nothing in the names database
+    /// (luaotfload-resolvers.lua, `anon`), all of them read.
+    fn luaotfload_lacks(&mut self, name: &str) -> bool {
+        let installed = self.resolver_mut().distribution();
+        let partial = installed.bundle.is_some() || installed.roots.is_empty() || cfg!(target_arch = "wasm32");
+        if partial || !self.luaotfload() || name.chars().any(crate::engine::tex::reserved) {
+            return false;
+        }
+        let spec = name.trim_matches('"');
+        let file = match spec.strip_prefix("file:").or_else(|| spec.strip_prefix("name:")) {
+            Some(rest) => rest.split(':').next().unwrap_or(rest),
+            // Any other lookup (`kpse:`, `my:`, `combo:`) is not followed.
+            None if spec
+                .split_once(':')
+                .is_some_and(|(lookup, _)| ["path", "kpse", "my", "combo"].contains(&lookup)) =>
+            {
+                return false;
+            }
+            None => spec.strip_prefix('[').unwrap_or(spec).split([']', ':']).next().unwrap_or(spec),
+        };
+        !file.is_empty()
+            && !self.luaotfload_finds(name)
+            && [Some(file), file.split('/').next(), file.rsplit('/').next()].into_iter().flatten().all(|file| {
+                self.native_font_exists(&format!("[{file}]")) == Some(false) && crate::engine::tfm::system_lacks(file)
+            })
     }
 
     /// What LuaTeX's `\fontname` writes after a luaotfload font's name: ` at ⟨size⟩` always

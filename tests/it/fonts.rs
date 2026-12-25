@@ -801,3 +801,28 @@ fn xetex_names_a_font_of_a_file_with_its_size() {
         assert_eq!(named(&font), want, "{font}");
     }
 }
+
+/// Intuition: luaotfload reads every font of the trees and the system, so a name none of them has makes `\font` fail:
+/// LuaTeX's error, or `\nullfont` alone under `\suppressfontnotfounderror`. Bug class pinned: a name not found stayed
+/// open, so fontspec's tests of it went both ways and one misspelt font gave dozens of findings and used the budget up.
+#[test]
+fn a_font_luaotfload_finds_nowhere_is_the_null_font() {
+    if !installed() {
+        return;
+    }
+    let loader = r"\expandafter\def\csname ver@luaotfload.sty\endcsname{}";
+    for font in [
+        "No Such Font Anywhere",
+        "[nosuchfontanywhere.otf]",
+        "name:No Such Font Anywhere/B:mode=node;",
+        "file:nosuchfont:+liga",
+    ] {
+        let source = format!(r#"{loader}\font\x="{font}" at 10pt \edef\out{{\ifx\x\nullfont N\else F\fi}}"#);
+        assert_eq!(out_in(Engine::LuaTeX, &source), "N", "{font}");
+    }
+    let found = out_in(
+        Engine::LuaTeX,
+        &format!(r#"{loader}\font\x="[lmroman10-regular.otf]" \edef\out{{\ifx\x\nullfont N\else F\fi}}"#),
+    );
+    assert_eq!(found, "F");
+}
