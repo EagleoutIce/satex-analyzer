@@ -144,6 +144,19 @@ fn an_empty_trace_says_why() {
     }
 }
 
+/// A body a call collects and runs later (a `frame`'s) is part of the lines it is written on. Pins
+/// `--lines` of two lines inside a `frame` showing nothing of the second.
+#[test]
+fn a_line_range_keeps_a_collected_body_on_its_own_lines() {
+    let dir = document("collected");
+    let main = "\\def\\x{X}\n\\long\\def\\body#1\\stop{#1}\n\\body\n\\relax\n\\x\n\\stop\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    let line = main.lines().position(|l| l == "\\x").unwrap() + 1;
+    let kept = events(&dir, &["--lines", &format!("{line}:{line}")]);
+    assert!(has(&kept, "\\x", "main.tex", line as u64), "{kept:?}");
+    assert!(!kept.iter().any(|(n, ..)| n == "\\relax"), "{kept:?}");
+}
+
 #[test]
 fn a_malformed_range_is_an_error() {
     let dir = document("bad");

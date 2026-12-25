@@ -59,11 +59,13 @@ impl<'a> Machine<'a> {
                     .map(|(_, s)| s)
                     .find(main),
             };
-            anchor.is_some_and(|s| {
+            let within = |s: Span| {
                 (a..=b).contains(&s.line)
                     && (s.line > a || s.col >= self.cfg.trace_col)
                     && (s.line < b || s.col <= self.cfg.trace_end_col)
-            })
+            };
+            // Text a call collected and runs later (a `frame`'s body) stands on lines of its own, past the call.
+            anchor.is_some_and(within) || main(&span) && self.after_file_call(span) && within(span)
         })
     }
 
