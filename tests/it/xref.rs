@@ -537,8 +537,14 @@ fn a_label_that_records_the_number_of_another_thing() {
 fn a_label_that_opens_a_frame_stands_after_nothing() {
     let body = "\\begin{document}\n\\section{A}\n\\begin{frame}{T}\\label{x}\n\\begin{figure}\\caption{C}\\label{y}\\end{figure}\n\
                 See~\\ref{x} and~\\ref{y}.\n\\end{frame}\n\\end{document}\n";
-    let found = records_in("beamer", "frame-label", body, "", "unnumbered-label");
-    let said: Vec<&str> = found.iter().filter_map(|r| r["message"].as_str()).collect();
+    let said = |name, body: &str| {
+        let found = records_in("beamer", name, body, "", "unnumbered-label");
+        found.iter().filter_map(|r| r["message"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    // the rule reads this class: a label before its caption is one that stands after nothing
+    let early = body.replace("\\caption{C}\\label{y}", "\\label{y}\\caption{C}");
+    assert!(!said("frame-label-early", &early).is_empty(), "the rule says nothing at all");
+    let said = said("frame-label", body);
     assert!(said.is_empty(), "{said:#?}");
 }
 
@@ -693,7 +699,7 @@ fn a_label_in_a_float_is_defined_once() {
         let source = format!("\\documentclass{{{class}}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
         std::fs::write(&path, &source).unwrap();
         let analysis = Machine::analyze(&source, Some(&path), &crate::support::config());
-        let label = satex::analysis::facts::OccKind::Label;
+        let label = satex::engine::builtins::OccKind::Label;
         let labels = analysis.facts.occurrences.iter().filter(|o| o.kind == label).count();
         let wanted = (body.clone() + &parts.concat()).matches("\\label").count();
         let wrong = ["duplicate-label", "reference-name-mismatch", "undefined-reference"];

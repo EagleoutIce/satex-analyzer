@@ -3581,10 +3581,8 @@ fn package_machines_say_the_same_with_kept_effects_and_without() {
             ),
         ),
     ];
-    for (package, preamble, body) in rows {
-        if !crate::support::installed_file_has(package, "") {
-            continue;
-        }
+    let there = rows.into_iter().filter(|r| crate::support::installed_file_has(r.0, ""));
+    for (package, preamble, body) in crate::support::some(there, "package of the rows installed") {
         let text = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
         let run = |steps| {
             let mut cfg = crate::support::config();

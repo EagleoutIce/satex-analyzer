@@ -102,7 +102,7 @@ fn packages_l2tabu_calls_obsolete_name_their_successor() {
         return;
     }
     let figure = "\\begin{figure}\\subfigure[One]{A}\\caption{x}\\end{figure}";
-    for (old, new, body, says, fix) in [
+    let rows = [
         ("times", "mathptmx", "x", "helvet", Some("mathptmx")),
         ("palatino", "mathpazo", "x", "helvet", Some("mathpazo")),
         ("utopia", "fourier", "x", "T1", Some("fourier")),
@@ -113,10 +113,10 @@ fn packages_l2tabu_calls_obsolete_name_their_successor() {
         ("SIunits", "siunitx", "\\unit{1}{\\metre}", "\\SI{1}{\\metre}", None),
         ("sistyle", "siunitx", "\\SI{1}{m/s}", "\\sisetup", Some("siunitx")),
         ("anysize", "geometry", "x", "\\marginsize", Some("geometry")),
-    ] {
-        if !crate::support::installed_file_has(&format!("{new}.sty"), "") {
-            continue;
-        }
+    ];
+    // a successor this TeX Live lacks has no row, and none at all is no TeX Live to check on
+    let there = rows.into_iter().filter(|r| crate::support::installed_file_has(&format!("{}.sty", r.1), ""));
+    for (old, new, body, says, fix) in crate::support::some(there, "successor package installed") {
         let name = format!("obsolete-{old}-{}", fix.is_some());
         let found = lint(&name, &["package-successor"], &format!("\\usepackage{{{old}}}\n"), body, &[]);
         assert_eq!(found.len(), 1, "{old}: {found:?}");

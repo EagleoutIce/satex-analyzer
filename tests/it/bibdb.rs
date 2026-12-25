@@ -790,10 +790,15 @@ fn keys_are_compared_as_the_tool_compares_them() {
 /// `\noopsort` works (pdflatex: no error). Bug: the year was cut to `\noo` and the preamble left out.
 #[test]
 fn a_command_in_a_year_and_the_preamble_reach_the_bbl() {
+    if !crate::support::installed() {
+        return;
+    }
     let bib = "@preamble{\"\\providecommand{\\noopsort}[1]{}\"}\n@book{oak, author = {A. Birch}, title = {Oaks}, publisher = {P}, year = {\\noopsort{2001}2003}}\n";
     let found = lint("noopsort", false, "\\cite{oak}\n\\cite{elm}", bib);
     let raised = found.iter().filter(|r| r["message"].as_str().is_some_and(|m| m.contains("noo")));
     assert_eq!(raised.count(), 0, "{found:#?}");
+    // the key the file lacks is reported, so the database and the citations were read
+    assert!(found.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("elm"))), "{found:#?}");
 }
 
 /// Intuition: biber takes each of an entry's `ids` for its key (biblatex manual § 2.2.3), BibTeX knows no such field.
