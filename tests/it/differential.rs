@@ -2070,6 +2070,21 @@ fn a_footnote_follows_its_paragraph() {
     assert!(detail(foot).contains("Aside"), "{foot}");
 }
 
+/// A row is numbered with the line its text is written on: a footnote's text is not the next paragraph's, and a
+/// frame's body, which beamer collects and reads again at `\end{frame}`, is not the `\end`'s. Pins both.
+#[test]
+fn a_row_stands_on_the_line_that_writes_its_text() {
+    let rows = typeset_rows("foot-line", "", "First.\\footnote{Aside}\n\nNext.");
+    let line = |rows: &[serde_json::Value], text: &str| {
+        let has = |r: &&serde_json::Value| r["detail"].as_str().is_some_and(|d| d.contains(text));
+        rows.iter().find(has).and_then(|r| r["line"].as_u64()).expect(text)
+    };
+    assert_eq!(line(&rows, "Aside"), line(&rows, "First"), "{rows:?}");
+    let preamble = "\\usepackage{environ}\\NewEnviron{kept}{\\BODY}";
+    let rows = typeset_rows("body-line", preamble, "\\begin{kept}\nWritten here.\n\nThen this.\n\\end{kept}");
+    assert!(line(&rows, "Written") < line(&rows, "Then"), "{rows:?}");
+}
+
 /// A label whose page flips every run (challenge 11): the build widens its `.aux`, and a run writing one line fewer keeps
 /// that text apart instead of reading one unknown line. The text before the flip is still typeset.
 #[test]

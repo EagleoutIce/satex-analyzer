@@ -866,9 +866,13 @@ def bundle(satex, work):
     take(probe(more), "[4/4] files read by their packages")
     # tikz's libraries are named in \usetikzlibrary, so every one is in its bundle, not only those a probe reads
     libraries = {q for p in dist.glob("tex/*/pgf") for q in p.rglob("*") if re.fullmatch(r"(?:tikz|pgf)library.*\.code\.tex", q.name)}
+    # and beamer's themes, named in \usetheme{…}: the analysis finds and offers only files the bundle holds
+    themes = {q for p in dist.glob("tex/latex/beamer") for q in p.rglob("beamer*theme*.sty")}
     for key in reads:
         if key[1] == "tikz":
             reads[key] = reads[key] | libraries
+        elif key[1] == "beamer.cls":
+            reads[key] = reads[key] | themes
     every = listed_names + more
     for kernel, names in absent.items():
         print(f"playground: {len(names)} packages not offered under {kernel} (they do not load there)", file=sys.stderr)

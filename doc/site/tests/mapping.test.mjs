@@ -266,3 +266,19 @@ test('glyphsAt: page glyphs paired with their source', () => {
     assert.ok(got.every((g, i) => !i || g[0] >= got[i - 1][1]), src);
   }
 });
+
+// Intuition: an accent command and its letter are the one character the page shows. Pins: a click on `café` written
+// `caf\'e` was refused as text of a package, its own words not found in its own line.
+test('spans: a word written with accent commands is found, a count of letters shown read into its source', () => {
+  const line = 'Schr\\"odinger and caf\\\'e au lait.';
+  for (const [word, written, units] of [
+    ['Schrödinger', 'Schr\\"odinger', ['S', 'c', 'h', 'r', '\\"o', 'd', 'i', 'n', 'g', 'e', 'r']],
+    ['café', 'caf\\\'e', ['c', 'a', 'f', '\\\'e']],
+    ['lait.', 'lait', ['l', 'a', 'i', 't']],
+  ]) {
+    const [[p, q]] = E.spans(line, word);
+    assert.equal(line.slice(p, q), written);
+    assert.equal(E.editable(line, p, q, []), null, written);
+    for (let k = 0; k <= units.length; k++) assert.equal(written.slice(0, E.readOffset(written, k)), units.slice(0, k).join(''));
+  }
+});

@@ -2038,7 +2038,7 @@
       } }, { position: 20, render: (c) => Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol ?? '' }) }] }),
         linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), st.Prec.high(wrapSelection), lineStart, tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
-        EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
+        EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); unhoverReplaced(u.changes); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
     ev.dom.satexView = ev; // doc/site/showcase.mjs reads the text and the places through it
     // the list stands beside the content, whose handlers hear nothing of it
@@ -2088,6 +2088,14 @@
     const inRect = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     let hovered = null, hoverTimer = 0;
     const unhover = () => { clearTimeout(hoverTimer); hoverRetry = null; if (hovered) { hovered = null; tips.card.hide(150); } };
+    /** A card whose word was replaced along with the text around it (another document) goes: it would keep the
+     * pointer from asking about what stands there now. */
+    const unhoverReplaced = (changes) => {
+      if (!hovered) return;
+      let gone = false;
+      changes.iterChangedRanges((a, b) => { gone ||= a <= hovered.from && b >= hovered.to && b - a > hovered.to - hovered.from; });
+      if (gone) { clearTimeout(hoverTimer); hoverRetry = null; hovered = null; tips.card.hide(); }
+    };
     /** The hover a run held back, asked again when the run ends. */
     let hoverRetry = null;
     parent.addEventListener('mousemove', (e) => {
@@ -6816,8 +6824,9 @@
     else if (/^[\w.-]+\.(tex|ltx|sty|cls|bib)$/.test(h) && !(h in sampleTexts) && !(h in state.texts)) toast(`No example ${h} here`);
   });
 
-  /** A name box in the tree, at `row` or at the end: Enter takes the name, Escape cancels. */
-  function nameBox(value, row, done) {
+  /** A name box in the tree, at `row` or at the end: Enter takes the name, Escape cancels. A name `refusal` has a
+   * reason against stays in the box on Enter, its reason said. Either key gives the editor the focus back. */
+  function nameBox(value, row, done, refusal = (/** @type {string} */ _name) => '') {
     const box = Object.assign(document.createElement('input'), { className: 'tnamebox', value, spellcheck: false });
     box.setAttribute('aria-label', 'file name');
     const holder = Object.assign(document.createElement('div'), { className: 'file renaming' });
@@ -6831,17 +6840,31 @@
     let finished = false;
     // the stem is selected: a typed `x.tex` before the kept `.tex` is `x.tex`, not `x.tex.tex`
     const ext = value.match(/\.[^./]+$/)?.[0];
-    const finish = (name) => { if (finished) return; finished = true; holder.remove(); drawTree(); if (name != null) done(ext && name.trim().endsWith(ext + ext) ? name.trim().slice(0, -ext.length) : name.trim()); };
+    const typed = (name) => ext && name.trim().endsWith(ext + ext) ? name.trim().slice(0, -ext.length) : name.trim();
+    const finish = (name) => { if (finished) return; finished = true; holder.remove(); drawTree(); if (name != null) done(typed(name)); };
     box.onkeydown = (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); finish(box.value); } else if (e.key === 'Escape') { e.preventDefault(); finish(null); }
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      e.preventDefault();
+      const why = e.key === 'Enter' ? refusal(typed(box.value)) : '';
+      if (why) return void toast(why);
+      finish(e.key === 'Enter' ? box.value : null);
+      editor.refocus?.();
     };
     box.onblur = () => finish(box.value === value ? null : box.value);
   }
+  /** Why a file cannot take `name` (renamed from `old`), '' where it can or nothing changes. The texts of every
+   * example are kept by name, the open project's files or not: another example's name is taken too. */
+  const refusal = (name, old = null) => {
+    if (!name || name === old) return '';
+    if (/^\/|\/\/|(^|\/)\.\.?(\/|$)|\/$/.test(name)) return 'A name inside the project: no leading /, no empty, . or .. parts';
+    if (!(name in state.texts) || name in state.ro) return '';
+    const other = !state.files.includes(name) && projectOf(name);
+    return other ? `${name} is a file of the ${other} example: pick another name` : `${name} is already in the project`;
+  };
   const valid = (name, old = null) => {
-    if (!name || name === old) return false;
-    if (/^\/|\/\/|(^|\/)\.\.?(\/|$)|\/$/.test(name)) return toast('A name inside the project: no leading /, no empty, . or .. parts'), false;
-    if (name in state.texts && !(name in state.ro)) return toast(`${name} is already in the project`), false;
-    return true;
+    const why = refusal(name, old);
+    if (why) toast(why);
+    return !!name && name !== old && !why;
   };
   /** The root document's folder, `''` or ending in `/`: where the build runs and reads files from. */
   const rootDir = () => { const r = state.root ?? state.file; return r.slice(0, r.lastIndexOf('/') + 1); };
@@ -6896,7 +6919,7 @@
       choose(name);
       const stem = name.replace(/\.tex$/, '');
       toast(/\.tex$/.test(name) ? `${name} added: \\input{${stem}} in ${state.root} reads it` : `${name} added`);
-    });
+    }, refusal);
   }
   /** A satex.yaml beside the root, for the project's own settings; the YAML checks it as it is typed. */
   function newConfig() {
@@ -6931,7 +6954,7 @@
   function renameFile(name) {
     const row = treeBox.querySelector(`[data-name="${CSS.escape(name)}"]`);
     if (!row) { $('play-tree').hidden = false; drawTree(); }
-    nameBox(name, treeBox.querySelector(`[data-name="${CSS.escape(name)}"]`), (to) => { if (valid(to, name)) renamed([[name, to]]); });
+    nameBox(name, treeBox.querySelector(`[data-name="${CSS.escape(name)}"]`), (to) => { if (valid(to, name)) renamed([[name, to]]); }, (to) => refusal(to, name));
   }
   /** Files renamed (`[from, to]` pairs), each reference to them updated. */
   async function renamed(pairs) {
@@ -8245,6 +8268,9 @@
     // the list itself stays in the pane (its scroll place with it), what stands around it is the new build's
     if (list) {
       const around = [...content.childNodes], at = around.findIndex((n) => n === fresh);
+      // a frame stepped back stays at its step over builds
+      const steps = [...list.querySelectorAll('.pdf-frame')].map((f) => +f.dataset.step < f.querySelectorAll('.pdf-page').length - 1 ? f.dataset.step : null);
+      fresh.querySelectorAll('.pdf-frame').forEach((f, i) => { if (steps[i] != null) f.dataset.step = steps[i]; });
       list.replaceChildren(...fresh.childNodes);
       for (const n of [...pdfBody.childNodes]) if (n !== list) n.remove();
       list.before(...around.slice(0, at));
@@ -8634,6 +8660,10 @@
     pdfLine = key;
     // a line that sets nothing (a blank line, a comment) is marked by the nearest line above that does
     let rects = [];
+    // a line inside a beamer frame: the body is read again at the `\\end`, where SyncTeX has all of it
+    const rows = (built ?? now).split('\n'), edge = rows.slice(0, line).findLast((t) => /\\(begin|end)\s*\{frame\}/.test(t));
+    const end = /\\begin/.test(edge ?? '') ? rows.findIndex((t, i) => i >= line - 1 && /\\end\s*\{frame\}/.test(t)) + 1 : 0;
+    const framed = end > 0 && !pdfRects(state.file, line).length && (rects = pdfRects(state.file, end, true)).length > 0;
     for (let l = line; l > 0 && l > line - 8 && !rects.length; l--) rects = pdfRects(state.file, l);
     // a line that closes a frame or a float sets all of it: one lighter tint around all of it
     const coarse = rects.length > 8;
@@ -8643,7 +8673,8 @@
     rects = self.satexViews.followRows(rects, [...new Set(rects.map((r) => r.page))].flatMap((page) => pdfWordsOn(page)), (w) => !!wordInLine(src, w));
     pdfPop.mark(rects, go || !again && moved);
     const nth = at && !at[3] ? [...src.slice(0, at[0]).matchAll(new RegExp(`(?<![\\p{L}\\p{N}\\\\])${at[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gu'))].length : -1;
-    const same = nth < 0 || coarse ? [] : rects.flatMap((r) => pdfWordsOn(r.page).filter((w) => w[4] >= r.t && w[2] <= r.d && w[3] > r.l && w[1] < r.r && wordInLine(w[5], at[2])));
+    // (a frame's words are told apart by their spelling alone, so its word is found among all of them)
+    const same = nth < 0 || coarse && !framed ? [] : rects.flatMap((r) => pdfWordsOn(r.page).filter((w) => w[4] >= r.t && w[2] <= r.d && w[3] > r.l && w[1] < r.r && wordInLine(w[5], at[2])));
     const mark = (page, cls, l, t, r, d) => {
       const el = pdfBody.querySelector(`.pdf-page[data-page="${page}"]`), img = el?.querySelector('img');
       if (!img?.naturalWidth) return;
@@ -8655,7 +8686,10 @@
     for (const r of coarse ? union(rects) : rects) mark(r.page, coarse ? ' coarse' : '', r.l, r.t, r.r, r.d);
     const word = same[Math.min(nth, same.length - 1)];
     if (word) mark(word[0], ' word', word[1], word[2], word[3], word[4]);
-    const first = pdfBody.querySelector('.pdf-mark'), pages = pdfBody.querySelector('.pdf-pages');
+    // a word only a hidden overlay step sets: that step is shown, so what is typed there is seen
+    if (word && (go || !again)) pdfReveal(pdfBody.querySelector(`.pdf-page[data-page="${word[0]}"]`));
+    // the first mark that shows: one on a hidden step has no place, and scrolling to it went to the top
+    const first = [...pdfBody.querySelectorAll('.pdf-mark')].find((m) => !m.closest('[hidden]')), pages = pdfBody.querySelector('.pdf-pages');
     if (first && (go || !again && moved)) {
       const a = first.getBoundingClientRect(), b = pages.getBoundingClientRect();
       if (a.top < b.top || a.bottom > b.bottom) pages.scrollTop += a.top - b.top - b.height / 3;
@@ -9485,7 +9519,8 @@
   };
   pdfBody.addEventListener('scroll', (e) => { const list = /** @type {HTMLElement} */ (e.target); if (list.classList?.contains('pdf-pages')) pdfPageNow(list); }, { capture: true, passive: true });
   // a build that lands shows its page number at once, not the bare placeholder until the first scroll
-  new MutationObserver(() => { const list = pdfBody.querySelector('.pdf-pages'); if (list && !pdfPageGo.value) pdfPageNow(/** @type {HTMLElement} */ (list)); }).observe(pdfBody, { childList: true, subtree: true });
+  // (a build with another number of pages: the field and `/ n` follow it before any scroll)
+  new MutationObserver(() => { const list = pdfBody.querySelector('.pdf-pages'); if (list && list.querySelectorAll('.pdf-page').length !== +pdfPageGo.max) pdfPageNow(/** @type {HTMLElement} */ (list)); }).observe(pdfBody, { childList: true, subtree: true });
   $('pdf-views').parentElement.classList.add('views-menu');
   /** The view's option says its name and count; the status beside it says the errors (the menu turns red with them). */
   const pdfViewsLabel = () => { pdfPageGo.hidden = pdfPageOf.hidden = pdfViewsSel.value !== 'pages'; for (const o of pdfViewsSel.options) o.textContent = o.dataset.label; };
@@ -16194,7 +16229,8 @@
     // a LaTeX document added to a root without a class (a plain TeX example) becomes the root, its engine with it
     const latex = texts.find(([n, t]) => /\.(tex|ltx)$/.test(n) && /\\documentclass/.test(t))?.[0];
     const rooted = latex && !/\\documentclass/.test(state.texts[state.root] ?? '');
-    if (texts.length) choose(rooted ? latex : texts[0][0]); else redraw();
+    // the editor stays where the person is: the next key goes into the text they had open
+    if (rooted) choose(latex); else redraw();
     if (rooted) await makeRoot(latex); else analyze();
     const n = Object.keys(files).length;
     toast(`Added ${n === 1 ? Object.keys(files)[0] : `${n} files`}${rooted ? `, ${latex} is the root` : ''}`);

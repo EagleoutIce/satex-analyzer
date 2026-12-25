@@ -84,6 +84,8 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
       const CODES = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F10: 121, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
       // sent as a letter it would press nothing, and the test would pass
       if (k.length > 1 && !CODES[k]) throw new Error(`no key code for ${k}: add it to CODES`);
+      // as a browser names it: Shift+z is `Z` (sent as `z`, an editor's keymap reads Ctrl+z, undo, for redo)
+      if (shift && k.length === 1) k = k.toUpperCase();
       const vk = CODES[k] ?? k.toUpperCase().charCodeAt(0), code = CODES[k] ? k : `Key${k.toUpperCase()}`, modifiers = (shift ? 8 : 0) | (ctrl ? 2 : 0);
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });

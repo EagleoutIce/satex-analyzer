@@ -661,7 +661,8 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let mut seg_from: Option<u32> = None;
     // A character's box rank in page order: a frame's title goes above its body, though set after it.
     let rank = |i: u32| text.placed.iter().position(|r| r.0 <= i && i < r.1);
-    let mut foot = String::new();
+    // the footnotes' text and where its first character was set: the row's line, not the next paragraph's
+    let (mut foot, mut foot_at) = (String::new(), None::<Span>);
     let push_foot = |out: &mut Rows, foot: &mut String, at: Span, keys: &mut Keys<'_>| {
         if foot.trim().is_empty() {
             foot.clear();
@@ -704,6 +705,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         attach_sketches(&mut record, sketches);
         if let Some(k) = env {
             tag_env(&mut record, k);
+            stand_in_body(&mut record, (envs[k].0.line, envs[k].1.line));
             attach_picture(analysis, &mut record, &pictures);
         }
         record
@@ -946,6 +948,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         // An insert (a footnote) goes to the foot after the paragraph that set it.
         if text.inserts.iter().any(|&(a, b)| (a..b).contains(&(i as u32))) {
             if !piece.trim().is_empty() {
+                foot_at.get_or_insert(site);
                 foot_places.mark(analysis, &mut documents, &bodies, site, spot, &piece, &mut foot, &mut foot_keys);
             }
             foot.push_str(&piece);
@@ -985,7 +988,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 record.insert("open".into(), json!(true));
             }
             out.push(record);
-            push_foot(&mut out, &mut foot, site, &mut foot_keys);
+            push_foot(&mut out, &mut foot, foot_at.take().unwrap_or(site), &mut foot_keys);
             foot_places = Places::default();
             breaks(&mut out, i, site);
             style = "";
@@ -1104,7 +1107,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             &mut sketches,
         ));
     }
-    push_foot(&mut out, &mut foot, first.unwrap_or_default(), &mut foot_keys);
+    push_foot(&mut out, &mut foot, foot_at.or(first).unwrap_or_default(), &mut foot_keys);
     breaks(&mut out, usize::MAX, first.unwrap_or_default());
     out.cut = false;
     if kernel_cut || analysis.exhausted {
@@ -2292,6 +2295,23 @@ fn par_start(text: &crate::analysis::facts::Text, (began, end): (u32, u32), reco
         if i.lead.lo > 0 || i.lead.known() == Some(0) {
             record.insert("indented".into(), json!(i.lead.lo > 0));
         }
+    }
+}
+
+/// A body its environment collected and read again (beamer's frame) is set at the `\end`: a row there whose text was
+/// written between the two stands where it was written.
+fn stand_in_body(record: &mut Record, (from, to): (u32, u32)) {
+    if record.get("line").and_then(Json::as_u64) != Some(to.into()) {
+        return;
+    }
+    let written = record.get("origins").and_then(|o| o.get(0)).filter(|o| {
+        o["source"] == "document"
+            && o.get("path").is_none()
+            && o["line"].as_u64().is_some_and(|l| l >= from.into() && l < to.into())
+    });
+    if let Some((line, col)) = written.map(|o| (o["line"].clone(), o["col"].clone())) {
+        record.insert("line".into(), line);
+        record.insert("col".into(), col);
     }
 }
 

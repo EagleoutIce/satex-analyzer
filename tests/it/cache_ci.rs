@@ -192,6 +192,76 @@ fn a_restored_tree_serves_and_a_changed_one_does_not() {
     assert_eq!(changed, cold(&dir, "tree-cold", &env), "the changed tree as on an empty cache");
 }
 
+/// Intuition: the CI action restores one folder for whatever the next commit or runner is. Each
+/// project is linted on the cache all of them filled, then after a change of each kind a new runner
+/// can bring, and reports what a run on an empty cache reports. Pins that no entry outlives the
+/// package, the settings, the engine or the TeX tree it was made under.
+#[test]
+fn a_shared_cache_reports_as_a_cold_run_after_each_kind_of_change() {
+    if !crate::support::installed() {
+        return;
+    }
+    let root = scratch("change");
+    let cache = crate::support::own_cache(root.join("cache"));
+    let own = |name: &str, main: &str, package: &str| {
+        let dir = project(&root.join(name), main);
+        std::fs::write(dir.join("own.sty"), package).unwrap();
+        dir
+    };
+    let package = "\\ProvidesPackage{own}\n\\newcommand\\ownword{word}\n";
+    let projects = [
+        own(
+            "local",
+            "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\n\\ownword\\input{part}\n\
+            \\end{document}\n",
+            package,
+        ),
+        own(
+            "engine",
+            "\\documentclass{article}\n\\usepackage{iftex,own}\n\\begin{document}\n\
+            \\ifluatex\\fromluatex\\else\\ifxetex\\fromxetex\\else\\frompdftex\\fi\\fi\n\\end{document}\n",
+            package,
+        ),
+        own(
+            "tree",
+            "\\documentclass{article}\n\\usepackage{url,own}\n\\begin{document}\n\\fromtree\n\
+            \\end{document}\n",
+            package,
+        ),
+    ];
+    // A tree whose `texsys.cfg` the kernel reads: another kernel than the installation's alone.
+    let tree = root.join("texmf");
+    std::fs::create_dir_all(tree.join("tex/latex/local")).unwrap();
+    std::fs::write(tree.join("tex/latex/local/texsys.cfg"), "\\def\\fromtree{tree}\n").unwrap();
+
+    let same = |dir: &Path, what: &str, env: &[(&str, &Path)]| {
+        let served = lint(dir, &cache, env).0;
+        let tag = format!("change-{what}-{}", dir.file_name().unwrap().to_string_lossy());
+        assert_eq!(served, cold(dir, &tag, env), "{what}, {}", dir.display());
+        served
+    };
+    let first = projects.clone().map(|dir| same(&dir, "first", &[]));
+    for (dir, before) in projects.iter().zip(&first) {
+        assert_eq!(&same(dir, "again", &[]), before);
+        // the package loses its command, so the document's use of it is another finding
+        std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n\\usepackage{ownmissing}\n").unwrap();
+        assert_ne!(&same(dir, "package", &[]), before, "the changed package is read");
+        std::fs::write(dir.join("satex.yaml"), "lint_off: [undefined-macro]\n").unwrap();
+        same(dir, "config", &[]);
+        if dir.ends_with("engine") {
+            std::fs::write(dir.join("satex.yaml"), "engine: xetex\n").unwrap();
+            assert_ne!(&same(dir, "engine", &[]), before, "the other engine takes another branch");
+        }
+        std::fs::remove_file(dir.join("satex.yaml")).unwrap();
+        same(dir, "back", &[]);
+    }
+    let [_, _, dir] = &projects;
+    let without = same(dir, "before-tree", &[]);
+    let env = [("TEXMFHOME", tree.as_path())];
+    assert_ne!(same(dir, "tree", &env), without, "the kernel of the changed tree is built");
+    assert_eq!(same(dir, "after-tree", &[]), without);
+}
+
 /// Intuition: a run that stores only its document grows the directory too, so the size bound
 /// applies there as after a package. Pinned bug: only a stored package pruned, so one stored run
 /// and its checkpoints per document piled up past `limits.cache_size`. What the run uses stays,

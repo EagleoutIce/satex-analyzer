@@ -10,8 +10,29 @@ const markedAfter = (text) => `new Promise((r) => { const t0 = performance.now()
 const PLACE = `(() => { const v = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), y = v.top + v.height / 2; const i = [...document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')].findIndex((e) => e.getBoundingClientRect().bottom >= y);
   const r = document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')[i].getBoundingClientRect(); return i + 1 + ' ' + Math.round(10 * (y - r.top) / r.height); })()`;
 const UNDER_A_SECOND = /^\d{1,3}$/;
+const NEW_FILE = [{ click: { sel: '#play-upload' } }, { click: { sel: '#play-upmenu [data-pick=new]' } }, { wait: 300 }];
+const PLAIN = '\\documentclass{article}\n\\begin{document}\n\\section{One}\nA line.\n\\end{document}\n';
+const DECK = '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\nOpening words.\n\\end{frame}\n\\begin{frame}\n\\only<1>{Early text.}\\only<2>{Late text.}\n\\end{frame}\n\\end{document}\n';
 
 export default [
+  { kind: 'user', name: 'u-new-file-name-of-another-example', source: PLAIN,
+    do: [...NEW_FILE, { type: 'chapter.tex' }, { key: 'Enter' }, { wait: 300 }, { js: `document.activeElement.className` }, { key: 'Escape' }, ...NEW_FILE, { type: 'mine' }, { key: 'Enter' }, { wait: 500 }, { type: 'Typed.' }],
+    expect: [{ js: /^tnamebox$/ }, { has: /^Typed\.$/ }],
+    steps: 'hello.tex; new file "chapter.tex", a name thesis.tex has: the box stays and says why; then "mine", and typing goes into it (was: no file, no reason shown, the keys lost)' },
+  { kind: 'user', name: 'u-upload-keeps-the-editor', source: PLAIN,
+    do: [{ upload: { sel: '#play-files', file: 'doc/site/examples/macros.tex' } }, { wait: 1000 }, { js: `document.querySelector('[role=tab][aria-selected=true][data-name]').dataset.name + ' ' + !!document.querySelector('#play-files-tree [data-name="macros.tex"]')` }],
+    expect: [{ js: /^hello\.tex true$/ }],
+    steps: 'a file uploaded: listed in the tree, the editor stays on the document (was: it switched, the next keys went into the upload)' },
+  { kind: 'user', name: 'u-card-goes-with-its-text', source: PLAIN,
+    do: [{ hover: { src: '\\section', k: 3 } }, { until: { sel: '.tip-card', visible: true }, ms: 15000 }, { text: '\\documentclass{article}\n\\begin{document}\nAnother text.\n\\end{document}\n' }, { wait: 800 },
+      { js: `String([...document.querySelectorAll('.tip-card')].some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })))` }],
+    expect: [{ js: /^false$/ }],
+    steps: 'the card of \\section shown, then the whole text replaced: the card goes (was: it stayed over the new text and no other hover showed)' },
+  { kind: 'user', name: 'u-beamer-step-of-the-caret', pdf: true, source: DECK, word: { word: ['1', 'Opening'] },
+    do: [{ editor: 'Early' }, { wait: 1500 }, { js: `self.__step = document.querySelector('#play-pdf .pdf-frame .pdf-step').textContent` },
+      { text: '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\nOne page.\n\\end{frame}\n\\end{document}\n' }, { build: true }, { js: `self.__step + ' ' + document.querySelector('.pdf-page-of').textContent` }],
+    expect: [{ js: /^1\/2 \/ 1$/ }],
+    steps: 'a frame of two overlay steps, the caret in the first one\'s text: that step is shown; then a deck of one page: the page field says / 1 (was: the last step always, the old page count)' },
   { kind: 'user', name: 'u-blinddocument-bare', source: BLIND, do: [{ editor: 'A line.' }, { key: 'Enter' }, { type: '\\Blindd' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { js: offered(300) }, { key: 'Enter' }, { wait: 300 }, { type: ' Q' }],
     expect: [{ js: /^Blinddocument( |$)/ }, { has: /\n\\Blinddocument Q\n/ }],
     steps: 'blindtext loaded; "\\Blindd": \\Blinddocument is offered first, Enter writes it bare (was: \\blindtext offered, \\Blinddocument not, or with braces it does not read)' },
