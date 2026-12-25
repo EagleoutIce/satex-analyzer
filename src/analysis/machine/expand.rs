@@ -1440,8 +1440,8 @@ impl<'a> Machine<'a> {
             let text = typed.as_ref().and_then(|r| self.stub_text(r, span));
             match (self.env.meaning(target), text) {
                 // A register keeps its meaning, only what it holds is lost.
-                (Meaning::Register(kind, n), _) => {
-                    let cell = self.register_sym(kind, i64::from(n));
+                (Meaning::Register(..), _) => {
+                    let cell = self.storage(target);
                     let value = match typed {
                         Some(StubResult::Number { number: [lo, hi] }) => crate::engine::value::Value::interval(
                             crate::engine::value::Quantity::Int,
@@ -1526,10 +1526,7 @@ impl<'a> Machine<'a> {
         let text = text.trim();
         if let Some(name) = text.strip_prefix('\\') {
             let sym = self.intern(name);
-            let cell = match self.env.meaning(sym) {
-                Meaning::Register(kind, n) => self.register_sym(kind, i64::from(n)),
-                _ => sym,
-            };
+            let cell = self.storage(sym);
             return self.env.num(cell).map_or(unbounded, |(_, num)| if low { num.lo } else { num.hi });
         }
         let split = text.find(|c: char| c.is_alphabetic()).unwrap_or(text.len());

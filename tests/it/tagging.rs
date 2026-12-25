@@ -509,6 +509,24 @@ fn a_tagged_graphic_raises_no_error_at_the_end() {
     assert!(certain.is_empty(), "{certain:#?}");
 }
 
+/// `\DocumentMetadata` leaves the count of allocated registers open: a driver file allocates more on one path. Bug
+/// pinned: a write to a copy of a new register (`\let\c@pgfmath@counta\c@pgf@counta`) reached every register, so
+/// `\m@ne` was unknown from there on and a small `tikzpicture` never ended. pgf's core is read within the steps, with
+/// no stream number lost.
+#[test]
+fn registers_allocated_after_document_metadata_are_told_apart() {
+    if !crate::support::tagging_installed() || !crate::support::installed_file_has("pgfcore.sty", "") {
+        return;
+    }
+    let body = "\\newcount\\first\\let\\second\\first\\second=5 \\edef\\minus{\\the\\csname m@ne\\endcsname}x";
+    let a = analyze(&metadata("", "", body));
+    assert_eq!(crate::support::last_body(&a, "minus"), "-1");
+    let a = analyze(&metadata("", "\\usepackage{pgfcore}\n", "x"));
+    let bad = ["unknown-write-stream", "limit-reached"];
+    let bad: Vec<_> = a.facts.diagnostics.iter().filter(|d| bad.contains(&d.code)).map(|d| &d.message).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 /// A tagged here-figure, then a list. The l3 code tagging them meets unknown text, and on an
 /// approximated path an expandable error's `\???` scan runs off (a runaway). Bug pinned: that path
 /// read past `\end{document}` and gave `missing-end` as a certain error, though pdflatex ends the

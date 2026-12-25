@@ -745,7 +745,7 @@ A write through an index not pinned to one number (`\count#1=…`) must hold for
 
 - A narrow interval (at most `limits.value_set` registers): each is joined with the value.
 - Otherwise every register of the kind is weakened, and unseen ones read as their kind's top (`register_top`): a count the whole 32-bit word, a dimen too (`\advance` and box sums check nothing against `\maxdimen`, tex.web §§ 651, 1238). Read as a dimension it is within ±`\maxdimen` (§ 460), read as a number it is not.
-- `\countdef\c=⟨number⟩` with an unknown number: `\c` keeps a slot of its own and is one of the registers the number allows. A write through `\c` weakens those, and a read of `\c` joins what they got since `\c` was written. A number just taken by `\alloc@` has no other name and needs neither.
+- `\countdef\c=⟨number⟩` with an unknown number: `\c` keeps a slot of its own and is one of the registers the number allows. A write through `\c` weakens those, and a read of `\c` joins what they got since `\c` was written. A number just taken by `\alloc@` has no other name and needs neither. Its register gets a slot (`register_cell`) that every name `\let` to it shares, so the copies are one register and reach no other. A name a join left with one of two such registers writes both weakly and reads either.
 
 ### Font parameters behind an unknown number
 

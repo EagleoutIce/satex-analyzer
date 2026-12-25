@@ -1090,7 +1090,8 @@ will look undefined",
     }
 
     /// Where a register name's value lives: `\countdef\x=20` makes `\x` another name for `\count20`
-    /// (tex.web § 1224). A `\chardef` constant and anything unnumbered keep their value on their own name.
+    /// (tex.web § 1224), and an allocated register satex has no number for a slot its names share. A `\chardef`
+    /// constant and any other unnumbered register keep their value on their own name.
     pub fn storage(&mut self, sym: Sym) -> Sym {
         match self.env.meaning(sym) {
             Meaning::Register(
@@ -1102,10 +1103,13 @@ will look undefined",
                 | crate::engine::tex::RegKind::Attribute),
                 index,
             ) => match index {
-                crate::engine::tex::UNNUMBERED => {
-                    self.sync_shared(sym, kind);
-                    sym
-                }
+                crate::engine::tex::UNNUMBERED => match self.register_cell(sym) {
+                    Some(cell) => cell,
+                    None => {
+                        self.sync_shared(sym, kind);
+                        sym
+                    }
+                },
                 _ => self.register_sym(kind, i64::from(index)),
             },
             _ => sym,

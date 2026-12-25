@@ -2530,6 +2530,46 @@ fn a_register_named_by_an_unknown_number_is_also_a_numbered_one() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
+/// Intuition: `\newcount\a \let\b\a` gives one new register two names (tex.web § 1221), also where the allocation
+/// counter is not known. Fault pinned: from the `\let` on, a write through either name was a write to any register the
+/// counter allows. So pgf's scratch counts took LaTeX's `\m@ne` with them once the counter was open. Each row lists what
+/// pdfTeX gives over the seeds, then what it never gives.
+#[test]
+fn a_copy_of_an_allocated_register_is_that_register_and_no_other() {
+    let setup = format!(
+        r"{ZERO_OR_ONE}\countdef\allocationnumber=21 \def\new#1{{\global\advance\count10 by1 \allocationnumber\count10 \global\countdef#1=\allocationnumber}}\count10=22 \ifnum\n=0 \advance\count10 by1 \fi"
+    );
+    let rows: [(&str, String, &[&str], &[&str]); 8] = [
+        ("written by the copy", r"\new\a\let\b\a\a=1 \b=5 \edef\R{\the\a}".into(), &["5"], &["0", "1"]),
+        ("read by the copy", r"\new\a\let\b\a\b=1 \advance\a by4 \edef\R{\the\b}".into(), &["5"], &["1", "4"]),
+        ("a copy in a group", r"\new\a\a=1 {\let\b\a\b=5 }\edef\R{\the\a}".into(), &["1"], &["5"]),
+        ("written from it with \\global", r"\new\a\a=1 {\let\b\a\global\b=5 }\edef\R{\the\a}".into(), &["5"], &["1"]),
+        ("the first name taken again", r"\new\a\let\b\a\new\a\a=7 \b=5 \edef\R{\the\a}".into(), &["7"], &["5"]),
+        ("and the second", r"\new\a\let\b\a\new\b\a=7 \b=5 \edef\R{\the\a}".into(), &["7"], &["5"]),
+        (
+            "a copy of one of two",
+            r"\new\a\new\c\ifnum\n=0 \let\b\a\else\let\b\c\fi\a=0 \c=0 \b=5 \edef\R{\the\a,\the\c}".into(),
+            &["5,0", "0,5"],
+            &["1,1"],
+        ),
+        (
+            "one of two read by the copy",
+            r"\new\a\new\c\ifnum\n=0 \let\b\a\else\let\b\c\fi\a=0 \c=0 \a=5 \edef\R{\the\b}".into(),
+            &["0", "5"],
+            &["1"],
+        ),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(_, source, given, never)| {
+            let missed: Vec<_> = given.iter().filter(|text| !may_be(&setup, source, text)).collect();
+            let left: Vec<_> = never.iter().filter(|text| may_be(&setup, source, text)).collect();
+            (!missed.is_empty() || !left.is_empty()).then(|| format!("ruled out {missed:?}, possible {left:?}"))
+        },
+    );
+}
+
 /// Intuition: after an undecided conditional the list, the formula and the files are those of one path or the other.
 /// Fault pinned: a join kept one path's (no mark, no script, a break, a line, a file), so what the other gave was ruled
 /// out. Each row lists what pdfTeX gives over the seeds.

@@ -4,6 +4,10 @@ use super::*;
 
 /// The slot saying whether another name may have an unnumbered register's number: this and the name.
 const SHARED: &str = "\u{2}register shared:";
+/// The slot of a register the allocator handed out unnumbered: this, the kind, and the name it got first.
+const CELL: &str = "\u{2}register cell:";
+/// Cells one name may get. A name allocated again and again keeps its value itself.
+const CELLS: usize = 2;
 
 impl Machine<'_> {
     /// The name for every register of `kind` satex has not seen written.
@@ -143,16 +147,46 @@ impl Machine<'_> {
         self.bound_shaped(&prefix, "").into_iter().filter(within).collect()
     }
 
+    /// Where the contents of the unnumbered register `name` are: the slot the allocator's register got, which every
+    /// name `\let` to it shares as it would a number (tex.web § 1221). `None` for one without, or one of several.
+    pub(crate) fn register_cell(&mut self, name: Sym) -> Option<Sym> {
+        let at = self.out.interner.lookup(&format!("{SHARED}{}", self.name(name)))?;
+        cell_in(&self.env.slot(at)?.value)
+    }
+
     /// The numbers the unnumbered register `name` may have, `None` for one no other name has: the allocator handed
-    /// it out.
-    fn shared_numbers(&mut self, name: Sym) -> Option<Num> {
+    /// it out. Then the cells it may be, where a join left that open ([`Machine::register_cell`]).
+    fn shared_numbers(&mut self, name: Sym, kind: RegKind) -> Option<(Num, Vec<Sym>)> {
         let shared = self.out.interner.lookup(&format!("{SHARED}{}", self.name(name)))?;
-        if self.env.slot(shared)?.value.as_int() == Some(0) {
-            return None;
-        }
+        let cells = match self.env.slot(shared)?.value.clone() {
+            Value::Int(0) => return None,
+            Value::Int(_) => Vec::new(),
+            Value::OneOf(set) if set.iter().all(|v| matches!(v, Value::Int(_)) || cell_in(v).is_some()) => {
+                set.iter().filter_map(cell_in).collect()
+            }
+            _ => {
+                // A cell made later is not in any list a record could check.
+                self.env.memo_odd();
+                self.bound_shaped(&format!("{CELL}{}:", kind.as_str()), "")
+            }
+        };
         let at = self.register_number_sym(name);
         let num = self.env.slot(at).and_then(|b| b.value.num());
-        Some(num.map_or(Num::range(0, i64::from(crate::engine::tex::UNNUMBERED)), |(_, n)| n))
+        Some((num.map_or(Num::range(0, i64::from(crate::engine::tex::UNNUMBERED)), |(_, n)| n), cells))
+    }
+
+    /// `name` just got a register the allocator handed out: a slot for it.
+    fn make_cell(&mut self, name: Sym, kind: RegKind, value: Value, global: bool) {
+        let cell = (0..CELLS).find_map(|i| {
+            let cell = self.intern(&format!("{CELL}{}:{i}:{}", kind.as_str(), self.name(name)));
+            self.env.slot(cell).is_none().then_some(cell)
+        });
+        let Some(cell) = cell else { return self.share_number(name, false, global) };
+        // A register is there before a group that names it, and after.
+        self.env.set_value(cell, value, true);
+        let at = self.intern(&format!("{SHARED}{}", self.name(name)));
+        let link = Token::new(Tok::Cs(cell), Span::default());
+        self.env.set_value(at, Value::Toks(Rc::from([link])), global);
     }
 
     /// `name` is unnumbered and its number is scanned from here (tex.web § 1224), or copied by `\let`: whether another
@@ -165,7 +199,7 @@ impl Machine<'_> {
     /// The unnumbered register `name` is also a numbered one: it holds what those that may be it got since it was
     /// written.
     pub(crate) fn sync_shared(&mut self, name: Sym, kind: RegKind) {
-        let Some(num) = self.shared_numbers(name) else { return };
+        let Some((num, cells)) = self.shared_numbers(name, kind) else { return };
         let any = self.any_register_sym(kind);
         let mut others = match self.index_targets(kind, Some(&num)) {
             Some(targets) => targets,
@@ -182,6 +216,11 @@ impl Machine<'_> {
                 joined = Some(joined.map_or(theirs.clone(), |own| own.join(&theirs, self.env.sets)));
             }
         }
+        // The name's own slot is written with them only while it is that register's.
+        for cell in cells {
+            let theirs = self.env.value(cell);
+            joined = Some(joined.map_or(theirs.clone(), |own| own.join(&theirs, self.env.sets)));
+        }
         if joined != own {
             self.env.set_value_in_place(name, joined.unwrap_or(Value::Unknown));
         }
@@ -192,9 +231,12 @@ impl Machine<'_> {
     pub(crate) fn write_shared(&mut self, name: Sym, value: &Value, global: bool) {
         if let Some(Meaning::Register(kind, crate::engine::tex::UNNUMBERED)) = self.env.peek(name.0).map(|b| &b.meaning)
             && let kind = *kind
-            && let Some(num) = self.shared_numbers(name)
+            && let Some((num, cells)) = self.shared_numbers(name, kind)
         {
             self.weaken_register_range(kind, Some(&num), value.clone(), global);
+            for cell in cells {
+                self.env.weaken(cell, value, zero_of(kind), global);
+            }
         }
     }
 
@@ -350,6 +392,9 @@ impl Machine<'_> {
         if matches!(kind, RegKind::Box | RegKind::Read | RegKind::Write) && index != crate::engine::tex::UNNUMBERED {
             self.env.set_value(name, Value::Int(i64::from(index)), true);
         }
+        if index == crate::engine::tex::UNNUMBERED {
+            self.share_number(name, false, true);
+        }
     }
 
     /// Where the number of an unnumbered register `name` is kept: the interval its `\countdef` scanned.
@@ -420,6 +465,13 @@ impl Machine<'_> {
         let value = self.env.value(src);
         self.env.set_value(to, number, global);
         self.env.set_value(name, value, global);
+        let [from, to] = [src, name].map(|sym| format!("{SHARED}{}", self.name(sym)));
+        let from = self.intern(&from);
+        // A register with a slot of its own, on some path at least: both names have it.
+        if let Some(link) = self.env.slot(from).map(|b| b.value.clone()).filter(|v| !matches!(v, Value::Int(_))) {
+            let to = self.intern(&to);
+            return self.env.set_value(to, link, global);
+        }
         self.share_number(src, true, true);
         self.share_number(name, true, global);
     }
@@ -459,19 +511,23 @@ impl Machine<'_> {
                 let num = range.and_then(|n| n.meet(&most)).unwrap_or(most);
                 self.env.set_value_in_place(name, Value::interval(crate::engine::value::Quantity::Int, num));
             }
+            let mut held = Value::Unknown;
             // The register holds what the registers it may name hold; `define` saved the binding.
             if !matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar)
                 && let Some(num) = range
             {
                 let value = self.interval_register_value(kind, num);
-                self.env.set_value_in_place(name, value);
+                self.env.set_value_in_place(name, value.clone());
+                held = value;
             }
             // the interval the number lies in, for `\meaning` (tex.web § 1224 prints it)
             let at = self.register_number_sym(name);
             let value = range.map_or(Value::Unknown, |num| Value::interval(crate::engine::value::Quantity::Int, num));
             self.env.set_value(at, value, global);
-            if !constant {
-                self.share_number(name, !fresh, global);
+            match (constant, fresh) {
+                (true, _) => {}
+                (_, true) => self.make_cell(name, kind, held, global),
+                _ => self.share_number(name, true, global),
             }
             return;
         };
@@ -537,8 +593,7 @@ impl Machine<'_> {
     /// tex.web § 403 `scan_left_brace`: the next non-blank non-`\relax` token
     /// expansion leaves must be a `{`, which is consumed.
     pub fn scan_left_brace(&mut self) -> bool {
-        loop {
-            let Some(token) = self.next_x_token() else { return false };
+        while let Some(token) = self.next_x_token() {
             match token.tok {
                 Tok::Chr(_, Catcode::Space) => {}
                 Tok::Chr(_, Catcode::Begin) => return true,
@@ -550,6 +605,7 @@ impl Machine<'_> {
                 }
             }
         }
+        false
     }
 
     /// [`Machine::scan_left_brace`] with § 403's recovery ([`Machine::insert_left_brace`]).
@@ -1110,5 +1166,13 @@ impl Machine<'_> {
             CodeTable::Math => (MATH_CODE_MAX, false),
             CodeTable::Delimiter => (0xff_ffff, true),
         }
+    }
+}
+
+/// The slot a [`Machine::make_cell`] link names.
+fn cell_in(link: &Value) -> Option<Sym> {
+    match link {
+        Value::Toks(toks) => toks.first()?.cs(),
+        _ => None,
     }
 }
