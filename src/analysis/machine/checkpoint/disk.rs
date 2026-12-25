@@ -172,6 +172,9 @@ fn carried(m: &mut Machine<'_>) {
 
 /// `m` with the run's settings where it was written with its own.
 fn settle<'a>(m: &mut Machine<'a>, cfg: &'a Config) {
+    // no encoding carries where the settings came from: without the user's own word, what a project's `satex.yaml`
+    // switches off reads as the user's
+    (m.out.settings.source, m.out.settings.user) = (cfg.source.clone(), cfg.user.clone());
     if std::ptr::eq(m.base_cfg, placeholder()) {
         m.base_cfg = cfg;
     }
@@ -245,6 +248,8 @@ pub(super) fn own_vertices<T: serde::Serialize + serde::de::DeserializeOwned>(m:
 pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
     let Some(mut map) = a.graph.compaction() else { return };
     let graph = std::mem::take(&mut a.graph);
+    // no vertex number, and no encoding carries where they came from (`settings.user`)
+    let settings = std::mem::take(&mut a.settings);
     // Checked: the whole analysis renumbered as one ([`roundtrips`]), its untaken tables left out.
     let encode =
         |a: &crate::analysis::machine::Analysis| crate::fixed::shared::with_states(|| postcard::to_allocvec(a)).ok();
@@ -270,7 +275,7 @@ pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
             }
             // What is not stored names no vertex: kept as it is.
             (back.interner, (back.calls, back.observed)) = (names, calls);
-            (back.files, back.kernel_sites) = (files, sites);
+            (back.files, back.kernel_sites, back.settings) = (files, sites, settings);
             back.timings = std::mem::take(&mut a.timings);
             (back.started, back.caching, back.run, back.since) = (a.started, a.caching, a.run, a.since.take());
             (back.build_pending, back.build_files) = (a.build_pending.take(), std::mem::take(&mut a.build_files));
@@ -280,7 +285,7 @@ pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
         None => {
             a.graph = graph;
             (a.interner, (a.calls, a.observed)) = (names, calls);
-            (a.files, a.kernel_sites) = (files, sites);
+            (a.files, a.kernel_sites, a.settings) = (files, sites, settings);
         }
     }
 }

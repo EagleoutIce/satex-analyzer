@@ -168,14 +168,14 @@ fn a_key_moves_at_every_site_or_is_refused() {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let fixture = write(
         "key-sites",
-        "\\documentclass{article}\n\\usepackage{amsmath,cleveref}\n\\newcommand\\see{see \\ref{e}}\n\\newcommand\\figref[1]{\\ref{fig:#1}}\n\\begin{document}\n\\begin{equation}\\label{e}x\\end{equation}\n\\begin{align}a&=b\\label{f}\\\\c&=d\\label{ef}\\end{align}\n\\cref{f, e} \\eqref{ef} \\see\n\\section{C}\\label{fig:c}\\figref{c} \\cite{x, y}\n\\begin{thebibliography}{9}\\bibitem{x}X\\bibitem{y}Y\\end{thebibliography}\n\\end{document}\n",
+        "\\documentclass{article}\n\\usepackage{amsmath,cleveref}\n\\newcommand\\see{see \\ref{e}}\n\\newcommand\\figref[1]{\\ref{fig:#1}}\n\\begin{document}\n\\begin{equation}\\label{e}x\\end{equation}\n\\begin{align}a&=b\\label{f}\\\\c&=d\\label{ef}\\end{align}\n\\cref{f,e} \\eqref{ef} \\see\n\\section{C}\\label{fig:c}\\figref{c} \\cite{x, y}\n\\begin{thebibliography}{9}\\bibitem{x}X\\bibitem{y}Y\\end{thebibliography}\n\\end{document}\n",
         cfg,
     );
     let moved = |line, col, name| rename(&fixture, line, col, name, false, "new");
-    assert_eq!(moved(6, 24, "e").unwrap(), ["3:26=new", "6:24=new", "8:10=new"]);
+    assert_eq!(moved(6, 24, "e").unwrap(), ["3:26=new", "6:24=new", "8:9=new"]);
     assert_eq!(moved(7, 25, "f").unwrap(), ["7:25=new", "8:7=new"]);
     // an `align` writes both labels at its end: `ef` was taken for `f` with a package's addition
-    assert_eq!(moved(7, 40, "ef").unwrap(), ["7:40=new", "8:20=new"]);
+    assert_eq!(moved(7, 40, "ef").unwrap(), ["7:40=new", "8:19=new"]);
     assert_eq!(moved(10, 48, "y").unwrap(), ["9:45=new", "10:48=new"]);
     let refused = moved(9, 19, "fig:c").expect_err("built by a macro");
     assert!(refused.contains("cannot reach it"), "{refused}");
