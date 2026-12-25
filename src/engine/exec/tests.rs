@@ -319,9 +319,10 @@ impl Machine<'_> {
                 let name = name.ok()?;
                 crate::analysis::observe::tested(self, &name, at);
                 let sym = self.intern(&name);
-                self.note_named(sym);
                 operands.push(sym);
-                self.decide_defined(sym, at)
+                let defined = self.decide_defined(sym, at);
+                self.note_named(sym);
+                defined
             }
             Cond::Chars | Cond::Catcodes => {
                 // Operands that may be several tokens are decided pair by

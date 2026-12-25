@@ -77,7 +77,7 @@ impl Machine<'_> {
     /// `\ifcsname` or `\begincsname` looked for `sym`, which neither makes. LuaTeX's `\lastnamedcs` is then `sym` where
     /// its table has the name, and a nameless undefined one where no text named it before: which, satex does not know.
     pub(crate) fn note_named(&mut self, sym: Sym) {
-        let missing = self.out.plugins.engine.has_luatex() && !self.env.is_defined(sym) && !self.may_be_defined(sym);
+        let missing = self.out.plugins.engine.has_luatex() && self.defined_unsplit(sym) == Some(false);
         self.last_named_cs = Some(if missing { self.unknown } else { sym });
     }
 

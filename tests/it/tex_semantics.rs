@@ -1733,8 +1733,6 @@ const RULES: &[Rule] = &[
         "v",
     ),
     Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
-    Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
-    Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
     // tex.web § 1132: a `}` in a cell stands behind a missing `\cr`, which brings the cell's `v` part and `\everycr`.
     // satex closed the alignment without them, and without the error.
     Rule(
@@ -1919,6 +1917,13 @@ const RULES: &[Rule] = &[
 
 /// Rows whose value satex may leave open: `\R` of the engine must be among what it holds possible.
 const OPEN_RULES: &[Rule] = &[
+    // The name an undecided `\ifcsname` found, as expl3's `\cs_if_exist_use:c` reads it: satex gave a nameless one.
+    Rule(
+        "lastnamedcs of a name one path defines",
+        LuaTeX,
+        r"\ifnum\uniformdeviate2=0 \def\q{q}\fi\def\R{none}\ifcsname q\endcsname\edef\R{\lastnamedcs}\fi",
+        "q",
+    ),
     // LuaTeX: `\lastnamedcs` after a name the table lacks is a nameless undefined one. satex gave the name, as sure.
     Rule(
         "lastnamedcs of no name",
