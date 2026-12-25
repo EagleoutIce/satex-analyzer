@@ -509,6 +509,11 @@ impl<'a> Machine<'a> {
             let file = file.to_string();
             return self.note_missing_input(&file, "was not found", Severity::Info, at);
         }
+        let unknown = text.split_once("LaTeX Error: Environment ").and_then(|(_, rest)| rest.split_once(" undefined"));
+        if let Some((name, _)) = unknown {
+            let name = self.intern(name);
+            return self.note_unknown_command(name, at);
+        }
         const MARKER: &str = "LaTeX Error: File `";
         let Some((_, rest)) = text.split_once(MARKER) else { return };
         let Some((file, _)) = rest.split_once("' not found") else { return };

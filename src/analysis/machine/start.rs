@@ -1618,8 +1618,17 @@ impl<'a> Machine<'a> {
             Some((_, made)) if around.is_none() => Mouth::file(text, file).from_origins(m.origins_of(made)),
             _ => Mouth::file(text, file),
         };
+        let body = around.is_none().then(|| m.body_around(code, path, kind)).flatten();
+        let made = body.is_some().then(|| m.register_file(ALONE.to_string(), LoadKind::Input)).unwrap_or(id);
+        let (before, after) = body.unwrap_or_default();
+        // The main file lies between the two halves, as one the document reads.
+        if !after.is_empty() {
+            m.input.push(Frame::file(Mouth::file(&after, made)));
+        }
         m.input.push(Frame::file(mouth));
-        if around.is_none() {
+        if !before.is_empty() {
+            m.input.push(Frame::file(Mouth::file(&before, made)));
+        } else if around.is_none() {
             m.push_expected(kind);
         }
         // tex.web § 1337: `\everyjob` runs after the format is in place, so what it

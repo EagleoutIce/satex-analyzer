@@ -78,7 +78,11 @@ fn unnumbered_label(report: &mut Report) {
     // A `\label` in a macro body that is empty at every call is wrong there: said once, with the calls beside it.
     let mut places: HashMap<Span, usize> = HashMap::default();
     let mut found: Vec<(Span, bool, Vec<Unread>)> = Vec::new();
-    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
+    for (n, o) in analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Label) {
+        // an unknown command before it may have set the number
+        if report.echo(n) {
+            continue;
+        }
         let (site, body) = (report.site(o).0, index.in_body(o));
         let at = body.unwrap_or(site);
         let i = *places.entry(at).or_insert(found.len());

@@ -1,6 +1,7 @@
 //! Recording facts, diagnostics, occurrences and references.
 
 use super::*;
+use crate::engine::env::{Defs, Made};
 
 /// Whether `file` is the one a trace's lines refer to: the one `name` names, else the main file.
 pub(super) fn is_trace_file(name: Option<&str>, out: &Analysis, file: FileId) -> bool {
@@ -282,6 +283,15 @@ impl<'a> Machine<'a> {
         let row = self.last_raised;
         if let Some(capture) = &mut self.package_capture {
             capture.log.gaps_new.push((code, name, row));
+        }
+    }
+
+    /// The gap an undefined `name` leaves where the preamble is unknown ([`crate::analysis::facts::PREAMBLE`]).
+    pub(super) fn note_unknown_command(&mut self, name: Sym, span: Span) {
+        if self.out.preamble_unknown().is_some() && self.project_file(span.file) {
+            let text = format!("`{}` is not defined in this file: what it does and reads is unknown", self.name(name));
+            let code = crate::analysis::facts::UNKNOWN_COMMAND;
+            self.note_gap_with(code, name, span, Severity::Unsupported, text);
         }
     }
 
@@ -738,7 +748,8 @@ impl<'a> Machine<'a> {
             return;
         }
         let made = |n: NodeId| self.out.graph.vertex(n).map(|v| v.span.file);
-        let files: smallvec::SmallVec<[FileId; 2]> = self.env.link_defs(sym).iter().filter_map(|&n| made(n)).collect();
+        let files: smallvec::SmallVec<[FileId; 2]> =
+            self.env.link_defs(sym).iter().filter_map(|d| made(d.site)).collect();
         if files.into_iter().any(|f| self.own_file(f)) {
             self.reference(sym, self.file_call.map_or(Span::default(), |c| c.1));
         }
@@ -760,15 +771,30 @@ impl<'a> Machine<'a> {
         std::mem::take(&mut self.prefixes)
     }
 
-    /// The definition sites a binding carries once `node` has defined `name`: just `node`, or `node` added to the sites already
+    /// The definition at `node` by the call read for.
+    pub(super) fn made(&self, node: NodeId) -> Made {
+        Made::new(node, self.out.graph.reader)
+    }
+
+    /// The definitions a binding has once `node` has defined `name`: just that one, or that one added to those already
     /// there when the definition is made under an undecided condition, so the arms already walked stay possible.
-    pub(super) fn def_sites(&self, name: Sym, node: NodeId) -> crate::engine::env::Defs {
+    pub(super) fn def_sites(&mut self, name: Sym, node: NodeId) -> Defs {
+        let made = self.made(node);
         if self.cds.is_empty() {
-            return smallvec::smallvec![node];
+            return smallvec::smallvec![made];
         }
-        let mut defs = self.env.link_defs(name);
-        if !defs.contains(&node) {
-            defs.push(node);
+        self.defs_with(self.env.link_defs(name), made)
+    }
+
+    /// `defs` where `made` may have come after them.
+    pub(super) fn defs_with(&mut self, mut defs: Defs, made: Made) -> Defs {
+        if !defs.contains(&made) {
+            // Another call made it at this site and may still have: this one depends on it.
+            for &before in defs.iter().filter(|d| d.site == made.site) {
+                self.out.graph.charge_maker(made.by().unwrap_or(made.site), before);
+            }
+            defs.retain(|d| d.site != made.site);
+            defs.push(made);
         }
         defs
     }

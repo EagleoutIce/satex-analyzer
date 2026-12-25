@@ -205,7 +205,7 @@ fn microtype_available(report: &mut Report) {
         plugins.engine.as_str()
     );
     // What a stopped run did not read may switch either on, and sets more text.
-    if let Some(note) = report.unended("switched on") {
+    if let Some(note) = report.unloaded("switched on") {
         return report.add_imprecision(span, "microtype", format!("{message}{note}"));
     }
     let edits = report.edits().ensure_package("microtype");

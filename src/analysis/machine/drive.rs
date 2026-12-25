@@ -284,7 +284,10 @@ impl<'a> Machine<'a> {
     pub(super) fn report_assumed_kernel(&mut self, id: FileId) {
         use crate::project::config::Profile;
         let document = matches!(self.cfg.profile, None | Some(Profile::Document | Profile::Plain));
-        if !document || self.cfg.kernel.is_some() || self.out.plugins.source(crate::plugins::Kind::Kernel) != "default"
+        if !document
+            || self.cfg.kernel.is_some()
+            || self.out.plugins.source(crate::plugins::Kind::Kernel) != "default"
+            || self.out.preamble_unknown().is_some()
         {
             return;
         }

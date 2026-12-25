@@ -849,6 +849,55 @@ will look undefined",
         Some(text + "\\begin{document}\n\\end{document}\n")
     }
 
+    /// The document around `code` where that is no document of its own (a chapter): what stands before it and after it,
+    /// under the class `load.alone`. LaTeX says which commands belong above `\begin{document}` (`\@preamblecmds`): a file
+    /// that uses one is a part of the preamble. `None` for a document, a file of plain TeX or another format, and one
+    /// that is not named as TeX's text files are.
+    pub(super) fn body_around(&mut self, code: &str, path: Option<&Path>, kind: LoadKind) -> Option<(String, String)> {
+        use crate::plugins::{Kernel, code_words, discovery};
+        let plugins = &self.out.plugins;
+        let class = self.cfg.load.alone.clone();
+        let named = path?.extension().is_some_and(|e| matches!(e.to_str(), Some("tex" | "ltx")));
+        if !named
+            || kind != LoadKind::Input
+            || self.out.literate.is_some()
+            || self.out.format.is_none()
+            || plugins.kernel != Kernel::Latex
+            || plugins.preload.is_some()
+            || !self.cfg.load.classes
+            || class.is_empty()
+            || code.trim().is_empty()
+            || discovery::is_document(code)
+            || Kernel::detect_job(code, &self.base).is_some()
+        {
+            return None;
+        }
+        self.resolver.resolve(&class, LoadKind::Class, &self.base.clone())?;
+        let mut before = self.expected(LoadKind::Package);
+        if !before.starts_with("\\documentclass") {
+            before.insert_str(0, &format!("\\documentclass{{{class}}}\n"));
+        }
+        let words = code_words(code);
+        let only = self.out.interner.lookup("@preamblecmds").and_then(|sym| self.env.slot(sym)?.meaning.as_macro());
+        let only = only.is_some_and(|list| {
+            let names = list.replacement_text.iter().filter_map(|t| t.cs()).map(|sym| self.name(sym));
+            names.filter(|name| *name != "do").any(|name| words.iter().any(|(word, _)| *word == name))
+        });
+        let name = path?.file_name()?.to_string_lossy();
+        let part = if only { "preamble" } else { "body" };
+        let message = format!(
+            "`{name}` has no `\\documentclass`, and no document that reads it was found: it is read in the {part} of a \
+             document of class `{class}`, and what the real preamble loads and defines is not known"
+        );
+        let whole = Span::new(self.out.main_file, 0, 0);
+        self.diagnose(Severity::Assumption, crate::analysis::facts::PREAMBLE, whole, message);
+        let (open, close) = ("\\begin{document}\n", "\\end{document}\n");
+        Some(match only {
+            true => (before, format!("{open}{close}")),
+            false => (before + open, close.to_string()),
+        })
+    }
+
     /// What the file expects loaded first (`load.expect`), as a document writes it: a class by
     /// `\documentclass` where the file is no document, else `\RequirePackage`.
     pub(super) fn expected(&mut self, kind: LoadKind) -> String {

@@ -773,11 +773,15 @@ fn reaches_test(
     answer
 }
 
+/// What follows "is not defined here" where the document around a file is not known.
+const PREAMBLE_MAY: &str = ": the document that reads this file may load or define it";
+
 fn undefined_control_sequences(report: &mut Report) {
     // A file that never loaded may define any name, so an undefined name is only maybe undefined.
     let unread = (report.analysis.facts.diagnostics.iter())
         .find(|d| d.severity == crate::analysis::facts::Severity::Unsupported && d.code.starts_with("unresolved-"))
         .map(|d| report.place(d.origin.unwrap_or(d.span)));
+    let fragment = report.analysis.preamble_unknown().is_some();
     let mut known: Option<Vec<String>> = None;
     // Per name: other definitions, the package that defines it, and the nearest known name (looked up once).
     let mut elsewheres: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
@@ -790,6 +794,10 @@ fn undefined_control_sequences(report: &mut Report) {
             continue;
         }
         let name = report.cs(expansion.name);
+        if fragment {
+            report.add_imprecision(expansion.span, &name, format!("`{name}` is not defined here{PREAMBLE_MAY}"));
+            continue;
+        }
         let raw = report.analysis.interner.name(expansion.name);
         // In every run only where no undecided conditional and no parted path encloses it.
         let certain = expansion.meaning == MeaningKind::Undefined && expansion.cds.is_empty();
@@ -1579,6 +1587,12 @@ fn caused_library_errors(report: &mut Report) {
 /// ⟨name⟩ undefined.`
 fn undefined_environments(report: &mut Report) {
     let found = kernel_errors(report, |text| Some(crate::linter::verbatim::undefined_environment(text)?.to_string()));
+    if report.analysis.preamble_unknown().is_some() {
+        for (span, name, _) in found {
+            report.add_imprecision(span, &name, format!("the environment `{name}` is not defined here{PREAMBLE_MAY}"));
+        }
+        return;
+    }
     let sure = found.iter().filter(|f| f.2.is_none()).map(|(span, name, _)| (name.as_str(), *span)).collect();
     let mut fixes = load_fixes_of(report, sure).into_iter();
     for (span, name, doubt) in found {

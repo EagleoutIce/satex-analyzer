@@ -810,8 +810,9 @@ named_enum! {
 }
 
 /// Assumption rows about the run's surroundings, set in satex.yaml. Findings are stated under them.
-pub const PREMISES: [&str; 9] = [
+pub const PREMISES: [&str; 10] = [
     "kernel-assumed",
+    PREAMBLE,
     "clock-assumed",
     "stubbed",
     "forced-page-breaks",
@@ -876,14 +877,23 @@ pub const SKIPS: &[&str] = &[
 /// Codes of code TeX runs and the run knew none of: with such a row it did not follow all of the document.
 pub const NOT_RUN: [&str; 2] = ["unknown-text-run", "unknown-token-list"];
 
+/// The preamble of a file that is no document of its own, read by no document found ([`LACKS`]).
+pub const PREAMBLE: &str = "preamble-unknown";
+
+/// A command or environment nobody defines in a file whose preamble is unknown ([`PREAMBLE`]): the preamble may, so what
+/// it does, and any error behind it, is unknown.
+pub const UNKNOWN_COMMAND: &str = "command-unknown";
+
 /// Codes of a part of the document the run lacks: a file it did not read, or did not find.
-pub const LACKS: [&str; 4] = ["file-not-read", "unresolved-input", "unresolved-package", "unresolved-class"];
+pub const LACKS: [&str; 5] = ["file-not-read", "unresolved-input", "unresolved-package", "unresolved-class", PREAMBLE];
 
 /// Whether all the run does after a row rests on it: no later finding is certain.
 /// Gaps, and assumptions standing in for state no value carries.
 pub fn rest(severity: Severity, code: &str) -> Option<Rest> {
     match severity {
         Severity::Unsupported => Some(Rest::Gap),
+        // the run follows TeX exactly under it, but the errors hold only if the document agrees
+        Severity::Assumption if code == PREAMBLE => Some(Rest::Assumed),
         Severity::Assumption if !PREMISES.contains(&code) && !CARRIED.contains(&code) => Some(Rest::Assumed),
         _ => None,
     }

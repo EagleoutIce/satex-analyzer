@@ -32,7 +32,7 @@ load:  # which files the run follows from the document
   expect_detect: true  # guess those from what the installed packages define, and say which it picked
     #! affects: precision
     #! example: a `.sty` that uses `\setbeamercolor` gets beamer loaded first
-  alone: article  # the class a package analyzed alone is loaded under. The file is read as a document loads it. Empty reads it by itself
+  alone: article  # the class a file analyzed alone is read under: a package by \usepackage, a chapter no document reads in the body. Empty reads the file by itself
     #! affects: soundness, precision
     #! example: `satex -f my.sty lint` runs `\documentclass{article}\usepackage{my}` and an empty body
     #! example: `alone: ''`: `\ProcessOptions` in `my.sty` runs outside any package, as nothing in LaTeX does
@@ -299,9 +299,6 @@ conventions:  # how TeX is usually written, where the text alone does not say
     unloaded_seed: {}  # names of yours whose package the installation's index does not tell, commands with their backslash, each with the package to load. Used where installed
       #! affects: output
       #! example: `unloaded_seed+: {\pgfplotsset: pgfplots}`
-    math_depth: 2  # expansions a command's body is followed to find math-only material (\over, a \mathchardef), which ranks it first in math
-      #! affects: output, speed
-      #! example: `math_depth: 0`: only math characters and primitives count
     wrap_math: true  # a math-only command completed in text is set in math (math.inline), the caret inside
       #! affects: output
       #! example: `wrap_math: false`: the command is written as typed

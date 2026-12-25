@@ -678,6 +678,7 @@ impl<'a> Report<'a> {
         // An error holds in every run. Where the facts there are unsure ([`Index::unsure`]), it is a possible
         // error and says why.
         let held = self.absent.and_then(|later| self.unread(later));
+        let held = held.or_else(|| unsure.filter(|cause| self.echoes(cause)).map(shared::Unsure::note));
         let unsure = unsure.filter(|_| held.is_none());
         let (severity, message) = match (&held, unsure) {
             (Some(note), _) => (Severity::Info, format!("{message}{note}")),
@@ -746,8 +747,24 @@ impl<'a> Report<'a> {
         (at, Some(note))
     }
 
+    /// Whether a finding that rests on `cause` is only noted: in a file whose preamble is unknown, what follows a
+    /// command nobody defines is as often that command's doing as the author's.
+    fn echoes(&self, cause: &shared::Unsure) -> bool {
+        matches!(cause, shared::Unsure::After(crate::analysis::facts::Rest::Gap, _))
+            && self.analysis.preamble_unknown().is_some()
+    }
+
+    /// [`Report::echoes`] for what the run did at the `index`th occurrence.
+    pub fn echo(&self, index: usize) -> bool {
+        self.analysis.preamble_unknown().is_some()
+            && shared::doubt(self.analysis, index).is_some_and(|cause| self.echoes(&cause))
+    }
+
     /// A possible finding for `cause`: never an error, names the cause, has no edits.
     pub fn add_doubted(&mut self, span: Span, name: &str, message: String, cause: &shared::Unsure) {
+        if self.echoes(cause) {
+            return self.add_imprecision(span, name, format!("{message}{}", cause.note()));
+        }
         self.add_as(cause.severity(), span, name, format!("{message}{}", cause.note()), None);
     }
 
@@ -786,10 +803,19 @@ impl<'a> Report<'a> {
         (!coverage.ended()).then(|| coverage.first().and_then(|gap| self.gap_note(gap, later))).flatten()
     }
 
+    /// The note for a finding that a package is not loaded: past an early stop, or in a preamble the run does not know,
+    /// it may be.
+    pub fn unloaded(&self, later: &str) -> Option<String> {
+        self.unended(later).or_else(|| self.analysis.preamble_unknown().and_then(|_| self.unread(later)))
+    }
+
     fn gap_note(&self, gap: crate::analysis::machine::Gap, later: &str) -> Option<String> {
         use crate::analysis::machine::Gap;
         Some(match gap {
             Gap::Fatal(at) => format!(" (TeX stops at {}: nothing after it is read)", self.place(at)),
+            Gap::Skipped(d) if d.code == crate::analysis::facts::PREAMBLE => {
+                format!(" (it may be {later} in the document that reads this file, which is not known)")
+            }
             Gap::Skipped(d) => format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message),
             Gap::IncludeOnly => format!(" (it may be {later} in a part `\\includeonly` leaves out: its `.aux` stays)"),
             Gap::Budget(hit) if hit?.key == crate::analysis::machine::PREFIX => {

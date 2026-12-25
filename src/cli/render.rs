@@ -816,6 +816,8 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let mut precision: Vec<&Record> = Vec::new();
     for record in records {
         match record.get("category").map(plain).as_deref() {
+            // the last line says it ([`lint_end`])
+            _ if record.get("code").map(plain).as_deref() == Some(crate::analysis::facts::PREAMBLE) => {}
             Some("performance") => performance.push(record),
             // a precision error (a part never read) says the findings are not all: never withheld
             Some("precision") if record.get("severity").map(plain).as_deref() != Some("error") => {
@@ -968,6 +970,10 @@ pub fn incomplete(analysis: &crate::analysis::machine::Analysis, unchecked: usiz
 /// The verdict of [`lint_end`] in its short (`terminal`) or long wording, with its style.
 fn coverage(analysis: &crate::analysis::machine::Analysis, unchecked: usize, terminal: bool) -> (Style, String) {
     let (style, verdict) = wording(analysis, unchecked, terminal);
+    if let Some(assumed) = analysis.preamble_unknown().filter(|_| !analysis.stopped()) {
+        let shown = if terminal { "no document reads this file, its preamble is unknown" } else { &assumed.message };
+        return (WARNING, format!("incomplete: {shown} ({})", assumed.code));
+    }
     // never `complete` over a run that left something out, whatever cut it
     match !verdict.starts_with("incomplete") && analysis.coverage().partial() {
         true => (WARNING, "incomplete: the run did not read the whole document".to_string()),

@@ -1,3 +1,5 @@
+// a table of cases names its columns in its first line, not in a type
+#![allow(clippy::type_complexity)]
 // Count allocations as the binary does, so `limits.memory` stops a runaway
 // analysis in a test instead of the machine running out.
 #[global_allocator]
@@ -97,6 +99,7 @@ mod formats_latex;
 mod formats_macros;
 mod formats_plain;
 mod formats_unicode;
+mod fragment;
 mod fundamentals;
 mod gui;
 mod incremental;

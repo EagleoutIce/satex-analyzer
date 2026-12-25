@@ -1943,9 +1943,12 @@ area! {
         /// Find what a package or class file expects loaded from the names it
         /// uses and the packages on disk that define them.
         pub expect_detect: bool = true,
-        /// The class a package analyzed alone is loaded under. Such a file is
+        /// The class a file analyzed alone is read under. Such a file is
         /// read as a document loads it: a package by `\usepackage` under this
         /// class, a class by `\documentclass`, then an empty document body.
+        /// A file with no `\documentclass` that no document reads (a chapter)
+        /// is read in the body, or in the preamble where it uses a command
+        /// LaTeX allows only there (`preamble-unknown`).
         /// Empty reads the file by itself, with no document around it.
         pub alone: String = "article".into(),
         /// Which file docstrip makes of a `.dtx` the run reads: one a batch file beside it

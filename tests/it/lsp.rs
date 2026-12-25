@@ -1431,6 +1431,33 @@ mod roots {
         assert!(!marked("plain.tex"));
     }
 
+    /// Intuition: a chapter opened with no document in sight reads as `satex lint -f` reads it: in the body of a
+    /// document that is not known, said once at the top. Bug pinned: each letter was marked, "the font nullfont has
+    /// no character", and the quotes were not.
+    #[test]
+    fn a_chapter_opened_alone_is_read_in_a_body() {
+        if !crate::support::installed() {
+            return;
+        }
+        let chapter = "\\section{Intro}\nHe said \"hello\" , and left \\thetool{fast}.\n";
+        let (mut server, uri, dir) = project_with("chapter-alone", &[("chap.tex", chapter)], "chap.tex", true);
+        let changed = chapter.replace("left", "went");
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": changed }] }),
+        );
+        let published = server.published();
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+        let marks = published["params"]["diagnostics"].as_array().cloned().unwrap_or_default();
+        let count = |code: &str| marks.iter().filter(|d| d.to_string().contains(code)).count();
+        assert_eq!(count("wrong-quote-character"), 2, "{published}");
+        assert_eq!(count("missing-character"), 0, "{published}");
+        assert_eq!(count(satex::analysis::facts::PREAMBLE), 1, "{published}");
+        let error = lsp_types::DiagnosticSeverity::ERROR;
+        assert!(marks.iter().all(|d| d["severity"] != serde_json::to_value(error).unwrap()), "{published}");
+    }
+
     /// A package no root loads is analyzed as a package: its `@` names are
     /// names and its preamble commands raise nothing.
     #[test]

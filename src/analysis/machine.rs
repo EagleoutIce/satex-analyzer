@@ -1078,6 +1078,11 @@ impl Analysis {
         Coverage(gaps)
     }
 
+    /// The assumption a file with no document around it is read under ([`crate::analysis::facts::PREAMBLE`]).
+    pub fn preamble_unknown(&self) -> Option<&Diagnostic> {
+        self.facts.diagnostics.iter().find(|d| d.code == crate::analysis::facts::PREAMBLE)
+    }
+
     /// Whether this run is `prior` apart from what its edited lines typeset: it took `prior`'s
     /// rest ([`Since`]), names and binds every name as `prior` does, and holds `prior`'s calls, graph,
     /// definitions, loads, diagnostics, expansions and occurrences, apart from places on the
@@ -5100,7 +5105,7 @@ fn read_out(f: &Frame) -> bool {
 pub(crate) use crate::project::overlay::NO_FILE;
 /// The macros being expanded, outermost first, each with its call's vertex.
 type Calls = Rc<Vec<(Sym, NodeId)>>;
-/// The document made for a package or class analyzed alone (`load.alone`).
+/// The document made for a file analyzed alone (`load.alone`).
 pub(crate) const ALONE: &str = "<load.alone>";
 /// A [`Scratch::cond_gaps`] record no state matches: the skip is unsure.
 pub(crate) const UNSURE: (u64, u64) = (u64::MAX, u64::MAX);

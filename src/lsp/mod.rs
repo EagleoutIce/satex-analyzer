@@ -1883,7 +1883,9 @@ impl Engine {
         }
         let own = handlers::path_uri(&path.display().to_string());
         // Which files a document reads, and what it does, is not known without its kernel (ConTeXt).
+        // Nor what a file without a document rests on.
         let unread = analysis.facts.diagnostics.iter().find(|d| d.code == "context-kernel");
+        let unread = unread.or(analysis.preamble_unknown());
         let note = match unread {
             Some(d) => Some((d.code, d.message.to_string())),
             None => orphan.then(|| match self.unreached.get(&canonical(path)) {

@@ -47,6 +47,29 @@ There is nothing to fix in the document: this is a gap of the analysis.  Raising
         run: unread_document,
     },
     Rule {
+        code: "preamble-unknown",
+        since: "0.2.11",
+        category: Category::Precision,
+        severity: Severity::Info,
+        summary: "file read without the document it belongs to",
+        explanation: "\
+A chapter has no `\\documentclass` of its own, and SaTeX found no document that
+reads it: none of its folder or the folders above names it, and it has no
+`% !TeX root` line.  SaTeX reads it in the body of a document of the class
+`load.alone`, or in the preamble where it uses a command LaTeX allows only there,
+such as `\\usepackage`.
+
+What the real preamble loads and defines is then unknown.  A command, label or
+citation this file does not define may come from there, so such a finding is a
+note.
+
+Fix by naming the document in the first lines, as in `% !TeX root = ../main.tex`.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: preamble_unknown,
+    },
+    Rule {
         code: "analysis-imprecision",
         since: "0.1.0",
         category: Category::Precision,
@@ -80,6 +103,11 @@ fn relay(report: &mut Report, from: &[&str], code: &str) {
 
 fn expected_load(report: &mut Report) {
     relay(report, &["expected-load"], "expected-load");
+}
+
+fn preamble_unknown(report: &mut Report) {
+    use crate::analysis::facts::PREAMBLE;
+    relay(report, &[PREAMBLE], PREAMBLE);
 }
 
 /// Each part of the document the run did not read, at the place that names it or where the run stopped.

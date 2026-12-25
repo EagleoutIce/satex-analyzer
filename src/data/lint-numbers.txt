@@ -203,3 +203,4 @@ X006 misleading-link
 X007 hidden-characters
 X008 build-runs-code
 X009 unread-lua
+A004 preamble-unknown

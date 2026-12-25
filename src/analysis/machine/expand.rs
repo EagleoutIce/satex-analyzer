@@ -180,6 +180,7 @@ impl<'a> Machine<'a> {
     /// where the run's own path ends on it; a scan of text reads on.
     pub(crate) fn undefined(&mut self, sym: Sym, span: Span, raise: bool) {
         let node = self.reference(sym, span);
+        self.note_unknown_command(sym, span);
         let kind = self.undefined_kind();
         self.count_expansion(sym, span, kind, node, Vec::new());
         self.record(Step::Undefined, sym, span);

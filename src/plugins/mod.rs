@@ -149,8 +149,9 @@ impl Kernel {
             let named = code_words(&text).into_iter().filter(|(w, _)| *w == "input").map(|(_, rest)| input_name(rest));
             for name in named.filter(|n| !n.is_empty()).collect::<Vec<_>>().into_iter().rev() {
                 let path = base.join(name);
-                let path = if path.is_file() { path } else { path.with_extension("tex") };
-                if seen.len() < FILES && path.is_file() && seen.insert(path.clone()) {
+                let there = crate::project::overlay::is_file;
+                let path = if there(&path) { path } else { path.with_extension("tex") };
+                if seen.len() < FILES && there(&path) && seen.insert(path.clone()) {
                     todo.extend(crate::project::overlay::read_to_string(&path).ok());
                 }
             }

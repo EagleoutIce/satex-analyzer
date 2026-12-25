@@ -539,7 +539,7 @@ fn csquotes_available(report: &mut Report) {
     let message =
         format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation {marks} by hand{follows}");
     // a limit that cut a paragraph hides no load, an end the run missed may
-    if let Some(note) = report.unended("loaded") {
+    if let Some(note) = report.unloaded("loaded") {
         return report.add_imprecision(span, "csquotes", format!("{message}{note}"));
     }
     let edits = report.edits().ensure_package("csquotes");
