@@ -1444,6 +1444,7 @@ impl<'a> Machine<'a> {
                 // tex.web § 1069: a `}` that meets `\begingroup` or `$` is deleted.
                 let msg = format!("extra }}, or forgotten {}", name_of(kind));
                 self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+                self.align_state += 1;
                 return;
             }
             // tex.web § 1064 `off_save`: the closer the open group waits for is
@@ -1451,6 +1452,8 @@ impl<'a> Machine<'a> {
             let msg = format!("missing {} inserted before {}", name_of(kind), name_of(closer));
             self.diagnose(Severity::Warning, "mismatched-group", span, msg);
             self.unread(token);
+            // The `}` put in is read, so a cell's `&` or `\cr` counts it (§ 1127 then puts a `{` before that).
+            self.align_state -= i64::from(kind == GroupKind::Simple);
             return self.close_group(kind, token);
         }
         if closer == GroupKind::SemiSimple

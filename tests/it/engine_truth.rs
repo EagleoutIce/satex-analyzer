@@ -1069,6 +1069,34 @@ fn a_formulas_errors_do_not_wait_for_its_size() {
     assert!(may.is_empty(), "{may:?}");
 }
 
+/// Intuition: TeX reads the `}` it puts in and takes back the one it drops, and a cell ends only where its braces match
+/// (tex.web §§ 1064, 1069, 1127).
+/// Bug pinned: neither counted, so the cell's `\cr` got a brace TeX does not put there, or none where it does.
+#[test]
+fn a_brace_tex_puts_in_or_drops_counts_in_a_cell() {
+    let lines = [
+        r"\setbox0\vbox{\halign{${#}$\cr a\right.\cr b\cr}}",
+        r"\setbox0\vbox{\halign{$#$\cr{a\right.\cr b\cr}}",
+        r"\setbox0\vbox{\halign{#\cr\begingroup a}b\endgroup\cr c\cr}}",
+        r"\setbox0\vbox{\halign{#&#\cr{\begingroup a}\endgroup}&b\cr}}",
+    ];
+    let set_up = r"\catcode`\$=3 \catcode`\&=4 \catcode`\#=6 \nulldelimiterspace=0pt";
+    let source = format!("{PRELUDE}{set_up}\n{}\n", lines.join("\n"));
+    // satex also says what the closer stands before
+    let texs = |errors: Vec<(u32, String)>| -> Vec<(u32, String)> {
+        let plain = |m: String| m.split(" before ").next().unwrap_or_default().replace("\\right.", "\\right");
+        errors.into_iter().map(|(line, message)| (line, plain(message))).collect()
+    };
+    let [sure, may] = satex_errors(&source).map(texs);
+    let Some(real) = pdftex_errors("cell-braces", &source) else { return };
+    let mut real = texs(real);
+    real.retain(|(_, message)| !message.contains("Insufficient"));
+    real.sort();
+    assert!(real.len() >= 6, "{real:?}");
+    assert_eq!(sure, real);
+    assert!(may.is_empty(), "{may:?}");
+}
+
 /// Intuition: a random number that may be out of range may stop the build, as one that surely is does.
 /// Bug pinned: only a known number was checked, and the run said the document was clean.
 #[test]

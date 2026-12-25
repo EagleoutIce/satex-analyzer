@@ -690,8 +690,11 @@ fn math_still_open(report: &mut Report) {
     if found {
         return;
     }
-    // A run stopped by a limit did not reach the end of the text.
-    if !analysis.coverage().ended() || analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted") {
+    // A run stopped by a limit did not reach the end of the text, and an argument that swallowed the end is the fault.
+    let swallowed =
+        |d: &crate::analysis::facts::Diagnostic| d.code == "runaway-argument" && d.message.starts_with("File ended");
+    let cut = analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted" || swallowed(d));
+    if !analysis.coverage().ended() || cut {
         return;
     }
     // `\end` in math mode is `Missing $` (tex.web § 1047), raised above: a job that ran it closed its formulas.

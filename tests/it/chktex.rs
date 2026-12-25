@@ -729,6 +729,11 @@ math_none! {
     a_last_display_is_not_left_open("lastdisplay", r"\begin{equation} x \end{equation}", "math-still-open");
 }
 
+// The argument that swallows the document's end is the fault (`File ended while scanning use of`), not the `$` before it.
+math_none! {
+    a_formula_whose_argument_swallows_the_end_is_not_left_open("swallowed", r"Text $x \sqrt[3{y} and text.", "math-still-open");
+}
+
 math_none! {
     closed_math_is_not_reported("closed", r"Text $x + y$ here.", "math-still-open");
 }
