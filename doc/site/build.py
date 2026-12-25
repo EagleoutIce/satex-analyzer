@@ -181,6 +181,7 @@ def save_listings(after=0):
 BINARY, KEY, VIEW, FRESH, FAST, SATEX = "", "", "", False, False, None
 MEMO_USED = set()  # the memo files this build asked for
 SKIPPED = []  # the slow steps a --fast build left out
+FAULTS = []  # runs of `files_read` that crashed or listed a name no file has
 
 
 def prune_memo():
@@ -289,11 +290,15 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
     elif LISTINGS.get(job, {}).get("inputs") != inputs:
         done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
                               cwd=cwd, env=env, capture_output=True, text=True)
+        engine = " ".join(flags[1::2])
         if not done.stdout.strip():  # stopped or crashed: nothing to remember
-            print(f"playground: {Path(doc).name} listed no files (exit {done.returncode})", file=sys.stderr)
+            FAULTS.append(f"{Path(doc).name} ({engine}) listed no files (exit {done.returncode})")
+            print(f"playground: {FAULTS[-1]}", file=sys.stderr)
             return []
-        LISTINGS[job] = {"inputs": inputs, "paths": [entry.get("path") or f"?{entry['file']}" for entry in json.loads(done.stdout or "[]")
-                                                     if "path" in entry or entry.get("kind") == "absent"]}
+        names = [entry.get("path") or f"?{entry['file']}" for entry in json.loads(done.stdout) if "path" in entry or entry.get("kind") == "absent"]
+        # no file has such a name: satex let a mark of its own out
+        FAULTS.extend(f"{Path(doc).name} ({engine}) lists {n!r}" for n in names if not n.isprintable())
+        LISTINGS[job] = {"inputs": inputs, "paths": [n for n in names if n.isprintable()]}
         save_listings(30)
     paths = LISTINGS[job]["paths"]
     return [e[1:] for e in paths if e.startswith("?")] if absent else [e for e in paths if not e.startswith("?")]
@@ -301,8 +306,7 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
 
 def kpsewhich(names, cwd):
     """Where TeX Live has each of `names`: name -> path, for those it has."""
-    # a name spelled from unknown text holds marker characters no file name has
-    names = [n for n in names if n and n.isprintable()]
+    names = [n for n in names if n]
     found = subprocess.run(["kpsewhich", *names], cwd=cwd, capture_output=True, text=True).stdout.split() if names else []
     return {Path(p).name: Path(p).resolve() for p in found}
 
@@ -817,7 +821,7 @@ def in_place(files):
     return {p: d for path, data in files.items() for p, d in (cache_files(data) if path.endswith("/satex-cache.bin") else {path: data}).items()}
 
 
-def bundle(satex, work):
+def bundle(satex, work, listings_only=False):
     """What the browser downloads, by the same steps for every kernel and package.
     A kernel's bundle: the TeX files the default sample reads, laid out like texmf-dist,
     and the cache entries (`satex cache export`) running it builds. A package's or class's
@@ -886,6 +890,8 @@ def bundle(satex, work):
                                                for p in paths if p.suffix in (".sty", ".cls")))))
     more = [n for n in more if n not in listed_names]
     take(probe(more), "[4/4] files read by their packages")
+    if listings_only:
+        return
     # tikz's libraries are named in \usetikzlibrary, so every one is in its bundle, not only those a probe reads
     libraries = {q for p in dist.glob("tex/*/pgf") for q in p.rglob("*") if re.fullmatch(r"(?:tikz|pgf)library.*\.code\.tex", q.name)}
     # and beamer's themes, named in \usetheme{…}: the analysis finds and offers only files the bundle holds
@@ -2424,6 +2430,8 @@ def main():
     ap.add_argument("--fast", action="store_true",
                     help="leave the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures) "
                          "to the next build: take their last results, else none")
+    ap.add_argument("--listings-only", action="store_true",
+                    help="only run satex over every example and package in every kernel, and fail if one crashes or lists a name no file has")
     ap.add_argument("--fresh", action="store_true", help="redo every satex run instead of reusing WORK/listings.json and WORK/memo")
     ap.add_argument("--keep-listings", action="store_true",
                     help="reuse the files each package was listed to read across satex builds (a development loop: "
@@ -2459,7 +2467,11 @@ def main():
     listings = LISTINGS_FILE = work / "listings.json"
     STAMP = installation_stamp() + ("" if args.keep_listings else ";" + KEY)
     if listings.exists() and not args.fresh:
-        LISTINGS.update((k, v) for k, v in json.loads(listings.read_text()).items() if isinstance(v, dict))
+        # a listing with a name no file has is an older satex's fault: listed again
+        LISTINGS.update((k, v) for k, v in json.loads(listings.read_text()).items() if isinstance(v, dict) and all(map(str.isprintable, v["paths"])))
+    if args.listings_only:
+        bundle(SATEX, work, listings_only=True)
+        sys.exit("\n".join(["satex is at fault:", *sorted(FAULTS)]) if FAULTS else None)
 
     cargo = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
     homepage, repo = cargo["homepage"].rstrip("/") + "/", cargo["repository"].rstrip("/")

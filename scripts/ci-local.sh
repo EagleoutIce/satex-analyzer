@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI's blocking Linux jobs on this machine, in the image CI runs them in: what passes here passes there.
-#   scripts/ci-local.sh [COMMIT]         tests COMMIT (HEAD): unit tests, generated pages, every shard
+#   scripts/ci-local.sh [COMMIT]         tests COMMIT (HEAD): unit tests, generated pages, the site's packages, every shard
 #   scripts/ci-local.sh --passed COMMIT  whether COMMIT passed; .githooks/pre-push asks it
 # Only what is committed is tested. A pass is kept by the content of the files the Rust jobs read
 # (scripts/ci-changes.sh), so a commit that edits only a changelog needs no second run.
@@ -21,7 +21,7 @@ image=$(sed -n '/^  quick-linux:/,/^  [a-z]/s/^ *container: *//p' .github/workfl
 toolchain=$(rustc --version | cut -d' ' -f2)
 docker build --quiet --tag satex-ci-local - >/dev/null <<EOF
 FROM $image
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential poppler-utils jq curl ca-certificates && rm -rf /var/lib/apt/lists
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential poppler-utils jq curl ca-certificates python3 && rm -rf /var/lib/apt/lists
 ENV RUSTUP_HOME=/rust/rustup PATH=/rust/cargo/bin:\$PATH
 RUN curl -sSf https://sh.rustup.rs | CARGO_HOME=/rust/cargo sh -s -- -y --profile minimal --default-toolchain $toolchain
 EOF
@@ -55,6 +55,8 @@ docker run --rm --init --cpus "${CPUS:-16}" --memory "${MEMORY:-24g}" --memory-s
         failed=0
         scripts/ci-test.sh lib || failed=1
         target/ci/satex-doc --check || failed=1
+        # what the Pages job runs first: every example and package, in every kernel
+        python3 doc/site/build.py --satex target/ci/satex --listings-only --work target/site-work --out target/site || failed=1
         scripts/ci-test.sh 1/1 || failed=1
         exit $failed' || status=$?
 [ $status = 0 ] || { echo "ci-local: $(git rev-parse --short "$commit") would fail on CI, logs in $work/tree/target" >&2; exit $status; }
