@@ -1520,16 +1520,33 @@ fn an_image_stands_where_it_was_read_across_files() {
 
 /// Intuition: a leaders box is how the glue after it looks, repeated to fill it. The view draws the whole
 /// leader from its mark, so none of the box is text, also where it is set in a box of its own (`\@dottedtocline`)
-/// or is one (`\dotfill`). Pins the box's glyph standing apart between the dots and the page number.
+/// or is one (`\dotfill`), also on a line the run is unsure of (a contents line read back). Pins the box's
+/// glyph standing apart between the dots and the page number.
 #[test]
 fn the_box_of_leaders_is_no_text_of_the_line() {
-    let body = "\\makeatletter\\@dottedtocline{1}{1.5em}{2.3em}{Intro}{7}\\makeatother\nA\\dotfill B\\par";
+    let body = "\\makeatletter\\@dottedtocline{1}{1.5em}{2.3em}{Intro}{7}\\makeatother\nA\\dotfill B\\par\n\\ifodd\\pdfuniformdeviate9 C\\dotfill D\\par\\fi";
     let shown: String = typeset_rows("typeset-leader-box", "", body)
         .iter()
         .filter(|r| r["kind"] == "paragraph")
         .filter_map(|r| r["detail"].as_str())
         .collect();
     assert!(shown.contains("Intro") && shown.contains('7') && !shown.contains('.'), "{shown:?}");
+}
+
+/// Intuition: a formula stands in a list, so a box in it reaches the page only where that list does. Pins a box
+/// in a formula shown as plain text although the box around the formula was never used, and one used later standing twice.
+#[test]
+fn a_box_in_a_formula_goes_with_the_box_around_it() {
+    let body = "\\setbox0\\hbox{$\\hbox{lost}$}A\\setbox1\\hbox{$\\hbox{kept}$}\\box1 B$\\hbox{here}$\\par";
+    let shown: String = typeset_rows("typeset-formula-box", "", body)
+        .iter()
+        .filter(|r| r["kind"] == "paragraph")
+        .filter_map(|r| r["detail"].as_str())
+        .collect();
+    // kept in its register, so perhaps used
+    assert!(!shown.replace("⟦lost⟧", "").contains("lost"), "{shown:?}");
+    assert!(!shown.contains("⟦kept⟧") && !shown.contains("⟦here⟧"), "{shown:?}");
+    assert!(["kept", "here"].iter().all(|w| shown.matches(w).count() == 1), "{shown:?}");
 }
 
 /// A forced line break (`\\`) stands in the paragraph where it is set: the

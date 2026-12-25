@@ -711,9 +711,12 @@ impl Machine<'_> {
         } else if nest.part == LEADERS {
             // tex.web § 1078: the box goes on no list. It is how the glue after it looks, not text of the line:
             // the leaders mark stands for all of it, the last glyph too.
-            let own = self.gather_chars(&nest, now);
-            self.set_aside(nest.from, now);
-            self.drop_chars(own);
+            // What was set in it is lost also where the line itself is uncertain (a contents line read back):
+            // no register or list holds it on any path. Boxes made before it opened may be used again.
+            let from = nest.from;
+            let own = self.gather_chars(&nest, now).into_iter().filter(|r| r.0 >= from).collect();
+            self.set_aside(from, now);
+            self.lose_chars(own);
             self.leader_glue(dims.map(Some));
         } else if kind == BoxState::Unknown {
             *self.natural = None;
@@ -764,10 +767,13 @@ impl Machine<'_> {
     }
 
     /// Whether a box ended on a list of kind `list` travels with an enclosing box: in an internal
-    /// list, or in a `\mathchoice` list the style may drop (tex.web § 731).
+    /// list, or in a `\mathchoice` list the style may drop (tex.web § 731). A formula goes where the list around it goes.
     fn carries(&self, list: Modes) -> bool {
+        let nests = || self.env.nests().rev().flatten();
+        let formula = |l: &Modes| l.within(Modes::ANY_MATH);
+        let list = if formula(&list) { nests().map(|n| n.list).find(|l| !formula(l)).unwrap_or(list) } else { list };
         list.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL))
-            || self.env.nests().rev().flatten().next().is_some_and(|n| n.code == Some(group::MATH_CHOICE))
+            || nests().next().is_some_and(|n| n.code == Some(group::MATH_CHOICE))
     }
 
     /// A math shift character (tex.web §§ 1137-1138, 1193-1194).

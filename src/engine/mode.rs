@@ -2560,14 +2560,18 @@ impl Machine<'_> {
 
     /// Text no register or open list holds any more: it never reaches the page. Only text set
     /// since every box use was certain, so no other path holds it.
-    fn drop_chars(&mut self, ranges: Vec<(u32, u32)>) {
-        let held = |r: &(u32, u32), all: &[(u32, u32)]| all.iter().any(|h| h.0 < r.1 && r.0 < h.1);
-        if !self.exact() {
-            return;
+    fn drop_chars(&mut self, mut ranges: Vec<(u32, u32)>) {
+        if self.exact() {
+            ranges.retain(|r| r.0 >= self.box_inexact);
+            self.lose_chars(ranges);
         }
+    }
+
+    /// [`Self::drop_chars`] for text no other path can hold.
+    fn lose_chars(&mut self, ranges: Vec<(u32, u32)>) {
+        let held = |r: &(u32, u32), all: &[(u32, u32)]| all.iter().any(|h| h.0 < r.1 && r.0 < h.1);
         for r in ranges {
             if r.0 >= r.1
-                || r.0 < self.box_inexact
                 || held(&r, &self.carried_chars)
                 || held(&r, &self.fetched)
                 || self.box_chars.values().any(|v| held(&r, v))
