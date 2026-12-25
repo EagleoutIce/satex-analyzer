@@ -6,6 +6,9 @@ use satex::analysis::machine::{Analysis, Checkpoints, Machine};
 use satex::analysis::probe::{self, State};
 use satex::engine::tex::Sym;
 
+/// The process has one store of answers: a test that empties it runs beside no other that uses it.
+static STORE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Settings under which each run finds its own answers: what these tests ask of one run, no other process's store says.
 fn config() -> satex::project::config::Config {
     let mut cfg = crate::support::config();
@@ -267,6 +270,7 @@ fn a_package_named_without_its_folder_is_the_one_linted() {
 /// came back to, tried `\\caption` and `\\label` anew, and one completed meanwhile was written without its braces.
 #[test]
 fn answers_outlive_the_process_while_what_they_read_stands() {
+    let _store = satex::util::lock(&STORE);
     if !installed() {
         return;
     }
@@ -364,6 +368,7 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
 /// past the other's end ended the command in a panic.
 #[test]
 fn stores_joined_keep_what_each_answer_read() {
+    let _store = satex::util::lock(&STORE);
     if !installed() {
         return;
     }
@@ -405,6 +410,7 @@ fn stores_joined_keep_what_each_answer_read() {
 /// LuaTeX, or with the shell open, that says what a pdfTeX run without it found.
 #[test]
 fn answers_are_of_one_engine_and_its_settings() {
+    let _store = satex::util::lock(&STORE);
     use satex::project::config::{Engine, ShellEscape};
     if !installed() {
         return;
