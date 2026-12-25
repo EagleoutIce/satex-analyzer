@@ -1,0 +1,76 @@
+# b9cdc358ae604522	pdflatex
+# amp-extra=0484b67c amp-outside=5d441b23 arg-close-drop=92b3d859 arg-drop=e552d332 arg-open-drop=006f16ca bib-key-typo=e078a026 cite-typo=6cc44af8 colspec-less=5fbb75ff comment-add=bbf51111 comment-edit=a664e4eb cs-backslash-drop=9042eeb7 cs-misspell=a35f1331 cs-misspell-in-def=d6112f85 dash-short=df44026b def-drop=fb7d89ab doc-end-drop=8b7bd1da double-superscript=d5812768 env-begin-typo=1752aa4b env-end-drop=5c6a32ef env-end-swap=8c0665f2 graphic-typo=24b48334 group-close-extra=473af448 group-open-extra=5640e8e8 input-typo=e09a023c item-drop=3b8d8286 label-before-caption=cae313aa label-rename=8e79cb6c label-twice=1bc96cff math-shift-both=561b1587 math-shift-drop=e0c470b8 newcommand-twice=f4079b8b package-drop=2ce4611a package-late=ef82c8bf package-typo=8e50dc95 percent-bare=53bae101 ref-typo=c7cc815c rename-command=ac95af3b rename-label=8c895d4a renew-unknown=42e3f73b row-end-drop=4508eafe space-double=016f1d96 tie-to-space=1ffb8461
+amp-outside	automata-styles.fixed.tex:8:3		 &	E automata-styles.fixed.tex:8 +0 Misplaced alignment tab character &.	same
+amp-outside	automata-styles.fixed.tex:17:3		 &	E automata-styles.fixed.tex:17 +0 Misplaced alignment tab character &.	same
+comment-add	automata-styles.fixed.tex:7:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:8:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:10:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:11:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:12:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:13:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:14:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:15:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:17:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:19:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:20:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:21:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:22:1		 % note	ok	same
+comment-add	automata-styles.fixed.tex:23:1		 % note	ok	same
+comment-add	states-style.tex:1:1		 % note	ok	same
+cs-backslash-drop	automata-styles.fixed.tex:7:1	\\		ok	differs
+cs-backslash-drop	automata-styles.fixed.tex:10:1	\\		E automata-styles.fixed.tex:11 +14 Undefined control sequence.	differs
+cs-backslash-drop	automata-styles.fixed.tex:11:3	\\		E automata-styles.fixed.tex:12 +6 Package pgf Error: No shape named `locked' is known.	differs
+cs-backslash-drop	automata-styles.fixed.tex:12:3	\\		E automata-styles.fixed.tex:13 +4 Package pgf Error: No shape named `open' is known.	differs
+cs-backslash-drop	automata-styles.fixed.tex:13:3	\\		ok	differs
+cs-backslash-drop	automata-styles.fixed.tex:15:1	\\		E automata-styles.fixed.tex:24 +11 Missing \\endgroup inserted.	differs
+cs-backslash-drop	automata-styles.fixed.tex:19:1	\\		E automata-styles.fixed.tex:20 +14 Undefined control sequence.	differs
+cs-backslash-drop	automata-styles.fixed.tex:20:3	\\		E automata-styles.fixed.tex:21 +3 Package pgf Error: No shape named `q' is known.	differs
+cs-backslash-drop	automata-styles.fixed.tex:21:3	\\		ok	differs
+cs-backslash-drop	automata-styles.fixed.tex:22:3	\\		ok	same
+cs-backslash-drop	automata-styles.fixed.tex:23:1	\\		E automata-styles.fixed.tex:24 +11 Missing \\endgroup inserted.	differs
+cs-backslash-drop	automata-styles.fixed.tex:24:1	\\		E automata-styles.fixed.tex:0 +1 Emergency stop.	none
+cs-backslash-drop	states-style.tex:1:1	\\		E states-style.tex:1 +2 LaTeX Error: Missing \\begin{document}.	differs
+cs-misspell	automata-styles.fixed.tex:7:1	section	scetion	E automata-styles.fixed.tex:7 +0 Undefined control sequence.	differs
+cs-misspell	automata-styles.fixed.tex:11:3	node	ndoe	E automata-styles.fixed.tex:11 +7 Undefined control sequence.	differs
+cs-misspell	automata-styles.fixed.tex:12:3	node	ndoe	E automata-styles.fixed.tex:12 +5 Undefined control sequence.	differs
+cs-misspell	automata-styles.fixed.tex:13:3	path	ptah	E automata-styles.fixed.tex:13 +0 Undefined control sequence.	differs
+cs-misspell	automata-styles.fixed.tex:20:3	node	ndoe	E automata-styles.fixed.tex:20 +4 Undefined control sequence.	differs
+cs-misspell	automata-styles.fixed.tex:21:3	node	ndoe	E automata-styles.fixed.tex:21 +0 Undefined control sequence.	differs
+cs-misspell	automata-styles.fixed.tex:22:3	draw	darw	E automata-styles.fixed.tex:22 +0 Undefined control sequence.	same
+cs-misspell	states-style.tex:1:1	tikzset	tkizset	E states-style.tex:1 +3 Undefined control sequence.	differs
+cs-misspell-in-def	automata-styles.fixed.tex:2:1	documentclass	dcoumentclass	E automata-styles.fixed.tex:2 +17 Undefined control sequence.	differs
+cs-misspell-in-def	automata-styles.fixed.tex:3:1	usepackage	uespackage	E automata-styles.fixed.tex:3 +13 Undefined control sequence.	differs
+cs-misspell-in-def	automata-styles.fixed.tex:4:1	usetikzlibrary	uestikzlibrary	E automata-styles.fixed.tex:4 +5 Undefined control sequence.	differs
+cs-misspell-in-def	automata-styles.fixed.tex:5:1	input	ipnut	E automata-styles.fixed.tex:5 +3 Undefined control sequence.	differs
+cs-misspell-in-def	automata-styles.fixed.tex:6:1	begin	bgein	E automata-styles.fixed.tex:6 +4 Undefined control sequence.	differs
+doc-end-drop	automata-styles.fixed.tex:24:6	\\end{document}\n		E automata-styles.fixed.tex:0 +1 Emergency stop.	none
+env-begin-typo	automata-styles.fixed.tex:10:8	tikzpicture	tkizpicture	E automata-styles.fixed.tex:10 +14 LaTeX Error: Environment tkizpicture undefined.	differs
+env-begin-typo	automata-styles.fixed.tex:19:8	tikzpicture	tkizpicture	E automata-styles.fixed.tex:19 +14 LaTeX Error: Environment tkizpicture undefined.	differs
+env-end-drop	automata-styles.fixed.tex:15:6	\\end{tikzpicture}		E automata-styles.fixed.tex:24 +11 Missing \\endgroup inserted.	differs
+env-end-drop	automata-styles.fixed.tex:23:6	\\end{tikzpicture}		E automata-styles.fixed.tex:24 +11 Missing \\endgroup inserted.	differs
+env-end-swap	automata-styles.fixed.tex:15:6	tikzpicture	verse	E automata-styles.fixed.tex:15 +14 LaTeX Error: Not allowed in LR mode.	differs
+env-end-swap	automata-styles.fixed.tex:23:6	tikzpicture	verse	E automata-styles.fixed.tex:23 +14 LaTeX Error: Not allowed in LR mode.	differs
+group-close-extra	automata-styles.fixed.tex:8:3		}	E automata-styles.fixed.tex:8 +0 Too many }'s.	same
+group-close-extra	automata-styles.fixed.tex:17:3		}	E automata-styles.fixed.tex:17 +0 Too many }'s.	same
+group-open-extra	automata-styles.fixed.tex:8:5		{	W open group	same
+group-open-extra	automata-styles.fixed.tex:17:5		{	W open group	same
+input-typo	automata-styles.fixed.tex:5:8	states-style.tex	states-style.texx	E automata-styles.fixed.tex:5 +1 LaTeX Error: File `states-style.texx' not found.	none
+math-shift-both	automata-styles.fixed.tex:20:30	$		E automata-styles.fixed.tex:20 +14 Missing $ inserted.	differs
+math-shift-drop	automata-styles.fixed.tex:20:30	$		E automata-styles.fixed.tex:20 +13 Extra }, or forgotten $.	differs
+package-drop	automata-styles.fixed.tex:3:13	\\usepackage{tikz}\n		E automata-styles.fixed.tex:3 +12 Undefined control sequence.	differs
+package-late	automata-styles.fixed.tex:3:13	\\usepackage{tikz}\n		E automata-styles.fixed.tex:3 +13 Undefined control sequence.	differs
+package-typo	automata-styles.fixed.tex:3:13	tikz	tkiz	E automata-styles.fixed.tex:4 +1 LaTeX Error: File `tkiz.sty' not found.	none
+space-double	automata-styles.fixed.tex:7:11	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:4	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:9	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:13	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:17	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:24	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:28	 	  	ok	same
+space-double	automata-styles.fixed.tex:8:32	 	  	ok	same
+space-double	automata-styles.fixed.tex:17:4	 	  	ok	same
+space-double	automata-styles.fixed.tex:17:11	 	  	ok	same
+space-double	automata-styles.fixed.tex:17:19	 	  	ok	same
+space-double	automata-styles.fixed.tex:17:25	 	  	ok	same
+space-double	automata-styles.fixed.tex:17:29	 	  	ok	same
+space-double	automata-styles.fixed.tex:17:35	 	  	ok	same

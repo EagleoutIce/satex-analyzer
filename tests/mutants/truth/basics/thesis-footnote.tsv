@@ -1,0 +1,130 @@
+# 2e58376b37fdbfc9	pdflatex
+# amp-extra=0484b67c amp-outside=5d441b23 arg-close-drop=92b3d859 arg-drop=e552d332 arg-open-drop=006f16ca bib-key-typo=e078a026 cite-typo=6cc44af8 colspec-less=5fbb75ff comment-add=bbf51111 comment-edit=a664e4eb cs-backslash-drop=9042eeb7 cs-misspell=a35f1331 cs-misspell-in-def=d6112f85 dash-short=df44026b def-drop=fb7d89ab doc-end-drop=8b7bd1da double-superscript=d5812768 env-begin-typo=1752aa4b env-end-drop=5c6a32ef env-end-swap=8c0665f2 graphic-typo=24b48334 group-close-extra=473af448 group-open-extra=5640e8e8 input-typo=e09a023c item-drop=3b8d8286 label-before-caption=cae313aa label-rename=8e79cb6c label-twice=1bc96cff math-shift-both=561b1587 math-shift-drop=e0c470b8 newcommand-twice=f4079b8b package-drop=2ce4611a package-late=ef82c8bf package-typo=8e50dc95 percent-bare=53bae101 ref-typo=c7cc815c rename-command=ac95af3b rename-label=8c895d4a renew-unknown=42e3f73b row-end-drop=4508eafe space-double=016f1d96 tie-to-space=1ffb8461
+amp-outside	thesis-footnote.fixed.tex:9:2		 &	E thesis-footnote.fixed.tex:9 +0 Misplaced alignment tab character &.	same
+amp-outside	thesis-footnote.fixed.tex:16:30		 &	E thesis-footnote.fixed.tex:16 +0 Misplaced alignment tab character &.	same
+amp-outside	thesis-footnote.fixed.tex:18:11		 &	E thesis-footnote.fixed.tex:18 +0 Misplaced alignment tab character &.	same
+amp-outside	thesis-footnote.fixed.tex:19:10		 &	E thesis-footnote.fixed.tex:19 +0 Misplaced alignment tab character &.	same
+arg-close-drop	thesis-footnote.fixed.tex:6:1	}		E thesis-footnote.fixed.tex:0 +1 Emergency stop.	none
+arg-close-drop	thesis-footnote.fixed.tex:7:1	}		E thesis-footnote.fixed.tex:0 +1 Emergency stop.	none
+arg-close-drop	thesis-footnote.fixed.tex:14:3	}		E thesis-footnote.fixed.tex:0 +1 Emergency stop.	none
+arg-drop	thesis-footnote.fixed.tex:6:1	{The heuristic never needs more than $n^2$ steps.}		ok	differs
+arg-drop	thesis-footnote.fixed.tex:7:1	{The bound is tight.}		ok	differs
+arg-drop	thesis-footnote.fixed.tex:14:3	{fig:runtime}		E thesis-footnote.fixed.tex:21 +5 LaTeX Error: \\begin{figure} on input line 10 ended by \\end{document}.	none
+arg-open-drop	thesis-footnote.fixed.tex:6:1	{		E thesis-footnote.fixed.tex:6 +1 Undefined control sequence.	differs
+arg-open-drop	thesis-footnote.fixed.tex:7:1	{		E thesis-footnote.fixed.tex:7 +1 Undefined control sequence.	differs
+arg-open-drop	thesis-footnote.fixed.tex:14:3	{		E thesis-footnote.fixed.tex:14 +1 Undefined control sequence.	differs
+comment-add	thesis-footnote.fixed.tex:5:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:6:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:7:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:9:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:10:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:11:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:12:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:13:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:14:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:15:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:16:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:17:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:18:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:19:1		 % note	ok	same
+comment-add	thesis-footnote.fixed.tex:20:1		 % note	ok	same
+cs-backslash-drop	thesis-footnote.fixed.tex:5:1	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:6:1	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:7:1	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:10:1	\\		E thesis-footnote.fixed.tex:13 +5 LaTeX Error: \\caption outside float.	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:11:3	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:12:3	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:13:3	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:13:33	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:14:3	\\		W Reference fig:runtime	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:15:1	\\		E thesis-footnote.fixed.tex:21 +5 LaTeX Error: \\begin{figure} on input line 10 ended by \\end{document}.	none
+cs-backslash-drop	thesis-footnote.fixed.tex:16:8	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:17:1	\\		E thesis-footnote.fixed.tex:18 +3 LaTeX Error: Lonely \\item--perhaps a missing list environment.	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:18:3	\\		E thesis-footnote.fixed.tex:19 +0 LaTeX Error: Something's wrong--perhaps a missing \\item.	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:19:3	\\		ok	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:20:1	\\		E thesis-footnote.fixed.tex:21 +0 LaTeX Error: \\begin{enumerate} on input line 17 ended by \\end{document}.	differs
+cs-backslash-drop	thesis-footnote.fixed.tex:21:1	\\		E thesis-footnote.fixed.tex:0 +1 Emergency stop.	none
+cs-misspell	thesis-footnote.fixed.tex:5:1	chapter	cahpter	E thesis-footnote.fixed.tex:5 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:6:1	claim	calim	E thesis-footnote.fixed.tex:6 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:7:1	claim	calim	E thesis-footnote.fixed.tex:7 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:11:3	centering	cnetering	E thesis-footnote.fixed.tex:11 +0 Undefined control sequence.	same
+cs-misspell	thesis-footnote.fixed.tex:12:3	rule	rlue	E thesis-footnote.fixed.tex:12 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:13:3	caption	cpation	E thesis-footnote.fixed.tex:13 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:13:33	alpha	aplha	E thesis-footnote.fixed.tex:13 +1 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:14:3	label	lbael	E thesis-footnote.fixed.tex:14 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:16:8	ref	rfe	E thesis-footnote.fixed.tex:16 +0 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:18:3	item	ietm	E thesis-footnote.fixed.tex:18 +1 Undefined control sequence.	differs
+cs-misspell	thesis-footnote.fixed.tex:19:3	item	ietm	E thesis-footnote.fixed.tex:19 +0 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-footnote.fixed.tex:1:1	documentclass	dcoumentclass	E thesis-footnote.fixed.tex:1 +9 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-footnote.fixed.tex:2:1	usepackage	uespackage	E thesis-footnote.fixed.tex:2 +1 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-footnote.fixed.tex:3:1	newcommand	nwecommand	E thesis-footnote.fixed.tex:3 +6 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-footnote.fixed.tex:3:24	par	pra	E thesis-footnote.fixed.tex:6 +1 Undefined control sequence.	same
+cs-misspell-in-def	thesis-footnote.fixed.tex:3:28	noindent	niondent	E thesis-footnote.fixed.tex:6 +1 Undefined control sequence.	same
+cs-misspell-in-def	thesis-footnote.fixed.tex:3:37	textbf	txetbf	E thesis-footnote.fixed.tex:6 +1 Undefined control sequence.	same
+cs-misspell-in-def	thesis-footnote.fixed.tex:3:55	par	pra	E thesis-footnote.fixed.tex:6 +1 Undefined control sequence.	same
+cs-misspell-in-def	thesis-footnote.fixed.tex:4:1	begin	bgein	E thesis-footnote.fixed.tex:4 +4 Undefined control sequence.	differs
+def-drop	thesis-footnote.fixed.tex:3:1	\\newcommand{\\claim}[1]{\\par\\noindent\\textbf{Claim.} #1\\par}\n		E thesis-footnote.fixed.tex:5 +1 Undefined control sequence.	differs
+doc-end-drop	thesis-footnote.fixed.tex:21:6	\\end{document}\n		E thesis-footnote.fixed.tex:0 +1 Emergency stop.	none
+double-superscript	thesis-footnote.fixed.tex:6:46	^2	^2^2	E thesis-footnote.fixed.tex:6 +0 Double superscript.	differs
+env-begin-typo	thesis-footnote.fixed.tex:10:8	figure	fgiure	E thesis-footnote.fixed.tex:10 +5 LaTeX Error: Environment fgiure undefined.	differs
+env-begin-typo	thesis-footnote.fixed.tex:17:8	enumerate	eunmerate	E thesis-footnote.fixed.tex:17 +3 LaTeX Error: Environment eunmerate undefined.	differs
+env-end-drop	thesis-footnote.fixed.tex:15:6	\\end{figure}		E thesis-footnote.fixed.tex:21 +5 LaTeX Error: \\begin{figure} on input line 10 ended by \\end{document}.	none
+env-end-drop	thesis-footnote.fixed.tex:20:6	\\end{enumerate}		E thesis-footnote.fixed.tex:21 +0 LaTeX Error: \\begin{enumerate} on input line 17 ended by \\end{document}.	same
+env-end-swap	thesis-footnote.fixed.tex:15:6	figure	verse	E thesis-footnote.fixed.tex:15 +7 LaTeX Error: \\begin{figure} on input line 10 ended by \\end{verse}.	none
+env-end-swap	thesis-footnote.fixed.tex:20:6	enumerate	verse	E thesis-footnote.fixed.tex:20 +0 LaTeX Error: \\begin{enumerate} on input line 17 ended by \\end{verse}.	same
+group-close-extra	thesis-footnote.fixed.tex:9:2		}	E thesis-footnote.fixed.tex:9 +0 Too many }'s.	same
+group-close-extra	thesis-footnote.fixed.tex:16:30		}	E thesis-footnote.fixed.tex:16 +0 Too many }'s.	same
+group-close-extra	thesis-footnote.fixed.tex:18:11		}	E thesis-footnote.fixed.tex:18 +0 Extra }, or forgotten \\endgroup.	same
+group-close-extra	thesis-footnote.fixed.tex:19:10		}	E thesis-footnote.fixed.tex:19 +0 Extra }, or forgotten \\endgroup.	same
+group-open-extra	thesis-footnote.fixed.tex:9:4		{	W open group	same
+group-open-extra	thesis-footnote.fixed.tex:16:26		{	W open group	same
+item-drop	thesis-footnote.fixed.tex:18:3	\\item		E thesis-footnote.fixed.tex:19 +0 LaTeX Error: Something's wrong--perhaps a missing \\item.	differs
+label-before-caption	thesis-footnote.fixed.tex:14:10	\\caption{Running time of the $\\alpha$ variant.}	\\label{fig:runtime}\\caption{Running time of the $\\alpha$ variant.}	ok	differs
+label-rename	thesis-footnote.fixed.tex:14:10	fig:runtime	fig:runtimex	W Reference fig:runtime	differs
+math-shift-both	thesis-footnote.fixed.tex:6:44	$		E thesis-footnote.fixed.tex:6 +1 Missing $ inserted.	same
+math-shift-drop	thesis-footnote.fixed.tex:6:44	$		E thesis-footnote.fixed.tex:6 +0 Missing $ inserted.	same
+math-shift-drop	thesis-footnote.fixed.tex:13:32	$		E thesis-footnote.fixed.tex:13 +0 Missing $ inserted.	differs
+newcommand-twice	thesis-footnote.fixed.tex:3:1	\\newcommand{\\claim}[1]{\\par\\noindent\\textbf{Claim.} #1\\par}\n	\\newcommand{\\claim}[1]{\\par\\noindent\\textbf{Claim.} #1\\par}\n\\newcommand{\\claim}[1]{\\par\\noindent\\textbf{Claim.} #1\\par}\n	E thesis-footnote.fixed.tex:4 +0 LaTeX Error: Command \\claim already defined.	same
+package-late	thesis-footnote.fixed.tex:2:13	\\usepackage{graphicx}\n		E thesis-footnote.fixed.tex:4 +0 LaTeX Error: Can be used only in preamble.	differs
+package-typo	thesis-footnote.fixed.tex:2:13	graphicx	garphicx	E thesis-footnote.fixed.tex:3 +1 LaTeX Error: File `garphicx.sty' not found.	none
+ref-typo	thesis-footnote.fixed.tex:16:13	fig:runtime	fig:runtimex	W Reference fig:runtimex	differs
+rename-command	thesis-footnote.fixed.tex:3:1	claim	claimq	ok	same
+rename-label	thesis-footnote.fixed.tex:14:10	fig:runtime	fig:runtimeq	ok	same
+renew-unknown	thesis-footnote.fixed.tex:3:1	newcommand	renewcommand	E thesis-footnote.fixed.tex:3 +0 LaTeX Error: Command \\claim undefined.	same
+space-double	thesis-footnote.fixed.tex:6:11	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:6:21	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:6:27	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:6:33	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:6:38	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:6:43	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:6:49	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:7:11	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:7:17	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:7:20	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:3	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:12	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:16	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:24	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:29	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:32	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:9:38	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:13:19	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:13:24	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:13:27	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:13:31	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:13:40	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:16:25	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:16:31	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:16:35	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:18:12	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:18:20	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:18:23	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:18:30	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:18:33	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:18:40	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:19:11	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:19:14	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:19:21	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:19:24	 	  	ok	same
+space-double	thesis-footnote.fixed.tex:19:30	 	  	ok	same
+tie-to-space	thesis-footnote.fixed.tex:16:7	~	 	ok	same

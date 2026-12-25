@@ -1,0 +1,84 @@
+# 2171ce1e822f2813	pdflatex
+# amp-extra=0484b67c amp-outside=5d441b23 arg-close-drop=92b3d859 arg-drop=e552d332 arg-open-drop=006f16ca bib-key-typo=e078a026 cite-typo=6cc44af8 colspec-less=5fbb75ff comment-add=bbf51111 comment-edit=a664e4eb cs-backslash-drop=9042eeb7 cs-misspell=a35f1331 cs-misspell-in-def=d6112f85 dash-short=df44026b def-drop=fb7d89ab doc-end-drop=8b7bd1da double-superscript=d5812768 env-begin-typo=1752aa4b env-end-drop=5c6a32ef env-end-swap=8c0665f2 graphic-typo=24b48334 group-close-extra=473af448 group-open-extra=5640e8e8 input-typo=e09a023c item-drop=3b8d8286 label-before-caption=cae313aa label-rename=8e79cb6c label-twice=1bc96cff math-shift-both=561b1587 math-shift-drop=e0c470b8 newcommand-twice=f4079b8b package-drop=2ce4611a package-late=ef82c8bf package-typo=8e50dc95 percent-bare=53bae101 ref-typo=c7cc815c rename-command=ac95af3b rename-label=8c895d4a renew-unknown=42e3f73b row-end-drop=4508eafe space-double=016f1d96 tie-to-space=1ffb8461
+arg-close-drop	def-lookalikes.fixed.tex:17:37	}		E def-lookalikes.fixed.tex:18 +0 Paragraph ended before \\vala was complete.	differs
+arg-close-drop	def-lookalikes.fixed.tex:19:1	}		E def-lookalikes.fixed.tex:0 +1 Emergency stop.	none
+arg-close-drop	def-lookalikes.fixed.tex:23:20	}		E def-lookalikes.fixed.tex:24 +0 Paragraph ended before \\vala was complete.	differs
+arg-close-drop	def-lookalikes.fixed.tex:25:16	}		E def-lookalikes.fixed.tex:0 +1 Emergency stop.	none
+arg-drop	def-lookalikes.fixed.tex:17:37	{name}		ok	differs
+arg-drop	def-lookalikes.fixed.tex:19:1	{One.\n\nTwo.}		ok	differs
+arg-drop	def-lookalikes.fixed.tex:23:20	{yes}		ok	differs
+arg-drop	def-lookalikes.fixed.tex:25:16	{again}		ok	differs
+arg-open-drop	def-lookalikes.fixed.tex:17:37	{		E def-lookalikes.fixed.tex:17 +1 Undefined control sequence.	differs
+arg-open-drop	def-lookalikes.fixed.tex:19:1	{		E def-lookalikes.fixed.tex:19 +1 Undefined control sequence.	differs
+arg-open-drop	def-lookalikes.fixed.tex:23:20	{		E def-lookalikes.fixed.tex:23 +1 Undefined control sequence.	differs
+arg-open-drop	def-lookalikes.fixed.tex:25:16	{		E def-lookalikes.fixed.tex:25 +1 Undefined control sequence.	differs
+comment-add	def-lookalikes.fixed.tex:17:1		 % note	ok	same
+comment-add	def-lookalikes.fixed.tex:19:1		 % note	ok	same
+comment-add	def-lookalikes.fixed.tex:21:1		 % note	ok	same
+comment-add	def-lookalikes.fixed.tex:23:1		 % note	ok	same
+comment-add	def-lookalikes.fixed.tex:25:1		 % note	ok	same
+cs-backslash-drop	def-lookalikes.fixed.tex:17:1	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:17:10	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:17:20	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:17:35	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:17:37	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:19:1	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:23:1	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:23:20	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:23:30	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:25:1	\\		E def-lookalikes.fixed.tex:25 +9 Missing number, treated as zero.	none
+cs-backslash-drop	def-lookalikes.fixed.tex:25:16	\\		ok	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:25:29	\\		E def-lookalikes.fixed.tex:25 +1 Missing number, treated as zero.	differs
+cs-backslash-drop	def-lookalikes.fixed.tex:26:1	\\		E def-lookalikes.fixed.tex:0 +1 Emergency stop.	none
+cs-misspell	def-lookalikes.fixed.tex:17:1	hello	hlelo	E def-lookalikes.fixed.tex:17 +0 Undefined control sequence.	differs
+cs-misspell	def-lookalikes.fixed.tex:17:10	boxed	bxoed	E def-lookalikes.fixed.tex:17 +0 Undefined control sequence.	same
+cs-misspell	def-lookalikes.fixed.tex:17:20	strip	srtip	E def-lookalikes.fixed.tex:17 +0 Undefined control sequence.	differs
+cs-misspell	def-lookalikes.fixed.tex:17:37	vala	vlaa	E def-lookalikes.fixed.tex:17 +0 Undefined control sequence.	differs
+cs-misspell	def-lookalikes.fixed.tex:19:1	block	bolck	E def-lookalikes.fixed.tex:19 +0 Undefined control sequence.	same
+cs-misspell	def-lookalikes.fixed.tex:23:1	nine	nnie	E def-lookalikes.fixed.tex:23 +0 Undefined control sequence.	differs
+cs-misspell	def-lookalikes.fixed.tex:23:20	vala	vlaa	E def-lookalikes.fixed.tex:23 +0 Undefined control sequence.	differs
+cs-misspell	def-lookalikes.fixed.tex:23:30	blank	balnk	E def-lookalikes.fixed.tex:23 +0 Undefined control sequence.	same
+cs-misspell	def-lookalikes.fixed.tex:25:1	def	dfe	E def-lookalikes.fixed.tex:25 +10 Undefined control sequence.	none
+cs-misspell	def-lookalikes.fixed.tex:25:16	nine	nnie	E def-lookalikes.fixed.tex:25 +0 Undefined control sequence.	same
+cs-misspell	def-lookalikes.fixed.tex:25:29	hspace	hpsace	E def-lookalikes.fixed.tex:25 +2 Undefined control sequence.	same
+cs-misspell-in-def	def-lookalikes.fixed.tex:1:1	documentclass	dcoumentclass	E def-lookalikes.fixed.tex:1 +3 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:2:1	def	dfe	E def-lookalikes.fixed.tex:2 +6 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:2:15	fbox	fobx	E def-lookalikes.fixed.tex:17 +0 Undefined control sequence.	same
+cs-misspell-in-def	def-lookalikes.fixed.tex:3:1	def	dfe	E def-lookalikes.fixed.tex:3 +4 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:4:1	long	lnog	E def-lookalikes.fixed.tex:4 +2 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:4:6	def	dfe	E def-lookalikes.fixed.tex:4 +7 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:4:19	par	pra	E def-lookalikes.fixed.tex:21 +0 Undefined control sequence.	same
+cs-misspell-in-def	def-lookalikes.fixed.tex:4:25	par	pra	E def-lookalikes.fixed.tex:21 +0 Undefined control sequence.	same
+cs-misspell-in-def	def-lookalikes.fixed.tex:5:1	def	dfe	E def-lookalikes.fixed.tex:5 +21 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:6:1	newcommand	nwecommand	E def-lookalikes.fixed.tex:6 +7 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:6:24	expandafter	epxandafter	E def-lookalikes.fixed.tex:7 +57 Undefined control sequence.	none
+cs-misspell-in-def	def-lookalikes.fixed.tex:6:36	def	dfe	E def-lookalikes.fixed.tex:7 +3 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:6:40	csname	cnsame	E def-lookalikes.fixed.tex:7 +3 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:7:1	maker	mkaer	E def-lookalikes.fixed.tex:7 +3 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:8:1	DeclareRobustCommand	DcelareRobustCommand	E def-lookalikes.fixed.tex:8 +2 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:9:1	DeclareRobustCommand	DcelareRobustCommand	E def-lookalikes.fixed.tex:9 +1 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:10:1	providecommand	porvidecommand	E def-lookalikes.fixed.tex:10 +1 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:11:1	newcommand	nwecommand	E def-lookalikes.fixed.tex:11 +2 Undefined control sequence.	same
+cs-misspell-in-def	def-lookalikes.fixed.tex:12:1	newlength	nwelength	E def-lookalikes.fixed.tex:12 +6 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:13:1	newlength	nwelength	E def-lookalikes.fixed.tex:13 +1 Undefined control sequence.	same
+cs-misspell-in-def	def-lookalikes.fixed.tex:14:1	newcounter	nwecounter	E def-lookalikes.fixed.tex:14 +1 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:15:1	setlength	stelength	E def-lookalikes.fixed.tex:15 +3 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:15:12	gap	gpa	E def-lookalikes.fixed.tex:15 +1 Undefined control sequence.	differs
+cs-misspell-in-def	def-lookalikes.fixed.tex:16:1	begin	bgein	E def-lookalikes.fixed.tex:16 +5 Undefined control sequence.	differs
+def-drop	def-lookalikes.fixed.tex:6:1	\\newcommand{\\maker}[2]{\\expandafter\\def\\csname val#1\\endcsname##1{#2: ##1}}\n		E def-lookalikes.fixed.tex:6 +3 Undefined control sequence.	differs
+def-drop	def-lookalikes.fixed.tex:11:1	\\newcommand{\\blank}{}\n		E def-lookalikes.fixed.tex:22 +0 Undefined control sequence.	same
+doc-end-drop	def-lookalikes.fixed.tex:26:6	\\end{document}\n		E def-lookalikes.fixed.tex:0 +1 Emergency stop.	none
+group-close-extra	def-lookalikes.fixed.tex:23:18		}	E def-lookalikes.fixed.tex:23 +0 Too many }'s.	same
+group-open-extra	def-lookalikes.fixed.tex:23:16		{	W open group	same
+newcommand-twice	def-lookalikes.fixed.tex:6:1	\\newcommand{\\maker}[2]{\\expandafter\\def\\csname val#1\\endcsname##1{#2: ##1}}\n	\\newcommand{\\maker}[2]{\\expandafter\\def\\csname val#1\\endcsname##1{#2: ##1}}\n\\newcommand{\\maker}[2]{\\expandafter\\def\\csname val#1\\endcsname##1{#2: ##1}}\n	E def-lookalikes.fixed.tex:7 +0 LaTeX Error: Command \\maker already defined.	same
+newcommand-twice	def-lookalikes.fixed.tex:11:1	\\newcommand{\\blank}{}\n	\\newcommand{\\blank}{}\n\\newcommand{\\blank}{}\n	E def-lookalikes.fixed.tex:12 +0 LaTeX Error: Command \\blank already defined.	same
+percent-bare	def-lookalikes.fixed.tex:23:14		%	ok	differs
+rename-command	def-lookalikes.fixed.tex:6:1	maker	makerq	ok	same
+rename-command	def-lookalikes.fixed.tex:11:1	blank	blankq	ok	same
+renew-unknown	def-lookalikes.fixed.tex:6:1	newcommand	renewcommand	E def-lookalikes.fixed.tex:6 +0 LaTeX Error: Command \\maker undefined.	same
+renew-unknown	def-lookalikes.fixed.tex:11:1	newcommand	renewcommand	E def-lookalikes.fixed.tex:11 +0 LaTeX Error: Command \\blank undefined.	same
+space-double	def-lookalikes.fixed.tex:17:9	 	  	ok	same
+space-double	def-lookalikes.fixed.tex:17:19	 	  	ok	same
+space-double	def-lookalikes.fixed.tex:23:15	 	  	ok	same
+space-double	def-lookalikes.fixed.tex:23:19	 	  	ok	same
+space-double	def-lookalikes.fixed.tex:25:28	 	  	ok	same

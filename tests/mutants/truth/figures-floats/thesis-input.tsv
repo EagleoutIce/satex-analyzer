@@ -1,0 +1,89 @@
+# 4559aacc752dd5f4	pdflatex
+# amp-extra=0484b67c amp-outside=5d441b23 arg-close-drop=92b3d859 arg-drop=e552d332 arg-open-drop=006f16ca bib-key-typo=e078a026 cite-typo=6cc44af8 colspec-less=5fbb75ff comment-add=bbf51111 comment-edit=a664e4eb cs-backslash-drop=9042eeb7 cs-misspell=a35f1331 cs-misspell-in-def=d6112f85 dash-short=df44026b def-drop=fb7d89ab doc-end-drop=8b7bd1da double-superscript=d5812768 env-begin-typo=1752aa4b env-end-drop=5c6a32ef env-end-swap=8c0665f2 graphic-typo=24b48334 group-close-extra=473af448 group-open-extra=5640e8e8 input-typo=e09a023c item-drop=3b8d8286 label-before-caption=cae313aa label-rename=8e79cb6c label-twice=1bc96cff math-shift-both=561b1587 math-shift-drop=e0c470b8 newcommand-twice=f4079b8b package-drop=2ce4611a package-late=ef82c8bf package-typo=8e50dc95 percent-bare=53bae101 ref-typo=c7cc815c rename-command=ac95af3b rename-label=8c895d4a renew-unknown=42e3f73b row-end-drop=4508eafe space-double=016f1d96 tie-to-space=1ffb8461
+amp-outside	thesis-input.fixed.tex:11:9		 &	E thesis-input.fixed.tex:11 +0 Misplaced alignment tab character &.	same
+comment-add	ff-preamble.tex:1:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:5:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:6:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:7:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:8:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:9:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:10:1		 % note	ok	same
+comment-add	thesis-input.fixed.tex:11:1		 % note	ok	same
+comment-edit	ff-preamble.tex:2:1		x	ok	same
+cs-backslash-drop	ff-preamble.tex:1:1	\\		E ff-preamble.tex:1 +12 LaTeX Error: Missing \\begin{document}.	differs
+cs-backslash-drop	ff-preamble.tex:2:1	\\		E ff-preamble.tex:2 +13 LaTeX Error: Missing \\begin{document}.	differs
+cs-backslash-drop	thesis-input.fixed.tex:5:1	\\		ok	differs
+cs-backslash-drop	thesis-input.fixed.tex:6:1	\\		W Reference fig:latency	differs
+cs-backslash-drop	thesis-input.fixed.tex:7:1	\\		W Reference fig:throughput	differs
+cs-backslash-drop	thesis-input.fixed.tex:8:1	\\		W Reference fig:raw	differs
+cs-backslash-drop	thesis-input.fixed.tex:9:1	\\		W Reference fig:memory	differs
+cs-backslash-drop	thesis-input.fixed.tex:10:9	\\		ok	differs
+cs-backslash-drop	thesis-input.fixed.tex:10:28	\\		ok	differs
+cs-backslash-drop	thesis-input.fixed.tex:10:53	\\		ok	differs
+cs-backslash-drop	thesis-input.fixed.tex:11:25	\\		ok	differs
+cs-backslash-drop	thesis-input.fixed.tex:12:1	\\		E thesis-input.fixed.tex:0 +1 Emergency stop.	none
+cs-misspell	ff-preamble.tex:1:1	usepackage	uespackage	E ff-preamble.tex:1 +13 Undefined control sequence.	differs
+cs-misspell	ff-preamble.tex:2:1	newcommand	nwecommand	E ff-preamble.tex:2 +14 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:5:1	chapter	cahpter	E thesis-input.fixed.tex:5 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:6:1	placeimage	palceimage	E thesis-input.fixed.tex:6 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:7:1	placeimage	palceimage	E thesis-input.fixed.tex:7 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:8:1	placeimage	palceimage	E thesis-input.fixed.tex:8 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:9:1	placeimage	palceimage	E thesis-input.fixed.tex:9 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:10:9	ref	rfe	E thesis-input.fixed.tex:10 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:10:28	ref	rfe	E thesis-input.fixed.tex:10 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:10:53	ref	rfe	E thesis-input.fixed.tex:10 +0 Undefined control sequence.	differs
+cs-misspell	thesis-input.fixed.tex:11:25	ref	rfe	E thesis-input.fixed.tex:11 +0 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-input.fixed.tex:2:1	documentclass	dcoumentclass	E thesis-input.fixed.tex:2 +33 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-input.fixed.tex:3:1	input	ipnut	E thesis-input.fixed.tex:3 +5 Undefined control sequence.	differs
+cs-misspell-in-def	thesis-input.fixed.tex:4:1	begin	bgein	E thesis-input.fixed.tex:4 +7 Undefined control sequence.	differs
+def-drop	ff-preamble.tex:2:1	\\newcommand{\\placeimage}[4][0.5]{%\n  \\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=#1\\textwidth]{#2}\n    \\caption{#3}\\label{#4}\n  \\end{figure}}\n		E thesis-input.fixed.tex:6 +3 Undefined control sequence.	differs
+doc-end-drop	thesis-input.fixed.tex:12:6	\\end{document}\n		E thesis-input.fixed.tex:0 +1 Emergency stop.	none
+env-end-drop	thesis-input.fixed.tex:6:1	\\placeimage{example-image-a}{Latency under load.}{fig:latency}		W Reference fig:latency	!claim
+env-end-drop	thesis-input.fixed.tex:7:1	\\placeimage{example-image-b}{Throughput under load.}{fig:throughput}		W Reference fig:throughput	!claim
+env-end-drop	thesis-input.fixed.tex:8:1	\\placeimage{example-image-c}{The raw throughput.}{fig:raw}		W Reference fig:raw	!claim
+env-end-drop	thesis-input.fixed.tex:9:1	\\placeimage[0.8]{example-image}{Memory use.}{fig:memory}		W Reference fig:memory	!claim
+graphic-typo	thesis-input.fixed.tex:6:13	example-image-a	example-image-ax	E thesis-input.fixed.tex:6 +0 LaTeX Error: File `example-image-ax' not found.	differs
+graphic-typo	thesis-input.fixed.tex:7:13	example-image-b	example-image-bx	E thesis-input.fixed.tex:7 +0 LaTeX Error: File `example-image-bx' not found.	differs
+graphic-typo	thesis-input.fixed.tex:8:13	example-image-c	example-image-cx	E thesis-input.fixed.tex:8 +0 LaTeX Error: File `example-image-cx' not found.	differs
+graphic-typo	thesis-input.fixed.tex:9:18	example-image	example-imagex	E thesis-input.fixed.tex:9 +0 LaTeX Error: File `example-imagex' not found.	differs
+group-close-extra	thesis-input.fixed.tex:11:9		}	E thesis-input.fixed.tex:11 +0 Too many }'s.	same
+group-open-extra	thesis-input.fixed.tex:10:49		{	W open group	same
+group-open-extra	thesis-input.fixed.tex:11:11		{	W open group	same
+input-typo	thesis-input.fixed.tex:3:8	ff-preamble	ff-preamblex	E thesis-input.fixed.tex:3 +1 LaTeX Error: File `ff-preamblex.tex' not found.	none
+label-rename	thesis-input.fixed.tex:6:51	fig:latency	fig:latencyx	W Reference fig:latency	differs
+label-rename	thesis-input.fixed.tex:7:54	fig:throughput	fig:throughputx	W Reference fig:throughput	differs
+label-rename	thesis-input.fixed.tex:8:51	fig:raw	fig:rawx	W Reference fig:raw	differs
+label-rename	thesis-input.fixed.tex:9:46	fig:memory	fig:memoryx	W Reference fig:memory	differs
+label-twice	thesis-input.fixed.tex:6:51	fig:latency	fig:throughput	W Label fig:throughput | Reference fig:latency	differs
+label-twice	thesis-input.fixed.tex:7:54	fig:throughput	fig:latency	W Label fig:latency | Reference fig:throughput	differs
+label-twice	thesis-input.fixed.tex:8:51	fig:raw	fig:latency	W Label fig:latency | Reference fig:raw	differs
+label-twice	thesis-input.fixed.tex:9:46	fig:memory	fig:latency	W Label fig:latency | Reference fig:memory	differs
+package-typo	ff-preamble.tex:1:13	graphicx	garphicx	E ff-preamble.tex:2 +1 LaTeX Error: File `garphicx.sty' not found.	none
+ref-typo	thesis-input.fixed.tex:10:14	fig:latency	fig:latencyx	W Reference fig:latencyx	differs
+ref-typo	thesis-input.fixed.tex:10:33	fig:throughput	fig:throughputx	W Reference fig:throughputx	differs
+ref-typo	thesis-input.fixed.tex:10:58	fig:memory	fig:memoryx	W Reference fig:memoryx	differs
+ref-typo	thesis-input.fixed.tex:11:30	fig:raw	fig:rawx	W Reference fig:rawx	differs
+rename-command	ff-preamble.tex:2:1	placeimage	placeimageq	ok	same
+rename-label	thesis-input.fixed.tex:6:51	fig:latency	fig:latencyq	ok	same
+rename-label	thesis-input.fixed.tex:7:54	fig:throughput	fig:throughputq	ok	same
+rename-label	thesis-input.fixed.tex:8:51	fig:raw	fig:rawq	ok	same
+rename-label	thesis-input.fixed.tex:9:46	fig:memory	fig:memoryq	ok	same
+renew-unknown	ff-preamble.tex:2:1	newcommand	renewcommand	E ff-preamble.tex:2 +0 LaTeX Error: Command \\placeimage undefined.	same
+space-double	thesis-input.fixed.tex:6:37	 	  	ok	same
+space-double	thesis-input.fixed.tex:6:43	 	  	ok	same
+space-double	thesis-input.fixed.tex:7:40	 	  	ok	same
+space-double	thesis-input.fixed.tex:7:46	 	  	ok	same
+space-double	thesis-input.fixed.tex:8:33	 	  	ok	same
+space-double	thesis-input.fixed.tex:8:37	 	  	ok	same
+space-double	thesis-input.fixed.tex:9:39	 	  	ok	same
+space-double	thesis-input.fixed.tex:10:27	 	  	ok	same
+space-double	thesis-input.fixed.tex:10:48	 	  	ok	same
+space-double	thesis-input.fixed.tex:11:10	 	  	ok	same
+space-double	thesis-input.fixed.tex:11:14	 	  	ok	same
+space-double	thesis-input.fixed.tex:11:20	 	  	ok	same
+space-double	thesis-input.fixed.tex:11:38	 	  	ok	same
+space-double	thesis-input.fixed.tex:11:42	 	  	ok	same
+space-double	thesis-input.fixed.tex:11:46	 	  	ok	same
+tie-to-space	thesis-input.fixed.tex:10:8	~	 	ok	same
+tie-to-space	thesis-input.fixed.tex:10:52	~	 	ok	same
+tie-to-space	thesis-input.fixed.tex:11:24	~	 	ok	same

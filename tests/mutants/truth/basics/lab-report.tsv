@@ -1,0 +1,107 @@
+# 4f94bdfdb9e77855	pdflatex
+# amp-extra=0484b67c amp-outside=5d441b23 arg-close-drop=92b3d859 arg-drop=e552d332 arg-open-drop=006f16ca bib-key-typo=e078a026 cite-typo=6cc44af8 colspec-less=5fbb75ff comment-add=bbf51111 comment-edit=a664e4eb cs-backslash-drop=9042eeb7 cs-misspell=a35f1331 cs-misspell-in-def=d6112f85 dash-short=df44026b def-drop=fb7d89ab doc-end-drop=8b7bd1da double-superscript=d5812768 env-begin-typo=1752aa4b env-end-drop=5c6a32ef env-end-swap=8c0665f2 graphic-typo=24b48334 group-close-extra=473af448 group-open-extra=5640e8e8 input-typo=e09a023c item-drop=3b8d8286 label-before-caption=cae313aa label-rename=8e79cb6c label-twice=1bc96cff math-shift-both=561b1587 math-shift-drop=e0c470b8 newcommand-twice=f4079b8b package-drop=2ce4611a package-late=ef82c8bf package-typo=8e50dc95 percent-bare=53bae101 ref-typo=c7cc815c rename-command=ac95af3b rename-label=8c895d4a renew-unknown=42e3f73b row-end-drop=4508eafe space-double=016f1d96 tie-to-space=1ffb8461
+amp-outside	lab-report.fixed.tex:5:2		 &	E lab-report.fixed.tex:5 +0 Misplaced alignment tab character &.	same
+amp-outside	lab-report.fixed.tex:6:3		 &	E lab-report.fixed.tex:6 +0 Misplaced alignment tab character &.	same
+amp-outside	lab-report.fixed.tex:9:12		 &	E lab-report.fixed.tex:9 +0 Misplaced alignment tab character &.	same
+amp-outside	lab-report.fixed.tex:10:12		 &	E lab-report.fixed.tex:10 +0 Misplaced alignment tab character &.	same
+amp-outside	lab-report.fixed.tex:12:4		 &	E lab-report.fixed.tex:12 +0 Misplaced alignment tab character &.	same
+amp-outside	lab-report.fixed.tex:15:3		 &	E lab-report.fixed.tex:15 +0 Misplaced alignment tab character &.	same
+amp-outside	lab-report.fixed.tex:16:36		 &	E lab-report.fixed.tex:16 +0 Misplaced alignment tab character &.	same
+arg-close-drop	lab-report.fixed.tex:16:1	}		E lab-report.fixed.tex:0 +1 Emergency stop.	none
+arg-drop	lab-report.fixed.tex:16:1	{$\\Delta V = 2$}		ok	differs
+arg-open-drop	lab-report.fixed.tex:16:1	{		E lab-report.fixed.tex:16 +0 Too many }'s.	differs
+comment-add	lab-report.fixed.tex:4:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:5:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:6:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:8:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:9:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:10:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:11:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:12:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:14:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:15:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:16:1		 % note	ok	same
+comment-add	lab-report.fixed.tex:18:1		 % note	ok	same
+cs-backslash-drop	lab-report.fixed.tex:4:1	\\		ok	differs
+cs-backslash-drop	lab-report.fixed.tex:6:32	\\		E lab-report.fixed.tex:6 +1 Missing $ inserted.	differs
+cs-backslash-drop	lab-report.fixed.tex:8:1	\\		E lab-report.fixed.tex:9 +3 LaTeX Error: Lonely \\item--perhaps a missing list environment.	differs
+cs-backslash-drop	lab-report.fixed.tex:9:3	\\		E lab-report.fixed.tex:10 +0 LaTeX Error: Something's wrong--perhaps a missing \\item.	differs
+cs-backslash-drop	lab-report.fixed.tex:10:3	\\		ok	differs
+cs-backslash-drop	lab-report.fixed.tex:11:1	\\		E lab-report.fixed.tex:19 +0 LaTeX Error: \\begin{itemize} on input line 8 ended by \\end{document}.	differs
+cs-backslash-drop	lab-report.fixed.tex:14:1	\\		ok	differs
+cs-backslash-drop	lab-report.fixed.tex:16:1	\\		ok	differs
+cs-backslash-drop	lab-report.fixed.tex:16:20	\\		ok	differs
+cs-backslash-drop	lab-report.fixed.tex:18:1	\\		ok	differs
+cs-backslash-drop	lab-report.fixed.tex:19:1	\\		E lab-report.fixed.tex:0 +1 Emergency stop.	none
+cs-misspell	lab-report.fixed.tex:4:1	section	scetion	E lab-report.fixed.tex:4 +0 Undefined control sequence.	differs
+cs-misspell	lab-report.fixed.tex:9:3	item	ietm	E lab-report.fixed.tex:9 +1 Undefined control sequence.	differs
+cs-misspell	lab-report.fixed.tex:10:3	item	ietm	E lab-report.fixed.tex:10 +0 Undefined control sequence.	differs
+cs-misspell	lab-report.fixed.tex:14:1	section	scetion	E lab-report.fixed.tex:14 +0 Undefined control sequence.	differs
+cs-misspell	lab-report.fixed.tex:16:1	reading	raeding	E lab-report.fixed.tex:16 +0 Undefined control sequence.	differs
+cs-misspell	lab-report.fixed.tex:16:20	Delta	Dleta	E lab-report.fixed.tex:16 +0 Undefined control sequence.	differs
+cs-misspell	lab-report.fixed.tex:18:1	footnote	fotonote	E lab-report.fixed.tex:18 +0 Undefined control sequence.	differs
+cs-misspell-in-def	lab-report.fixed.tex:1:1	documentclass	dcoumentclass	E lab-report.fixed.tex:1 +7 Undefined control sequence.	differs
+cs-misspell-in-def	lab-report.fixed.tex:2:1	newcommand	nwecommand	E lab-report.fixed.tex:2 +5 Undefined control sequence.	differs
+cs-misspell-in-def	lab-report.fixed.tex:3:1	begin	bgein	E lab-report.fixed.tex:3 +2 Undefined control sequence.	differs
+def-drop	lab-report.fixed.tex:2:1	\\newcommand{\\reading}[2]{#1 gave #2 volts}\n		E lab-report.fixed.tex:15 +0 Undefined control sequence.	differs
+doc-end-drop	lab-report.fixed.tex:19:6	\\end{document}\n		E lab-report.fixed.tex:0 +1 Emergency stop.	none
+env-begin-typo	lab-report.fixed.tex:8:8	itemize	ietmize	E lab-report.fixed.tex:8 +3 LaTeX Error: Environment ietmize undefined.	differs
+env-end-drop	lab-report.fixed.tex:11:6	\\end{itemize}		E lab-report.fixed.tex:19 +0 LaTeX Error: \\begin{itemize} on input line 8 ended by \\end{document}.	same
+env-end-swap	lab-report.fixed.tex:11:6	itemize	verse	E lab-report.fixed.tex:11 +0 LaTeX Error: \\begin{itemize} on input line 8 ended by \\end{verse}.	same
+group-close-extra	lab-report.fixed.tex:5:2		}	E lab-report.fixed.tex:5 +0 Too many }'s.	same
+group-close-extra	lab-report.fixed.tex:6:3		}	E lab-report.fixed.tex:6 +0 Too many }'s.	same
+group-close-extra	lab-report.fixed.tex:9:12		}	E lab-report.fixed.tex:9 +0 Extra }, or forgotten \\endgroup.	same
+group-close-extra	lab-report.fixed.tex:10:12		}	E lab-report.fixed.tex:10 +0 Extra }, or forgotten \\endgroup.	same
+group-close-extra	lab-report.fixed.tex:12:4		}	E lab-report.fixed.tex:12 +0 Too many }'s.	same
+group-close-extra	lab-report.fixed.tex:15:3		}	E lab-report.fixed.tex:15 +0 Too many }'s.	same
+group-close-extra	lab-report.fixed.tex:16:36		}	E lab-report.fixed.tex:16 +0 Too many }'s.	same
+group-open-extra	lab-report.fixed.tex:5:4		{	W open group	same
+group-open-extra	lab-report.fixed.tex:6:5		{	W open group	same
+group-open-extra	lab-report.fixed.tex:12:6		{	W open group	same
+group-open-extra	lab-report.fixed.tex:15:5		{	W open group	same
+group-open-extra	lab-report.fixed.tex:16:35		{	W open group	same
+item-drop	lab-report.fixed.tex:9:3	\\item		E lab-report.fixed.tex:10 +0 LaTeX Error: Something's wrong--perhaps a missing \\item.	differs
+math-shift-drop	lab-report.fixed.tex:16:19	$		E lab-report.fixed.tex:17 +0 Missing $ inserted.	differs
+newcommand-twice	lab-report.fixed.tex:2:1	\\newcommand{\\reading}[2]{#1 gave #2 volts}\n	\\newcommand{\\reading}[2]{#1 gave #2 volts}\n\\newcommand{\\reading}[2]{#1 gave #2 volts}\n	E lab-report.fixed.tex:3 +0 LaTeX Error: Command \\reading already defined.	same
+percent-bare	lab-report.fixed.tex:6:35		%	ok	differs
+rename-command	lab-report.fixed.tex:2:1	reading	readingq	ok	same
+renew-unknown	lab-report.fixed.tex:2:1	newcommand	renewcommand	E lab-report.fixed.tex:2 +0 LaTeX Error: Command \\reading undefined.	same
+space-double	lab-report.fixed.tex:5:3	 	  	ok	same
+space-double	lab-report.fixed.tex:5:14	 	  	ok	same
+space-double	lab-report.fixed.tex:5:18	 	  	ok	same
+space-double	lab-report.fixed.tex:5:25	 	  	ok	same
+space-double	lab-report.fixed.tex:5:31	 	  	ok	same
+space-double	lab-report.fixed.tex:5:38	 	  	ok	same
+space-double	lab-report.fixed.tex:5:42	 	  	ok	same
+space-double	lab-report.fixed.tex:5:48	 	  	ok	same
+space-double	lab-report.fixed.tex:6:4	 	  	ok	same
+space-double	lab-report.fixed.tex:6:8	 	  	ok	same
+space-double	lab-report.fixed.tex:6:14	 	  	ok	same
+space-double	lab-report.fixed.tex:6:18	 	  	ok	same
+space-double	lab-report.fixed.tex:6:25	 	  	ok	same
+space-double	lab-report.fixed.tex:6:28	 	  	ok	same
+space-double	lab-report.fixed.tex:6:36	 	  	ok	same
+space-double	lab-report.fixed.tex:6:39	 	  	ok	same
+space-double	lab-report.fixed.tex:6:43	 	  	ok	same
+space-double	lab-report.fixed.tex:6:47	 	  	ok	same
+space-double	lab-report.fixed.tex:9:13	 	  	ok	same
+space-double	lab-report.fixed.tex:9:16	 	  	ok	same
+space-double	lab-report.fixed.tex:9:20	 	  	ok	same
+space-double	lab-report.fixed.tex:10:13	 	  	ok	same
+space-double	lab-report.fixed.tex:10:17	 	  	ok	same
+space-double	lab-report.fixed.tex:12:5	 	  	ok	same
+space-double	lab-report.fixed.tex:12:10	 	  	ok	same
+space-double	lab-report.fixed.tex:12:14	 	  	ok	same
+space-double	lab-report.fixed.tex:12:19	 	  	ok	same
+space-double	lab-report.fixed.tex:15:4	 	  	ok	same
+space-double	lab-report.fixed.tex:15:10	 	  	ok	same
+space-double	lab-report.fixed.tex:15:16	 	  	ok	same
+space-double	lab-report.fixed.tex:15:20	 	  	ok	same
+space-double	lab-report.fixed.tex:16:15	 	  	ok	same
+space-double	lab-report.fixed.tex:16:34	 	  	ok	same
+space-double	lab-report.fixed.tex:16:37	 	  	ok	same
+space-double	lab-report.fixed.tex:16:41	 	  	ok	same
+space-double	lab-report.fixed.tex:16:48	 	  	ok	same
+space-double	lab-report.fixed.tex:18:14	 	  	ok	same
+space-double	lab-report.fixed.tex:18:21	 	  	ok	same
+space-double	lab-report.fixed.tex:18:25	 	  	ok	same

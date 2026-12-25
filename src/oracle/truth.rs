@@ -303,6 +303,11 @@ pub fn read_log(log: &str, main: &str) -> Tex {
     let mut errors: Vec<_> = log.lines().filter_map(error).collect();
     let fatal = |l: &&str| l.starts_with("! Emergency stop") || l.starts_with("!") && l.contains("Fatal error");
     errors.extend(log.lines().filter(fatal).map(|l| (main.to_string(), 0, l.trim_start_matches("! ").to_string())));
+    // a file that is missing is asked for, not raised: only the stop after it has a place
+    if let (Some(first), Some(asked)) = (errors.first_mut(), log.lines().find(|l| l.starts_with("! LaTeX Error: File")))
+    {
+        first.2 = asked.trim_start_matches("! ").to_string();
+    }
     if let Some((file, line, text)) = errors.first().cloned() {
         return Tex::Error { file, line, text, more: errors.len() - 1 };
     }
@@ -553,7 +558,7 @@ pub fn command(args: &[String]) -> i32 {
             skips.iter().filter(|(k, _)| k.0 == op.id).map(|(k, n)| format!("{} {n}", k.1)).collect();
         let (wrong, of) = refuted.get(&op.id).copied().unwrap_or_default();
         let count = of.max(total.sites.get(&op.id).copied().unwrap_or_default());
-        println!("{}: {count} places, {wrong} against the claim. Left out: {}", op.id, reasons.join(", "));
+        println!("{}: {count} places, {wrong} against the claim, left out: {}", op.id, reasons.join(", "));
         if wrong * 100 > op.tolerance * of {
             bad += 1;
             println!("  more than the {} in a hundred it allows: its filters are too weak", op.tolerance);
@@ -562,7 +567,7 @@ pub fn command(args: &[String]) -> i32 {
     let seconds = start.elapsed().as_secs_f64();
     let known: usize = covered.iter().sum();
     println!(
-        "mutants: {} run, {known} known in {} entries, {bad} new; {:.1} a second",
+        "mutants: {} run, {known} known in {} entries, {bad} new, {:.1} a second",
         total.mutants,
         corpus.known.len(),
         total.mutants as f64 / seconds.max(f64::MIN_POSITIVE)
