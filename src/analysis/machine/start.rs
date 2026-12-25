@@ -1844,7 +1844,10 @@ impl<'a> Machine<'a> {
         // A field the run never set holds the format's default. Its own
         // definitions stand where the field was set (`\gdef\@title`).
         let Some(at) = self.out.facts.defs.iter().rev().find(|d| d.name == sym).map(|d| d.span) else { return };
-        let expanded = self.aside(|m| m.expand_as_pdf_string(&tokens, at));
+        // A default no document text is in and that only says something (`\@latex@error{No \title given}`) is no value.
+        let given = tokens.iter().any(|t| self.project_file(t.span.file));
+        let says = !given && self.aside(|m| m.expand_tokens(Rc::from(&tokens[..])).iter().any(|t| m.speaks(*t)));
+        let expanded = if says { Vec::new() } else { self.aside(|m| m.expand_as_pdf_string(&tokens, at)) };
         let text = squeeze(&self.pdf_string_text(&expanded));
         // `\maketitle` empties `\@title` by `\let` once it has set it: the title is what it
         // held before. `\title{}` sets no title.
@@ -1855,6 +1858,13 @@ impl<'a> Machine<'a> {
         if !text.is_empty() {
             self.out.metadata.push(Metadata { field, text, source });
         }
+    }
+
+    /// Whether `token` writes to the terminal or a file: what follows is no text of the page.
+    fn speaks(&self, token: Token) -> bool {
+        use crate::engine::builtins::Primitive;
+        let prim = token.cs().and_then(|cs| self.env.meaning(cs).prim());
+        matches!(prim, Some(Primitive::Message { .. } | Primitive::Write))
     }
 
     /// `f`, run as satex's own work that no TeX run does (`\title` rendered

@@ -360,3 +360,22 @@ fn the_read_that_stops_a_fatal_message_is_no_second_error() {
     let bare = raised("read", "\\read16 to\\x");
     assert!(matches!(&bare[..], [one] if one.contains("cannot \\read from terminal")), "{bare:#?}");
 }
+
+/// Intuition: the kernel's `\@title` before any `\title` is an error message, not a title, with and without tagging, which
+/// defines it anew. A title a class sets is one.
+/// Bug class pinned: any text a field's macro expands to was the field, so `LaTeX Error: No \title given` was the title.
+#[test]
+fn a_field_nothing_set_has_no_value() {
+    if !crate::support::installed() || !crate::support::tagging_installed() {
+        return;
+    }
+    let fields = |head: &str| {
+        let source = format!("{head}\\begin{{document}}\nHello.\n\\end{{document}}\n");
+        let fields = crate::support::analyze_latex(&source).metadata.clone();
+        fields.iter().filter(|m| m.field != "date").map(|m| format!("{}={}", m.field, m.text)).collect::<Vec<_>>()
+    };
+    let tagged = "\\DocumentMetadata{tagging=on, pdfstandard=ua-2}\n\\documentclass{article}\n";
+    assert_eq!(fields(tagged), Vec::<String>::new());
+    assert_eq!(fields(&format!("{tagged}\\title{{Tides}}\n")), ["title=Tides"]);
+    assert_eq!(fields("\\documentclass{article}\n\\makeatletter\\def\\@title{Tides}\\makeatother\n"), ["title=Tides"]);
+}
