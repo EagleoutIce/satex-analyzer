@@ -1958,8 +1958,7 @@ pub struct Dump {
 
 /// How a build tells its aside dump `compile.format_timeout`.
 const TIMEOUT_VAR: &str = "SATEX_FORMAT_TIMEOUT";
-/// Starts of one preamble's dump before it counts as failing: a hung dump is started again by the
-/// next build until then.
+/// Starts of one preamble's dump that may crash before it counts as failing.
 const TRIES: u32 = 3;
 
 /// What a proof's pass left: its errors, and the characters and parameters as [`STATE`] lists them.
@@ -2155,11 +2154,12 @@ impl Dump {
     fn start(&self) -> bool {
         let Some(lock) = self.lock().filter(|_| self.done().is_none()) else { return false };
         drop(lock);
-        // no key until the dump is done: one that ends early is started again, a few times
+        // no key until the dump is done: one that ends early is started again. One stopped from outside (a
+        // session's end, a shutdown) says nothing and is no fault of the preamble; one that crashed says why.
         let tries = crate::util::read_to_string(self.at("tries")).ok().and_then(|t| t.trim().parse::<u32>().ok());
-        if tries.unwrap_or(0) >= TRIES {
-            let why =
-                format!("{UNUSABLE}: {TRIES} dumps ended without a format, see {}\n", self.at("dump.err").display());
+        let crashed = std::fs::metadata(self.at("dump.err")).is_ok_and(|m| m.len() > 0);
+        if crashed && tries.unwrap_or(0) >= TRIES {
+            let why = format!("{UNUSABLE}: the dump crashed, see {}\n", self.at("dump.err").display());
             let _ = std::fs::write(self.key(), format!("{}{why}", self.head));
             return false;
         }
@@ -3186,6 +3186,24 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: a dump stopped from outside says nothing about the preamble and is started again. Bug pinned:
+    /// three dumps killed with their session made the format "unusable", pointing at an empty file.
+    #[test]
+    fn only_a_dump_that_crashed_stops_being_started() {
+        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-dump-tries")).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let source = "\\documentclass{article}\n\\begin{document}\n";
+        let dump = Dump::of(source, "main.tex", "main", &dir, &dir.join("keep"), false).unwrap();
+        std::fs::write(dump.at("tries"), TRIES.to_string()).unwrap();
+        std::fs::write(dump.at("dump.err"), "").unwrap();
+        assert!(dump.start() && dump.refused().is_none());
+        std::fs::write(dump.at("tries"), TRIES.to_string()).unwrap();
+        std::fs::write(dump.at("dump.err"), "thread main panicked").unwrap();
+        assert!(!dump.start());
+        assert!(dump.refused().is_some_and(|why| why.contains("crashed")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Intuition: a comment that names `\\begin{document}` ends no preamble. Cut there, an edit
     /// after it kept the key, and the build read the format of the old preamble.

@@ -1418,9 +1418,7 @@ fn remember_absent(
     }
     let Some(set) = ask() else {
         let name = engine.as_str();
-        crate::project::config::warn(format!(
-            "satex: {name} did not answer which primitives it has: results may assume ones it lacks"
-        ));
+        crate::project::config::warn(format!("satex: `{name} -ini` failed: assuming it has every primitive"));
         static NONE: std::sync::OnceLock<crate::fixed::HashSet<String>> = std::sync::OnceLock::new();
         return NONE.get_or_init(Default::default);
     };
@@ -1480,8 +1478,13 @@ const PROBED: &str = "done";
 
 /// What `probe` wrote to `absent.txt` in an INITEX run of `binary`, if it ran to its end.
 fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
-    let dir = std::env::temp_dir().join(format!("satex-primitives-{}-{}", engine.as_str(), std::process::id()));
-    std::fs::create_dir_all(&dir).ok()?;
+    // a run killed from outside answers the next time
+    ask_once(engine, binary, probe).or_else(|| ask_once(engine, binary, probe))
+}
+
+fn ask_once(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
+    let dir = std::env::temp_dir().join(format!("satex-primitives-{}", engine.as_str()));
+    let dir = crate::util::fresh_dir(&dir).ok()?;
     let ran = std::fs::write(dir.join("probe.tex"), probe).ok().and_then(|()| {
         let mut command = std::process::Command::new(binary);
         command.arg("-ini");
@@ -3329,8 +3332,25 @@ mod tests {
         let engine = Engine::PdfTeX;
         let (set, said) = crate::project::config::warned(|| remember_absent(&mut sets, engine, || None));
         assert!(set.is_empty() && sets.is_empty());
-        assert!(said.iter().any(|w| w.contains("did not answer")), "{said:?}");
+        assert!(said.iter().any(|w| w.contains("-ini` failed")), "{said:?}");
         let answer = || Some(["partokenname".to_string()].into_iter().collect());
         assert!(remember_absent(&mut sets, engine, answer).contains("partokenname"));
+    }
+
+    /// Intuition: an engine that answers the second time has answered. Bug pinned: one run that wrote nothing
+    /// (killed, or its folder removed by a process of the same number) warned the user, who could do nothing.
+    #[test]
+    #[cfg(unix)]
+    fn an_engine_that_fails_once_is_asked_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-flaky-engine")).unwrap();
+        let binary = dir.join("engine");
+        let once = dir.join("failed");
+        let script =
+            format!("#!/bin/sh\n[ -e {0} ] || {{ : > {0}; exit 1; }}\necho {PROBED} > absent.txt\n", once.display());
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(ask_engine(Engine::PdfTeX, &binary, "\\end"), Some(vec![PROBED.to_string()]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

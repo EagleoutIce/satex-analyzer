@@ -171,6 +171,18 @@ pub(crate) fn fresh_beside(target: &std::path::Path) -> std::io::Result<(std::pa
     }
 }
 
+/// A folder made anew beside `target`. A process number alone names none: containers that share the folder
+/// have the same ones.
+pub(crate) fn fresh_dir(target: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    loop {
+        let path = temporary_for(target);
+        match std::fs::create_dir(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| path),
+        }
+    }
+}
+
 /// Writes `bytes` to `target` whole or not at all: to a [`fresh_beside`] it, renamed over the name. No reader sees
 /// half a file, two writers never share a temporary, and a link at the name is replaced, never followed: a project
 /// or a restored cache may bring one that points at a file of the user. A missing folder is made, the file's
