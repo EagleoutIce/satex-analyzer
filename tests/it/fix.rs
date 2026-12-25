@@ -1847,3 +1847,18 @@ fn a_footnote_mark_takes_no_cleveref_name() {
                 See footnote~\\footref{fn:a}.\n\\end{document}\n";
     assert!(!found("mark", &[("doc.tex", main)]).iter().any(|c| c["code"] == "prefer-cleveref"));
 }
+
+fix_cases! {
+    /// Intuition: an `\end` stands for the `\begin` it closes in the run, not for one that stands at the same place, and
+    /// what is ended later needs no second end. Bug class pinned: a stray `\end{itemize}` became `\end{document}` in
+    /// mid-body, which drops the rest.
+    a_stray_end_never_ends_the_document("end-stray", "\\documentclass{article}\n\\begin{document}\nA\n\\end{itemize}\nB\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\begin{document}\nA\nB\n\\end{document}\n");
+    /// The list has its own `\end` behind the wrong one.
+    a_wrong_end_before_the_right_one_goes("end-before", "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item a\n\\end{enumerate}\n\\item b\n\\end{itemize}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item a\n\\item b\n\\end{itemize}\n\\end{document}\n");
+    /// Of two lists one within the other, the later `\end` is the outer one's: the wrong one is the inner one's.
+    the_later_end_of_an_outer_namesake_is_not_the_inner_one_s("end-outer", "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item a\n\\begin{itemize}\n\\item b\n\\end{enumerate}\n\\end{itemize}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item a\n\\begin{itemize}\n\\item b\n\\end{itemize}\n\\end{itemize}\n\\end{document}\n");
+    /// `col` begins a minipage of its own: the document wrote `col`, and gets that name.
+    an_environment_begun_by_code_keeps_the_written_name("end-wrapper", "\\documentclass{article}\n\\newenvironment{col}{\\begin{minipage}{1cm}}{\\end{minipage}}\n\\begin{document}\n\\begin{col}\nx\n\\end{co}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\newenvironment{col}{\\begin{minipage}{1cm}}{\\end{minipage}}\n\\begin{document}\n\\begin{col}\nx\n\\end{col}\n\\end{document}\n");
+    /// A frame runs its body from its own `\begin`: its right `\end{frame}` was rewritten to `\end{minipage}`.
+    a_misspelled_end_in_a_frame_leaves_the_frame_s_end("end-frame", "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n\\begin{columns}\\begin{column}{1cm}\na\n\\end{colum}\\end{columns}\n\\end{frame}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n\\begin{columns}\\begin{column}{1cm}\na\n\\end{column}\\end{columns}\n\\end{frame}\n\\end{document}\n");
+}

@@ -2474,6 +2474,14 @@ fn named_at(report: &Report, o: &crate::analysis::facts::Occurrence, command: &s
     })
 }
 
+/// Whether the text at `at` is `\begin{name}` or `\end{name}` (`command`).
+fn spells(report: &Report, at: Span, command: &str, name: &str) -> bool {
+    let whole: Vec<char> = format!("\\{command}{{{name}}}").chars().collect();
+    let line = report.edits().text(at.file).map(|(_, text)| text.columns(at.line));
+    let from = (at.col as usize).checked_sub(1);
+    from.zip(line).is_some_and(|(from, line)| line.get(from..from + whole.len()) == Some(&whole[..]))
+}
+
 /// Whether TeX still reads `outer` while it reads `file`: the same one, or one that led to it.
 fn reading(analysis: &crate::analysis::machine::Analysis, mut file: FileId, outer: FileId) -> bool {
     // a chain with no cycle passes each load at most once
@@ -2521,36 +2529,34 @@ fn environment_mismatch(report: &mut Report) {
         let begin = begin(open, end)?;
         errors.iter().filter(|(at, e)| *at <= i && begin < *e && *e < end).map(|(_, e)| *e).min()
     };
-    // `\@currenvir` starts as `document`, so an `\end` in the preamble is "ended by" a document never begun: it closes nothing, and TeX says `Extra \endgroup`.
-    // Asked in the run's order, for a file read before the `\end` may have begun it.
-    let begun = |name: &str, i: usize| {
-        let at = facts.occurrences[i].span;
-        let mut open = Vec::new();
-        for o in facts.occurrences.iter().take(i).filter(|o| o.key == name && o.span != at) {
+    // The command of the document's text an occurrence came from, also inside a body a command takes whole (a frame).
+    let place = |o: &crate::analysis::facts::Occurrence| o.site.map_or(o.span, |s| s.1);
+    // The environments open where occurrence `i` stands, outermost first, each by its own `\begin`'s occurrence, and
+    // what each `\end` before it closed. In the run's order, for a file read before the `\end` may have begun one.
+    let opened = |i: usize| {
+        let (mut open, mut closed): (Vec<usize>, Vec<(usize, usize)>) = Default::default();
+        for (at, o) in facts.occurrences.iter().enumerate().take(i) {
             match o.kind {
-                OccKind::BeginEnvironment => open.push(o.span),
-                OccKind::EndEnvironment => drop(open.pop()),
-                _ => {}
-            }
-        }
-        open.pop()
-    };
-    // The `\end{Y}` written for the `\begin{Y}` that `begin`'s environment made: it stands where `begin`'s own belongs.
-    let taken = |begin: Span, name: &str, i: usize| {
-        let mut open: Vec<&crate::analysis::facts::Occurrence> = Vec::new();
-        for o in facts.occurrences.iter().take(i) {
-            match o.kind {
-                OccKind::BeginEnvironment => open.push(o),
+                OccKind::BeginEnvironment => open.push(at),
                 OccKind::EndEnvironment => {
-                    let of = open.iter().rposition(|b| b.key == o.key).map(|at| open.remove(at));
-                    if o.key != name && of.is_some_and(|b| b.span == begin) {
-                        return Some((o.span, o.key.clone()));
-                    }
+                    let of = open.iter().rposition(|b| facts.occurrences[*b].key == o.key);
+                    closed.extend(of.map(|of| (open.remove(of), at)));
                 }
                 _ => {}
             }
         }
-        None
+        (open, closed)
+    };
+    // Whether each of the `open` environments `name` has an `\end` of its own that ran behind the `\end` at `end`.
+    let ended_later = |report: &Report, name: &str, open: usize, end: Span| {
+        let uses = &facts.expansions;
+        let Some(here) = uses.iter().position(|e| e.span == end) else { return false };
+        let ran = |command: &str| {
+            let sym = report.analysis.interner.lookup(command);
+            let named = uses.iter().skip(here + 1).filter(|e| Some(e.name) == sym);
+            named.filter(|e| spells(report, e.span, command, name)).count()
+        };
+        ran("end") >= ran("begin") + open
     };
     // An environment that takes its body whole (`align`) raises the error at its own `\begin`.
     let whole = |open: &str, at: Span| {
@@ -2580,24 +2586,52 @@ fn environment_mismatch(report: &mut Report) {
             report.add(span, &found, message, Some(help));
             continue;
         }
-        let (began, around) = (begun(&open, i), begun(&found, i));
+        // `\@currenvir` starts as `document`, so an `\end` in the preamble is "ended by" a document never begun: it
+        // closes nothing, and TeX says `Extra \endgroup`.
+        let (stack, closed) = opened(i);
+        let of = |at: usize| &facts.occurrences[at];
+        let innermost = |name: &str| stack.iter().copied().rfind(|b| of(*b).key == name && of(*b).span != of(i).span);
+        let (began, around) = (innermost(&open), innermost(&found));
         // the document's own `\end` is no stray one: without it TeX finds no end
         let last = found == "document";
-        if began.is_none() && !last {
+        let stray = || {
             let edits = report.edits().delete_command(end, &found);
-            report.add_fix(
-                span,
-                &found,
-                format!("{message}: `\\end{{{found}}}` closes nothing that is open"),
-                Fix::new(format!("delete this `\\end{{{found}}}`"), Applicability::Unsafe, edits),
-            );
+            Fix::new(format!("delete this `\\end{{{found}}}`"), Applicability::Unsafe, edits)
+        };
+        if began.is_none() && !last {
+            let message = format!("{message}: `\\end{{{found}}}` closes nothing that is open");
+            let fix = stray();
+            report.add_fix(span, &found, message, fix);
+            continue;
+        }
+        // What the document wrote for `open`: the outermost environment the same `\begin` opened (a column's minipage).
+        let same = |b: usize| began.is_some_and(|began| place(of(b)) == place(of(began)));
+        // Both of one `\begin`: its own code ends them, out of order behind an earlier error. No text to mend.
+        if around.is_some_and(same) {
+            report.add(span, &found, message, None);
+            continue;
+        }
+        let open = stack.iter().copied().find(|b| same(*b)).map_or(open, |b| of(b).key.clone());
+        let many = stack.iter().filter(|b| of(**b).key == open).count();
+        if ended_later(report, &open, many.max(1), end) {
+            if around.is_some() || last {
+                let help = format!("`\\end{{{open}}}` comes later: end the inner environment first");
+                report.add(span, &found, message, Some(help));
+            } else {
+                let fix = stray();
+                report.add_fix(span, &found, format!("{message}: `\\end{{{open}}}` comes later"), fix);
+            }
             continue;
         }
         // `\end{found}` of an environment still open around `open` (always so for
         // `document`): `open` lacks its end, so the fix closes it first; renaming
         // would leave `found` unclosed.
         let closing = format!("\\end{{{open}}}");
-        if let Some((at, inner)) = began.and_then(|b| taken(b, &open, i))
+        // The `\end{Y}` written for the `\begin{Y}` that `open`'s own code made: it stands where `open`'s belongs.
+        let taken = closed.iter().find(|(b, e)| {
+            began.is_some_and(|began| *b > began) && same(*b) && spells(report, place(of(*e)), "end", &of(*e).key)
+        });
+        if let Some((at, inner)) = taken.map(|(_, e)| (place(of(*e)), of(*e).key.clone()))
             && let Some(edits) = report.edits().replace_argument(at, &inner, &open)
         {
             let title = format!("write `\\end{{{open}}}` for the `\\end{{{inner}}}` at {}", report.place(at));
@@ -2605,7 +2639,7 @@ fn environment_mismatch(report: &mut Report) {
             continue;
         }
         let (title, edits) = match around.is_some() || last {
-            true => match began.filter(|b| !reading(report.analysis, span.file, b.file)) {
+            true => match began.map(|b| of(b).span).filter(|b| !reading(report.analysis, span.file, b.file)) {
                 // begun in a file read to its end since: closed there, not in the one that read it
                 Some(b) => (
                     format!("close `\\begin{{{open}}}` at the end of {}", report.analysis.short_name(b.file)),
