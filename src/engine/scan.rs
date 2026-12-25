@@ -2023,7 +2023,7 @@ impl Machine<'_> {
                 0 if (1..=MAX_MAG).contains(&mag) => (mag, None),
                 0 => (MAG_UNITY, Some(format!("Illegal magnification has been changed to 1000 ({mag})"))),
                 _ if set == mag => (mag, None),
-                _ => (set, Some(format!("Incompatible magnification ({mag}); {set} is retained"))),
+                _ => (set, Some(format!("Incompatible magnification ({mag}), the previous value {set} is retained"))),
             };
             pairs += 1;
             errors.extend(error);

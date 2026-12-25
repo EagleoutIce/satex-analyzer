@@ -182,6 +182,22 @@ fn intended_patches_and_unused_names_stay_quiet() {
     assert!(load_order("unused", "\\def\\greet{A}", "\\def\\greet{B}", "x").is_empty());
 }
 
+/// Intuition: a definition made only where the later package is absent is not made in the other order, so that order keeps
+/// nothing. Bug pinned: amsmath after hyperref was to be loaded first to keep hyperref's `equation`, which hyperref
+/// patches only without amsmath.
+#[test]
+fn a_definition_that_asks_for_the_later_package_is_no_load_order() {
+    if !installed() {
+        return;
+    }
+    let asks = "\\@ifpackageloaded{pkgb}{}{\\def\\greet{A}}";
+    assert!(load_order("asks", asks, "\\def\\greet{B}", "\\greet").is_empty());
+    let hyperref = "\\usepackage{hyperref}\n\\usepackage{amsmath}\n";
+    let display = "\\begin{equation}x\\end{equation} \\[y\\]";
+    let found = lint("hyperref-amsmath", &["package-load-order"], hyperref, display, &[]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// Intuition: another order must have something to keep. A pkgb that saves pkga's `\greet` and runs it loses nothing, and
 /// a pair an error calls incompatible works in no order. Pins the truth review of 2026-12-24 (beamer's `\appendix`
 /// kept by appendixnumberbeamer, biblatex refusing natbib).

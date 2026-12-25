@@ -778,8 +778,15 @@ fn space_before_command(report: &mut Report) {
     let analysis = report.analysis;
     let ties = &analysis.settings.conventions.ties;
     let names = [&ties.unspaced[..], &ties.footnote[..]];
+    // calls whose code ends a paragraph (`\begin{lstlisting}`): it takes the glue before them off (tex.web § 816)
+    let enders = &analysis.facts.paragraph_enders;
+    let ends: HashSet<Span> =
+        analysis.facts.expansions.iter().filter(|e| enders.contains(&e.name)).map(|e| e.span).collect();
     for (span, what, runs) in sites(analysis, report.text(), &[OccKind::Label], &names, true) {
         let Some((path, _, at, width)) = glue_before(report, span) else { continue };
+        if ends.contains(&span) && !analysis.facts.kept_spaces.contains_key(&at) {
+            continue;
+        }
         let footnote = ties.footnote.contains(&runs);
         let cost = match footnote {
             true => "so the mark can be set away from the word it belongs to",

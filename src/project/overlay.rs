@@ -164,7 +164,8 @@ pub struct Recorder {
 impl Recorder {
     pub fn start() -> Recorder {
         let outer = OUTSIDE.with_borrow_mut(|log| log.replace(Vec::new()));
-        Recorder { outer, open: OPEN.take(), live: true }
+        // The open texts stay named: what is logged in here goes to the outer log too, whose answer they change.
+        Recorder { outer, open: OPEN.with_borrow(Clone::clone), live: true }
     }
 
     /// [`Recorder::start`], for an answer kept beside open documents: the texts the overlay holds now count as files.

@@ -1952,6 +1952,38 @@ fn a_failing_tool_is_an_error_of_the_build() {
     );
 }
 
+/// Intuition: a tool's stamp speaks of the output on disk. A failed BibTeX run overwrites the `.bbl`, so the good
+/// `refs.bib`, put back, is run again. Bug pinned: the stamp of the first good run made it "unchanged", and the build
+/// kept the failed run's `.bbl`, which lacks an entry, for good.
+#[test]
+fn a_restored_database_is_run_again_after_a_failure() {
+    let tools = ["pdflatex", "bibtex"];
+    if !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-bib-restored"));
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\cite{knuth} \\cite{lamport}\n\
+               \\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n";
+    let good = "@book{knuth, title = {The TeXbook}, author = {K}, publisher = {A}, year = 1984}\n\
+                @book{lamport, title = {LaTeX}, author = {L}, publisher = {A}, year = 1994}\n";
+    let broken = good.replace("year = 1984}\n", "year = 1984\n");
+    assert_ne!(good, broken);
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let bbl = || std::fs::read_to_string(dir.join("doc.bbl")).unwrap_or_default();
+    let build = |bib: &str| {
+        std::fs::write(dir.join("refs.bib"), bib).unwrap();
+        satex_build(&dir, "doc.tex")
+    };
+    build(good);
+    let first = bbl();
+    assert!(first.contains("knuth") && first.contains("lamport"), "{first}");
+    build(&broken);
+    assert_ne!(bbl(), first, "the failed run left the .bbl alone: this test shows nothing");
+    let (rows, said) = build(good);
+    assert_eq!(bbl(), first, "{said}");
+    assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+}
+
 /// A watch whose main file is moved away waits for it, builds nothing and leaves no `texput.*`, then
 /// builds again when it is back. Pins a watch that ran pdfTeX on the vanished file: raw TeX
 /// failure lines, `texput.log` in the project, stale findings shown as current (2026-12-17).

@@ -95,6 +95,24 @@ fn two_numbers_make_a_column() {
     }
 }
 
+/// Intuition: the hint asks only for what the document lacks. Bug pinned: it said to add booktabs to a document that
+/// loads it.
+#[test]
+fn booktabs_is_suggested_only_where_its_rules_are_missing() {
+    if !installed() {
+        return;
+    }
+    let body = "\\begin{tabular}{lr}\n\\hline\na & 1 \\\\\n\\hline\nb & 2 \\\\\nc & 3 \\\\\nd & 4 \\\\\n\\hline\n\\end{tabular}";
+    for (preamble, suggested) in [("", true), ("\\usepackage{booktabs}\n", false)] {
+        let source = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let analysis = Machine::analyze(&source, None, &crate::support::config());
+        let rules = satex::linter::lint(&analysis).into_iter().find(|r| r["code"] == "table-rules");
+        let fix = rules.as_ref().and_then(|r| r["fix"].as_str()).unwrap_or_default();
+        assert!(fix.contains("`\\toprule`"), "{preamble}: {rules:?}");
+        assert_eq!(fix.contains("\\usepackage{booktabs}"), suggested, "{preamble}: {fix}");
+    }
+}
+
 /// Rules matter from `lints.table-rules.rows` rows on: two rows are left alone.
 #[test]
 fn a_short_table_keeps_its_rules() {

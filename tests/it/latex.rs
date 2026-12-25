@@ -240,6 +240,26 @@ fn an_unknown_arrow_tip_names_its_library() {
     assert_eq!(found, ["add `\\usetikzlibrary{arrows.meta}`, which declares it"]);
 }
 
+/// Intuition: a TikZ key may be several words, and the library that declares it is found the same way. Bug pinned: only
+/// one-word keys got their library.
+#[test]
+fn an_unknown_key_of_several_words_names_its_library() {
+    if !installed() {
+        return;
+    }
+    for (key, library) in [("tight background", "backgrounds"), ("initial by arrow", "automata")] {
+        let analysis = analyze(&format!(
+            "\\documentclass{{article}}\n\\usepackage{{tikz}}\n\\begin{{document}}\n\\tikz[{key}]\\draw (0,0) -- (1,1);\n\\end{{document}}\n"
+        ));
+        let found: Vec<String> = satex::linter::lint(&analysis)
+            .iter()
+            .filter(|f| f.get("message").and_then(|m| m.as_str()).is_some_and(|m| m.contains(key)))
+            .map(|f| f["fix"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(found, [format!("add `\\usetikzlibrary{{{library}}}`, which declares it")], "{key}");
+    }
+}
+
 /// Passes of the loop that the line budget cuts.
 const SPIN_PASSES: u64 = 5_000_000;
 

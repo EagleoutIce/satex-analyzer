@@ -1778,7 +1778,13 @@ fn tools(
             // a failure of this very input, kept by an earlier run
             let broke = crate::util::read_to_string(stamp.with_extension("failed")).ok();
             let broke = broke.filter(|b| b.starts_with(&hash)).and_then(|b| Some(b.split_once('\n')?.1.to_string()));
-            (t, stamp, hash, missing, stale && broke.is_none(), broke)
+            let run = stale && broke.is_none();
+            // the run overwrites the output, so the stamp of its earlier input goes first: a failed or cut-off run
+            // leaves none
+            if run {
+                let _ = std::fs::remove_file(&stamp);
+            }
+            (t, stamp, hash, missing, run, broke)
         })
         .collect();
     let ran: Vec<Result<Ran, String>> = std::thread::scope(|scope| {

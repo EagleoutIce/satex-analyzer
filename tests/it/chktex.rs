@@ -1249,6 +1249,24 @@ fn a_space_in_front_of_a_label_or_a_footnote_is_reported() {
     assert!(found.iter().any(|f| f.contains("\\footnote")), "{found:?}");
 }
 
+/// Intuition: a line breaks only at glue that is in the list. `\begin{lstlisting}[label=l]` ends the paragraph before
+/// it writes its label, which takes the space off (tex.web § 816). A label right at a paragraph's end keeps it.
+/// Bug pinned: the end of the line before a listing was to be deleted.
+#[test]
+fn a_space_the_paragraph_end_took_is_not_before_the_mark() {
+    let document = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{listings}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let listing = "Ends here\n\\begin{lstlisting}[label=l]\nx\n\\end{lstlisting}";
+    for (name, body, expected) in [("listing", listing, 0), ("last", "Ends here \\label{l}\n\nNext.", 1)] {
+        let Some(doc) = on_disk(&format!("taken-space-{name}"), &document(body), true) else { return };
+        let found = findings(&doc.analysis, "space-before-command");
+        assert_eq!(found.len(), expected, "{name}: {found:?}");
+    }
+}
+
 // chktex warning 39: `Double space found.`
 #[test]
 fn a_tie_next_to_an_ordinary_space_is_reported() {

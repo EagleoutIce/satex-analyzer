@@ -183,6 +183,7 @@ pub fn inert(stream: &mut TcpStream, method: &str, name: &str, body: Vec<u8>) ->
         stream,
         "200 OK",
         method,
+        // not prose
         (kind, "sandbox; default-src 'none'; style-src 'unsafe-inline'"),
         "no-cache",
         false,

@@ -323,6 +323,17 @@ impl Pair {
     fn matched(&self) -> u32 {
         self.segs.iter().map(|s| s.2).sum()
     }
+
+    /// The first place of `self` with the second one of `next`, a pair of `self`'s second place.
+    fn then(&self, next: &Pair) -> Pair {
+        let through = |&(a, b, len): &(u32, u32, u32)| {
+            next.segs.iter().filter_map(move |&(from, to, more)| {
+                let (lo, hi) = (b.max(from), (b + len).min(from + more));
+                (lo < hi).then(|| (a + lo - b, to + lo - from, hi - lo))
+            })
+        };
+        Pair { segs: self.segs.iter().flat_map(through).collect() }
+    }
 }
 
 /// The runs found so far, and up to where each distance between places is searched.
@@ -524,8 +535,13 @@ impl Search<'_> {
         depth == 0
     }
 
+    /// Whether the unit is a blank line (or `\par`), which stands between blocks and belongs to none.
+    fn blank(&self, x: u32) -> bool {
+        self.text(x) == "\\par"
+    }
+
     /// The pair cut to its largest block that is balanced on both sides and
-    /// starts and ends where both places agree.
+    /// starts and ends where both places agree, on no blank line.
     fn trim(&self, pair: &Pair) -> Option<Pair> {
         let (a0, a1) = pair.a();
         let mut candidates = Vec::new();
@@ -557,10 +573,11 @@ impl Search<'_> {
         const TRIED: usize = 8;
         for &(_, mut from, mut to) in candidates.iter().take(TRIED) {
             let differs = |x: u32| pair.map(x).is_none_or(|y| self.u[x as usize].exact != self.u[y as usize].exact);
-            while from < to && differs(from) {
+            let outside = |x: u32| self.blank(x) || differs(x);
+            while from < to && outside(from) {
                 from += 1;
             }
-            while to > from && differs(to - 1) {
+            while to > from && outside(to - 1) {
                 to -= 1;
             }
             if to <= from || !self.start_ok(from) || !self.end_ok(to) {
@@ -634,8 +651,27 @@ impl Search<'_> {
             && lines(a0, a1).min(lines(b0, b1)) as usize >= self.cfg.min_lines
     }
 
-    /// The clone groups: places joined by their pairs, each with its pair to the first place.
-    fn groups(&self) -> Vec<Group> {
+    /// The characters a macro for the group saves, `None` where it is not worth one: each further place drops the
+    /// shared ones, and every call pays for its arguments.
+    fn saving(&self, group: &Group, texts: &Texts) -> Option<usize> {
+        let (n, k) = (group.holes.len(), group.places.len());
+        // TeX has `#1` to `#9`
+        if n > self.cfg.max_parameters.min(9) {
+            return None;
+        }
+        let slice = |(file, from, to): (FileId, Pos, Pos)| {
+            texts.get(&file).and_then(|t| t.slice(from, to)).unwrap_or_default().trim()
+        };
+        let first = group.places[0];
+        let (from, to) = (self.u[first.0 as usize], self.u[first.1 as usize - 1]);
+        let block = slice((from.file, from.start, to.end)).chars().filter(|c| !c.is_whitespace()).count();
+        let varying: usize = group.holes.iter().map(|hole| slice(region(self, first, hole[0])).chars().count()).sum();
+        let saved = (k - 1) * block.saturating_sub(varying);
+        saved.checked_sub(k * n * self.cfg.parameter_cost).filter(|s| *s >= self.cfg.min_saved)
+    }
+
+    /// The clone groups worth a macro: places joined by their pairs, each with its pair to the first place.
+    fn groups(&self, texts: &Texts) -> Vec<Group> {
         let pairs: Vec<Pair> = (self.chains(&self.matches()).iter())
             .filter(|p| self.may_be_worth(p))
             .filter_map(|p| self.trim(p))
@@ -667,28 +703,21 @@ impl Search<'_> {
             let r = root(&mut parent, i);
             members.entry(r).or_default().push(o);
         }
-        let mut groups: Vec<Group> = Vec::new();
+        let mut groups: Vec<(usize, Group)> = Vec::new();
         for (_, mut places) in members {
             places.sort_unstable();
-            let first = places[0];
-            let mut kept = vec![(first, Pair { segs: vec![(first.0, first.0, first.1 - first.0)] })];
-            for &o in &places[1..] {
-                let Some(pair) = by_pair.get(&(first, o)) else { continue };
-                if kept.iter().all(|(k, _)| k.1 <= o.0 || o.1 <= k.0) {
-                    kept.push((o, (*pair).clone()));
-                }
-            }
-            if kept.len() < self.cfg.min_occurrences.max(2) {
-                continue;
-            }
-            // A hole that opens or closes a group is no value: the places differ in structure.
-            let group = self.holes(kept);
-            if group.holes.iter().flatten().all(|&(from, to)| self.balanced(from, to)) {
-                groups.push(group);
-            }
+            // A block that repeats at once pairs with its neighbour only: the first place reaches the others through
+            // those between. Copies that drift apart on the way are left with their direct pairs.
+            let group = [true, false].into_iter().find_map(|through| {
+                let group = self.group(&places, &by_pair, through)?;
+                Some((self.saving(&group, texts)?, group))
+            });
+            groups.extend(group);
         }
-        groups.sort_by_key(|g| (std::cmp::Reverse(g.shared * g.places.len() as u32), g.places[0].0));
+        // the one that saves most takes its places: a run of blocks is one macro called often, not a longer one
+        groups.sort_by_key(|(saved, g)| (std::cmp::Reverse(*saved), g.places[0]));
         let mut taken: Vec<(u32, u32)> = Vec::new();
+        let mut groups: Vec<Group> = groups.into_iter().map(|(_, g)| g).collect();
         groups.retain(|g| {
             let free = g.places.iter().all(|&o| taken.iter().all(|t| t.1 <= o.0 || o.1 <= t.0));
             if free {
@@ -698,6 +727,34 @@ impl Search<'_> {
         });
         groups.sort_by_key(|g| g.places[0].0);
         groups
+    }
+
+    /// The group of the first of `places` and all that pair with it, `through` one between them where not directly.
+    fn group(&self, places: &[Place], by_pair: &HashMap<(Place, Place), &Pair>, through: bool) -> Option<Group> {
+        let first = places[0];
+        let mut kept = vec![(first, Pair { segs: vec![(first.0, first.0, first.1 - first.0)] })];
+        for &o in &places[1..] {
+            // in order and apart, so only the last can overlap
+            if kept.last().is_some_and(|(k, _)| o.0 < k.1) {
+                continue;
+            }
+            let reached = || {
+                // a place is compared with no more than `partners` later ones
+                let mut near = kept[1..].iter().rev().take(self.cfg.partners);
+                let (to, next) = near.find_map(|(k, to)| Some((to, by_pair.get(&(*k, o))?)))?;
+                Some(to.then(next)).filter(|p| !p.segs.is_empty() && self.worth(p))
+            };
+            let direct = by_pair.get(&(first, o)).map(|p| (*p).clone());
+            if let Some(pair) = direct.or_else(|| if through { reached() } else { None }) {
+                kept.push((o, pair));
+            }
+        }
+        if kept.len() < self.cfg.min_occurrences.max(2) {
+            return None;
+        }
+        // A hole that opens or closes a group is no value: the places differ in structure.
+        let group = self.holes(kept);
+        group.holes.iter().flatten().all(|&(from, to)| self.balanced(from, to)).then_some(group)
     }
 
     /// The group's holes: the runs of the first place where some other differs.
@@ -728,6 +785,9 @@ impl Search<'_> {
     }
 }
 
+/// The files' texts, for a block's characters.
+type Texts = HashMap<FileId, Rc<Text>>;
+
 /// A clone group: its places, first the template, and per hole each place's unit range.
 struct Group {
     places: Vec<(u32, u32)>,
@@ -747,7 +807,7 @@ fn clones(report: &mut Report) {
     let bodies = verbatim::map(analysis, sources);
     let start = report.index().document_start();
     let mut lexer = Lexer::new(cfg);
-    let mut texts: HashMap<FileId, Rc<Text>> = HashMap::default();
+    let mut texts = Texts::default();
     // A file that sets no text only defines (`stats.tex`, a script's output): its lines repeat by nature.
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     for file in verbatim::files(analysis, sources) {
@@ -775,7 +835,7 @@ fn clones(report: &mut Report) {
     let Lexer { names, out: units, .. } = lexer;
     let search = Search::new(&units, &names, cfg);
     let mut taken: HashSet<String> = HashSet::default();
-    for group in search.groups() {
+    for group in search.groups(&texts) {
         finding(report, &search, &group, &texts, start, &mut taken);
     }
     same_bodies(report);
@@ -795,11 +855,11 @@ impl<'a> Search<'a> {
 /// The clone groups of `source` read as one LaTeX file's body: each group's
 /// places and holes, for tests and measurements without a run.
 pub fn groups_in(source: &str, cfg: &Clones) -> Vec<(usize, usize)> {
-    let text = Text::new(source.to_string());
+    let text = Rc::new(Text::new(source.to_string()));
     let mut lexer = Lexer::new(cfg);
     lexer.file(0, &text, CatcodeTable::latex(), &Bodies::default(), |_| true);
     let search = Search::new(&lexer.out, &lexer.names, cfg);
-    search.groups().iter().map(|g| (g.places.len(), g.holes.len())).collect()
+    search.groups(&Texts::from_iter([(0, text)])).iter().map(|g| (g.places.len(), g.holes.len())).collect()
 }
 
 fn span(unit: &Unit) -> Span {
@@ -838,7 +898,7 @@ fn finding(
     report: &mut Report,
     search: &Search,
     group: &Group,
-    texts: &HashMap<FileId, Rc<Text>>,
+    texts: &Texts,
     start: Option<Span>,
     taken: &mut HashSet<String>,
 ) {
@@ -858,40 +918,33 @@ fn finding(
             hole.iter().zip(places.iter()).map(|(&h, &p)| slice(region(search, p, h)).trim().to_string()).collect()
         })
         .collect();
-    // Worth a macro only when it saves text: the shared characters each
-    // further place drops, less an argument per hole at every call.
-    let cfg = search.cfg;
-    let (n, k) = (group.holes.len(), places.len());
-    let first = places[0];
-    let block = slice((u[first.0 as usize].file, u[first.0 as usize].start, u[first.1 as usize - 1].end));
-    let varying: usize = values.iter().map(|vals| vals[0].chars().count()).sum();
-    let shared = block.chars().filter(|c| !c.is_whitespace()).count().saturating_sub(varying);
-    let saved = (k - 1) * shared;
-    // TeX has `#1` to `#9`
-    if n > cfg.max_parameters.min(9) || saved < cfg.min_saved + k * n * cfg.parameter_cost {
-        return;
-    }
     // characters of a value, so a hole's values fit one line of the message
     const SHOWN: usize = 25;
     let shown = |v: &str| match v.is_empty() {
         true => "nothing".to_string(),
         false => crate::util::elide(&v.replace('\n', " "), SHOWN),
     };
+    // places and values the message names: a block may repeat hundreds of times
+    const LISTED: usize = 9;
+    let listed = |mut all: Vec<String>, by: &str| {
+        let more = all.len().saturating_sub(LISTED);
+        all.truncate(LISTED);
+        format!("{}{}", all.join(by), if more > 0 { format!(" and {more} more") } else { String::new() })
+    };
     let described: Vec<String> = group
         .holes
         .iter()
         .zip(&values)
         .map(|(hole, vals)| {
-            let vals: Vec<String> = vals.iter().map(|v| shown(v)).collect();
-            format!("{} ({})", label(search, hole[0].0, places[0].0), vals.join(" / "))
+            let vals = listed(vals.iter().map(|v| shown(v)).collect(), " / ");
+            format!("{} ({vals})", label(search, hole[0].0, places[0].0))
         })
         .collect();
-    let others: Vec<String> = places[1..].iter().map(|p| report.place(span(&u[p.0 as usize]))).collect();
+    let others = listed(places[1..].iter().map(|p| report.place(span(&u[p.0 as usize]))).collect(), ", ");
     let message = match described.len() {
-        0 => format!("this block repeats unchanged at {}", others.join(", ")),
+        0 => format!("this block repeats unchanged at {others}"),
         n => format!(
-            "this block repeats at {} and differs only in {n} {}: {}",
-            others.join(", "),
+            "this block repeats at {others} and differs only in {n} {}: {}",
             if n == 1 { "place" } else { "places" },
             described.join(", ")
         ),
@@ -908,7 +961,7 @@ fn macro_fix(
     search: &Search,
     group: &Group,
     values: &[Vec<String>],
-    texts: &HashMap<FileId, Rc<Text>>,
+    texts: &Texts,
     start: Option<Span>,
     taken: &mut HashSet<String>,
 ) -> Fix {

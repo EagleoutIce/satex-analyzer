@@ -391,21 +391,23 @@ fn package_load_order(report: &mut Report) {
             pairs.entry((place(b), place(a))).or_default().push(made);
         }
     }
-    let mut read: HashMap<&str, String> = HashMap::default();
+    let mut read: HashMap<String, String> = HashMap::default();
     for ((b, a), found) in pairs {
         let (a, b) = (&loads[a], &loads[b]);
         // an error that names the package (`Incompatible package 'natbib'`): no order is known to help
         if analysis.facts.raised.iter().any(|e| e.text.contains("package") && names(&e.text, &b.name)) {
             continue;
         }
-        // a package that names the other in its own file adapts it on purpose
-        let text = read.entry(&b.name).or_insert_with(|| {
-            b.path
-                .as_deref()
-                .and_then(|p| crate::project::overlay::read_to_string(std::path::Path::new(p)).ok())
-                .unwrap_or_default()
-        });
-        if names(text, &a.name) {
+        // a package that names the other in its own file adapts to it on purpose, whichever comes first: hyperref
+        // patches the displays only where amsmath is not loaded, so another order keeps nothing of it
+        let mut adapts = |one: &Load, other: &str| {
+            let text = read.entry(one.name.clone()).or_insert_with(|| {
+                let path = one.path.as_deref().map(std::path::Path::new);
+                path.and_then(|p| crate::project::overlay::read_to_string(p).ok()).unwrap_or_default()
+            });
+            names(text, other)
+        };
+        if adapts(b, &a.name) || adapts(a, &b.name) {
             continue;
         }
         let (ra, rb) = (root_load(loads, interner, a), root_load(loads, interner, b));

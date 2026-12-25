@@ -5104,7 +5104,7 @@ mod tests {
         let e = Config::default().set("limits.memry", "1G").unwrap_err();
         assert!(e.ends_with("Did you mean `limits.memory`?"), "{e}");
         let e = Config::default().set("limits.xyzzy", "1").unwrap_err();
-        assert!(e.contains("Options there:") && e.contains("memory"), "{e}");
+        assert!(e.contains("Options there:") && e.ends_with(" more"), "{e}");
     }
 
     /// Intuition: a range or a list of values in the reference is what a setting takes, in a file and in `--set`. Pins

@@ -1438,7 +1438,7 @@ fn raised_errors(report: &mut Report) {
         // a key `/tikz/x`): the library's load is the fix. No other error: a library cures no
         // `Environment 'boxed' already defined`.
         let pgf = ["Package pgf", "Package tikz"].iter().any(|p| headline.starts_with(p));
-        let named = single_quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
+        let named = quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
         let library = named.as_deref().and_then(|n| crate::linter::shared::providing_library(analysis, n));
         let causes = causes(report, o, headline, span);
         report.about(causes);
@@ -1462,7 +1462,7 @@ fn raised_errors(report: &mut Report) {
                 let edits = library_fix(&report.edits(), &load)
                     .or_else(|| report.edits().insert_before(begin.unwrap_or(span), &load));
                 // a key (`/tikz/initial`) sets its text once it is known, an arrow tip has none
-                let key = single_quoted(&message).is_some_and(|q| q.contains('/'));
+                let key = quoted(&message).is_some_and(|q| q.contains('/'));
                 let applicability = if key { Applicability::Unsafe } else { Applicability::Safe };
                 let fix = Fix::new(format!("add `{load}`, which declares it"), applicability, edits);
                 report.add_fix(span, "", format!("{message} `{load}` declares it"), fix);
@@ -1543,10 +1543,15 @@ fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &st
     places.into_iter().map(|(s, note)| report.at(s).noted(note)).collect()
 }
 
-/// The word an error quotes in `'…'`.
-fn single_quoted(message: &str) -> Option<&str> {
+/// The name an error quotes in `'…'`: a pgf key, arrow or shape may be several words.
+fn quoted(message: &str) -> Option<&str> {
     let (_, rest) = message.split_once('\'')?;
-    rest.split_once('\'').map(|(q, _)| q).filter(|q| !q.is_empty() && !q.contains(' '))
+    rest.split_once('\'').map(|(q, _)| q).filter(|q| !q.is_empty())
+}
+
+/// [`quoted`] where it is one word.
+fn single_quoted(message: &str) -> Option<&str> {
+    quoted(message).filter(|q| !q.contains(' '))
 }
 
 /// An engine error raised on a path the analysis followed exactly.

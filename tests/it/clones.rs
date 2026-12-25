@@ -237,6 +237,32 @@ fn equal_values_of_two_edefs_are_no_copy() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// Intuition: ten figures one after the other are one macro called ten times, not two halves of five, and each starts at
+/// its `\begin{figure}`. Bugs pinned: a block of several figures took the places and was then dropped for its many
+/// values, so ten figures got no finding and four only their halves, and a block started at the blank line before it.
+#[test]
+fn blocks_in_a_row_are_one_macro_at_every_place() {
+    if !installed() {
+        return;
+    }
+    let figure = |n: usize| {
+        let file = ["a", "b", "c"][n % 3];
+        format!(
+            "\\begin{{figure}}[ht]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{{example-image-{file}}}\n\
+             \\caption{{Result {n}.}}\n\\label{{fig:{n}}}\n\\end{{figure}}\n\n"
+        )
+    };
+    let figures = |n: usize| (0..n).map(figure).collect::<String>();
+    for n in [3, 4, 6, 10] {
+        let found = found("row", &document("", &format!("Text.\n\n{}", figures(n))), Clones::default());
+        assert_eq!(found.len(), 1, "{n} figures: {found:?}");
+        let source = document("", "Text.\n\n");
+        let first = source.lines().position(|l| l == "\\end{document}").unwrap() + 1;
+        assert_eq!(found[0]["line"], first, "{n} figures: {found:?}");
+        assert_eq!(found[0]["related"].as_array().map(Vec::len), Some(n - 1), "{n} figures: {found:?}");
+    }
+}
+
 /// A 300-page thesis worth of source: the search stays well under a second.
 #[test]
 fn a_thesis_sized_source_is_searched_fast() {

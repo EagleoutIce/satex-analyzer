@@ -419,7 +419,11 @@ fn unit_in_cells(report: &mut Report) {
 }
 
 fn table_rules(report: &mut Report) {
-    let rows = report.analysis().settings.lints.table_rules.rows;
+    let analysis = report.analysis();
+    let rows = analysis.settings.lints.table_rules.rows;
+    // the rules are there once anything defines them: booktabs, or a class with its own (memoir)
+    let defined = analysis.interner.lookup("toprule").is_some_and(|s| analysis.env.is_defined(s));
+    let load = if defined { "" } else { "add `\\usepackage{booktabs}`, " };
     for table in tables(report).iter().filter(|t| t.lines >= rows) {
         let how = match (table.vertical, table.hline) {
             (true, true) => "vertical rules and `\\hline`",
@@ -432,7 +436,7 @@ fn table_rules(report: &mut Report) {
             table.begin,
             "tabular",
             format!("{how} instead of booktabs rules: {drop}use `\\toprule`, `\\midrule`, `\\bottomrule`"),
-            Some("add `\\usepackage{booktabs}`, put `\\toprule` above the header, `\\midrule` below it and `\\bottomrule` at the end".to_string()),
+            Some(format!("{load}put `\\toprule` above the header, `\\midrule` below it and `\\bottomrule` at the end")),
         );
     }
 }
