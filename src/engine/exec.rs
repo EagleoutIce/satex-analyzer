@@ -90,6 +90,11 @@ impl Names {
             Names::CharClass => (4096, "character class"),
         })
     }
+
+    /// The code of the row that says a number is out of range.
+    fn refused(self) -> &'static str {
+        if self == Names::Char { "invalid-code" } else { "bad-register-code" }
+    }
 }
 
 /// TeX Live's `max_in_open`: input files open at a time.
@@ -231,35 +236,71 @@ impl Machine<'_> {
     pub(crate) fn named(&mut self, what: Names, n: i64, span: Span) -> i64 {
         match what.last(self.out.plugins.engine) {
             Some((most, word)) if !(0..=most).contains(&n) => {
-                let code = if what == Names::Char { "invalid-code" } else { "bad-register-code" };
                 let text = format!("Bad {word} ({n}), which must be between 0 and {most}. 0 is used");
-                self.diagnose(Severity::Warning, code, span, text);
+                self.diagnose(Severity::Warning, what.refused(), span, text);
                 0
             }
             _ => n,
         }
     }
 
-    /// The number of a `what`, read as a ⟨number⟩. `None` leaves its interval as any number does.
+    /// The number of a `what`, read as a ⟨number⟩. `None` leaves its interval as any number does, with what TeX takes
+    /// of it ([`Machine::limit_open`]).
     pub(crate) fn scan_named(&mut self, what: Names, span: Span) -> Option<i64> {
-        let n = self.scan_number();
-        if n.is_none()
-            && let Some((most, word)) = what.last(self.out.plugins.engine)
-            && self.abs.is_some_and(|num| num.is_bounded() && (num.lo < 0 || num.hi > most))
-        {
-            self.possible_tex_error(&format!("Bad {word}"), span);
+        if let Some(n) = self.scan_number() {
+            return Some(self.named(what, n, span));
         }
-        n.map(|n| self.named(what, n, span))
+        let (most, word) = what.last(self.out.plugins.engine)?;
+        self.limit_open(Num::range(0, most), what.refused(), span, |read| match read {
+            Some(n) => format!("Bad {word} ({n}), which must be between 0 and {most}. 0 is used"),
+            None => format!("Bad {word}"),
+        })
+    }
+
+    /// The open number a scan left, where TeX takes only `allowed` ones: any other is an error and 0 (tex.web §§ 433-437,
+    /// 1232). The one number TeX then surely uses, else `None` and the scan's interval holds those it may use. `say` words
+    /// the error for the numbers read, all outside, or without them where only some are.
+    pub(super) fn limit_open(
+        &mut self,
+        allowed: Num,
+        code: &'static str,
+        span: Span,
+        say: impl Fn(Option<&str>) -> String,
+    ) -> Option<i64> {
+        let read = self.abs.filter(|n| n.lo < allowed.lo || n.hi > allowed.hi)?;
+        let exact = self.abs_exact.as_ref().is_some_and(|members| !members.is_empty());
+        let mut used: Vec<Num> = self.take_index()?.iter().filter_map(|part| part.meet(&allowed)).collect();
+        match used.is_empty() {
+            true => self.diagnose(Severity::Warning, code, span, say(Some(&read.shown(false)))),
+            false if read.is_bounded() => self.possible_tex_error(&say(None), span),
+            false => {}
+        }
+        let zero = Num::exact(0);
+        if used.iter().all(|part| *part == zero) {
+            return Some(0);
+        }
+        if used.iter().all(|part| part.excludes_zero()) {
+            used.push(zero);
+        }
+        self.abs = hull(&used);
+        match exact {
+            true => self.abs_exact = Some(used.iter().map(|part| part.lo).collect()),
+            false => self.abs_parts = Some(used),
+        }
+        None
     }
 
     /// A stream's ⟨4-bit number⟩ (tex.web § 435: outside 0..=15 it is "Bad number" and 0). An interval read
     /// splits the path per stream it may name, narrowing the register so a later read names the same stream. `None`: any.
     pub(in crate::engine) fn scan_stream(&mut self, by: Sym, what: Names, span: Span) -> Option<i64> {
         self.abs_from = None;
-        if let Some(n) = self.scan_named(what, span) {
-            return Some(n);
+        if let Some(n) = self.scan_number() {
+            return Some(self.named(what, n, span));
         }
-        let most = what.last(self.out.plugins.engine)?.0;
+        let (most, word) = what.last(self.out.plugins.engine)?;
+        if self.abs.is_some_and(|n| n.is_bounded() && (n.lo < 0 || n.hi > most)) {
+            self.possible_tex_error(&format!("Bad {word}"), span);
+        }
         let from = self.abs_from.take();
         let mut arms: Vec<(i64, Num)> = Vec::new();
         for p in self.take_index()? {

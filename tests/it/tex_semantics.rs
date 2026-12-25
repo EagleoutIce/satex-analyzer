@@ -1541,6 +1541,53 @@ const RULES: &[Rule] = &[
         r"\catcode`\!=13 \catcode`\?=13 \def!{}\edef\R{\ifcat\noexpand!\noexpand?T\else F\fi}",
         "T",
     ),
+    // tex.web §§ 433, 1232: a number out of range is 0, also one known only by its interval. satex kept such a write from
+    // entry 0 and gave the category every value.
+    Rule(
+        "catcode below 0",
+        PdfTeX,
+        r"\count1=\pdfuniformdeviate5 \advance\count1-9 \catcode`\!=\count1 \edef\R{\the\catcode`\!}",
+        "0",
+    ),
+    Rule(
+        "sfcode past the last",
+        PdfTeX,
+        r"\count1=\pdfuniformdeviate5 \advance\count1 32768 \sfcode`\!=\count1 \edef\R{\the\sfcode`\!}",
+        "0",
+    ),
+    Rule(
+        "register below 0",
+        PdfTeX,
+        r"\count0=7 \count1=\pdfuniformdeviate5 \advance\count1-9 \count\count1=3 \edef\R{\the\count0}",
+        "3",
+    ),
+    // XeTeX's and LuaTeX's "Bad character code" gives character 0, XeTeX's "Invalid code" category 12. satex gave unknown
+    // text, without an error.
+    Rule("Uchar below 0", XeTeX, r"\edef\a{\Uchar-1 }\edef\R{\expandafter\number\expandafter`\a}", "0"),
+    Rule(
+        "Uchar past the last",
+        LuaTeX,
+        "\\edef\\a{\\Uchar\"110000 }\\edef\\R{\\expandafter\\number\\expandafter`\\a}",
+        "0",
+    ),
+    Rule("Ucharcat of no category", XeTeX, r"\edef\a{\Ucharcat65 9 }\edef\R{\expandafter\ifcat\a1o\else n\fi}", "o"),
+    Rule("Ucharcat, active", XeTeX, r"\catcode`A=13 \def A{x}\catcode`A=11 \edef\R{\Ucharcat65 13 }", "x"),
+    // tex.web §§ 774, 785: what stands first in a row is expanded before the row begins, in the mode of the list around
+    // the cells. satex took a `\valign`'s for an `\halign`'s.
+    Rule("valign, first token", PdfTeX, r"\setbox0\hbox{\valign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "h"),
+    Rule(
+        "valign, in the cell",
+        PdfTeX,
+        r"\setbox0\hbox{\valign{#\cr\relax\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}",
+        "v",
+    ),
+    Rule(
+        "valign, second cell",
+        PdfTeX,
+        r"\catcode`\&=4 \setbox0\hbox{\valign{#&#\cr&\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}",
+        "v",
+    ),
+    Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
     // tex.web § 288: the first use of `\mag` fixes it. satex took each new one.
     Rule("mag", PdfTeX, r"\mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
     Rule("mag, used", PdfTeX, r"\dimen0=1truept \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),
@@ -2025,6 +2072,36 @@ fn a_join_keeps_what_either_path_typeset() {
         ("boxes for two registers", format!(r"{FIRST_OR_SECOND}\c{{\setbox1\hbox to3pt{{\relax}}}}{{\setbox0\hbox to5pt{{\relax}}}}\edef\R{{\the\wd0,\the\wd1}}"), &["0.0pt,3.0pt", "5.0pt,0.0pt"]),
         ("a box for the list or a register", format!(r"{FIRST_OR_SECOND}\c{{\hbox to3pt{{\relax}}}}{{\setbox0\hbox to5pt{{\relax}}}}\edef\R{{\the\wd0}}"), &["0.0pt", "5.0pt"]),
         ("two kinds of box", format!(r"{FIRST_OR_SECOND}\c{{\setbox0\vtop{{\hrule height2pt\hrule height3pt\relax}}}}{{\setbox0\vbox{{\hrule height2pt\hrule height3pt\relax}}}}\edef\R{{\the\ht0}}"), &["2.0pt", "5.0pt"]),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
+/// Intuition: of a number that may lie outside what TeX takes, the part outside is 0 (tex.web §§ 433-437, 1232), so
+/// entry 0 or the value 0 is one of the outcomes.
+/// Bug pinned: only the part inside was followed. `\catcode` never became 0 and `\count0` surely kept its number.
+#[test]
+fn a_number_partly_out_of_range_may_be_zero() {
+    let rows: [(&str, String, &[&str]); 4] = [
+        (
+            "a category",
+            r"\n=\pdfuniformdeviate5 \advance\n13 \catcode`\!=\n \edef\R{\the\catcode`\!}".into(),
+            &["0", "13", "15"],
+        ),
+        (
+            "a code",
+            r"\n=\pdfuniformdeviate5 \advance\n32766 \sfcode`\!=\n \edef\R{\the\sfcode`\!}".into(),
+            &["0", "32766"],
+        ),
+        (
+            "a register",
+            r"\count0=7 \n=\pdfuniformdeviate5 \advance\n-2 \count\n=3 \edef\R{\the\count0}".into(),
+            &["3", "7"],
+        ),
+        (
+            "a character",
+            r"\sfcode0=7 \n=\pdfuniformdeviate5 \advance\n254 \sfcode\n=3 \edef\R{\the\sfcode0}".into(),
+            &["3", "7"],
+        ),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }

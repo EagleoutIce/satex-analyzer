@@ -978,7 +978,7 @@ impl Machine<'_> {
                 // between the rows.
                 let rows = self.halign().and_then(|n| n.natural);
                 // the material goes where the rows go: a `\valign`'s between its columns
-                let modes = Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL).without(self.list);
+                let modes = self.halign().map_or(ALIGN_MODES, |n| Self::rows(&n));
                 self.open_list(Some(group::NO_ALIGN), modes, 0, span);
                 let mut nest = self.env.nest().expect("the group is open");
                 nest.align = Some(Align::default());

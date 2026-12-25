@@ -12,11 +12,23 @@ fn shifted_char(c: char, code: i64) -> char {
 const MAX_CATCODE: i64 = 15;
 
 impl Machine<'_> {
-    /// A code known by its interval may be one the table `name` refuses (tex.web § 1232).
-    fn may_be_no_code(&mut self, name: &str, code: Option<Num>, (most, signed): (i64, bool), span: Span) {
-        if code.is_some_and(|n| n.lo < n.hi && n.is_bounded() && (n.hi > most || n.lo < 0 && !signed)) {
-            self.possible_tex_error(&format!("Invalid code for \\{name}"), span);
-        }
+    /// The code assigned in the table `name`, read as a ⟨number⟩ and as TeX stores it: one the table does not take is
+    /// "Invalid code" and 0 (tex.web § 1232), also of a number known by its interval or few values.
+    fn scan_code(&mut self, name: &str, (most, signed): (i64, bool), span: Span) -> Value {
+        self.clear_abs();
+        let read = match self.scan_number() {
+            Some(n) => Some(self.valid_code(name, n, (most, signed), span)),
+            None => {
+                let least = if signed { value::WORD_MIN } else { 0 };
+                self.limit_open(Num::range(least, most), "invalid-code", span, |read| match read {
+                    Some(n) => format!("invalid code ({n}) for \\{name}, which takes at most {most}. 0 is used"),
+                    None => format!("Invalid code for \\{name}"),
+                })
+            }
+        };
+        let code = read.map_or_else(|| self.scanned_abs(false), Value::Int);
+        self.clear_abs();
+        code
     }
 
     pub(super) fn assign_char_code(&mut self, table: CodeTable, span: Span) {
@@ -26,32 +38,15 @@ impl Machine<'_> {
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
         self.read_equals();
-        self.clear_abs();
-        let value = self.scan_number().map_or_else(|| self.scanned_abs(false), Value::Int);
-        // tex.web § 1232: an out-of-range code is "Invalid code" and the engine
-        // goes on with 0.
-        let (most, signed) = self.code_limit(table);
-        self.may_be_no_code(table.as_str(), value.num().map(|(_, n)| n), (most, signed), span);
-        let value = match value {
-            // A set or interval of codes stays one while every member is valid
-            // and stored as read.
-            Value::OneOf(_) | Value::Num { .. }
-                if table == CodeTable::Math
-                    || value.num().is_none_or(|(_, n)| n.hi > most || (n.lo < 0 && !signed)) =>
-            {
-                Value::Unknown
-            }
-            Value::Int(n) => Value::Int(self.valid_code(table.as_str(), n, (most, signed), span)),
-            value => value,
-        };
-        // Where the engine packs math codes, a TeX82 code is packed on the way in.
+        let value = self.scan_code(table.as_str(), self.code_limit(table), span);
+        // Where the engine packs math codes, a TeX82 code is packed on the way in, which an interval does not follow.
         let value = match (table, &value) {
             (CodeTable::Math, Value::Int(n)) => {
                 Value::Int(crate::engine::builtins::pack_math_code(*n, self.out.plugins.engine))
             }
+            (CodeTable::Math, _) => Value::Unknown,
             _ => value,
         };
-        self.clear_abs();
         let global = self.take_global();
         let Some(chars) = chars else {
             // Any character in the intervals may be the one assigned. With no
@@ -271,14 +266,8 @@ impl Machine<'_> {
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
         self.read_equals();
-        self.clear_abs();
-        let cat = self.scan_number();
-        let cat_abs = self.abs.take();
-        // tex.web § 1232, as for the other codes ([`Machine::assign_char_code`])
-        let cat = cat.map(|n| self.valid_code("catcode", n, (MAX_CATCODE, false), span));
-        self.may_be_no_code("catcode", cat_abs, (MAX_CATCODE, false), span);
-        self.abs_exact = None;
-        let catcode = cat.and_then(|n| Catcode::from_u8(n as u8));
+        let code = self.scan_code("catcode", (MAX_CATCODE, false), span);
+        let catcode = code.as_int().and_then(|n| Catcode::from_u8(n as u8));
         let either = self.prefixes.either;
         let global = (self.take_global() || either).then_some(!either);
         // A cut dropped the operands: the skipped region's category changes are assumed put back.
@@ -295,11 +284,9 @@ impl Machine<'_> {
             return;
         }
         // The categories the value may be, one bit each.
-        let cats: u16 = match (catcode, cat_abs) {
-            (Some(c), _) => 1 << c as u8,
-            (None, Some(n)) if n.lo <= MAX_CATCODE && n.hi >= 0 => {
-                (n.lo.max(0)..=n.hi.min(MAX_CATCODE)).fold(0, |m, k| m | 1 << k)
-            }
+        let cats: u16 = match (code.exact_ints(), code.num()) {
+            (Some(codes), _) => codes.iter().fold(0, |m, k| m | 1u16 << k),
+            (None, Some((_, n))) => (n.lo..=n.hi).fold(0, |m, k| m | 1u16 << k),
             _ => u16::MAX,
         };
         let (Some(ch), Some(catcode)) =

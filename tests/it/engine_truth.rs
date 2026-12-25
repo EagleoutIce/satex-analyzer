@@ -1031,4 +1031,9 @@ fn a_number_that_may_be_out_of_range_may_raise_an_error() {
     assert_eq!(lines, [first, first + 1, first + 2, first + 3], "{may:?}");
     // Each of these takes every number up to 15.
     assert_eq!(satex_errors(&source(16)), [Vec::new(), Vec::new()]);
+    // Every one of these numbers is out of range, whichever it is.
+    let below = "\\count1=\\pdfuniformdeviate5 \\advance\\count1-9\n\\catcode`\\@=\\count1\n\\count\\count1=1\n";
+    let [sure, may] = satex_errors(&format!("{PRELUDE}\n{below}"));
+    assert_eq!(sure.iter().map(|m| m.0).collect::<Vec<_>>(), [first, first + 1], "{sure:?}");
+    assert!(may.is_empty(), "{may:?}");
 }

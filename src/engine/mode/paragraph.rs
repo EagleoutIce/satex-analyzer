@@ -20,12 +20,13 @@ impl Machine<'_> {
         self.tested_mode().test(class)
     }
 
-    /// The modes a test sees: between an `\halign`'s rows it is expanded in `align_peek`, before a
-    /// row begins, so in the alignment's own internal vertical mode (tex.web §§ 774, 785).
+    /// The modes a test sees: between an alignment's rows it is expanded in `align_peek`, before a row begins, so in the
+    /// mode of the alignment's own list, internal vertical of an `\halign`, restricted horizontal of a `\valign`
+    /// (tex.web §§ 774, 785).
     fn tested_mode(&self) -> Modes {
-        match self.between_rows() {
-            true => Modes::INTERNAL_VERTICAL,
-            false => self.mode,
+        match self.halign().filter(|_| self.between_rows()) {
+            Some(nest) => Self::rows(&nest),
+            None => self.mode,
         }
     }
 

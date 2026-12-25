@@ -3757,28 +3757,33 @@ impl Machine<'_> {
         }
     }
 
-    /// XeTeX's `\Uchar` and `\Ucharcat`: a character token made from its
-    /// code and category, 1-4, 6-8 and 10-12 (13 as well in LuaTeX).
+    /// `\Uchar` and XeTeX's `\Ucharcat`: a character token made from its code and category. A code out of range is an error
+    /// and 0 (XeTeX's `scan_usv_num`, LuaTeX's `scan_char_num`), a category no token has is one and 12.
     fn uchar(&mut self, catcode: bool, span: Span) -> Vec<Token> {
-        let code = self.scan_int();
-        let cat = if catcode { self.scan_int() } else { Some(if code == Some(32) { 10 } else { 12 }) };
-        let c = code.and_then(crate::engine::tex::char_of);
-        let cat = cat.and_then(|k| u8::try_from(k).ok()).and_then(Catcode::from_u8);
-        match (c, cat) {
-            (Some(c), Some(cat))
-                if !matches!(
-                    cat,
-                    Catcode::Escape
-                        | Catcode::Eol
-                        | Catcode::Ignored
-                        | Catcode::Active
-                        | Catcode::Comment
-                        | Catcode::Invalid
-                ) =>
-            {
-                vec![Token::new(Tok::Chr(c, cat), span)]
+        const NONE: [Catcode; 5] =
+            [Catcode::Escape, Catcode::Eol, Catcode::Ignored, Catcode::Comment, Catcode::Invalid];
+        const RANGES: &str = "should be in the ranges 1..4, 6..8, 10..13";
+        let taken = |k: i64| u8::try_from(k).ok().and_then(Catcode::from_u8).filter(|cat| !NONE.contains(cat));
+        let code = self.scan_named(Names::Char, span);
+        let cat = match catcode.then(|| self.scan_int()) {
+            None => Some(if code == Some(32) { Catcode::Space } else { Catcode::Other }),
+            Some(Some(k)) => Some(taken(k).unwrap_or_else(|| {
+                let text = format!("Invalid code ({k}), {RANGES}. 12 is used");
+                self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                Catcode::Other
+            })),
+            Some(None) => {
+                let may_fail =
+                    |n: crate::engine::value::Num| n.is_bounded() && (n.lo..=n.hi).any(|k| taken(k).is_none());
+                if self.abs.is_some_and(may_fail) {
+                    self.possible_tex_error(&format!("Invalid code, {RANGES}"), span);
+                }
+                None
             }
-            _ => vec![self.unknown_text(Unk::Any, span)],
+        };
+        match code.and_then(crate::engine::tex::char_of).zip(cat) {
+            Some((c, cat)) => vec![Token::new(Tok::Chr(c, cat), span)],
+            None => vec![self.unknown_text(Unk::Any, span)],
         }
     }
 

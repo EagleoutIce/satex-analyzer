@@ -979,6 +979,11 @@ impl Machine<'_> {
         }
     }
 
+    /// The mode of alignment `nest`'s own list, which takes its rows (tex.web § 774 `init_align`): never its cells'.
+    pub(super) fn rows(nest: &Nest) -> Modes {
+        ALIGN_MODES.without(Self::cells(nest))
+    }
+
     /// Whether the run may be at `align_peek` (tex.web § 785): between the
     /// rows of the innermost alignment, or in no mode satex knows. A join
     /// with a path between rows keeps its `\vmode` bit; a `\valign`'s rows
