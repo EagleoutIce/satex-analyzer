@@ -137,8 +137,9 @@ fn a_rerun_resumes_where_the_document_begins() {
 /// `.aux`. Of a short article's steps most are that line's, and nearly all of those come before the look. A run keeps
 /// a state inside the line, before it first looks for a file the build writes, and the rerun resumes there.
 /// Bug pinned: the rerun that found the first `.aux` resumed at the line's start and ran the whole set-up again,
-/// three quarters of the first run's steps. The build says what one says whose rerun resumes at the line's start
-/// (states too far apart to fall inside the line).
+/// three quarters of the first run's steps. Second bug: the states inside the line were spaced by
+/// `limits.checkpoint_steps` alone, which a short document's whole run stays below, so it kept none.
+/// The build says the same from another state of the line (`limits.checkpoint_body_share: 1` keeps fewer).
 #[test]
 fn a_rerun_resumes_inside_the_line_that_reads_the_aux() {
     if !installed() {
@@ -147,28 +148,65 @@ fn a_rerun_resumes_inside_the_line_that_reads_the_aux() {
     let dir =
         crate::support::tmp_root().join(format!("incremental-within-{}-{}", std::process::id(), THREAD.with(|t| *t)));
     let text = "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n";
-    let build = |spacing: u64| {
+    let build = |share: Option<u64>| {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let main = dir.join("main.tex");
         std::fs::write(&main, text).unwrap();
         let mut cfg = crate::support::config();
-        cfg.limits.checkpoint_steps = spacing;
+        cfg.limits.checkpoint_body_share = share.unwrap_or(cfg.limits.checkpoint_body_share);
         let mut checkpoints = Checkpoints::new(&cfg);
         let a = Machine::build(&mut checkpoints, text, &main, &cfg, false);
         satex::project::overlay::clear();
-        (a.build_runs, said_but_steps(&a), graph_and_facts(&a), checkpoints.ran.0, checkpoints.resumed.map(|r| r.1))
+        (a.build_runs, said_but_steps(&a), graph_and_facts(&a), checkpoints.ran, checkpoints.resumed.map(|r| r.1))
     };
-    // A sixteenth of the default spacing puts several states inside the line; a spacing no run reaches puts none.
-    let default = crate::support::config().limits.checkpoint_steps;
-    let (within, start) = (build(default / 16), build(u64::MAX / 4));
+    let (default, sparse) = (build(None), build(Some(1)));
     let _ = std::fs::remove_dir_all(&dir);
     let opens = 1 + text.lines().position(|l| l.starts_with("\\begin{document}")).unwrap() as u32;
-    assert_eq!((within.0, start.0), (2, 2), "build runs");
-    assert_eq!((within.4, start.4), (Some(opens), Some(opens)), "the line the rerun resumed in");
-    assert!(within.3 * 2 < start.3, "the rerun took {} steps itself, from the line's start {}", within.3, start.3);
-    assert_eq!(first_difference(&within.1, &start.1), None);
-    assert_eq!(within.2, start.2, "graph and facts");
+    assert_eq!((default.0, sparse.0), (2, 2), "build runs");
+    assert_eq!((default.4, sparse.4), (Some(opens), Some(opens)), "the line the rerun resumed in");
+    // The line is more than half of the run, so a rerun from its start takes more than half of the steps itself.
+    let (own, all) = default.3;
+    assert!(own * 2 < all, "the rerun took {own} of {all} steps itself");
+    assert!(own < sparse.3.0, "the rerun took {own} steps itself, with fewer states {}", sparse.3.0);
+    assert_eq!(first_difference(&default.1, &sparse.1), None);
+    assert_eq!(default.2, sparse.2, "graph and facts");
+}
+
+/// Intuition: a rerun runs what lies between two reads of something the build's files changed. A document that
+/// counts its runs in the `.aux` reads the count where it ends, so its body is the last run's: the rerun meets that
+/// run at the body's first line and goes on from the line that ends the document. A run keeps a state at both.
+/// Bug pinned: a rerun met the last run only at states kept by their spacing and went on from the last of those,
+/// so a body shorter than the spacing ran again whole, and of a long one about half.
+#[test]
+fn a_rerun_skips_a_body_that_reads_nothing_changed() {
+    if !installed() {
+        return;
+    }
+    let dir =
+        crate::support::tmp_root().join(format!("incremental-body-{}-{}", std::process::id(), THREAD.with(|t| *t)));
+    let words = "Words fill this paragraph so that it has a line or two of text.\n\n".repeat(12);
+    let counts = r"\makeatletter\providecommand\runs{0}\AtEndDocument{\immediate\write\@auxout{\gdef\string\runs{\the\numexpr\runs+1\relax}}}\makeatother";
+    let text = format!("\\documentclass{{article}}\n{counts}\n\\begin{{document}}\n{words}\\end{{document}}\n");
+    let build = |rejoin: bool| {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        std::fs::write(&main, &text).unwrap();
+        let mut cfg = crate::support::config();
+        // The third run reads another count than the second, and is the last: the count stays one number.
+        (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.build_runs) = (rejoin, 0, 3);
+        let mut checkpoints = Checkpoints::new(&cfg);
+        let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+        satex::project::overlay::clear();
+        (a.build_runs, said_but_steps(&a), graph_and_facts(&a), checkpoints.skipped)
+    };
+    let (rejoined, full) = (build(true), build(false));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((rejoined.0, full.0, full.3), (3, 3, 0), "build runs, and steps a run in full skipped");
+    assert!(rejoined.3 > 0, "the third run ran the body again");
+    assert_eq!(first_difference(&rejoined.1, &full.1), None);
+    assert_eq!(rejoined.2, full.2, "graph and facts");
 }
 
 /// A build of a document whose preamble opens and sums a file (a note column's `.slnc`), with `between` on the
@@ -2384,8 +2422,9 @@ fn a_rerun_replays_the_calls_its_first_run_kept() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
-/// Intuition: a file is its path, not the number a run gave it. A rerun reads a `.aux` that the first run did not
-/// have before the file defining `\keep`, so that file has another number. The call's code and kept effect (which
+/// Intuition: a file is its path, not the number a run gave it. A rerun reads a file that the first run did not
+/// have before the file defining `\keep`, so that file has another number. (A file of the document's own name
+/// here: a `.aux` takes its number where a run first looks for it.) The call's code and kept effect (which
 /// defines `\last` with a text of that file) are keyed and placed by path: the rerun still replays what run 1 kept.
 /// Bug pinned: the key hashed file numbers, and a carried effect naming a file with another number was dropped
 /// ("files numbered apart", 8.7 % of a thesis's missed steps in run 2).
@@ -2395,7 +2434,10 @@ fn a_rerun_replays_calls_of_a_file_it_numbers_otherwise() {
         return;
     }
     // `\input` of a name the project scan cannot read: the file is numbered as the run reads it.
-    let text = "\\documentclass{article}\n\\newcount\\n\n\\begin{document}\n\\def\\which{keeping}\\input{\\which}\n\\section{One}\\label{one}\n\\keep{a}\\keep{b}\\keep{b}\nSee \\ref{one}.\n\\end{document}\n";
+    let own = "\\immediate\\openout\\own=\\jobname.own \\immediate\\write\\own{\\relax}\\immediate\\closeout\\own";
+    let text = &format!(
+        "\\documentclass{{article}}\n\\newcount\\n\\newwrite\\own\n\\begin{{document}}\n\\IfFileExists{{\\jobname.own}}{{\\input{{\\jobname.own}}}}{{}}\\def\\which{{keeping}}\\input{{\\which}}\n\\section{{One}}\\label{{one}}\n\\keep{{a}}\\keep{{b}}\\keep{{b}}\nSee \\ref{{one}}.\n{own}\n\\end{{document}}\n"
+    );
     // `\last`'s text holds tokens of the file: the effect names it.
     let files = [("keeping.tex", &KEEPING.replace("\\gdef\\last{#1}", "\\gdef\\last{#1 kept}")[..])];
     let (on, off) = (carried_build_with("files", text, &files, 1), carried_build_with("files", text, &files, 0));
@@ -2403,12 +2445,11 @@ fn a_rerun_replays_calls_of_a_file_it_numbers_otherwise() {
     let (first, rerun, rerun_off) = (&on[0], &on[1], &off[1]);
     let number = |a: &Analysis| a.files.iter().position(|f| f.path.ends_with("keeping.tex"));
     assert_ne!(number(first), number(rerun), "the rerun numbers the file otherwise");
-    // The same document reading the file in its preamble, before the `.aux`: numbered alike.
-    let early = text
-        .replace("\\def\\which{keeping}\\input{\\which}\n", "")
-        .replace("\\begin{document}", "\\input{keeping}\n\\begin{document}");
+    // The same document reading the file in its preamble too, before its own file: numbered alike, the body's calls
+    // the same (one `\input` less there is a call less to replay).
+    let early = text.replace("\\begin{document}", "\\input{keeping}\n\\begin{document}");
     let named = carried_build_with("named", &early, &files, 1);
-    assert_eq!(number(&named[0]), number(&named[1]), "read before the .aux, the file keeps its number");
+    assert_eq!(number(&named[0]), number(&named[1]), "read before the document's file, the file keeps its number");
     let [_, replayed, saved] = rerun.call_memo_carried;
     assert!(replayed > 0, "no kept effect of the first run was replayed: {:?}", rerun.call_memo_carried);
     assert_eq!([replayed, saved], named[1].call_memo_carried[1..], "replays depend on file numbers");

@@ -851,6 +851,12 @@ impl<'a> Machine<'a> {
                     self.file_call = self.file_calls.pop().and_then(|(_, call, _)| call);
                 }
                 self.file_depth = self.file_depth.saturating_sub(1);
+                // A file that ended without a `\Provides…` line is past: a later line names no load of it,
+                // and a run that read the file stands as one that found none.
+                let ended = |l: usize| self.out.facts.loads.get(l).is_some_and(|load| load.file == Some(mouth.file));
+                if self.identifying.is_some_and(ended) {
+                    self.identifying = None;
+                }
                 if self.package_capture.as_ref().is_some_and(|c| c.file == mouth.file) {
                     self.finish_recording(false);
                 }

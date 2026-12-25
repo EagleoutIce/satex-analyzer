@@ -175,6 +175,8 @@ pub(super) struct Taking<'a> {
     sought: bool,
     /// The steps to the next state inside a line, once one was taken there.
     within: u64,
+    /// Whether a state at a line start of the body was taken since the run began or resumed.
+    body: bool,
     /// Past the edit's line: the pages shipped at the last checkpoint, and how many more to take (`limits.checkpoints_after_edit`).
     after: Option<(u64, u32)>,
     /// Where the last edit began. The next edit is likely nearby, so a checkpoint is taken there.
@@ -246,6 +248,7 @@ impl<'a> Taking<'a> {
             document: m.out.document_depth.is_some(),
             sought: false,
             within: 0,
+            body: false,
             after: None,
             edit: None,
             past: None,
@@ -442,6 +445,18 @@ impl Machine<'_> {
         let top = || since >= taking.every / self.cfg.limits.checkpoint_body_share.max(1) && level();
         // A page shipped since the edit's line, or since the last checkpoint after it.
         let shipped = || taking.after.is_some_and(|(pages, _)| self.pages > pages) && level();
+        // The body's first line and the line that ends the document, in a build: its rerun meets this run
+        // at the first and goes on from the second, so it runs only what lies between two reads of a
+        // name the build's files bind otherwise ([`Machine::rejoin`]).
+        let ends = || {
+            self.cfg.cache.rejoin
+                && taking.document
+                && !lookahead
+                && self.out.steps > taking.last
+                && super::IN_BUILD.get()
+                && level()
+                && (!taking.body || closes_document(mouth))
+        };
         let due = self.out.steps >= taking.next
             || document != taking.document
             || self.past_edit(taking, mouth).is_some()
@@ -450,7 +465,8 @@ impl Machine<'_> {
             || built
             || toward
             || top()
-            || shipped();
+            || shipped()
+            || ends();
         // Not while a path through an undecided conditional runs: resuming there would number its meanings anew.
         if self.halted || !due || self.env.forking() {
             return false;
@@ -480,7 +496,8 @@ impl Machine<'_> {
     fn within_due(&self, taking: &Taking) -> bool {
         let share = self.cfg.limits.checkpoint_body_share.max(1);
         let since = self.out.steps - taking.last;
-        if since < taking.within.max(taking.every / share).max(1)
+        // A line is long by the run so far too: a short document's whole run is below the spacing.
+        if since < (taking.every.min(taking.last) / share).max(taking.within).max(1)
             || taking.sought
             || !super::IN_BUILD.get()
             || crate::project::overlay::own_read(false)
@@ -642,7 +659,12 @@ impl Machine<'_> {
             false => 0,
         };
         // One inside a line is no state the document begins at: that one follows at the line's end.
-        let anchor = !within && (opens || built || document != taking.document);
+        // The body's first line start and the one of the line that ends the document ([`Machine::checkpoint_due`]).
+        let line = reading_file(&self.input)
+            .filter(|(_, ahead)| !ahead && document && taking.document && self.cfg.cache.rejoin);
+        let ends = line.is_some_and(|(mouth, _)| super::IN_BUILD.get() && (!taking.body || closes_document(mouth)));
+        taking.body |= line.is_some();
+        let anchor = !within && (opens || built || document != taking.document || ends);
         // Each command on the line that opens the document is nearer to it: the latest one stays.
         if opens {
             used = then_uses(retain_uses(&mut taking.list, |c| !c.opens), used);
@@ -1396,8 +1418,9 @@ impl Machine<'_> {
     /// a row `c` holds is the one this run holds for the site, and one made since comes after this
     /// run's ([`provisional::splice_out`] lays them out so). A site in a `loose` file (whose lines move
     /// from run to run) is this run's, where the stretch left it alone, and so is one only this run met:
-    /// met again, it counts there. `Err` where a site's row is one this run lacks, or the stretch moved or
-    /// made though this run has one.
+    /// met again, it counts there. A site only the last run met before `c` (what a file not found ran) is
+    /// none of the end's, where the stretch left it alone. `Err` where the stretch used a site's row this
+    /// run lacks, or moved or made one though this run has one.
     fn rows_renumbered(
         &self,
         c: &Machine,
@@ -1417,6 +1440,16 @@ impl Machine<'_> {
                     true => gone.push(*k),
                     false => return Err("expansion rows numbered apart"),
                 }
+                continue;
+            }
+            // A site the last run met before here and this run did not (what a file not found ran): no
+            // site of this run's end, where the stretch left it alone.
+            // An expansion the loop checks do not watch leaves its site's record and counts in its row.
+            let was = c.expansion_sites.get(k);
+            let count = |m: &Machine| m.out.facts.expansions.get(s.fact()).map(|e| e.count).filter(|&n| n < u32::MAX);
+            let unmet = count(t).is_some_and(|n| Some(n) == count(c)) && provisional::same(&Some(s), &was);
+            if s.fact() < n && self.expansion_sites.get(k).is_none() && unmet {
+                gone.push(*k);
                 continue;
             }
             let fact = at(
@@ -1441,6 +1474,8 @@ impl Machine<'_> {
         }
         let (n, a) = (f.defs.len(), g.defs.len());
         let mut rows: HashMap<usize, usize> = HashMap::default();
+        // Rows of sites only the last run met before here: gone with them.
+        let mut lost = crate::fixed::HashSet::default();
         let (mut moved, mut gone) = (Vec::new(), Vec::new());
         for (k, &r) in t.definition_sites.iter() {
             if loose(k.0.file) {
@@ -1448,6 +1483,14 @@ impl Machine<'_> {
                     true => gone.push(*k),
                     false => return Err("definition rows numbered apart"),
                 }
+                continue;
+            }
+            // Made again by the stretch, the row stays as it was (a definition counts nothing): this run's
+            // stretch would make it first, so the site is no lost one.
+            let again = t.scratch.defs_made.get(r) != c.scratch.defs_made.get(r);
+            if r < n && !again && self.definition_sites.get(k).is_none() && c.definition_sites.get(k) == Some(&r) {
+                lost.insert(r);
+                gone.push(*k);
                 continue;
             }
             let row = at(n, a, r, c.definition_sites.get(k).copied(), self.definition_sites.get(k).copied());
@@ -1464,14 +1507,14 @@ impl Machine<'_> {
         let mine: Vec<_> = mine.map(|(k, r)| (*k, *r)).collect();
         let runs = |&(_, r): &(_, usize)| Some((r, self.scratch.site_texts.get(&r)?.clone()));
         let own: Vec<_> = mine.iter().filter_map(runs).collect();
-        let renumbered = n != a || !moved.is_empty();
+        let renumbered = n != a || !moved.is_empty() || !lost.is_empty();
         for (k, row) in moved.into_iter().chain(mine) {
             t.definition_sites.insert_mut(k, row);
         }
         // Keyed by a definition's row: each one a site names.
         if renumbered {
             let texts = std::mem::take(&mut t.scratch.site_texts);
-            for (r, runs) in texts {
+            for (r, runs) in texts.into_iter().filter(|(r, _)| rows.contains_key(r) || !lost.contains(r)) {
                 let row = match r >= n {
                     true => a + r - n,
                     false => *rows.get(&r).ok_or("definition rows numbered apart")?,
@@ -1752,6 +1795,15 @@ pub(super) fn mentions(text: &str, (file, lo, hi): Window) -> bool {
         let line = s.find("line: ").and_then(|i| number(&s[i..], "line: "));
         file_at == Some(u32::from(file)) && line.is_some_and(|l| (lo..=hi).contains(&l))
     })
+}
+
+/// Whether `\end{document}` is on the line the mouth is about to read.
+fn closes_document(mouth: &Mouth) -> bool {
+    let source = mouth.source();
+    let rest = &source[mouth.offset().min(source.len())..];
+    let end = rest.iter().position(|&c| c == '\n').unwrap_or(rest.len());
+    const WANTED: [char; 14] = ['\\', 'e', 'n', 'd', '{', 'd', 'o', 'c', 'u', 'm', 'e', 'n', 't', '}'];
+    rest[..end].windows(WANTED.len()).any(|w| w == WANTED)
 }
 
 /// Whether `\begin{document}` is on the current line or the next one. A lookahead
