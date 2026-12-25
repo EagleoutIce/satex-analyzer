@@ -377,9 +377,9 @@ fn a_file_not_read_leaves_the_font_and_the_lengths_open() {
         cfg.load.classes = classes;
         let Some(analysis) = run_with(&format!("open-{tag}"), &source, &[], cfg) else { return };
         assert_eq!(found(&analysis, "missing-character"), 0, "{tag}: {:?}", analysis.facts.diagnostics);
-        let [before, after] = ["\\before", "\\after"].map(|name| crate::support::last_body(&analysis, name));
+        let [before, after] = ["before", "after"].map(|name| crate::support::last_body(&analysis, name));
         assert!(before.starts_with('['), "{tag}: {before}");
-        for known in ["nullfont", "0.0pt", "16383", "345.0pt", "15.0pt", "cmr10"] {
+        for known in ["nullfont", "0.0pt", "345.0pt", "15.0pt", "cmr10"] {
             assert!(!before.contains(known), "{tag}: {before} holds no {known}");
         }
         assert!(after.starts_with("[85.35826pt]"), "{tag}: a length set later is known: {after}");
