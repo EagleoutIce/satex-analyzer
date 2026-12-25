@@ -279,7 +279,7 @@ impl Kept {
         source: &str,
         cfg: &Config,
         here: Option<PathBuf>,
-    ) -> Result<(T, Vec<Read>), Option<Kept>> {
+    ) -> Result<(T, Vec<Read>), Option<Box<Kept>>> {
         let Some(Slot { dir, mut key, .. }) = slot(source, None, cfg, here.is_some()) else { return Err(None) };
         // The caller's own code gives the value (a rule, a trial's judge), which `cache_key` leaves out.
         key.put(&(env!("SATEX_SOURCE_ID"), source));
@@ -300,7 +300,8 @@ impl Kept {
             format::touch(&file);
             return Ok(found);
         }
-        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::with_open(), keep: cfg.eviction(), here }))
+        let recorder = crate::project::overlay::Recorder::with_open();
+        Err(Some(Box::new(Kept { file, recorder, keep: cfg.eviction(), here })))
     }
 
     /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make. The reads it stands on.
@@ -362,7 +363,7 @@ where
 }
 
 /// [`known`], else what a run's answer goes under, and where it is kept (`None`: nowhere).
-fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, Box<(Asked, Option<Kept>)>>
+fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, Box<(Asked, Option<Box<Kept>>)>>
 where
     T: Clone + Send + serde::de::DeserializeOwned + 'static,
 {
