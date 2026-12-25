@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { load, loadModule } from '../load.mjs';
 
-// Milliseconds this process has worked: the clock counts the machine's other jobs too, and failed whole pushes for them.
-const worked = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+// Milliseconds this thread has worked: the clock also counts the machine's other jobs, the whole process V8's compile threads.
+const worked = () => { if (!process.threadCpuUsage) return performance.now(); const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; };
 const site = process.argv[2] ?? 'target/site', t0 = worked();
 const read = (name) => readFileSync(join(site, name));
 const end = (why, lines = []) => {
@@ -175,10 +175,11 @@ try {
   const failed = [];
   for (const [name, fn] of cases) {
     const since = worked();
-    try { await fn(); console.log(`ok   ${seconds(since).toFixed(1).padStart(5)} s  ${name}`); }
+    try { await fn(); if (seconds(since) > 45) throw new Error('took over 45 s'); console.log(`ok   ${seconds(since).toFixed(1).padStart(5)} s  ${name}`); }
     catch (e) { failed.push(name); console.log(`FAIL ${seconds(since).toFixed(1).padStart(5)} s  ${name}: ${e?.message ?? e}${(e?.lines ?? []).map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`); }
   }
-  // The whole table is a fast check, not a test run.
-  if (!failed.length && seconds(t0) > 60) failed.push('the table took over 60 s');
+  // The whole table is a fast check, not a test run: the examples and the names take half a minute each on a busy machine.
+  const most = 90;
+  if (!failed.length && seconds(t0) > most) { failed.push('time'); console.log(`FAIL the table took over ${most} s`); }
   end(failed.length ? `${failed.length} of ${cases.length} cases failed` : '');
 } catch (e) { end(String(e?.message ?? e)); }

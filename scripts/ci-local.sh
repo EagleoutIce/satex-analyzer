@@ -40,7 +40,7 @@ docker run --rm --init --cpus "${CPUS:-16}" --memory "${MEMORY:-24g}" --memory-s
     --volume "$work/cargo:/cargo" \
     --env HOME=/github/home --env CARGO_HOME=/cargo --env CARGO_INCREMENTAL=0 --env RUST_BACKTRACE=1 \
     --env CI=true --env GITHUB_ACTIONS=true --env SATEX_REQUIRE_TEX=1 --env RUST_TEST_THREADS="${THREADS:-8}" \
-    --env OWNER="$(id -u):$(id -g)" satex-ci-local bash -euc '
+    --env OWNER="$(id -u):$(id -g)" satex-ci-local bash -euo pipefail -c '
         # root here as on CI; the files go back to their owner
         trap "chown -R $OWNER . /github/home /cargo" EXIT
         git config --global --add safe.directory "$PWD"
