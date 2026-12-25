@@ -368,7 +368,8 @@ fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     };
     let whole = analysis.interner.lookup("abx@macro@cite:full");
     if whole.is_some_and(|sym| !matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
-        || analysis.facts.expansions.iter().any(|x| lists(analysis.interner.name(x.name)))
+        // a package that loads defines its commands, helpers named after them (biblatex) included, and prints nothing
+        || analysis.facts.expansions.iter().any(|x| x.package.is_none() && lists(analysis.interner.name(x.name)))
     {
         return;
     }

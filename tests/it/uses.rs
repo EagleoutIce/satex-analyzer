@@ -358,3 +358,30 @@ fn nothing_is_absent_while_a_part_is_missing() {
         }
     }
 }
+
+/// A file nobody read may have selected a font and set any length, so both are open after it, until the document
+/// sets them. pdflatex with article shows `\hsize` 345pt and `\OT1/cmr/m/n/10` in the preamble.
+/// Bug pinned: with the class not read, or an input missing, `\nullfont` and the kernel's lengths were certain, and
+/// text set there was said to be lost.
+#[test]
+fn a_file_not_read_leaves_the_font_and_the_lengths_open() {
+    let shown = "{[\\the\\hsize][\\the\\parindent][\\fontname\\font][\\the\\fontdimen6\\font]}";
+    let rows = [
+        ("class", "\\documentclass{article}", false),
+        ("package", "\\documentclass{article}\\usepackage{nosuch}", true),
+        ("input", "\\input{nosuch}", true),
+    ];
+    for (tag, load, classes) in rows {
+        let source = format!("{load}\n\\edef\\before{shown}\n\\setbox0\\hbox{{A}}\\hsize=3cm \\edef\\after{shown}\n");
+        let mut cfg = config();
+        cfg.load.classes = classes;
+        let Some(analysis) = run_with(&format!("open-{tag}"), &source, &[], cfg) else { return };
+        assert_eq!(found(&analysis, "missing-character"), 0, "{tag}: {:?}", analysis.facts.diagnostics);
+        let [before, after] = ["\\before", "\\after"].map(|name| crate::support::last_body(&analysis, name));
+        assert!(before.starts_with('['), "{tag}: {before}");
+        for known in ["nullfont", "0.0pt", "16383", "345.0pt", "15.0pt", "cmr10"] {
+            assert!(!before.contains(known), "{tag}: {before} holds no {known}");
+        }
+        assert!(after.starts_with("[85.35826pt]"), "{tag}: a length set later is known: {after}");
+    }
+}

@@ -209,6 +209,7 @@ fn a_missing_bibliography_under_biblatex_adds_the_resource() {
 /// Intuition: biblatex names the databases in the preamble and prints the list elsewhere, so both can be right on
 /// their own and the list still be missing. The page then has `[1]` and nothing it points to, without a warning.
 /// Fault pinned: a named database was taken for a printed one. A style that cites in full needs no list.
+/// Second fault pinned: biblatex expands `\blx@defcite@wrapper@footfullcite` while it loads, taken for a full citation.
 #[test]
 fn a_database_no_one_prints_is_reported() {
     if !installed() {

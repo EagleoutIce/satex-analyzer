@@ -365,7 +365,7 @@ impl<'a> Machine<'a> {
             call,
         });
         let load = self.out.facts.loads.len() - 1;
-        let (Some(source), Some(id)) = (source, file) else { return };
+        let (Some(source), Some(id)) = (source, file) else { return self.leave_lengths_open() };
         if about.is_none() && !self.input_level_free(span) {
             return;
         }
@@ -537,7 +537,22 @@ impl<'a> Machine<'a> {
             false if text.contains("Default extension") => {
                 self.note_missing_input(&file, "was not found", Severity::Unsupported, at)
             }
-            false => {}
+            false => return,
+        }
+        self.leave_lengths_open();
+    }
+
+    /// A file the run did not read may have selected a font and set any length: the current font and every
+    /// length parameter hold anything until the next assignment. Read by type, never by name. Meanings, category
+    /// codes and the other parameters stay as they were, an assumption the file's own gap states.
+    fn leave_lengths_open(&mut self) {
+        use crate::engine::builtins::Primitive::{DimenParameter, GlueParameter};
+        self.set_engine("font", Value::Unknown, true);
+        for sym in self.env.bound() {
+            let meaning = self.env.peek(sym.0).map(|b| &b.meaning);
+            if matches!(meaning, Some(Meaning::Primitive(DimenParameter | GlueParameter { .. }))) {
+                self.env.set_value(sym, Value::Unknown, true);
+            }
         }
     }
 

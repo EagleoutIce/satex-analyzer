@@ -133,8 +133,10 @@ fn lint_after_umlaut(tag: &str, args: &[&str]) -> String {
 fn the_text_view_marks_a_command_after_a_non_ascii_letter() {
     let text = lint_after_umlaut("caret", &[]);
     let lines: Vec<&str> = text.lines().collect();
-    // the last excerpt: the text before `\documentclass` is a finding of its own, at column 1
-    let at = lines.iter().rposition(|l| l.ends_with("Grüße \\foo")).unwrap_or_else(|| panic!("{text}"));
+    // The other excerpts mark one letter: text before `\documentclass` is an error, and set in `\nullfont` it is
+    // missing (as in pdflatex's log).
+    let at = lines.windows(2).position(|l| l[0].ends_with("Grüße \\foo") && l[1].contains("^^^^"));
+    let at = at.unwrap_or_else(|| panic!("{text}"));
     let (shown, marks) = (lines[at], lines[at + 1]);
     let column = |l: &str, s: &str| l.find(s).map(|b| l[..b].chars().count());
     assert_eq!(column(marks, "^^^^"), column(shown, "\\foo"), "{text}");
