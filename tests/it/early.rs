@@ -462,6 +462,35 @@ fn a_prefix_does_not_miss_the_bibliography_the_root_names_later() {
     assert!(!missed(&satex::linter::lint_document(&end)));
 }
 
+/// Intuition: what a run says of the lines read so far is shown as it goes, so it must be what the
+/// run's end says: a rule that concludes from what is absent has to know that all was read. Holds
+/// for every document the site shows, whatever it names later than it uses it.
+/// Bugs pinned: `missing-bibliography` and `prefer-cleveref` (a label's kind) said before the lines
+/// that decide them.
+#[test]
+fn no_example_is_told_too_early() {
+    if !crate::support::installed() {
+        return;
+    }
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/site/examples");
+    let texts: Vec<(String, String)> = std::fs::read_dir(&examples)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, std::fs::read_to_string(e.path()).ok()?)))
+        .collect();
+    let files: Vec<(&str, &str)> = texts.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+    let project = project("examples", &files);
+    let mut failed = Vec::new();
+    for (name, source) in files.iter().filter(|(_, t)| t.contains("\\documentclass")) {
+        let mut cfg = crate::support::discover(&project.0);
+        cfg.limits.build_runs = 1;
+        (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 50, 100);
+        let early = said_too_early(source, &project.0.join(name), &cfg);
+        failed.extend(early.into_iter().map(|e| format!("{name}: {e}")));
+    }
+    assert!(failed.is_empty(), "said of a part what the whole run does not:\n{}", failed.join("\n"));
+}
+
 /// Intuition: some rules speak of the run's end: math still open, a category code not put back,
 /// expl3 syntax left on, a PDF graphics state never closed. A run stopped between an opener and
 /// its closer has not seen the end, so it says none of them: the lines it did not read may close

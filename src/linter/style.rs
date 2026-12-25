@@ -285,7 +285,8 @@ fn stray_space(report: &mut Report) {
         }
         // tex.web § 347: two space tokens never sit next to each other in a replacement text.
         for (i, tok) in body.iter().enumerate() {
-            if !tok.is_space() || harmless_space(body, i, par, &starts_par) {
+            // A space of another file is text handed to the definition (a frame's body), not a line of its body.
+            if !tok.is_space() || tok.span.file != def.span.file || harmless_space(body, i, par, &starts_par) {
                 continue;
             }
             let text = texts

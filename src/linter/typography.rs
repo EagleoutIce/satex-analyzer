@@ -88,11 +88,10 @@ Fix by loading `\\usepackage{microtype}`.",
     },
 ];
 
-/// The characters a document set in one NFSS shape: how many there are,
-/// where the first one stands, and the lines they cover.
+/// The characters a document set in one NFSS shape: where the first one stands, and the lines they cover.
+/// No message counts them: said while the run reads on, a total would be taken back.
 #[derive(Default)]
 struct Set {
-    count: usize,
     first: Option<Span>,
     lines: HashSet<(FileId, u32)>,
     /// Whether one of them was set in the kernel's roman family.
@@ -112,7 +111,6 @@ fn set_in(report: &Report, view: &View, encoding: &str, family: Option<&str>) ->
         }
         // An undecided path never proves what the reader gets.
         for span in run.at.filter(|i| view.certain(*i) && view.is_ours(*i)).filter_map(|i| view.span(i)) {
-            out.count += 1;
             out.first.get_or_insert(span);
             let here = (span.file, span.line);
             if line.replace(here) != Some(here) {
@@ -152,10 +150,9 @@ fn ot1_font_encoding(report: &mut Report) {
         span,
         "OT1",
         format!(
-            "the document set {} characters in OT1, first at {}, which builds accented letters with `\\accent` \
+            "the document sets text in OT1, first at {}, which builds accented letters with `\\accent` \
              ({} in that text, first at {}): TeX does not hyphenate words containing them and the PDF text holds \
              accent and letter apart",
-            ot1.count,
             report.place(first),
             accents.len(),
             report.place(accent.span)
@@ -178,9 +175,8 @@ fn computer_modern_in_t1(report: &mut Report) {
         span,
         "T1",
         format!(
-            "the document set {} characters in T1 Computer Modern, first at {}, which is the EC fonts: they \
+            "the document sets T1 Computer Modern, first at {}, which is the EC fonts: they \
              are scalable only when cm-super is installed",
-            ec.count,
             report.place(first)
         ),
         Fix::new("load `\\usepackage{lmodern}`, or install cm-super", Applicability::Unsafe, edits),
@@ -205,8 +201,7 @@ fn microtype_available(report: &mut Report) {
     }
     let Some(span) = document_start(analysis) else { return };
     let message = format!(
-        "microtype is not loaded. Under {} it evens out the spacing and line breaks of the {justified} characters \
-         the body sets justified",
+        "microtype is not loaded. Under {} it evens out the spacing and line breaks of the justified text",
         plugins.engine.as_str()
     );
     // What a stopped run did not read may switch either on, and sets more text.

@@ -1816,3 +1816,34 @@ fn an_undecided_error_behind_a_certain_one_is_a_note() {
         assert_eq!(boom["severity"], want, "{name}: {records:?}");
     }
 }
+
+/// The records of `doc.tex` in a fresh project.
+fn found(name: &str, files: &[(&str, &str)]) -> Vec<Record> {
+    let path = project(name, files).join("doc.tex");
+    let source = std::fs::read_to_string(&path).unwrap();
+    satex::linter::lint(&Machine::analyze(&source, Some(&path), &crate::support::config()))
+}
+
+/// Intuition: a stray space is a fault of the line a definition's author wrote. A package that keeps the user's
+/// text in a macro (beamer's frames) defines nothing the user could put a `%` into.
+#[test]
+fn text_a_package_keeps_is_no_stray_space() {
+    if !crate::support::installed() {
+        return;
+    }
+    let sty = "\\ProvidesPackage{keeps}\n\\long\\def\\keep#1{\\def\\held{#1}\\held}\n";
+    let main = "\\documentclass{article}\n\\usepackage{keeps}\n\\begin{document}\n\\keep{Some words\n  more words.}\n\\end{document}\n";
+    assert!(!found("keeps", &[("doc.tex", main), ("keeps.sty", sty)]).iter().any(|c| c["code"] == "stray-space"));
+}
+
+/// Intuition: `\footref` sets a mark, raised and small. `\cref` would set a number in the text, so it is no
+/// name to write out before a mark.
+#[test]
+fn a_footnote_mark_takes_no_cleveref_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let main = "\\documentclass{report}\n\\begin{document}\nA table\\footnote{Here.\\label{fn:a}}.\n\n\
+                See footnote~\\footref{fn:a}.\n\\end{document}\n";
+    assert!(!found("mark", &[("doc.tex", main)]).iter().any(|c| c["code"] == "prefer-cleveref"));
+}

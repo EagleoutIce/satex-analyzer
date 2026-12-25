@@ -6,6 +6,9 @@ use std::path::Path;
 /// Settings a project may set although their value is free text, a path or a list. None names a
 /// program, an output file, a cache folder, an address or a port. An entry is a whole setting (a map
 /// counts with its keys), never a section. A new setting is added here, or marked `user_only` at its definition.
+/// Two lists with built-in entries are words no run can tell: `lints.abbreviation-space.languages` (typography
+/// norms; TeX knows nothing of the space in `z. B.`) and `lints.ignored-request.messages` (which English wording
+/// of a raised warning says that a request had no effect). Both are matched against text only.
 const FREE: &str = "
     analysis.join_paths_at answer cache.index.class cache.index.common cache.index.engines
     cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots
@@ -15,10 +18,10 @@ const FREE: &str = "
     docs.ltxdoc_environments docs.named_environments docs.reads docs.source_root
     docs.usage_blocks docs.usage_environments expand_in_reports l3build.config l3build.engines
     l3build.files l3build.module l3build.tests latex_alternatives lint_off lints.clones.ignore
-    lints.clones.scope lints.comment-marker.markers lints.early.bibliographies
+    lints.abbreviation-space.languages lints.clones.scope lints.comment-marker.markers lints.early.bibliographies
     lints.early.citations lints.early.graphic_extensions lints.early.graphics
     lints.early.inline_verbatim lints.early.inputs lints.early.labels lints.early.packages
-    lints.early.references lints.early.verbatim lints.ellipsis-dots.center lints.links.commands
+    lints.early.references lints.early.verbatim lints.ellipsis-dots.center lints.ignored-request.messages lints.links.commands
     lints.links.doi_commands lints.package-successor.successors lints.quiet-arguments.commands
     lints.sentence-capital.exceptions lints.sentence-capital.languages
     lints.spelled-out-macro.equivalence lints.style-prompt.categories lints.style-prompt.keep

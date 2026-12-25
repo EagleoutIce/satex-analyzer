@@ -40,7 +40,7 @@ pub(crate) fn label_text(analysis: &Analysis, key: &str) -> Option<String> {
 }
 
 /// What each reference set of its label's record, by where the reference stands: the group (0 the number, 1 the
-/// page), and whether it set that alone, with no text of a command's around it. Read off the typeset characters:
+/// page), and whether it set that alone, with no text of a command's around it and not raised as a mark. Read off the typeset characters:
 /// each stands where its token was read, and a record's tokens stand in its `.aux` line. A reference that set
 /// nothing of the record (an empty number) has no entry, nor has one whose characters no rule below assigns.
 pub(crate) fn records_set(analysis: &Analysis) -> HashMap<Span, (usize, bool)> {
@@ -91,7 +91,10 @@ pub(crate) fn records_set(analysis: &Analysis) -> HashMap<Span, (usize, bool)> {
             // and where it had read to is a command's own.
             let ink = |j: &usize| !chars[*j].is_whitespace();
             let around = [(0..i).rev().find(ink), (end..n).find(ink)];
-            runs.entry((key, from)).or_default().push((group, around.into_iter().flatten().all(typed)));
+            // Set smaller than the text it follows, it is a mark (`\footref`), which is a command's own.
+            let size = |j: usize| analysis.font_states.get(text.at[j].font_state as usize)?.size.parse::<f32>().ok();
+            let mark = around[0].and_then(|j| Some(size(i)? < size(j)?)).unwrap_or(false);
+            runs.entry((key, from)).or_default().push((group, !mark && around.into_iter().flatten().all(typed)));
         }
         i = end;
     }
