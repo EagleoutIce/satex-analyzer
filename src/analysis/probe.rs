@@ -179,7 +179,7 @@ pub(crate) fn preempted() -> bool {
 }
 
 /// Whether the probes' findings are whole, nothing having stopped them early. Only then are they cached.
-fn whole(cfg: &Config) -> bool {
+pub(crate) fn whole(cfg: &Config) -> bool {
     !preempted() && !past_run_deadline(cfg) && !stale()
 }
 

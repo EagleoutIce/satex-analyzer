@@ -421,3 +421,31 @@ fn a_name_starts_no_line_of_the_model() {
     let uvl = satex::queries::features::render(&rows, false);
     assert!(uvl.contains("evil") && !uvl.lines().any(|l| l.trim().starts_with("evil")), "{uvl}");
 }
+
+/// Intuition: what a package offers is read off the run that loads it alone, so asking again reads it back, and
+/// editing the package asks its runs anew. Bug pinned: every query made all trial runs again (geometry 7 s twice).
+#[test]
+fn a_model_asked_again_runs_no_package_and_an_edit_runs_it() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("fmodel-kept"));
+    let package = |switch: &str| {
+        let text = format!("\\ProvidesPackage{{fmkept}}\n\\DeclareOption{{{switch}}}{{}}\n\\ProcessOptions\\relax\n");
+        std::fs::write(dir.join("fmkept.sty"), text).expect("the package");
+    };
+    let asked = || {
+        let mut cfg = satex::project::config::Config { record_arguments: true, ..crate::support::discover(&dir) };
+        cfg.cache.dir = Some(dir.join("cache"));
+        crate::support::seed_kernel(&cfg);
+        let source = "\\documentclass{article}\n\\usepackage{fmkept}\n\\begin{document}\n\\end{document}\n";
+        let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+        let rows = satex::queries::features::feature_model(&analysis, &["fmkept".to_string()]).expect("found");
+        let ran = analysis.timings.makes().iter().any(|(what, _)| *what == "feature-model packages run");
+        (serde_json::to_string(&rows).expect("rows"), ran)
+    };
+    package("first");
+    let (first, ran) = asked();
+    assert!(ran, "nothing is kept yet");
+    assert_eq!(asked(), (first.clone(), false), "the same answer from the kept one");
+    package("second");
+    let (edited, ran) = asked();
+    assert!(ran && edited.contains("fmkept/second") && !edited.contains("fmkept/first"), "{edited}");
+}

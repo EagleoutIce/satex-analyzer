@@ -3,12 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 use crate::analysis::machine::{Analysis, Machine, REGISTER_PREFIX};
+use crate::caches::document::Kept;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::Meaning;
+use crate::project::config::Config;
 use crate::queries::interface::{Dialect, Key, effects, fingerprint, interface, stem};
 use crate::queries::query::{Record, place};
 
@@ -42,73 +46,168 @@ pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record
     Ok(out)
 }
 
+/// The file name the run of a package alone goes by.
+const SOURCE: &str = "satex-feature-model.tex";
+
+/// What a package's model says whatever document asks, kept on disk: its records without `value` and
+/// `applied`, each with what those read of the key.
+#[derive(Serialize, Deserialize)]
+struct Offered {
+    /// The steps its runs took off the query's budget.
+    used: u64,
+    features: Vec<Feature>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Feature {
+    record: Record,
+    id: String,
+    /// A load option the load can give, and whether only the load can (`\DeclareOption`).
+    option: bool,
+    declared: bool,
+    code: Option<String>,
+    stores: Vec<String>,
+}
+
+/// [`Offered`] by the run that loads `package` [`Alone`], or as an earlier query kept it: served while the
+/// settings, the installation's trees and every file that run read or looked for are unchanged.
+fn offered(document: &Analysis, package: &str, steps: u64) -> Result<Offered, String> {
+    let asked = Alone::of(document, package).ok_or_else(|| format!("no package or class `{package}` is found"))?;
+    // all the runs are made from, besides the files they read
+    let source = format!(
+        "feature-model {package} {steps} {:?}",
+        (asked.class, &asked.around, &asked.under, asked.cfg.engine, &asked.dir, asked.setup())
+    );
+    let kept = match Kept::find::<String>(&source, &asked.cfg, None) {
+        Ok((text, _)) => match serde_json::from_str(&text) {
+            Ok(offered) => return Ok(offered),
+            Err(_) => None,
+        },
+        Err(kept) => kept,
+    };
+    document.timings.made("feature-model packages run");
+    let run = asked.run();
+    let offered = read_off(&run, stem(package), steps);
+    // a run the clock or a newer text stopped is not what the files give
+    if let Some(kept) = kept
+        && crate::analysis::probe::whole(&asked.cfg)
+    {
+        kept.keep(&run, &serde_json::to_string(&offered).map_err(|e| e.to_string())?);
+    }
+    Ok(offered)
+}
+
 /// The run of a document that loads `package` alone, without options: what a package offers and how its
 /// features act is the package's, the same for every document. `None` where no such file is found.
 ///
 /// A file that uses names it never defines (a beamer theme) is loaded after what defines them, as
 /// `load.expect_detect` does for a file analyzed itself, or under the document's class where that defines them.
-fn alone(document: &Analysis, package: &str) -> Option<Analysis> {
-    let root = stem(package);
-    let load = document.facts.loads.iter().find(|l| stem(&l.name) == root && l.file.is_some());
-    let mut resolver = crate::engine::loader::Resolver::for_project(&document.settings, &document.project);
-    let dir = Machine::base_of(Some(document.main_path()));
-    let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, &dir).is_some();
-    let class = match load.map(|l| l.kind) {
-        Some(kind) => kind == LoadKind::Class,
-        None if package.ends_with(".cls") => true,
-        None => !is(root, LoadKind::Package) && !package.ends_with(".sty"),
-    };
-    if !is(root, if class { LoadKind::Class } else { LoadKind::Package }) {
-        return None;
-    }
-    let mut cfg = document.settings.clone();
-    (cfg.engine, cfg.record_arguments, cfg.trace) = (Some(document.plugins.engine), true, false);
-    cfg.limits.build_runs = 1;
-    let around = match cfg.load.alone.is_empty() {
-        true => "article".to_string(),
-        false => cfg.load.alone.clone(),
-    };
-    let run = |before: &str| {
-        let source = match class {
-            true => format!("{before}\\documentclass{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
-            false => format!("{before}\\usepackage{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
-        };
-        Machine::analyze(&source, Some(&dir.join("satex-feature-model.tex")), &cfg)
-    };
-    let under = |class: &str| format!("\\documentclass{{{class}}}\n");
-    let missing = |a: &Analysis| -> Vec<String> {
-        let undefined = a.facts.expansions.iter().filter(|e| e.meaning.undefined() && e.cds.is_empty());
-        let own = undefined.filter(|e| e.package.is_some_and(|p| stem(a.interner.name(p)) == root));
-        own.map(|e| a.interner.name(e.name).to_string()).collect::<BTreeSet<_>>().into_iter().collect()
-    };
-    let mut best = run(&if class { String::new() } else { under(&around) });
-    let mut names = missing(&best);
-    if names.is_empty() || class {
-        return Some(best);
-    }
-    let own = document.facts.loads.iter().find(|l| l.kind == LoadKind::Class && l.name != around);
-    let mut before: Vec<String> = own.filter(|_| load.is_some()).map(|l| under(&l.name)).into_iter().collect();
-    before.extend(Machine::expected_first(&best, &names).into_iter().map(|name| match is(&name, LoadKind::Class) {
-        true => under(&name),
-        false => format!("{}\\RequirePackage{{{name}}}\n", under(&around)),
-    }));
-    for text in before {
-        let second = run(&text);
-        let left = missing(&second);
-        if left.len() < names.len() {
-            (best, names) = (second, left);
-        }
-    }
-    Some(best)
+struct Alone<'d> {
+    document: &'d Analysis,
+    root: &'d str,
+    class: bool,
+    dir: PathBuf,
+    cfg: Config,
+    /// The class a package is loaded under, and the document's own where it differs.
+    around: String,
+    under: Option<String>,
 }
 
-/// The records of `package`'s model: its keys, internal ones aside, with their [`effects`], from the run that
-/// loads it [`alone`]. Only `value` and `applied` are `document`'s. Its runs take their steps off `steps`.
+impl<'d> Alone<'d> {
+    fn of(document: &'d Analysis, package: &'d str) -> Option<Self> {
+        let root = stem(package);
+        let load = document.facts.loads.iter().find(|l| stem(&l.name) == root && l.file.is_some());
+        let mut resolver = crate::engine::loader::Resolver::for_project(&document.settings, &document.project);
+        let dir = Machine::base_of(Some(document.main_path()));
+        let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, &dir).is_some();
+        let class = match load.map(|l| l.kind) {
+            Some(kind) => kind == LoadKind::Class,
+            None if package.ends_with(".cls") => true,
+            None => !is(root, LoadKind::Package) && !package.ends_with(".sty"),
+        };
+        if !is(root, if class { LoadKind::Class } else { LoadKind::Package }) {
+            return None;
+        }
+        let mut cfg = document.settings.clone();
+        (cfg.engine, cfg.record_arguments, cfg.trace) = (Some(document.plugins.engine), true, false);
+        cfg.limits.build_runs = 1;
+        let around = match cfg.load.alone.is_empty() {
+            true => "article".to_string(),
+            false => cfg.load.alone.clone(),
+        };
+        let own = document.facts.loads.iter().find(|l| l.kind == LoadKind::Class && l.name != around);
+        let under = own.filter(|_| load.is_some()).map(|l| l.name.clone());
+        Some(Alone { document, root, class, dir, cfg, around, under })
+    }
+
+    /// What the project around the run holds for it.
+    fn setup(&self) -> u64 {
+        let found = Machine::discovered(&self.cfg, &self.dir);
+        crate::analysis::machine::setup_key(&self.cfg, "", &self.dir.join(SOURCE), &found)
+    }
+
+    fn run(&self) -> Analysis {
+        let Alone { root, class, ref dir, ref cfg, ref around, ref under, document, .. } = *self;
+        let mut resolver = crate::engine::loader::Resolver::for_project(&document.settings, &document.project);
+        let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, dir).is_some();
+        let run = |before: &str| {
+            let source = match class {
+                true => format!("{before}\\documentclass{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
+                false => format!("{before}\\usepackage{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
+            };
+            Machine::analyze(&source, Some(&dir.join(SOURCE)), cfg)
+        };
+        let of = |class: &str| format!("\\documentclass{{{class}}}\n");
+        let missing = |a: &Analysis| -> Vec<String> {
+            let undefined = a.facts.expansions.iter().filter(|e| e.meaning.undefined() && e.cds.is_empty());
+            let own = undefined.filter(|e| e.package.is_some_and(|p| stem(a.interner.name(p)) == root));
+            own.map(|e| a.interner.name(e.name).to_string()).collect::<BTreeSet<_>>().into_iter().collect()
+        };
+        let mut best = run(&if class { String::new() } else { of(around) });
+        let mut names = missing(&best);
+        if names.is_empty() || class {
+            return best;
+        }
+        let mut before: Vec<String> = under.iter().map(|c| of(c)).collect();
+        before.extend(Machine::expected_first(&best, &names).into_iter().map(|name| {
+            match is(&name, LoadKind::Class) {
+                true => of(&name),
+                false => format!("{}\\RequirePackage{{{name}}}\n", of(around)),
+            }
+        }));
+        for text in before {
+            let second = run(&text);
+            let left = missing(&second);
+            if left.len() < names.len() {
+                (best, names) = (second, left);
+            }
+        }
+        best
+    }
+}
+
+/// The records of `package`'s model: what it [`offered`], with the `value` and `applied` of `document`.
+/// Its runs take their steps off `steps`.
 fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Record>, String> {
-    let run = alone(document, package).ok_or_else(|| format!("no package or class `{package}` is found"))?;
-    let (analysis, package) = (&run, stem(package));
+    let Offered { used, features } = offered(document, package, *steps)?;
+    *steps -= used;
+    let package = stem(package);
+    let used = document.facts.loads.iter().find(|l| stem(&l.name) == package && l.file.is_some());
+    let records = features.into_iter().map(|mut feature| {
+        let mut record = std::mem::take(&mut feature.record);
+        record.insert("value".into(), json!(used.map_or_else(Vec::new, |_| held(document, &feature.stores))));
+        record.insert("applied".into(), json!(applied(document, package, &feature)));
+        record
+    });
+    Ok(records.collect())
+}
+
+/// What the run `analysis` that loads `package` [`Alone`] says of its keys, internal ones aside, with their
+/// [`effects`], in at most `steps` steps.
+fn read_off(analysis: &Analysis, package: &str, mut steps: u64) -> Offered {
+    let all = steps;
     let keys: Vec<Key> = interface(analysis, package).into_iter().filter(|k| !k.internal).collect();
-    let effects = effects(analysis, package, &keys, steps);
+    let effects = effects(analysis, package, &keys, &mut steps);
     // A switch's two values stand below it only where setting it to `false` does more than undo `true`.
     let by_id: BTreeMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
     let acts = |i: usize| {
@@ -132,8 +231,7 @@ fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Reco
         let of = |&j: &usize| if shown.contains(&j) { keys[j].id.clone() } else { keys[j].parent.clone() };
         json!(set.iter().map(of).collect::<BTreeSet<_>>())
     };
-    let used = document.facts.loads.iter().find(|l| stem(&l.name) == package && l.file.is_some());
-    let mut records = Vec::new();
+    let mut features = Vec::new();
     for (i, key) in keys.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
         let mut record = place(analysis, key.span);
         let taken = |c: &&String| by_id.get(format!("{}/{c}", key.id).as_str()).is_none_or(|&v| !wrong(v));
@@ -176,12 +274,17 @@ fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Reco
         if !said.is_empty() {
             record.insert("note".into(), json!(said.join(", ")));
         }
-        record.insert("value".into(), json!(used.map_or_else(Vec::new, |_| held(document, &effects.stores[i]))));
-        record.insert("applied".into(), json!(applied(document, analysis, package, key)));
         record.insert("may".into(), json!(key.may));
-        records.push(record);
+        features.push(Feature {
+            record,
+            id: key.id.clone(),
+            option: key.kind == "option",
+            declared: key.dialect == Dialect::Option,
+            code: key.code.map(|c| analysis.interner.name(c).to_string()),
+            stores: effects.stores[i].clone(),
+        });
     }
-    Ok(records)
+    Offered { used: all - steps, features }
 }
 
 /// `\name=value` for each of `names` as `document` leaves it.
@@ -204,19 +307,19 @@ fn held(document: &Analysis, names: &[String]) -> Vec<String> {
 
 /// The places `document` sets `key`: the load that gave the option, and each call outside the package's own
 /// files that ran its code.
-fn applied(document: &Analysis, run: &Analysis, package: &str, key: &Key) -> Vec<Json> {
-    let option = key.id.strip_prefix(&format!("{package}/")).filter(|_| key.kind == "option");
+fn applied(document: &Analysis, package: &str, key: &Feature) -> Vec<Json> {
+    let option = key.id.strip_prefix(&format!("{package}/")).filter(|_| key.option);
     let loads = (document.facts.loads.iter()).filter(|l| {
         // a class's options are global: every package that declares one takes it (clsguide § 4.4)
-        stem(&l.name) == package || l.kind == LoadKind::Class && key.dialect == Dialect::Option
+        stem(&l.name) == package || l.kind == LoadKind::Class && key.declared
     });
     let given = loads.filter(|l| {
         l.options.iter().any(|o| option.is_some_and(|name| o.split('=').next().is_some_and(|o| o.trim() == name)))
     });
     let mut places: Vec<_> = given.map(|l| l.call.unwrap_or(l.span)).collect();
-    let code = key.code.and_then(|c| document.interner.lookup(run.interner.name(c)));
+    let code = key.code.as_ref().and_then(|c| document.interner.lookup(c));
     let own = document.facts.loads.iter().find(|l| stem(&l.name) == package).and_then(|l| l.file);
-    let calls = document.facts.expansions.iter().filter(|e| Some(e.name) == code && key.dialect != Dialect::Option);
+    let calls = document.facts.expansions.iter().filter(|e| Some(e.name) == code && !key.declared);
     places.extend(calls.map(|e| e.span).filter(|s| document.project_file(s.file) && own != Some(s.file)));
     let mut seen = BTreeSet::new();
     places.retain(|s| seen.insert((s.file, s.line, s.col)));
