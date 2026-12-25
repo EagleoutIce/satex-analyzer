@@ -271,7 +271,7 @@ fn numbered(report: &mut Report) {
             // one space behind `\item`, whatever stood behind the label: `\ignorespaces` skipped that
             let rest = after.trim_start_matches([' ', '\t']);
             let gap = if rest.is_empty() || rest.starts_with(['\n', '\r']) { "" } else { " " };
-            let end = Pos::new(end.line, end.col + after.len() - rest.len());
+            let end = Pos::new(end.line, end.col + (after.len() - rest.len()) as u32);
             edits.push(Edit { path: path.clone(), start: *start, end, replacement: gap.into() });
         }
         let mut applicability = Applicability::Safe;
