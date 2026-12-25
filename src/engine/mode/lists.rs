@@ -67,23 +67,23 @@ impl Machine<'_> {
     }
 
     /// tex.web §§ 655, 796, 889: `what` leaves the line or the cell it is in and follows it on the outer list.
-    pub(super) fn moves_out(&mut self, what: u8) {
+    pub(super) fn moves_out(&mut self, last: Last) {
         if self.env.in_alignment() && self.tpl_int("incell") == 1 {
-            let what = i64::from(what).max(self.tpl_int("moved"));
+            let what = last.adjusted().max(self.tpl_int("moved"));
             self.tpl_set("moved", Value::Int(what));
         }
         if let Some(n) = &mut *self.natural
             && !self.mode.within(Modes::ANY_VERTICAL)
         {
-            n.para.moved = n.para.moved.max(what);
+            n.para.moved = Last::moved(n.para.moved, Some(last));
         }
     }
 
     /// Adds an item to the current list (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
     pub(crate) fn append_item(&mut self, item: Item) {
         match item {
-            Item::Mark(_) | Item::Node(INS) => self.moves_out(NODES),
-            Item::Unknown => self.moves_out(ANYTHING),
+            Item::Mark(_) | Item::Node(INS) => self.moves_out(Last::Other),
+            Item::Unknown => self.moves_out(Last::UNKNOWN),
             _ => {}
         }
         match item {
@@ -157,13 +157,14 @@ impl Machine<'_> {
         // Glue, kerns, penalties, marks, whatsits and a box's contents do not.
         match item {
             Item::Rule { .. } if self.mode == Modes::VERTICAL => self.set_engine("page.rule", Value::Int(1), true),
-            Item::Box(_) | Item::Rule { .. } | Item::Unknown => self.touch_page(),
+            Item::Box(_) | Item::Rule { .. } => self.touch_page(true),
+            Item::Unknown => self.touch_page(false),
             _ => {}
         }
         self.end_word();
         let Some(mut n) = *self.natural else { return };
         if matches!(item, Item::Zero) && !self.mode.within(Modes::ANY_VERTICAL) {
-            n.para.moved = n.para.moved.max(NODES);
+            n.para.moved = Last::moved(n.para.moved, Some(Last::Other));
         }
         // A whatsit in inline math has no size (tex.web § 730).
         if matches!(item, Item::Zero | Item::Mark(_) | Item::Node(_)) && self.mode.within(Modes::ANY_MATH) {
@@ -403,6 +404,9 @@ impl Machine<'_> {
                 n.para.awkward = true;
                 // Material satex did not follow may have set it.
                 n.space_factor = None;
+                if self.mode == Modes::INTERNAL_VERTICAL {
+                    n.forced.append(&Breaks::any(), n.boxed_since_break());
+                }
                 n.tail = [Last::UNKNOWN; TAIL];
             }
         }
@@ -522,7 +526,7 @@ impl Machine<'_> {
                 // Recorded items without a whatsit hold nothing that moves out (§ 655).
                 use crate::engine::linebreak::Kp;
                 if (list.as_ref()).is_none_or(|(l, _)| l.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..)))) {
-                    self.moves_out(ANYTHING);
+                    self.moves_out(Last::UNKNOWN);
                 }
                 let mut items = self.natural.and_then(|n| n.para.items);
                 self.append_item(Item::Box([first.unwrap_or(Dim::ANY), h, d]));
@@ -751,7 +755,7 @@ impl Machine<'_> {
         self.spaces_followed();
         *self.material |= MATERIAL | BOXED;
         // Lines a paragraph breaks into are boxes: a character outside a box reaches the page.
-        self.touch_page();
+        self.touch_page(true);
         if self.natural.is_none() {
             return;
         }

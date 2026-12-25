@@ -57,7 +57,8 @@ impl Machine<'_> {
                 let line = self.box_line(n);
                 let calm = self.box_calm(n);
                 let list = n.and_then(|k| crate::engine::linebreak::vlist(self.box_fact_slot(k, "vl")));
-                let held = self.natural.map(|m| m.held.saturating_add(self.box_held(n)));
+                let held = self.natural.map(|m| m.held.saturating_add(self.box_held(n)[0]));
+                let boxes = self.box_held(n)[1];
                 let row = n
                     .and_then(|k| Row::of(&self.box_fact(k, "row")))
                     .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
@@ -107,7 +108,7 @@ impl Machine<'_> {
                         n.first = First::of(h);
                         n.emptied();
                         n.tail[0] = Last::Box;
-                        n.held = 1;
+                        (n.held, n.boxes) = (1, 1);
                         n.line = line;
                         *self.material = MATERIAL | BOXED;
                     }
@@ -153,10 +154,17 @@ impl Machine<'_> {
                     {
                         n.unpacked(&base, items);
                     }
-                    if self.mode == Modes::INTERNAL_VERTICAL
+                    if self.mode.within(Modes::ANY_VERTICAL)
                         && let Some(n) = &mut *self.natural
                     {
-                        n.forced.append(&forced, boxed);
+                        n.boxes = base.map_or(0, |n| n.boxes).saturating_add(boxes);
+                        if self.mode == Modes::VERTICAL {
+                            // § 1000: its boxes start the page.
+                            self.freeze_page(boxes > 0);
+                        } else {
+                            n.forced = base.map_or(n.forced, |n| n.forced);
+                            n.forced.append(&forced, boxed);
+                        }
                     }
                     // An alignment row onto an empty list: its items are the list.
                     if let (Some(row), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut *self.natural) {
@@ -224,7 +232,18 @@ impl Machine<'_> {
                 self.append_item(Item::Unknown);
             }
             Material::Break => self.append_break(span),
-            Material::Rows { boxed } => self.append_item(if boxed { Item::Unknown } else { Item::Mark(None) }),
+            Material::Rows { boxed: false, .. } => self.append_item(Item::Mark(None)),
+            // tex.web §§ 888, 1110: a moved list gets no interline glue and leaves `\prevdepth` as it was.
+            Material::Rows { sized, .. } => {
+                let before = self.natural.as_mut().and_then(|n| n.prev_depth.take());
+                self.append_item(Item::Box([if sized { Dim::exact(0) } else { Dim::ANY }; 3]));
+                if let Some(n) = &mut *self.natural {
+                    n.prev_depth = before;
+                    if sized {
+                        n.tail[0] = Last::VBox;
+                    }
+                }
+            }
             // LuaTeX sets ligatures and then kerns over a whole word's nodes: a boundary in it
             // stops the first, not the second.
             Material::NoBoundary | Material::Boundary { .. } if self.out.plugins.engine.has_luatex() => {
@@ -1120,7 +1139,7 @@ impl Machine<'_> {
                 let shape = shape.filter(|_| self.tpl_int("spanned") == 0);
                 let row = match (self.tpl_int("moved"), u16::try_from(self.tpl_int("col") + 1)) {
                     (0, Ok(cols)) => Last::HBox(Some(Row { cols, shape })),
-                    (moved, _) => Last::Other.followed_by(u8::try_from(moved).unwrap_or(ANYTHING)),
+                    (moved, _) => Last::Other.followed_by(Last::of_moved(moved)),
                 };
                 if let Some(n) = &mut nest.natural {
                     n.boxed(false, [None, Some(h), Some(d)], skips);
@@ -1387,10 +1406,14 @@ impl Machine<'_> {
                                             if kept == Some(0) { Dim::exact(0) } else { n.wide.join(Dim::exact(0)) };
                                         (n.wide, n.line) = (wide, None);
                                         (n.held, n.solid) = (n.held.saturating_sub(1), n.solid.saturating_sub(1));
+                                        n.boxes = n.boxes.saturating_sub(1);
                                         n.undo.copy_within(1.., 0);
                                         n.undo[TAIL - 1] = None;
                                     }
-                                    None => *n = Natural { held: n.held.saturating_sub(1), ..Natural::any() },
+                                    None => {
+                                        let (held, boxes) = (n.held.saturating_sub(1), n.boxes.saturating_sub(1));
+                                        *n = Natural { held, boxes, forced: n.forced, ..Natural::any() }
+                                    }
                                 }
                                 n.para.items = kept;
                             }
@@ -1495,16 +1518,18 @@ impl Machine<'_> {
                         self.set_box_dims(n, dims.map(Dim::exact));
                         self.set_box_natural(n, first(&rest), [dims[1], dims[2]].map(Dim::exact));
                         self.set_box_slot(n, "vl", crate::engine::linebreak::list_value(value(&rest)));
+                        self.set_box_list(n, &rest);
                     }
                     self.fetched.clear();
                     let [w, x, d] = crate::engine::linebreak::vpack(&head, m);
                     self.set_badness(Some(self.pack_badness(&head, x, h)));
                     self.box_end(context, BoxState::VBox, [w, h, d].map(Dim::exact));
-                    self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0, Breaks::default()));
+                    self.carry_last(context, ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default()));
                     if let BoxContext::Set { register, .. } = context {
                         let [_, x, d] = crate::engine::linebreak::vpack(&head, crate::engine::value::MAX_DIMEN);
                         self.set_box_natural(register, first(&head), [x, d].map(Dim::exact));
                         self.set_box_slot(register, "vl", crate::engine::linebreak::list_value(value(&head)));
+                        self.set_box_list(register, &head);
                         // § 970: a part of whatsits and marks alone holds no box.
                         if head.iter().all(|k| {
                             matches!(k, crate::engine::linebreak::Kp::Whatsit | crate::engine::linebreak::Kp::Mark(..))
@@ -1573,10 +1598,12 @@ impl Machine<'_> {
                     }
                     return;
                 }
+                let breaks = self.box_breaks(n).rest();
                 self.box_changed(n, BoxState::Unknown);
                 if calm {
                     self.set_box_calm(n);
                 }
+                self.set_box_breaks(n, &breaks);
                 self.fetched.clear();
                 self.set_badness(None);
                 // tex.web § 977: what is left keeps part of the material and
@@ -1593,7 +1620,7 @@ impl Machine<'_> {
                 let state = if real == Some(BoxState::VBox) { BoxState::VBox } else { state };
                 self.box_end(context, state, [Dim::ANY, ht, dp]);
                 // § 973: `vert_break` stops at the first forced break.
-                return self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0, Breaks::default()));
+                return self.carry_last(context, ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default()));
             }
             BoxCmd::HBox => {
                 // A box appended to a vertical list may take `\vadjust`

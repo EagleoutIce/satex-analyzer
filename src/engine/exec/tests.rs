@@ -596,7 +596,7 @@ impl Machine<'_> {
                 // § 421: an output routine reads the page that fired it.
                 if self.output_active() {
                     let sym = self.engine_sym(&format!("page.out.{}", self.name(named)));
-                    return Some(self.env.value(sym)).filter(|v| *v != Value::Unknown);
+                    return self.env.get(sym).map(|b| b.value.clone()).filter(|v| *v != Value::Unknown);
                 }
                 if self.page_empty() {
                     return None;

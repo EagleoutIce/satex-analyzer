@@ -288,14 +288,20 @@ impl Machine<'_> {
         // tex.web § 1100: what the output routine left on its list goes back onto the page, ahead of what waits.
         if nest.code == Some(group::OUTPUT) {
             use crate::engine::linebreak::Kp;
-            // what it left with a forced break in it, or behind one that waits, goes item by item
+            // a recorded list goes item by item
             let list = natural.and_then(|o| o.para.items).map(|id| self.vlist_of(id));
             let waits = self.list_slot("output.back").filter(|w| !w.0.is_empty());
-            let list =
-                list.filter(|l| waits.is_some() || l.0.iter().any(|k| matches!(k, Kp::Penalty(..=EJECT_PENALTY))));
-            self.page_touched |= list.is_none() && material & BOXED != 0;
+            // A list not recorded goes as a whole, but its breaks are read again.
+            let mut breaks = match natural {
+                _ if list.is_some() => Breaks::default(),
+                Some(left) => left.list_breaks(false),
+                None if material & BREAKS != 0 => Breaks::any(),
+                None => Breaks::default(),
+            };
+            let sure = self.page_touched || natural.is_some_and(|left| left.boxes > 0);
+            self.page_touched |= list.is_none() && breaks.is_empty() && material & BOXED != 0;
             if self.page_touched {
-                self.freeze_page();
+                self.freeze_page(sure);
             }
             // the boxes it put on its list (a here-float's `\box\@currbox`) reach the page with it:
             // no box encloses an output routine
@@ -324,7 +330,18 @@ impl Machine<'_> {
                     let list = vlist_cat(list, Some(broke));
                     self.page_resumes(vlist_cat(list, waits), span)
                 }
+                None if !breaks.is_empty() => {
+                    if let Some((items, _)) = waits {
+                        breaks.append(&Breaks::of_list(&items), None);
+                        self.set_list_slot("output.back", Some(Default::default()));
+                    }
+                    let again = self.fixed_engine_int("output.again").unwrap_or(0);
+                    self.set_engine("output.again", Value::Int(again + 1), true);
+                    self.moved_onto_page();
+                    self.replay_forced(&breaks, false);
+                }
                 None => {
+                    self.clear_engine("output.again");
                     if material != 0 {
                         let along = natural.map_or(Dim::ANY, |o| o.along);
                         self.set_page_length(self.page_length().extended_by(along));
@@ -457,8 +474,8 @@ impl Machine<'_> {
                 let v = crate::engine::linebreak::list_value(Some(self.vlist_of(id)));
                 self.set_box_slot(register, "vl", v);
             }
-            if kind == BoxState::VBox && n.held > 0 {
-                self.set_box_slot(register, "held", Value::Int(n.held.into()));
+            if kind == BoxState::VBox {
+                self.set_box_held(register, [n.held, n.boxes]);
             }
             // A naturally packed vbox of one line or nothing: what
             // `\vsplit` and `\unvbox` find in it.
@@ -505,7 +522,7 @@ impl Machine<'_> {
             self.append_item(Item::Box(dims));
             self.box_tail(kind);
             if nest.code == Some(group::ADJUSTED_HBOX)
-                && n.para.moved != 0
+                && n.para.moved.is_some()
                 && let Some(outer) = &mut *self.natural
             {
                 outer.tail[0] = outer.tail[0].followed_by(n.para.moved);
@@ -545,7 +562,7 @@ impl Machine<'_> {
             // before glue (§§ 147, 866).
             self.append_item(Item::Node(if nest.part == 1 { ADJUST } else { INS }));
             match nest.part {
-                1 => self.moves_out(natural.map_or(ANYTHING, |m| m.tail[0].adjusted())),
+                1 => self.moves_out(natural.map_or(Last::UNKNOWN, |m| m.tail[0].behind_line())),
                 _ => self.insert_ends(natural),
             }
             // tex.web § 889: `\vadjust` material follows the line, as wide
@@ -583,9 +600,9 @@ impl Machine<'_> {
             match nest.part {
                 // § 1200: the display, and the lines before it, go onto the list around the paragraph.
                 DISPLAY => {
-                    self.touch_page();
+                    self.touch_page(true);
                     if self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL {
-                        self.freeze_page();
+                        self.freeze_page(true);
                     }
                 }
                 EQNO | LEQNO => {

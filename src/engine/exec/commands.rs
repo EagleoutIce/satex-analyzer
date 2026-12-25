@@ -78,7 +78,10 @@ impl Machine<'_> {
                 ) => crate::engine::mode::MATERIAL,
                 // tex.web §§ 1075, 1100: `\shipout` adds nothing, and an insertion is no box (§ 1000).
                 Primitive::Mode(crate::engine::builtins::ModeCmd::ShipOut) => 0,
-                Primitive::Mode(crate::engine::builtins::ModeCmd::Insert { .. }) => crate::engine::mode::MATERIAL,
+                // What a `\noalign` holds counts itself (§ 785).
+                Primitive::Mode(
+                    crate::engine::builtins::ModeCmd::Insert { .. } | crate::engine::builtins::ModeCmd::NoAlign,
+                ) => crate::engine::mode::MATERIAL,
                 _ => crate::engine::mode::MATERIAL | crate::engine::mode::BOXED,
             };
             self.natural_before(p, by, span);

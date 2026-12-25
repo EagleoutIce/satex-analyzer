@@ -476,13 +476,15 @@ pub struct Para {
     /// (tex.web § 1091); `None` where not followed.
     #[serde(default)]
     vlist: Option<u32>,
+    /// Its first line would be the box after the list's last forced break: none comes where it ends empty (§ 1096).
+    #[serde(default)]
+    led: bool,
     /// A box or rule wider than the lines: that finding covers its overfull line.
     #[serde(default)]
     pub(crate) wide: bool,
-    /// What may follow the last line, which is then no tail (tex.web § 655): 0 nothing, else the largest of [`NODES`],
-    /// [`PENALTIES`] and [`ANYTHING`].
+    /// What may follow the last line, which is then no tail (tex.web § 655).
     #[serde(default)]
-    moved: u8,
+    moved: Option<Last>,
     /// What its words are hyphenated by ([`Machine::hyph_state`]), read where it began (tex.web §§ 1091, 1200). `None`
     /// where that is not known or a word was set in another language: then each may break anywhere.
     #[serde(default)]
@@ -518,8 +520,9 @@ impl Para {
             fresh: self.fresh && other.fresh,
             items: if self.items == other.items { self.items } else { None },
             vlist: if self.vlist == other.vlist { self.vlist } else { None },
+            led: self.led || other.led,
             wide: self.wide || other.wide,
-            moved: self.moved.max(other.moved),
+            moved: Last::moved(self.moved, other.moved),
             language: self.language.filter(|_| self.language == other.language),
             fit: if self.fit == other.fit { self.fit } else { crate::engine::linebreak::UNFIT },
             // One side not topped: the first box's own height or more.
@@ -740,6 +743,9 @@ pub struct Natural {
     pub row: Option<Sym>,
     /// Items the list holds at least: they leave only from its end (tex.web §§ 1080, 1105). Followed on internal vertical lists.
     pub held: u8,
+    /// Boxes and rules a vertical list holds at least, on the page since its last break ([`Machine::page_holds`]).
+    #[serde(default)]
+    pub boxes: u8,
     /// The font and character of the word being set that ligatures and kerns with the next, not yet counted (tex.web § 1034 `cur_l`).
     pub pending: Option<(u32, u32)>,
     /// A native word's advances and kerns so far, in font units, and whether loose glyphs went onto `along`: XeTeX rounds the word's width once, at its end (`native_word_node`).
@@ -792,9 +798,9 @@ pub struct Natural {
     /// In inline math: the list may hold a fraction (tex.web § 1181
     /// `incompleat_noad`).
     pub fraction: bool,
-    /// In inline math: the numerator of the fraction in a group, its size in its style, and
+    /// In inline math: the numerator of the fraction in a group, its size, the fraction's style (and if display), and
     /// whether a rule parts it (`\over`) or none (`\atop`) (tex.web §§ 743-748).
-    pub numerator: Option<([Scaled; 3], bool, u8)>,
+    pub numerator: Option<([Scaled; 3], bool, (u8, bool))>,
     /// In inline math: the characters the list holds since it began, replayed in another
     /// style for a fraction's parts.
     pub atoms: Atoms,
@@ -1059,6 +1065,7 @@ impl Natural {
             first: First::default(),
             prior: false,
             held: n.held.min(TAIL as u8 + 1),
+            boxes: 0,
             undo: Default::default(),
             solid: 0,
             line: None,
@@ -1148,7 +1155,7 @@ impl Natural {
     /// The list is empty again.
     fn emptied(&mut self) {
         self.tail = [Last::Empty; TAIL];
-        self.held = 0;
+        (self.held, self.boxes) = (0, 0);
         self.below = None;
         self.row = None;
     }
@@ -1250,6 +1257,7 @@ impl Natural {
                 self.wide = self.wide.max(w);
             }
             self.first.take(h);
+            self.boxes = self.boxes.saturating_add(1);
             self.prior = true;
             self.prev_depth = Some(d.unwrap_or(Dim::ANY));
         }
@@ -1259,8 +1267,9 @@ impl Natural {
     /// length it could have added widens, so the size is never
     /// under-approximated.
     fn widen(&mut self, horizontal: bool) {
-        let prior = self.prior;
+        let (prior, boxes) = (self.prior, self.boxes);
         self.boxed(horizontal, [Some(Dim::ANY); 3], None);
+        self.boxes = boxes;
         // What was not followed may be nothing: a paragraph may still be
         // empty.
         if horizontal {
@@ -1344,6 +1353,7 @@ impl Natural {
             below: if self.below == other.below { self.below } else { None },
             row: if self.row == other.row { self.row } else { None },
             held: self.held.min(other.held),
+            boxes: self.boxes.min(other.boxes),
             pending: self.pending,
             word: self.word,
             space_factor: if self.space_factor == other.space_factor { self.space_factor } else { None },
@@ -1477,11 +1487,11 @@ pub enum Last {
 }
 
 /// Marks, insertions or boxes may follow the line, row or box: `\lastskip` and its like read zero.
-const NODES: u8 = 1;
+const NODES: i64 = 1;
 /// The material of a `\vadjust` may, and end in a penalty (a float's).
-const PENALTIES: u8 = 2;
+const PENALTIES: i64 = 2;
 /// It may end in anything.
-const ANYTHING: u8 = 3;
+const ANYTHING: i64 = 3;
 
 /// An alignment row, or what is left of it from its start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -1594,17 +1604,35 @@ impl Last {
     }
 
     /// The tail this box leaves where `moved` ([`Para::moved`]) may follow it.
-    fn followed_by(self, moved: u8) -> Last {
-        match moved {
-            0 => self,
+    fn followed_by(self, moved: Option<Last>) -> Last {
+        moved.map_or(self, |last| Last::Other.merge(last))
+    }
+
+    /// The end of either of two pieces of moved material.
+    fn moved(a: Option<Last>, b: Option<Last>) -> Option<Last> {
+        a.zip(b).map(|(a, b)| a.merge(b)).or(a).or(b)
+    }
+
+    /// What a cell's code ([`Last::adjusted`]) says of the material moved out of it.
+    fn of_moved(code: i64) -> Option<Last> {
+        match code {
+            0 => None,
+            NODES => Some(Last::Other),
+            PENALTIES => Some(Last::Unknown(Reads { penalty: None, ..Last::Other.reads() })),
+            _ => Some(Last::UNKNOWN),
+        }
+    }
+
+    /// The last item of `\vadjust` material, behind its line: a node only its size is read of is any other.
+    fn behind_line(self) -> Last {
+        match self.adjusted() {
             NODES => Last::Other,
-            PENALTIES => Last::Unknown(Reads { penalty: None, ..Last::Other.reads() }),
-            _ => Last::UNKNOWN,
+            _ => self,
         }
     }
 
     /// What of `\vadjust` material with this tail follows the line.
-    fn adjusted(self) -> u8 {
+    fn adjusted(self) -> i64 {
         match self {
             Last::Glue(..) | Last::Kern(_) | Last::Unknown(_) => ANYTHING,
             Last::Penalty(_) => PENALTIES,
@@ -1706,9 +1734,9 @@ pub(crate) const BREAKS: u8 = 4;
 
 /// What a box register records beside its state and size: one record value per register, so
 /// a box is one write and one read, not one per fact. Each field is reset when the register changes.
-const FACTS: [&str; 25] = [
+const FACTS: [&str; 26] = [
     "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh", "nd", "node", "vl",
-    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr", "brk",
+    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr", "brk", "boxes",
 ];
 /// Where fact `which` lies in the record: by the text's address first, as callers name facts by literals.
 fn fact_index(which: &str) -> usize {
@@ -1796,6 +1824,38 @@ pub struct Forced {
     reps: u16,
     half: bool,
     may: May,
+    #[serde(default)]
+    way: Way,
+}
+
+/// Where a list may have ended in one of several ways (paths joined, [`Breaks::join`]): which of them the run is part
+/// of. A way with no run has no breaks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Way {
+    index: u8,
+    /// How many ways there are, 0 for a run on every one.
+    of: u8,
+    /// The first run of its group of ways.
+    first: bool,
+}
+
+impl Way {
+    const NONE: Way = Way { index: 0, of: 0, first: false };
+}
+
+/// Whether `way` may be all of `part` and no more.
+fn covers(way: &[Forced], part: &[Forced]) -> bool {
+    if let [any] = way
+        && any.may == May::BePart
+        && part.iter().map(|r| r.count()).sum::<usize>() <= any.count()
+    {
+        return true;
+    }
+    let mut rest = part.iter().peekable();
+    way.iter().all(|run| {
+        let met = rest.next_if(|r| Forced { may: run.may, ..**r } == *run && r.may <= run.may).is_some();
+        met || run.may != May::Is
+    }) && rest.next().is_none()
 }
 
 /// Whether a run of forced breaks is there.
@@ -1803,7 +1863,7 @@ pub struct Forced {
 enum May {
     #[default]
     Is,
-    /// Not on every path ([`Breaks::join`]), or its penalty may force nothing.
+    /// Not on every path, or its penalty may force nothing.
     Be,
     /// Any part of it: each break, the box before each, and one after the last.
     BePart,
@@ -1817,12 +1877,17 @@ impl Forced {
     const ANY: Forced = Forced::up_to(u16::MAX);
 
     const fn one(x: (Option<i32>, bool)) -> Forced {
-        Forced { unit: [x; 2], two: false, reps: 1, half: false, may: May::Is }
+        Forced { unit: [x; 2], two: false, reps: 1, half: false, may: May::Is, way: Way::NONE }
     }
 
     /// At most `reps` breaks, nothing known of them.
     const fn up_to(reps: u16) -> Forced {
-        Forced { unit: [(None, true); 2], two: false, reps, half: false, may: May::BePart }
+        Forced { unit: [(None, true); 2], two: false, reps, half: false, may: May::BePart, way: Way::NONE }
+    }
+
+    /// Any part of `self` and `before`.
+    fn or_less(self, before: Forced) -> Forced {
+        Forced::up_to(u16::try_from(self.count() + before.count()).unwrap_or(u16::MAX))
     }
 
     /// Whether it is the box after a break, and no break.
@@ -1833,7 +1898,7 @@ impl Forced {
     /// Appends `x` when it continues the run.
     fn take(&mut self, x: (Option<i32>, bool)) -> bool {
         match (self.two, self.half) {
-            _ if self.may != May::Is || self.is_box() || self.reps == u16::MAX => return false,
+            _ if self.may != May::Is || self.way.of > 0 || self.is_box() || self.reps == u16::MAX => return false,
             (false, _) if x == self.unit[0] => self.reps += 1,
             (false, _) if self.reps == 1 => (self.unit[1], self.two) = (x, true),
             (true, false) if x == self.unit[0] => self.half = true,
@@ -1866,11 +1931,47 @@ impl Breaks {
         self.0.iter().rposition(Option::is_some)
     }
 
+    /// Nothing known of them.
+    fn any() -> Breaks {
+        let mut breaks = Breaks::default();
+        breaks.push(Forced::ANY);
+        breaks
+    }
+
+    /// What a `\vsplit` may leave of them (§ 977).
+    fn rest(&self) -> Breaks {
+        let mut breaks = Breaks::default();
+        match self.runs().fold(0, |k: usize, run| k.saturating_add(run.count())) {
+            0 => {}
+            k => breaks.push(Forced::up_to(u16::try_from(k).unwrap_or(u16::MAX))),
+        }
+        breaks
+    }
+
+    /// Those of a recorded list, with the box after the last one.
+    fn of_list(items: &[crate::engine::linebreak::Kp]) -> Breaks {
+        use crate::engine::linebreak::Kp;
+        let (mut breaks, mut boxed) = (Breaks::default(), false);
+        for k in items {
+            match *k {
+                Kp::Box { .. } => boxed = true,
+                Kp::Penalty(p @ ..=EJECT_PENALTY) => {
+                    breaks.force(i32::try_from(p).ok(), Some(std::mem::take(&mut boxed)))
+                }
+                _ => {}
+            }
+        }
+        if boxed {
+            breaks.box_follows();
+        }
+        breaks
+    }
+
     /// Whether a box came after the last break.
     fn end_boxed(&self) -> Option<bool> {
         match self.runs().last() {
             Some(Forced::BOX) => Some(true),
-            Some(run) if run.may != May::Is => None,
+            Some(run) if run.may != May::Is || run.way.of > 0 => None,
             _ => Some(false),
         }
     }
@@ -1881,8 +1982,7 @@ impl Breaks {
         match self.last().and_then(|i| self.0[i]) {
             Some(Forced::ANY) => {}
             Some(last) if i == FORCED => {
-                let both = u16::try_from(last.count() + run.count()).unwrap_or(u16::MAX);
-                self.0[FORCED - 1] = Some(Forced::up_to(both));
+                self.0[FORCED - 1] = Some(run.or_less(last));
             }
             _ => self.0[i] = Some(run),
         }
@@ -1914,7 +2014,7 @@ impl Breaks {
         match (boxed, self.last().and_then(|i| self.0[i])) {
             (Some(false), _) | (_, Some(Forced::BOX)) => {}
             (Some(true), _) => self.push(Forced::BOX),
-            (None, Some(last)) if last.is_box() => {}
+            (None, Some(last)) if last.is_box() && last.way.of == 0 => {}
             (None, _) => self.push(Forced { may: May::Be, ..Forced::BOX }),
         }
     }
@@ -1926,6 +2026,13 @@ impl Breaks {
         }
     }
 
+    /// The box last put after the breaks is not there, or may not be (`maybe`).
+    fn box_missing(&mut self, maybe: bool) {
+        if let Some(i) = self.last().filter(|&i| self.0[i] == Some(Forced::BOX)) {
+            self.0[i] = maybe.then_some(Forced { may: May::Be, ..Forced::BOX });
+        }
+    }
+
     /// `more` go behind these, `boxed` where a box stood here since the last.
     fn append(&mut self, more: &Breaks, boxed: Option<bool>) {
         if !more.is_empty() {
@@ -1934,35 +2041,84 @@ impl Breaks {
         for run in more.runs() {
             match run {
                 Forced::BOX => self.box_here(Some(true)),
-                Forced { may: May::Is, .. } => run.breaks().for_each(|(p, boxed)| self.force(p, Some(boxed))),
+                Forced { may: May::Is, way: Way::NONE, .. } => {
+                    run.breaks().for_each(|(p, boxed)| self.force(p, Some(boxed)))
+                }
                 _ => self.push(run),
             }
         }
     }
 
-    /// The breaks of either of two lists: from the first run that differs, each may be there or not. More than
-    /// [`FORCED`] of them are any number.
+    /// The breaks of either of two lists: from the first run that differs, one of several ways ([`Way`]). A way that
+    /// another one covers is dropped. Past [`FORCED`] runs, the end of the longest way is as many breaks as came, each
+    /// of which may be there. Where that is not enough, any number.
     pub(crate) fn join(self, other: Breaks) -> Breaks {
         if self == other {
             return self;
         }
-        let same = self.0.iter().zip(&other.0).take_while(|(x, y)| x == y).count();
-        let maybe = |run: &Forced| Some(Forced { may: run.may.max(May::Be), ..*run });
-        let mut joined = self;
-        joined.0[same..].iter_mut().for_each(|run| *run = run.as_ref().and_then(maybe));
-        // The other's runs keep their order: one that is there already is searched behind the one before it.
-        let mut from = same;
-        for run in other.0[same..].iter().flatten().map(maybe) {
-            let free = joined.last().map_or(0, |i| i + 1);
-            let at = joined.0[from..].iter().position(|r| *r == run).map_or(free, |k| from + k);
-            if at == FORCED {
-                joined = self.up_to(same);
-                joined.push(Forced::ANY);
-                break;
+        let same = self.same_as(&other);
+        let mut ways = self.ways(same);
+        for way in other.ways(same) {
+            if !ways.iter().any(|w| covers(w, &way)) {
+                ways.retain(|w| !covers(&way, w));
+                ways.push(way);
             }
-            (joined.0[at], from) = (run, at + 1);
+        }
+        let mut joined = self.up_to(same);
+        let room = FORCED - same;
+        if ways.iter().filter(|w| !w.is_empty()).count() > room {
+            // No place for a way that may be anything.
+            joined = joined.up_to(same.min(FORCED - 1));
+            joined.push(Forced::ANY);
+            return joined;
+        }
+        while ways.iter().map(Vec::len).sum::<usize>() > room {
+            let longest = ways.iter_mut().max_by_key(|w| w.len()).expect("runs of a way");
+            let (last, before) = (longest.pop(), longest.pop());
+            longest.extend(last.zip(before).map(|(x, y)| x.or_less(y)));
+        }
+        let of = if ways.len() > 1 { u8::try_from(ways.len()).unwrap_or(u8::MAX) } else { 0 };
+        let mut at = same;
+        for (index, way) in (0..).zip(&ways) {
+            for run in way {
+                let way = if of == 0 { Way::NONE } else { Way { index, of, first: at == same } };
+                joined.0[at] = Some(Forced { way, ..*run });
+                at += 1;
+            }
         }
         joined
+    }
+
+    /// How many runs both begin with, no group of ways cut.
+    fn same_as(&self, other: &Breaks) -> usize {
+        let mut same = self.0.iter().zip(&other.0).take_while(|(x, y)| x == y && x.is_some()).count();
+        let inside = |b: &Breaks, i: usize| b.0.get(i).copied().flatten().is_some_and(|r| r.way.of > 0 && !r.way.first);
+        while inside(self, same) || inside(other, same) {
+            same -= 1;
+        }
+        same
+    }
+
+    /// The ways the runs from `from` on can be. Where there is more than one group of ways, one way of runs that each
+    /// may be there.
+    fn ways(&self, from: usize) -> Vec<Vec<Forced>> {
+        let runs: Vec<Forced> = self.0[from..].iter().flatten().copied().collect();
+        let of = runs.first().map_or(0, |r| r.way.of);
+        let one = runs.iter().skip(1).all(|r| r.way.of == of && !r.way.first);
+        match of {
+            0 if one => vec![runs],
+            _ if one => (0..of)
+                .map(|k| runs.iter().filter(|r| r.way.index == k).map(|r| Forced { way: Way::NONE, ..*r }).collect())
+                .collect(),
+            _ => vec![
+                runs.iter()
+                    .map(|r| match r.way.of {
+                        0 => *r,
+                        _ => Forced { way: Way::NONE, may: r.may.max(May::Be), ..*r },
+                    })
+                    .collect(),
+            ],
+        }
     }
 
     /// The first `n` runs.
@@ -1984,7 +2140,7 @@ impl Breaks {
         if joined == self {
             return self;
         }
-        let same = self.0.iter().zip(&joined.0).take_while(|(x, y)| x == y).count();
+        let same = self.same_as(&joined);
         let mut widened = self.up_to(same);
         widened.push(Forced::ANY);
         widened
@@ -1992,7 +2148,7 @@ impl Breaks {
 }
 
 /// What a box set from another register's keeps of its list ([`Machine::box_kept`]).
-type Kept = ([Last; TAIL], bool, u8, Breaks);
+type Kept = ([Last; TAIL], bool, [u8; 2], Breaks);
 
 /// tex.web § 463 `default_rule`: 0.4pt.
 const DEFAULT_RULE: Scaled = 2 * crate::engine::value::UNIT / 5;
@@ -2553,7 +2709,9 @@ impl Machine<'_> {
     fn box_breaks(&mut self, n: Option<i64>) -> Breaks {
         match n.map(|n| self.box_fact(n, "brk")) {
             Some(Value::Breaks(breaks)) => *breaks,
-            _ => Breaks::default(),
+            _ if self.box_calm(n) => Breaks::default(),
+            _ if n.is_some_and(|n| matches!(self.box_state(n), BoxState::Void | BoxState::HBox)) => Breaks::default(),
+            _ => Breaks::any(),
         }
     }
 
@@ -2563,10 +2721,27 @@ impl Machine<'_> {
         }
     }
 
-    /// How many items register `n`'s vbox holds at least.
-    fn box_held(&mut self, n: Option<i64>) -> u8 {
-        let Some(n) = n else { return 0 };
-        self.box_fact(n, "held").as_int().and_then(|k| u8::try_from(k).ok()).unwrap_or(0)
+    /// How many items, and how many boxes and rules, register `n`'s vbox holds at least.
+    fn box_held(&mut self, n: Option<i64>) -> [u8; 2] {
+        let least = |m: &mut Self, n, which| m.box_fact(n, which).as_int().and_then(|k| u8::try_from(k).ok());
+        ["held", "boxes"].map(|which| n.and_then(|n| least(self, n, which)).unwrap_or(0))
+    }
+
+    fn set_box_held(&mut self, register: Option<i64>, held: [u8; 2]) {
+        for (which, k) in ["held", "boxes"].into_iter().zip(held).filter(|h| h.1 > 0) {
+            self.set_box_slot(register, which, Value::Int(k.into()));
+        }
+    }
+
+    /// The breaks and boxes of register `register`'s recorded list.
+    fn set_box_list(&mut self, register: Option<i64>, items: &[crate::engine::linebreak::Kp]) {
+        let breaks = Breaks::of_list(items);
+        if breaks.is_empty() {
+            self.set_box_calm(register);
+        }
+        self.set_box_breaks(register, &breaks);
+        let boxes = items.iter().filter(|k| matches!(k, crate::engine::linebreak::Kp::Box { .. })).count();
+        self.set_box_held(register, [0, boxes.min(u8::MAX.into()) as u8]);
     }
 
     fn set_box_calm(&mut self, register: Option<i64>) {
@@ -2610,9 +2785,7 @@ impl Machine<'_> {
             if calm {
                 self.set_box_calm(register);
             }
-            if held > 0 {
-                self.set_box_slot(register, "held", Value::Int(held.into()));
-            }
+            self.set_box_held(register, held);
             self.set_box_breaks(register, &breaks);
         }
     }

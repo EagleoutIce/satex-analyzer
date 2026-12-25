@@ -1525,6 +1525,98 @@ fn a_forced_break_moves_with_its_list() {
     );
 }
 
+/// Intuition: a forced break ends a page only where a box or rule is on it (tex.web § 1000). A box register that may be
+/// void, a list that ends in a paragraph without a line, and what a `\vsplit` leaves decide that as much as `\hbox{}`.
+/// Bug pinned: what may have come counted as there, and breaks satex had not recorded were none. Each row lists what
+/// pdfTeX gives over the seeds.
+#[test]
+fn a_break_asks_whether_the_page_holds_a_box() {
+    let pages = |list: &str| {
+        format!(
+            r"\vsize=100pt \hsize=50pt \output={{\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 }}{list}\penalty-10000 \edef\R{{\the\count7}}"
+        )
+    };
+    let rows: [(&str, String, &[&str]); 9] = [
+        ("a box that may be void", pages(r"\ifnum\n=0 \setbox1\hbox{}\fi\copy1 "), &["0", "1"]),
+        (
+            "a vbox that may hold one",
+            pages(r"\ifnum\n=0 \setbox1\vbox{\hbox{}}\else\setbox1\vbox{}\fi\unvbox1 "),
+            &["0", "1"],
+        ),
+        (
+            "a list that may hold a break",
+            pages(
+                r"\setbox1\vbox{\hbox{}\ifnum\n=0 \setbox3\vbox{\penalty-10000 \hbox{}}\else\setbox3\vbox{\hbox{}}\fi\unvbox3 }\unvbox1 ",
+            ),
+            &["1", "2"],
+        ),
+        (
+            "what a split leaves",
+            pages(r"\setbox1\vbox{\hbox{}\ifnum\n=0 \penalty-10000 \fi\hbox{}}\setbox2\vsplit1 to 100pt \unvbox1 "),
+            &["0", "1"],
+        ),
+        (
+            "breaks behind a split",
+            pages(
+                r"\setbox1\vbox{\hbox{}\penalty-10000 \hbox{}\penalty-10000 \hbox{}}\setbox2\vsplit1 to 100pt \unvbox1 ",
+            ),
+            &["2"],
+        ),
+        (
+            "rows behind a split",
+            pages(
+                r"\setbox1\vbox{\halign{#\cr\cr\noalign{\penalty-10000}\cr\noalign{\penalty-10000}\cr}}\setbox2\vsplit1 to 100pt \unvbox1 ",
+            ),
+            &["2"],
+        ),
+        (
+            "an empty paragraph behind a break",
+            pages(r"\setbox1\vbox{\halign{#\cr\cr\noalign{\penalty-10000}}\noindent\par}\unvbox1 "),
+            &["1"],
+        ),
+        (
+            "a paragraph behind a break",
+            pages(r"\setbox1\vbox{\halign{#\cr\cr\noalign{\penalty-10000}}\indent\par}\unvbox1 "),
+            &["2"],
+        ),
+        (
+            "a routine that puts rows back",
+            format!(
+                r"\vsize=100pt \def\r{{\halign{{##\cr\cr\noalign{{\penalty-10000}}\cr}}}}\output={{\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 \r\gdef\r{{}}}}\hbox{{}}\penalty-10000 \penalty-10000 \edef\R{{\the\count7}}"
+            ),
+            &["3"],
+        ),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+    // An alignment's rows are not recorded, so what a split leaves of them stays open.
+    for (name, source, texts) in rows.iter().filter(|r| r.2.len() == 1 && r.0 != "rows behind a split") {
+        assert_eq!(
+            crate::support::last_body(&analyze_plain(&format!("{ZERO_OR_ONE}{source}")), "R"),
+            texts[0],
+            "{name}"
+        );
+    }
+}
+
+/// Intuition: `\vadjust` material goes behind its line as it is, with no interline glue (tex.web § 888). Bug pinned: the
+/// box between two forced breaks in it took some, so the page an output routine puts back was 12pt too long. pdfTeX: 10.0pt.
+#[test]
+fn an_adjusted_box_takes_no_interline_glue() {
+    let source = r"\vsize=100pt \hsize=50pt \topskip=10pt \parskip=0pt \baselineskip=12pt \output={\global\setbox9\vbox{\unvbox255 }\xdef\R{\the\ht9}\unvbox9 }x\vadjust{\penalty-10004 \vbox{}\penalty-10002 }\par";
+    assert_eq!(crate::support::last_body(&analyze_plain(source), "R"), "10.0pt");
+}
+
+/// Intuition: an insert takes its size, and the first of its class the class's `\skip`, from the page (tex.web §§ 1009,
+/// 1010): a page with a small footnote is far from full. Bug pinned: satex read the bounds of what inserts take as
+/// unknown, so any footnote might have filled the page. pdfTeX: 87.0pt.
+#[test]
+fn a_small_insert_leaves_the_page_its_room() {
+    let source = r"\vsize=100pt \skip5=9pt plus4pt \count5=1000 \dimen5=80pt \hbox{}\insert5{\hrule height4pt}\ifdim\pagegoal<87pt \def\Less{}\fi\ifdim\pagegoal>87pt \else\def\Hit{}\fi";
+    let analysis = analyze_plain(source);
+    assert!(crate::support::undefined(&analysis, "Less"));
+    assert!(crate::support::maybe_defined(&analysis, "Hit"));
+}
+
 /// Intuition: which box a register holds may depend on the path, and with it how many pages `\unvbox` ends and what a
 /// second use writes. Neither path's breaks may be forgotten, however many there are. Bug pinned: two boxes' breaks were
 /// joined one by one, so the longer list lost its end, and past seven runs the last one stood for all. A box taken out
@@ -1539,7 +1631,7 @@ fn a_joined_box_keeps_the_breaks_of_either() {
             r"{COUNT}\ifnum\n=0 \setbox1\vbox{{{on_0}}}\else\setbox1\vbox{{{on_1}}}\fi\unvbox1 \penalty-10000 \edef\R{{\the\count7}}"
         )
     };
-    let rows: [(&str, String, &[&str]); 10] = [
+    let rows: [(&str, String, &[&str]); 11] = [
         ("one break or two", used(r"\hbox{}\penalty-10000 ", r"\hbox{}\penalty-10000 \hbox{}\penalty-10001 "), &["1", "2"]),
         ("two alike or three", used(r"\hbox{}\penalty-10000 \hbox{}\penalty-10000 ", r"\hbox{}\penalty-10000 \hbox{}\penalty-10000 \hbox{}\penalty-10000 "), &["2", "3"]),
         ("none or two", used(r"\hbox{}", r"\hbox{}\penalty-10000 \hbox{}\penalty-10001 \hbox{}"), &["1", "3"]),
@@ -1547,13 +1639,15 @@ fn a_joined_box_keeps_the_breaks_of_either() {
         ("a register never set", format!(r"{COUNT}\ifnum\n=0 \setbox1\vbox{{\hbox{{}}\penalty-10000 \hbox{{}}}}\fi\unvbox1 \penalty-10000 \edef\R{{\the\count7}}"), &["0", "2"]),
         ("none or six, the last two like the first", used("", r"\hbox{}\penalty-10001 \hbox{}\penalty-10002 \hbox{}\penalty-10003 \hbox{}\penalty-10004 \hbox{}\penalty-10001 \hbox{}\penalty-10002 "), &["0", "6"]),
         ("one break or nine", used(r"\hbox{}\penalty-10000 ", NINE), &["1", "9"]),
+        ("one break or seventeen", used(r"\hbox{}\penalty-10000 ", MANY), &["1", "17"]),
         ("seventeen unlike", format!(r"{COUNT}\setbox1\vbox{{\halign{{#\cr\noalign{{{MANY}}}\cr}}}}\unvbox1 \penalty-10000 \edef\R{{\the\count7}}"), &["18"]),
         ("a box taken out before the break", format!(r"{COUNT}\setbox1\vbox{{\hbox{{}}}}\setbox2\vbox{{\unvbox1 \penalty-10000 }}\unvbox2 \penalty-10000 \edef\R{{\the\count7}}"), &["1"]),
         ("a write in one of two boxes, used twice", r"\immediate\openout3=joined.tex \relax\ifnum\n=0 \setbox0\hbox{\write3{i}}\else\setbox0\hbox{}\fi\shipout\copy0 \shipout\box0 \immediate\closeout3 \openin4=joined.tex \relax\endlinechar=-1 \def\R{}\def\z{\ifeof4 \else\read4 to\A \edef\R{\R\A}\expandafter\z\fi}\z".into(), &["", "ii"]),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
-    // One break or seventeen: more ways than satex follows, and it says so.
-    let analysis = analyze_plain(&format!("{ZERO_OR_ONE}{}", used(r"\hbox{}\penalty-10000 ", MANY)));
+    // One break or thirty-four: more ways than satex follows, and it says so.
+    let analysis =
+        analyze_plain(&format!("{ZERO_OR_ONE}{}", used(r"\hbox{}\penalty-10000 ", &format!("{MANY}{MANY}"))));
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "page-breaks-cut"));
 }
 

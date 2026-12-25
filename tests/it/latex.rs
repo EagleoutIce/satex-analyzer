@@ -4716,6 +4716,8 @@ fn inline_math_with_fractions_and_primes_has_its_size() {
         (r"{A\over B}", "8.78299pt/8.72066pt/3.44841pt"),
         (r"{f\over x}", "7.08408pt/9.32217pt/3.44841pt"),
         (r"x^{\frac12}", "12.0181pt/9.53845pt/0.0pt"),
+        (r"\displaystyle\frac{1}{2}", "7.40001pt/13.20952pt/6.85951pt"),
+        (r"\displaystyle{a\over b}", "7.68588pt/11.07062pt/6.85951pt"),
         (r"\frac{1}{2}+\frac{x}{y}", "25.54298pt/8.44843pt/4.80951pt"),
         (r"V'", "10.86111pt/7.51782pt/0.0pt"),
         (r"x''", "10.82639pt/7.51782pt/0.0pt"),

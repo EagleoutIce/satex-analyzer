@@ -141,12 +141,23 @@ impl Machine<'_> {
             _ => Item::Box(dims),
         };
         self.note_content(&item);
+        let (breaks, before) = (*self.material & BREAKS, *self.natural);
         self.append_item(item);
+        if state == BoxState::Unknown {
+            // It may be void. What breaks it holds stay in it.
+            *self.material = *self.material & !BREAKS | breaks;
+            if let (Some(n), Some(before)) = (&mut *self.natural, before) {
+                n.forced = before.forced;
+                if self.mode == Modes::INTERNAL_VERTICAL && !n.forced.is_empty() {
+                    n.forced.box_here(None);
+                }
+            }
+        }
         self.box_tail(state);
         if alone && let Some(n) = &mut *self.natural {
             n.emptied();
             n.tail[0] = Last::Box;
-            n.held = 1;
+            (n.held, n.boxes) = (1, 1);
         }
     }
 
@@ -167,8 +178,8 @@ impl Machine<'_> {
     }
 
     /// §§ 987, 1000: the page's first box or rule freezes its goal and largest depth (`page.vsize`,
-    /// `page.maxdepth`); an output routine's list is not the page.
-    pub(super) fn freeze_page(&mut self) {
+    /// `page.maxdepth`); an output routine's list is not the page. Where it only may have come (not `sure`), so do they.
+    pub(super) fn freeze_page(&mut self, sure: bool) {
         let built = self.fixed_engine_int("page.built");
         if self.output_active() {
             return;
@@ -186,7 +197,32 @@ impl Machine<'_> {
             let assigned = built.map_or(Value::Unknown, Value::Int);
             self.set_engine("page.set.pagegoal", assigned, true);
         }
-        self.set_engine("page.built", Value::Int(1), true);
+        self.set_engine("page.built", if sure { Value::Int(1) } else { Value::Unknown }, true);
+    }
+
+    /// § 1000: whether a box or rule is on the page. `None` where not every path has one, or one of unknown kind came.
+    fn page_holds(&mut self) -> Option<bool> {
+        let boxes = self.natural.filter(|_| self.mode == Modes::VERTICAL).map_or(0, |n| n.boxes);
+        match self.page_touched {
+            false => Some(false),
+            true => (boxes > 0 || self.fixed_engine_int("page.built") == Some(1)).then_some(true),
+        }
+    }
+
+    /// [`Machine::page_holds`], a path for each where it is not known. The empty page is one again.
+    fn page_decided(&mut self, span: Span) -> bool {
+        let holds = self.page_holds().unwrap_or_else(|| self.arm_of(2, 1, span) == 1);
+        if holds {
+            self.freeze_page(true);
+        } else if self.page_touched {
+            self.page_touched = false;
+            for key in ["page.built", "page.rule", "page.wait"] {
+                self.clear_engine(key);
+            }
+            self.set_page_length(Dim::exact(0));
+            self.page_so_far_moved(true);
+        }
+        holds
     }
 
     /// § 987: parameter `name` as the page froze it in `slot`, else as it is now.
@@ -194,9 +230,9 @@ impl Machine<'_> {
         let now = self.dimen_parameter(name);
         let sym = self.engine_sym(slot);
         match self.fixed_engine_int("page.built") {
-            Some(1) => Dim::of(&self.env.value(sym)),
+            Some(1) => self.slot_value(sym).map_or(Dim::ANY, |v| Dim::of(&v)),
             Some(_) => now,
-            None => now.join(Dim::of(&self.env.value(sym))),
+            None => now.join(self.slot_value(sym).map_or(now, |v| Dim::of(&v))),
         }
     }
 
@@ -214,7 +250,7 @@ impl Machine<'_> {
     /// How much inserts may have lowered the goal.
     fn page_lowered(&mut self) -> Dim {
         let sym = self.engine_sym("page.lowered");
-        match self.env.get(sym).map(|_| self.env.value(sym)) {
+        match self.slot_value(sym) {
             None | Some(Value::Int(_)) => Dim::exact(0),
             Some(v) => Dim::of(&v),
         }
@@ -227,7 +263,7 @@ impl Machine<'_> {
     }
 
     /// § 1100: an insert of class `n` begins. `page.inserts` and `page.insert.⟨n⟩` are 1 where one
-    /// reaches the page, 2 where it may.
+    /// reaches the page, 2 where it may, the latter 3 where its rest also reaches the next page.
     /// The first of its class takes the class's `\skip` and what its box still holds (§ 1009).
     pub(super) fn insert_begins(&mut self, class: Option<i64>) {
         use crate::engine::tex::RegKind;
@@ -240,11 +276,12 @@ impl Machine<'_> {
         self.set_insert_penalties(None);
         let Some(n) = class.filter(|n| (0..OUTPUT_BOX).contains(n)) else {
             self.set_engine("page.insert.any", Value::Int(1), true);
+            self.set_engine("page.insert.class", Value::Int(-1), false);
             return self.lower_goal(Dim::ANY);
         };
         let key = format!("page.insert.{n}");
         let before = self.fixed_engine_int(&key);
-        if before != Some(1) {
+        if !matches!(before, Some(1 | 3)) {
             self.set_engine(&key, Value::Int(if on_page { 1 } else { 2 }), true);
             let skip = self.register_sym(RegKind::Skip, n);
             let skip = match self.env.get(skip).map(|_| self.env.value(skip)) {
@@ -261,6 +298,7 @@ impl Machine<'_> {
         let room = self.register_sym(RegKind::Dimen, n);
         let room = self.env.get(room).map_or(Dim::exact(0), |b| Dim::of(&b.value));
         self.set_engine("page.insert.room", room.value(), false);
+        self.set_engine("page.insert.class", Value::Int(if on_page { n } else { -1 }), false);
     }
 
     /// §§ 1009, 1010: the insert's list ended and is `natural`. It lowers the goal by its size times the class's
@@ -269,11 +307,11 @@ impl Machine<'_> {
     pub(super) fn insert_ends(&mut self, natural: Option<Natural>) {
         let size = natural.map_or(Dim::ANY, |n| n.along.extended_by(n.depth.at_least_zero()));
         let whole = matches!(self.fixed_engine_int("page.insert.scale"), Some(0..=1000));
-        self.lower_goal(if whole { size } else { Dim::ANY });
         let (sum, room) = (self.engine_sym("page.insert.size"), self.engine_sym("page.insert.room"));
-        let sum = self.env.get(sum).map_or(Dim::exact(0), |b| Dim::of(&b.value)).extended_by(size);
+        let room = self.slot_value(room).map_or(Dim::ANY, |v| Dim::of(&v));
+        self.lower_goal(if whole { size } else { Dim::ANY });
+        let sum = self.slot_value(sum).map_or(Dim::exact(0), |v| Dim::of(&v)).extended_by(size);
         self.set_engine("page.insert.size", sum.value(), true);
-        let room = self.env.get(room).map_or(Dim::ANY, |b| Dim::of(&b.value));
         // Pages that break only where forced have room for all that is on them.
         let splits = match self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
             true => sum.lo > room.hi,
@@ -282,6 +320,16 @@ impl Machine<'_> {
         // A list of one item has no place to break.
         if splits && natural.is_none_or(|n| n.tail[1] != Last::Empty) {
             self.set_engine("page.insert.splits", Value::Int(1), true);
+            // § 1010: what TeX's own break of the list leaves waits for the next page. Less room leaves no less.
+            let list = natural.and_then(|n| n.para.items).map(|id| self.kp_list(id));
+            let parts = (list.zip(room.known()).zip(self.dimen_parameter("splitmaxdepth").known()))
+                .map(|((l, h), d)| crate::engine::linebreak::vsplit_list(&l, h, d, Default::default()).0);
+            if let (Some(n @ 0..), true) =
+                (self.fixed_engine_int("page.insert.class"), sum == size && size.lo > room.hi)
+                && parts.is_some_and(|[_, rest, _]| !rest.is_empty())
+            {
+                self.set_engine(&format!("page.insert.{n}"), Value::Int(3), true);
+            }
         }
     }
 
@@ -302,8 +350,10 @@ impl Machine<'_> {
         }
         self.set_insert_penalties(None);
         let held = self.int_parameter("holdinginserts").map(|h| h > 0);
-        // The rest of a split one is on the next page, which may split it again.
-        let forced = forced && self.fixed_engine_int("page.insert.splits") == Some(0);
+        // The rest of a split one is on the next page, which may split it again. The first of a class to reach the page
+        // is on it, in part at least (§ 1020).
+        let (here, forced) = (forced, forced && self.fixed_engine_int("page.insert.splits") == Some(0));
+        let mut rests = false;
         if held != Some(true) && self.fixed_engine_int("page.insert.any") != Some(0) {
             self.weaken_boxes(true);
         }
@@ -314,10 +364,23 @@ impl Machine<'_> {
                 continue;
             }
             if held != Some(true) {
-                let filled = forced && held.is_some() && made == Some(1) || self.box_state(n) == BoxState::VBox;
+                let reaches = here && held.is_some() && matches!(made, Some(1 | 3));
+                let filled = reaches || self.box_state(n) == BoxState::VBox;
                 self.set_box(Some(n), if filled { BoxState::VBox } else { BoxState::Unknown }, true, None);
             }
-            self.set_engine(&key, Value::Int(if forced { 0 } else { 2 }), true);
+            let rest = here && made == Some(3);
+            rests |= rest;
+            self.set_engine(
+                &key,
+                Value::Int(if rest {
+                    1
+                } else if forced {
+                    0
+                } else {
+                    2
+                }),
+                true,
+            );
         }
         if forced {
             self.clear_engine("page.inserts");
@@ -327,11 +390,12 @@ impl Machine<'_> {
                 self.set_engine("page.lowered", Dim::exact(0).value(), true);
             }
         } else {
-            self.set_engine("page.inserts", Value::Int(2), true);
+            self.set_engine("page.inserts", Value::Int(if rests { 1 } else { 2 }), true);
         }
     }
 
-    pub(crate) fn touch_page(&mut self) {
+    /// A box or rule reaches the page, or may (not `sure`).
+    pub(crate) fn touch_page(&mut self, sure: bool) {
         // Paragraph material goes to the list it is on (§ 1096): in a vbox, never the page.
         let outer = Modes::HORIZONTAL.union(Modes::DISPLAY_MATH);
         if self.mode.meets(Modes::VERTICAL) || self.mode.meets(outer) && self.list.meets(Modes::VERTICAL) {
@@ -342,7 +406,7 @@ impl Machine<'_> {
             }
             // §§ 987, 1076: a box on the main vertical list freezes the page.
             if self.mode == Modes::VERTICAL {
-                self.freeze_page();
+                self.freeze_page(sure);
                 self.clear_engine("page.rule");
             }
             self.page_touched = true;
@@ -382,7 +446,7 @@ impl Machine<'_> {
             *self.main_tail = Last::UNKNOWN;
             *self.main_depth = Dim::ANY;
         }
-        self.touch_page();
+        self.touch_page(self.natural.is_some_and(|n| n.boxes > 0));
     }
 
     /// A list whose items are not followed goes onto the page: its length and end are not known, nor what of it waits.
@@ -450,9 +514,9 @@ impl Machine<'_> {
     }
 
     fn fire_unknown(&mut self, before: [Last; TAIL], span: Span) {
-        let fires = self.page_touched && !self.output_active();
+        let pages = self.pages;
         self.fire_up(EJECT_PENALTY, before, span);
-        if fires {
+        if self.pages != pages {
             let sym = self.intern("outputpenalty");
             let any = crate::engine::value::Num::range(crate::engine::value::WORD_MIN, EJECT_PENALTY);
             self.env.set_value(sym, Value::from_num(crate::engine::value::Quantity::Int, any), true);
@@ -463,7 +527,12 @@ impl Machine<'_> {
     /// page builder last set it. Global, as the array is.
     pub(crate) fn page_assigned(&mut self, named: Sym) -> Option<Value> {
         let sym = self.engine_sym(&format!("page.set.{}", self.name(named)));
-        self.env.get(sym).map(|_| self.env.value(sym))
+        self.slot_value(sym)
+    }
+
+    /// What `sym` holds, an interval too, which [`crate::engine::env::Env::value`] reads as unknown.
+    fn slot_value(&self, sym: Sym) -> Option<Value> {
+        self.env.get(sym).map(|b| b.value.clone())
     }
 
     /// tex.web §§ 987, 994: the page builder sets the page dimensions, anew
@@ -523,7 +592,7 @@ impl Machine<'_> {
     /// waits, `None`: unknown).
     pub(crate) fn page_wait(&mut self) -> Option<Option<Dim>> {
         let sym = self.engine_sym("page.wait");
-        match self.env.get(sym).map(|_| self.env.value(sym)) {
+        match self.slot_value(sym) {
             None => Some(None),
             Some(v) => match v.num() {
                 Some((crate::engine::value::Quantity::Int, _)) => Some(None),
@@ -554,8 +623,9 @@ impl Machine<'_> {
     pub(crate) fn take_contributions(&mut self) {
         // § 1004
         self.found_shrink("page.shrink", 0, "on current page");
-        if self.fixed_engine_int("page.rule") != Some(0) {
-            self.touch_page();
+        let rule = self.fixed_engine_int("page.rule");
+        if rule != Some(0) {
+            self.touch_page(rule.is_some());
         }
     }
 
@@ -569,6 +639,10 @@ impl Machine<'_> {
                 // § 1000: glue and kerns before the first box are dropped.
                 self.clear_engine("page.wait");
             }
+            return;
+        }
+        // A page that may be empty ends on one path only. One that fills is not.
+        if penalty <= EJECT_PENALTY && !self.page_decided(span) {
             return;
         }
         // Pages break only where forced, so record the fill before this break.
@@ -585,6 +659,8 @@ impl Machine<'_> {
         let total = self.page_dimension(total).filter(|_| penalty <= EJECT_PENALTY);
         self.set_engine("page.out.pagetotal", total.unwrap_or(Value::Unknown), true);
         let deepest = self.page_frozen("maxdepth", "page.maxdepth");
+        // Pages that filled before this break may have been shipped.
+        let filled = self.page_length().hi > goal.lo;
         self.page_so_far_moved(true);
         // §§ 1012-1014: the page's marks, those of earlier pages kept apart.
         // A forced break takes the whole list; past any other, it is lost.
@@ -635,8 +711,9 @@ impl Machine<'_> {
         self.set_page_length(if forced { Dim::exact(0) } else { Dim::range(0, natural.hi.max(0)) });
         self.page_touched =
             !forced && main.is_some_and(|n| matches!(n.tail[0], Last::Box | Last::HBox(_) | Last::VBox));
+        let boxes = main.map_or(1, |n| n.boxes.max(1));
         if let Some(n) = self.natural.as_mut().filter(|_| main.is_some()) {
-            n.first = First::default();
+            (n.first, n.boxes) = (First::default(), self.page_touched.into());
         }
         self.clear_engine("page.built");
         self.insert_boxes(forced);
@@ -658,6 +735,7 @@ impl Machine<'_> {
         }
         // § 1005: the page ends at its first forced break.
         self.set_box_calm(Some(OUTPUT_BOX));
+        self.set_box_held(Some(OUTPUT_BOX), [0, if forced { boxes } else { 1 }]);
         // § 1017: the break stays behind, so the page's last item is what preceded the penalty.
         self.set_box_last(Some(OUTPUT_BOX), before[0]);
         // What lies under an earlier forced break went with that break's page (§ 1005).
@@ -680,8 +758,10 @@ impl Machine<'_> {
         let looped = again >= most && self.int_parameter("deadcycles") != Some(0);
         match self.every("output") {
             Some(tokens) if !tokens.is_empty() && !looped => {
-                let dead =
-                    Value::from_num(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(1, most));
+                let count = self.int_parameter("deadcycles").map(|dead| (dead + 1).min(most));
+                let least = count.filter(|_| !filled).unwrap_or(1);
+                let dead = crate::engine::value::Num::range(least, count.unwrap_or(most));
+                let dead = Value::from_num(crate::engine::value::Quantity::Int, dead);
                 let sym = self.intern("deadcycles");
                 self.env.set_value(sym, dead, true);
                 self.push_inserted(output, tokens, span);
@@ -697,7 +777,7 @@ impl Machine<'_> {
                 self.set_box(Some(OUTPUT_BOX), BoxState::Void, true, None);
                 self.set_list_slot("disc.page", None);
                 if self.page_touched {
-                    self.freeze_page();
+                    self.freeze_page(true);
                 }
             }
             None => {
@@ -717,16 +797,16 @@ impl Machine<'_> {
     /// always puts its page back never lets TeX end: satex goes round `\maxdeadcycles` times. Where only the rest of a
     /// split insert may be on the page, one path goes round, once.
     pub(crate) fn page_flushed(&mut self, end: Token) -> bool {
-        let holds = self.page_touched
-            || ["page.mark", "page.rule", "page.inserts", "page.wait"]
-                .iter()
-                .any(|k| self.fixed_engine_int(*k) == Some(1))
-            || self.int_parameter("deadcycles").is_some_and(|dead| dead != 0);
         let round = self.fixed_engine_int("end.round").unwrap_or(0);
         let most = self.int_parameter("maxdeadcycles").unwrap_or(1).max(1);
         if self.mode != Modes::VERTICAL || self.natural.is_none() || round >= most {
             return false;
         }
+        let holds = self.page_decided(end.span)
+            || ["page.mark", "page.rule", "page.inserts", "page.wait"]
+                .iter()
+                .any(|k| self.fixed_engine_int(*k) == Some(1))
+            || self.int_parameter("deadcycles").is_some_and(|dead| dead != 0);
         if !holds {
             let rest = round == 0
                 && self.fixed_engine_int("page.insert.splits") != Some(0)
@@ -788,9 +868,13 @@ impl Machine<'_> {
                     }
                 }
                 k => {
-                    if matches!(k, Kp::Box { .. }) {
+                    if let Kp::Box { h, .. } = k {
+                        if !self.page_touched {
+                            let top = self.topskip().reduced_by(Dim::exact(h)).max(Dim::exact(0));
+                            self.set_page_length(self.page_length().extended_by(top));
+                        }
                         self.page_touched = true;
-                        self.freeze_page();
+                        self.freeze_page(true);
                     }
                     self.record_resumed(k, &texts);
                     part.push(k);
@@ -798,6 +882,9 @@ impl Machine<'_> {
             }
         }
         holds(self, &mut part);
+        if self.page_touched {
+            self.page_measured();
+        }
         if self.page_touched
             && let Some(n) = &mut *self.natural
         {

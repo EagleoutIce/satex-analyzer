@@ -860,6 +860,27 @@ fn a_here_figure_after_a_lead_in_stays_on_its_page() {
     }
 }
 
+/// Intuition: a short document with a footnote, an abstract or a float is one page, and nothing on it lets TeX break
+/// earlier. Bug pinned: a footnote took an unknown length from the page, so the next paragraph read "page 1 → 2 maybe by
+/// here" and the end "page 1–?"; a `\vadjust` in a list left what `\addvspace` reads there unknown. pdflatex: one page each.
+#[test]
+fn a_short_document_is_one_page() {
+    let rows = [
+        ("footnote", "Words.\\footnote{A small note.}\n\n\\begin{itemize}\n\\item a\n\\item b\n\\end{itemize}\nMore."),
+        ("abstract", "\\begin{abstract}\nShort.\n\\end{abstract}\n\\section{One}\nWords."),
+        ("float", "\\begin{figure}\n\\rule{3cm}{2cm}\n\\end{figure}"),
+        ("float-clear", "\\begin{figure}\n\\rule{3cm}{2cm}\n\\end{figure}\n\\clearpage"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(tag, body)| {
+            let pages = float_pages(&format!("one-page-{tag}"), body);
+            (pages != ["page 1"]).then(|| format!("{pages:?}"))
+        },
+    );
+}
+
 /// A page only some paths ship may not exist: its row reads `maybe`, and the page after it
 /// counts from one less. They read as sure pages before, a page count no run makes.
 #[test]

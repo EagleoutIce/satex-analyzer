@@ -1070,9 +1070,9 @@ pub enum Material {
     Ghost,
     /// LuaTeX's `\wordboundary`, and with a ⟨number⟩ `\boundary` and `\protrusionboundary`.
     Boundary { number: bool },
-    /// What a list moved onto the main one holds around its forced breaks: a box of unknown size (`boxed`), or
-    /// marks and the like. satex's own, no document names it.
-    Rows { boxed: bool },
+    /// What a list moved onto the main one holds around its forced breaks: a box (`boxed`) of unknown size, or an empty
+    /// one where the size is known (`sized`), or marks and the like. satex's own, no document names it.
+    Rows { boxed: bool, sized: bool },
     /// A forced break there whose penalty is not known. satex's own too.
     Break,
     /// `\valign`, `\halign`.

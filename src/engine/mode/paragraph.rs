@@ -194,6 +194,7 @@ impl Machine<'_> {
             below: None,
             row: None,
             held: u8::from(indented),
+            boxes: outer.boxes,
             pending: None,
             word: (0, false),
             space_factor: Some(1000),
@@ -234,6 +235,7 @@ impl Machine<'_> {
         // The paragraph's first line comes after the breaks before it.
         if let Some(n) = &mut *self.natural {
             n.forced.box_follows();
+            n.para.led = n.forced != outer.forced;
         }
         if indented {
             self.record_item(indent.known().map(|w| crate::engine::linebreak::Kp::boxed(w, 0, 0)));
@@ -262,7 +264,7 @@ impl Machine<'_> {
         }
         // What moved out of it (§ 889) is on the list too. Sizes that add up mean no forced break is.
         let sized = h.known().is_some() && d.known().is_some();
-        if before.para.moved != 0 || !sized && !n.forced.is_empty() {
+        if before.para.moved.is_some() || !sized && !n.forced.is_empty() {
             return;
         }
         // pdfTeX's `char_pw` takes a ligature's `lig_char`, which a ligature box holds here.
@@ -274,7 +276,7 @@ impl Machine<'_> {
         };
         after.emptied();
         after.tail[0] = Last::Box;
-        after.held = 1;
+        (after.held, after.boxes) = (1, 1);
         // § 889: its list is the paragraph's with the final glue gone (§ 816)
         // and the skips around it.
         let end = match before.tail[0] {
@@ -849,7 +851,7 @@ impl Machine<'_> {
         // and on the main vertical list builds the page.
         if graf.is_empty() {
             if self.mode == Modes::VERTICAL {
-                self.take_contributions();
+                self.build_page(self.position_span());
             }
             let language = self.hyph_state();
             self.mark_hyphens(false, language);
@@ -867,8 +869,17 @@ impl Machine<'_> {
         };
         // §§ 1096, 987: a paragraph that holds something adds its lines to
         // the main vertical list, and the page builder takes them, whatever it holds.
-        if only && to == Modes::VERTICAL && !matches!(n.tail[0], Last::Empty) && n.tail[0] != Last::UNKNOWN {
-            self.touch_page();
+        let followed = !matches!(n.tail[0], Last::Empty) && n.tail[0] != Last::UNKNOWN;
+        let lines = !n.prior || followed;
+        if only && to == Modes::VERTICAL && (lines || self.page_touched) {
+            self.touch_page(lines);
+        }
+        // § 1096: a paragraph that holds nothing puts no line behind the breaks before it.
+        if n.para.led && !lines {
+            n.forced.box_missing(n.tail[0] != Last::Empty);
+        }
+        if lines && only {
+            n.boxes = n.boxes.saturating_add(1);
         }
         // tex.web § 889: each line is a box of the line width, so the
         // vertical list is at least that wide.  A paragraph that may hold
@@ -962,6 +973,7 @@ impl Machine<'_> {
             prior: true,
             capped: n.capped,
             tail,
+            boxes: n.boxes,
             prev_depth: n.prev_depth,
             ..Natural::default()
         };
@@ -1121,10 +1133,10 @@ impl Machine<'_> {
     }
 
     /// The forced breaks of material moved onto the page, read again as commands through names no document redefines.
-    /// `sized`: its size is on the page already, so `\vbox{}` stands for a box, else one of unknown size. One that only
+    /// `sized`: its size is on the page already, so an empty box stands for one, else one of unknown size. One that only
     /// may be there parts two paths.
     pub(super) fn replay_forced(&mut self, forced: &Breaks, sized: bool) {
-        use crate::engine::builtins::{BoxCmd, ModeCmd, Typeset};
+        use crate::engine::builtins::{ModeCmd, Typeset};
         let span = self.position_span();
         let own = |m: &mut Self, name: &str, p: Primitive| {
             let sym = m.intern(name);
@@ -1134,14 +1146,18 @@ impl Machine<'_> {
         let vertical = |material: Material| Primitive::Mode(ModeCmd::Vertical(material));
         let penalty = own(self, "\u{2}adjust penalty", Primitive::Typeset(Typeset::Number));
         let unknown = own(self, "\u{2}adjust break", vertical(Material::Break));
-        let vbox = own(self, "\u{2}adjust vbox", Primitive::Mode(ModeCmd::Box(BoxCmd::VBox)));
         let chr = |c: char, cat: Catcode| Token::new(Tok::Chr(c, cat), span);
-        let between = match sized {
-            true => vec![vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)],
-            false => vec![own(self, "\u{2}rows", vertical(Material::Rows { boxed: true }))],
-        };
+        let name = if sized { "\u{2}adjust box" } else { "\u{2}rows" };
+        let between = own(self, name, vertical(Material::Rows { boxed: true, sized }));
         let mut text = Vec::new();
+        let mut taken = 0;
         for run in forced.runs() {
+            if run.way.first {
+                taken = self.arm_of(usize::from(run.way.of), 0, span);
+            }
+            if run.way.of > 0 && usize::from(run.way.index) != taken {
+                continue;
+            }
             // A run that only may be there parts the paths, by how many of its breaks are.
             let count = run.count();
             let most = count.min(FORCED);
@@ -1158,7 +1174,7 @@ impl Machine<'_> {
             }
             for (p, boxed) in run.breaks().take(kept) {
                 if boxed {
-                    text.extend_from_slice(&between);
+                    text.push(between);
                 }
                 match p {
                     _ if run.is_box() => {}
@@ -1171,11 +1187,11 @@ impl Machine<'_> {
                 }
             }
             if box_after {
-                text.extend_from_slice(&between);
+                text.push(between);
             }
         }
         if !sized {
-            text.push(own(self, "\u{2}marks", vertical(Material::Rows { boxed: false })));
+            text.push(own(self, "\u{2}marks", vertical(Material::Rows { boxed: false, sized })));
         }
         self.push_tokens(std::rc::Rc::from(text));
     }

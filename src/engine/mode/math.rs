@@ -219,6 +219,7 @@ impl Machine<'_> {
         let mut n = joined.unwrap_or(n);
         // The display comes after an adjust's break before it.
         n.forced.box_follows();
+        n.para.led = false;
         // § 1200: `\prevgraf` counts the display as three lines.
         n.para.lines = (n.para.lines.0.saturating_add(3), n.para.lines.1.saturating_add(3));
         // Every box of it ends by the line's end (§§ 1202-1205).
@@ -609,7 +610,7 @@ impl Machine<'_> {
 
     /// tex.web § 1181 `math_fraction`: the list so far becomes the
     /// numerator and the list starts afresh, unless it holds a fraction
-    /// already ("Ambiguous"). The fraction's size is not followed.
+    /// already ("Ambiguous"). Parts of characters only are followed.
     pub(super) fn math_fraction(&mut self, by: Sym, at: Span) {
         // tex.web § 1183: the list's group holds `incompleat_noad`; a group in it has none yet.
         let level = Value::Int(self.env.depth() as i64);
@@ -629,19 +630,20 @@ impl Machine<'_> {
             let start = Self::restart(n, base);
             let codes = n.atoms.codes()?;
             (!n.fraction && self.replay(start, codes) == Some([n.along, n.height, n.depth]))
-                .then(|| self.atoms_size(codes, Self::script_style(n.style, true)))
+                .then(|| self.atoms_size(codes, Self::part_style(&n, true)))
                 .flatten()
                 .map(|size| (size, rule, base))
         });
-        // § 744: a fraction in display style takes `num1`, `denom1`, `delim1`: not modelled.
-        if self.natural.is_some_and(|n| n.display) {
+        // A display's fraction that is not followed: no size.
+        if numerator.is_none() && self.natural.is_some_and(|n| n.display) {
             *self.natural = None;
         }
         let Some(n) = &mut *self.natural else { return };
         if let Some((size, rule, base)) = numerator {
             // The denominator starts afresh in its style; the group's start comes back at its end.
-            let style = Self::script_style(n.style, false);
-            *n = Natural { numerator: Some((size, rule, n.style)), fraction: true, style, ..Self::restart(*n, base) };
+            let style = Self::part_style(n, false);
+            let numerator = Some((size, rule, (n.style, n.display)));
+            *n = Natural { numerator, fraction: true, style, display: false, ..Self::restart(*n, base) };
             n.emptied();
             return;
         }
@@ -653,6 +655,14 @@ impl Machine<'_> {
         (n.along, n.height, n.depth) = (Dim::ANY, Dim::ANY, Dim::ANY);
         (n.math_class, n.math_bin, n.math_prev, n.math_box, n.scripted) = (None, None, None, None, None);
         (n.fraction, n.numerator) = (true, None);
+    }
+
+    /// tex.web § 702 `num_style`, `denom_style`: text style in a display, else the scripts'. The denominator is cramped.
+    fn part_style(n: &Natural, numerator: bool) -> u8 {
+        match n.display {
+            true => n.style | u8::from(!numerator),
+            false => Self::script_style(n.style, numerator),
+        }
     }
 
     /// `n` back at the start of its group's list, which came after `base`: as wide, of no
@@ -704,7 +714,7 @@ impl Machine<'_> {
         Some([n.along.extended_by(italic).known()?, n.height.known()?, n.depth.known()?])
     }
 
-    /// tex.web §§ 743-748 `make_fraction` in a text or smaller style, without delimiters:
+    /// tex.web §§ 743-748 `make_fraction` without delimiters:
     /// numerator and denominator centred over each other, shifted by the parameters of the
     /// style's size, and a null delimiter at each side. The group's list becomes it alone.
     pub(super) fn close_fraction(&mut self, n: &mut Natural, outer: Option<Natural>) {
@@ -714,20 +724,20 @@ impl Machine<'_> {
             return;
         };
         let [w, h, d] = size.expect("a fraction box");
-        let style = n.numerator.map_or(n.style, |(.., s)| s);
-        *n = Natural { style, ..Self::restart(*n, base) };
+        let (style, display) = n.numerator.map_or((n.style, n.display), |(.., s)| s);
+        *n = Natural { style, display, ..Self::restart(*n, base) };
         n.along = base.along.extended_by(Dim::exact(w));
         (n.height, n.depth) = (Dim::exact(h), Dim::exact(d));
     }
 
     pub(super) fn fraction_box(&mut self, n: &Natural, outer: Option<Natural>) -> Option<[Scaled; 3]> {
-        let ((x, rule, style), base) = n.numerator.zip(outer)?;
+        let ((x, rule, (style, display)), base) = n.numerator.zip(outer)?;
         let codes = n.atoms.codes()?;
         (self.replay(Self::restart(*n, base), codes)? == [n.along, n.height, n.depth]).then_some(())?;
         let z = self.atoms_size(codes, n.style)?;
         use MathParam as P;
         let axis = self.axis_height(style >> 1)?;
-        let mut param = |p| self.math_param(p, style_number(style, false));
+        let mut param = |p| self.math_param(p, style_number(style, display));
         let (mut up, mut down) = match rule {
             true => (param(P::FractionNumUp)?, param(P::FractionDenomDown)?),
             false => (param(P::StackNumUp)?, param(P::StackDenomDown)?),
