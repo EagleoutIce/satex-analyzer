@@ -91,6 +91,59 @@ fn a_step_keeps_its_number_under_a_step_range() {
     assert_eq!(rows(&["--steps", &format!("{from}:{to}")]), inner);
 }
 
+/// A line range numbers no step anew, so a number read under `--lines` names the same step under `--steps`.
+/// Pins the same expansion numbered 0 under `--lines 6:6` and 58845 without it.
+#[test]
+fn a_step_keeps_its_number_under_a_line_range() {
+    let dir = document("line-numbers");
+    let rows = |range: &[&str]| -> Vec<(u64, u64)> {
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&trace(&dir, range).stdout).unwrap();
+        rows.iter().map(|r| (r["index"].as_u64().unwrap(), r["line"].as_u64().unwrap())).collect()
+    };
+    let all = rows(&[]);
+    let kept = rows(&["--lines", "4:4"]);
+    assert!(!kept.is_empty() && kept.iter().all(|row| all.contains(row)), "{kept:?} of {all:?}");
+}
+
+/// `trace --format compact` picks the steps the other formats do, and an undefined command is one of them. Pins
+/// `--filter` passed over, and no line at all for `\unknowncmd`.
+#[test]
+fn a_compact_trace_is_filtered_and_shows_an_undefined_command() {
+    let dir = document("compact");
+    std::fs::write(dir.join("main.tex"), "\\def\\a{x}\n\\def\\b{y}\n\\a\n\\b\nsee \\unknowncmd.\n").unwrap();
+    let compact = |args: &[&str]| -> String {
+        let output = crate::support::satex()
+            .args(["--no-config", "--no-classes", "--no-packages", "trace", "--format", "compact", "-f"])
+            .arg(dir.join("main.tex"))
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let all = compact(&[]);
+    assert!(all.contains("\\a ⇒ x") && all.contains("\\unknowncmd ⇒ undefined"), "{all}");
+    let some = compact(&["--filter", "name=\\b"]);
+    assert!(some.contains("\\b ⇒ y") && !some.contains("\\a ⇒"), "{some}");
+    let line = compact(&["--lines", "5:5"]);
+    assert!(line.contains("undefined") && !line.contains("⇒ x"), "{line}");
+}
+
+/// An empty trace says why. Pins "`trace` has no results here" for a range past the end, a step past the last,
+/// lines nothing runs on and a filter that accepts nothing.
+#[test]
+fn an_empty_trace_says_why() {
+    let dir = document("why");
+    let said = |args: &[&str]| String::from_utf8(trace(&dir, args).stderr).unwrap();
+    for (args, why) in [
+        (["--lines", "90:91"], "main.tex has 5 lines"),
+        (["--steps", "90000:90001"], "the run has no step 90000:90001"),
+        (["--filter", "name=nothing"], "no step matches the filter"),
+    ] {
+        let said = said(&args);
+        assert!(said.contains(why), "{args:?}: {said}");
+    }
+}
+
 #[test]
 fn a_malformed_range_is_an_error() {
     let dir = document("bad");

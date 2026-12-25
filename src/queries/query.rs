@@ -8776,7 +8776,7 @@ pub fn options(analysis: &Analysis, name: &str) -> Vec<Record> {
         });
     let Some(keys) = found else {
         let mac = analysis.env.meaning(sym).as_macro().map(|m| (**m).clone());
-        let shape = effective_of(analysis, sym, mac.as_ref(), Some(crate::analysis::probe::State::End));
+        let shape = usage_of(analysis, sym, mac.as_ref(), Some(crate::analysis::probe::State::End), None, &[]);
         if !shape.contains('[') {
             return Vec::new();
         }

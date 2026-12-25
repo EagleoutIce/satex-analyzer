@@ -215,7 +215,9 @@ pub enum DbError {
 impl std::fmt::Display for DbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DbError::Missing(p) => write!(f, "no TeX Live version database at {}", p.display()),
+            DbError::Missing(p) => {
+                write!(f, "no TeX Live version database at {}: `satex cache tlver fetch` downloads one", p.display())
+            }
             DbError::Corrupt(why) => write!(f, "corrupt TeX Live version database: {why}"),
             DbError::Stale(found) => write!(
                 f,

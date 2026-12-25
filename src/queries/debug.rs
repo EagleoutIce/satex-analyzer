@@ -190,9 +190,10 @@ impl<'a> Steps<'a> {
     }
 }
 
-/// What the main file's top-level calls did, at most 8 lines: what a macro inserts and what it defines, the text a
-/// primitive sets, and each conditional's outcome. `rows` are trace records, `file` the main file's short name.
-pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
+/// What the top-level calls of `file` did, at most 8 lines: what a macro inserts and what it defines, the text a
+/// primitive sets, each conditional's outcome and each undefined command. `rows` are trace records, `source` the
+/// file's text, `shown` which of them may make a line.
+pub fn compact(rows: &[Record], file: &str, source: &str, shown: impl Fn(&Record) -> bool) -> Vec<String> {
     let lines: Vec<&str> = source.lines().collect();
     let ours: Vec<&Record> = rows.iter().filter(|r| r.text("file") == file || r.num("depth") != 0).collect();
     let short = |s: &str, n: usize| crate::util::elide(s, n + 1);
@@ -204,7 +205,9 @@ pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
     };
     let mut out: Vec<String> = Vec::new();
     for (i, r) in ours.iter().enumerate() {
-        if r.text("file") != file || r.field("depth").and_then(Json::as_u64) != Some(0) {
+        // an error counts wherever a call of the file meets it
+        let top = r.field("depth").and_then(Json::as_u64) == Some(0) || r.text("step") == "undefined";
+        if r.text("file") != file || !top || !shown(r) {
             continue;
         }
         let name = r.text("name");
@@ -224,6 +227,7 @@ pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
         let at = format!("l.{} {call}", r.field("line").unwrap_or(&Json::Null));
         let then = match (r.text("step"), r.field("detail").and_then(Json::as_str)) {
             ("condition", Some("undecided")) => "undecided".to_string(),
+            ("undefined", _) => "undefined".to_string(),
             ("branch", Some(arm)) if !out.last().is_some_and(|l| l.starts_with(&at)) => arm.to_string(),
             ("expand", _) if r.get("inserts").is_some() => {
                 let mut defines: Vec<String> = (within(&ours, i).iter())

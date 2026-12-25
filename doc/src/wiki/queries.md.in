@@ -112,7 +112,7 @@ A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-gro
 Range options:
 
 - `--lines FROM:TO` records only those lines of the main file and what their calls do.
-- `--steps FROM:TO` records only the steps whose `index` lies in the range. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. It is the `index` the same command shows without `--steps`. `--lines`, `--from`, `--to` and `--include-internal` number only the steps they keep, so their numbers differ from those of a whole trace.
+- `--steps FROM:TO` records only the steps whose `index` lies in the range. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. It is the `index` the whole trace shows: `--lines`, `--from` and `--to` number none anew. `--include-internal` adds steps, so its numbers differ.
 - `--from [FILE:]LINE[:COL]` starts at a position and runs to the end. `FILE` is a trailing part of a path, for a subfile. `--to` and `--lines` take it too.
 - `--to [FILE:]LINE[:COL]` ends at a position.
 
@@ -121,7 +121,7 @@ Other options:
 - `--interactive` (`-i`) opens the [stepper](#the-stepper).
 - `--state` adds the state each step ran in, for `--format json` and `csv`.
 - `--include-internal` adds packages, classes and the kernel. Only the document's own files are shown by default.
-- `--format compact` prints at most 8 text lines: what each top-level call of the main file expands to, and each conditional's outcome.
+- `--format compact` prints at most 8 text lines: what each top-level call of the main file (or of `FILE:`) expands to, each conditional's outcome and each undefined command. `--filter` and the ranges pick the steps, as in the other formats.
 
 {{run(6): satex trace -f samples/paper.tex --lines 10:11}}
 
@@ -379,6 +379,18 @@ In a [request](#json-requests), an `explain` entry takes the same place as `"at"
 `satex slice NAME…` keeps what a name, environment or label depends on (`--forward`: what depends on it) and prints it as a compilable LaTeX document. `--list` or `--format json`/`csv`/`markdown` prints the records instead.
 
 The criterion is a name, `--at [FILE:]LINE:COL[-LINE[:COL]]` (a range, to the end of the last line without a column), or `--where EXPR` over the `occurrences`/`definitions` records, e.g. `--where 'kind=begin-environment and key=figure'` for every figure.
+
+**What a slice keeps.** The slice is the smallest set of the document's lines SaTeX can show to be needed so that the criterion comes out the same, its number included:
+
+- The lines the criterion stands on, an environment whole where its `\begin` is asked for, and for a label the command that sets it. A `\ref` to the label depends on the label, not the other way round, so it is part of the forward slice only.
+- What these lines read: definitions, registers, counters, options and packages, with everything those read in turn. A name a group gave back when it ended is traced to the call before the group.
+- What they read from the `.aux` file: the commands that wrote those lines, wherever they stand.
+- What makes a kept line stand in the same place: the environment and the group around it, and the rest of its paragraph. A float or a footnote is no part of the paragraph it stands in. Of a conditional all of `\if`, `\else` and `\fi` stays, or none.
+- The class, `\begin{document}` and `\end{document}`.
+
+A number counts what stood before it. The commands that stepped the counter stay, and the rest of their floats and sections does not: an earlier table stays as `\begin{table}`, `\caption` and `\end{table}`, without its body. Everything else goes: other text, figures, equations and headings.
+
+A forward slice starts from the commands the criterion can reach, through the `.aux` file too, and adds what those need to compile.
 
 {{run(6): satex slice -f samples/paper.tex '\ifdraft'}}
 

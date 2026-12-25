@@ -726,3 +726,20 @@ fn every_command_counts_columns_alike() {
         assert!(typeset.lines().any(|l| l.starts_with(&format!("{}:{}  ", r["line"], r["col"]))), "{r} in {typeset}");
     }
 }
+
+/// Intuition: a call is shown as one writes it. Bug pinned: `\\x[c]{2}`, the second argument's place read as the
+/// text `2`.
+#[test]
+fn an_optional_arguments_call_shows_no_bare_argument_number() {
+    let dir = crate::support::tmp_root().join(format!("satex-options-shape-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\newcommand\\x[2][c]{#1#2}\n\\x{a}\n").unwrap();
+    let out = crate::support::satex()
+        .args(["--no-config", "query", "options", "--for", "x", "--format", "json", "-f", "main.tex"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("optional argument") && !said.contains("{2}"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

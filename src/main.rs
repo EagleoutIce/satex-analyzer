@@ -483,12 +483,43 @@ fn every_set(args: impl Iterator<Item = String>, parsed: Vec<String>) -> Vec<Str
     if sets.len() > parsed.len() { sets } else { parsed }
 }
 
+/// `error` with the option a misspelled one means, where clap's own likeness finds none: it misses short
+/// names (`--fx`, `--fmt`) and offers to pass them as a value.
+fn suggested(mut error: clap::Error, words: impl Iterator<Item = String>) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if error.kind() != ErrorKind::UnknownArgument || error.get(ContextKind::SuggestedArg).is_some() {
+        return error;
+    }
+    let Some(ContextValue::String(given)) = error.get(ContextKind::InvalidArg) else { return error };
+    let Some(given) = given.strip_prefix("--").map(str::to_string) else { return error };
+    let mut root = <Cli as clap::CommandFactory>::command();
+    // the global options reach the subcommands
+    root.build();
+    let command = words.fold(&root, |at, word| at.find_subcommand(&word).unwrap_or(at));
+    let longs: Vec<String> =
+        command.get_arguments().filter(|a| !a.is_hide_set()).filter_map(|a| a.get_long()).map(str::to_string).collect();
+    // a typo, else an abbreviation
+    let abbreviates = |long: &&String| {
+        let mut letters = long.chars();
+        long.chars().next() == given.chars().next() && given.chars().all(|c| letters.any(|l| l == c))
+    };
+    let Some(near) = satex::util::nearest::closest(&given, &longs)
+        .map(str::to_string)
+        .or_else(|| longs.iter().filter(abbreviates).min_by_key(|l| l.len()).cloned())
+    else {
+        return error;
+    };
+    error.insert(ContextKind::SuggestedArg, ContextValue::String(format!("--{near}")));
+    error.insert(ContextKind::Suggested, ContextValue::None);
+    error
+}
+
 fn run() -> Result<(), String> {
     #[cfg(not(target_os = "emscripten"))]
     clap_complete::CompleteEnv::with_factory(<Cli as clap::CommandFactory>::command).complete();
     let mut cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(error) if error.use_stderr() => error.exit(),
+        Err(error) if error.use_stderr() => suggested(error, std::env::args().skip(1)).exit(),
         // `--help`: clap's own exit drops an error of the output
         Err(help) => {
             let _ = help.print().inspect_err(satex::cli::out::failed);
@@ -501,6 +532,15 @@ fn run() -> Result<(), String> {
         && let Some(file) = args.iter().find(|a| names_an_input(Path::new(a)))
     {
         return Err(format!("`{file}` is a file or folder: name it with -f {file}"));
+    }
+    if let Some(Command::Slice { names, at, .. }) = &cli.command {
+        if let Some(file) = names.iter().find(|a| names_an_input(Path::new(a))) {
+            return Err(format!("`{file}` is a file or folder: name it with -f {file}"));
+        }
+        if at.is_some() && !names.is_empty() {
+            let why = "the argument '[NAME]...' cannot be used with '--at <[FILE:]LINE[:COL]>'";
+            <Cli as clap::CommandFactory>::command().error(clap::error::ErrorKind::ArgumentConflict, why).exit();
+        }
     }
     // before a query that is a command of its own is folded into it, which drops what it does not take
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, args, .. }) =
@@ -1240,7 +1280,13 @@ fn run_on(
         _ => None,
     };
     if let Some(name) = empty {
-        anstream::eprintln!("{}", render::report(&format!("satex: `{name}` has no results here")));
+        let why = match &cli.command {
+            Some(Command::Trace { filter, .. }) => {
+                format!(": {}", satex::cli::query::no_steps(&analysis, &cfg, &source, filter.is_some()))
+            }
+            _ => " here".to_string(),
+        };
+        anstream::eprintln!("{}", render::report(&format!("satex: `{name}` has no results{why}")));
     }
     let (body, hint) = match output {
         Output::Done | Output::Fixed { .. } => (String::new(), None),
@@ -2022,6 +2068,21 @@ mod tests {
         }
         assert!(named > 10, "found only {named} commands: the search is broken");
         assert!(faults.is_empty(), "no such command:\n{}", faults.join("\n"));
+    }
+
+    /// Intuition: a misspelled option is answered with the one meant. Bug pinned: `lint --fx` and `--fmt`
+    /// got the tip to pass them as a value, which would name a second document.
+    #[test]
+    fn a_misspelled_option_names_the_one_meant() {
+        use clap::Parser;
+        for (line, meant) in
+            [("lint --fx x", "--fix"), ("lint --fmt x", "--format"), ("slice --at 1 --forwrd", "--forward")]
+        {
+            let words = || line.split(' ').map(String::from);
+            let error = super::Cli::try_parse_from(std::iter::once("satex".into()).chain(words())).err().unwrap();
+            let said = super::suggested(error, words()).to_string();
+            assert!(said.contains(&format!("'{meant}'")) && !said.contains("as a value"), "{said}");
+        }
     }
 
     /// `--help` is short sentences: no `;` or `—` joins two clauses.

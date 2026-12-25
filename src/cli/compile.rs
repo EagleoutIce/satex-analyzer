@@ -578,17 +578,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     // a text satex 0.2.5 kept is back in its place before its folder may go
     #[cfg(target_os = "linux")]
     super::warm::reclaim_all(&dir);
-    let old = trust::claim(&dir, place.at()).map_err(|e| format!("cannot create {}: {e}", place.keep().display()))?;
-    if let Some(old) = old {
-        Board::new().say("moved", &format!("{KEEP} of an older satex or a stranger to {}", old.display()));
-    }
-    // one build at a time per output directory: a second (a watch, the gui, another shell) waits
-    let _lock = exclusive(&place.keep(), &job)?;
-    // an explanation of an earlier text is of no use now
-    supersede(&place.keep(), &job);
-    if recover(&place.keep(), &dir, &job) {
-        Board::new().say("recovered", "the last build was cut off: the files it was writing are made anew");
-    }
     let log_path = out_dir.clone().unwrap_or_else(|| dir.clone()).join(format!("{job}.log"));
     let engine = analysis.plugins.engine;
     // latexmk runs LaTeX: a plain TeX file (`% !TeX program = tex`) runs its own program.
@@ -641,6 +630,18 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             ));
         }
     };
+    // a build refused above left no file behind
+    let old = trust::claim(&dir, place.at()).map_err(|e| format!("cannot create {}: {e}", place.keep().display()))?;
+    if let Some(old) = old {
+        Board::new().say("moved", &format!("{KEEP} of an older satex or a stranger to {}", old.display()));
+    }
+    // one build at a time per output directory: a second (a watch, the gui, another shell) waits
+    let _lock = exclusive(&place.keep(), &job)?;
+    // an explanation of an earlier text is of no use now
+    supersede(&place.keep(), &job);
+    if recover(&place.keep(), &dir, &job) {
+        Board::new().say("recovered", "the last build was cut off: the files it was writing are made anew");
+    }
     // the folders an rc left out names for TeX's searches are no code: the build still has them
     let paths = &analysis.settings.paths;
     *lock(&PATHS) = match rc.is_some() {
@@ -1626,6 +1627,7 @@ thread_local! {
 /// The search paths this build gives its engines and tools ([`crate::project::paths::VARIABLES`]).
 static PATHS: std::sync::Mutex<Vec<(&'static str, String)>> = std::sync::Mutex::new(Vec::new());
 
+#[cfg(target_os = "linux")]
 fn borrowed<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
     env.iter().map(|(k, v)| (*k, v.as_str())).collect()
 }
@@ -3070,20 +3072,35 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     // the same rule, and the key the message quotes (`` `knuth84' ``). Only a rule's message quotes a key:
     // a tool's own quotes are its punctuation (BibTeX's `` `,' ``).
     let key = code.and(logged.message.split_once('`')).and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
-    // A message with no line (a file a dumped preamble looked for) is placed by its key alone.
+    // A message with no line (a file a dumped preamble looked for) is placed by its key alone. So is a missing
+    // file: TeX logs where it looked, the finding is where the document asks for it.
+    let missing = key.is_some() && code == Some("unresolved-file");
+    let here = |r: &&Record| r.get("path").and_then(|p| p.as_str()).is_some_and(same);
     let near = |r: &&Record| {
-        r.get("path").and_then(|p| p.as_str()).is_some_and(same)
+        here(r)
             && match (logged.line, r.get("line").and_then(|l| l.as_u64())) {
-                (Some(a), Some(b)) => a.abs_diff(b) <= 1,
+                (Some(a), Some(b)) => missing || a.abs_diff(b) <= 1,
                 (None, _) => key.is_some() && code.is_some(),
                 _ => false,
             }
     };
     let about = |r: &&Record| {
         let text = r.get("message").and_then(|m| m.as_str()).unwrap_or_default();
-        code.is_none_or(|c| r.get("code").and_then(|c| c.as_str()) == Some(c)) && key.is_none_or(|k| text.contains(k))
+        // a finding names a package without its file's extension
+        let named = |k: &str| {
+            text.contains(k)
+                || missing && k.rsplit_once('.').is_some_and(|(stem, _)| text.contains(&format!("`{stem}`")))
+        };
+        code.is_none_or(|c| r.get("code").and_then(|c| c.as_str()) == Some(c)) && key.is_none_or(named)
     };
-    let by = findings.iter().position(|r| near(&r) && about(&r));
+    // TeX gives no place at a file's end: the finding that says TeX's own words has it
+    let quoted = |r: &Record| {
+        let said = logged.message.trim_end_matches('.');
+        logged.line.is_none()
+            && here(&r)
+            && r.get("message").and_then(|m| m.as_str()).is_some_and(|m| m.starts_with(said))
+    };
+    let by = findings.iter().position(|r| near(&r) && about(&r)).or_else(|| findings.iter().position(quoted));
     let finding = by.map(|i| &findings[i]);
     let by_rule = || {
         let rule = code.and_then(|c| crate::linter::all().find(|r| r.code == c)).map(|r| r.summary.to_string());
@@ -3110,7 +3127,9 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         None => before().or_else(by_rule),
     };
     let code = code.unwrap_or(if logged.error { "tex-error" } else { "tex-warning" });
-    let line = logged.line.or_else(|| finding?.get("line")?.as_u64());
+    // an error stands where its cause is, which TeX may only pass later
+    let found = finding.and_then(|f| f.get("line")?.as_u64());
+    let line = if logged.error { found.or(logged.line) } else { logged.line.or(found) };
     let mut r = record(&path, line, logged.error, code, logged.message.clone(), why);
     if let Some(col) = finding.and_then(|f| f.get("col").and_then(|c| c.as_u64())).or(logged.col) {
         r.insert("col".into(), json!(col));
@@ -3497,6 +3516,22 @@ mod tests {
             None
         );
         assert_eq!(explain(&logged("Emergency stop."), &[got], &[], main).1, None);
+    }
+
+    /// Intuition: an error points at what to edit. Bug pinned: a misspelled package was reported at
+    /// `\begin{document}`, where TeX noticed it, and a file ending inside an argument at no line at all, while the
+    /// analysis knew both causes.
+    #[test]
+    fn an_error_points_at_the_cause_the_analysis_knows() {
+        let main = Path::new("main.tex");
+        let logged = |line, message: &str| Logged { path: None, line, col: None, error: true, message: message.into() };
+        let package = record(main, Some(2), true, "unresolved-file", "`amsmth` is not installed".into(), None);
+        let (got, by) = explain(&logged(Some(9), "LaTeX Error: File `amsmth.sty' not found."), &[package], &[], main);
+        assert_eq!((by, got["line"].as_u64()), (Some(0), Some(2)));
+        let why = "File ended while scanning use of \\frame: the argument never closes";
+        let brace = record(main, Some(3), true, "raised-error", why.into(), None);
+        let (got, by) = explain(&logged(None, "File ended while scanning use of \\frame."), &[brace], &[], main);
+        assert_eq!((by, got["line"].as_u64()), (Some(0), Some(3)));
     }
 
     /// One missing package is one error: TeX's stop at the prompt for another name follows from it.

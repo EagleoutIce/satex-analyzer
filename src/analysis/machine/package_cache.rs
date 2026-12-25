@@ -1802,7 +1802,10 @@ impl Machine<'_> {
             || self.budget.is_some()
         {
             return false;
-        } else if self.cfg.trace && self.traced_load() {
+        } else if self.cfg.trace
+            // a file whose steps are numbered is run, whatever `--lines` keeps
+            && (kind == LoadKind::Input || !self.cfg.trace_document_only || self.traced_load())
+        {
             "the run traces"
         } else if !self.cfg.opaque_conditionals.is_empty() && self.project_file(file) {
             "its switches are left undecided"

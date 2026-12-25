@@ -178,15 +178,73 @@ pub fn run(
     Ok(Output::Records(records))
 }
 
-/// `trace --compact`: [`debug::compact`] of the whole run, as text.
-pub fn trace_compact(context: &Context, out: &mut impl Write) -> Result<Output, String> {
-    let analysis = context.analysis;
-    let rows = query::run(analysis, Query::Trace, &parse_filter(None)?);
-    let file = analysis.short_name(analysis.main_file);
-    for line in debug::compact(&rows, file, context.source) {
+/// `trace --format compact`: [`debug::compact`] of the steps `trace` keeps, as text. `file` is the one a range names.
+pub fn trace_compact(
+    context: &Context,
+    filter: Option<&str>,
+    internal: bool,
+    file: Option<&str>,
+    out: &mut impl Write,
+) -> Result<Output, String> {
+    let (analysis, filter) = (context.analysis, parse_filter(filter)?);
+    let rows = debug::steps(analysis, |e| internal || debug::user_code(analysis, e));
+    super::known_fields(&filter, &rows, "step")?;
+    let named = file.and_then(|name| {
+        (0..analysis.files.len() as u32).find(|&f| crate::project::config::names_file(analysis.file_name(f), name))
+    });
+    let id = named.unwrap_or(analysis.main_file);
+    let source = match named.filter(|&f| f != analysis.main_file) {
+        Some(f) => crate::project::overlay::read_to_string(std::path::Path::new(analysis.file_name(f)))
+            .map_err(|e| format!("{}: {e}", analysis.file_name(f)))?,
+        None => context.source.to_string(),
+    };
+    let lines = debug::compact(&rows, analysis.short_name(id), &source, |r| filter.accepts(r));
+    for line in &lines {
         let _ = writeln!(out, "{line}");
     }
-    Ok(Output::Done)
+    // nothing to show is said as for the other formats
+    Ok(if lines.is_empty() { Output::Records(Vec::new()) } else { Output::Done })
+}
+
+/// Why `trace` shows no step, for the line beside its empty answer.
+pub fn no_steps(analysis: &crate::analysis::machine::Analysis, cfg: &Config, source: &str, filtered: bool) -> String {
+    if filtered && analysis.trace.iter().next().is_some() {
+        return "no step matches the filter".into();
+    }
+    let range = |(a, b): (u64, u64)| match (a == b, b >= u64::from(u32::MAX)) {
+        (true, _) => a.to_string(),
+        (false, true) => format!("{a}:"),
+        (false, false) => format!("{a}:{b}"),
+    };
+    let mut why = String::from("nothing ran");
+    if let Some((first, last)) = cfg.trace_lines {
+        let id = (0..analysis.files.len() as u32).find(|&f| match &cfg.trace_file {
+            Some(name) => crate::project::config::names_file(analysis.file_name(f), name),
+            None => f == analysis.main_file,
+        });
+        let Some(id) = id else {
+            return format!("the run read no file `{}`", cfg.trace_file.as_deref().unwrap_or_default());
+        };
+        let name = analysis.short_name(id);
+        let text = match id == analysis.main_file {
+            true => Some(source.to_string()),
+            false => crate::project::overlay::read_to_string(std::path::Path::new(analysis.file_name(id))).ok(),
+        };
+        if let Some(count) = text.map(|t| t.lines().count() as u32).filter(|&n| first > n) {
+            return format!("{name} has {count} lines");
+        }
+        why = format!("nothing ran on {name}:{}", range((first.into(), last.into())));
+    }
+    if let Some(steps) = cfg.trace_steps {
+        why = match cfg.trace_lines {
+            Some(_) => format!("{why} in steps {}", range(steps)),
+            None => format!("the run has no step {}", range(steps)),
+        };
+    }
+    match super::render::incomplete(analysis, 0) {
+        Some(reason) => format!("{why}, incomplete: {reason}"),
+        None => why,
+    }
 }
 
 pub fn trace(

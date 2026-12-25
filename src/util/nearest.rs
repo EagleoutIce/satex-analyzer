@@ -2,7 +2,7 @@
 
 /// The known name nearest to a misspelled one: a typo, a swapped or missing
 /// letter, or a different case, within a quarter of the name's length.
-pub(crate) fn closest<'a>(name: &str, known: &'a [String]) -> Option<&'a str> {
+pub fn closest<'a>(name: &str, known: &'a [String]) -> Option<&'a str> {
     let count = name.chars().count();
     let limit = (count / 4).max(1);
     known

@@ -112,6 +112,24 @@ fn a_read_only_folder_says_what_it_could_not_create() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a refused command changes nothing. Bug pinned: an unknown `--system` left the build's lock and
+/// owner in the project.
+#[test]
+fn a_refused_build_leaves_no_file() {
+    let dir = crate::support::tmp_root().join(format!("satex-compile-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n").unwrap();
+    let out = crate::support::satex()
+        .args(["compile", "-f", "doc.tex", "--system", "nonsense"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown build system"));
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["doc.tex"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plain TeX file (`% !TeX program = tex`) is built by pdfTeX with the plain format, not with
 /// latexmk's LaTeX: the playground's leapyear example and its slices.
 #[test]
@@ -1625,7 +1643,8 @@ fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn the_snapshot_library_is_built_in() {
-    assert!(cfg!(satex_snap), "src/cli/snap.c does not compile: see build.rs `snap`");
+    let built = cfg!(satex_snap);
+    assert!(built, "src/cli/snap.c does not compile: see build.rs `snap`");
 }
 
 /// Engine snapshots (`compile.snapshots`, src/cli/snap.rs): a build after an edit resumes the engine

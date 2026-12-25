@@ -7,7 +7,7 @@ pub mod equiv;
 pub mod guard;
 pub mod keys;
 pub(crate) mod markdown;
-pub(crate) mod nearest;
+pub mod nearest;
 pub mod process;
 pub mod progress;
 pub(crate) mod slot;

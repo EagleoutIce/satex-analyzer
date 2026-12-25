@@ -85,7 +85,7 @@ pub struct Project {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Source {
     pub file: String,
-    /// `TeX installation`, `fetched`, `cache` or `archive`.
+    /// `TeX installation`, `fetched`, `cache`, `archive`, `folder` or `upload`.
     pub origin: String,
     /// A path or URL.
     pub location: String,
@@ -482,7 +482,9 @@ pub fn github(url: &str) -> Option<(String, Option<String>)> {
 /// A project from `from`: a GitHub repository URL, an HTTPS zip URL, a local zip or folder.
 pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
     let local = Path::new(from);
+    let mut origin = "archive";
     let (files, location, sha) = if local.is_dir() {
+        origin = "folder";
         (without_build(local, folder(local, cfg)?), local.display().to_string(), None)
     } else if local.is_file() {
         let bytes = crate::util::read(local).map_err(|e| format!("{from}: {e}"))?;
@@ -503,16 +505,21 @@ pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
         }
         (files, url, Some(crate::util::digest::sha256(&bytes)))
     };
-    from_files(files, location, sha)
+    from_files(files, origin, location, sha)
 }
 
-/// A project of the files of an archive: its main file found, its header read.
-pub fn from_files(files: Vec<(String, Vec<u8>)>, location: String, sha256: Option<String>) -> Result<Project, String> {
+/// A project of `files`, which came from an `origin` ([`Source::origin`]): its main file found, its header read.
+pub fn from_files(
+    files: Vec<(String, Vec<u8>)>,
+    origin: &str,
+    location: String,
+    sha256: Option<String>,
+) -> Result<Project, String> {
     let files: BTreeMap<String, Vec<u8>> = files.into_iter().collect();
     let main = main_of(&files).ok_or("no main file: no .tex file has \\documentclass and \\begin{document}")?;
     let doc = crate::text::Text::new(String::from_utf8_lossy(&files[&main]).into_owned());
     let header = header(&doc, "documentclass", "");
-    let source = Source { file: main.clone(), origin: "archive".into(), location, sha256, ..Source::default() };
+    let source = Source { file: main.clone(), origin: origin.into(), location, sha256, ..Source::default() };
     Ok(Project { files, main, header, sources: vec![source] })
 }
 
@@ -631,7 +638,7 @@ pub fn request(params: &serde_json::Value, cfg: &TemplatesConfig) -> Result<serd
         import(from, cfg)?
     } else if let Some(files) = params["files"].as_object() {
         let files = files.iter().filter_map(|(k, v)| Some((inside(k)?, v.as_str()?.as_bytes().to_vec()))).collect();
-        from_files(files, params["name"].as_str().unwrap_or("upload").to_string(), None)?
+        from_files(files, "upload", params["name"].as_str().unwrap_or("upload").to_string(), None)?
     } else {
         return Err("expected `template`, `from` or `files`".into());
     };
@@ -646,6 +653,16 @@ pub fn request(params: &serde_json::Value, cfg: &TemplatesConfig) -> Result<serd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: what a project came from is said as it is. Bug pinned: a plain folder was called an archive.
+    #[test]
+    fn a_folder_is_no_archive() {
+        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-import-folder")).unwrap();
+        std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\end{document}\n").unwrap();
+        let project = import(dir.to_str().unwrap(), &TemplatesConfig::default()).unwrap();
+        assert_eq!(project.sources[0].origin, "folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The catalog parses, ids are unique, and every main file names its load.
     #[test]

@@ -158,14 +158,17 @@ impl<'a> Machine<'a> {
         detail: impl FnOnce() -> Option<D>,
     ) {
         let library = || self.cfg.trace_document_only && self.reading_library();
-        if !self.cfg.trace || self.trace_full || self.reading_format() || !self.in_trace_lines(span) || library() {
+        if !self.cfg.trace || self.trace_full || self.reading_format() || library() {
             return;
         }
-        // numbered before `--steps` picks, so `--steps N:N` keeps the step the same trace without it numbers N
-        self.traced += 1;
         // the document's own steps are asked for: one of a library's code, a macro body read from it, is none,
         // nor one of a build file read back
-        if !self.in_trace_steps() || self.cfg.trace_document_only && !self.own_file(span.file) {
+        if self.cfg.trace_document_only && !self.own_file(span.file) {
+            return;
+        }
+        // numbered before `--steps` and `--lines` pick, so a step has one number whatever they keep
+        self.traced += 1;
+        if !self.in_trace_steps() || !self.in_trace_lines(span) {
             return;
         }
         let index = self.traced - 1;

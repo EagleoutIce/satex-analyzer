@@ -237,13 +237,14 @@ pub enum Command {
     },
     /// Slice the document around a control sequence, environment or position:
     /// a compilable reconstruction of the main file by default.
+    #[command(override_usage = "satex slice [OPTIONS] <NAME...|--at <[FILE:]LINE[:COL]>|--where <EXPR>>")]
     Slice {
         /// Control sequences, environment names or label keys to slice on.
         #[arg(value_name = "NAME")]
         names: Vec<String>,
         /// Slice on whatever is at this position instead. The main file
         /// unless a file the run read is named.
-        #[arg(long, value_name = "[FILE:]LINE[:COL]", conflicts_with = "names")]
+        #[arg(long, value_name = "[FILE:]LINE[:COL]")]
         at: Option<String>,
         /// Slice on every occurrence or definition a query accepts instead
         /// of a name or a position, e.g. `kind=begin-environment and
@@ -287,7 +288,7 @@ pub enum Command {
         /// their calls do.
         #[arg(long, value_name = "[FILE:]FROM:TO")]
         lines: Option<String>,
-        /// Only these steps of the run.
+        /// Only these steps, numbered as in the whole trace.
         #[arg(long, value_name = "FROM:TO")]
         steps: Option<String>,
         /// Start at this position. The main file without FILE.
@@ -886,11 +887,11 @@ impl Command {
                 *list,
                 out,
             ),
-            Command::Trace { .. } if context.format == crate::plugins::format::Format::Compact => {
-                query::trace_compact(context, out)
-            }
             Command::Trace { filter, interactive, from, to, lines, include_internal, .. } => {
                 let file = trace_file(&[from.as_deref(), to.as_deref(), lines.as_deref()])?;
+                if context.format == crate::plugins::format::Format::Compact {
+                    return query::trace_compact(context, filter.as_deref(), *include_internal, file.as_deref(), out);
+                }
                 query::trace(context, filter.as_deref(), *interactive, *include_internal, file.as_deref(), out)
             }
             Command::Lint { filter, all, rules, explain, chktex, style, fix, unsafe_fixes, diff, .. } => {
