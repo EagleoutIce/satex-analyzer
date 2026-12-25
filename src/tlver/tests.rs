@@ -438,3 +438,23 @@ fn a_package_file_no_run_read_is_probed_after_its_package() {
     // a package not asked for (`--only`) brings none
     assert!(super::extract::companions(&files, &|b| b != "tcolorbox.sty", &read).is_empty());
 }
+
+/// The site's cut of the database: a run over the kept files and the engine gets the same answers,
+/// a dropped file's definitions go and count as not run, so no answer about all of TeX Live reads full.
+#[test]
+fn restricting_keeps_the_kept_files_answers() {
+    let mut store = Mem::new()
+        .version(2025, "2025-11-01")
+        .name("a", "tex/latex/x/x.sty", NameKind::Macro, &[2025])
+        .name("a", "tex/latex/y/y.sty", NameKind::Macro, &[2025])
+        .name("b", "tex/latex/y/y.sty", NameKind::Macro, &[2025])
+        .name("c", "bin/pdftex", NameKind::Primitive, &[2025])
+        .package("y.sty", &[2025], &[])
+        .runs(2025, Runs::default())
+        .store();
+    store.restrict(&["x.sty".to_string()].into_iter().collect());
+    let db = Db::open(store.encode()).unwrap();
+    assert_eq!([db.name("a").len(), db.name("b").len(), db.name("c").len()], [1, 0, 1]);
+    assert!(db.package("y.sty").is_some(), "a package's releases stay");
+    assert_eq!(db.runs()[0].unrun, 1);
+}

@@ -1,5 +1,6 @@
 \documentclass{article}
 \usepackage{amsmath}
+\usepackage{graphicx}
 \usepackage{listings}
 \usepackage{tikz}
 \usepackage{makeidx}
@@ -21,6 +22,11 @@
 \listoftables
 \clearpage
 \input{chapter}
+\section{Results}
+Figures~\ref{fig:small}, \ref{fig:medium}, and~\ref{fig:large} show the runs by size.
+\begin{figure}[!htbp]\centering\includegraphics[width=.22\linewidth]{example-image-a}\caption{Short documents}\label{fig:small}\end{figure}
+\begin{figure}[!htbp]\centering\includegraphics[width=.2\linewidth]{example-image-b}\caption{Medium documents}\label{fig:medium}\end{figure}
+\begin{figure}[!htbp]\centering\includegraphics[width=.18\linewidth]{example-image-c}\caption{Long documents}\label{fig:large}\end{figure}
 \section{Terms}
 \Gls{satex} reads the \gls{tex} source\index{source} and reports what it finds\index{finding}.
 The macro\index{macro} definitions it sees are the ones \gls{tex} expands.

@@ -1439,6 +1439,30 @@ mod roots {
         assert!(!text.contains("only in preamble") && !text.contains("undefined-control-sequence"), "{text}");
     }
 
+    /// A package named as the root is analyzed as a package even where a document in the folder never reads it
+    /// (the playground's example after a restart was marked "No root document reads this file").
+    #[test]
+    fn a_package_named_as_the_root_is_no_orphan() {
+        if !crate::support::installed() {
+            return;
+        }
+        let dir = crate::support::tmp_root().join("satex-lsp-root-package");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n% \\usepackage{mine}\n";
+        std::fs::write(dir.join("main.tex"), main).unwrap();
+        std::fs::write(dir.join("mine.sty"), "\\ProvidesPackage{mine}\n").unwrap();
+        let args = ["--set", "limits.seconds=0", "-f", "mine.sty"];
+        let mut server = Server::start_with(&crate::support::test_cache(), &dir, &args);
+        let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+        server.response(id);
+        server.notify("initialized", json!({}));
+        let (_, published) = open_file(&mut server, &dir, "mine.sty");
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!published.to_string().contains("unreachable-file"), "{published}");
+    }
+
     /// A package the root loads is read with `@` a letter, so completion in it uses that file's letters at the
     /// caret, not the root's: `\\my@` offers the package's `\\my@a`. Pins `letters_at` being asked of the main
     /// file only.

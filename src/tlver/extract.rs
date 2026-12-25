@@ -221,11 +221,16 @@ pub fn dir(cache: &Path) -> PathBuf {
 /// Joins the shards and blobs of `base` then `local` (a later shard of the
 /// same release wins) into `<dir>/db.tlv`. `force` skips the sanity gate.
 pub fn build_dir(dir: &Path, force: bool) -> Result<(Store, PathBuf), DbError> {
-    let (shards, blobs) = load_layers(dir)?;
-    let store = build(shards, &blobs, force)?;
+    let store = build_layers(dir, force)?;
     let out = dir.join("db.tlv");
     crate::util::write_atomic(&out, &store.encode())?;
     Ok((store, out))
+}
+
+/// The database of the layers under `dir`, not written.
+pub fn build_layers(dir: &Path, force: bool) -> Result<Store, DbError> {
+    let (shards, blobs) = load_layers(dir)?;
+    build(shards, &blobs, force)
 }
 
 /// The interval-encoded database of `shards`. Per release index `i`, a present file sets bit `i` of its package,
@@ -648,7 +653,7 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
         {
             continue;
         }
-        let ids: Vec<usize> = b.defs.iter().filter_map(|n| Some(a.graph.vertex(*n)?.span.file as usize)).collect();
+        let ids: Vec<usize> = b.defs.iter().filter_map(|d| Some(a.graph.vertex(d.site)?.span.file as usize)).collect();
         let loaded = probed.as_ref().is_some_and(|(at, _)| !ids.is_empty() && ids.iter().all(|id| id >= at));
         let files: Vec<String> = ids.into_iter().filter_map(rel).collect();
         let mut files = match (files.is_empty(), format) {

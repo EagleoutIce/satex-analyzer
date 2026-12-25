@@ -3464,6 +3464,7 @@
     checkStart = 0;
     // a build run's findings come while the next run goes: the line stays busy until the run's answer
     if (!running) phase();
+    compatBar();
     $('fix-all').innerHTML = editableFile() ? fixAllButton('all') : '';
     // the unsafe switch only where there is something to fix
     document.querySelector('.fix-bar').hidden = !$('fix-all').innerHTML;
@@ -6374,6 +6375,8 @@
     // what the project needs and a background load still fetches
     const loading = flyingOf(wanted_(names, state.kernel, true));
     if (loading.length) await awaitPackages(loading);
+    // a failed download leaves the run without it, which then says it did not check
+    if (manifest.compat && compatAsked() && !fetchedPackages.has('compat')) await fetchPackages(['compat']);
     if (stale()) return false;
     store();
     opened.clear();
@@ -7023,6 +7026,28 @@
   const fetchedPackages = new Map(); // id -> its load
   // kernel/file name -> the bundle holding it (`pgfmath.sty` comes with tikz)
   const HOLDER = new Map((manifest.packages ?? []).flatMap((p) => (p.files ?? []).map(([f]) => [`${p.kernel}/${f.split('/').pop()}`, p.id])));
+  /** The compatibility check (`texlive-compat`) is of packages and classes, and of any document once `texlive` is set. */
+  const packageRoot = () => /\.(sty|cls)$/.test(state.root ?? '');
+  const compatAsked = () => packageRoot() || Object.keys(configSet).some((k) => k.startsWith('texlive.'));
+  // the release data is a bundle of its own, fetched when a check first needs it
+  if (manifest.compat) PACKAGES.set('compat', manifest.compat);
+  /** The oldest release to check, above the findings: the data's oldest until chosen (the build's package profile). */
+  function compatBar() {
+    const bar = $('compat-bar'), box = $('compat-min'), years = manifest.compat?.years;
+    bar.hidden = !compatAsked();
+    if (bar.hidden) return;
+    if (!years && !manifest.local) { bar.replaceChildren('Older TeX Live releases are not checked: this build has no release data.'); return; }
+    // under satex gui the machine's own satex checks, and only once a release is chosen
+    const chosen = configSet['texlive.min'] ?? (manifest.local ? '' : years[0]);
+    const offer = years ?? Array.from({ length: new Date().getFullYear() - 2018 }, (_, k) => 2019 + k);
+    const html = (manifest.local ? '<option value="">not checked</option>' : '') + offer.map((y) => `<option${String(y) === String(chosen) ? ' selected' : ''}>${y}</option>`).join('');
+    if (box.dataset.html !== html) box.innerHTML = box.dataset.html = html;
+  }
+  $('compat-min').onchange = (e) => {
+    const { 'texlive.min': _, ...rest } = configSet;
+    configApply(e.target.value ? { ...rest, 'texlive.min': Number(e.target.value) } : rest);
+  };
+
   const MISSING = /(?:`([^`\s]+)`|(\S+\.(?:sty|cls))) is not in this installation/g;
   const NAMED = /\\(?:documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g;
   /** The bundles of the current kernel for `names` (a class too), and what those need, not yet asked for. */
@@ -7045,6 +7070,12 @@
   const projectTexts = () => state.files.filter((n) => !(n in state.ro) && n in state.texts).map((n) => state.texts[n]);
   /** The packages and classes the project's own files name. */
   const named = (texts) => [...new Set(texts.flatMap((t) => [...String(t).matchAll(NAMED)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean))))];
+  /** What a build compiles: a package or class root has no pages of its own, so a project file that loads it. */
+  function buildRoot() {
+    const root = state.root ?? state.file, stem = root.split('/').pop().replace(/\.(sty|cls)$/, '');
+    if (!packageRoot()) return root;
+    return state.files.find((n) => /\.tex$/.test(n) && named([state.texts[n] ?? '']).includes(stem)) ?? root;
+  }
   const missing = (texts, all = false) => wanted_([...new Set(texts.flatMap((t) => [...String(t).matchAll(MISSING)].map((m) => m[1] ?? m[2])))], state.kernel, all);
   const loadedList = [], inFlight = new Set();
   /** Each bundle's landing, counted: a run sees those up to `ranWith`, the count when it was asked for. */
@@ -7501,7 +7532,7 @@
     if (!cached && arriving) { $('play-pdf').classList.add('pdf-running'); pdfStatus.textContent = `Fetching ${plural(arriving.left(), 'file')}…`; arriving.done.catch(() => {}).then(() => compile(slice, cached, alone, auto)); return; }
     if (!cached && pdfLoadsDue) { $('play-pdf').classList.add('pdf-running'); pdfStatus.textContent = 'compiling once the packages the new text needs are loaded…'; pdfLoadsDue.then(() => compile(slice, cached, alone, auto)); return; }
     // a build for another root (an example switched to) is not waited for: it stops, its answer is dropped
-    const wanted = { root: alone === null ? state.root ?? state.file : null, dir: state.dir };
+    const wanted = { root: alone === null ? buildRoot() : null, dir: state.dir };
     const supersedes = pdfBusy && !cached && (pdfRunning?.root !== wanted.root || pdfRunning?.dir !== wanted.dir);
     if (supersedes) pdfStop();
     if (pdfBusy) { if (!cached) { pdfQueued = [slice, false, alone, true]; $('play-pdf').classList.add('pdf-running'); pdfStatus.textContent = pdfWarming ? 'compiling once the compile server has finished its setup…' : 'compiling next, once the build under way ends…'; flare([pdfStatus], true); } return; }
@@ -7511,7 +7542,7 @@
     if (!cached && pdfProbing) pdfWait('compiling: looking for satex gui on this machine');
     // with the browser's TeX at hand a build does not wait for a probe: focus and network events probe
     const onServer = (await pdfServer) || serverUp || (TEX ? false : await probeServer());
-    const shipped = cached && TEX && (!onServer || cached === 'shipped') ? await self.satexTex.shipped(TEX, pdfFiles((d) => d), state.root ?? state.file) : null;
+    const shipped = cached && TEX && (!onServer || cached === 'shipped') ? await self.satexTex.shipped(TEX, pdfFiles((d) => d), buildRoot()) : null;
     if (cached === 'shipped' && !shipped || !onServer && (cached ? !shipped : !TEX)) {
       $('play-pdf').classList.remove('pdf-running');
       pdfWait(null);
@@ -7520,7 +7551,7 @@
     }
     if (pdfBusy) { if (!cached) pdfQueued = [slice, false, alone, true]; return; }
     push();
-    const root = alone === null ? state.root ?? state.file : `slice-of-${(state.root ?? state.file).split('/').pop()}`, p = editor.position();
+    const root = alone === null ? buildRoot() : `slice-of-${(state.root ?? state.file).split('/').pop()}`, p = editor.position();
     const at = `${state.file === root ? '' : `${state.file}:`}${p.line + 1}:${p.character + 1}`;
     pdfWorker ??= new Worker(URL.createObjectURL(new Blob([`(${compileWorkerMain})()`], { type: 'text/javascript' })));
     const what = slice ? `slice at ${at}` : root;
@@ -7755,11 +7786,11 @@
   const COMPILE_MS = 600000;
   /** The PDF is of one project and root: after a switch it dims, says whose it is, and takes no clicks, until a build of this one replaces it. */
   function pdfOwner() {
-    const el = $('play-pdf'), other = !!pdf && (pdf.dir !== state.dir || (!pdf.slice && pdf.root !== (state.root ?? state.file)));
+    const el = $('play-pdf'), other = !!pdf && (pdf.dir !== state.dir || (!pdf.slice && pdf.root !== buildRoot()));
     const became = other && !el.classList.contains('pdf-other');
     el.classList.toggle('pdf-other', other);
     pdfBody.querySelector('.pdf-owner')?.remove();
-    if (other) pdfBody.insertAdjacentHTML('afterbegin', `<p class="pdf-owner">Built for ${escape(pdf.root)}${pdf.dir !== state.dir ? ' of another project' : ''}. <button type="button" class="small">Compile ${escape(state.root ?? state.file)}</button></p>`);
+    if (other) pdfBody.insertAdjacentHTML('afterbegin', `<p class="pdf-owner">Built for ${escape(pdf.root)}${pdf.dir !== state.dir ? ' of another project' : ''}. <button type="button" class="small">Compile ${escape(buildRoot())}</button></p>`);
     if (became && pdfAuto.on && (serverUp || TEX)) compile(false, false, null, true);
   }
   /** Whether this page may build on its own: not before the first click in a folder `satex gui` never built. The server remembers it. */
@@ -17029,7 +17060,7 @@
     button.textContent = 'Run';
     button.disabled = false;
     if (setting) cfgFromLink(setting);
-    if (asked && !link) widgetAsked(asked);
+    if (asked) widgetAsked(asked);
     const local_ = manifest.local && (await engineUp).local;
     if (local_) await openLocal(local_);
     else if (link && await openLink(link, hash)) {}

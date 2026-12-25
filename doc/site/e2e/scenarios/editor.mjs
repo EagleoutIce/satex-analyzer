@@ -1,4 +1,6 @@
 // The editor's gutter and the widgets' shared close (kinds/editor.mjs).
+import { FIGURE } from './sources.mjs';
+
 export default [
   // the user's 10:21 report: after the gutter merge the ▲ marker showed nothing on hover and its click seemed dead
   { kind: 'gutter', name: 'gutter-marker', example: 'hello.tex', card: /already-defined/,
@@ -6,9 +8,9 @@ export default [
   { kind: 'gutter', name: 'gutter-marker-dark', example: 'hello.tex', dark: true, card: /already-defined/,
     steps: 'as gutter-marker, dark' },
   // the user's 09:59 report: Page layout asked "Your changes are not written yet" on close though the footer said no changes
-  ...[['page', 'hello.tex', '\\documentclass', 1], ['image', 'figure.tex', '\\includegraphics', 2], ['float', 'figure.tex', '\\begin{figure}', 2],
-    ['color', 'colors.tex', '\\definecolor', 14], ['tikz', 'chapter.tex', '\\begin{tikzpicture}', 3], ['forest', 'proofs.tex', '\\begin{forest}', 3]].map(([widget, example, at, k]) => (
-    { kind: 'close', name: `close-untouched-${widget}`, example, widget, at, k, steps: `${example}; open the ${widget} widget, close it untouched: no discard question` })),
+  ...[['page', 'hello.tex', '\\documentclass', 1], ['image', 'hello.tex', '\\includegraphics', 2, FIGURE], ['float', 'hello.tex', '\\begin{figure}', 2, FIGURE],
+    ['color', 'colors.tex', '\\definecolor', 14], ['tikz', 'chapter.tex', '\\begin{tikzpicture}', 3], ['forest', 'proofs.tex', '\\begin{forest}', 3]].map(([widget, example, at, k, text]) => (
+    { kind: 'close', name: `close-untouched-${widget}`, example, widget, at, k, text, steps: `${text ? 'a figure as hello.tex' : example}; open the ${widget} widget, close it untouched: no discard question` })),
   // the user's 2026-12-16 report: a picture of a macro's drawing (`\\pingu`) opened as an empty canvas
   { kind: 'close', name: 'drawing-of-a-macro', example: 'hello.tex', widget: 'tikz', at: '\\begin{tikzpicture}', k: 3, shows: '#play-view .tv-canvas .ts-sketch path[fill="#ff0000"]',
     text: '\\documentclass{article}\n\\usepackage{tikz}\n\\newcommand\\bird{\\fill[red] (0,0) circle (1);}\n\\begin{document}\n\\begin{tikzpicture}\n\\bird\n\\node[draw] (a) at (3,0) {A};\n\\end{tikzpicture}\n\\end{document}\n',

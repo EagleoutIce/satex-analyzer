@@ -1,3 +1,4 @@
+import { FIGURE } from './sources.mjs';
 import { readFileSync } from 'node:fs';
 
 const REFS = String.raw`\documentclass{article}
@@ -346,11 +347,11 @@ export default [
     do: [{ editor: 'more', before: true }, { type: 'Quokka ' }, { until: { echoed: 'Quokka' }, ms: 1500 }],
     steps: 'a line ending in \\greet{world}, built; click before "more" on the next line, type "Quokka ": the word on the page at once (was: no echo, no word before it on the page)' },
   // user 2026-12-04: an image cropped on the page writes trim and clip, its width shrunk with the cut
-  { kind: 'user', name: 'u-crop-image', pdf: true, example: 'figure.tex', word: { word: 'example' },
+  { kind: 'user', name: 'u-crop-image', pdf: true, source: FIGURE, word: { word: 'example' },
     do: [{ hover: { word: 'Figure', dy: -50 } }, { click: { sel: '#pdf-body .pdf-crop-btn' } }, { until: { sel: '#pdf-body .pdf-crop-on' }, ms: 3000 },
       { drag: [{ sel: '#pdf-body .pdf-crop-h[data-d="e"]' }, { sel: '#pdf-body .pdf-crop-h[data-d="e"]', dx: -60 }] }, { key: 'Enter' }, { until: { srcMatch: 'clip' }, ms: 8000 }, { build: true }],
     expect: [{ has: /trim=\{?0 0 [1-9][\d.]* 0\}?/ }, { has: /\bclip\b/ }, { has: /width=0\.[1-5]\d*\\linewidth/ }, { built: true }],
-    steps: 'figure.tex, built; hover the image, Crop, drag its right handle left, Enter: trim=0 0 R 0, clip, a smaller width, and it builds' },
+    steps: 'a figure, built; hover the image, Crop, drag its right handle left, Enter: trim=0 0 R 0, clip, a smaller width, and it builds' },
   // user 2026-12-04: the playground loaded again keeps the pages' place
   { kind: 'user', name: 'u-pdf-place-reload', pdf: true, source: `\\documentclass{article}\n\\begin{document}\n${'Words to fill the pages. '.repeat(500)}\n\\end{document}\n`, word: { word: 'Words' },
     do: [{ wheel: { word: 'Words' }, dy: 600 }, { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 3000 }, { wait: 800 }, { reload: true }, { settle: true },

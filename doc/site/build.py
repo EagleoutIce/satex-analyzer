@@ -9,7 +9,7 @@ files` says the samples and the offered packages read, and its caches from `sate
     build.py --satex target/release/satex --wasm target/wasm32-unknown-emscripten/release --out site-out
 """
 
-import argparse, contextlib, functools, io, tarfile, math, unicodedata, base64, concurrent.futures, datetime, gzip, hashlib, html, inspect, json, os, pickle, re, shutil, signal, subprocess, sys, tempfile, threading, time, tomllib, urllib.parse, urllib.request
+import argparse, contextlib, functools, io, tarfile, math, unicodedata, base64, concurrent.futures, datetime, gzip, hashlib, html, inspect, json, os, pickle, re, shutil, signal, subprocess, sys, tempfile, threading, time, tomllib, urllib.parse, urllib.request, zlib
 from pathlib import Path
 
 import semantics as sem
@@ -662,7 +662,18 @@ EXAMPLES = SITE / "examples"
 def roots(samples):
     # a LaTeX document, or one whose magic comment names its engine (a plain TeX file)
     root = lambda t: "\\documentclass" in t or re.search(r"^%\s*!T[eE]X\s+(?:TS-)?program\s*=", t, re.M)
-    return sorted(p.name for p in samples.glob("*.tex") if root(p.read_text(errors="replace")))
+    # an example package is a document of its own: SaTeX reads it as one
+    packages = samples.glob("*.sty") if samples == EXAMPLES else ()
+    return sorted([p.name for p in samples.glob("*.tex") if root(p.read_text(errors="replace"))]) + sorted(p.name for p in packages)
+
+
+def carried():
+    """The examples an example package brings: each document that loads it, offered with it and not on its own."""
+    out = {}
+    for sty in EXAMPLES.glob("*.sty"):
+        load = re.compile(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{" + re.escape(sty.stem) + r"\}")
+        out.update({p.name: sty.name for p in EXAMPLES.glob("*.tex") if load.search(p.read_text(errors="replace"))})
+    return out
 
 
 def runs_on(kernel, doc):
@@ -1365,7 +1376,7 @@ def package_names():
     A class is `name.cls`; a name no installation file backs is dropped when probed."""
     name = r"[A-Za-z][\w.-]*"
     found = re.compile(r"\\+(documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^{}#\\]*)\}")
-    texts = [p.read_text(errors="replace") for pattern in ("tests/**/*.tex", "tests/**/*.rs", "tests/**/*.sty", "samples/*.tex", "doc/site/examples/*.tex")
+    texts = [p.read_text(errors="replace") for pattern in ("tests/**/*.tex", "tests/**/*.rs", "tests/**/*.sty", "samples/*.tex", "doc/site/examples/*.tex", "doc/site/examples/*.sty")
              for p in sorted(ROOT.glob(pattern))]
     scanned = []
     for text in texts:
@@ -1395,6 +1406,9 @@ def projects():
         read = {(doc.parent / e).resolve() for e in files_read(SATEX, KERNELS[0][2], doc, doc.parent, dict(os.environ))}
         here = doc.parent.resolve()
         out[doc.name] = sorted(p.name for p in read if p.parent == here and p.stem != doc.stem and p.exists())
+    for name, sty in carried().items():
+        out[sty] = sorted({*out[sty], name})
+        out[name] = []  # no project of its own: its package is not hidden behind it
     return out
 
 
@@ -1935,6 +1949,33 @@ def browser_tex(satex, out, work, tables, packages, project):
             "absent": sorted({n for _, absent in compiles.values() for n in absent} | set(novf))}
 
 
+def tlver_data(satex, work, tables, packages):
+    """The TeX Live version database `texlive-compat` and `satex query compat` read, cut to the files
+    this playground has: `(bytes, releases)`, or None without one (the page then says it does not check).
+    Its layers are those of the builder's satex cache (`SATEX_TLVER` names another), else the base pack
+    `satex cache tlver fetch` downloads."""
+    held = {p.rsplit("/", 1)[-1] for files in [*tables, *(f for _, _, f, _ in packages)] for p in files if p.startswith("/texmf.bundle/")}
+    names, out = work / "tlver-files.txt", work / "tlver.tlv"
+    names.write_text("".join(f"{n}\n" for n in sorted(held)))
+    default = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "satex"
+    cache = Path(os.environ.get("SATEX_TLVER") or os.environ.get("SATEX_CACHE") or default)
+    if not any((cache / "tlver").glob("*/*")):
+        cache = work / "cache-tlver"
+        env = dict(os.environ, SATEX_CACHE=str(cache), SATEX_NO_SETUP="1")
+        fetched = proc([str(satex), "cache", "tlver", "fetch"], env=env, capture_output=True, text=True, check=False)
+        if fetched.returncode:
+            print(f"::warning::playground: no TeX Live version database, compatibility is not checked: {fetched.stderr.strip()}", file=sys.stderr)
+            return None
+    env = dict(os.environ, SATEX_CACHE=str(cache), SATEX_NO_SETUP="1")
+    out.unlink(missing_ok=True)
+    built = proc([str(satex), "cache", "tlver", "build", "--files", str(names), "--out", str(out)], env=env, capture_output=True, text=True, check=False)
+    years = re.search(r"releases \(([\d ]+)\)", built.stdout)
+    if built.returncode or not years:
+        print(f"::warning::playground: no TeX Live version database, compatibility is not checked: {built.stderr.strip()}", file=sys.stderr)
+        return None
+    return out.read_bytes(), [int(y) for y in years[1].split()]
+
+
 def playground(satex, wasm, work, out):
     offered = package_names()
     # mining the manuals needs no bundle: it runs beside the caches and the rest
@@ -1962,6 +2003,17 @@ def playground(satex, wasm, work, out):
     if ready and Path(ready).read_text() != "ok":
         sys.exit("playground: the wasm build failed")
     wasm_bytes = (wasm / "satex.wasm").read_bytes()
+    tlver = tlver_data(satex, work, tables, packages)
+    compat = None
+    if tlver:
+        data, years = tlver
+        # a package is checked from the oldest release the data has, until the reader chooses another
+        oldest = "".join(f"  {k}: {{texlive: {{min: {years[0]}}}}}\n" for k in ("package", "class"))
+        tables[0]["/work/satex.yaml"] += f"profiles:\n{oldest}".encode()
+        # fetched only when a package is opened: no part of the first download
+        packed = gz(data)
+        compat = {"years": years, "bundle": emit(out, "play/tlver.tlv.gz", packed), "label": "TeX Live releases", "size": len(packed),
+                  "id": "compat", "files": [["/cache/tlver/db.tlv", len(data)]]}
     # zlib lets go of the GIL: the bundles a change touched are packed side by side
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         packs = list(pool.map(lambda files: gz(b"".join(files.values())), [*tables, *(f for _, _, f, _ in packages)]))
@@ -2013,9 +2065,9 @@ def playground(satex, wasm, work, out):
         "js": emit_local(out, "play/satex.js", (wasm / "satex.js").read_bytes()),
         "wasm": emit_local(out, "play/satex.wasm", wasm_bytes), "wasmSize": len(wasm_bytes),
         "kernels": kernels, "packages": extra, "seeds": seeds(satex, work, project, packages), "preload": first_download(), "unavailable": UNAVAILABLE, "queries": queries, "queryAbout": query_about, "filtered": filtered, "rules": rules,
-        "tex": browser_tex(satex, out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
-        "completion": completion, "samples": samples, "sample": SAMPLE, "texts": sample_texts(project, samples), **first_view(satex, work, project), "root": "../",
-        "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": projects(), "plugins": plugins(), "typePlugins": tiles,
+        "compat": compat, "tex": browser_tex(satex, out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
+        "completion": completion, "samples": [s for s in samples if s not in carried()], "sample": SAMPLE, "texts": sample_texts(project, samples), **first_view(satex, work, project), "root": "../",
+        "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": {n: p for n, p in projects().items() if n not in carried()}, "plugins": plugins(), "typePlugins": tiles,
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
         "xmas": emit(out, "play/penguin.svg", (SITE / "season/penguin-problems.svg").read_bytes()),
@@ -2680,7 +2732,13 @@ def showcase(out, live):
             continue
         # the link opens the example and, once its run is in, the widget the shot shows (playground.js `satexOpen`)
         w = s.get("open")
-        hash = s["file"] + "".join(f"&{k}={urllib.parse.quote(str(v), safe='')}" for k, v in zip(("widget", "at", "k"), w or []))
+        # an entry `on` an example shows its own text: the link carries it, as a permalink does (playground.js `restore`)
+        hash = s["file"]
+        if "on" in s:
+            deflate = zlib.compressobj(9, wbits=-zlib.MAX_WBITS)
+            packed = deflate.compress(json.dumps({"f": s["file"], "t": s["text"]}).encode()) + deflate.flush()
+            hash = "s=" + base64.urlsafe_b64encode(packed).decode().rstrip("=")
+        hash += "".join(f"&{k}={urllib.parse.quote(str(v), safe='')}" for k, v in zip(("widget", "at", "k"), w or []))
         try_it = f"play/index.html#{hash}"
         tags = s.get("tags", ["Before", "After"])
         # two captures of one dialog, the first behind the second and offset: its two pages at once
@@ -2693,7 +2751,7 @@ def showcase(out, live):
         (figures if s.get("big") or s.get("wide") else cards).append(
             f'<figure class="shot{" shot-big" if s.get("big") or s.get("wide") else ""}{" shot-wide" if s.get("wide") else ""}" id="shot-{name}"><a class="shot-stage" href="{html.escape(try_it)}" tabindex="-1">{stage}</a>'
             f'<figcaption>{title(s)}<p>{html.escape(s["caption"])}</p>'
-            f'<a class="shot-try" href="{html.escape(try_it)}">Try it in {html.escape(s["file"])} →</a></figcaption></figure>')
+            f'<a class="shot-try" href="{html.escape(try_it)}">Try it in {"the playground" if "on" in s else html.escape(s["file"])} →</a></figcaption></figure>')
     # the small entries: one grid of cards, side by side as far as the page is wide
     return "\n".join(figures + [f'<div class="cards" role="region" aria-label="More of what SaTeX shows, {len(cards)} cards">{"".join(cards)}</div>'])
 
@@ -2713,7 +2771,7 @@ def recapture(out):
     keys_file = img / "keys.json"
     keys = json.loads(keys_file.read_text()) if keys_file.exists() else {}
     ui = b"".join(script(f) if f.endswith(".js") else (SITE / f).read_bytes() for f in SHOT_SOURCES)
-    source = lambda s: next((d / s["file"] for d in (EXAMPLES, ROOT / "samples") if (d / s["file"]).exists()), None)
+    source = lambda s: next((d / s.get("on", s["file"]) for d in (EXAMPLES, ROOT / "samples") if (d / s.get("on", s["file"])).exists()), None)
     key = lambda s: digest(ui + json.dumps(s, sort_keys=True).encode() + source(s).read_bytes())
     # an entry whose example is not there yet (a feature still to come) waits
     due = {s["name"]: key(s) for s in spec["shots"] if not s.get("live") and source(s)}

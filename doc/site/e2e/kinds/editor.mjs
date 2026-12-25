@@ -202,7 +202,7 @@ export async function stalestatus(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const quiet = () => p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
   await started(p);
-  for (const ex of ['hello.tex', 'macros.tex', 'runaway.tex']) { await example(p, ex); await quiet(); await sleep(500); }
+  for (const ex of ['hello.tex', 'macros.tex', 'spacing.tex']) { await example(p, ex); await quiet(); await sleep(500); }
   const bar = await p.eval(`document.getElementById('play-status').textContent`);
   res.info = { bar };
   if (/exit \d/.test(bar)) res.fails.push(`status after the switch: ${bar}`);

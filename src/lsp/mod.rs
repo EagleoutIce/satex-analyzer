@@ -2162,7 +2162,15 @@ impl Engine {
     /// The analysis answering for `path`: that of the root its `% !TeX root` line names, else for an input file the
     /// first candidate root whose run reads it, else its own. The second item says whether it is a new run.
     fn run_for(&mut self, path: &Path, text: &str, hooks: &mut RunHooks) -> (Rc<Analysis>, bool) {
+        use crate::project::config::Profile;
         let key = canonical(path);
+        let package = matches!(Profile::of_name(Some(path)), Some(Profile::Package | Profile::Class));
+        // A package or class named as the root is analyzed as itself, as `lint -f` takes it, whoever loads it.
+        if package && self.main.as_deref().is_some_and(|m| canonical(m) == key) {
+            self.orphans.remove(&key);
+            self.owners.remove(&key);
+            return self.run(path, hooks);
+        }
         let (input, candidates) = self.roots_of(path, text);
         let mut tried = Vec::new();
         // The first root whose run began the document. An input no root reads is read after its preamble, as that root
@@ -2228,8 +2236,7 @@ impl Engine {
         }
         // A package or class no root reads is analyzed as itself, as with `-f`: read into a body, its `@` names and
         // preamble commands would fail.
-        use crate::project::config::Profile;
-        if matches!(Profile::of_name(Some(path)), Some(Profile::Package | Profile::Class)) {
+        if package {
             return self.run(path, hooks);
         }
         // LaTeX's own hook reads it once the root's preamble is done.

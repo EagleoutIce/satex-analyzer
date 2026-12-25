@@ -1798,6 +1798,9 @@ p.ts.ts-foot::before { content: ""; position: absolute; top: 0; left: 0; width: 
 /* the last findings while packages the next run needs download */
 #lsp-diagnostics.loading { opacity: .6; }
 .fix-bar { margin-left: auto; display: inline-flex; align-items: center; gap: .4rem; }
+.compat-bar { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.compat-bar select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: .35rem; padding: 0 .2rem; }
+.compat-bar[hidden] { display: none; }
 .fix-all { font-size: .7rem; padding: 0 .5rem; } .fix-all .count { font-size: .66rem; margin-left: .2rem; } .cat-head .fix-all { margin-left: .5rem; }
 .pdf .pdf-head { margin: .2rem 0 .4rem; font-size: .8rem; }
 /* a failed build says so over the pages, out of their flow: a page typed on never moves */

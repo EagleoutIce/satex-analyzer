@@ -197,6 +197,33 @@ impl Store {
         join(rows, Link { file, bits: 0, presence }, |r| r.file == file, |r| &mut r.presence);
     }
 
+    /// Keeps what a run over the files `keep` names (base names) asks: their definitions and the
+    /// engines' primitives. Reads and loads go. Releases, files and packages stay, so a package
+    /// missing from a release is still told. The dropped files count as not run, so an answer about
+    /// all of TeX Live (`texlive-name-clash`) says it is partial.
+    pub fn restrict(&mut self, keep: &std::collections::HashSet<String>) {
+        let kept: Vec<bool> = self
+            .files
+            .iter()
+            .map(|p| {
+                p.file.starts_with(super::extract::ENGINES)
+                    || keep.contains(p.file.rsplit('/').next().unwrap_or(&p.file))
+            })
+            .collect();
+        self.names.retain(|_, rows| {
+            rows.retain(|r| kept.get(r.file as usize) == Some(&true));
+            !rows.is_empty()
+        });
+        self.reads.clear();
+        self.loads.clear();
+        let dropped = kept.iter().filter(|k| !**k).count() as u32;
+        for r in &mut self.runs {
+            r.unrun += dropped;
+            r.partial.retain(|(f, _)| kept.get(*f as usize) == Some(&true));
+            r.failed.retain(|(f, _)| kept.get(*f as usize) == Some(&true));
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut body = Vec::new();
         let names = section(&self.names, &mut body);

@@ -4,6 +4,7 @@
 // Entries with `"server": true` need the compile server of `cargo playground`: build.py runs `satex-playground --dev` for them.
 // ONLY=a,b takes the entries of those names, SCHEMES=dark one theme. RAW=dir keeps a full screenshot per entry.
 // E2E_SITE_SRC=dir serves the page's scripts and style from that doc/site (a work copy's).
+// An entry with `on` opens that example and shows its own `text` over it.
 // An entry's `open` is the widget its try-it link opens (playground.js `satexOpen`); a step `{ "open": true }` opens it
 // the same way. Steps are data (../e2e/page.mjs): the page is only asked `satexTest.run(<JSON>)` (../e2e/probe.js). A step with `snap` keeps the crop at that point as `<name>-<snap>` (a refactoring's before), `video`
 // steps are recorded after the other steps into a looping WebM and MP4 whose first frame is the still.
@@ -213,7 +214,7 @@ try {
       for (let attempt = 0; ; attempt++) {
         try {
           deadline = Infinity;
-          await open(s.file, s.config);
+          await open(s.on ?? s.file, s.config);
           // the steps share one budget: a failing wait fails fast, never one timeout per step
           deadline = Date.now() + (s.budget ?? BUDGET) * scale;
           if (s.text) await write(s.text);

@@ -9,9 +9,10 @@ use super::{Category, Ref, Report, Rule, Severity, Source};
 use crate::analysis::facts::{Expansion, Load, MeaningKind};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::LoadKind;
-use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
+use crate::engine::tex::{Catcode, CatcodeTable, FileId, Span, Sym};
 use crate::linter::bibdb::file_name as base;
 use crate::linter::fix::{Edits, Pos, Scan, Sources};
+use crate::project::config::Profile;
 use crate::tlver::{Avail, Presence, TlDb, VerSet};
 
 pub static RULES: &[Rule] = &[
@@ -37,7 +38,11 @@ answer for is reported once as unverified, never as fine.  The rule skips
 what the document defines itself, names its text does not spell (a listing's
 letters, font names), loads the kernel makes for it, and what it uses under a
 version test such as
-`\\IfFormatAtLeastTF`, which picks the code for each release itself.  It
+`\\IfFormatAtLeastTF`, which picks the code for each release itself.  Of a
+package or class it also asks the names its text spells in code the run did
+not execute, such as the body of a command no one calls, and reports those
+only where one release has the name and another lacks it.  Without a
+database, or without data for a release asked for, it says so.  It
 checks the files the run read: a release that loads a command through other
 files than this one is outside its view.
 
@@ -270,7 +275,68 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
             rows.push(Row { cells, what: cs, span: use_.span, kernel });
         }
     }
+    if matches!(analysis.settings.profile, Some(Profile::Package | Profile::Class)) {
+        let unrun = Unrun { analysis, edits: &edits, own: &own, defined: &defined, seen: &seen, guarded: &guarded };
+        rows.extend(unrun.rows(&answer, &mut once));
+    }
     rows
+}
+
+/// The names a package's or class's own text spells that no run executed: a body runs only when a
+/// document calls it, so `\IfBlankTF` in a command would pass unasked. Reported only where one release
+/// has the name and another lacks it, so a name of the package's own making stays quiet.
+struct Unrun<'a> {
+    analysis: &'a Analysis,
+    edits: &'a Edits<'a>,
+    own: &'a dyn Fn(Span) -> bool,
+    defined: &'a [u8],
+    seen: &'a HashSet<Sym>,
+    guarded: &'a [Guard],
+}
+
+impl Unrun<'_> {
+    fn rows(&self, answer: &dyn Fn(&str) -> Vec<Avail>, once: &mut HashSet<String>) -> Vec<Row> {
+        let a = self.analysis;
+        let private = a.settings.texlive.private;
+        let mut rows = Vec::new();
+        for (f, file) in a.files.iter().enumerate() {
+            let f = f as FileId;
+            let ours = (self.own)(Span { file: f, line: 1, col: 1 });
+            let Some((_, text)) = self
+                .edits
+                .text(f)
+                .filter(|_| ours && Profile::of_name(Some(std::path::Path::new(&file.path))).is_some())
+            else {
+                continue;
+            };
+            let mut cats = CatcodeTable::latex();
+            cats.set('@', Catcode::Letter);
+            if ["\\ExplSyntaxOn", "\\ProvidesExpl"].iter().any(|s| text.body().contains(s)) {
+                cats.set('_', Catcode::Letter);
+                cats.set(':', Catcode::Letter);
+            }
+            let Some(mut scan) = Scan::at(&text, Pos::new(1, 1), cats) else { continue };
+            while let Some(lexeme) = scan.advance() {
+                let Some(name) = scan.name(&lexeme) else { continue };
+                let sym = a.interner.lookup(name).map(|s| (s, self.defined.get(s.0 as usize).copied().unwrap_or(0)));
+                let span = Span { file: f, line: lexeme.start.line, col: lexeme.start.col };
+                let ran = sym.is_some_and(|(s, d)| d == 2 || self.seen.contains(&s));
+                let cs = format!("\\{name}");
+                if ran
+                    || !private && (cs.contains('@') || cs.contains("__"))
+                    || self.guarded.iter().any(|g| g.holds(span))
+                {
+                    continue;
+                }
+                let cells = answer(&cs);
+                if cells.contains(&Avail::No) && cells.contains(&Avail::Yes) && once.insert(cs.clone()) {
+                    let kernel = sym.is_none_or(|(_, d)| d == 0);
+                    rows.push(Row { cells, what: cs, span, kernel });
+                }
+            }
+        }
+        rows
+    }
 }
 
 /// The keys a family stores, by the command or environment whose argument it reads ([`query::options`]).
@@ -591,8 +657,18 @@ pub fn open(settings: &crate::project::config::Config) -> Option<Box<dyn TlDb>> 
 fn compat(report: &mut Report) {
     let analysis = report.analysis();
     let Ok(Some(_)) = analysis.settings.texlive.wanted() else { return };
-    if let Some(db) = open(&analysis.settings) {
-        run_with(report, &*db);
+    match open(&analysis.settings) {
+        Some(db) => run_with(report, &*db),
+        None => {
+            let message = "compatibility with older TeX Live is not checked: no version database".into();
+            report.add_as(
+                Severity::Info,
+                Span::default(),
+                "texlive",
+                message,
+                Some("`satex cache tlver fetch`".into()),
+            );
+        }
     }
 }
 
@@ -604,6 +680,11 @@ pub fn run_with(report: &mut Report, db: &dyn TlDb) {
         Ok(None) => return,
         Err(e) => return report.add(Span::default(), "texlive", e, None),
     };
+    let absent = crate::queries::compat::absent(analysis, db).unwrap_or_default();
+    if !absent.is_empty() {
+        let message = format!("not checked for TeX Live {}: the version database has no data", absent.join(", "));
+        report.add_as(Severity::Info, Span::default(), "texlive", message, None);
+    }
     let rows = rows(analysis, db);
     for row in &rows {
         if let Some(message) = message(db, row, set).filter(|_| report.wanted(row.span)) {
@@ -744,7 +825,6 @@ pub fn clashes(analysis: &Analysis, db: Option<&dyn TlDb>) -> Vec<Clash> {
 }
 
 fn clash(report: &mut Report) {
-    use crate::project::config::Profile;
     let analysis = report.analysis();
     if !matches!(analysis.settings.profile, Some(Profile::Package | Profile::Class)) {
         return;

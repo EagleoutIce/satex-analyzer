@@ -493,7 +493,8 @@ export async function tikz(p, sc) {
   }
   if (sc.session === 'figure') {
     // a box's width dragged on the page: the graphic's `width=` share, Ctrl to half the line
-    await open(p, 'figure.tex');
+    await open(p, 'hello.tex');
+    await setText(p, readFileSync(new URL('../fixtures/figure.tex', import.meta.url), 'utf8'));
     const first = await build(p, 300000);
     if (!first.ok) throw new Error(`no first build (${first.status.slice(0, 120)})`);
     const r = { name: 'box-width-drag', fails: [], info: {} };

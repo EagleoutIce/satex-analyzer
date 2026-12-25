@@ -1,0 +1,24 @@
+% An example package. SaTeX checks which TeX Live releases it works with:
+% choose the oldest one above the findings, the engine in the kernel menu.
+% remarks.tex loads it.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{package}[2026/12/24 v1.0 Highlighted remarks]
+\RequirePackage{xcolor}
+
+\DeclareKeys{
+  color .store = \remark@color,
+  label .store = \remark@label,
+}
+\def\remark@color{teal}
+\def\remark@label{Remark}
+\ProcessKeyOptions
+
+\RequirePackage{xcolor} % loaded twice: a quick fix removes it
+
+% \remark[Label]{Text}
+\NewDocumentCommand{\remark}{ O{\remark@label} +m }{%
+  \par\noindent
+  \remark@head{#1}%
+  \IfBlankTF{#2}{\emph{nothing to add}}{#2}\par
+}
+\newcommand{\remark@head}[1]{\textbf{\textcolor{\remark@color}{#1:}} }

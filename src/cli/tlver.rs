@@ -32,6 +32,12 @@ pub enum Action {
         /// Past the sanity gate (a release with under half the files of the one before).
         #[arg(long)]
         force: bool,
+        /// Keep only what a run over these files (base names, one per line) asks, and write that to
+        /// `--out` instead of the cache: the site ships it to the playground.
+        #[arg(long, value_name = "LIST", requires = "out")]
+        files: Option<PathBuf>,
+        #[arg(long, value_name = "FILE", requires = "files")]
+        out: Option<PathBuf>,
     },
     /// Write base and local layers as one pack, the file `fetch` reads.
     Pack { out: PathBuf },
@@ -97,9 +103,17 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             let (store, path) = extract::build_dir(&dir, false)?;
             format!("{}\n{}\n", serde_json::to_string_pretty(&report)?, summary(&store, &path))
         }
-        Action::Build { force } => {
+        Action::Build { force, files: None, .. } => {
             let (store, path) = extract::build_dir(&dir, *force)?;
             summary(&store, &path)
+        }
+        Action::Build { force, files: Some(files), out } => {
+            let out = out.as_ref().ok_or("`--files` needs `--out FILE`")?;
+            let mut store = extract::build_layers(&dir, *force)?;
+            let names = String::from_utf8(crate::util::read_whole(files)?)?;
+            store.restrict(&names.lines().map(str::to_string).collect());
+            crate::util::write_atomic(out, &store.encode())?;
+            summary(&store, out)
         }
         Action::Pack { out } => {
             extract::pack(&dir, out)?;
@@ -274,7 +288,7 @@ fn summary(store: &tlver::Store, path: &Path) -> String {
 const MAX_PACK: u64 = 512 << 20;
 
 /// An `https://` URL's bytes through `curl`, or a local file's.
-fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub(crate) fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if !url.contains("://") {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut crate::util::open_given(url.as_ref())?, &mut bytes)?;

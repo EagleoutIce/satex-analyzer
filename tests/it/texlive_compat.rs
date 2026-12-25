@@ -142,10 +142,9 @@ fn the_range_leaves_older_releases_out() {
     assert!(rows(&analysis, &db).iter().all(|r| message(&db, r, set).is_none()));
 }
 
-/// Without a version database the rule stays silent even with a range set:
-/// no database is no finding, never a guess.
+/// Without a version database a range set is said unchecked, once: silence read as compatible.
 #[test]
-fn no_database_is_silent() {
+fn no_database_is_said() {
     let mut cfg = crate::support::config();
     cfg.texlive.min = Some(2019);
     cfg.cache.dir = Some(crate::support::tmp_root().join(format!("satex-tlver-none-{}", std::process::id())));
@@ -154,7 +153,10 @@ fn no_database_is_silent() {
         None,
         &cfg,
     );
-    assert!(satex::linter::lint(&analysis).iter().all(|r| r["code"] != "texlive-compat"));
+    let lint = satex::linter::lint(&analysis);
+    let found: Vec<_> = lint.iter().filter(|r| r["code"] == "texlive-compat").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["severity"], "info", "{found:?}");
 }
 
 /// Counts the lookups the rule makes of the database it wraps: the rule's cost, as the work it does, the same on
@@ -541,6 +543,21 @@ fn compat_of_a_package_lists_only_the_packages_uses() {
     let set = db.select(None, None, &[]);
     let found: Vec<String> = all.iter().filter_map(|r| message(&db, r, set)).collect();
     assert_eq!(found, ["`\\NewDocumentCommand` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
+}
+
+/// A package's command runs only when a document calls it, so `\\IfBlankTF` in its body passed unasked
+/// (the playground's example). A name every release has, and one none has, stay quiet.
+#[test]
+fn a_packages_uncalled_body_is_asked_too() {
+    let db = releases()
+        .name("\\IfBlankTF", KERNEL, NameKind::Macro, &[2022, 2025])
+        .name("\\par", KERNEL, NameKind::Macro, &[2019, 2022, 2025])
+        .build();
+    let analysis =
+        package("\\ProvidesPackage{lazy}\n\\def\\lazycmd#1{\\IfBlankTF{#1}{}{#1}\\par\\lazyown}\n", "lazy.sty");
+    let set = db.select(None, None, &[]);
+    let found: Vec<String> = rows(&analysis, &db).iter().filter_map(|r| message(&db, r, set)).collect();
+    assert_eq!(found, ["`\\IfBlankTF` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
 }
 
 /// `[=name]` rolls back to a release the package declares: LaTeX stops on a name the release's copy

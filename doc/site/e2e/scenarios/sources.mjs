@@ -14,6 +14,9 @@ export const BANG = `\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #
 // the forest example as a hello.tex text: the examples list does not offer it
 export const FM = readFileSync(new URL('../../tests/fixtures/feature-model.tex', import.meta.url), 'utf8');
 
+// a figure with a graphic as a hello.tex text: the examples list does not offer it
+export const FIGURE = readFileSync(new URL('../fixtures/figure.tex', import.meta.url), 'utf8');
+
 // word targets (e2e/probe.js): data the page's word index answers, no code sent to the page
 export const is = (s) => ({ word: s });
 export const big = (s) => ({ word: s, minH: 12 });

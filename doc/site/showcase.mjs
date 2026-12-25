@@ -2,7 +2,7 @@
 // document (a code lens or the context menu), its dialog, one edit applied, the source changed.
 //   python3 -m http.server -d site-out 8000 & node doc/site/showcase.mjs http://localhost:8000/
 // SHOTS=dir keeps a screenshot of each step; ONLY=name runs the widgets whose name holds it.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { QUIET } from './quiet.mjs';
@@ -46,8 +46,8 @@ const shot = async (name) => {
 
 /** The whole text of the open editor (playground.js keeps its view on the editor element). */
 const TEXT = `document.querySelector('.cm-editor').satexView.state.doc.toString()`;
-/** The example `file` open, analysed. */
-async function open(file) {
+/** The example `file` open, analysed; `text` replaces its content. */
+async function open(file, text) {
   await raw('Page.navigate', { url: `${base}play/index.html#${file}` });
   await until(`return document.getElementById('play-status').dataset.done === 'ready'`, 240000);
   // the last widget's edit is kept: the page asks before it replaces that project
@@ -56,6 +56,10 @@ async function open(file) {
   await until(`return ${shown} || !!${replace}`, 60000);
   await js(`${replace}?.click()`);
   await until(`return ${shown} && ${QUIET}`, 120000);
+  if (text === undefined) return;
+  await js(`const v = document.querySelector('.cm-editor').satexView; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(text)} } })`);
+  await sleep(1500);
+  await until(`return ${QUIET}`, 120000);
 }
 /** The screen point of the `at`-th character of `needle` in the editor, scrolled into view. */
 const spot = (needle, at = 1) => js(`const v = document.querySelector('.cm-editor').satexView, i = v.state.doc.toString().indexOf(${JSON.stringify(needle)});
@@ -92,19 +96,20 @@ async function applyDialog(want) {
   await js(`${DIALOG}.querySelector('.sd-primary').click()`);
 }
 
-// Each widget: the example, how its dialog opens, the edit, and what the source holds after.
+// Each widget: the example (or a fixture typed over hello.tex), how its dialog opens, the edit, and what the source holds after.
+const fixture = (name) => readFileSync(new URL(`e2e/fixtures/${name}`, import.meta.url), 'utf8');
 const WIDGETS = [
   { name: 'table', file: 'paper.tex', entry: () => lens('Edit table…'), shown: DIALOG, want: '0.97',
     edit: async () => { await type(`${DIALOG}.querySelector('input[aria-label="row 2 column 2"]')`, '0.97'); await applyDialog('0.97'); } },
-  { name: 'image', file: 'figure.tex', entry: () => lens('Edit image…'), shown: DIALOG, want: 'angle=90',
+  { name: 'image', file: 'hello.tex', text: fixture('figure.tex'), entry: () => lens('Edit image…'), shown: DIALOG, want: 'angle=90',
     edit: async () => { await type(`${DIALOG}.querySelector('input[aria-label="angle in degrees"]')`, '90'); await applyDialog('angle=90'); } },
   { name: 'color', file: 'colors.tex', entry: () => menu('\\textcolor{brand}', 11, /color/i, 'color'), shown: `${VIEW}.open && ${VIEW}`, want: '\\textcolor{soft}',
     edit: () => js(`[...${VIEW}.querySelectorAll('.tv-chip')].find((b) => b.textContent === 'soft').click()`) },
-  { name: 'units', file: 'units.tex', entry: () => menu('\\vspace{12pt}', 9, /length/i, 'units'), shown: `${VIEW}.open && ${VIEW}`, want: '\\vspace{0.42cm}',
+  { name: 'units', file: 'hello.tex', text: fixture('units.tex'), entry: () => menu('\\vspace{12pt}', 9, /length/i, 'units'), shown: `${VIEW}.open && ${VIEW}`, want: '\\vspace{0.42cm}',
     edit: () => js(`[...${VIEW}.querySelectorAll('.tv-unit')].find((b) => b.querySelector('span').textContent === 'cm').click()`) },
-  { name: 'keys', file: 'units.tex', entry: () => menu('[margin', 1, /option|key/i, 'keys'), shown: `${VIEW}.open && ${VIEW}`, want: '\\usepackage[top=2.5cm]',
+  { name: 'keys', file: 'hello.tex', text: fixture('units.tex'), entry: () => menu('[margin', 1, /option|key/i, 'keys'), shown: `${VIEW}.open && ${VIEW}`, want: '\\usepackage[top=2.5cm]',
     edit: async () => { await type(`${VIEW}.querySelector('.tv-choices input')`, 'top'); await js(`[...${VIEW}.querySelectorAll('.tv-choice b')].find((b) => b.textContent === 'top').click()`); } },
-  { name: 'environment', file: 'units.tex', entry: () => menu('\\begin{itemize}', 8, /environment/i, 'environment'), shown: `${VIEW}.open && ${VIEW}`, want: '\\begin{enumerate}',
+  { name: 'environment', file: 'hello.tex', text: fixture('units.tex'), entry: () => menu('\\begin{itemize}', 8, /environment/i, 'environment'), shown: `${VIEW}.open && ${VIEW}`, want: '\\begin{enumerate}',
     edit: async () => { await type(`${VIEW}.querySelector('.tv-choices input')`, 'enumerate'); await js(`[...${VIEW}.querySelectorAll('.tv-choice b')].find((b) => b.textContent === 'enumerate').click()`); } },
   { name: 'tikz', file: 'spacing.tex', entry: () => lens('Edit drawing…'), shown: `${VIEW}.open && ${VIEW}`, want: '(c)',
     edit: async () => {
@@ -115,7 +120,7 @@ const WIDGETS = [
       await shot('tikz-2b-imported');
       await js(`${VIEW}.querySelector('.tv-foot .tv-primary').click()`);
     } },
-  { name: 'page', file: 'units.tex', entry: () => lens('Page layout…'), shown: `${VIEW}.open && ${VIEW}.querySelector('.tv-page')`, want: 'left=3cm',
+  { name: 'page', file: 'hello.tex', text: fixture('units.tex'), entry: () => lens('Page layout…'), shown: `${VIEW}.open && ${VIEW}.querySelector('.tv-page')`, want: 'left=3cm',
     edit: async () => { await type(`${VIEW}.querySelector('input[aria-label=Left]')`, '3'); await js(`${VIEW}.querySelector('.tv-foot .tv-primary').click()`); } },
 ];
 
@@ -127,7 +132,7 @@ try {
   await raw('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   for (const w of WIDGETS.filter((w) => !process.env.ONLY || w.name.includes(process.env.ONLY))) {
     try {
-      await open(w.file);
+      await open(w.file, w.text);
       const before = await js(`return ${TEXT}`);
       await shot(`${w.name}-0-open`);
       const miss = await w.entry();
