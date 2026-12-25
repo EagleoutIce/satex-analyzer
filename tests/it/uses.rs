@@ -272,6 +272,18 @@ fn a_missing_input_leaves_the_run_incomplete() {
     }
 }
 
+/// Intuition: a file is on the disk or it is not, whatever an earlier missing file would have defined. Each missing
+/// input is an error of its own. Bug pinned: the gap the first one leaves made a mere suggestion of the second.
+#[test]
+fn every_missing_input_is_an_error() {
+    let source = "\\documentclass{article}\n\\begin{document}\n\\input{one}\n\\input{two}\n\\end{document}\n";
+    let Some(analysis) = run_with("two-missing", source, &[], config()) else { return };
+    let records = satex::linter::lint(&analysis);
+    let missing = records.iter().filter(|r| r["code"] == "unresolved-file");
+    let said: Vec<_> = missing.map(|r| (r["line"].as_u64(), r["severity"].as_str())).collect();
+    assert_eq!(said, [(Some(3), Some("error")), (Some(4), Some("error"))]);
+}
+
 /// Intuition: "never used", "never cited" and "not defined" are claims about the whole document. A part that was not
 /// found may hold the use, so the claim is a precision note that names the part, and nothing offers to delete what
 /// the part needs. Each row's part takes the finding back when it is there, so a claim without it is a guess.

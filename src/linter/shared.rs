@@ -577,11 +577,17 @@ impl<'a> Index<'a> {
                 Some(((d.after, row), [Some(d.span), d.origin], gap_between(a, 0, d.after)?))
             };
             let firsts = [first(Rest::Gap), first(Rest::Assumed)];
+            // a file that is not there is missing whatever an earlier gap hid
+            let lacks = |d: &&crate::analysis::facts::Diagnostic| crate::analysis::facts::LACKS.contains(&d.code);
+            let lacking: crate::fixed::HashSet<Span> =
+                a.facts.diagnostics.iter().filter(lacks).map(|d| d.span).collect();
             let mut at: HashMap<Span, Option<Unsure>> = HashMap::default();
             // `index`: the occurrences before the fact, and for a row its place among the rows.
             let mut fact = |span: Span, error: bool, certain: bool, index: (usize, Option<usize>)| {
                 let rests = |((after, row), own, _): &&((usize, usize), [Option<Span>; 2], Unsure)| {
-                    index.1.map_or(*after <= index.0, |at| *row < at) && !own.contains(&Some(span))
+                    index.1.map_or(*after <= index.0, |at| *row < at)
+                        && !own.contains(&Some(span))
+                        && !lacking.contains(&span)
                 };
                 let after = || firsts.iter().flatten().find(rests).map(|(_, _, u)| u.clone());
                 match if certain { after() } else { Some(Unsure::Undecided) } {
