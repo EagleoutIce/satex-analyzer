@@ -670,6 +670,8 @@ impl<'a> Machine<'a> {
         let base = Machine::base_of(Some(path));
         let mut files = BuildOverlay::default();
         let mut widened: HashSet<PathBuf> = HashSet::default();
+        // The widened files a run wrote exact, each once: the run after reads what that one wrote.
+        let mut narrowed: HashSet<PathBuf> = HashSet::default();
         // Each file's texts the runs wrote, to tell a cycle from growth.
         let mut written: HashMap<PathBuf, HashSet<String>> = HashMap::default();
         // Each file's line keys the last run changed ([`line_changes`]).
@@ -852,6 +854,7 @@ impl<'a> Machine<'a> {
             let read_files: Vec<&Path> =
                 analysis.files.iter().filter(|f| !f.sought).map(|f| Path::new(&f.path)).collect();
             let missing = |at: &Path| !read_files.iter().any(|p| p.components().eq(at.components()));
+            let mut narrows = false;
             // Files this run left changed, and whether that means another run.
             let mut changed: Vec<(PathBuf, Option<String>, bool)> = analysis
                 .written
@@ -882,8 +885,9 @@ impl<'a> Machine<'a> {
                     // A line changed again by a rerun (a label's page that moves on) is
                     // read as the join of both texts: a widening, so the build settles.
                     // Lines only added (`\bibcite`) or changed once stay exact. A widened
-                    // file is only joined, so its text only grows; a file the build before
-                    // left joined stays so, and the build ends as that one did.
+                    // file is only joined, so its text only grows, and a file the build before
+                    // left joined stays so. One written exact from the join does not hang on which
+                    // text it read, so it is written so from itself: one more run reads it exact.
                     let left_joined = || run == first && now.as_deref().is_some_and(joined);
                     let changes = text.as_ref().map(|t| line_changes(now.as_deref().unwrap_or_default(), t));
                     let before = moved.insert(at.clone(), changes.clone().unwrap_or_default()).unwrap_or_default();
@@ -897,8 +901,13 @@ impl<'a> Machine<'a> {
                     }
                     let fresh: Vec<String> = text.iter().flat_map(|t| texts_of(t)).map(str::to_string).collect();
                     let seen = written.entry(at.clone()).or_default();
+                    let exact = |t: &str| widen && now.as_deref().is_some_and(joined) && !joined(t);
                     let text = match text {
                         Some(t) if run + 1 < runs && !widen => t.clone(),
+                        Some(t) if exact(t) && narrowed.insert(at.clone()) => {
+                            narrows = true;
+                            t.clone()
+                        }
                         Some(t) => {
                             let orders: HashSet<u64> = seen.iter().map(|x| line_order(x)).collect();
                             let ordered = |x: &str| orders.contains(&line_order(x));
@@ -952,7 +961,7 @@ impl<'a> Machine<'a> {
                 break analysis;
             }
             // files still change at the last run: TeX would run again
-            if run == runs {
+            if run >= runs && !narrows {
                 analysis.limits.push(LimitHit {
                     key: "build_runs",
                     value: u64::from(runs),

@@ -1543,8 +1543,8 @@ fn findings_stand_across_a_typed_word_only_where_it_left_what_they_read() {
         (&chapter, "A second one", "A second, typed one", vec!["unused-definition", "unguarded-recursion"]),
         // a label typed: an occurrence more
         (&chapter, "The very last paragraph", "The very last\\label{three} paragraph", vec![]),
-        // the file the unused macro's fix reads
-        (&main, "\\section{One}", "\\section{One typed}", vec![]),
+        // the file the unused macro's fix reads, on another line than it reads
+        (&main, "\\section{One}", "\\section{One typed}", all.clone()),
         (&chapter, "of the chapter.", "of the typed chapter.", all.clone()),
     ];
     for (path, was, now, stand) in edits {
@@ -1558,6 +1558,45 @@ fn findings_stand_across_a_typed_word_only_where_it_left_what_they_read() {
         let wrong: Vec<_> = kept.stood.iter().filter(|code| !stand.contains(code)).collect();
         assert!(wrong.is_empty(), "typed {now}: findings stood that the edit touched: {wrong:?}");
         linted = (run, kept);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a rule reads the line a macro is defined on, not the paragraph below it, so in a document of one file
+/// too a typed word leaves its finding standing, and a word typed on the macro's own line does not.
+/// Bug class pinned: what a rule read was kept per file ([`satex::linter::Kept`]), so every key in the main file ran
+/// `unused-definition` again.
+#[test]
+fn findings_stand_by_the_lines_read_not_the_file() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-found-lines");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = "\\documentclass{article}\n\\newcommand\\never{unused}\n\\begin{document}\nA first paragraph.\n\nA second paragraph of words.\n\\end{document}\n";
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    let mut build = |text: &str| {
+        std::fs::write(&main, text).unwrap();
+        Machine::build(&mut checkpoints, text, &main, &cfg, true)
+    };
+    let first = build(text);
+    let mut linted = (satex::linter::lint_document_keeping(&first, None).1, first);
+    let mut now = text.to_string();
+    for (was, typed, stands) in [
+        ("paragraph of words", "typed paragraph of words", true),
+        ("typed paragraph", "paragraph", true),
+        ("A first", "A  first", true),
+        ("{unused}\n", "{unused} % typed\n", false),
+    ] {
+        now = now.replacen(was, typed, 1);
+        let run = build(&now);
+        let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.1, &linted.0)));
+        assert_eq!(found, satex::linter::lint_document(&run), "typed {typed}");
+        assert_eq!(kept.stood.contains(&"unused-definition"), stands, "typed {typed}: {:?}", kept.stood);
+        linted = (kept, run);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3576,6 +3615,44 @@ fn a_replayed_call_gets_the_edges_of_its_run() {
     assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }
 
+/// Intuition: what a macro's text calls is called by that macro. A run can end with text of its own still to read (a
+/// call that takes its argument from behind the run, a look at what follows, the end of the group around it), and a
+/// replay hands that text on, so the calls it stands in are open there as they were in the run.
+/// Bug class pinned: a replay handed the text on alone, and what it calls was charged to the macro around the replay
+/// (`\w` in `\w{\ref{u}}` called `\@kernel@ref`), or a caller read out to its end stayed open over the replay.
+#[test]
+fn a_replay_leaves_the_calls_open_its_run_left_open() {
+    if !installed() {
+        return;
+    }
+    let spin = r"\def\spin{\n=0 \def\step{\advance\n 1 \ifnum\n<60 \expandafter\step\fi}\step}";
+    let calls = [
+        ("the kernel's \\ref", "", r"\ref{u}"),
+        ("an argument behind the run", r"\def\a{\spin\pick}\def\pick{\take}", r"\a{x}"),
+        ("two calls it left", r"\def\a{\spin\pick}\def\pick{\more y}\def\more{\take{x}\take}", r"\a{x}"),
+        ("a look at what follows", r"\def\a{\spin\pick}\def\pick{\futurelet\m\seen}\def\seen{\take}", r"\a{x}"),
+        ("the group's end", r"\def\a{\spin\pick}\def\pick{\endgroup\take{y}}", r"\begingroup\a "),
+        ("text put back", r"\def\a{\spin\expandafter\one\two}\def\one{\take{y}}\def\two{}", r"\a "),
+    ];
+    for (what, defs, call) in calls {
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}{spin}\\def\\take#1{{#1}}\\def\\w#1{{#1}}{defs}\\def\\last{{{call}}}\n\\begin{{document}}\n\
+             {call} {call}\n{call} \\w{{{call}}}\n\\last\n\\end{{document}}\n"
+        );
+        let run = |steps| {
+            let mut cfg = crate::support::config();
+            cfg.limits.call_memo_steps = steps;
+            Machine::analyze(&text, None, &cfg)
+        };
+        let (on, off) = (run(crate::support::config().limits.call_memo_steps), run(0));
+        assert!(on.call_memo[1] > 0, "{what}: no call replays, the row compares nothing: {:?}", on.call_memo);
+        assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None, "{what}");
+        let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+        let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+        assert_eq!((more, less), (vec![], vec![]), "{what}: edges only with kept effects, only without");
+    }
+}
+
 /// Intuition: a kept effect is exact, so it is only ever a matter of cost: a document says the same with kept effects
 /// and without, down to each expansion's count, the typeset text, TeX's steps and the graph's edges. The rows are the
 /// packages that run a macro machine per cell, number, character or citation, where most calls meet a state no kept
@@ -4433,7 +4510,8 @@ fn conclude(what: &str, tally: &Tally, start: std::time::Instant, wrong: &[Strin
 /// Bugs pinned: (1) a paragraph edited on its second or a later line lost where its lines break: items it shares with
 /// later paragraphs (the indent) stood with the later ones' places in the text. (2), (3) a build's rerun that went on
 /// from a state of the run before forgot the sites only it had met, so an expansion or definition met there again
-/// was recorded twice.
+/// was recorded twice. (4) a build whose files did not settle leaves them joined (one page or two), and every later
+/// build of the session read the join, though its run wrote one text whichever it read.
 #[test]
 fn edits_whose_run_once_said_otherwise() {
     if !installed() {
@@ -4447,6 +4525,8 @@ fn edits_whose_run_once_said_otherwise() {
                  \\begin{document}\nFigure~\\ref{fig:result}.\n\n\\figbox{fig:setup}\n\n\\end{document}\n";
     let caption = "\\documentclass{article}\n\\usepackage{caption}\n\\begin{document}\n\\begin{figure}[ht]\n  \
                    \\caption{Results\\section{S}, the first one still pending.}\\label{fig:res}\n\\end{figure}\n\\end{figure}\n\\end{verbatim}\n\\end{document}\n";
+    let spanning = "\\documentclass{article}\n\\usepackage{booktabs,longtable}\n\\begin{document}\n\\begin{longtable}[l]{@{}ll@{}}\n  \
+                    \\endfoot\n  \\bottomrule\n\\end{longtable}\nTable~\\ref{tab:tide} is the last one.\n\\end{document}\n";
     let rows = [
         ("a line of a paragraph deleted", paragraph.as_str(), vec![("Then they are equal.\n", "")]),
         (
@@ -4456,6 +4536,7 @@ fn edits_whose_run_once_said_otherwise() {
         ),
         ("a label set twice", twice, vec![("\\figbox{fig:setup}\n", "\\figbox{fig:setup}\n\\figbox{fig:setup}\n")]),
         ("a heading out of a caption", caption, vec![("\\section{S}", "")]),
+        ("a table that spanned pages", spanning, vec![("\\end{longtable}", "\\end{verse}")]),
     ];
     let cfg = crate::support::config();
     let mut wrong = Vec::new();

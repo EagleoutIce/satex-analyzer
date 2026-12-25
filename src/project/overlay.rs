@@ -207,6 +207,22 @@ pub fn aside<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// `f`, whose reads the logs keep only where it answers `Ok`: a kept result that does not stand here is not used,
+/// so the run does not depend on what it asked.
+pub fn tried<T, E>(f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let logs = [&LOG, &OUTSIDE];
+    let before = logs.map(|log| log.with_borrow(|l| l.as_ref().map_or(0, Vec::len)));
+    let own = OWN.get();
+    let out = f();
+    if out.is_err() {
+        for (log, len) in logs.into_iter().zip(before) {
+            log.with_borrow_mut(|l| l.as_mut().map(|l| l.truncate(len)));
+        }
+        OWN.set(own);
+    }
+    out
+}
+
 /// `f`, and what it read or looked for, the overlay's files included: what an answer it gives stands on. A log
 /// around it takes the same.
 pub fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
@@ -693,12 +709,12 @@ mod tests {
         for path in [dir.join("Mark.tex"), dir.join("mark.tex"), dir.join("none.tex"), dir.clone()] {
             probed_own(&path);
             probed(&path);
-            (is_file(&path), exists(&path), sized(&path), len(&path));
+            let _ = (is_file(&path), exists(&path), sized(&path), len(&path));
             walked(&path);
             other_case(&path);
             folders(&path);
             dated(&path);
-            (read_to_string(&path).ok(), read_bytes(&path).ok(), peek(&path));
+            let _ = (read_to_string(&path).ok(), read_bytes(&path).ok(), peek(&path));
         }
         variable("PATH");
         zone();

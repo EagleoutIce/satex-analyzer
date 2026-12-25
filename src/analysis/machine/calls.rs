@@ -296,8 +296,13 @@ pub(crate) struct SiteAgain {
 /// A definition site a run met, by its place in [`Memo::uses`], and the text it left the site's fact with.
 type DefText = (u32, Option<Rc<crate::engine::tex::MacroDef>>);
 
-/// What a run ended early left: the `\\endgroup` that ended it, if one did, and tokens ([`Memo::rest`]).
-type Rest = (Option<Token>, Rc<[Token]>);
+/// What a run ended early left: the `\\endgroup` that ended it, if one did, the tokens, and the calls whose text
+/// they are ([`Memo::rest`]).
+type Rest = (Option<Token>, Rc<[Token]>, Rc<[LeftOpen]>);
+
+/// A call a run left open, innermost first: how many of the rest's tokens are read before its text ends, its name,
+/// and its vertex (`None`: the run's own call).
+type LeftOpen = (u32, Sym, Option<VertexKey>);
 
 /// What decides where a run's occurrences stand ([`Machine::raised_at`]).
 type Raise = (Option<(Sym, Span)>, Option<Span>, Option<Span>);
@@ -866,7 +871,9 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
     };
     // Cheap checks first: they tell most variants apart (on a thesis, 9 in 10 differ in the stand).
     let rest = |m: &Memo| {
-        m.rest.as_ref().map(|(c, r)| (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>()))
+        m.rest.as_ref().map(|(c, r, open)| {
+            (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>(), open.clone())
+        })
     };
     let size = |m: &Memo| (m.args.len(), m.reads.len(), m.writes.len(), m.uses.len(), m.names.len(), m.kinds.len());
     if size(e) != size(n) || e.wrote() != n.wrote() || e.stand != n.stand || (e.end, &e.ops) != (n.end, &n.ops) {
@@ -2717,7 +2724,8 @@ impl Machine<'_> {
     /// It keeps its effect if the group held no `\\aftergroup` tokens or box and what its text
     /// has left is tokens. Only its global writes outlive the group.
     pub(crate) fn note_group_closed(&mut self, level: usize, token: Token, plain: bool) {
-        self.end_early(|r| r.groups == level, Some(token), None, plain);
+        let open = super::Calls::clone(&self.within);
+        self.end_early(|r| r.groups == level, Some(token), None, &open, plain);
     }
 
     /// The main loop (`head`) expands `sym`, which means `m`, read at `span`, the last token of its
@@ -2735,10 +2743,11 @@ impl Machine<'_> {
                 _ => false,
             }
         {
-            let token = self.command_token(sym, span);
+            // The calls its text ends are open while it is read.
+            let (token, open) = (self.command_token(sym, span), super::Calls::clone(&self.within));
             self.end_used_up_lists();
             let (len, level) = (self.input.len(), self.env.group_level());
-            self.end_early(|r| r.base == len && r.groups <= level, None, Some(token), true);
+            self.end_early(|r| r.base == len && r.groups <= level, None, Some(token), &open, true);
         }
     }
 
@@ -2759,7 +2768,8 @@ impl Machine<'_> {
         };
         // The input frames it reads out before the look.
         let (from, token) = (self.frames_of(own, |_| true), self.command_token(sym, span));
-        self.end_early(|r| r.base >= from, None, Some(token), true);
+        let open = super::Calls::clone(&self.within);
+        self.end_early(|r| r.base >= from, None, Some(token), &open, true);
     }
 
     /// The main loop is about to set `token`, a character or space: a run whose text has only such
@@ -2774,7 +2784,8 @@ impl Machine<'_> {
         }
         let from = self.frames_of(least as usize, is_text);
         if self.call_recs.last().is_some_and(|r| r.base >= from) {
-            self.end_early(|r| r.base >= from, None, Some(token), true);
+            let open = super::Calls::clone(&self.within);
+            self.end_early(|r| r.base >= from, None, Some(token), &open, true);
         }
     }
 
@@ -2805,22 +2816,36 @@ impl Machine<'_> {
     }
 
     /// The recorded runs `ends` picks end early, kept when nothing below their text was read and
-    /// it has only tokens left, `hop` first. Their later part is the caller's. One is kept, the
-    /// outermost that can be: a replay of it stands for those within it.
-    fn end_early(&mut self, ends: impl Fn(&CallRec) -> bool, closer: Option<Token>, hop: Option<Token>, plain: bool) {
+    /// it has only tokens left, `hop` first, read while `open` were. Their later part is the caller's.
+    /// One is kept, the outermost that can be: a replay of it stands for those within it.
+    fn end_early(
+        &mut self,
+        ends: impl Fn(&CallRec) -> bool,
+        closer: Option<Token>,
+        hop: Option<Token>,
+        open: &super::Calls,
+        plain: bool,
+    ) {
         let picked: Vec<usize> = (0..self.call_recs.len())
             .filter(|&i| self.call_recs[i].memo.is_some() && ends(&self.call_recs[i]))
             .collect();
         if picked.is_empty() {
             return;
         }
-        picked.into_iter().any(|at| self.end_early_at(at, closer, hop, plain));
+        picked.into_iter().any(|at| self.end_early_at(at, closer, hop, open, plain));
         self.forget_memos(|r| r.memo.is_some() && ends(r));
         self.refloor();
     }
 
     /// Whether the run recorded at `at` is kept, ended here ([`Self::end_early`]).
-    fn end_early_at(&mut self, at: usize, closer: Option<Token>, hop: Option<Token>, plain: bool) -> bool {
+    fn end_early_at(
+        &mut self,
+        at: usize,
+        closer: Option<Token>,
+        hop: Option<Token>,
+        open: &super::Calls,
+        plain: bool,
+    ) -> bool {
         let rec = self.call_recs[at].clone();
         let start = rec.memo.clone().expect("memo");
         let below = rec.base.checked_sub(1).and_then(|i| self.input.get(i)).map(frame_mark);
@@ -2832,17 +2857,38 @@ impl Machine<'_> {
             && self.env.logged_since(rec.assigned)
             && self.learn_forks == rec.forks_at)
             .then(|| hop.into_iter().collect());
+        // The calls whose text is left stay open past the run, the ones `hop` ended with it.
+        let mut calls = open.iter().rev();
+        let popped = calls.by_ref().take(open.len().saturating_sub(self.within.len()));
+        let mut left: Vec<_> = popped.map(|&call| (u32::from(hop.is_some()), call)).collect();
         for frame in self.input.iter().skip(rec.base).rev() {
             let Some(out) = rest.as_mut() else { break };
             match frame {
-                super::Frame::Tokens { toks, pos, .. } => out.extend_from_slice(toks.get(*pos..).unwrap_or_default()),
+                super::Frame::Tokens { toks, pos, expanding, upper, .. } => {
+                    out.extend_from_slice(toks.get(*pos..).unwrap_or_default());
+                    // Its last list ends a call. The output routine's and a pseudo file's end more than that.
+                    let Some(sym) = expanding.filter(|_| !upper) else { continue };
+                    match calls.next().filter(|c| c.0 == sym && ![self.output_sym, self.pseudo_file].contains(&sym)) {
+                        Some(&call) => left.push((out.len() as u32, call)),
+                        None => rest = None,
+                    }
+                }
                 super::Frame::Returned(tokens) => out.extend(tokens.iter().rev()),
                 _ => rest = None,
             }
         }
-        let kept = rest
-            .zip(steps)
-            .is_some_and(|(rest, steps)| self.keep_memo(&rec, &start, steps, Some((closer, rest.into()))));
+        let graph = &self.out.graph;
+        let site = |(read, (sym, node)): (u32, (Sym, NodeId))| {
+            if Some(node) == start.context.2 {
+                return Some((read, sym, None));
+            }
+            let v = graph.vertex(node)?;
+            let key = (v.span, v.name, v.tag);
+            (graph.find(key.0, key.1, key.2) == Some(node)).then_some((read, sym, Some(key)))
+        };
+        let left: Option<Rc<[LeftOpen]>> = left.into_iter().map(site).collect();
+        let rest = rest.zip(left).map(|(rest, left)| (closer, rest.into(), left));
+        let kept = rest.zip(steps).is_some_and(|(rest, steps)| self.keep_memo(&rec, &start, steps, Some(rest)));
         self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
         kept
     }
@@ -3082,6 +3128,7 @@ impl Machine<'_> {
         rest.iter().flat_map(|r| r.1.iter()).chain(after).for_each(|t| {
             note(t.span);
         });
+        rest.iter().flat_map(|r| r.2.iter()).filter_map(|c| c.2).for_each(|k| _ = note(k.0));
         out.sort_unstable_by_key(|s| span_key(*s));
         out.dedup();
         out
@@ -3617,12 +3664,12 @@ impl Machine<'_> {
         let counts = now;
         let said = self.said_again(start)?;
         // Where the caller's group is now: the run may have left groups open in it.
-        let closed = matches!(rest, Some((Some(_), _)));
+        let closed = matches!(rest, Some((Some(_), ..)));
         let depth = if closed { self.env.depth() } else { rec.depth };
         // Closing the caller's group put back its categories and `\\aftergroup` list, as a replay's close does.
         let now = Stand { after: self.env.after_len_at(depth), ..self.stand() };
         let want = match rest {
-            Some((Some(_), _)) => Stand { catcodes: now.catcodes.clone(), after: now.after, ..start.stand.clone() },
+            Some((Some(_), ..)) => Stand { catcodes: now.catcodes.clone(), after: now.after, ..start.stand.clone() },
             // A group's `\aftergroup` list only grows, and only its end reads it.
             _ => Stand { after: now.after.max(start.stand.after), ..start.stand.clone() },
         };
@@ -3921,6 +3968,8 @@ impl Machine<'_> {
         if !memo.colors.is_empty() && self.call_site(Span::default()) == Span::default() {
             return false;
         }
+        // The run began with its caller's lists that were read out gone, and their calls ended.
+        self.end_used_up_lists();
         // Records around this call read what its run read.
         let kinds: Vec<u32> = memo.kinds.iter().map(|k| k.0).collect();
         let reads = memo.reads.iter().map(|(sym, value, _)| (*sym, *value));
@@ -4059,8 +4108,9 @@ impl Machine<'_> {
         }
         // The rest first, as the run had it left to read when it closed the group: a recorded
         // run around this one that ends at that close keeps it ([`Self::note_group_closed`]).
-        if let Some((token, rest)) = &memo.rest {
-            self.push_tokens(if places.is_empty() { rest.clone() } else { moved_tokens(rest, &places) });
+        if let Some((token, rest, left)) = &memo.rest {
+            let rest = if places.is_empty() { rest.clone() } else { moved_tokens(rest, &places) };
+            self.push_left(rest, left, &places, call.1);
             if let Some(token) = token {
                 self.close_group(crate::engine::env::GroupKind::SemiSimple, *token);
             }
@@ -4075,6 +4125,35 @@ impl Machine<'_> {
         self.out.call_memo[1] += 1;
         self.out.call_memo[2] += memo.steps;
         true
+    }
+
+    /// The tokens a run ended early left, read as in the run while the calls it left open are ([`LeftOpen`]).
+    /// `own` is the replayed call's vertex.
+    fn push_left(&mut self, rest: Rc<[Token]>, left: &[LeftOpen], places: &Places, own: NodeId) {
+        if left.is_empty() || self.held_tokens + rest.len() > self.cfg.limits.held_tokens {
+            return self.push_tokens(rest);
+        }
+        let part = |from: u32, to: usize| {
+            if (from, to) == (0, rest.len()) { rest.clone() } else { rest[from as usize..to].into() }
+        };
+        let mut end = left.last().map_or(0, |c| c.0);
+        self.push_tokens(part(end, rest.len()));
+        for (i, (read, sym, key)) in left.iter().enumerate().rev() {
+            // Found by `stands`.
+            let node = key.as_ref().map_or(Some(own), |k| self.left_open(k, places)).unwrap_or(own);
+            self.open_call(*sym, node);
+            let from = i.checked_sub(1).map_or(0, |i| left[i].0);
+            let (toks, held) = (part(from, end as usize), (read - from) as usize);
+            let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
+            self.held_tokens += held;
+            self.push_frame(super::Frame::Tokens { toks, pos: 0, expanding: Some(*sym), held, upper: false, at });
+            end = from;
+        }
+    }
+
+    /// The vertex a replay has for a call its run left open.
+    fn left_open(&self, k: &VertexKey, places: &Places) -> Option<NodeId> {
+        self.out.graph.find(places.get(&k.0).copied().unwrap_or(k.0), k.1, k.2)
     }
 
     /// A recorded run read the token at `span` as `ty` ([`Use::Type`]).
@@ -4231,6 +4310,10 @@ impl Machine<'_> {
             &|| {
                 let (moved, nest) = (Moved::of(&m.args, args), self.nest());
                 m.sites.iter().all(|s| self.site_ready(s))
+                    && m.rest.iter().flat_map(|r| r.2.iter()).filter_map(|c| c.2.as_ref()).all(|k| {
+                        self.left_open(k, &places.borrow()).is_some()
+                            || m.sites.iter().any(|s| (s.at, s.name, s.tag) == *k)
+                    })
                     && m.uses.iter().enumerate().all(|(i, (u, _))| match *u {
                         Use::Expansion(at, name, ..) => {
                             self.met_fact(m, i, moved.at(at), name).is_some()

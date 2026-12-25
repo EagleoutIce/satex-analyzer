@@ -3074,3 +3074,35 @@ fn a_package_stored_without_arguments_never_serves_a_run_that_keeps_them() {
     assert!(!call.arguments.is_empty(), "the argument is kept");
     assert_eq!(served(&analyze(&dir, source, &cfg), "execopts"), Some(true), "its own kind serves it");
 }
+
+/// Intuition: a run depends on the files it asked for, not on those a kept load asked for that does not stand here.
+/// Bug class pinned: a kept load that did not fit left the files it had looked for in the run's log, so what a run
+/// was said to look for hung on what the cache held (`array-2016-10-06.sty` of a session, not of a fresh run).
+#[test]
+fn a_kept_load_that_does_not_fit_leaves_no_looks() {
+    if !installed() {
+        return;
+    }
+    let dir = project("unfit");
+    let mut cfg = latex(&dir);
+    cfg.cache.index.auto = true;
+    std::fs::write(
+        dir.join("asks.sty"),
+        "\\ProvidesPackage{asks}\n\\ifnum\\mode=1 \\IfFileExists{only-one.cfg}{}{}\\fi\n\\def\\asked{}\n",
+    )
+    .unwrap();
+    let main = dir.join("doc.tex");
+    let looked = |mode: u8| {
+        let text = format!(
+            "\\documentclass{{article}}\n\\def\\mode{{{mode}}}\n\\usepackage{{asks}}\n\\begin{{document}}\nx\n\\end{{document}}\n"
+        );
+        std::fs::write(&main, &text).unwrap();
+        let mut checkpoints = satex::analysis::machine::Checkpoints::new(&cfg);
+        let a = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+        let asked = checkpoints.looked().iter().any(|p| p.ends_with("only-one.cfg"));
+        (asked, served(&a, "asks"))
+    };
+    assert_eq!(looked(1), (true, Some(false)), "the load that asks, stored");
+    assert_eq!(looked(1), (true, Some(true)), "served, it asked all the same");
+    assert_eq!(looked(0), (false, Some(false)), "another load, beside the kept one");
+}

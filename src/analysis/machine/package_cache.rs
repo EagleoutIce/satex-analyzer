@@ -3065,7 +3065,7 @@ impl Machine<'_> {
                                 resumed = Some(self.unnoted(|m| m.before_state()));
                             }
                             let from = if restart { resumed.as_ref().unwrap_or(&before) } else { &before };
-                            let fits = self.unnoted(|m| m.segment_fits(node, &base));
+                            let fits = self.try_segment(node, &base);
                             let moved = match fits {
                                 Ok(moved) => moved,
                                 Err(why) => {
@@ -3093,7 +3093,7 @@ impl Machine<'_> {
                                 let other = &tree.nodes[*j as usize];
                                 children.contains_key(&Some(*j))
                                     && (other.end, restarts(other)) == (node.end, restart)
-                                    && self.unnoted(|m| m.segment_fits(other, &base)).is_ok()
+                                    && self.try_segment(other, &base).is_ok()
                             };
                             let beside: Vec<u32> = candidates[i + 1..].iter().copied().filter(same).collect();
                             let files = self.out.files.len();
@@ -3274,6 +3274,11 @@ impl Machine<'_> {
         self.out.observed.record(true);
         self.start_segment();
         end
+    }
+
+    /// [`Machine::segment_fits`], noted only where it does.
+    fn try_segment(&mut self, node: &Node, base: &Path) -> Result<Relocated, String> {
+        self.unnoted(|m| crate::project::overlay::tried(|| m.segment_fits(node, base)))
     }
 
     /// Whether segment's files are unchanged and this run agrees with what it read.

@@ -402,7 +402,7 @@ Round 2 changes nothing, so the build is done. With $`\mathcal{B}`$ for one roun
 
 - **When another round runs.** Only if a changed line names something the last round read: a label, a citation or a macro.
 - **Where it starts.** A new round resumes from the last state saved before the first read of a changed file. Where its state equals the last round's again, it takes the rest of that round (`cache.rejoin`).
-- **When the rounds stop.** A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its last text and each new one. Past `limits.build_runs` (5) rounds the build stops and reports `build_runs`: the report is of the last round, not of the ones before it or after it.
+- **When the rounds stop.** A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its last text and each new one, until a round writes it without a join. Past `limits.build_runs` (5) rounds the build stops and reports `build_runs`: the report is of the last round, not of the ones before it or after it.
 
 The findings, the trace and the queries show the last round. `satex lint -v` prints one line per round. In the editor, findings of a round that another follows show as provisional (`lsp.provisional`). The Lean model covers one round, not the build.
 

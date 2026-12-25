@@ -62,6 +62,45 @@ pub struct Text {
     starts: Vec<usize>,
     /// The body as the engine reads it, recoded once per encoding, with each line's first character.
     chars: std::cell::RefCell<Option<Recoded>>,
+    /// What was read of it since [`Text::take_read`].
+    read: std::rc::Rc<Reads>,
+}
+
+/// The lines of a [`Text`] read, a bit each, or all of it: every way to its characters marks them, so what a
+/// rule's answer hangs on is known without its saying so. A line's number is a place, its text is a read.
+#[derive(Default)]
+pub struct Reads {
+    lines: std::cell::RefCell<Vec<u64>>,
+    whole: std::cell::Cell<bool>,
+    /// Whether the number of lines was asked for.
+    count: std::cell::Cell<bool>,
+}
+
+impl Reads {
+    /// `from..=to` were read.
+    pub(crate) fn mark(&self, from: u32, to: u32) {
+        let mut lines = self.lines.borrow_mut();
+        for line in from..=to {
+            let (word, bit) = (line as usize / 64, 1 << (line % 64));
+            if lines.len() <= word {
+                lines.resize(word + 1, 0);
+            }
+            lines[word] |= bit;
+        }
+    }
+
+    pub(crate) fn any(&self) -> bool {
+        self.whole.get() || self.count.get() || !self.lines.borrow().is_empty()
+    }
+
+    fn lines(&self) -> Vec<u32> {
+        let lines = self.lines.borrow();
+        let bits = lines
+            .iter()
+            .zip(0..)
+            .flat_map(|(w, at)| (0..64).filter(move |b| w >> b & 1 == 1).map(move |b| at * 64 + b));
+        bits.collect()
+    }
 }
 
 /// What one input character is: one byte, or one UTF-8 character.
@@ -96,18 +135,45 @@ impl Text {
     pub fn new(body: String) -> Text {
         let mut starts = vec![0];
         starts.extend(body.match_indices('\n').map(|(i, _)| i + 1));
-        Text { body, starts, chars: Default::default() }
+        Text { body, starts, chars: Default::default(), read: Default::default() }
     }
 
     pub fn line_count(&self) -> usize {
+        self.read.count.set(true);
         self.starts.len()
     }
 
     pub fn body(&self) -> &str {
+        self.read.whole.set(true);
         &self.body
     }
 
+    /// What was read since the last call.
+    pub(crate) fn take_read(&self) -> Reads {
+        Reads {
+            lines: self.read.lines.take().into(),
+            whole: self.read.whole.take().into(),
+            count: self.read.count.take().into(),
+        }
+    }
+
+    /// Whether whoever read `reads` of this text reads the same in `other`. Asking reads nothing.
+    pub(crate) fn reads_alike(&self, other: &Text, reads: &Reads) -> bool {
+        if self.body == other.body {
+            return true;
+        }
+        let line = |t: &Text, n: u32| t.range_of(n).map(|(start, end)| t.body[start..end].to_owned());
+        !reads.whole.get()
+            && (!reads.count.get() || self.starts.len() == other.starts.len())
+            && reads.lines().into_iter().all(|n| line(self, n) == line(other, n))
+    }
+
     fn line_range(&self, line: u32) -> Option<(usize, usize)> {
+        self.read.mark(line, line);
+        self.range_of(line)
+    }
+
+    fn range_of(&self, line: u32) -> Option<(usize, usize)> {
         let index = line.checked_sub(1)? as usize;
         let start = *self.starts.get(index)?;
         let end = self.starts.get(index + 1).map_or(self.body.len(), |next| next - 1);
@@ -122,6 +188,7 @@ impl Text {
     /// The line as the engine reads it, one `char` per column: under an 8-bit engine, each byte
     /// ([`crate::engine::source`]). Index it by a [`Pos`]'s column, never by [`Self::line`]'s characters.
     pub fn columns(&self, line: u32) -> Columns {
+        self.read.mark(line, line);
         let (chars, firsts) = self.recoded();
         let range = match line.checked_sub(1).and_then(|i| firsts.get(i as usize)) {
             Some(&first) => first..firsts.get(line as usize).map_or(chars.len(), |next| next - 1),
@@ -159,31 +226,36 @@ impl Text {
     }
 
     /// The characters the engine reads, shared, and the index of `pos` in them, as
-    /// [`crate::engine::source::recode`] reads the body from `pos` on.
-    pub fn chars_at(&self, pos: Pos) -> Option<(std::rc::Rc<[char]>, usize)> {
+    /// [`crate::engine::source::recode`] reads the body from `pos` on. Whoever reads on marks the lines it reads.
+    pub(crate) fn chars_at(&self, pos: Pos) -> Option<(std::rc::Rc<[char]>, usize, std::rc::Rc<Reads>)> {
         let (start, offset) = (*self.starts.get(pos.line.checked_sub(1)? as usize)?, self.offset(pos)?);
         let encoding = crate::engine::source::encoding();
         let bytes = encoding == Encoding::Bytes;
         let (chars, firsts) = self.recoded();
         let into = &self.body[start..offset];
         let at = firsts[pos.line as usize - 1] + if bytes { into.len() } else { into.chars().count() };
-        Some((chars, at))
+        Some((chars, at, self.read.clone()))
     }
 
     pub fn pos(&self, offset: usize) -> Pos {
         let index = self.starts.partition_point(|start| *start <= offset).max(1) - 1;
         let start = self.starts[index];
+        self.read.mark(index as u32 + 1, index as u32 + 1);
         let col = crate::engine::source::col_of_byte(&self.body[start..], offset - start);
         Pos::new(index as u32 + 1, col)
     }
 
     pub fn end(&self) -> Pos {
+        self.read.count.set(true);
         self.pos(self.body.len())
     }
 
     pub fn slice(&self, start: Pos, end: Pos) -> Option<&str> {
         let (a, b) = (self.offset(start)?, self.offset(end)?);
-        (a <= b).then(|| &self.body[a..b])
+        (a <= b).then(|| {
+            self.read.mark(start.line, end.line);
+            &self.body[a..b]
+        })
     }
 
     /// The position as the Language Server Protocol counts it: 0-based line,
@@ -217,7 +289,36 @@ impl Text {
 
 #[cfg(test)]
 mod tests {
-    use super::Text;
+    use super::{Pos, Text};
+
+    /// Intuition: an answer made from some lines of a file is made alike from any text with those lines.
+    /// Pins: a rule that looked at one line ran again for an edit of any other.
+    #[test]
+    fn a_text_knows_what_was_read_of_it() {
+        let text = Text::new("a\nb\nc\nd".to_string());
+        let alike = |other: &str, read: &dyn Fn(&Text)| {
+            read(&text);
+            text.reads_alike(&Text::new(other.to_string()), &text.take_read())
+        };
+        assert!(alike("x\ny\nz", &|_| ()), "nothing read");
+        type Row<'a> = (&'a str, &'a dyn Fn(&Text), [bool; 3]);
+        let rows: [Row; 6] = [
+            ("a line", &|t| assert_eq!(t.line(2), "b"), [true, false, true]),
+            ("a line that is not there", &|t| assert_eq!(t.line(5), ""), [true, true, false]),
+            ("how many lines", &|t| assert_eq!(t.line_count(), 4), [true, true, false]),
+            ("a place", &|t| assert_eq!(t.offset(Pos::new(2, 2)), Some(3)), [true, false, true]),
+            (
+                "a stretch",
+                &|t| assert_eq!(t.slice(Pos::new(1, 1), Pos::new(3, 2)), Some("a\nb\nc")),
+                [false, false, true],
+            ),
+            ("all of it", &|t| assert_eq!(t.body().len(), 7), [false; 3]),
+        ];
+        for (what, read, want) in rows {
+            let got = ["a\nb\nX\nd", "a\nX\nc\nd", "a\nb\nc\nd\ne"].map(|other| alike(other, read));
+            assert_eq!(got, want, "{what}: an edit of line 3, of line 2, a fifth line");
+        }
+    }
 
     /// `columns` is a view into the body recoded once: each line, including empty ones and a last
     /// one without its newline, reads as the line itself. Pins the per-call copy that made lints quadratic in line length.

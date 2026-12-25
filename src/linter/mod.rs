@@ -1252,7 +1252,7 @@ pub fn decided(r: &Record) -> bool {
 /// and [`Kept`]). Not the typeset text ([`text::View`]).
 pub const KEPT: [&str; 3] = ["unused-definition", "unguarded-recursion", "duplicate-label"];
 
-/// What a lint leaves for the next run: per [`KEPT`] rule, its findings and the source files it read.
+/// What a lint leaves for the next run: per [`KEPT`] rule, its findings and what it read of the source files.
 pub struct Kept {
     /// The [`Analysis::run`] linted.
     run: u64,
@@ -1269,7 +1269,7 @@ impl Kept {
     }
 
     /// `rule`'s findings of the last lint, where they still hold: the run is `prior` apart from typeset text,
-    /// the files the rule read are unchanged, and no finding names an edited line (its place moved, and a fix's
+    /// the lines the rule read of its files are unchanged, and no finding names an edited line (its place moved, and a fix's
     /// writes changed).
     fn stands(
         &self,
@@ -1292,7 +1292,7 @@ impl Kept {
                 _ => false,
             }
         }
-        let unread = found.1.iter().all(|(path, text)| sources.same(path, text.as_deref()));
+        let unread = found.1.iter().all(|read| sources.same(read));
         (unread && !found.0.iter().any(|r| r.values().any(|v| names(v, &edited)))).then_some(found)
     }
 }

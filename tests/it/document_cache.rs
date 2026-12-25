@@ -540,12 +540,12 @@ fn an_edited_document_builds_from_the_last_builds_files() {
 }
 
 /// Intuition: a build ends on the first run whose files lie in the ones it read. Where the runs kept
-/// moving a line, that line is a join when the build ends (`\qd` is 0, 0, 2, 3 over four runs, changed
-/// in two runs past the widening, so the last run reads "2 or 3"). The next build starts from these
+/// moving a line, that line is a join when the build ends (`\swing` is 1, 2, 1, 2). The next build starts from these
 /// files: its first run reads the join and writes a text the join holds, the same end. Pinned bug: the
 /// new build compared its exact text with the join, called the file changed and ran the whole body
 /// again (a thesis: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
-/// on other values than a build from nothing, so the result hung on what was built before.
+/// on other values than a build from nothing, so the result hung on what was built before. Second bug: a line that
+/// moved past the widening and then settled (`\qd` is 0, 0, 2, 3) stayed "2 or 3" for good.
 #[test]
 fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     if !installed() {
@@ -554,9 +554,10 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     let dir = project("joined");
     let cfg = config(&dir);
     let doc = dir.join("doc.tex");
-    let text = |body: &str| {
+    let swing = r"\providecommand\swing{0}\AtEndDocument{\immediate\write\@auxout{\gdef\string\swing{\ifnum\swing=1 2\else 1\fi}}}";
+    let of = |swing: &str, body: &str| {
         format!(
-            "\\documentclass{{article}}\\makeatletter\
+            "\\documentclass{{article}}\\makeatletter{swing}\
             \\providecommand\\qa{{0}}\\providecommand\\qb{{0}}\\providecommand\\qc{{0}}\\providecommand\\qd{{0}}\
             \\AtEndDocument{{\\immediate\\write\\@auxout{{\\gdef\\string\\qa{{1}}}}\
             \\immediate\\write\\@auxout{{\\gdef\\string\\qb{{\\qa}}}}\
@@ -566,10 +567,14 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
         )
     };
     let fresh = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
+    let text = |body: &str| of(swing, body);
     // The files a build leaves go into the document cache with it: read from one that keeps none.
     let nothing = analyze(&doc, &text(""), &fresh);
-    let joined = nothing.build_files.iter().any(|(_, t)| t.chars().any(satex::engine::tex::written_join));
-    assert!(joined, "the build ends on a joined line: {:?}", nothing.build_files);
+    let joined = |a: &Analysis| a.build_files.iter().any(|(_, t)| t.chars().any(satex::engine::tex::written_join));
+    assert!(joined(&nothing), "the build ends on a joined line: {:?}", nothing.build_files);
+    let settled = analyze(&doc, &of("", ""), &fresh);
+    assert!(!joined(&settled) && !settled.stopped(), "{:?} {:?}", settled.build_files, settled.limits);
+    assert!(settled.build_files.iter().any(|(_, t)| t.contains("\\qd{3}")), "{:?}", settled.build_files);
     let first = analyze(&doc, &text(""), &cfg);
     let widened = u32::from(cfg.limits.build_widen_after) + 1;
     assert!(first.build_runs > widened, "the third value moves past the widening: {}", first.build_runs);

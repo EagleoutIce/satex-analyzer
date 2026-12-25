@@ -1607,16 +1607,19 @@ pub fn definition_files(
     lines
         .into_iter()
         .filter(|(file, defined)| {
-            let Some((_, text)) = sources.text(*file) else { return false };
-            let body = (1..=text.line_count() as u32)
-                .filter(|&l| {
-                    let t = text.line(l).trim();
-                    !t.is_empty() && !t.starts_with('%')
-                })
-                .count();
             // a shorter file keeps its warnings, however much of it defines
             const MIN_DEFINITIONS: usize = 20;
-            defined.len() >= MIN_DEFINITIONS && defined.len() * 10 >= body * 9
+            if defined.len() < MIN_DEFINITIONS {
+                return false;
+            }
+            let Some((_, text)) = sources.text(*file) else { return false };
+            // no more is read than tells
+            let most = defined.len() * 10 / 9;
+            let written = (1..=text.line_count() as u32).filter(|&l| {
+                let t = text.line(l).trim();
+                !t.is_empty() && !t.starts_with('%')
+            });
+            written.take(most + 1).count() <= most
         })
         .map(|(file, _)| file)
         .collect()

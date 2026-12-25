@@ -12,6 +12,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, Primitive};
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Interner, Mouth, Span, Sym, Tok};
 
+use crate::text::Reads;
 pub use crate::text::{Edit, Pos, Text};
 
 /// Whether a fix can be applied unchecked. `Safe` keeps what the page reads, its words apart as before
@@ -53,8 +54,8 @@ impl Fix {
 /// The files the fixes read, each once, through the overlay so a rerun sees the edited text.
 #[derive(Default)]
 pub struct Sources {
-    /// The files asked for since the last [`Sources::read`], with their texts.
-    read: RefCell<Vec<Read>>,
+    /// The files asked for since the last [`Sources::read`].
+    read: RefCell<Vec<String>>,
     /// The buffer opened last: the text a request is about.
     asked: RefCell<Option<String>>,
     texts: RefCell<HashMap<String, Option<Rc<Text>>>>,
@@ -71,8 +72,9 @@ pub struct Sources {
     calls: RefCell<HashMap<(FileId, bool), Calls>>,
 }
 
-/// A file a rule read, and its text then (`None`: not there).
-pub type Read = (String, Option<Rc<Text>>);
+/// A file a rule asked for, its text then (`None`: not there), and what the rule read of it.
+#[derive(Clone)]
+pub struct Read(String, Option<(Rc<Text>, Rc<Reads>)>);
 
 impl Sources {
     /// `text` as the open buffer of `path`: what edits to the file are planned against, editable where it lies.
@@ -90,23 +92,34 @@ impl Sources {
             text
         });
         let mut read = self.read.borrow_mut();
-        if !read.iter().any(|(p, _)| p == path) {
-            read.push((path.to_string(), text.clone()));
+        if !read.iter().any(|p| p == path) {
+            read.push(path.to_string());
         }
         text
     }
 
-    /// The files asked for since the last call: what the rule that ran meanwhile read.
+    /// The files asked for or read since the last call, and what was read of each: what the rule that ran
+    /// meanwhile hangs on.
     pub(crate) fn read(&self) -> Vec<Read> {
-        self.read.take()
+        let asked = self.read.take();
+        let texts = self.texts.borrow();
+        let read = texts.iter().filter_map(|(path, text)| {
+            let text = text.as_ref().map(|t| (t.clone(), Rc::new(t.take_read())));
+            let any = asked.contains(path) || text.as_ref().is_some_and(|(_, read)| read.any());
+            any.then(|| Read(path.clone(), text))
+        });
+        read.collect()
     }
 
-    /// Whether the file at `path` reads `was` now (asked without noting it as read).
-    pub(crate) fn same(&self, path: &str, was: Option<&Text>) -> bool {
-        let read = self.read();
+    /// Whether what was `read` of a file reads alike now (asked without noting it as read).
+    pub(crate) fn same(&self, Read(path, was): &Read) -> bool {
+        let asked = self.read.borrow().len();
         let now = self.get(path);
-        self.read.replace(read);
-        now.as_deref().map(Text::body) == was.map(Text::body)
+        self.read.borrow_mut().truncate(asked);
+        match (was, now) {
+            (Some((was, read)), Some(now)) => was.reads_alike(&now, read),
+            (was, now) => was.is_none() && now.is_none(),
+        }
     }
 
     pub(crate) fn editable(&self, analysis: &Analysis, path: &str) -> bool {
@@ -231,6 +244,8 @@ pub struct Scan {
     interner: Interner,
     origin: Pos,
     ahead: VecDeque<Lexeme>,
+    /// The text's reads, and the last line marked in them.
+    read: (Rc<Reads>, u32),
 }
 
 const SPACE: Catcode = Catcode::Space;
@@ -238,11 +253,9 @@ const SPACE: Catcode = Catcode::Space;
 impl Scan {
     pub fn at(text: &Text, pos: Pos, cats: CatcodeTable) -> Option<Scan> {
         // The mouth reads what the engine reads, bytes or characters.
-        let mouth = match text.chars_at(pos) {
-            Some((chars, at)) => Mouth::shared(chars, at, 0),
-            None => Mouth::new(&crate::engine::source::recode(&text.body()[text.offset(pos)?..]), 0),
-        };
-        Some(Scan { mouth, cats, interner: Interner::default(), origin: pos, ahead: VecDeque::new() })
+        let (chars, at, read) = text.chars_at(pos)?;
+        let (mouth, read) = (Mouth::shared(chars, at, 0), (read, pos.line));
+        Some(Scan { mouth, cats, interner: Interner::default(), origin: pos, ahead: VecDeque::new(), read })
     }
 
     fn translate(&self, line: u32, col: u32) -> Pos {
@@ -252,9 +265,19 @@ impl Scan {
         }
     }
 
+    /// The mouth has read up to where it stands, and may have looked whether a line follows.
+    fn mark(&mut self) {
+        let to = self.translate(self.mouth.here().line, 1).line + 1;
+        if self.read.1 < to {
+            self.read.0.mark(self.read.1 + 1, to);
+            self.read.1 = to;
+        }
+    }
+
     fn lex(&mut self) -> Option<Lexeme> {
-        let token = self.mouth.next(&self.cats, &mut self.interner)?;
-        let here = self.mouth.here();
+        let token = self.mouth.next(&self.cats, &mut self.interner);
+        self.mark();
+        let (token, here) = (token?, self.mouth.here());
         Some(Lexeme {
             tok: token.tok,
             start: self.translate(token.span.line, token.span.col),
@@ -269,6 +292,7 @@ impl Scan {
     /// [`Mouth::typed_run`], with where it ends.
     pub fn typed_run(&mut self, stop: &str, out: &mut String) -> (u32, Pos) {
         let read = if self.ahead.is_empty() { self.mouth.typed_run(&self.cats, stop, out) } else { 0 };
+        self.mark();
         let here = self.mouth.here();
         (read, self.translate(here.line, here.col))
     }
@@ -699,6 +723,8 @@ impl<'a> Edits<'a> {
             .filter_map(|file| {
                 let (path, text) = self.text(file)?;
                 let known = self.sources.calls.borrow().get(&(file, cmd == "usepackage")).cloned();
+                // found by an earlier rule or not, they hang on the text up to `\begin{document}`
+                text.body();
                 Some(known.unwrap_or_else(|| {
                     let found = Rc::new(self.calls(file, &path, &text, kinds));
                     self.sources.calls.borrow_mut().insert((file, cmd == "usepackage"), found.clone());
@@ -1119,9 +1145,8 @@ impl<'a> Edits<'a> {
     /// Where `\⟨command⟩` stands last before `span` on its line.
     pub(crate) fn call_before(&self, span: Span, command: &str) -> Option<Span> {
         let (_, text) = self.text(span.file)?;
-        let end = text.offset(Pos::of(span))?;
-        let line = text.offset(Pos::new(span.line, 1))?;
-        let at = text.body()[line..end].rfind(&format!("\\{command}"))? + line;
+        let line = Pos::new(span.line, 1);
+        let at = text.slice(line, Pos::of(span))?.rfind(&format!("\\{command}"))? + text.offset(line)?;
         let pos = text.pos(at);
         Some(Span::new(span.file, pos.line, pos.col))
     }
@@ -1312,8 +1337,7 @@ fn whole_lines(text: &Text, path: &str, start: Pos, end: Pos) -> Option<Edit> {
     if !before.trim().is_empty() || !(after.is_empty() || after.starts_with('%')) {
         return None;
     }
-    let last = text.end();
-    let end = if end.line < last.line { Pos::new(end.line + 1, 1) } else { last };
+    let end = if (end.line as usize) < text.line_count() { Pos::new(end.line + 1, 1) } else { text.end() };
     Some(Edit { path: path.to_string(), start: Pos::new(start.line, 1), end, replacement: String::new() })
 }
 
@@ -1327,15 +1351,19 @@ fn control_word(t: &str) -> bool {
     head.len() < t.len() && (head.len() - head.trim_end_matches('\\').len()) % 2 == 1
 }
 
+/// Where the line after `line` starts, or the end.
+fn next_line(text: &Text, line: u32) -> Pos {
+    if (line as usize) < text.line_count() { Pos::new(line + 1, 1) } else { text.end() }
+}
+
 /// Whether TeX set a space on each side of the character `at` to `end`, which cutting it would make one.
 pub(super) fn parts_blanks(text: &Text, start: Pos, end: Pos) -> bool {
-    let (Some(from), Some(to)) = (text.offset(start), text.offset(end)) else { return false };
-    let body = text.body();
-    let before = body[..from].rsplit('\n').next().unwrap_or_default();
+    let before = text.slice(Pos::new(start.line, 1), start);
+    let (Some(before), Some(after)) = (before, text.slice(end, next_line(text, end.line))) else { return false };
     before.ends_with([' ', '\t'])
         && !before.trim().is_empty()
         && !control_word(before.trim_end())
-        && body[to..].chars().next().is_none_or(char::is_whitespace)
+        && after.chars().next().is_none_or(char::is_whitespace)
 }
 
 /// A deletion that leaves the text around it as TeX read it. A control word before it does not run on into the next
@@ -1343,11 +1371,15 @@ pub(super) fn parts_blanks(text: &Text, start: Pos, end: Pos) -> bool {
 /// fix's only edit (`lone`), goes with it: a blank line would end the paragraph.
 pub(super) fn parted(text: &Text, mut edit: Edit, lone: bool) -> Edit {
     let (Some(from), Some(to)) = (text.offset(edit.start), text.offset(edit.end)) else { return edit };
-    let body = text.body();
-    let (before, cut, after) = (&body[..from], body.get(from..to).unwrap_or_default(), &body[to..]);
+    let cut = if from <= to { text.slice(edit.start, edit.end).unwrap_or_default() } else { "" };
     if !edit.replacement.is_empty() || cut.trim().is_empty() {
         return edit;
     }
+    // back to the line with the last text before the cut, and on to the end of its own
+    let mut back =
+        (1..=edit.start.line).rev().map(|line| text.slice(Pos::new(line, 1), edit.start).unwrap_or_default());
+    let before = back.find(|t| !t.trim().is_empty()).unwrap_or_default();
+    let after = text.slice(edit.end, next_line(text, edit.end.line)).unwrap_or_default();
     let next = after.chars().next();
     let blank_next = next.is_some_and(char::is_whitespace);
     // the blanks a control word took before the cut do not end its reach either (`\foo \/ bar`)
@@ -1363,7 +1395,7 @@ pub(super) fn parted(text: &Text, mut edit: Edit, lone: bool) -> Edit {
     let blank = |line: Option<&str>| line.is_none_or(|l| l.trim().is_empty());
     if lone && !cut.ends_with('\n') && blank(before.rsplit('\n').next()) && blank(after.split('\n').next()) {
         edit.start.col = 1;
-        edit.end = if edit.end.line < text.end().line { Pos::new(edit.end.line + 1, 1) } else { text.end() };
+        edit.end = next_line(text, edit.end.line);
     }
     edit
 }
