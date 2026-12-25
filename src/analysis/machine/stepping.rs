@@ -564,6 +564,7 @@ impl<'a> Machine<'a> {
             ("time limit", "seconds")
         } else if self.cfg.limits.memory.as_u64() > 0
             && crate::analysis::budget::charged() as u64 >= self.cfg.limits.memory.as_u64()
+            && !self.let_go()
         {
             ("memory limit", "memory")
         } else {

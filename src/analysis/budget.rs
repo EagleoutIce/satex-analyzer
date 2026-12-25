@@ -237,6 +237,21 @@ pub fn keep_freed(on: bool) {
     }
 }
 
+/// `free`, whose memory goes back to the system: kept for reuse ([`keep_freed`]) it would count as held.
+pub(crate) fn give_back(free: impl FnOnce()) {
+    #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+    // SAFETY: options are plain values mimalloc reads atomically, and a collect only frees what no one holds.
+    unsafe {
+        let kept = libmimalloc_sys::mi_option_get(PURGE_DELAY);
+        libmimalloc_sys::mi_option_set(PURGE_DELAY, 0);
+        free();
+        libmimalloc_sys::mi_collect(true);
+        libmimalloc_sys::mi_option_set(PURGE_DELAY, kept);
+    }
+    #[cfg(not(all(feature = "mimalloc", not(target_os = "emscripten"))))]
+    free();
+}
+
 /// `mi_option_purge_delay` in mimalloc.h (v2, v3). libmimalloc-sys names no constant.
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
 const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;

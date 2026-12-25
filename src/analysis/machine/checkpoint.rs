@@ -758,6 +758,9 @@ impl<'a> Machine<'a> {
             used = then_uses(retain_uses(&mut taking.list, |c| !c.opens), used);
         }
         let reads = taking.log.len();
+        if let Some(before) = taking.list.last_mut().and_then(|c| Rc::get_mut(&mut c.machine)) {
+            before.memos.lend();
+        }
         taking.list.extend(match (machine, again) {
             (Some(machine), _) => {
                 let machine = Rc::new(disk::roundtrip(machine));
@@ -819,6 +822,32 @@ impl<'a> Machine<'a> {
         }
         (taking.next, taking.last, taking.document) =
             (steps + taking.every, steps, document && (!within || taking.document));
+    }
+
+    /// At `limits.memory`: drops what is kept only to save time, the calls' effects and the states for reruns. Whether
+    /// the run may go on. Not where that freed little, or each step would drop again what the last one kept.
+    pub(super) fn let_go(&mut self) -> bool {
+        const WORTH: usize = 8;
+        let (limit, before) = (self.cfg.limits.memory.as_u64() as usize, crate::analysis::budget::charged());
+        crate::analysis::budget::give_back(|| {
+            self.memos = Default::default();
+            let Some(taking) = self.checkpoints.on.as_mut() else { return };
+            taking.prior.stale.clear();
+            let mut left = taking.list.len();
+            // The last stays, so no use is left over.
+            retain_uses(&mut taking.list, |c| {
+                left -= 1;
+                left == 0 || c.pinned || c.anchor
+            });
+            for m in taking.list.iter_mut().filter_map(|c| Rc::get_mut(&mut c.machine)) {
+                m.memos = Default::default();
+            }
+        });
+        let now = crate::analysis::budget::charged();
+        if self.cfg.verbose >= 1 {
+            crate::util::progress::note!("satex: limits.memory: {} MiB let go", before.saturating_sub(now) >> 20);
+        }
+        now < limit && before.saturating_sub(now) >= limit / WORTH
     }
 
     /// At a line start, compares the state with the last run's checkpoint on the same line with the
@@ -2575,6 +2604,10 @@ impl<'a> Checkpoints<'a> {
         // would only hold its memory.
         if !self.meet && (!self.cfg.cache.rejoin || too_big && !numbered_alike || !worth) {
             old.clear();
+        }
+        // A rerun that goes on from one takes its own kept effects along ([`Machine::rejoin`]).
+        if !self.meet {
+            old.iter_mut().filter_map(|c| Rc::get_mut(&mut c.machine)).for_each(|m| m.memos = Default::default());
         }
         if !self.meet && self.end.is_some() {
             self.kept.push(old.len());

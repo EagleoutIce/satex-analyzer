@@ -821,9 +821,9 @@ impl Memo {
 
 /// The kept effects by [`memo_key`], each key's in the order last used, and the keys in
 /// that order: past `limits.call_memo_bytes` the least recently used key goes first.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(from = "KeptMemos", into = "KeptMemos")]
 pub(crate) struct Memos {
-    #[serde(with = "crate::fixed::shared::lists")]
     map: crate::fixed::LookupMap<u64, Vec<Rc<Memo>>>,
     /// Bytes held ([`Memo::bytes`]).
     pub(crate) bytes: usize,
@@ -832,11 +832,69 @@ pub(crate) struct Memos {
     order: std::collections::BTreeMap<u64, u64>,
     tick: u64,
     /// Keys with several variants, as looked up since ([`Sieve`]). Kept in step with `map`.
-    #[serde(skip)]
     sieves: crate::fixed::LookupMap<u64, Sieve>,
+    /// Instead of `map` in a saved state a later one follows ([`Memos::lend`]).
+    lent: Vec<(u64, Vec<std::rc::Weak<Memo>>)>,
+}
+
+/// [`Memos`] as stored.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptMemos {
+    #[serde(with = "crate::fixed::shared::lists")]
+    map: crate::fixed::LookupMap<u64, Vec<Rc<Memo>>>,
+    bytes: usize,
+    used: crate::fixed::LookupMap<u64, u64>,
+    order: std::collections::BTreeMap<u64, u64>,
+    tick: u64,
+}
+
+impl From<KeptMemos> for Memos {
+    fn from(KeptMemos { map, bytes, used, order, tick }: KeptMemos) -> Self {
+        Memos { map, bytes, used, order, tick, ..Memos::default() }
+    }
+}
+
+impl From<Memos> for KeptMemos {
+    fn from(Memos { map, bytes, used, order, tick, .. }: Memos) -> Self {
+        KeptMemos { map, bytes, used, order, tick }
+    }
+}
+
+/// A copy holds what is still there of what it lent. Its sieves are built as it looks up.
+impl Clone for Memos {
+    fn clone(&self) -> Self {
+        let (map, bytes) = (self.map.clone(), self.bytes);
+        let mut copy = Memos {
+            map,
+            bytes,
+            used: self.used.clone(),
+            order: self.order.clone(),
+            tick: self.tick,
+            ..Memos::default()
+        };
+        if !self.lent.is_empty() {
+            let there = |(key, kept): &(u64, Vec<std::rc::Weak<Memo>>)| {
+                let kept: Vec<_> = kept.iter().filter_map(std::rc::Weak::upgrade).collect();
+                (!kept.is_empty()).then_some((*key, kept))
+            };
+            copy.map = self.lent.iter().filter_map(there).collect();
+            copy.bytes = copy.map.values().flatten().map(|m| m.bytes()).sum();
+            copy.used.retain(|key, _| copy.map.contains_key(key));
+            copy.order.retain(|_, key| copy.map.contains_key(key));
+        }
+        copy
+    }
 }
 
 impl Memos {
+    /// Leaves the effects to the states after this one: each stays here only while one of them holds it. A saved state
+    /// held every effect the run let go since, past `limits.call_memo_bytes` once per state.
+    pub(crate) fn lend(&mut self) {
+        let lent = std::mem::take(&mut self.map).into_iter();
+        self.lent.extend(lent.map(|(key, kept)| (key, kept.iter().map(Rc::downgrade).collect())));
+        self.sieves = Default::default();
+    }
+
     fn touch(&mut self, key: u64) {
         self.tick += 1;
         if let Some(old) = self.used.insert(key, self.tick) {
@@ -4911,6 +4969,63 @@ impl Machine<'_> {
 mod tests {
     use super::*;
     use crate::engine::tex::{Catcode, CatcodeTable};
+
+    /// A saved state a later one follows holds a kept effect only while something else does. Bug pinned: 64 states
+    /// each held the effects the run had let go by then, up to `limits.call_memo_bytes` a state.
+    #[test]
+    fn an_earlier_state_keeps_no_effect_alive() {
+        let cfg = super::super::bare_config();
+        let mut m = Machine::new(&cfg, Default::default());
+        let memo = Memo {
+            args: Rc::from([]),
+            stand: m.stand(),
+            home: m.home(),
+            end: false,
+            approximated: false,
+            minted: false,
+            carried: false,
+            foreign: false,
+            ops: Rc::from([]),
+            told: None,
+            rest: None,
+            uses: Rc::from([]),
+            names: Rc::from([]),
+            opens: Rc::from([]),
+            boxes: Rc::from([]),
+            texts: Rc::from([]),
+            calling: Rc::from([]),
+            vars: Rc::from([]),
+            colors: Rc::from([]),
+            carried_spans: Rc::from([]),
+            fixed: Rc::from([]),
+            pinned: Rc::from([]),
+            sites: Rc::from([]),
+            sides: (0, Rc::from([])),
+            reads: Vec::new(),
+            more: Vec::new(),
+            kinds: Vec::new(),
+            logged: Vec::new(),
+            writes: Vec::new(),
+            hits: Default::default(),
+            edges: Default::default(),
+            met: Default::default(),
+            held: Default::default(),
+            breaks: 0,
+            steps: 200,
+        };
+        (1..=3).for_each(|key| _ = m.hold_memo(key, memo.clone()));
+        let kept = |memos: &Memos| memos.map.values().flatten().count();
+        let all = kept(&m.memos);
+        assert_eq!(all, 3);
+        let mut state = m.memos.clone();
+        state.lend();
+        assert_eq!((kept(&state), kept(&state.clone())), (0, all), "lent, and there again in a copy");
+        assert_eq!(state.clone().bytes, m.memos.bytes);
+        let effects: Vec<_> = m.memos.map.values().flatten().map(Rc::downgrade).collect();
+        m.memos = Memos::default();
+        assert!(effects.iter().all(|e| e.upgrade().is_none()), "the run let them go: the state holds none");
+        assert_eq!((kept(&state.clone()), state.clone().bytes), (0, 0));
+    }
 
     /// Kept effects under one category table share it, so [`Stand::fits`] compares them by address.
     /// The table handed out last is handed out again while the live one equals it. A changed table
