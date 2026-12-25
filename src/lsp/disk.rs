@@ -207,6 +207,8 @@ impl Engine {
             }
         }
         for root in &stale {
+            // what changed may not be among the older run's reads (a file that appeared)
+            self.past.remove(root);
             if let Some(run) = self.runs.get_mut(root) {
                 run.outside = None;
             }

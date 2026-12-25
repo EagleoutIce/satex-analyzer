@@ -1321,6 +1321,8 @@ struct Engine {
     main: Option<PathBuf>,
     /// The last run of each root an open document is answered from.
     runs: HashMap<PathBuf, Run>,
+    /// The run before each root's last one. It answers an edit taken back, as no step has to run again.
+    past: HashMap<PathBuf, Run>,
     /// The root a run was seen to read each file from.
     owners: HashMap<PathBuf, PathBuf>,
     /// The inputs no root's run was seen to read.
@@ -1447,6 +1449,7 @@ impl Engine {
             root,
             main,
             runs: HashMap::default(),
+            past: HashMap::default(),
             owners: HashMap::default(),
             orphans: HashSet::new(),
             unreached: HashMap::default(),
@@ -1669,6 +1672,7 @@ impl Engine {
         doc.analysis = Some(analysis.clone());
         (doc.analyzed, doc.shift) = (Some(text.to_string()), None);
         self.runs.retain(|_, run| Rc::strong_count(&run.analysis) > 1);
+        self.past.retain(|root, _| self.runs.contains_key(root));
         if changed {
             self.refresh_hovers(uri);
             let _ = self.outbox.send(Notification::new(REFRESH.into(), Json::Null));
@@ -2272,6 +2276,18 @@ impl Engine {
         if let Some(run) = self.runs.get(&key).filter(stands) {
             return (run.analysis.clone(), false);
         }
+        // the installation is looked at only when idle ([`Engine::look`]): a run of before is asked here
+        let back = |run: &&Run| stands(run) && run.analysis.distribution.installation.stands();
+        if self.past.get(&key).as_ref().is_some_and(back)
+            && let Some(run) = self.past.remove(&key)
+        {
+            let analysis = run.analysis.clone();
+            self.keep_run(key.clone(), run);
+            if let Some(checkpoints) = self.checkpoints.get_mut(&key) {
+                checkpoints.answered();
+            }
+            return (analysis, true);
+        }
         let mut phases = crate::util::progress::Laps::new(self.cfg.verbose >= 2, "served");
         // The files not open are read from disk: logged, as the document cache does.
         let recorder = crate::project::overlay::Recorder::start();
@@ -2328,8 +2344,9 @@ impl Engine {
             }
         }
         phases.lap("owners");
-        self.runs.insert(key, Run { texts, analysis: analysis.clone(), reads, outside, cfg });
+        self.keep_run(key, Run { texts, analysis: analysis.clone(), reads, outside, cfg });
         let runs = &self.runs;
+        self.past.retain(|root, _| runs.contains_key(root));
         self.checkpoints.retain(|root, _| runs.contains_key(root));
         self.lints.retain(|root, _| runs.contains_key(root));
         self.settings.retain(|root, _| runs.contains_key(root));
@@ -2719,6 +2736,7 @@ impl Engine {
         // a finished run is keyed on the documents' texts alone: it runs again, from the last
         // checkpoint whose lookups the new files leave as they were
         self.runs.clear();
+        self.past.clear();
         self.checkpoints.values_mut().for_each(crate::analysis::machine::Checkpoints::outside_changed);
         for (uri, doc) in &self.docs {
             if doc.analysis.is_some() && !self.dirty.contains(uri) {
@@ -2734,6 +2752,15 @@ impl Engine {
             return;
         }
         self.analyze(uri);
+    }
+
+    /// `run` becomes `root`'s run, the one it replaces the run of before ([`Engine::past`]). A run a budget stopped
+    /// read only part of the document and answers no later text.
+    fn keep_run(&mut self, root: PathBuf, run: Run) {
+        match self.runs.insert(root.clone(), run) {
+            Some(last) if !last.analysis.stopped() => _ = self.past.insert(root, last),
+            _ => {}
+        }
     }
 
     /// One message. A panic ends that message, not the server: it is reported, the asker gets an error (its reply

@@ -9080,6 +9080,59 @@ fn a_mistake_typed_and_taken_back_publishes_what_opening_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: an edit taken back asks for what was just computed, so no step runs again, and the answer is what a
+/// fresh server says of the text. An edit that changed a build file (a heading in the table of contents) is not
+/// answered so: what the older run read is gone.
+/// Pins the server running the whole edit again for every undo.
+#[test]
+fn an_edit_taken_back_runs_no_step_again() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = |word: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\tableofcontents\n\\section{{One}}\nA {word} line, see \\ref{{x}}.\n\\end{{document}}\n"
+        )
+    };
+    let (mut server, uri, opened, dir) = open_loaded("undo", &text("plain"));
+    let mut version = 1;
+    let mut show = |server: &mut Server, text: &str| {
+        version += 1;
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
+        );
+        let mut ran = None;
+        loop {
+            let msg = server.read();
+            if msg["method"] == "satex/runInfo" && msg["params"]["version"] == version {
+                ran = msg["params"]["ranSteps"].as_u64();
+            }
+            if msg["method"] == "textDocument/publishDiagnostics"
+                && !provisional(&msg)
+                && msg["params"]["version"] == version
+            {
+                break (msg["params"]["diagnostics"].clone(), ran);
+            }
+        }
+    };
+    let (_, edited) = show(&mut server, &text("other"));
+    assert!(edited.is_none_or(|ran| ran > 0), "the edit ran: {edited:?}");
+    let (back, ran) = show(&mut server, &text("plain"));
+    assert_eq!(ran, Some(0), "the edit taken back ran again");
+    assert_eq!(back, opened["params"]["diagnostics"]);
+    // and forth again: the run before the undo is the older one now
+    assert_eq!(show(&mut server, &text("other")).1, Some(0));
+    // a new heading changes the contents file the older run read: it runs
+    let (_, ran) = show(&mut server, &text("plain").replace("{One}", "{Two}"));
+    assert!(ran.is_some_and(|ran| ran > 0), "a new heading: {ran:?}");
+    let (back, ran) = show(&mut server, &text("plain"));
+    assert!(ran.is_some_and(|ran| ran > 0), "the contents changed since: {ran:?}");
+    assert_eq!(back, opened["params"]["diagnostics"]);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A stray `}` after an environment raises TeX's "Too many }'s": the LSP
 /// publishes it as `satex lint` reports it, opened with it and typed in.
 /// Pins a publish that dropped it.

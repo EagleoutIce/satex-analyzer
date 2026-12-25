@@ -56,11 +56,12 @@ export default [
         for (let n; (n = walk.nextNode());) { const a = at; at += n.length; if (at > from && a < to) { const s = getComputedStyle(n.parentElement); looks.add([s.color, s.fontStyle, s.fontWeight].join(' ')); } } return looks.size + ' ' + [...looks].some((l) => /italic/.test(l)); })()` }],
     expect: [{ js: /^1 false$/ }],
     steps: 'thesis.tex, chapter.tex: the text of \\lstinline|\\section{x} 100% & $| looks alike throughout, as code (was: a command, a comment in italics from the % on)' },
+  // the automatic build takes the letter before anyone could press Compile, so the wait is for the letter on a page
   { kind: 'user', name: 'u-tikz-edit-builds-fast', example: 'thesis.tex', do: [{ build: true }, { click: { sel: '#play-files-tree .file[data-name="chapter.tex"]' } }, { wait: 500 }, { editor: '{findings' }, { type: 's' }, { settle: true }, { build: true },
-      { type: 's' }, { settle: true }, { do: { mark: 'builds' } }, { js: `new Promise((r) => { const t0 = performance.now(), n = satexPdfWords().length, was = [...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.currentSrc).join(); document.getElementById('pdf-compile').click();
-        const look = () => { const dt = Math.round(performance.now() - t0), now = [...document.querySelectorAll('#play-pdf .pdf-page img')]; if (now.length && now.map((i) => i.currentSrc).join() !== was && now.every((i) => i.complete)) r(dt); else if (dt > 60000) r('never'); else requestAnimationFrame(look); }; look(); })` }],
+      { js: `(() => { let t0 = null; addEventListener('keydown', () => { t0 = performance.now(); }, { capture: true, once: true }); self.__drawn = new Promise((r) => { const look = () => { const dt = t0 === null ? 0 : Math.round(performance.now() - t0); if (t0 !== null && satexPdfWords().some((w) => w[5].includes('findingsss'))) r(dt); else if (dt > 60000) r('never'); else requestAnimationFrame(look); }; look(); }); return 'on'; })()` },
+      { type: 's' }, { js: 'self.__drawn' }],
     expect: [{ js: /^(1?\d{1,3}|2000)$/ }],
-    steps: 'thesis.tex, built twice; a letter in a node of the chapter\'s tikzpicture, Compile: its page is drawn within 2 s' },
+    steps: 'thesis.tex, built; a letter in a node of the chapter\'s tikzpicture: the page shows it within 2 s (was: the check pressed Compile after the automatic build and waited for another page)' },
   { kind: 'user', name: 'u-click-behind-typed-caption', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nA text.\n\\begin{table}[ht]\n  \\centering\n  \\begin{tabular}{ll}a & b\\\\ c & d\\end{tabular}\n  \\caption{Some values as you know.}\n\\end{table}\n\\end{document}\n', word: { word: 'know.' },
     do: [{ pdf: 'know.', at: 'mid' }, { key: 'End' }, { type: ' They are like this.' },
       { until: 'drawn', ms: 30000 }, { settle: true }, { wait: 1500 }, { pdf: 'this.', at: 'end' }, { type: 'Q' }, { wait: 500 }],

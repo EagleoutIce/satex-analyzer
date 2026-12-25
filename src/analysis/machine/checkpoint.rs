@@ -1834,6 +1834,11 @@ impl<'a> Checkpoints<'a> {
         self.buried = None;
     }
 
+    /// The last text was answered by a kept run: nothing ran, so the counts say so.
+    pub fn answered(&mut self) {
+        (self.resumed, self.placed, self.ran.0) = (None, 0, 0);
+    }
+
     /// Files outside the documents landed (a package bundle). A checkpoint holds while every name its
     /// run looked up resolves as before. The first that resolves otherwise goes, and every later one
     /// with it. What a run read is checked at its resume ([`reread`]).

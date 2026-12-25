@@ -16,6 +16,7 @@ A client on TCP can read and write files as you. An address other machines reach
 
 - Edits arrive as changed ranges (incremental sync). A document is re-analyzed `lsp.debounce_ms` after its last edit.
 - The run resumes from the last checkpoint whose input is unchanged. An edit late in the document runs again only what follows it, with the same result as a full run.
+- An edit taken back runs nothing. The server keeps the run before the last one and answers with it while every file that run read is unchanged.
 - Each analysis is the whole build (latexmk-style). Its `.aux` and `.bbl` stay for the next one. Queries and the playground read that one analysis.
 - While a run or its lint rules go on, hover, completion, signature help, widgets, colors, lenses and inlay hints answer from the last analysis, at most `lsp.pause_ms` later. Work that cannot stop that often is named: with `-vv` the server notes each stretch of 0.1 s or more without a pause and the two places it lay between.
 - An answer someone waits for comes within `lsp.answer_ms`, whatever keeps the server busy (a kernel built for the first time, another process's build). This holds for completion, hover, signature help, definition, code actions and the start of a rename. After that time, what is known answers and the server drops the question:
