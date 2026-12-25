@@ -2303,7 +2303,9 @@ fn a_write_that_may_be_global_may_outlast_its_group() {
         ),
         (
             "in a macro run in the group",
-            r"\def\s{\ifnum\n=0 \global\count1=2 \fi}\begingroup\count1=1 \s\endgroup\edef\R{\the\count1}".into(),
+            // `\count1` is written outside: a join takes a register one path never wrote for any number.
+            r"\def\s{\ifnum\n=0 \global\count1=2 \fi}\count1=0 \begingroup\count1=1 \s\endgroup\edef\R{\the\count1}"
+                .into(),
             &["1"],
         ),
         (
