@@ -544,11 +544,12 @@ fn package_after_preamble(report: &mut Report) {
     let Some(end) = report.index().document_start() else { return };
     let late = analysis.facts.loads.iter().filter(|load| {
         // A load at `\begin{document}` itself ran in its hooks, where LaTeX still takes one.
-        let within = load.span == end || load.span.before(end.line, end.col);
-        load.kind.is_package() && load.span.file == end.file && !within
+        let within = load.span == end || !behind_start(report, load.span, end);
+        load.kind.is_package() && report.index().own(load.span.file) && !within
     });
+    let late: Vec<_> = late.collect();
     let refused = refused_loads(report, end);
-    let found = late
+    let found = (late.into_iter())
         .map(|load| (load, "is loaded after `\\begin{document}`"))
         .chain(refused.iter().map(|load| (load, "is requested after `\\begin{document}`, where LaTeX refuses it")));
     for (load, how) in found {
@@ -560,6 +561,20 @@ fn package_after_preamble(report: &mut Report) {
             Fix::new("move the `\\usepackage` into the preamble", Applicability::Unsafe, edits),
         );
     }
+}
+
+/// Whether `at` is read behind `\begin{document}` at `begin`: also in a file `\input` there.
+fn behind_start(report: &Report, mut at: Span, begin: Span) -> bool {
+    let loads = &report.analysis().facts.loads;
+    // a chain with no cycle passes each load at most once
+    for _ in 0..=loads.len() {
+        if at.file == begin.file {
+            return begin.before(at.line, at.col);
+        }
+        let Some(load) = loads.iter().find(|l| l.file == Some(at.file)) else { break };
+        at = load.span;
+    }
+    false
 }
 
 /// Load requests the kernel refused after `\begin{document}`: `\@onlypreamble` points the
@@ -585,7 +600,7 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
     for expansion in &analysis.facts.expansions {
         let span = expansion.span;
         let Some(&at) = raised.get(&span) else { continue };
-        if at.file != begin.file || at.before(begin.line, begin.col) {
+        if !behind_start(report, at, begin) {
             continue;
         }
         if index.load_spans().contains(&span) || !requests(expansion.name) {
@@ -760,7 +775,7 @@ fn includeonly_available<'a>(report: &mut Report<'a>) {
         .map(|l| l.name.as_str())
         .collect();
     let cost = &analysis.settings.lints.build_cost;
-    let long = analysis.facts.text.justified() as u64 >= cost.characters;
+    let long = analysis.facts.text.justified(|i| !report.text().code(i)) as u64 >= cost.characters;
     if only || parts.len() < 2 || !long || !cost.costly(body, body + preamble) {
         return;
     }

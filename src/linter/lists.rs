@@ -64,15 +64,17 @@ struct List {
 /// Every list of environment `name` the run entered in a document file.
 fn lists(report: &Report, name: &str) -> Vec<(List, std::rc::Rc<Text>, String)> {
     let analysis = report.analysis();
-    let mut out = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), crate::fixed::HashSet::default());
     for o in &analysis.facts.occurrences {
         if o.kind != OccKind::BeginEnvironment || !o.certain || o.key != name {
             continue;
         }
-        let Some((path, text)) = report.edits().text(o.span.file) else { continue };
-        if let Some(list) = read(&text, report.text(), o.span) {
-            out.push((list, text, path));
-        }
+        let found = report.index().stands(o).find_map(|at| {
+            let (path, text) = report.edits().text(at.file)?;
+            Some((read(&text, report.text(), at)?, text, path))
+        });
+        // the text of a macro or a loop runs again
+        out.extend(found.filter(|(list, ..)| seen.insert(list.begin)));
     }
     out
 }
@@ -238,8 +240,9 @@ fn numbered(report: &mut Report) {
     let least = report.analysis().settings.lints.itemize_numbered.items;
     let enumerates = lists(report, "enumerate");
     for (list, text, path) in lists(report, "itemize") {
-        // an itemize with keys of its own is set up on purpose
-        let Some(labels) = labels(&list, least).filter(|_| list.options.is_none()) else { continue };
+        // an itemize whose keys set its labels is set up on purpose
+        let set = list.options.as_deref().is_some_and(|keys| !keys.contains('=') || keys.contains("label"));
+        let Some(labels) = labels(&list, least).filter(|_| !set) else { continue };
         let Some((shape, first)) = counted(&labels.iter().map(|(l, _, _)| l.as_str()).collect::<Vec<_>>()) else {
             continue;
         };
@@ -262,7 +265,14 @@ fn numbered(report: &mut Report) {
         let options = if keys.is_empty() { String::new() } else { format!("[{}]", keys.join(", ")) };
         let mut edits = rename(&list, &path, "enumerate");
         let close = Pos::new(list.names[0].1.line, list.names[0].1.col + 1);
-        edits.push(Edit { path: path.clone(), start: close, end: close, replacement: options.clone() });
+        // behind the bracket of options already there
+        let kept = list.options.as_ref().is_some_and(|_| !keys.is_empty());
+        let (at, added) = match kept {
+            true => (Pos::new(close.line, close.col + 1), format!("{}, ", keys.join(", "))),
+            false => (close, options.clone()),
+        };
+        let apart = kept && !text.offset(close).is_some_and(|at| text.body()[at..].starts_with('['));
+        edits.push(Edit { path: path.clone(), start: at, end: at, replacement: added });
         // `\item [x]` would take text in brackets for its label
         let mut bracketed = false;
         for (_, start, end) in &labels {
@@ -275,7 +285,7 @@ fn numbered(report: &mut Report) {
             edits.push(Edit { path: path.clone(), start: *start, end, replacement: gap.into() });
         }
         let mut applicability = Applicability::Safe;
-        let mut edits = Some(edits);
+        let mut edits = Some(edits).filter(|_| !apart);
         // A list inside counts how deep it stands: its labels change with this one's kind.
         if bracketed || holds_list(report.analysis(), &list) {
             applicability = Applicability::Unsafe;

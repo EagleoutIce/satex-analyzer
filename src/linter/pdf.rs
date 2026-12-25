@@ -143,25 +143,36 @@ fn missing_anchor(report: &mut Report) {
         return;
     }
     let edits = report.edits();
+    // where a name is written as a link's or as a key of the `.aux` file: neither makes a place
+    let keys =
+        analysis.facts.occurrences.iter().filter(|o| matches!(o.kind, OccKind::Label | OccKind::Ref | OccKind::Cite));
+    let keys = keys.flat_map(|o| [Some(o.span), o.arg.map(|a| a.0)]).flatten();
+    let named: std::cell::RefCell<BTreeSet<_>> =
+        std::cell::RefCell::new(keys.map(|s| (s.file, s.line, s.col)).collect());
     let typed = |(file, line, col): (u16, u32, u32)| {
         let span = Span::new(file, line, col);
         let (_, text, mut scan, cs) = edits.command(span)?;
         (scan.name(&cs) == Some("hyperlink")).then_some(())?;
         let group = scan.group()?;
         let name = text.slice(group.inner_start, group.inner_end)?.to_string();
+        // the link's own words name no place
+        let own = [Some(group.start), scan.group().map(|text| text.start)];
+        named.borrow_mut().extend(own.into_iter().flatten().map(|p| (file, p.line, p.col + 1)));
         (!name.is_empty() && name.is_ascii() && !name.contains(['\\', '#', '~']) && !made.contains(name.as_str()))
             .then_some((span, name))
     };
     let lost: Vec<(Span, String)> = calls.into_iter().filter_map(typed).collect();
     let own = (0..analysis.files.len() as u16).filter(|f| !lost.is_empty() && analysis.project_file(*f));
-    let own: Vec<_> = own.filter_map(|f| edits.text(f)).collect();
+    let own: Vec<_> = own.filter_map(|f| Some((f, edits.text(f)?.1))).collect();
     // `label=atlas`, `\hypertarget{atlas}`: what makes the place may not have run.
     let elsewhere = |name: &str| {
-        own.iter().any(|(_, text)| {
+        own.iter().any(|(file, text)| {
             let body = text.body();
             body.match_indices(name).any(|(at, _)| {
-                let before = body[..at].trim_end();
-                before.ends_with(['{', '=', ',', '[']) && !before.ends_with("\\hyperlink{")
+                let whole = body[at + name.len()..].trim_start().starts_with(['}', ',', ']']);
+                let at_pos = text.pos(at);
+                let named = named.borrow().contains(&(*file, at_pos.line, at_pos.col));
+                whole && !named && body[..at].trim_end().ends_with(['{', '=', ',', '['])
             })
         })
     };

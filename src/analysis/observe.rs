@@ -2047,6 +2047,8 @@ pub fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) 
     let at = m.file_call.map_or(span, |(_, at)| at);
     if matches!(detail, "literal" | "special") {
         match m.output_active() {
+            // xdvipdfmx is told the text's color and the page's size, which paint nothing
+            true if ["color ", "pdf:pagesize ", "papersize="].iter().any(|s| text.starts_with(s)) => {}
             true => m.out.facts.text.page_drawn = true,
             false => m.text_fill = Some(Fill::Drawn),
         }

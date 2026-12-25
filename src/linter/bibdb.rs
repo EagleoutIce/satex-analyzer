@@ -228,7 +228,7 @@ fn calls(analysis: &Analysis, sources: &Sources) -> Vec<Call> {
     out
 }
 
-/// The braced argument after optional spaces and `[…]` from byte `at`: its braces' bytes.
+/// The braced argument after optional spaces, comments and `[…]` from byte `at`: its braces' bytes.
 pub(crate) fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
     let b = text.as_bytes();
     loop {
@@ -237,6 +237,7 @@ pub(crate) fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
         }
         match b.get(at)? {
             b'[' => at += text[at..].find(']')? + 1,
+            b'%' => at += text[at..].find('\n')? + 1,
             b'{' => break,
             _ => return None,
         }

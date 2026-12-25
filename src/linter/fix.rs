@@ -1061,7 +1061,7 @@ impl<'a> Edits<'a> {
 
     /// Where the command whose argument holds `span` stands. A span from a written line is recorded at the key's
     /// own text, the only span its tokens carry.
-    fn command_of(&self, span: Span) -> Option<Span> {
+    pub(super) fn command_of(&self, span: Span) -> Option<Span> {
         let (_, text) = self.text(span.file)?;
         let mut scan = Scan::at(&text, Pos::new(span.line, 1), self.cats(span.file))?;
         let mut last = None;

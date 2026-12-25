@@ -117,7 +117,7 @@ fn read_tables(report: &Report) -> Vec<Table> {
     let analysis = report.analysis();
     analysis.timings.made("tables");
     let view = report.text();
-    let mut out = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), crate::fixed::HashSet::default());
     // Where the run set a rule across, and which of those commands come down to a plain one.
     let across = |r: &&(u32, crate::analysis::facts::Rule, Span, u32)| r.1 == crate::analysis::facts::Rule::Horizontal;
     let across: crate::fixed::HashSet<Span> = analysis.facts.text.rules.iter().filter(across).map(|r| r.2).collect();
@@ -128,10 +128,12 @@ fn read_tables(report: &Report) -> Vec<Table> {
             continue;
         }
         let Some(skip) = analysis.settings.conventions.tables.environments.get(&occurrence.key) else { continue };
-        let Some((_, text)) = report.edits().text(occurrence.span.file) else { continue };
-        if let Some(table) = read(&text, view, occurrence.span, *skip, &rule) {
-            out.push(table);
-        }
+        let found = report.index().stands(occurrence).find_map(|at| {
+            let (_, text) = report.edits().text(at.file)?;
+            read(&text, view, at, *skip, &rule)
+        });
+        // the text of a macro or a loop runs again
+        out.extend(found.filter(|table| seen.insert(table.begin)));
     }
     out
 }
@@ -300,7 +302,8 @@ fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
 /// A cell that is a number: digits, a decimal mark and more digits, a sign,
 /// a unit after it; `$…$` around it as math.
 fn number(cell: &str, unit_length: usize) -> Option<Number> {
-    let cell = cell.strip_prefix('$').and_then(|c| c.strip_suffix('$')).unwrap_or(cell).trim();
+    let shell = |open: &str, close: &str| cell.strip_prefix(open).and_then(|c| c.strip_suffix(close));
+    let cell = shell("$", "$").or_else(|| shell("\\num{", "}")).unwrap_or(cell).trim();
     let cell = cell.strip_prefix(['-', '+', '\u{2212}']).unwrap_or(cell);
     let digits = cell.chars().take_while(char::is_ascii_digit).count();
     if digits == 0 {
@@ -452,6 +455,7 @@ mod tests {
         let number = |cell| number(cell, crate::project::config::Tables::default().unit_length);
         assert_eq!(number("12.5"), n(2, Some(1), None));
         assert_eq!(number("$-3,25$"), n(1, Some(2), None));
+        assert_eq!(number("\\num{2.25}"), n(1, Some(2), None));
         assert_eq!(number("4 ms"), n(1, None, Some("ms")));
         assert_eq!(number("7\\,\\%"), n(1, None, Some("%")));
         assert_eq!(number("80%"), n(2, None, Some("%")));

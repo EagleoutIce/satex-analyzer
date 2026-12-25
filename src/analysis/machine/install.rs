@@ -882,7 +882,7 @@ will look undefined",
             || !self.cfg.load.classes
             || class.is_empty()
             || code.trim().is_empty()
-            || discovery::is_document(code)
+            || discovery::opens_document(code)
         {
             return None;
         }
@@ -907,7 +907,7 @@ will look undefined",
             "`{name}` has no `\\documentclass`, and no document that reads it was found: it is read in the {part} of a \
              document of class `{class}`, and what the real preamble loads and defines is not known"
         );
-        let whole = Span::new(self.out.main_file, 0, 0);
+        let whole = Span::new(self.out.main_file, 1, 1);
         self.diagnose(Severity::Assumption, crate::analysis::facts::PREAMBLE, whole, message);
         let (open, close) = ("\\begin{document}\n", "\\end{document}\n");
         Some(match only {

@@ -80,11 +80,15 @@ impl Verbatims {
 
 pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     let texts: HashMap<FileId, Rc<Text>> = files.iter().map(|f| (f.id, f.text.clone())).collect();
+    let start = crate::linter::shared::document_start(analysis);
     let mut escaped: HashSet<Span> = HashSet::default();
     let mut begins: HashMap<Span, &str> = HashMap::default();
     for occ in &analysis.facts.occurrences {
         match occ.kind {
-            OccKind::Catcode if verbatim_reader(occ) && texts.contains_key(&occ.span.file) => {
+            // what `\begin{document}` runs (biblatex reading its `.bbl`) sets `\` for a moment of its own
+            OccKind::Catcode
+                if verbatim_reader(occ) && texts.contains_key(&occ.span.file) && Some(occ.span) != start =>
+            {
                 escaped.insert(occ.span);
             }
             OccKind::BeginEnvironment if texts.contains_key(&occ.span.file) => {
@@ -96,11 +100,12 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     if escaped.is_empty() {
         return Verbatims::default();
     }
-    // Lines where the run expanded a control sequence typed there.
+    // Lines where the run expanded a control sequence typed there. listings makes `\` itself one.
     let read: HashSet<(FileId, u32)> = analysis
         .facts
         .expansions
         .iter()
+        .filter(|e| !analysis.interner.name(e.name).starts_with(crate::engine::tex::ACTIVE))
         .filter(|e| {
             texts
                 .get(&e.span.file)

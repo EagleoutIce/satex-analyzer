@@ -1608,7 +1608,7 @@ area! {
     #[derive(PartialEq)]
     pub struct Ties {
         /// Commands a tie belongs in front of.
-        pub before: Vec<String> = strs(&[r"\ref", r"\pageref", r"\eqref", r"\cite"]),
+        pub before: Vec<String> = strs(&[r"\ref", r"\pageref", r"\eqref", r"\cite", r"\citep"]),
         /// References that set the name before the number themselves, and
         /// citations that print words of the sentence: an author, a title, a year.
         pub naming: Vec<String> = strs(&[

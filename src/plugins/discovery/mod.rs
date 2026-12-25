@@ -88,13 +88,17 @@ fn head_of(path: &Path) -> String {
 /// names the program that runs it (`% !TeX program = tex`), is plain TeX
 /// ([`crate::plugins::Kernel::detect`]), or is a ConTeXt text or product.
 pub fn is_document(text: &str) -> bool {
+    opens_document(text) || crate::plugins::magic::scan(text).iter().any(|m| m.key.eq_ignore_ascii_case("TeX program"))
+}
+
+/// Whether `text` is a document's own by its code: a line that only names a program may stand in a part of one.
+pub fn opens_document(text: &str) -> bool {
     crate::plugins::code_words(text).iter().any(|(name, after)| match *name {
         "documentclass" | "document" => true,
         "begin" => after.trim_start().starts_with("{document}"),
         _ => false,
     }) || crate::plugins::Kernel::detect(text).is_some_and(crate::plugins::Kernel::is_plain_family)
         || crate::plugins::Kernel::is_context_document(text)
-        || crate::plugins::magic::scan(text).iter().any(|m| m.key.eq_ignore_ascii_case("TeX program"))
 }
 
 /// The root that a `% !TeX root` line in `text` names, relative to `path`.

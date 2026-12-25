@@ -3,10 +3,10 @@
 
 use crate::analysis::facts::{Expansion, MeaningKind};
 use crate::analysis::machine::Analysis;
-use crate::engine::builtins::OccKind;
 use crate::engine::mode::Modes;
-use crate::engine::tex::{CatcodeTable, Meaning, Span, Sym};
+use crate::engine::tex::{CatcodeTable, Meaning, Span, Sym, Tok};
 use crate::engine::value::Scaled;
+use crate::fixed::HashSet;
 use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan};
 use crate::linter::text::{self, Rewrite, View};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -366,7 +366,8 @@ fn missing_italic_correction(report: &mut Report) {
             continue;
         }
         let Some(letter) = view.char_at(a).filter(|c| *c != ' ') else { continue };
-        if matches!(view.char_at(b), Some('.' | ',')) {
+        // the space a line's end leaves behind the last word of a paragraph, a cell or an item
+        if matches!(view.char_at(b), Some('.' | ',')) || view.after(b).is_none() {
             continue;
         }
         let Some(italic) = fonts.italic(left, letter).filter(|width| *width > 0) else { continue };
@@ -412,7 +413,16 @@ fn argument(edits: &Edits, view: &View, span: Span) -> Option<(Pos, Pos)> {
     let text = edits.sources.get(edits.analysis.file_name(span.file))?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
-    view.read_as_lexed(span.file, head.start, Some(scan.name(&head)?)).then_some(())?;
+    let name = scan.name(&head)?;
+    view.read_as_lexed(span.file, head.start, Some(name)).then_some(())?;
+    // the primitive reads its code first: `\mathaccent"7005 i`
+    let primitive = edits.analysis.interner.lookup(name).and_then(|sym| edits.analysis.env.meaning(sym).prim());
+    if primitive.is_some() {
+        let digit = |c: char| c.is_ascii_digit() || matches!(c, '"' | '\'' | ' ' | 'A'..='F');
+        while matches!(scan.peek().map(|l| l.tok), Some(Tok::Chr(c, _)) if digit(c)) {
+            scan.advance();
+        }
+    }
     let group = scan.argument()?;
     Some((group.start, group.end))
 }
@@ -441,30 +451,25 @@ fn accent_on_dotted_letter(report: &mut Report) {
         analysis.settings.conventions.math.accents.iter().filter_map(|name| sym(name)).collect();
     let view = report.text();
     let ours = |span: Span| view.document(span.file);
-    let mut sites: Vec<(Span, bool)> = analysis
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::Accent && o.package.is_none() && ours(o.span))
-        .map(|o| (o.span, false))
+    let mut sites: Vec<Span> = (analysis.facts.expansions.iter())
+        .filter(|e| e.mode.meets(Modes::ANY_MATH) && e.package.is_none() && ours(e.span))
+        .filter(|e| leads_with(analysis, e.name, protect).is_some_and(|p| math_accents.contains(&p)))
+        .map(|e| e.span)
         .collect();
-    sites.extend(
-        analysis
-            .facts
-            .expansions
-            .iter()
-            .filter(|e| e.mode.meets(Modes::ANY_MATH) && e.package.is_none() && ours(e.span))
-            .filter(|e| leads_with(analysis, e.name, protect).is_some_and(|p| math_accents.contains(&p)))
-            .map(|e| (e.span, true)),
-    );
-    if sites.is_empty() {
-        return;
-    }
-    sites.sort_unstable_by_key(|(span, _)| key(*span));
-    let spots = ordered(view);
-    let mut findings = Vec::new();
+    sites.sort_unstable_by_key(|span| key(*span));
     let edits = report.edits();
-    for (span, math) in sites {
+    let mut findings = Vec::new();
+    // The letters `\accent` set, each at the command written before it.
+    let mut seen = HashSet::default();
+    for &(at, _) in &analysis.facts.text.accents {
+        let at = at as usize;
+        let Some(letter @ ('i' | 'j')) = view.char_at(at) else { continue };
+        let Some(place) = view.span(at).filter(|&place| ours(place) && seen.insert(place)) else { continue };
+        let dotless = if letter == 'i' { "\\i" } else { "\\j" };
+        findings.push(Dotted { span: edits.command_of(place).unwrap_or(place), at, letter, dotless });
+    }
+    let spots = if sites.is_empty() { Vec::new() } else { ordered(view) };
+    for span in sites {
         let Some((at_span, at)) = next_char(&spots, span) else { continue };
         let Some((start, end)) = argument(&edits, view, span) else { continue };
         let at_pos = Pos::new(at_span.line, at_span.col);
@@ -472,12 +477,7 @@ fn accent_on_dotted_letter(report: &mut Report) {
             continue;
         }
         let Some(letter @ ('i' | 'j')) = view.char_at(at) else { continue };
-        let dotless = match (math, letter) {
-            (true, 'i') => "\\imath",
-            (true, _) => "\\jmath",
-            (false, 'i') => "\\i",
-            (false, _) => "\\j",
-        };
+        let dotless = if letter == 'i' { "\\imath" } else { "\\jmath" };
         findings.push(Dotted { span, at, letter, dotless });
     }
     for finding in findings {

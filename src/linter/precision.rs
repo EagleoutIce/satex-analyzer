@@ -119,7 +119,9 @@ fn imprecision(report: &mut Report) {
     let mut order: Vec<(crate::engine::tex::Span, &'static str, String)> = Vec::new();
     let mut counts: HashMap<(&'static str, String), usize> = HashMap::default();
     for diagnostic in &report.analysis.facts.diagnostics {
-        if matches!(diagnostic.code, "undefined-environment" | "already-defined" | "environment-mismatch")
+        // what the run takes for granted (where pages break, what a skipped text writes) is neither widened nor cut
+        if diagnostic.severity == crate::analysis::facts::Severity::Assumption
+            || matches!(diagnostic.code, "undefined-environment" | "already-defined" | "environment-mismatch")
             || crate::analysis::machine::directive::CODES.contains(&diagnostic.code)
         {
             continue;

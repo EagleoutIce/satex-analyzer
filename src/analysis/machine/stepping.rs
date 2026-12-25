@@ -1077,14 +1077,16 @@ impl<'a> Machine<'a> {
         let level = entry.1;
         self.guard_seen.level = level;
         let file = self.out.short_name(at.file).to_string();
+        // the reader stands behind the call that ran on
+        let call = Some(self.own_site(at)).filter(|s| (s.file, s.line) == (at.file, at.line)).unwrap_or(at);
         if !behind {
-            self.limit_reached(name, at);
+            self.limit_reached(name, call);
         }
         if level == 1 && !behind {
             self.diagnose(
                 Severity::Unsupported,
                 "line-budget-cut",
-                at,
+                call,
                 format!("analysis spent more than {limit} steps at {file}:{}. The expansion it was in was cut: what it assigned is unknown", at.line),
             );
         }

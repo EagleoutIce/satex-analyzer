@@ -289,6 +289,16 @@ impl Site {
         name_before(&line, line.len()).map(|(start, word)| (above, start, word))
     }
 
+    /// Whether a noun in any language is tied to the reference: a word with a capital amid a sentence
+    /// (`steht in Abschnitt~\ref{a}`).
+    fn tied_noun(&self) -> bool {
+        let Some((start, word)) = name_before(&self.line, self.at).filter(|_| self.line[self.at - 1] == '~') else {
+            return false;
+        };
+        let amid = self.line[..start].iter().rfind(|c| !c.is_whitespace()).is_some_and(|c| c.is_alphabetic());
+        amid && word.starts_with(char::is_uppercase)
+    }
+
     /// The place of character `k` of the line.
     fn place(&self, k: usize) -> Pos {
         Pos::new(self.span.line, crate::engine::source::columns(&String::from_iter(&self.line[..k])) as u32 + 1)
@@ -726,6 +736,9 @@ fn bare_reference(report: &mut Report) {
         }
         // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
         // (`Lemma~\ref` of a lemma that counts as a theorem).
+        if site.tied_noun() {
+            continue;
+        }
         if site.name(&edits).is_some_and(|(_, _, w)| {
             let mut named = kinds.iter().copied().chain(["figure", "table"]);
             named.any(|c| counters.names(analysis, cleveref, c, &site.label, &w))

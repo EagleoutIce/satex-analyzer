@@ -316,15 +316,27 @@ fn named_at(report: &Report, file: &Path) -> Span {
     let analysis = report.analysis();
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let own = (0..analysis.files.len() as crate::engine::tex::FileId).filter(|&f| report.index.own(f));
-    let spots: Vec<_> = own.filter_map(|f| Some((f, report.edits().text(f)?.1))).collect();
-    let at = |word: &str| {
-        spots.iter().find_map(|(f, text)| {
-            let at = text.pos(text.body().find(word)?);
-            Some(Span { file: *f, line: at.line, col: at.col })
+    typed_at(report, &[&name, &stem]).unwrap_or(Span { file: analysis.main_file, line: 1, col: 1 })
+}
+
+/// The first place in the document's own files of the first of `words` they hold, an argument before running text.
+fn typed_at(report: &Report, words: &[&str]) -> Option<Span> {
+    let own = (0..report.analysis().files.len() as crate::engine::tex::FileId).filter(|&f| report.index.own(f));
+    let texts: Vec<_> = own.filter_map(|f| Some((f, report.edits().text(f)?.1))).collect();
+    // a brace on its line and no blank between: a name in an argument
+    let argument = |body: &str, at: usize| {
+        let open = body[..at].rfind(['{', '}', ' ', '\t', '\n']);
+        open.is_some_and(|open| body[open..].starts_with('{'))
+    };
+    let first = |word: &str, wanted: &dyn Fn(&str, usize) -> bool| {
+        texts.iter().find_map(|(file, text)| {
+            let (at, _) = text.body().match_indices(word).find(|(at, _)| wanted(text.body(), *at))?;
+            let at = text.pos(at);
+            Some(Span { file: *file, line: at.line, col: at.col })
         })
     };
-    at(&name).or_else(|| at(&stem)).unwrap_or(Span { file: analysis.main_file, line: 1, col: 1 })
+    let words = || words.iter().filter(|w| !w.is_empty());
+    words().find_map(|w| first(w, &argument)).or_else(|| words().find_map(|w| first(w, &|_, _| true)))
 }
 
 fn ending(file: &Path) -> String {

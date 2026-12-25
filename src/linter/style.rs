@@ -224,7 +224,7 @@ fn long_without_arguments(report: &mut Report) {
     let index = report.index();
     let mut seen = BTreeSet::new();
     let made: Vec<_> = (analysis.facts.defs.iter())
-        .filter(|d| d.package.is_none() && d.spelled && d.stated && d.certain && index.written_definition(d))
+        .filter(|d| d.package.is_none() && d.spelled && d.certain && index.written_definition(d))
         .filter(|d| d.mac.as_ref().is_some_and(|m| m.long && !m.protected && m.plain()))
         .filter(|d| seen.insert(d.span))
         .collect();
@@ -413,11 +413,10 @@ fn group_local_definition(report: &mut Report) {
         if def.depth <= baseline || def.global || def.package.is_some() {
             continue;
         }
-        // A scratch name defined inside a group keeps the work local. Only a definition written straight
-        // in the document can be meant to outlive the group.
-        let from_macro = analysis.graph.vertices.get(def.node.index()).is_some_and(|v| v.within.is_some());
+        // A scratch name a macro's text defines inside a group keeps the work local. Only a definition written
+        // straight in the document can be meant to outlive the group.
         // Read before the group closes (`\begingroup\edef\x{…\endgroup…}\x`): done its work.
-        if from_macro || report.index().used_definition(def) {
+        if !def.stated || !def.spelled || report.index().used_definition(def) {
             continue;
         }
         let name = report.cs(def.name);
@@ -849,9 +848,11 @@ fn dead_definition(report: &mut Report) {
             // A `\providecommand`-family definition is a fallback that yields on purpose.
             let fallback = analysis.interner.name(first.by).starts_with("provide");
             // A name declared, then defined: the document wrote no text for it (`\newcommand\x{}`, `\tl_new:N`, and
-            // `\seq_new:N`, whose variables start with a text of expl3's).
-            let declared =
-                first.mac.as_ref().is_some_and(|m| !m.replacement_text.iter().any(|t| index.own(t.span.file)));
+            // `\seq_new:N`, whose variables start with a text of expl3's; xparse's names only the command itself).
+            let declared = first
+                .mac
+                .as_ref()
+                .is_some_and(|m| !m.replacement_text.iter().any(|t| index.own(t.span.file) && t.span != first.span));
             if first.span == second.span
                 || first.depth != second.depth
                 || fallback

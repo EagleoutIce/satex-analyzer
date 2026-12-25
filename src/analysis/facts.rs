@@ -725,14 +725,27 @@ impl Text {
         out
     }
 
-    /// How many characters the body sets in justified paragraphs, a footnote or box in one as part of it.
-    pub fn justified(&self) -> usize {
+    /// The characters before each end of a paragraph, an alignment's cell or a line broken by force, ascending: what
+    /// follows stands on a line or in a cell of its own.
+    pub fn line_starts(&self) -> Vec<u32> {
+        use Align::{Begin, Break, Cell, End, ParEnd, Row};
+        let marks = self.align.iter().filter(|m| matches!(m.1, Begin | Cell | Row | End | Break | ParEnd));
+        let mut out: Vec<u32> = self.pars.iter().copied().chain(marks.map(|m| m.0)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// How many characters `counts` takes the body sets in justified paragraphs, a footnote or box in one as part of it.
+    pub fn justified(&self, counts: impl Fn(usize) -> bool) -> usize {
         let from = |end: u32| match self.pars.partition_point(|&p| p < end) {
             0 => 0,
             k => self.pars[k - 1],
         };
-        let set = |end: u32| self.at.iter_from(from(end) as usize).take((end - from(end)) as usize);
-        let horizontal = |s: &&Spot| s.modes == crate::engine::mode::Modes::HORIZONTAL;
+        let set = |end: u32| {
+            (from(end) as usize..).zip(self.at.iter_from(from(end) as usize).take((end - from(end)) as usize))
+        };
+        let horizontal = |(i, s): &(usize, &Spot)| s.modes == crate::engine::mode::Modes::HORIZONTAL && counts(*i);
         self.rigid.iter().map(|&end| set(end).filter(horizontal).count()).sum()
     }
 

@@ -3158,6 +3158,21 @@ impl Mouth {
         }
     }
 
+    /// Where the next character stands that is no blank, line end or comment, by the usual category codes.
+    pub fn next_typed(&self) -> Option<Span> {
+        let (mut line, mut col, mut comment) = (self.line, self.col, false);
+        for &c in self.src.get(self.pos..)? {
+            match c {
+                '\n' => (line, col, comment) = (line + 1, 0, false),
+                '%' => comment = true,
+                c if !comment && !c.is_whitespace() => return Some(self.placed(line, col)),
+                _ => {}
+            }
+            col += 1;
+        }
+        None
+    }
+
     /// The mouth reads a text whose line `n` was copied from `origins[n - 1]`: tokens stand there.
     pub fn from_origins(mut self, origins: std::rc::Rc<[Span]>) -> Self {
         self.origins = Some(origins);

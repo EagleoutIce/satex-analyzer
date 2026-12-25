@@ -125,7 +125,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
     w: an argument read to a delimiter of its own
     D: "do not use: a primitive's wrapper"
   ties:  # where a tie, ~, belongs and where no space may stand
-    before: ['\ref', '\pageref', '\eqref', '\cite']  # commands a tie belongs in front of
+    before: ['\ref', '\pageref', '\eqref', '\cite', '\citep']  # commands a tie belongs in front of
       #! affects: output
       #! example: `before+: ['\autocite']`
       #! example: Section `\autocite{x}` then asks for `Section~\autocite{x}`

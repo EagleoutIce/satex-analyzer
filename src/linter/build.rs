@@ -964,7 +964,7 @@ fn bibliography_disabled(report: &mut Report) {
 fn bibliography_unneeded(report: &mut Report) {
     report.absent("needed");
     let analysis = report.analysis();
-    if has_bibliography(analysis) || !analysis.settings.load.packages {
+    if used(analysis, &[OccKind::Bibliography]) || !analysis.settings.load.packages {
         return;
     }
     for rc in latexmkrcs(analysis) {
@@ -977,7 +977,7 @@ fn bibliography_unneeded(report: &mut Report) {
                 &rc.path,
                 setting.line,
                 &format!("${key}"),
-                format!("`${key}` is set, but the document has no bibliography"),
+                format!("`${key}` is set, but the document names no bibliography database"),
                 Some(format!("remove `${key}`")),
             );
         }

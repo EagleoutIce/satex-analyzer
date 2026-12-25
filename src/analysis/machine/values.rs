@@ -185,7 +185,8 @@ impl<'a> Machine<'a> {
     }
 
     /// Keeps the project's call of `sym` at `at` and where its first argument stands. `\seq_set_split:Nnn` reads none
-    /// itself but hands them on: the first is then the token one blank behind the name.
+    /// itself but hands them on: the first is then what the file holds next, in a macro's text the token one blank
+    /// behind the name.
     pub(crate) fn note_project_call(&mut self, sym: Sym, at: Span, first: Option<Span>) {
         if !self.own_file(at.file) {
             return;
@@ -193,6 +194,13 @@ impl<'a> Machine<'a> {
         let behind = || {
             let name = self.name(sym);
             crate::analysis::roles::VarKind::of_function(name)?;
+            let reading = self.input.last().and_then(|f| match f {
+                Frame::File { mouth, .. } => mouth.next_typed().filter(|next| next.file == at.file),
+                _ => None,
+            });
+            if reading.is_some_and(|next| at.before(next.line, next.col)) && self.last_file == Some(at.file) {
+                return reading;
+            }
             Some(Span { col: at.col + name.chars().count() as u32 + 2, ..at })
         };
         if let Some(first) = first.or_else(behind) {

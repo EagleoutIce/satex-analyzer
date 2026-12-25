@@ -99,8 +99,9 @@ impl<'a> Machine<'a> {
             return;
         }
         self.text_broken = true;
-        // The character's own place, or the call that made it.
-        let site = if self.own_file(span.file) { span } else { self.call_site(span) };
+        // The character's own place, or the document's command that asked for it, maybe in a macro's text.
+        let asked = self.project_site;
+        let site = if self.own_file(span.file) { span } else { asked.unwrap_or_else(|| self.call_site(span)) };
         let state = self.observed_font_state();
         let text = &mut *self.out.facts.text;
         let here = text.at.len() as u32;

@@ -247,7 +247,13 @@ fn conflicting_color_definition(report: &mut Report) {
             let [first, second] = pair else { continue };
             let (Some(a), Some(b)) = (&first.value, &second.value) else { continue };
             // A package's color is a default the document may recolor.
-            if !first.certain || !second.certain || a == b || first.package.is_some() || internal(&second.shown) {
+            if !first.certain
+                || !second.certain
+                || a == b
+                || a.rgb().is_some() && a.rgb() == b.rgb()
+                || first.package.is_some()
+                || internal(&second.shown)
+            {
                 continue;
             }
             let name = &second.shown;
@@ -646,12 +652,14 @@ fn indistinct_colors(report: &mut Report) {
     }
     let mut uses: Vec<((bool, usize), Rgb, Span)> = Vec::new();
     for u in &analysis.facts.color_uses {
+        // the command that selects it, not where the reader stood behind its arguments
+        let at_call = u.call.unwrap_or(u.span);
         if !matches!(u.role, CsnameRole::Use) || u.package.is_some() || internal(&u.name) {
             continue;
         }
-        let inside = |r: &(Span, Span)| r.0.file == u.span.file && at(r.0) <= at(u.span) && at(u.span) <= at(r.1);
+        let inside = |r: &(Span, Span)| r.0.file == at_call.file && at(r.0) <= at(at_call) && at(at_call) <= at(r.1);
         if let (Some(scope), Some(c)) = (outermost.iter().position(inside), color_value(analysis, &u.name)) {
-            uses.push(((true, scope), c, u.span));
+            uses.push(((true, scope), c, at_call));
         }
     }
     let mut colored: crate::fixed::HashSet<(usize, [u8; 3])> = crate::fixed::HashSet::default();

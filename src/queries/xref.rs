@@ -71,6 +71,7 @@ pub(crate) fn records_set(analysis: &Analysis) -> HashMap<Span, (usize, bool)> {
     // The runs of characters set from one group of one record at one place of the file.
     let mut runs: HashMap<(&str, Span), Vec<(usize, bool)>> = HashMap::default();
     let chars: Vec<char> = text.chars.chars().collect();
+    let lines = text.line_starts();
     let n = text.at.len().min(text.site.len()).min(chars.len());
     let mut i = 0;
     while i < n {
@@ -91,9 +92,11 @@ pub(crate) fn records_set(analysis: &Analysis) -> HashMap<Span, (usize, bool)> {
             // and where it had read to is a command's own.
             let ink = |j: &usize| !chars[*j].is_whitespace();
             let around = [(0..i).rev().find(ink), (end..n).find(ink)];
-            // Set smaller than the text it follows, it is a mark (`\footref`), which is a command's own.
+            // Set smaller than the text it follows on its line, it is a mark (`\footref`), which is a command's own.
+            let on_line =
+                |j: &usize| lines.partition_point(|l| *l as usize <= *j) == lines.partition_point(|l| *l as usize <= i);
             let size = |j: usize| analysis.font_states.get(text.at[j].font_state as usize)?.size.parse::<f32>().ok();
-            let mark = around[0].and_then(|j| Some(size(i)? < size(j)?)).unwrap_or(false);
+            let mark = around[0].filter(on_line).and_then(|j| Some(size(i)? < size(j)?)).unwrap_or(false);
             runs.entry((key, from)).or_default().push((group, !mark && around.into_iter().flatten().all(typed)));
         }
         i = end;

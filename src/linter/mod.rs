@@ -744,9 +744,24 @@ impl<'a> Report<'a> {
         format!("{}:{}:{}", self.analysis.short_name(span.file), span.line, span.col)
     }
 
+    /// The command whose braced argument begins at `span`, else `span`: a key recorded at its own text.
+    fn command_of(&self, span: Span) -> Span {
+        let edits = self.edits();
+        let opens = edits.text(span.file).is_some_and(|(_, text)| {
+            let line = text.columns(span.line);
+            let at = |back: usize| (span.col as usize).checked_sub(back).and_then(|k| line.get(k).copied());
+            // a command in another's argument (`\text{\ref{a}}`) stands at its own place
+            at(2) == Some('{') && at(1) != Some('\\')
+        });
+        opens.then(|| edits.command_of(span)).flatten().unwrap_or(span)
+    }
+
     /// Where a finding about an occurrence stands: the document's call it came from (named in the note), or its own place.
     pub fn site(&self, o: &crate::analysis::facts::Occurrence) -> (Span, Option<String>) {
-        let Some((sym, at)) = self.index().call(o) else { return (o.span, None) };
+        if let Some(at) = self.index().stored(o) {
+            return (at, None);
+        }
+        let Some((sym, at)) = self.index().call(o) else { return (self.command_of(o.span), None) };
         let name = self.cs(sym);
         let defs = &self.analysis.facts.defs;
         let def = defs.iter().find(|d| d.name == sym && self.index().own(d.span.file));

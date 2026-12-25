@@ -4269,8 +4269,8 @@ fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters()
         let full = Machine::analyze_once(&text, Some(&main), &cfg);
         assert_eq!(first_difference(&said(&incremental), &said(&full)), None);
         assert_eq!(
-            incremental.facts.text.justified(),
-            full.facts.text.justified(),
+            incremental.facts.text.justified(|_| true),
+            full.facts.text.justified(|_| true),
             "meeting {meet_steps} steps past the edit"
         );
     }

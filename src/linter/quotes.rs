@@ -229,8 +229,7 @@ fn side(report: &Report, start: usize, end: usize) -> Side {
     if elision(view, start, end) || after_command(report, start) {
         return Side::Inside;
     }
-    let left = start.checked_sub(1).and_then(|i| view.char_at(i));
-    let right = view.char_at(end);
+    let (left, right) = (view.left(start, 1), view.right(end));
     let after_gap = left.is_none_or(|c| c.is_whitespace() || "([{~".contains(c));
     let before_gap = right.is_none_or(|c| c.is_whitespace() || ")]}~".contains(c) || PUNCTUATION.contains(c));
     match (after_gap, before_gap) {

@@ -1156,16 +1156,25 @@ fn printed_no_value(report: &mut Report) {
     let view = report.text();
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::new();
-    for (byte, _) in view.chars().match_indices(MARKER) {
+    // a command may set it in capitals
+    let (chars, marker) = (view.chars().to_ascii_lowercase(), MARKER.to_ascii_lowercase());
+    for (byte, _) in chars.match_indices(&marker) {
         let (start, end) = (view.at(byte), view.at(byte) + MARKER.len());
         let column = |i: usize| view.span(i).map(|s| (s.file, s.line, s.col));
         let typed = view.is_ours(start) && column(start) != column(start + 1);
-        if typed || view.code(start) || view.typewriter(start) || !view.certain(start) {
+        if typed || view.code(start) || !view.on_page(start) || !view.certain(start) {
             continue;
         }
-        // The marker comes from the kernel, so the text beside it gives the place.
+        // The marker comes from the kernel, so the text the definition sets beside it gives the place, else the call.
         let near = (0..4).flat_map(|k| [start.checked_sub(k), Some(end + k)]).flatten();
-        let place = near.filter(|&i| view.is_ours(i)).find_map(|i| view.span(i));
+        let body = near.filter_map(|i| view.span(i)).find(|at| report.index().bodies().contains(at));
+        let read = analysis.facts.text.site.get(start).copied();
+        let call = || {
+            let calls = analysis.facts.expansions.iter().map(|e| e.span);
+            let before = |at: &Span| read.is_some_and(|r| at.file == r.file && at.before(r.line, r.col));
+            calls.filter(before).max_by_key(|at| (at.line, at.col))
+        };
+        let place = body.or_else(call).or(read);
         if let Some(span) = place.filter(|&span| seen.insert(span)) {
             places.push(span);
         }
@@ -2073,6 +2082,15 @@ fn not_defined(report: &mut Report) {
     }
 }
 
+/// The command that raised the message `o` about `name`: in a hook's code where the document wrote it, and before the
+/// name where the error stands at the name on a line of its own.
+fn erring_command(report: &Report, o: &Occurrence, name: &str) -> Span {
+    let at = report.index().stored(o).unwrap_or(o.span);
+    let command = o.site.or(o.call).map(|c| c.1).filter(|c| c.file == at.file && c.before(at.line, at.col));
+    let names = report.edits().command_name(at).is_some_and(|n| name.strip_prefix('\\') == Some(&n));
+    command.filter(|_| names).unwrap_or(at)
+}
+
 /// The messages that match `parse`, once per place.
 /// With each, the place the run could not follow before it, if any.
 pub(super) fn kernel_errors(
@@ -2087,7 +2105,7 @@ pub(super) fn kernel_errors(
         .iter()
         .enumerate()
         .filter(|(_, o)| o.kind == OccKind::Message)
-        .filter_map(|(i, o)| Some((i, o.span, parse(&o.key)?)))
+        .filter_map(|(i, o)| parse(&o.key).map(|name| (i, erring_command(report, o, &name), name)))
         .filter(|(_, span, name)| seen.insert((*span, name.clone())))
         .map(|(i, span, name)| (span, name, crate::linter::shared::doubt(analysis, i)))
         .collect()
@@ -2326,15 +2344,12 @@ fn expl_syntax_left_on(report: &mut Report) {
         return;
     }
     let analysis = report.analysis();
-    // The call that made `_` a letter last, past those that found it one.
+    // The call that made `_` a letter last. One that reads a file finds and leaves it as it was, if another did so.
     let letter = (Letter as u8).to_string();
-    let (mut on, mut is_letter) = (None, false);
-    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode && o.key == "_") {
-        let was = std::mem::replace(&mut is_letter, o.detail.as_deref() == Some(letter.as_str()));
-        if is_letter && !was {
-            on = Some(o.span);
-        }
-    }
+    let made = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode && o.key == "_");
+    let made: Vec<Span> = made.filter(|o| o.detail.as_deref() == Some(&letter)).map(|o| o.span).collect();
+    let reads = |at: &Span| analysis.facts.loads.iter().any(|l| l.span == *at || l.call == Some(*at));
+    let on = made.iter().rev().find(|at| report.index().own(at.file) && !reads(at)).or(made.last()).copied();
     let start = Span { file: analysis.main_file, line: 1, col: 1 };
     let (at, via) = crate::linter::shared::requested_at(analysis, report.text(), on.unwrap_or(start));
     let via = via.map_or_else(String::new, |via| format!("reading {via}: "));
@@ -2748,9 +2763,8 @@ fn expl3_signature_mismatch(report: &mut Report) {
         if !current.as_macro().is_some_and(|m| std::rc::Rc::ptr_eq(m, mac)) {
             continue;
         }
-        // Probing costs a run per item: a library's functions are judged by
-        // the calls the run saw.
-        let (mandatory, other) = if def.span.file == analysis.main_file {
+        // Probing costs a run per item: a library's functions are judged by the calls the run saw.
+        let (mandatory, other) = if analysis.project_file(def.span.file) {
             let Some(spec) = crate::queries::query::signature(analysis, def.name) else { continue };
             let mandatory = spec.items.iter().filter(|i| matches!(i, crate::engine::tex::ArgType::Mandatory)).count();
             (mandatory, spec.items.len() - mandatory)
@@ -2770,15 +2784,15 @@ fn expl3_signature_mismatch(report: &mut Report) {
             0 => plural(mandatory, "argument"),
             _ => format!("{} and {}", plural(mandatory, "mandatory argument"), plural(other, "optional one")),
         };
-        found.push((
-            def.span,
-            analysis.interner.cs(def.name),
-            format!(
-                "`{}` names {} but takes {takes}",
-                analysis.interner.cs(def.name),
-                plural(declared as usize, "argument")
-            ),
-        ));
+        let name = analysis.interner.cs(def.name);
+        // a primitive's definition stands at the definer (`\cs_set_nopar:Npn`): the name follows on its line
+        let line = report.edits().text(def.span.file).map(|(_, text)| text.line(def.span.line).to_string());
+        let named = line.as_deref().and_then(|line| {
+            let from = crate::engine::source::byte_of_col(line, def.span.col);
+            Some(crate::engine::source::columns(&line[..from + line[from..].find(&name)?]) as u32 + 1)
+        });
+        let message = format!("`{name}` names {} but takes {takes}", plural(declared as usize, "argument"));
+        found.push((Span { col: named.unwrap_or(def.span.col), ..def.span }, name, message));
     }
     for (span, name, message) in found {
         report.add(span, &name, message, None);

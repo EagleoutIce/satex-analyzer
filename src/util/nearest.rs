@@ -1,7 +1,7 @@
 //! The known name a misspelled one means.
 
 /// The known name nearest to a misspelled one: a typo, a swapped or missing
-/// letter, or a different case, within a quarter of the name's length.
+/// letter, or a different case, within a quarter of the name's length, or its letters in another order.
 pub fn closest<'a>(name: &str, known: &'a [String]) -> Option<&'a str> {
     let count = name.chars().count();
     let limit = (count / 4).max(1);
@@ -11,9 +11,19 @@ pub fn closest<'a>(name: &str, known: &'a [String]) -> Option<&'a str> {
         // more than `limit` characters apart in length is more than `limit` edits
         .filter(|k| k.chars().count().abs_diff(count) <= limit)
         .map(|k| (edits(name, k), k))
-        .filter(|&(d, _)| d <= limit)
+        .filter(|&(d, k)| d <= limit || shuffled(name, k))
         .min_by_key(|&(d, k)| (d, k.len().abs_diff(name.len()), k.as_str()))
         .map(|(_, k)| k.as_str())
+}
+
+/// Whether `a` holds the letters of `b` in another order behind the same first one: `rtoo` for `root`.
+fn shuffled(a: &str, b: &str) -> bool {
+    let letters = |s: &str| {
+        let mut letters: Vec<char> = s.chars().skip(1).collect();
+        letters.sort_unstable();
+        (s.chars().next(), letters)
+    };
+    a.chars().all(char::is_alphabetic) && letters(a) == letters(b)
 }
 
 /// The optimal string alignment distance: insertions, deletions,

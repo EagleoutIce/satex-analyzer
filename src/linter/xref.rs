@@ -343,8 +343,7 @@ fn hand_written_reference(report: &mut Report) {
     while i < chars.len() {
         let start = i;
         // A word starts where no letter of the same source text stands before it.
-        let inside = i > 0
-            && chars[i - 1].is_alphanumeric()
+        let inside = view.left(i, 1).is_some_and(char::is_alphanumeric)
             && view
                 .span(i - 1)
                 .zip(view.span(i))
@@ -353,7 +352,7 @@ fn hand_written_reference(report: &mut Report) {
             i += 1;
             continue;
         }
-        while i < chars.len() && chars[i].is_alphabetic() {
+        while i < chars.len() && chars[i].is_alphabetic() && (i == start || !view.starts_line(i)) {
             i += 1;
         }
         let letters = i - start;
@@ -505,7 +504,9 @@ fn hand_written_author(report: &mut Report) {
     let mut keys: crate::fixed::HashMap<Span, Vec<(&str, Span)>> = Default::default();
     for o in &analysis.facts.occurrences {
         if let (OccKind::Cite, true, Some((_, close))) = (o.kind, view.document(o.span.file), o.arg) {
-            keys.entry(o.span).or_default().push((&o.key, close));
+            // the command of the call's own text: in a footnote, in a frame's body
+            let inner = o.site.map(|s| s.1).filter(|at| at.file == close.file && at.before(close.line, close.col));
+            keys.entry(inner.unwrap_or(o.span)).or_default().push((&o.key, close));
         }
     }
     let named = |s: &Span| view.commands_at(*s).iter().any(|c| naming.has(analysis, *c));

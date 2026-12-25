@@ -157,3 +157,18 @@ fn keys_are_not_written_without_their_package() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].1, document);
 }
+
+/// A list in a macro's body is read where the document wrote it, not at the call that runs it.
+#[test]
+fn a_list_in_a_macro_body_is_read_there() {
+    if !installed() {
+        return;
+    }
+    let preamble =
+        "\\newcommand\\steps{%\n\\begin{itemize}\n\\item[1.] fill\n\\item[2.] stir\n\\item[3.] pour\n\\end{itemize}}\n";
+    let found = found("macro-body", preamble, "\\steps");
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (message, fixed) = &found[0];
+    assert!(message.starts_with("itemize-numbered"), "{message}");
+    assert!(fixed.contains("\\newcommand\\steps{%\n\\begin{enumerate}\n\\item fill"), "{fixed}");
+}

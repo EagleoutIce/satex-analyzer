@@ -30,6 +30,8 @@ pub struct View<'a> {
     /// Its characters as one string, and where each begins.
     set: String,
     offsets: Vec<u32>,
+    /// The characters that begin a line of their own ([`crate::analysis::facts::Text::line_starts`]), ascending.
+    lines: Vec<u32>,
     /// One per character: whether it is program text. Empty when none is.
     code: Vec<bool>,
     /// The source positions [`View::code_at`] holds for.
@@ -91,6 +93,7 @@ impl<'a> View<'a> {
             states: &analysis.font_states,
             set,
             offsets,
+            lines: text.line_starts(),
             code: code_of(text, &document, &code_at),
             code_at,
             lost_at,
@@ -345,9 +348,25 @@ impl<'a> View<'a> {
         index.checked_sub(1).is_some_and(|before| pair(before, index)) || pair(index, index + 1)
     }
 
-    /// Whether the character follows the one before it on the page ([`crate::analysis::facts::Spot::apart`]).
+    /// Whether the character follows the one before it on the page: no box ([`crate::analysis::facts::Spot::apart`])
+    /// and no line end between them.
     pub fn beside(&self, index: usize) -> bool {
-        self.spot(index).is_some_and(|spot| !spot.apart)
+        self.spot(index).is_some_and(|spot| !spot.apart) && !self.starts_line(index)
+    }
+
+    /// Whether a paragraph, a table cell or a forced line break ended right before the character.
+    pub fn starts_line(&self, index: usize) -> bool {
+        index == 0 || self.lines.binary_search(&(index as u32)).is_ok()
+    }
+
+    /// The character `before` places in front of `index` on its line, 1 the nearest.
+    pub fn left(&self, index: usize, before: usize) -> Option<char> {
+        (0..before).all(|k| index > k && !self.starts_line(index - k)).then(|| self.char_at(index - before)).flatten()
+    }
+
+    /// The character at `index` when it stands on the line of the one before it.
+    pub fn right(&self, index: usize) -> Option<char> {
+        self.char_at(index).filter(|_| !self.starts_line(index))
     }
 
     pub fn char_at(&self, index: usize) -> Option<char> {
@@ -368,20 +387,22 @@ impl<'a> View<'a> {
         end
     }
 
-    /// The character before `index` that is not a space, with its index.
+    /// The character before `index` on its line that is not a space, with its index.
     pub fn before(&self, index: usize) -> Option<(usize, char)> {
-        (0..index).rev().map(|i| (i, self.char_at(i))).find_map(|(i, c)| c.filter(|c| *c != ' ').map(|c| (i, c)))
+        let line = (0..index).rev().take_while(|i| !self.starts_line(i + 1));
+        line.filter_map(|i| Some((i, self.char_at(i)?))).find(|(_, c)| *c != ' ')
     }
 
-    /// The character at or after `index` that is not a space, with its index.
+    /// The character at or after `index` that is not a space, on the line of the one before it, with its index.
     pub fn after(&self, index: usize) -> Option<(usize, char)> {
-        (index..self.len()).map(|i| (i, self.char_at(i))).find_map(|(i, c)| c.filter(|c| *c != ' ').map(|c| (i, c)))
+        let line = (index..self.len()).take_while(|i| !self.starts_line(*i));
+        line.filter_map(|i| Some((i, self.char_at(i)?))).find(|(_, c)| *c != ' ')
     }
 
     /// The characters of the word ending right before `index`.
     pub fn word_range_before(&self, index: usize) -> std::ops::Range<usize> {
         let mut start = index;
-        while start > 0 && self.char_at(start - 1).is_some_and(char::is_alphanumeric) {
+        while self.left(start, 1).is_some_and(char::is_alphanumeric) {
             start -= 1;
         }
         start..index
@@ -390,7 +411,7 @@ impl<'a> View<'a> {
     /// The characters of the word starting at `index`.
     pub fn word_range_after(&self, index: usize) -> std::ops::Range<usize> {
         let mut end = index;
-        while self.char_at(end).is_some_and(char::is_alphanumeric) {
+        while self.char_at(end).is_some_and(char::is_alphanumeric) && (end == index || !self.starts_line(end)) {
             end += 1;
         }
         index..end

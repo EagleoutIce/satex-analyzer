@@ -4125,7 +4125,8 @@
                 "\\ref",
                 "\\pageref",
                 "\\eqref",
-                "\\cite"
+                "\\cite",
+                "\\citep"
               ],
               "description": "commands a tie belongs in front of",
               "items": {

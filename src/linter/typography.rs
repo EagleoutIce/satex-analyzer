@@ -110,7 +110,11 @@ fn set_in(report: &Report, view: &View, encoding: &str, family: Option<&str>) ->
             continue;
         }
         // An undecided path never proves what the reader gets.
-        for span in run.at.filter(|i| view.certain(*i) && view.is_ours(*i)).filter_map(|i| view.span(i)) {
+        for span in run
+            .at
+            .filter(|i| view.char_at(*i) != Some(' ') && view.certain(*i) && view.is_ours(*i))
+            .filter_map(|i| view.span(i))
+        {
             out.first.get_or_insert(span);
             let here = (span.file, span.line);
             if line.replace(here) != Some(here) {
@@ -195,7 +199,7 @@ fn microtype_available(report: &mut Report) {
         _ => ["pdfprotrudechars", "pdfadjustspacing"],
     };
     let off = |name: &str| analysis.interner.lookup(name).is_none_or(|sym| analysis.env.value(sym).as_int() == Some(0));
-    let justified = analysis.facts.text.justified() as u64;
+    let justified = analysis.facts.text.justified(|i| !report.text().code(i)) as u64;
     if !(off(protrude) && off(adjust)) || justified < analysis.settings.lints.microtype_available.characters {
         return;
     }

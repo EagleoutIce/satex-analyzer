@@ -750,31 +750,31 @@ const DELIMITERS: [(&str, Modes, bool); 4] = [
 
 fn math_mode_mismatch(report: &mut Report) {
     let analysis = report.analysis();
-    let view = report.text();
     let wanted: Vec<(Sym, Modes, bool)> = DELIMITERS
         .iter()
         .filter(|(name, _, _)| analysis.defined(name))
         .filter_map(|(name, modes, on)| Some((analysis.interner.lookup(name)?, *modes, *on)))
         .collect();
     // Only a use that raised the error counts: an expansion-only context (`\edef`, `\write`) never runs `\@badmath`.
-    let errors: HashMap<Span, bool> =
-        analysis.facts.occurrences.iter().filter(|o| crate::linter::shared::is_error(analysis, o)).fold(
-            HashMap::default(),
-            |mut errors, o| {
-                *errors.entry(o.span).or_insert(false) |= o.certain;
-                errors
-            },
-        );
+    // One in a macro's text raises it at the call.
+    let mut errors: HashMap<Span, bool> = HashMap::default();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.key.contains("Bad math environment delimiter")) {
+        for at in std::iter::once(o.span).chain(report.index().in_body(o)) {
+            *errors.entry(at).or_insert(false) |= o.certain;
+        }
+    }
+    let mut seen = HashSet::default();
     let mut findings = Vec::new();
     for expansion in &analysis.facts.expansions {
         let Some((_, modes, on)) = wanted.iter().find(|(sym, _, _)| *sym == expansion.name) else { continue };
         let mode = expansion.mode;
-        if !view.document(expansion.span.file) || !mode.is_known() || mode.is_empty() {
+        if !errors.contains_key(&expansion.span) || !seen.insert(expansion.span) {
             continue;
         }
-        if mode.meets(*modes) == *on || !errors.contains_key(&expansion.span) {
-            continue;
-        }
+        // a title is also written to a file, in another mode than the one it is set in
+        let known = mode.is_known() && !mode.is_empty() && mode.meets(*modes) != *on;
+        let ran =
+            if known { format!(", and the run was in {} mode", mode.names().join(" or ")) } else { String::new() };
         let name = report.cs(expansion.name);
         let state = match on {
             true => "on",
@@ -783,9 +783,8 @@ fn math_mode_mismatch(report: &mut Report) {
         findings.push((
             expansion.span,
             format!(
-                "`{name}` expects math mode to be {state} here, and the run was in {} mode: \
-                 a real run reports `Bad math environment delimiter`",
-                mode.names().join(" or ")
+                "`{name}` expects math mode to be {state} here{ran}: \
+                 a real run reports `Bad math environment delimiter`"
             ),
         ));
     }
@@ -966,18 +965,18 @@ fn doubled_punctuation(report: &mut Report) {
         let Some(b) = view.char_at(i + 1) else { continue };
         let Some(extra) = extra_mark(a, b) else { continue };
         // Three or more periods are an ellipsis, left to `ellipsis-dots`.
-        let dots = |k: Option<usize>| k.and_then(|k| view.char_at(k)) == Some('.');
-        if a == '.' && (dots(i.checked_sub(1)) || dots(Some(i + 2))) {
+        let (left, right) = (view.left(i, 1), view.right(i + 2));
+        if a == '.' && (left == Some('.') || right == Some('.')) {
             continue;
         }
         // `1..n` and `a..z` are ranges.
-        let alnum = |k: Option<usize>| k.and_then(|k| view.char_at(k)).is_some_and(char::is_alphanumeric);
-        if a == '.' && alnum(i.checked_sub(1)) && alnum(Some(i + 2)) {
+        let alnum = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        if a == '.' && alnum(left) && alnum(right) {
             continue;
         }
         // T1 joins `,,` into `„`, which is right only where a word starts
         let joins = view.in_ligature(i);
-        let opens = !alnum(i.checked_sub(1)) && view.char_at(i + 2).is_some_and(|c| !c.is_whitespace());
+        let opens = !alnum(left) && right.is_some_and(|c| !c.is_whitespace());
         if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) || joins && opens {
             continue;
         }

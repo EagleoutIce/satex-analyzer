@@ -2910,7 +2910,7 @@ impl Machine<'_> {
         self.diagnose(
             Severity::Imprecision,
             "paths-widened",
-            span,
+            self.own_site(span),
             format!("more than {bound} paths waited. Those at one point were joined"),
         );
     }

@@ -832,7 +832,24 @@ fn clones(report: &mut Report) {
     let Lexer { names, out: units, .. } = lexer;
     let search = Search::new(&units, &names, cfg);
     let mut taken: HashSet<String> = HashSet::default();
-    for group in search.groups(&texts) {
+    // a place no line of was run, set or stored (behind `\endinput`, in an arm never taken) is no copy
+    let lines = |at: Span| (at.file, at.line);
+    let mut run: HashSet<(FileId, u32)> = analysis.facts.expansions.iter().map(|e| lines(e.span)).collect();
+    run.extend(analysis.facts.text.at.iter().map(|s| lines(s.span)));
+    run.extend(report.index().bodies().iter().map(|at| lines(*at)));
+    let live = |&(from, to): &(u32, u32)| {
+        let (first, last) = (&units[from as usize], &units[to as usize - 1]);
+        (first.start.line..=last.end.line).any(|line| run.contains(&(first.file, line)))
+    };
+    for mut group in search.groups(&texts) {
+        let kept: Vec<bool> = group.places.iter().map(live).collect();
+        for list in std::iter::once(&mut group.places).chain(&mut group.holes) {
+            let mut kept = kept.iter();
+            list.retain(|_| *kept.next().unwrap_or(&true));
+        }
+        if group.places.len() < 2 {
+            continue;
+        }
         finding(report, &search, &group, &texts, start, &mut taken);
     }
     same_bodies(report);

@@ -586,11 +586,20 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// The places of every token of the document's own macro bodies.
+    /// The places of every token of the document's own macro bodies: also those kept under a name made from the
+    /// document's (`\\x` of an optional argument, xparse's `\x code`). A text a command stored under a name of its own
+    /// (a title, a hook's code) is none.
     pub fn bodies(&self) -> &HashSet<Span> {
         self.bodies.get_or_init(self.sources, || {
-            let macros = self.macros().values().flatten();
-            macros.flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
+            let name = |d: &crate::analysis::facts::Definition| self.analysis.interner.name(d.name);
+            let defs = || self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file));
+            let spelled: HashSet<&str> = defs().filter(|d| d.spelled).map(name).collect();
+            let from = |name: &str| spelled.contains(name.trim_start_matches('\\').split(' ').next().unwrap_or(name));
+            defs()
+                .filter(|d| d.spelled || from(name(d)))
+                .filter_map(|d| d.mac.as_ref())
+                .flat_map(|m| m.replacement_text.iter().map(|t| t.span))
+                .collect()
         })
     }
 
@@ -617,6 +626,20 @@ impl<'a> Index<'a> {
             }
         }
         None
+    }
+
+    /// Every place that may hold the command `o` came from, the call first, then the command of the call's own text
+    /// (in a frame's body), then the text of a macro or a hook.
+    pub fn stands(&self, o: &Occurrence) -> impl Iterator<Item = Span> {
+        [Some(o.span), o.site.map(|s| s.1), o.expanded].into_iter().flatten()
+    }
+
+    /// Where the command `o` came from stands in a text the document wrote before the call that ran it and no macro
+    /// body holds: a hook's code run by `\begin{document}`, a title set by `\maketitle`.
+    pub fn stored(&self, o: &Occurrence) -> Option<Span> {
+        let call = o.call.map(|c| c.1).filter(|at| self.own(at.file))?;
+        let later = |at: &Span| at.file == call.file && !at.before(call.line, call.col);
+        o.expanded.filter(|at| self.own(at.file) && !later(at) && !self.bodies().contains(at))
     }
 
     /// The document call an occurrence came out of, when its own text is
@@ -822,9 +845,18 @@ fn live_vertices(index: &Index) -> Vec<bool> {
     let own: HashSet<crate::engine::env::NodeId> =
         index.analysis.facts.defs.iter().filter(|def| index.own_definition(def)).map(|def| def.node).collect();
     let env = &index.analysis.env;
-    let checked: HashSet<(Span, Sym)> = (index.analysis.facts.defs.iter())
+    let defs = &index.analysis.facts.defs;
+    let ours: HashSet<Sym> = defs.iter().filter(|d| index.own(d.span.file)).map(|d| d.name).collect();
+    // a test stands at the name or at the definer's call (`\ifcsname` in `\renewcommand`)
+    let call = |def: &crate::analysis::facts::Definition| {
+        let made = graph.outgoing(def.node).iter().filter(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL));
+        let by = made.filter_map(|(to, _)| graph.vertex(*to)).find(|v| v.name == def.by);
+        by.filter(|_| !ours.contains(&def.by)).map(|v| (v.span, def.name))
+    };
+    let checked: HashSet<(Span, Sym)> = (defs.iter())
         .filter(|def| own.contains(&def.node) && !matches!(env.meaning(def.by).prim(), Some(Primitive::Def { .. })))
-        .map(|def| (def.span, def.name))
+        .flat_map(|def| [Some((def.span, def.name)), call(def)])
+        .flatten()
         .collect();
     let own_check = |v: crate::engine::env::NodeId| {
         graph.vertex(v).is_some_and(|v| v.tag == VertexTag::Use && checked.contains(&(v.span, v.name)))
