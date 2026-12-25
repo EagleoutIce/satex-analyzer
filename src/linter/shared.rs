@@ -6,7 +6,7 @@ use crate::analysis::facts::{Definition, Load, Occurrence, Rest};
 use crate::analysis::graph::ControlDep;
 use crate::analysis::machine::{Analysis, Recursion};
 use crate::engine::builtins::{OccKind, Primitive};
-use crate::engine::tex::{FileId, MacroDef, Span, Sym};
+use crate::engine::tex::{FileId, MacroDef, Span, Sym, Tok, Token};
 use crate::linter::kept::Once;
 
 /// Whether the author can write `name` as a command: its characters are letters in the document (catcode 11),
@@ -316,6 +316,34 @@ pub(crate) fn means(analysis: &Analysis, sym: Sym, names: &[&'static str]) -> Op
     })
 }
 
+/// Whether the code `body` comes to a command that `wanted` accepts, by its name or meaning, followed through each
+/// macro it names that `wanted` does not refuse. An alphabetic constant (`` `\. ``, tex.web § 442) is a number, not a call.
+pub(crate) fn reaches(
+    analysis: &Analysis,
+    body: &[Token],
+    wanted: &mut dyn FnMut(Sym, &crate::engine::tex::Meaning) -> Option<bool>,
+) -> bool {
+    let calls = |body: &[Token]| -> Vec<Sym> {
+        let constant = |i: usize| i > 0 && matches!(body[i - 1].tok, Tok::Chr('`', _));
+        (0..body.len()).filter(|&i| !constant(i)).filter_map(|i| body[i].cs()).collect()
+    };
+    let mut seen: HashSet<Sym> = HashSet::default();
+    let mut work = calls(body);
+    // Each macro once, so the walk ends.
+    while let Some(sym) = work.pop() {
+        if !seen.insert(sym) {
+            continue;
+        }
+        let meaning = analysis.env.meaning(sym);
+        match wanted(sym, &meaning) {
+            Some(true) => return true,
+            Some(false) => {}
+            None => work.extend(meaning.as_macro().into_iter().flat_map(|m| calls(&m.replacement_text))),
+        }
+    }
+    false
+}
+
 /// The tables and figures the run entered and left, outermost first.
 pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, &'static str)> {
     let kind = |key: &str| match key.trim_end_matches('*') {
@@ -504,12 +532,16 @@ impl<'a> Index<'a> {
 
     /// Each package load after that package's first, with the options the
     /// first load gave, where it stands, and that load itself. Not one whose options the package acted on
-    /// again (xcolor's `table` loads colortbl then): that is neither a repetition nor a clash.
+    /// again (xcolor's `table` loads colortbl then): that is neither a repetition nor a clash, unless they are the
+    /// first load's.
     pub fn reloads(&'a self) -> impl Iterator<Item = (&'a Load, &'a [String], Span, Option<&'a Load>)> {
         let loads = &self.analysis.facts.loads;
         let acted = |l: &&Load| l.status == crate::analysis::facts::LoadStatus::Reconfigured && !l.options.is_empty();
-        loads.iter().filter(move |load| load.kind.is_package() && !acted(load)).filter_map(move |load| {
+        loads.iter().filter(|load| load.kind.is_package()).filter_map(move |load| {
             let (options, at) = self.first_loads().get(load.name.as_str()).filter(|(_, at)| *at != load.span)?;
+            if acted(&load) && load.options != *options {
+                return None;
+            }
             let first = loads.iter().find(|l| l.span == *at && l.name == load.name);
             Some((load, options.as_slice(), *at, first))
         })
@@ -627,7 +659,9 @@ impl<'a> Index<'a> {
             let mut places: HashMap<Span, Span> = HashMap::default();
             for o in errors {
                 let body = self.in_body(o).filter(|at| *at != o.span);
-                [Some(o.span), body].into_iter().flatten().for_each(|at| _ = places.entry(at).or_insert(o.span));
+                // code kept in a hook runs from `\begin{document}`
+                let hook = o.expanded.filter(|at| Some(o.span) == self.document_start() && self.own(at.file));
+                [Some(o.span), body, hook].into_iter().flatten().for_each(|at| _ = places.entry(at).or_insert(o.span));
             }
             places
         })

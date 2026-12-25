@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::{Category, Ref, Report, Rule, Severity, Source};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
-use crate::engine::tex::Interner;
+use crate::engine::tex::{Interner, Span};
 use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
@@ -435,9 +435,16 @@ impl Latexmkrc {
         let text = crate::project::overlay::read_to_string(path).ok()?;
         let mut rc =
             Latexmkrc { path: path.to_path_buf(), settings: Vec::new(), tex_cmds: None, dependencies: Vec::new() };
-        for (number, raw) in text.lines().enumerate() {
-            let line = number as u32 + 1;
-            let code = perl_code(raw).trim();
+        let mut pod = false;
+        let lines = text.lines().zip(1u32..).filter(|(line, _)| {
+            // `=pod` to `=cut` is documentation (perlpod)
+            let mark = line.strip_prefix('=').filter(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()));
+            let inside = pod || mark.is_some();
+            pod = inside && !mark.is_some_and(|m| m.starts_with("cut"));
+            !inside
+        });
+        for (code, line) in lines.flat_map(|(raw, line)| statements(perl_code(raw)).into_iter().map(move |s| (s, line)))
+        {
             if let Some(rest) = code.strip_prefix('$')
                 && let Some((key, value)) = rest.split_once('=')
                 && !key.ends_with(['.', '!', '=', '<', '>'])
@@ -450,7 +457,7 @@ impl Latexmkrc {
             } else if let Some(arguments) = call(code, "add_cus_dep")
                 && let [from, to, ..] = arguments.as_slice()
             {
-                rc.dependencies.push(CustomDependency { line, from: from.clone(), to: to.clone() });
+                rc.dependencies.push(CustomDependency { line, from: extension(from), to: extension(to) });
             }
         }
         Some(rc)
@@ -514,6 +521,52 @@ fn perl_code(line: &str) -> &str {
         before = c;
     }
     line
+}
+
+/// The statements of a Perl line, without the blocks around them: `if (1) { $x = 0; }` holds `$x = 0`.
+fn statements(line: &str) -> Vec<&str> {
+    let (mut quote, mut escaped) = (None, false);
+    // each open brace, whether it is a block's
+    let (mut open, mut start, mut out) = (Vec::new(), 0, Vec::new());
+    for (at, c) in line.char_indices() {
+        let before = &line[start..at];
+        let ends = match (quote, c) {
+            _ if std::mem::take(&mut escaped) => false,
+            (_, '\\') => {
+                escaped = true;
+                false
+            }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                false
+            }
+            (Some(q), _) => {
+                quote = Some(q).filter(|_| c != q);
+                false
+            }
+            (None, '{') => {
+                // `if (…) {`, `else {`, `sub x {`, not `$ENV{` nor `$x = {`
+                let word = |b: &str| b.ends_with(' ') && b.trim_end().ends_with(|c: char| c.is_alphanumeric());
+                let block = before.trim_end().ends_with(')') || word(before) || before.trim().is_empty();
+                open.push(block);
+                block
+            }
+            (None, '}') => open.pop().unwrap_or(true),
+            (None, _) => c == ';',
+        };
+        if ends {
+            out.push(before.trim());
+            start = at + c.len_utf8();
+        }
+    }
+    out.push(line[start..].trim());
+    out.retain(|s| !s.is_empty());
+    out
+}
+
+/// A file extension as `add_cus_dep` takes it: latexmk drops a leading dot.
+fn extension(written: &str) -> String {
+    written.trim_start_matches('.').to_string()
 }
 
 /// The right-hand side of an assignment, without its quotes and `;`.
@@ -594,13 +647,19 @@ fn used(analysis: &Analysis, kinds: &[OccKind]) -> bool {
     analysis.facts.occurrences.iter().any(|o| kinds.contains(&o.kind))
 }
 
+/// Whether one of `files` has one of `extensions`.
+fn any_with<'a>(mut files: impl Iterator<Item = &'a String>, extensions: &[&str]) -> bool {
+    files.any(|file| Path::new(file).extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.contains(&e)))
+}
+
 /// Whether the document writes lines to a file with one of `extensions`.
 fn writes(analysis: &Analysis, extensions: &[&str]) -> bool {
-    analysis
-        .facts
-        .written_files
-        .iter()
-        .any(|file| Path::new(file).extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.contains(&e)))
+    any_with(analysis.facts.written_files.iter(), extensions)
+}
+
+/// Whether the document makes such a file: `\openout` does, without a line in it.
+fn makes(analysis: &Analysis, extensions: &[&str]) -> bool {
+    writes(analysis, extensions) || any_with(analysis.written.iter().map(|(name, _)| name), extensions)
 }
 
 fn file_name(path: &Path) -> String {
@@ -755,7 +814,7 @@ fn shell_escape_unneeded(report: &mut Report) {
     }
 }
 
-/// The engines whose own primitives the run met undefined: a document that
+/// The engines whose own primitives the document runs: one that
 /// calls `\directlua` needs LuaTeX whatever it was compiled with.
 fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
     let mut it = Interner::default();
@@ -766,7 +825,16 @@ fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
             .collect();
     let mut out: Vec<(Engine, String)> = Vec::new();
     for expansion in &analysis.facts.expansions {
-        if !expansion.meaning.undefined() {
+        // one the run's engine has is needed too, where the document's own text asks for no engine before it
+        let at = expansion.span;
+        let tested = |c: &crate::analysis::facts::Conditional| {
+            let place = |s: Span| (s.line, s.col);
+            c.at.file == at.file && place(c.at) <= place(at) && c.fi.is_none_or(|fi| place(at) <= place(fi))
+        };
+        let runs = expansion.meaning == crate::analysis::facts::MeaningKind::Primitive
+            && analysis.project_file(at.file)
+            && !analysis.facts.conditionals.iter().any(tested);
+        if !(expansion.meaning.undefined() || runs) {
             continue;
         }
         let name = analysis.interner.name(expansion.name);
@@ -918,11 +986,15 @@ fn bibliography_unneeded(report: &mut Report) {
 
 fn missing_custom_dependency(report: &mut Report) {
     let analysis = report.analysis();
-    if !writes(analysis, crate::plugins::tool::Tool::Makeglossaries.consumes()) {
-        return;
-    }
+    // bib2gls writes the file the run looks for from the `.aux` (bib2gls manual, "Build Process")
+    let wanted = [
+        (writes(analysis, crate::plugins::tool::Tool::Makeglossaries.consumes()), "glo", "gls", "makeglossaries"),
+        (any_with(analysis.facts.absent.iter(), &["glstex"]), "aux", "glstex", "run_bib2gls"),
+    ];
+    let Some((_, from, to, by)) = wanted.into_iter().find(|w| w.0) else { return };
     for rc in latexmkrcs(analysis) {
-        if !rc.dependencies.is_empty() {
+        // another program may make the same file from another one
+        if rc.dependencies.iter().any(|d| d.from == from || d.to == to) {
             continue;
         }
         let (path, line) = rc.place();
@@ -931,7 +1003,7 @@ fn missing_custom_dependency(report: &mut Report) {
             line,
             "add_cus_dep",
             format!("the document has a glossary, but {} gives latexmk no rule to build it", file_name(path)),
-            Some("add_cus_dep('glo', 'gls', 0, 'makeglossaries');".into()), // not prose
+            Some(format!("add_cus_dep('{from}', '{to}', 0, '{by}');")), // not prose
         );
     }
 }
@@ -945,9 +1017,7 @@ fn unused_custom_dependency(report: &mut Report) {
     for rc in latexmkrcs(analysis) {
         let directory = crate::project::paths::dir_of(&rc.path);
         for dependency in &rc.dependencies {
-            if writes(analysis, &[dependency.from.trim_start_matches('.')])
-                || has_extension(&directory, &dependency.from)
-            {
+            if makes(analysis, &[&dependency.from]) || has_extension(&directory, &dependency.from) {
                 continue;
             }
             report.add_in(
@@ -966,7 +1036,7 @@ fn unused_custom_dependency(report: &mut Report) {
 
 /// Whether a file with extension `extension` is in `directory` or below it.
 fn has_extension(directory: &Path, extension: &str) -> bool {
-    let wanted = std::ffi::OsStr::new(extension.trim_start_matches('.'));
+    let wanted = std::ffi::OsStr::new(extension);
     let mut stack = vec![directory.to_path_buf()];
     let mut seen = 0usize;
     // A project directory, not the file system: a bound keeps a latexmkrc in a home
@@ -1019,7 +1089,9 @@ fn engine_options(report: &mut Report) {
     for rc in latexmkrcs(analysis) {
         for (name, setting) in rc.commands() {
             let Some(setting) = setting else { continue };
-            let words: Vec<&str> = setting.value.split_whitespace().collect();
+            // `-synctex=0` turns it off
+            let off = |w: &str| w.trim_start_matches('-') == "synctex=0";
+            let words: Vec<&str> = setting.value.split_whitespace().filter(|w| !off(w)).collect();
             let has = |prefixes: &[&str]| {
                 words.iter().any(|w| {
                     prefixes.iter().any(|p| w.trim_start_matches('-') == p.trim_start_matches('-') || w.starts_with(p))
@@ -1035,7 +1107,7 @@ fn engine_options(report: &mut Report) {
             if missing.is_empty() {
                 continue;
             }
-            let mut suggestion = setting.value.clone();
+            let mut suggestion = words.join(" ");
             for option in &missing {
                 suggestion = with_option(&suggestion, option);
             }
@@ -1073,5 +1145,12 @@ mod tests {
         assert_eq!((rc.dependencies[0].from.as_str(), rc.dependencies[0].to.as_str()), ("glo", "gls"));
         assert_eq!(rc.tex_cmds.as_ref().map(|s| s.value.as_str()), Some("-synctex=1 %O %S"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_perl_line_holds_each_of_its_statements() {
+        assert_eq!(statements("$a = 1; $b = 'x;y';"), ["$a = 1", "$b = 'x;y'"]);
+        assert_eq!(statements("if (1) { $a = 0; } else { $a = 1; }"), ["if (1)", "$a = 0", "else", "$a = 1"]);
+        assert_eq!(statements("$ENV{'X'} = { a => 1 };"), ["$ENV{'X'} = { a => 1 }"]);
     }
 }

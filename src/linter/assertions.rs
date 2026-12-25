@@ -13,9 +13,10 @@ const SYNTAX: &str = "\
 A directive is a comment, so TeX skips it: `%\\satex@assert{cond}`,
 `%\\satex@assume{cond}` or `%\\satex@configure{key=value, ...}`.  A condition
 compares two TeX numbers (`\\thepage < 5`, `\\value{section} >= 2`) or two
-dimensions when one has a unit (`\\wd0 <= 3cm`), with `<`, `<=`, `=`, `!=`,
-`>=` or `>`.  It may also be a TeX conditional such as `\\ifdefined\\foo`.
-`and`, `or` and `not` combine tests.  `\\the<counter>` is the counter's value,
+dimensions when one has a unit (`\\wd0 <= 3cm`), with `<`, `<=`, `=` or
+`==`, `!=`, `>=` or `>`.  It may also be a TeX conditional such as `\\ifdefined\\foo`.
+`and`, `or` and `not` combine tests.  In a macro's argument, which TeX reads
+before the code ahead of it runs, a condition is not decided.  `\\the<counter>` is the counter's value,
 however `\\pagenumbering` prints it.
 
 See [Assertions](#assertions).";

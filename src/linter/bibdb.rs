@@ -132,14 +132,17 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
     let display = |p: std::path::PathBuf| p.display().to_string();
     let same = |a: &str, b: &str| bibtex_file(a, "bib") == bibtex_file(b, "bib");
     let mut loads: Vec<Load> = Vec::new();
-    for o in bib::named(analysis) {
+    let named = bib::named(analysis);
+    for o in &named {
         let path = bib::resolve(analysis, &o.key, o.detail.as_deref()).map(display);
         // no tool's line names it: a file read under two names is one load
         if o.detail.is_none() && path.is_some() && loads.iter().any(|l| l.path == path) {
             continue;
         }
         // the first call left that spells the name, else the computing one asked least
-        let item = |c: &Call| c.items.iter().position(|(_, n)| same(n, &o.key));
+        // the call another load stands at is that one's
+        let other = |c: &Call| c.span != o.span && named.iter().any(|n| n.span == c.span && same(&n.key, &o.key));
+        let item = |c: &Call| c.items.iter().position(|(_, n)| same(n, &o.key)).filter(|_| !other(c));
         let spells = calls.iter().enumerate().find_map(|(i, c)| Some((i, Some(item(c)?))));
         let computes = || calls.iter().enumerate().filter(|(_, c)| c.computed).min_by_key(|(_, c)| c.asked);
         let (mut span, mut spelled) = (o.span, None);
@@ -330,8 +333,8 @@ pub(crate) fn field<'a>(e: &'a Entry, name: &str) -> Option<&'a str> {
 /// counts under the name its reader gives it, and so does what a `crossref` parent hands
 /// down: everything with BibTeX, what the inheritance rules say with biber. `xref`
 /// inherits nothing. A broken entry lacks nothing: what follows its break is lost, not
-/// missing, and [`malformed_entry`] says so.
-pub fn missing(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
+/// missing, and [`malformed_entry`] says so. `cites`: whether the document cites an entry.
+pub fn missing(e: &Entry, dbs: &[Db], model: &Model, cites: impl Fn(&Entry) -> bool) -> Vec<String> {
     let parent = field(e, "crossref").and_then(|k| entry(dbs, model, k));
     // a set takes its fields from its members (biblatex manual, §2.2.3 `entryset`)
     let set = model.biblatex && field(e, "entryset").is_some();
@@ -360,7 +363,14 @@ pub fn missing(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
     };
     // biber sets some fields itself, and a `.bst` asks less of an entry that inherits
     let set = |n: &str| model.biblatex && model.type_sets.iter().any(|s| s.0 == e.kind && s.1 == n);
-    let spared = model.uncrossed.iter().find(|u| parent.is_some() && u.0 == e.kind).map(|u| u.1.as_slice());
+    // BibTeX lists a parent cited itself or by two cited entries (`min-crossrefs`, btxdoc § 4), and asks less of a
+    // child that names a listed one
+    let kept = parent.is_some_and(|p| {
+        let names = |e: &&Entry| field(e, "crossref").is_some_and(|k| model.key(k) == model.key(&p.key));
+        let children = dbs.iter().flat_map(|d| &d.entries).filter(names).filter(|e| cites(e));
+        cites(p) || children.take(2).count() == 2
+    });
+    let spared = model.uncrossed.iter().find(|u| kept && u.0 == e.kind).map(|u| u.1.as_slice());
     let needs = model.required_of(model.kind(&e.kind)).iter().filter(|alt| !spared.unwrap_or_default().contains(alt));
     needs.filter(|alt| !alt.iter().any(|f| has(f) || set(f))).map(|alt| alt.join(" or ")).collect()
 }
@@ -402,12 +412,13 @@ pub static RULES: &[Rule] = &[
         summary: "database loaded twice",
         explanation: "\
 A `.bib` file named twice (`\\bibliography{a,a}`, `\\addbibresource` twice, or
-`\\bibliography` and `\\addbibresource` both) is read twice. BibTeX reports
-every entry as a `Repeated entry`. biber warns about each duplicate key.
+`\\bibliography` and `\\addbibresource` both) is loaded twice. BibTeX stops at
+the second name (`This database file appears more than once`) or at the second
+call (`Illegal, another \\bibdata command`). biber warns about each duplicate key.
 
 Fix by dropping the second load.",
         references: &[],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Safe, Applicability::Unsafe],
         engines: &[],
         run: duplicate_load,
     },
@@ -418,8 +429,8 @@ Fix by dropping the second load.",
         severity: Severity::Warning,
         summary: "one work under two keys",
         explanation: "\
-Two entries with the same DOI, or the same title and year, are one work under two
-keys, in one database or in two. Citing both prints it twice in the bibliography.
+Two entries with the same DOI, or the same title and no different years, are one
+work under two keys, in one database or in two. Citing both prints it twice in the bibliography.
 
 Fix by merging them: the entry with more fields stays, gains the fields only the
 other has, and the citations of the other key cite the kept one.",
@@ -732,7 +743,10 @@ fn duplicate_load(report: &mut Report) {
             }
             vec![Edit { path: s.file.clone(), start, end, replacement: String::new() }]
         });
-        report.add_fix(l.span, &l.name, message, Fix::new("drop the second load", Applicability::Safe, edits));
+        // a second `\bibliography` prints the list again
+        let safe = l.biber || l.span == first.span;
+        let applicability = if safe { Applicability::Safe } else { Applicability::Unsafe };
+        report.add_fix(l.span, &l.name, message, Fix::new("drop the second load", applicability, edits));
     }
 }
 
@@ -902,7 +916,7 @@ fn missing_field(report: &mut Report) {
     let files = &report.analysis.project.files;
     let flagged = files.iter().any(|f| f.settings.iter().any(|(k, v)| k == "biber" && v.contains("validate")));
     judge(report, false, |bib, _, e| {
-        let lacks = missing(e, &bib.dbs, &bib.model);
+        let lacks = missing(e, &bib.dbs, &bib.model, |e| bib.cites(e));
         if lacks.is_empty() {
             return Vec::new();
         }
@@ -1241,7 +1255,13 @@ fn conflicts(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
         let (Some(part), Some((_, _, own))) = (parts.next().and_then(|p| p.parse::<u32>().ok()), place(legacy)) else {
             continue;
         };
-        if model.datatype(legacy) == "datepart" && own.trim().parse::<u32>().is_ok_and(|own| own != part) {
+        // the twelve month constants come first: `jan`, `January`
+        let word = |own: &str| {
+            let at = model.macros.iter().position(|m| [&m.0, &m.1].iter().any(|w| w.eq_ignore_ascii_case(own)))?;
+            u32::try_from(at + 1).ok().filter(|n| legacy == "month" && *n <= 12)
+        };
+        let given = own.trim().parse::<u32>().ok().or_else(|| word(own.trim()));
+        if model.datatype(legacy) == "datepart" && given.is_some_and(|own| own != part) {
             let message = format!("has the `{legacy}` `{own}`, but its `date` says `{part}`. biber takes the date's");
             out.push(verdict(Severity::Warning, message, format!("delete `{legacy}`, or correct `date`")));
         }

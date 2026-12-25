@@ -1090,6 +1090,9 @@ impl Machine<'_> {
             }
         };
         if let Some(named) = self.no_register(token) {
+            if let Some(sym) = token.cs() {
+                self.note_variable(sym, token.span);
+            }
             // The token is gone, and `by 1` after it is typeset.
             self.next_token();
             self.take_global();

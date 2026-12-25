@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::analysis::machine::Analysis;
-use crate::engine::tex::{Span, Sym};
+use crate::engine::tex::{Catcode, Span, Sym, Tok};
 use crate::linter::bibdb::{self, Bib, Db, Verdict, verdict};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -45,8 +45,8 @@ ignore it. It changes what is printed.",
         explanation: "\
 A link needs a scheme: hyperref makes `www.example.org` a link to a file of
 that name. It has no spaces, a host after `//`, and a `%` only before two hex
-digits. `\\url` and a `url` field are verbatim: a `\\_` stays in the link as a
-backslash. Inside another command's argument TeX has read the URL before
+digits. A `url` field is verbatim, and so is `\\url` without hyperref: a `\\_`
+stays in it as a backslash. Inside another command's argument TeX has read the URL before
 `\\url` sees it: there `%` starts a comment and `#` is a parameter, so they
 need `\\%` and `\\#`.
 
@@ -231,21 +231,25 @@ struct Written {
     nested: bool,
     /// `command` is a macro of the document that hands this argument to a link.
     passed: bool,
+    /// The argument is read as a verbatim text: `\url` where no hyperref rewrites `\_`, `\%` and `\#` in it.
+    verbatim: bool,
+    /// `raw` is what the macros in the argument stand for: no edit of the argument writes it.
+    computed: bool,
 }
 
 impl Written {
     /// The link the call makes: `\%` and `\#` are the characters where they are escapes.
     fn link(&self) -> String {
-        match self.nested || self.command != "url" {
-            true => self.raw.replace("\\%", "%").replace("\\#", "#"),
-            false => self.raw.clone(),
+        match self.verbatim && !self.nested {
+            true => self.raw.clone(),
+            false => ["%", "#", "_", "&"].iter().fold(self.raw.clone(), |t, c| t.replace(&format!("\\{c}"), c)),
         }
         .trim()
         .to_string()
     }
 
     fn edit(&self, report: &Report, text: &str) -> Option<Vec<Edit>> {
-        let source = report.edits().sources.get(&self.path)?;
+        let source = report.edits().sources.get(&self.path).filter(|_| !self.computed)?;
         let (start, end) = (source.pos(self.from), source.pos(self.to));
         Some(vec![Edit { path: self.path.clone(), start, end, replacement: text.into() }])
     }
@@ -271,6 +275,7 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
     let analysis = report.analysis();
     let sources = report.edits().sources;
     let macros = macro_text(report);
+    let hyperref = crate::analysis::machine::loaded(analysis, "hyperref");
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for x in &analysis.facts.expansions {
@@ -279,6 +284,7 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
         if !(doi || cfgs.iter().any(|cfg| cfg.commands.iter().any(|c| c == name)))
             || !report.wanted(x.span)
             || !seen.insert(x.span)
+            || unlinked(report, x)
         {
             continue;
         }
@@ -304,9 +310,9 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
             continue;
         }
         // a macro in an expanded argument gives the link: its source is not the URL
-        if (name != "url" || x.tokenized) && has_command(&raw) {
-            continue;
-        }
+        let computed = (name != "url" || x.tokenized) && has_command(&raw);
+        let raw = if computed { expanded(analysis, &raw) } else { Some(raw) };
+        let Some(raw) = raw else { continue };
         out.push(Written {
             span: x.span,
             path,
@@ -317,6 +323,8 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
             doi,
             nested: x.tokenized,
             passed: false,
+            verbatim: name == "url" && !hyperref,
+            computed,
         });
     }
     out
@@ -355,8 +363,71 @@ fn passed(report: &Report, name: Sym, raw: &str, macros: &HashMap<Span, Sym>) ->
         let raw = joined(&body[open + 1..close]);
         let whole = !has_command(&raw) && !has_parameter(&raw);
         let (from, to, command) = (open + 1, close, command.clone());
-        whole.then_some(Written { span: x.span, path, from, to, raw, command, doi: false, nested: true, passed: true })
+        whole.then_some(Written {
+            span: x.span,
+            path,
+            from,
+            to,
+            raw,
+            command,
+            doi: false,
+            nested: true,
+            passed: true,
+            verbatim: false,
+            computed: false,
+        })
     })
+}
+
+/// Whether the call `x` runs a definition of the document's own that comes to no link command: `\renewcommand{\url}`
+/// with a text that only prints it. A command the project's settings add is what they say.
+fn unlinked(report: &Report, x: &crate::analysis::facts::Expansion) -> bool {
+    let analysis = report.analysis();
+    let known = LinkRules::default();
+    let links = |name: &str| known.commands.iter().chain(&known.doi_commands).any(|c| c == name.trim_end());
+    let own = |at: Span| report.index().own(at.file);
+    let crate::analysis::facts::MeaningKind::Macro(node) = x.meaning else { return false };
+    let mut defs = analysis.facts.defs.iter().filter(|d| d.name == x.name && d.node == node && own(d.span));
+    let text = defs.find_map(|d| d.mac.as_deref());
+    links(analysis.interner.name(x.name))
+        && text.is_some_and(|m| {
+            // through the document's own macros: a package's code names a link for reasons of its own
+            let ours = |s: Sym| analysis.facts.defs.iter().any(|d| d.name == s && own(d.span));
+            !crate::linter::shared::reaches(analysis, &m.replacement_text, &mut |s, _| match s != x.name
+                && links(analysis.interner.name(s))
+            {
+                true => Some(true),
+                false => (!ours(s)).then_some(false),
+            })
+        })
+}
+
+/// `text` with each macro that is plain characters written out: `None` where another command stands in it.
+fn expanded(analysis: &Analysis, text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        let after = &rest[at + 1..];
+        let name = &after[..after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len())];
+        out.push_str(&rest[..at]);
+        if name.is_empty() {
+            // `\%`, `\_`: [`Written::link`] reads it
+            let end = after.chars().next().map_or(0, char::len_utf8);
+            out.push('\\');
+            out.push_str(&after[..end]);
+            rest = &after[end..];
+            continue;
+        }
+        let meaning = analysis.interner.lookup(name).map(|s| analysis.env.meaning(s))?;
+        for t in &*meaning.as_macro().filter(|m| m.arity() == 0)?.replacement_text {
+            match t.tok {
+                Tok::Chr(c, Catcode::Letter | Catcode::Other) => out.push(c),
+                _ => return None,
+            }
+        }
+        rest = after[name.len()..].trim_start();
+    }
+    Some(out + rest)
 }
 
 /// Whether `text` names a command.
@@ -573,7 +644,7 @@ fn malformed_url(report: &mut Report) {
         let fault = match (w.nested, unescaped('%'), unescaped('#')) {
             (true, true, _) => Some("has a `%` in an argument, where it starts a comment".to_string()),
             (true, _, true) => Some("has a `#` in an argument, where it needs `\\#`".to_string()),
-            _ => net::url_fault(&w.link(), w.command == "url"),
+            _ => net::url_fault(&w.link(), w.verbatim),
         };
         if let Some(fault) = fault {
             report.add(

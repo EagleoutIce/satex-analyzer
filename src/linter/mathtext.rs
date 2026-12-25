@@ -845,7 +845,6 @@ fn operator(analysis: &Analysis, view: &View, edits: &Edits, range: std::ops::Ra
     Some(Rewrite::new(range, "operator", message, name))
 }
 
-/// The character right before a span in its source line.
 /// Whether the letters at `span` are a command's argument (`\DeclareMathOperator{\argmin}{arg\,min}`,
 /// `\frac{ab}{c}`): the innermost open brace follows a name or another argument. The command sets them, not the document.
 fn in_argument(edits: &Edits, span: Span) -> bool {
@@ -856,6 +855,8 @@ fn in_argument(edits: &Edits, span: Span) -> bool {
         match line[i] {
             '}' => depth += 1,
             '{' if depth > 0 => depth -= 1,
+            // `x_{sin}`: a script's group sets what it holds
+            '{' if i > 0 && matches!(line[i - 1], '_' | '^') => return false,
             // A brace right before the letters is passed on as it was.
             '{' => {
                 return i + 2 == span.col as usize
@@ -868,16 +869,17 @@ fn in_argument(edits: &Edits, span: Span) -> bool {
     false
 }
 
-/// Whether `\word` is defined here and its body sets exactly those letters, following a `\protect`ed name (source2e, ltdefns.dtx).
+/// Whether `\word` is defined here and its body sets exactly those letters, following the name `\protect` guards in
+/// it (source2e, ltdefns.dtx).
 fn sets_letters(analysis: &Analysis, word: &str) -> bool {
-    [word.to_string(), format!("{word} ")].iter().any(|name| match meaning_of(analysis, name) {
-        Meaning::Macro(mac) => {
-            mac.arity() == 0
-                && body_sets(&mac.replacement_text, word)
-                && reaches_mathop(analysis, &mac.replacement_text)
-        }
-        _ => false,
-    })
+    let body = |name: &str| meaning_of(analysis, name).as_macro().filter(|m| m.arity() == 0).cloned();
+    let Some(mac) = body(word) else { return false };
+    let guarded = format!("{word} ");
+    let guards = mac.replacement_text.iter().filter_map(Token::cs).any(|s| analysis.interner.name(s) == guarded);
+    let sets = |mac: &crate::engine::tex::MacroDef| {
+        body_sets(&mac.replacement_text, word) && reaches_mathop(analysis, &mac.replacement_text)
+    };
+    sets(&mac) || guards && body(&guarded).is_some_and(|m| sets(&m))
 }
 
 /// Whether a replacement text reaches `\mathop` (The TeXbook, chapter 17) through the macros it names.
@@ -885,25 +887,13 @@ fn sets_letters(analysis: &Analysis, word: &str) -> bool {
 /// `\mathaccent` is an accent (`\vec` is `\mathaccentV{vec}17E`), not an operator.
 fn reaches_mathop(analysis: &Analysis, body: &[Token]) -> bool {
     use crate::engine::builtins::Syntax;
-    let mut seen = HashSet::default();
     let accents: Vec<Sym> = ["mathaccent", "Umathaccent"].iter().filter_map(|n| analysis.interner.lookup(n)).collect();
-    let mut work: Vec<Sym> = body.iter().filter_map(Token::cs).collect();
     let mut operator = false;
-    // Each macro once, so the walk ends.
-    while let Some(sym) = work.pop() {
-        if !seen.insert(sym) {
-            continue;
-        }
-        let meaning = analysis.env.meaning(sym);
+    let accent = crate::linter::shared::reaches(analysis, body, &mut |sym, meaning| {
         operator |= meaning.prim() == Some(Primitive::Command(Syntax::MathComp(1)));
-        if accents.contains(&sym) {
-            return false;
-        }
-        if let Some(mac) = meaning.as_macro() {
-            work.extend(mac.replacement_text.iter().filter_map(Token::cs));
-        }
-    }
-    operator
+        accents.contains(&sym).then_some(true)
+    });
+    operator && !accent
 }
 
 /// Whether a replacement text holds `word` as one run of character tokens.

@@ -55,6 +55,30 @@ fn an_assertion_on_an_unknown_value_is_unknown() {
     assert!(found.contains("in [0, 9]"), "{found}");
 }
 
+/// Intuition: TeX reads a macro's argument before the code in front of it runs, so a value read there is an old one.
+/// Pinned: a condition in an argument is neither proved nor refuted, one behind the call is.
+#[test]
+fn an_assertion_in_an_argument_is_not_decided_early() {
+    let set = "\\countdef\\x=10 \\x=0 \\def\\f#1{\\x=7 #1}\n";
+    let inside = analyze(&format!("{set}\\f{{a%\\satex@assert{{\\x < 5}}\n}}\\relax\n"));
+    only(&inside, "assertion-unknown");
+    let behind = analyze(&format!("{set}\\f{{a}}%\\satex@assert{{\\x < 5}}\n\\relax\n"));
+    only(&behind, "assertion-refuted");
+    // read by the number scan, which expands the call behind it before the assertion runs
+    let ahead = analyze(&format!("{set}\\x=\\number3\n%\\satex@assert{{\\x < 5}}\n\\f{{a}}\n"));
+    only(&ahead, "assertion-proved");
+}
+
+/// Intuition: half a condition read as a whole one answers a question nobody asked.
+/// Pinned: a condition with a part missing is invalid, and nothing else is said of it.
+#[test]
+fn an_unfinished_condition_is_invalid() {
+    for open in ["\\x <", "\\x < 5 and", "\\x < 5 or not", "\\ifdefined", ""] {
+        let analysis = analyze(&format!("\\countdef\\x=10 \\x=3\n%\\satex@assert{{{open}}}\n\\relax\n"));
+        only(&analysis, "invalid-directive");
+    }
+}
+
 /// The assumption narrows the register, so the assertion after it holds.
 #[test]
 fn an_assumption_narrows_what_follows() {

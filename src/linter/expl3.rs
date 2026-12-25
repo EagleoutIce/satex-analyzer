@@ -50,7 +50,8 @@ Fix by renaming the variable or using the functions of its type.",
         summary: "expl3 constant set again",
         explanation: "\
 A `\\c_…` variable is a constant (interface3): it is made once, by `\\…_const:N…`
-or `\\…_new:N`, and never set. The run set this one again.
+or `\\…_new:N`, and never set. The run tried to set this one again: a small integer is no
+register then, and TeX stops at it.
 
 Fix by making it a variable (`\\l_…` or `\\g_…`) or by not changing it.",
         references: &[Ref { source: Source::Interface3, at: "Naming functions and variables" }],

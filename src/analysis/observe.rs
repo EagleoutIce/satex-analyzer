@@ -1812,7 +1812,9 @@ pub fn relate(m: &mut Machine) {
             };
             let by = Some(by).filter(|by| [BIBDATA, DATASOURCE].contains(by));
             for name in crate::engine::tex::comma_split(arg) {
-                let fresh = tried.insert((by.is_some(), name.clone())) || here.contains(&name);
+                let fresh = tried.insert((by.is_some(), name.clone()))
+                    || here.contains(&name)
+                    || line.head == BIBDATA && bibdata_lines(&m.outputs, &name) > 1;
                 let other =
                     by.is_none() && (name.contains(char::is_whitespace) || tried.contains(&(true, name.clone())));
                 if !fresh || other {
@@ -1857,6 +1859,16 @@ pub fn relate(m: &mut Machine) {
             }
         }
     }
+}
+
+/// The most `\bibdata` lines of one file that name the database `name`. BibTeX stops at the second. A package that
+/// makes several bibliographies (bibunits) writes one to each of its files.
+fn bibdata_lines(files: &std::collections::BTreeMap<String, Option<String>>, name: &str) -> usize {
+    let names = |line: &&str| {
+        let list = line.strip_prefix("\\bibdata{").and_then(|l| l.strip_suffix('}'));
+        list.is_some_and(|l| crate::engine::tex::comma_split(l).iter().any(|n| n == name))
+    };
+    files.values().flatten().map(|text| text.lines().filter(names).count()).max().unwrap_or(0)
 }
 
 /// A control sequence name `\string` spelled out at `at`: the escape

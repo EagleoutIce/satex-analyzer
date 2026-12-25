@@ -206,7 +206,7 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
             }
         };
         // Through a macro of the document's it stands at the call, as TeX's error does.
-        let at = errors.get(&span).copied().unwrap_or(span);
+        let at = errors.get(&span).copied().filter(|at| Some(*at) != begin).unwrap_or(span);
         let related: Vec<Span> = (at != span).then_some(span).into_iter().collect();
         report.add_fix_related(at, name, message, fix, &related);
     }

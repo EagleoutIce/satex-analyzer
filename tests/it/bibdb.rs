@@ -140,8 +140,8 @@ fn biber_requires_what_the_data_model_declares() {
 }
 
 /// Intuition: a `crossref` parent hands its fields down, by each reader's rules. BibTeX
-/// copies every field and skips the checks of its `crossref missing$` branch: no warning
-/// for `ckid`. biber renames by type: the parent's `title` arrives as `booktitle`, so only
+/// copies every field, and only a parent it lists skips the `crossref missing$` checks: one child
+/// does not list it, so `empty booktitle in ckid`. biber renames by type: the parent's `title` arrives as `booktitle`, so only
 /// `Missing mandatory field 'title'` for `ckid`. `xref` hands down nothing (`empty booktitle
 /// in xkid`, `empty year in xkid`), and a missing parent leaves the child as is (`empty
 /// journal in orphan`). Pins every entry with `crossref` or `xref` going unchecked.
@@ -161,6 +161,7 @@ fn a_crossref_parent_hands_fields_down() {
     assert_eq!(
         pairs(&bst),
         [
+            own("ckid", "lacks `booktitle`, required for `@inproceedings`"),
             own("xkid", "lacks `booktitle`, `year`, required for `@inproceedings`"),
             own("orphan", "lacks `journal`, required for `@article`"),
         ]

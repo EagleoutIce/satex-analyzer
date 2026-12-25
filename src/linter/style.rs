@@ -463,7 +463,12 @@ fn primitive_tex_command(report: &mut Report) {
         if raised.contains(&expansion.span) {
             continue;
         }
-        let primitive = analysis.env.meaning(expansion.name).prim();
+        // The name's own primitive, and what it meant here: `\let\over\relax` is none, and a later definition undoes no use.
+        let own = crate::engine::exec::primitive_named(analysis.plugins.engine, analysis.interner.name(expansion.name));
+        let primitive = own.filter(|_| match analysis.env.meaning(expansion.name).prim() {
+            Some(now) => Some(now) == own,
+            None => expansion.meaning == crate::analysis::facts::MeaningKind::Primitive,
+        });
         // Package and class code uses primitives as tools (`xlistings.sty`'s `\\csname`). The advice is for the document's text.
         let code_file = matches!(
             analysis.files.get(expansion.span.file as usize).map(|f| f.kind),

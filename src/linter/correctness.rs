@@ -344,10 +344,11 @@ Fix by closing the group or the conditional before the end.",
         explanation: "\
 An engine error such as `Argument has an extra }` arises inside package code.
 The cause is the document's own call into that code.  The finding sits at
-that call and names the package line where the error arose.  A runaway
-over the document's own unclosed argument is not one: `raised-error` reports
-it.  Each call and
-error code is one finding, with a count when it repeats.
+that call and names the package line where the error arose.  An error a real
+run surely prints for that line (`Missing number`), and a runaway over the
+document's own unclosed argument, are `raised-error`'s instead: this rule
+shows the rest.  Each call and error code is one finding, with a count when
+it repeats.
 
 When satex had to approximate on the way, the error may not be TeX's: it is
 a precision note, not a finding.  An exact error after such a one may be its

@@ -3,7 +3,7 @@
 //! commands call. A wrapper is then what it does, and no caller reads the source for a command's name.
 
 use crate::analysis::facts::Occurrence;
-use crate::analysis::machine::Analysis;
+use crate::analysis::machine::{Analysis, RunFiles};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Catcode, Meaning, Span, Sym, Tok};
 use crate::fixed::{HashMap, HashSet};
@@ -218,17 +218,31 @@ pub(crate) fn unsettled(analysis: &Analysis) -> Vec<Unsettled> {
             None => turns.push((key, vec![line])),
         }
     }
+    let start = crate::linter::shared::document_start(analysis);
     let mut out = Vec::new();
-    for (key, lines) in turns.into_iter().filter(|t| t.1.len() > 1) {
-        let values = differing(&lines);
+    // a run that writes no line for the key takes its turn too
+    let holds = |run: &RunFiles, key: &str| {
+        let lines = run.iter().filter_map(|(_, t)| t.as_deref()).flat_map(str::lines);
+        lines.map(crate::analysis::machine::line_key).any(|k| k == key)
+    };
+    for (key, lines) in turns {
+        let always = cycle.iter().all(|run| holds(run, key));
+        if always && lines.len() == 1 {
+            continue;
+        }
+        let mut values = if lines.len() > 1 { differing(&lines) } else { vec!["defined".to_string()] };
+        values.extend((!always).then(|| "undefined".to_string()));
         let reads = analysis.facts.occurrences.iter().filter(|o| {
             matches!(o.kind, OccKind::Ref | OccKind::KeyUse | OccKind::Cite) && key.contains(&format!("{{{}}}", o.key))
         });
         for o in reads.filter(|o| crate::queries::query::origin(analysis, o.span.file) == "document") {
-            let name = o.call.map_or("", |(s, _)| analysis.interner.name(s));
-            let reads = format!("\\{name}{{{}}}", o.key);
-            if !out.iter().any(|u: &Unsettled| u.span == o.span) {
-                out.push(Unsettled { span: o.span, reads, values: values.clone() });
+            // code kept in a hook runs from `\begin{document}`: the reference stands in the hook
+            let hook = o.expanded.filter(|at| start == Some(o.span) && analysis.project_file(at.file));
+            let run = |at: Span| analysis.facts.expansions.iter().find(|x| x.span == at).map(|x| x.name);
+            let (span, by) = hook.map_or((o.span, o.call.map(|c| c.0)), |at| (at, run(at)));
+            let reads = format!("\\{}{{{}}}", by.map_or("", |s| analysis.interner.name(s)), o.key);
+            if !out.iter().any(|u: &Unsettled| u.span == span) {
+                out.push(Unsettled { span, reads, values: values.clone() });
             }
         }
     }

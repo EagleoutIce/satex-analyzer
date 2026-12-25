@@ -90,6 +90,10 @@ impl<'a> Machine<'a> {
             Meaning::Register(kind, _) => {
                 let node = self.reference(sym, span);
                 let named = if kind.is_constant() { MeaningKind::Char } else { MeaningKind::Register };
+                // `\int_set:Nn \c_x_int` runs the constant where the register to set belongs
+                if kind.is_constant() {
+                    self.note_variable(sym, span);
+                }
                 self.count_expansion(sym, span, named, node, Vec::new());
                 // A `\chardef` constant typesets its character (tex.web § 1038). Only a register takes
                 // an assignment; `\newbox` makes a `\chardef` (plain.tex `\alloc@`).

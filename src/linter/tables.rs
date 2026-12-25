@@ -26,7 +26,8 @@ the decimal mark (siunitx § 4.13). Its header, not a number, goes in
 braces: `{Time}`.
 
 The rule reads the table's source: a column whose cells below the header are
-all numbers, three or more, set in a column that does not align them.",
+all numbers, as many as `conventions.tables.numbers` says or more, set in a
+column that does not align them.",
         references: &[Ref { source: Source::Siunitx, at: "4.13" }],
         fixes: &[],
         engines: &[],

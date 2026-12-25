@@ -16,6 +16,8 @@ pub const OPEN: &str = "assert-open";
 pub const ASSUMED: &str = "assumed";
 pub const INVALID: &str = "directive-invalid";
 pub const SKIPPED: &str = "directive-skipped";
+/// Why a condition in an argument or a definition is not judged ([`Directive::stored`]).
+const STORED: &str = "which TeX reads before the code ahead of it has run";
 pub const CODES: &[&str] = &[HOLDS, FAILS, OPEN, ASSUMED, INVALID, SKIPPED];
 
 /// The directives: name, argument as a usage line, what it does. Hover,
@@ -146,6 +148,14 @@ impl Machine<'_> {
         })
     }
 
+    /// Whether the directives read last stand in tokens TeX only stores: an argument, a definition's text.
+    pub(super) fn place_directives(&mut self, stored: bool) {
+        let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return };
+        if mouth.directives.iter().any(|d| d.stored.is_none()) {
+            Rc::make_mut(mouth).directives.iter_mut().for_each(|d| _ = d.stored.get_or_insert(stored));
+        }
+    }
+
     /// Directives in text a false conditional skips. They are reported as skipped, not run.
     pub(super) fn skip_directives(&mut self) {
         let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return };
@@ -181,10 +191,14 @@ impl Machine<'_> {
             return invalid(self, format!("`\\satex@{}` needs its argument in braces{form}", d.text.trim()));
         };
         match kind {
-            "assert" => self.assert(d.span, arg),
-            "assume" => self.assume(d.span, arg),
+            "assert" => self.assert(d, arg),
+            "assume" => self.assume(d, arg),
             "configure" => self.configure(d.span, arg),
-            "scratch" => {}
+            "scratch" if scratch_lines(arg) => {}
+            "scratch" => {
+                let usage = usage("scratch").unwrap_or_default();
+                invalid(self, format!("`{arg}` marks no lines: `{usage}`"))
+            }
             _ => {
                 let names: Vec<String> = DIRECTIVES.iter().filter_map(|(n, ..)| usage(n)).collect();
                 invalid(self, format!("`\\satex@{kind}` is no directive: {}", names.join(", ")))
@@ -193,11 +207,15 @@ impl Machine<'_> {
     }
 
     /// `%\satex@assert{cond}`: whether `cond` holds on this path.
-    fn assert(&mut self, span: Span, text: &str) {
+    fn assert(&mut self, d: &Directive, text: &str) {
+        let span = d.span;
         let Some(atoms) = self.condition(span, text) else { return };
         // A named assumption may have left out what TeX does: decided under it, it is not proved.
         let assumed = self.assumptions();
         let (code, message) = match combine(&atoms) {
+            _ if d.stored == Some(true) => {
+                (OPEN, format!("`{text}` is not decided: it stands in an argument, {STORED}"))
+            }
             Some(v) if !assumed.is_empty() => {
                 let verdict = if v { "holds" } else { "fails" };
                 (OPEN, format!("`{text}` {verdict} if {}{}", assumed.join(", "), self.witness(&atoms)))
@@ -214,9 +232,11 @@ impl Machine<'_> {
 
     /// `%\satex@assume{cond}`: paths where `cond` fails are dropped, and a
     /// conjunction of comparisons narrows the registers they read.
-    fn assume(&mut self, span: Span, text: &str) {
+    fn assume(&mut self, d: &Directive, text: &str) {
+        let span = d.span;
         let Some(atoms) = self.condition(span, text) else { return };
         let note = match combine(&atoms) {
+            _ if d.stored == Some(true) => format!("not applied, it stands in an argument, {STORED}"),
             Some(true) => "already holds".to_string(),
             Some(false) => {
                 self.diagnose(Severity::Info, ASSUMED, span, format!("`{text}` fails here: the path is dropped"));
@@ -296,7 +316,14 @@ impl Machine<'_> {
     #[allow(clippy::type_complexity)]
     fn condition(&mut self, span: Span, text: &str) -> Option<Vec<Vec<(bool, Atom)>>> {
         let mut out = Vec::new();
-        for conjunction in clauses(text) {
+        let clauses = match clauses(text) {
+            Ok(clauses) => clauses,
+            Err(message) => {
+                self.diagnose(Severity::Info, INVALID, span, format!("`{text}`: {message}"));
+                return None;
+            }
+        };
+        for conjunction in clauses {
             let mut atoms = Vec::new();
             for (negate, test) in conjunction {
                 match self.atom(span, test) {
@@ -309,13 +336,16 @@ impl Machine<'_> {
             }
             out.push(atoms);
         }
-        (!out.is_empty()).then_some(out)
+        Some(out)
     }
 
     /// One test: `a rel b` for ⟨number⟩s, or ⟨dimen⟩s when one is written
     /// with a unit, or a TeX conditional such as `\ifdefined\x`.
     fn atom(&mut self, span: Span, text: &str) -> Result<Atom, String> {
         if let Some((lhs, relation, negate, rhs)) = comparison(text) {
+            if lhs.trim().is_empty() || rhs.trim().is_empty() {
+                return Err("a comparison needs an operand on each side".into());
+            }
             let dimen = has_unit(lhs) || has_unit(rhs);
             let sides = [lhs, rhs].map(|text| (text.trim().to_string(), self.operand(text, span)));
             let mut toks = sides[0].1.clone();
@@ -360,10 +390,13 @@ impl Machine<'_> {
         std::iter::from_fn(|| mouth.next(&cats, &mut self.out.interner)).map(|t| Token::new(t.tok, span)).collect()
     }
 
-    /// The conditional `cond` on `toks`, which must read them all: its
+    /// The conditional `cond` on `toks`, which must read them all and nothing behind them: its
     /// answer and what an undecided one learns. Never forks.
-    fn test(&mut self, cond: Cond, by: Sym, toks: Vec<Token>) -> Result<(Option<bool>, Option<Narrowing>), String> {
-        let (result, rest) = self.isolated(toks, |m| {
+    fn test(&mut self, cond: Cond, by: Sym, mut toks: Vec<Token>) -> Result<(Option<bool>, Option<Narrowing>), String> {
+        // no number, name or box holds it, so a complete test leaves it
+        let end = Token::new(Tok::Cs(self.intern("relax")), Span::default());
+        toks.push(end);
+        let (result, mut rest) = self.isolated(toks, |m| {
             let conds = m.conds.len();
             m.testing.push(conds);
             m.testing_kind.push(None);
@@ -373,6 +406,9 @@ impl Machine<'_> {
             m.testing.pop();
             (holds, m.narrowing.take())
         });
+        if rest.pop().is_none_or(|t| t.tok != end.tok) {
+            return Err(format!("`\\{}` lacks what it tests", self.name(by)));
+        }
         match rest.is_empty() {
             true => Ok(result),
             false => Err(format!("`{}` is left over after the test", self.text_of(&rest))),
@@ -493,8 +529,9 @@ fn top_level_split(text: &str, sep: char) -> Vec<&str> {
 }
 
 /// `a or b and not c` as `[[a], [b, ¬c]]`: the words `or`, `and` and
-/// `not` outside braces join tests, `and` binding tighter.
-fn clauses(text: &str) -> Vec<Vec<(bool, &str)>> {
+/// `not` outside braces join tests, `and` binding tighter. Each stands before a test.
+#[allow(clippy::type_complexity)]
+fn clauses(text: &str) -> Result<Vec<Vec<(bool, &str)>>, String> {
     let mut out: Vec<Vec<(bool, &str)>> = vec![Vec::new()];
     // The test being read: whether it is negated, and where it starts and ends.
     let (mut negate, mut test) = (false, None::<(usize, usize)>);
@@ -502,8 +539,8 @@ fn clauses(text: &str) -> Vec<Vec<(bool, &str)>> {
     for word in top_level_split(text, ' ') {
         let pos = at;
         at += word.len() + 1;
-        let close = matches!(word, "or" | "and");
-        if close && let Some((s, e)) = test.take() {
+        if matches!(word, "or" | "and") {
+            let (s, e) = test.take().ok_or_else(|| format!("no test before `{word}`"))?;
             out.last_mut().expect("one clause").push((std::mem::take(&mut negate), &text[s..e]));
         }
         match word {
@@ -513,11 +550,20 @@ fn clauses(text: &str) -> Vec<Vec<(bool, &str)>> {
             _ => test = Some((test.map_or(pos, |t| t.0), pos + word.len())),
         }
     }
-    if let Some((s, e)) = test {
-        out.last_mut().expect("one clause").push((negate, &text[s..e]));
-    }
-    out.retain(|c| !c.is_empty());
-    out
+    let (s, e) = test.ok_or("it ends without a test")?;
+    out.last_mut().expect("one clause").push((negate, &text[s..e]));
+    Ok(out)
+}
+
+/// Whether `arg` is what `%\satex@scratch` takes: `end`, or `begin ⟨file⟩:⟨from⟩-⟨to⟩`.
+fn scratch_lines(arg: &str) -> bool {
+    let number = |n: &str| n.trim().parse::<u32>().is_ok();
+    let lines = |of: &str| {
+        let (file, lines) = of.rsplit_once(':')?;
+        let (from, to) = lines.split_once('-')?;
+        Some(!file.trim().is_empty() && number(from) && number(to))
+    };
+    arg.trim() == "end" || arg.trim().strip_prefix("begin ").and_then(lines).unwrap_or(false)
 }
 
 /// `a rel b` outside braces and control sequence names: the operands, and
@@ -585,8 +631,11 @@ mod tests {
     fn clauses_bind_and_tighter_than_or() {
         assert_eq!(
             clauses(r"\a < 1 or not \b = 2 and \c > 3"),
-            vec![vec![(false, r"\a < 1")], vec![(true, r"\b = 2"), (false, r"\c > 3")]]
+            Ok(vec![vec![(false, r"\a < 1")], vec![(true, r"\b = 2"), (false, r"\c > 3")]])
         );
+        for open in ["", "and", r"\a < 1 and", r"\a < 1 or not", r"or \a < 1"] {
+            assert!(clauses(open).is_err(), "{open}");
+        }
     }
 
     #[test]

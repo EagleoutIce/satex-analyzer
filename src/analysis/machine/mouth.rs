@@ -575,8 +575,9 @@ impl<'a> Machine<'a> {
                         }
                         // Unshared again, so the reads below change it in place.
                         drop(before);
-                        if self.scanner == Scanner::Skipping {
-                            self.skip_directives();
+                        match self.scanner {
+                            Scanner::Skipping => self.skip_directives(),
+                            scanner => self.place_directives(!matches!(scanner, Scanner::Normal)),
                         }
                         let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return Some(t) };
                         let mouth = Rc::make_mut(mouth);

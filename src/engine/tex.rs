@@ -2531,6 +2531,8 @@ pub struct Directive {
     pub span: Span,
     #[serde(deserialize_with = "directive_text")]
     pub text: std::rc::Rc<str>,
+    /// Whether TeX stored the tokens around it, so the code ahead of it has not run yet. `None` until it is read on.
+    pub stored: Option<bool>,
 }
 
 /// Set once a [`Directive`] was read or loaded. Until then the main loop need not look for one per step.
@@ -2544,7 +2546,7 @@ pub fn directives_seen() -> bool {
 impl Directive {
     pub fn new(span: Span, text: std::rc::Rc<str>) -> Directive {
         DIRECTIVES.store(true, std::sync::atomic::Ordering::Relaxed);
-        Directive { span, text }
+        Directive { span, text, stored: None }
     }
 }
 
