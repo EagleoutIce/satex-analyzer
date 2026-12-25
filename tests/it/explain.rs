@@ -1640,6 +1640,9 @@ fn a_robust_command_argument_is_no_definition_body() {
     }
     let analysis = analyze_latex(r"\DeclareRobustCommand\rob[2]{#1#2}\rob{d}{e}");
     let record = explain_one(&analysis, "rob");
+    // the arguments are named in the usage, so their kinds are in the record
+    let usage = record.get("usage").and_then(|u| u.as_str());
+    assert!(usage.is_some_and(|u| u.starts_with("\\rob{")), "{record:?}");
     assert!(!format!("{record:?}").contains("definition body"), "{record:?}");
 }
 
