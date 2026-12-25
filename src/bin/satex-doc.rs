@@ -1773,7 +1773,15 @@ fn explain_json(code: &str) -> Result<serde_json::Value, String> {
 /// One collapsible group per category, one section per rule. Both come from the binary's rule list, so a
 /// new rule or category needs no edit here.
 fn explanations() -> Result<String, String> {
-    let rules = lint_json(&["--rules", "--format", "json"])?;
+    let mut rules = lint_json(&["--rules", "--format", "json"])?;
+    // one group per category, in the order the categories appear: the list itself mixes them
+    let mut order: Vec<serde_json::Value> = Vec::new();
+    for rule in &rules {
+        if !order.contains(&rule["category"]) {
+            order.push(rule["category"].clone());
+        }
+    }
+    rules.sort_by_key(|r| order.iter().position(|c| *c == r["category"]));
     let chktex = chktex_origins()?;
     let mut out = String::new();
     let mut open: Option<String> = None;

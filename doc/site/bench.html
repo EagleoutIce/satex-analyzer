@@ -10,7 +10,7 @@
     <span class="bench-toggle" role="group" aria-label="view"><button type="button" data-view="abs" aria-pressed="true">Absolute</button><button type="button" data-view="delta" aria-pressed="false">Delta vs. previous</button></span>
     <span class="bench-dl"><a id="b-json" href="{{root}}bench/data.json" download>Data JSON</a><a id="b-csv" href="#" download="satex-bench.csv">Visible CSV</a></span>
   </div>
-  <p id="b-note" class="muted small"></p>
+  <div id="b-note" class="muted small"></div>
   <div class="bench-tiles">
     <details class="bench-tile wide" open><summary>Releases</summary><div class="table-scroll"><table id="b-releases" class="long bench-table"></table></div><p class="muted small">The totals cover every document of a release. Every percentage on this page compares the documents both this release and the one before read to the end.</p></details>
     <details class="bench-tile wide" open><summary>Selected release</summary><div id="b-cards" class="bench-cards"></div></details>
@@ -41,6 +41,8 @@
 .bench-card b { display: block; font-size: 1.35rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .bench-card .delta, .bench-table .delta { font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--muted); }
 .bench-table .delta { margin-left: .35em; }
+/* many columns: tight cells keep them all on a desktop */
+.bench-table { font-size: 13.5px; } .bench-table :is(td, th) { padding-inline: .4rem; }
 .delta.better { color: var(--safe); } .delta.worse { color: var(--error); }
 .bench-stages { display: grid; grid-template-columns: minmax(6rem, 14rem) 1fr; gap: .45rem .8rem; align-items: center; }
 .bench-stages .lab { font-size: .85rem; overflow-wrap: anywhere; }
@@ -367,8 +369,13 @@
   function draw() {
     const kernel = $("b-kernel").value, i = +$("b-version").value;
     $("b-note").textContent = (data.length === 1 ? `One release so far (${data[0].version}). The charts fill in as releases are benchmarked.` : `${data.length} releases, ${docs.length} documents.`)
-      + (data.some(e => !e.timing) && data.at(-1).timing ? ` Times up to ${data.findLast(e => !e.timing).version} include counters a normal run does not have, so they are too high and not compared with later ones.` : "")
-      + (worse.length ? ` ${data.at(-1).version} got worse than the version before: ${worse.join("; ")}.` : "");
+      + (data.some(e => !e.timing) && data.at(-1).timing ? ` Times up to ${data.findLast(e => !e.timing).version} include counters a normal run does not have, so they are too high and not compared with later ones.` : "");
+    if (worse.length) { // a list to unfold: the lines run to dozens
+      const box = html("details"), list = html("ul");
+      list.append(...worse.map(w => html("li", "", w)));
+      box.append(html("summary", "", `${data.at(-1).version} got worse than the version before in ${worse.length} ${worse.length === 1 ? "place" : "places"}`), list);
+      $("b-note").append(box);
+    }
     releases(kernel); cards(kernel, i); engines(i); phases(kernel); stages(kernel, i); charts(kernel); table(i); csv(i);
   }
   const last = data.at(-1);
@@ -508,7 +515,8 @@
           const at = pos(x), bar = html("i", `c-bar ${x >= 1 ? "us right" : "left"}`);
           bar.style.cssText = x >= 1 ? `left:${one}%;width:${at - one}%` : `left:${at}%;width:${one - at}%`;
           const v = html("span", "c-val", times(x));
-          v.style.cssText = x >= 1 ? `left:calc(${at}% + 4px)` : `right:calc(${100 - at}% + 4px)`;
+          // a slower one's number stands past the line: left of its bar it would reach into the names
+          v.style.left = `calc(${x >= 1 ? at : one}% + 4px)`;
           tr.append(bar, v);
           tipOn(tr, [`${caseLabel(c)}: ${speed(x)}`, `${toolName(tool)} ${seconds(b.wall.median)}, latexmk ${seconds(a.wall.median)}`, `output: ${sameText(b)}`, ...(b.note ? [`note: ${b.note}`] : [])]);
         } else {

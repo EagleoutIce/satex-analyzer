@@ -2069,8 +2069,9 @@ interface Stream {
     };
     // the engine and origin columns start hidden: the summary gets their room
     names.forEach((name, i) => toggle(name, saved[name] ?? !['engine', 'origin'].includes(name), (on: boolean) => { for (const row of table.rows) if (row.cells[i]) row.cells[i].hidden = !on; }));
-    // one line per row where that leaves every column in view, else the long cells wrap
-    toggle('wrap text', saved['wrap text'] ?? table.scrollWidth > scroll.clientWidth, (on: boolean) => table.classList.toggle('wrap', on));
+    // one line per row where that leaves every column in view and its long cells readable, else they wrap
+    const stub = () => [...table.querySelectorAll<HTMLElement>('td.fill')].some((td) => td.scrollWidth > td.clientWidth && td.clientWidth < 14 * 16);
+    toggle('wrap text', saved['wrap text'] ?? (table.scrollWidth > scroll.clientWidth || stub()), (on: boolean) => table.classList.toggle('wrap', on));
     menu.onclick = (e: Event) => e.stopPropagation();
     menu.onkeydown = (e: KeyboardEvent) => { if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus(); } else e.stopPropagation(); };
     document.addEventListener('click', (e) => { if (!menu.contains(e.target as Node)) menu.open = false; });

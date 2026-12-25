@@ -2503,7 +2503,7 @@ def main():
         side_html = markdown(nav).replace(f'href="@ROOT@{dst}"', f'href="@ROOT@{dst}" aria-current="page"').replace("@ROOT@", root) if side else ""
         values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html, **shell(root),
                   "class": kind or ("doc" if side else "home"), "date": built}
-        values["xmas"] = xmas if values["class"] == "home" else ""
+        values["xmas"] = " ".join(root + x for x in xmas.split()) if values["class"] == "home" else ""
         text = fill(template, values)
         (out / dst).parent.mkdir(parents=True, exist_ok=True)
         (out / dst).write_text(minify_html(text))
