@@ -2474,9 +2474,7 @@ impl Machine<'_> {
                         files.push(x.span.file);
                     }
                     // A character the calling file wrote in this call names the place.
-                    let written = self.file_call.is_some_and(|(_, call)| {
-                        call.file == x.span.file && (x.span.line, x.span.col) >= (call.line, call.col)
-                    });
+                    let written = crate::analysis::machine::written_by(self.file_call, x.span);
                     if x.span.line > 0 && (at.is_none() || written && !at_written) {
                         (at, at_written) = (Some(x.span), written);
                         if written {

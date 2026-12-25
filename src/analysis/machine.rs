@@ -1958,6 +1958,11 @@ pub(crate) enum Unit {
     Number,
 }
 
+/// Whether the call a file made at `call` wrote the token at `span`: it stands there or behind.
+pub(crate) fn written_by(call: Option<(Sym, Span)>, span: Span) -> bool {
+    call.is_some_and(|(_, call)| call.file == span.file && (span.line, span.col) >= (call.line, call.col))
+}
+
 /// The name a `\csname` has built so far ([`Machine::scan_csname_chars`]).
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NameAccum {
@@ -2036,8 +2041,7 @@ impl NameAccum {
         if !self.files.contains(&span.file) {
             self.files.push(span.file);
         }
-        let written =
-            file_call.is_some_and(|(_, call)| call.file == span.file && (span.line, span.col) >= (call.line, call.col));
+        let written = written_by(file_call, span);
         if span.line > 0 && (self.at.is_none() || written && !self.at_written) {
             (self.at, self.at_written) = (Some(span), written);
             if written {

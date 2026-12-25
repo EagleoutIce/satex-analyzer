@@ -3054,6 +3054,71 @@ fn a_replay_uses_a_read_text_where_it_stands_now() {
     }
 }
 
+/// Intuition: a name built from a text the call itself writes is that text's use, one built from a stored text is the
+/// use of the `\csname`. A replay for one never stands for the other. Bug class pinned: the characters were equal, so
+/// a replay named the use at the stored text or, the other way round, left out the use and the slot at the user's.
+#[test]
+fn a_replay_stands_for_tokens_that_count_as_its_runs_did() {
+    if !installed() {
+        return;
+    }
+    let defs = "\\def\\seven{7}\\expandafter\\def\\csname n@7\\endcsname{}\\def\\take#1{\\spin\\csname n@#1\\endcsname}\
+                \\def\\named{\\spin\\csname n@\\now\\endcsname}";
+    let (stored, own) = ("\\expandafter\\take\\seven", "\\take7");
+    let (kept, new) = ("\\let\\now\\seven\\named\\named", "\\def\\now{7}\\named\\named");
+    for uses in [
+        [stored, stored, own, own, stored, own].join("\n\n"),
+        [own, own, stored, stored, own, stored].join("\n\n"),
+        [kept, new, kept].join("\n\n"),
+    ] {
+        let (on, off) = memo_on_off(&spun(defs, &uses));
+        assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+        assert_eq!(first_difference(&said(&on), &said(&off)), None, "{uses}");
+    }
+}
+
+/// Intuition: what a package's macro defines while the package loads is the package's, and what it defines in the
+/// document is not: two sites. Bug class pinned: a replay in the document named the package's site, so the document's
+/// definition was missing.
+#[test]
+fn a_replay_defines_in_the_package_it_stands_in() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("replayed-in-package"));
+    let spin = "\\def\\spin{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step}";
+    std::fs::write(dir.join("own.sty"), format!("{COUNTING}{spin}\\def\\go{{\\spin\\def\\made{{1}}}}\n\\go\n\\go\n"))
+        .unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\n\\go\n\\go\n\\go\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    std::fs::write(&main, text).unwrap();
+    let (on, off) = memo_on_off_in(text, Some(&main), true);
+    assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+    assert_eq!(first_difference(&said(&on), &said(&off)), None);
+}
+
+/// Intuition: a macro that defines the name it is given defines it where that name stands: a site per place. Bug class
+/// pinned: a replay named the site of the recorded run's argument, so the definition at the call's was missing.
+#[test]
+fn a_replay_defines_a_name_where_its_argument_stands() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("replayed-definition"));
+    let spin = "\\def\\spin{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step}";
+    std::fs::write(dir.join("own.sty"), format!("{COUNTING}{spin}\\def\\give#1{{\\spin\\def#1{{1}}}}\n")).unwrap();
+    let uses = "\\give\\made\n".repeat(3);
+    let again = "\\def\\again{\\give\\made}\n\\again\n\\again\n";
+    let text = format!(
+        "\\documentclass{{article}}\n\\usepackage{{own}}\n\\begin{{document}}\n{uses}{again}\\end{{document}}\n"
+    );
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &text).unwrap();
+    let (on, off) = memo_on_off_in(&text, Some(&main), true);
+    assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+    assert_eq!(first_difference(&said(&on), &said(&off)), None);
+}
+
 /// Intuition: a build from nothing ends with its first run where that run left nothing to read, and reports that the
 /// file was not there. The build of an edit begins with the last build's files and must end alike. Bug class pinned:
 /// an edit that took `\begin{document}` away reran on the empty `.toc` its first run left, which no build from nothing
@@ -4923,8 +4988,10 @@ fn a_run_without_an_end_is_named_and_the_next_document_checked() {
     let (wrong, tally) = each_document(&Arc::new(corpus()), docs.to_vec(), bound, |doc, _, cfg| {
         let mut checked = opened(doc, "bound", cfg, (1, 0));
         checked.apply(&change(&doc.files, "typed", Class::Global, ("main.tex", "two", "too")));
-        while doc.id == "stuck" {
-            std::thread::park();
+        if doc.id == "stuck" {
+            loop {
+                std::thread::park();
+            }
         }
         (Vec::new(), Tally { steps: 1, ..Tally::default() })
     });

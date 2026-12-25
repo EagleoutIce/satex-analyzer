@@ -243,13 +243,21 @@ pub(crate) enum Use {
     Call(Option<Sym>, Sym, bool, u32),
 }
 
+/// The package and the environments ([`super::nest_id`]) a call is in: part of the site of what it defines.
+type Home = (Option<Sym>, u32);
+
 impl Use {
-    /// This use, met by a call in the environments `was`, as a call in `now` meets it. `None` where it was made in
-    /// others and the two differ: which ones it is made in there is not known.
-    fn under(self, was: u32, now: u32) -> Option<Use> {
+    /// This use, met by a call at home in `was`, as a call at home in `now` meets it. `None` where it was made in
+    /// another package or environment and the two differ: which one it is made in there is not known. `moved_to`: where
+    /// its tokens stand there, as a name handed over is defined where it stands.
+    fn under(self, was: Home, now: Home, moved_to: impl Fn(Span) -> Span) -> Option<Use> {
+        fn moved<T: PartialEq>(at: T, was: T, now: T) -> Option<T> {
+            if was == now { Some(at) } else { (at == was).then_some(now) }
+        }
         match self {
-            Use::Definition((.., nest)) if was != now && nest != was => None,
-            Use::Definition((at, name, package, _)) if was != now => Some(Use::Definition((at, name, package, now))),
+            Use::Definition((at, name, package, nest)) => {
+                Some(Use::Definition((moved_to(at), name, moved(package, was.0, now.0)?, moved(nest, was.1, now.1)?)))
+            }
             u => Some(u),
         }
     }
@@ -488,8 +496,9 @@ pub(crate) struct Memo {
     /// Each name it defined, with all it was left calling, and those its own text names: a replay leaves it so.
     #[serde(default)]
     calling: Rc<[Calling]>,
-    /// The environments its call was in ([`super::nest_id`]).
-    nest: u32,
+    home: Home,
+    /// What its arguments, its own text and the texts it read (by read, none left out) count as ([`Machine::sides`]).
+    sides: (u64, Rc<[(u32, u64)]>),
     /// The expl3 variables it passed in the user's files ([`crate::analysis::facts::Facts::vars`]):
     /// rows a run adds every time, so a replay adds them again.
     vars: Rc<[crate::analysis::facts::VarUse]>,
@@ -726,8 +735,8 @@ impl Memo {
     fn met_or_wrote(&self) -> Spots {
         let mut at: Vec<Span> = Vec::new();
         at.extend(self.uses.iter().filter_map(|(u, _)| match *u {
-            Use::Expansion(at, ..) | Use::Type(at, _) | Use::Slot(at, _) => Some(at),
-            Use::Definition(..) | Use::Call(..) => None,
+            Use::Expansion(at, ..) | Use::Type(at, _) | Use::Slot(at, _) | Use::Definition((at, ..)) => Some(at),
+            Use::Call(..) => None,
         }));
         self.writes.iter().for_each(|w| at.extend(spans_of(&w.1)));
         at.extend(self.rest.iter().flat_map(|r| r.1.iter()).chain(self.after()).map(|t| t.span));
@@ -937,7 +946,7 @@ fn same_tokens(a: &[Token], b: &[Token]) -> bool {
 
 /// Whether `e` meets the same sites as `n` where `n` ran ([`Use::under`]).
 fn uses_alike(e: &Memo, n: &Memo) -> bool {
-    let there = |u: Use| u.under(e.nest, n.nest);
+    let there = |u: Use| u.under(e.home, n.home, |at| at);
     e.uses.iter().zip(n.uses.iter()).all(|(a, b)| a.1 == b.1 && there(a.0) == Some(b.0))
 }
 
@@ -951,7 +960,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
     #[rustfmt::skip]
     let Memo {
         args: _, stand: _, end: _, ops: _, kinds: _, logged: _, told: _, uses: _, names: _, writes: _, opens: _,
-        boxes: _, breaks: _, texts: _, calling: _, nest: _, vars: _, rest: _, approximated: _, minted: _, carried: _,
+        boxes: _, breaks: _, texts: _, calling: _, home: _, sides: _, vars: _, rest: _, approximated: _, minted: _, carried: _,
         foreign: _, colors: _, edges: _, carried_spans: _, pinned: _, fixed: _, sites: _,
         // Widened: which run's value a read holds tells its steps ([`Memo::stood`]).
         reads: _, more: _, steps: _,
@@ -1004,6 +1013,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         && e.kinds == n.kinds
         && e.logged == n.logged
         && e.names == n.names
+        && e.sides == n.sides
         && e.breaks == n.breaks
         && e.args.iter().zip(n.args.iter()).all(|(a, b)| same_tokens(a, b))
         && uses_alike(e, n)
@@ -3131,6 +3141,10 @@ impl Machine<'_> {
         !self.memo_seen.insert(key)
     }
 
+    fn home(&self) -> Home {
+        (self.package(), self.nest())
+    }
+
     fn stand(&self) -> Stand {
         Stand { natural: Some(self.natural.shared()), ..self.stand_but_list() }
     }
@@ -3520,6 +3534,44 @@ impl Machine<'_> {
         self.memo_stats[MemoStat::Hits as usize] += 1;
         self.memos.use_variant(key, at);
         Some((memo, places.take()))
+    }
+
+    /// Which of the tokens at `spans` are the user's, and which the file's call wrote: what TeX read each as and the
+    /// name it is part of are noted at those alone. 0 where none is either.
+    fn sides(&self, spans: impl IntoIterator<Item = Span>) -> u64 {
+        use std::hash::BuildHasher;
+        let mut last = (crate::engine::tex::FileId::MAX, false);
+        let mut out = 0;
+        for (i, s) in spans.into_iter().enumerate().filter(|(_, s)| s.line > 0) {
+            if s.file != last.0 {
+                last = (
+                    s.file,
+                    match self.own_files.get(usize::from(s.file)) {
+                        Some(&known @ 1..) => known == 2,
+                        _ => self.project_file(s.file),
+                    },
+                );
+            }
+            let written = crate::analysis::machine::written_by(self.file_call, s);
+            if last.1 || written {
+                out = crate::engine::tex::NameHash.hash_one((out, i, last.1, written)) | 1;
+            }
+        }
+        out
+    }
+
+    /// Whether a call of `code` on `args` has the tokens `m`'s run had count as they did there ([`Self::sides`]).
+    fn sides_stand(&self, m: &Memo, code: &crate::engine::tex::MacroDef, args: &[Vec<Token>]) -> bool {
+        if m.sides.0 != self.sides(args.iter().flatten().chain(code.replacement_text.iter()).map(|t| t.span)) {
+            return false;
+        }
+        let mut sides = m.sides.1.iter().peekable();
+        (0..).zip(m.reads.iter()).all(|(i, (sym, _, was))| {
+            let had = sides.next_if(|s| s.0 == i).map_or(0, |s| s.1);
+            let (Some(was), Some(now)) = (was.as_deref(), self.env.peek(*sym)) else { return true };
+            // One text the call did not write is not written by a later one.
+            had == 0 && one_text(was, now) || had == self.sides(spans_of(now))
+        })
     }
 
     /// Whether a run that read `b` met something it could not know.
@@ -3947,6 +3999,10 @@ impl Machine<'_> {
                 (sym, value, b.map(|b| part_of(&self.env, sym, b, own.is_none(), &part)))
             })
             .collect();
+        let sides = (self.sides(rec.args.iter().flatten().chain(rec.code.replacement_text.iter()).map(|t| t.span)), {
+            let read = (0..).zip(&reads).filter_map(|(i, r)| Some((i, r.2.as_deref()?)));
+            read.map(|(i, b)| (i, self.sides(spans_of(b)))).filter(|r| r.1 != 0).collect()
+        });
         // The user's tokens it wrote: a replay writes them where they stand there ([`Memo::places`]),
         // so each came from an argument, its own text, which its key names ([`memo_key`]), or
         // a read. A run that wrote one from elsewhere is not kept.
@@ -4049,7 +4105,8 @@ impl Machine<'_> {
             told: (!said.is_empty() || !after.is_empty()).then(|| Rc::new(Told { said, after })),
             texts,
             calling: calling.into(),
-            nest: start.nest,
+            home: (start.occ.3, start.nest),
+            sides,
             uses,
             logged,
             args: rec.args.clone(),
@@ -4147,9 +4204,9 @@ impl Machine<'_> {
         }
         self.remake_sites(&memo.sites, &|at| moved.at(at), call);
         // Its uses at its arguments' tokens and in its environments are the replay's: so the records around it meet them.
-        let nest = self.nest();
+        let home = self.home();
         let uses: Rc<[(Use, u32)]> = match moved.lines {
-            0 if nest == memo.nest && !memo.uses.iter().any(|(u, _)| matches!(u, Use::Call(.., 1))) => {
+            0 if home == memo.home && !memo.uses.iter().any(|(u, _)| matches!(u, Use::Call(.., 1))) => {
                 memo.uses.clone()
             }
             _ => (memo.uses.iter())
@@ -4160,7 +4217,7 @@ impl Machine<'_> {
                         Use::Slot(at, p) => Use::Slot(moved.at(at), p),
                         Use::Call(_, name, seen, 1) => self.callee(name, seen),
                         // Found by `stands`.
-                        u => u.under(memo.nest, nest).unwrap_or(u),
+                        u => u.under(memo.home, home, |at| moved.at(at)).unwrap_or(u),
                     };
                     (here, n)
                 })
@@ -4436,7 +4493,7 @@ impl Machine<'_> {
         let env = &self.env;
         let closes = m.rest.as_ref().is_some_and(|r| r.0.is_some());
         let same = |a: &Token, b: &Token| a.tok == b.tok;
-        let holds: [&dyn Fn() -> bool; 7] = [
+        let holds: [&dyn Fn() -> bool; 8] = [
             &|| {
                 m.edges.fits(one)
                     && m.args.len() == args.len()
@@ -4473,10 +4530,11 @@ impl Machine<'_> {
                 }
                 m.stand.fits(stand, closes, m.end) && (m.ops.is_empty() || self.exact() && self.adds_no_tokens())
             },
+            &|| self.sides_stand(m, code, args),
             &|| m.places(env, args, code).map(|p| places.replace(p)).is_some(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
-                let (mut moved, nest) = (Moved::of(&m.args, args), self.nest());
+                let (mut moved, home) = (Moved::of(&m.args, args), self.home());
                 moved.read(&places.borrow());
                 m.sites.iter().all(|s| self.site_ready(s))
                     && m.rest.iter().flat_map(|r| r.2.iter()).filter_map(|c| c.2.as_ref()).all(|k| {
@@ -4488,7 +4546,7 @@ impl Machine<'_> {
                             self.met_fact(m, i, moved.at(at), name).is_some()
                                 || m.sites.iter().any(|s| (s.at, s.name) == (at, name))
                         }
-                        Use::Definition(_) => match u.under(m.nest, nest) {
+                        Use::Definition(_) => match u.under(m.home, home, |at| moved.at(at)) {
                             Some(Use::Definition(site)) => self.definition_sites.get(&site).is_some(),
                             _ => false,
                         },
