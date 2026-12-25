@@ -64,6 +64,9 @@ impl<'a> Machine<'a> {
         // other command may add atoms of unknown size.
         if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && self.natural.is_some() {
             let plain = match token.cs().or_else(|| self.active_cs(token)) {
+                // said and ignored: a `#` anywhere, an `&` with no alignment open (tex.web §§ 1045, 1128)
+                _ if self.category_of(token) == Some(Catcode::Param) => true,
+                _ if self.category_of(token) == Some(Catcode::Tab) => !self.env.in_alignment(),
                 Some(sym) => self.adds_no_atom(sym),
                 None => matches!(
                     self.category_of(token),

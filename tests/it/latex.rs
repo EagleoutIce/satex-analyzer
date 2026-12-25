@@ -5677,6 +5677,49 @@ fn implicit_braces_keep_a_formula_width() {
     assert!(body(&a, "C").ends_with("pt") && !body(&a, "C").contains('\u{2}'), "{}", body(&a, "C"));
 }
 
+/// Intuition: TeX says that a `#`, or an `&` outside an alignment, cannot stand in a formula, and goes on as if it did
+/// not (tex.web §§ 1045, 1128). So the formula is as wide as without it.
+/// Bug pinned: either one lost the size of the whole formula. In a diagram's cell every coordinate was then unknown,
+/// and one label on an arrow had pgfmath parse unknown numbers for minutes.
+#[test]
+fn a_character_no_formula_takes_keeps_its_width() {
+    if !installed() {
+        return;
+    }
+    let rows = ["AV", "A#V", "A\\hash V", "A&V", "A\\tab V"];
+    let set = |(i, row): (usize, &&str)| {
+        let name = char::from(b'A' + i as u8);
+        format!("\\setbox0\\hbox{{${row}$}}\\xdef\\{name}{{\\the\\wd0}}")
+    };
+    let sets: String = rows.iter().enumerate().map(set).collect();
+    let a = analyze(&format!(
+        "\\documentclass{{article}}\\begin{{document}}\\let\\hash=#\\let\\tab=&{sets}\\end{{document}}\n"
+    ));
+    // as pdfTeX prints it for each row
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(body(&a, &char::from(b'A' + i as u8).to_string()), "15.55557pt", "{row}");
+    }
+}
+
+/// Intuition: a diagram whose cells still hold the `#1` of a macro taken apart is typeset like one with letters there,
+/// so it takes about the same work, wherever it stands.
+/// Bug pinned: before `\begin{document}` it took over 100M steps, a minute and more, and held a test for hours.
+#[test]
+fn a_diagram_with_stray_parameters_costs_what_letters_do() {
+    if !installed() {
+        return;
+    }
+    let steps = |cells: [&str; 4]| {
+        let [a, b, c, d] = cells;
+        let source = format!(
+            "\\documentclass{{article}}\nx\n\\usepackage{{tikz-cd}}\n\\begin{{tikzcd}}\n  {a} \\arrow[r, \"f\"] \\arrow[d, \"g\"'] & {b} \\arrow[d, \"h\"] \\\\\n  {c} \\arrow[r, \"k\"'] & {d}\n\\end{{tikzcd}}\n"
+        );
+        analyze(&source).tex_steps()
+    };
+    let (letters, stray) = (steps(["A", "B", "C", "D"]), steps(["#1", "#2", "#3", "#4"]));
+    assert!(stray < letters + letters / 10, "{stray} steps, {letters} with letters");
+}
+
 /// A script with no nucleus gets an empty one (tex.web § 1176): a footnote
 /// mark's superscript keeps its width, the script's and `\scriptspace`.
 #[test]

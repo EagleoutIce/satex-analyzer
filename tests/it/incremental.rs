@@ -4,8 +4,12 @@
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Checkpoints, Machine};
 use satex::oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
+use satex::oracle::mutate::Corpus;
 use satex::oracle::session::{self, Checked, Session, Tally, at, first_difference, said};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 const MAIN: &str = r"\documentclass{article}
 \newcommand\greet[1]{Hello, #1!}
@@ -4590,8 +4594,103 @@ fn answers_do_not_tell_the_order_edges_were_added_in() {
     }
 }
 
+/// What a worker of [`each_document`] says.
+enum Said {
+    Begins(String),
+    Ends(Vec<String>, Tally),
+}
+
+/// [`each_document`] over part `k` of the corpus.
+fn each_of_part(k: usize, check: Check) -> (Vec<String>, Tally) {
+    let corpus = Arc::new(corpus());
+    let docs = crate::part(corpus.docs.iter().cloned(), k).collect();
+    // a cold cache has a run build kernels and packages first
+    each_document(&corpus, docs, crate::support::under_load(Duration::from_secs(60)), check)
+}
+
+/// `check` for each of `docs`: what was wrong, and what was counted. The documents run on a thread of their
+/// own, which names each run before it begins. A run without an end in `bound` is wrong by that name, its thread is
+/// told to stop, and the documents after it go on in another.
+fn each_document(corpus: &Arc<Corpus>, docs: Vec<Doc>, bound: Duration, check: Check) -> (Vec<String>, Tally) {
+    let (mut wrong, mut tally, mut next) = (Vec::new(), Tally::default(), 0);
+    while next < docs.len() {
+        let (say, heard) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = std::thread::spawn({
+            let (corpus, docs, stop) = (corpus.clone(), docs[next..].to_vec(), stop.clone());
+            move || {
+                let cfg = crate::support::config();
+                let begins = say.clone();
+                let begins = Box::new(move |run| drop(begins.send(Said::Begins(run))));
+                let work = || {
+                    for doc in docs {
+                        let (wrong, tally) = check(&doc, &corpus, &cfg);
+                        if say.send(Said::Ends(wrong, tally)).is_err() {
+                            return;
+                        }
+                    }
+                };
+                let stopped = Box::new(move || stop.load(Ordering::Relaxed));
+                session::telling(begins, || satex::analysis::probe::cancellable(stopped, work));
+            }
+        });
+        let mut run = String::new();
+        loop {
+            match heard.recv_timeout(bound) {
+                Ok(Said::Begins(name)) => run = name,
+                Ok(Said::Ends(w, t)) => {
+                    wrong.extend(w);
+                    tally += t;
+                    next += 1;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    stop.store(true, Ordering::Relaxed);
+                    wrong.push(format!("no end within {bound:?}: {run}"));
+                    next += 1;
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if worker.join().is_err() {
+                        wrong.push(format!("panicked: {run}"));
+                        next += 1;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    (wrong, tally)
+}
+
+/// How one document is checked: what was wrong, and what was counted.
+type Check = fn(&Doc, &Corpus, &satex::project::config::Config) -> (Vec<String>, Tally);
+
+/// Intuition: one run that never comes back must cost one document, not the whole test run, and say which edit it was.
+/// Bug pinned: a part of the mutants test ran for 99 minutes without a word, and with it every test after it.
+#[test]
+fn a_run_without_an_end_is_named_and_the_next_document_checked() {
+    if !installed() {
+        return;
+    }
+    let docs = ["stuck", "next"].map(|id| doc(id, &[("main.tex", "one two")]));
+    // the kernel is in the cache before the clock runs
+    drop(opened(&docs[1], "bound", &crate::support::config(), (1, 0)));
+    let bound = crate::support::under_load(Duration::from_secs(3));
+    let (wrong, tally) = each_document(&Arc::new(corpus()), docs.to_vec(), bound, |doc, _, cfg| {
+        let mut checked = opened(doc, "bound", cfg, (1, 0));
+        checked.apply(&change(&doc.files, "typed", Class::Global, ("main.tex", "two", "too")));
+        while doc.id == "stuck" {
+            std::thread::park();
+        }
+        (Vec::new(), Tally { steps: 1, ..Tally::default() })
+    });
+    assert_eq!(tally.steps, 1);
+    let [stuck] = &wrong[..] else { panic!("{wrong:?}") };
+    assert!(stuck.contains("stuck run afresh: typed@main.tex:1:5"), "{stuck}");
+}
+
 /// The mutants of `doc` the operators make, in document order, those of local effect first.
-fn mutants_of(doc: &Doc, base: &Analysis, corpus: &satex::oracle::mutate::Corpus) -> Vec<Mutant> {
+fn mutants_of(doc: &Doc, base: &Analysis, corpus: &Corpus) -> Vec<Mutant> {
     let base = satex::oracle::mutate::Base::new(doc, base);
     let mut skips = Default::default();
     let sites = corpus.ops.iter().flat_map(|op| satex::oracle::mutate::sites(&base, op, &mut skips));
@@ -4600,8 +4699,8 @@ fn mutants_of(doc: &Doc, base: &Analysis, corpus: &satex::oracle::mutate::Corpus
     all
 }
 
-fn corpus() -> satex::oracle::mutate::Corpus {
-    satex::oracle::mutate::Corpus::read(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the operators and the ledger")
+fn corpus() -> Corpus {
+    Corpus::read(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the operators and the ledger")
 }
 
 /// Intuition: what people do wrong to a document (the operators of `tests/mutants`) is one edit in an open editor, and
@@ -4612,19 +4711,17 @@ fn mutants_on_the_kept_state(k: usize) {
     if !installed() {
         return;
     }
-    let (corpus, (picked, fresh)) = (corpus(), shares());
-    let cfg = crate::support::config();
-    let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
-    for doc in crate::part(&corpus.docs, k) {
-        let mut checked = opened(doc, "one", &cfg, fresh);
+    let start = std::time::Instant::now();
+    let (wrong, tally) = each_of_part(k, |doc, corpus, cfg| {
+        let (picked, fresh) = shares();
+        let mut checked = opened(doc, "one", cfg, fresh);
         let base = checked.runner.analysis.clone();
-        for m in mutants_of(doc, &base, &corpus).iter().filter(|m| pick(picked.1, picked.0, &doc.id, m)) {
+        for m in mutants_of(doc, &base, corpus).iter().filter(|m| pick(picked.1, picked.0, &doc.id, m)) {
             checked.apply(m);
             checked.undo();
         }
-        wrong.extend(wrongs(doc, &checked, &cfg));
-        tally += checked.tally;
-    }
+        (wrongs(doc, &checked, cfg), checked.tally)
+    });
     conclude("edit and undo", &tally, start, &wrong);
 }
 parts!(a_mutant_on_the_kept_state_says_what_a_fresh_run_says => mutants_on_the_kept_state);
@@ -4640,17 +4737,16 @@ fn chains(k: usize) {
     if !installed() {
         return;
     }
-    let (corpus, (picked, fresh)) = (corpus(), shares());
-    let cfg = crate::support::config();
-    let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
-    for doc in crate::part(&corpus.docs, k) {
+    let start = std::time::Instant::now();
+    let (wrong, tally) = each_of_part(k, |doc, corpus, cfg| {
+        let (picked, fresh) = shares();
         let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
         if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
-            continue;
+            return Default::default();
         }
-        let mut checked = opened(doc, "chains", &cfg, fresh);
+        let mut checked = opened(doc, "chains", cfg, fresh);
         let base = checked.runner.analysis.clone();
-        let all = mutants_of(doc, &base, &corpus);
+        let all = mutants_of(doc, &base, corpus);
         // mutants whose places do not touch, in the order chosen
         let mut pile: Vec<Mutant> = Vec::new();
         for _ in 0..all.len().min(CHAIN * CHAIN) {
@@ -4707,9 +4803,8 @@ fn chains(k: usize) {
                 checked.fail(Kind::Incremental, format!("all taken back, not the clean document: {how}"));
             }
         }
-        wrong.extend(wrongs(doc, &checked, &cfg));
-        tally += checked.tally;
-    }
+        (wrongs(doc, &checked, cfg), checked.tally)
+    });
     conclude("chains", &tally, start, &wrong);
 }
 parts!(edits_in_any_order_say_what_a_fresh_run_says => chains);
@@ -4722,23 +4817,22 @@ fn typed(k: usize) {
     if !installed() {
         return;
     }
-    let (corpus, (picked, fresh)) = (corpus(), shares());
-    let cfg = crate::support::config();
     // stopped at once, at the next question, and later in the run or in the build's next one
     const ASKS: [u32; 4] = [0, 1, 7, 40];
-    let (mut wrong, mut tally, mut stopped, start) = (Vec::new(), Tally::default(), 0, std::time::Instant::now());
-    for doc in crate::part(&corpus.docs, k) {
+    let start = std::time::Instant::now();
+    let (wrong, tally) = each_of_part(k, |doc, corpus, cfg| {
+        let (picked, fresh) = shares();
         let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
         if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
-            continue;
+            return Default::default();
         }
-        let mut checked = opened(doc, "typed", &cfg, fresh);
+        let mut checked = opened(doc, "typed", cfg, fresh);
         let base = checked.runner.analysis.clone();
         let short = |m: &&Mutant| matches!(&m.edits[..], [e] if (2..=MOST_KEYS).contains(&e.new.chars().count()));
-        let all = mutants_of(doc, &base, &corpus);
+        let all = mutants_of(doc, &base, corpus);
         let all: Vec<&Mutant> = all.iter().filter(short).collect();
         if all.is_empty() {
-            continue;
+            return Default::default();
         }
         let m = all[rng.below(all.len())];
         let (whole, mut old) = (&m.edits[0], m.edits[0].old.clone());
@@ -4746,7 +4840,8 @@ fn typed(k: usize) {
         for end in ends {
             let key = Edit { old: old.clone(), new: whole.new[..end].to_string(), ..whole.clone() };
             if rng.below(2) == 0 {
-                stopped += usize::from(checked.runner.overtaken(&[key], ASKS[rng.below(ASKS.len())]));
+                let stopped = checked.runner.overtaken(&[key], ASKS[rng.below(ASKS.len())]);
+                checked.tally.overtaken += usize::from(stopped);
                 continue;
             }
             old = key.new.clone();
@@ -4757,10 +4852,9 @@ fn typed(k: usize) {
         }
         let last = checked.runner.said();
         checked.against_fresh(&last);
-        wrong.extend(wrongs(doc, &checked, &cfg));
-        tally += checked.tally;
-    }
-    println!("{stopped} runs overtaken");
+        (wrongs(doc, &checked, cfg), checked.tally)
+    });
+    println!("{} runs overtaken", tally.overtaken);
     conclude("typed", &tally, start, &wrong);
 }
 parts!(a_word_typed_and_overtaken_ends_as_a_fresh_run => typed);

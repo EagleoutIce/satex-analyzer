@@ -421,12 +421,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     start();
     let waiter = match resumed {
         Some((k, _)) => {
-            use std::os::unix::fs::OpenOptionsExt;
-            let cmd = std::fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(ctl.join(format!("cmd{k}")));
-            cmd.and_then(|mut c| c.write_all(b"resume\n")).ok()?;
+            say_to(&ctl.join(format!("cmd{k}")), "resume\n").ok()?;
             let (Rec::Pause(_, pid, ..), mut tell) = (&recs[pick?.0], ev.try_clone().ok()?) else { return None };
             let (pid, stop) = (*pid, stop.clone());
             // a holder killed while its run goes (out of memory) says nothing more: the pass ends
@@ -475,7 +470,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
                 ["P", k, _] => {
                     let recs = read_log(&log_path);
                     keep_pause(&recs, &ctl, k.parse().unwrap_or(0), p.dir, &mut memo);
-                    let _ = std::fs::write(ctl.join("go"), "go\n");
+                    let _ = say_to(&ctl.join("go"), "go\n");
                     thin(&recs, &ctl, p.holders, budget, own);
                 }
                 ["S", _, pid] => {
@@ -500,6 +495,15 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     thin(&read_log(&log_path), &ctl, p.holders, budget, 0);
     let status = std::os::unix::process::ExitStatusExt::from_raw(status?);
     Some(Ran { status, resumed: resumed.map(|(_, n)| (n + 1, total)) })
+}
+
+/// Writes `text` to the pipe `fifo`, whose reader opens it before it asks. One gone meanwhile is an error at once: a
+/// plain open waits for it for good.
+fn say_to(fifo: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut pipe = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo)?;
+    pipe.write_all(text.as_bytes())
 }
 
 /// Feeds what the engine writes to `term` from `from` on to `out`, until `done`.
@@ -565,3 +569,29 @@ pub fn wrap(args: &[String]) -> i32 {
 
 /// `satex`'s first argument for [`wrap`].
 pub const WRAP: &str = "--compile-snap";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intuition: the build tells the engine to go on through a pipe, and an engine can be killed at any time. Pins a
+    /// build that waited for a dead engine to open its end: `satex compile` hung for good.
+    #[test]
+    fn a_pipe_whose_reader_is_gone_is_an_error_at_once() {
+        let dir = std::env::temp_dir().join(format!("satex-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("go");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (tell, told) = std::sync::mpsc::channel();
+        let at = fifo.clone();
+        std::thread::spawn(move || tell.send(say_to(&at, "go\n").is_err()));
+        assert_eq!(told.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
+        // one that waits is told
+        let mut reader = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
+        say_to(&fifo, "go\n").unwrap();
+        let mut said = [0; 3];
+        std::io::Read::read_exact(&mut reader, &mut said).unwrap();
+        assert_eq!(&said, b"go\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

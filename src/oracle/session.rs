@@ -16,6 +16,26 @@ use crate::linter::{KEPT, Kept};
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
+thread_local! {
+    static HEAR: RefCell<Option<Box<dyn Fn(String)>>> = const { RefCell::new(None) };
+}
+
+/// `f`, with what each run of this thread is told to `hear` before it begins: a run without an end has its name out.
+pub fn telling<T>(hear: Box<dyn Fn(String)>, f: impl FnOnce() -> T) -> T {
+    HEAR.set(Some(hear));
+    let out = f();
+    HEAR.set(None);
+    out
+}
+
+fn tell(what: impl FnOnce() -> String) {
+    HEAR.with_borrow(|hear| {
+        if let Some(hear) = hear {
+            hear(what());
+        }
+    });
+}
+
 /// Where `span` stands: file, line and column.
 pub fn at(analysis: &Analysis, span: Span) -> String {
     format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
@@ -160,6 +180,7 @@ pub struct Session<'c> {
 impl<'c> Session<'c> {
     /// `doc` written to `dir` and opened.
     pub fn open(doc: &Doc, dir: &Path, cfg: &'c Config) -> std::io::Result<Session<'c>> {
+        tell(|| format!("{} opened", doc.id));
         write(dir, &doc.files)?;
         let mut checkpoints = Checkpoints::new(cfg);
         let main = dir.join(&doc.main);
@@ -241,6 +262,7 @@ impl<'c> Session<'c> {
     /// The build of the texts after `edits`, stopped for a newer text at its `asks`-th question whether it is stale:
     /// whether it was. The texts stay, the next step is that newer text.
     pub fn overtaken(&mut self, edits: &[Edit], asks: u32) -> bool {
+        tell(|| format!("overtaken at question {asks}: {edits:?}"));
         let files = apply(self.now(), edits);
         let mut checkpoints = std::mem::replace(&mut self.checkpoints, Checkpoints::new(self.cfg));
         let asked = Cell::new(0);
@@ -308,6 +330,8 @@ pub struct Tally {
     pub fresh: usize,
     /// Steps that met the last run's state past the edit.
     pub met: usize,
+    /// Runs stopped for a newer text.
+    pub overtaken: usize,
     /// Steps run, and those full runs take.
     pub ran: (u64, u64),
 }
@@ -315,6 +339,7 @@ pub struct Tally {
 impl std::ops::AddAssign for Tally {
     fn add_assign(&mut self, o: Tally) {
         (self.steps, self.fresh, self.met) = (self.steps + o.steps, self.fresh + o.fresh, self.met + o.met);
+        self.overtaken += o.overtaken;
         self.ran = (self.ran.0 + o.ran.0, self.ran.1 + o.ran.1);
     }
 }
@@ -353,6 +378,12 @@ impl<R: Runner> Checked<R> {
         self.edit(&m.edits)
     }
 
+    /// Names the run that begins: what stands applied, `next` on top.
+    fn tell(&self, how: &str, next: Option<&Mutant>) {
+        let steps = self.chain.iter().map(|(m, _)| m).chain(next).map(|m| format!("{} {:?}", m.place(""), m.edits));
+        tell(|| format!("{} {how}: {}", self.doc, steps.collect::<Vec<_>>().join(" then ")));
+    }
+
     pub fn fail(&mut self, kind: Kind, what: String) {
         let chain = self.chain.iter().map(|(m, _)| m.clone()).collect();
         self.failures.push(Failure { doc: self.doc.clone(), chain, kind, what });
@@ -368,6 +399,7 @@ impl<R: Runner> Checked<R> {
 
     /// A step says what a fresh run of the same texts says: whether it was asked.
     pub fn against_fresh(&mut self, step: &Step) -> Step {
+        self.tell("run afresh", None);
         let fresh = self.runner.fresh();
         self.tally.fresh += 1;
         if let Some(how) = differs(step, &fresh) {
@@ -440,6 +472,7 @@ impl<R: Runner> Runner for Checked<R> {
         let m = told.unwrap_or_else(|| unnamed("edit", edits, &Files::new(), Class::Global));
         let here = Some((m.file.clone(), m.line));
         let again = std::mem::replace(&mut self.place, here.clone()) == here;
+        self.tell("edited", Some(&m));
         let step = self.runner.edit(edits);
         let picked = self.picked(&m);
         self.past.push(m.clone());
@@ -450,6 +483,7 @@ impl<R: Runner> Runner for Checked<R> {
     }
 
     fn undo(&mut self) -> Step {
+        self.tell("taken back", None);
         let step = self.runner.undo();
         let was = self.before().clone();
         if let Some(how) = differs(&step, &was) {
@@ -473,24 +507,50 @@ impl<R: Runner> Runner for Checked<R> {
 
 /// Whether `chain`, applied to a newly opened document, ends otherwise than a fresh run, and how.
 pub fn replay(doc: &Doc, files: &Files, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<String> {
+    replayed(doc, files, chain, dir, cfg)?.0
+}
+
+/// [`replay`], with the steps the fresh run took. `None` where a budget cut a run: the cut need not fall alike.
+fn replayed(doc: &Doc, files: &Files, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<(Option<String>, u64)> {
     let _ = std::fs::remove_dir_all(dir);
     let mut session = Session::open(&Doc { files: files.clone(), ..doc.clone() }, dir, cfg).ok()?;
     let mut last = None;
     for m in chain {
+        if session.last().exhausted {
+            return None;
+        }
+        tell(|| format!("{} reduced: {files:?} with {:?}", doc.id, m.edits));
         last = Some(session.edit(&m.edits));
     }
-    differs(&last?, &session.fresh())
+    let (last, analysis) = (last?, session.last());
+    if analysis.exhausted {
+        return None;
+    }
+    Some((differs(&last, &session.fresh()), analysis.tex_steps()))
 }
+
+/// Steps [`reduced`] takes about at most, a try counted as runs of the whole document: per edit, the opening and the
+/// fresh one. A document of 26M steps held a test for hours.
+const REDUCING: u64 = 1_000_000_000;
+
+/// How many times the steps of the whole document a part of it may take: a part that lost a brace may loop.
+const RUNAWAY: u64 = 4;
 
 /// The smallest document and chain found that still end otherwise than a fresh run, as text to paste into a test.
 /// `None` where the chain alone does not repeat it.
 pub fn reduced(doc: &Doc, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<String> {
-    let fails = |files: &Files, chain: &[Mutant]| replay(doc, files, chain, dir, cfg).is_some();
-    if !fails(&doc.files, chain) {
-        return None;
-    }
+    let (how, steps) = replayed(doc, &doc.files, chain, dir, cfg)?;
+    how?;
+    let mut cfg = cfg.clone();
+    cfg.limits.steps = cfg.limits.steps.min(steps.saturating_mul(RUNAWAY));
+    let left = Cell::new(REDUCING);
+    let fails = |files: &Files, chain: &[Mutant]| {
+        let Some(less) = left.get().checked_sub(steps.saturating_mul(chain.len() as u64 + 2)) else { return false };
+        left.set(less);
+        replay(doc, files, chain, dir, &cfg).is_some()
+    };
     let (files, chain) = super::shrink::smallest(&doc.files, chain, &fails);
-    let how = replay(doc, &files, &chain, dir, cfg).unwrap_or_default();
+    let how = replay(doc, &files, &chain, dir, &cfg).unwrap_or_default();
     let texts: String = files.iter().map(|(name, text)| format!("--- {name}\n{text}")).collect();
     let edits: String = chain.iter().flat_map(|m| &m.edits).map(|e| format!("{e:?}\n")).collect();
     Some(format!("{texts}--- edits\n{edits}--- {how}"))
