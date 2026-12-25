@@ -4271,11 +4271,6 @@ impl Machine<'_> {
     }
 }
 
-thread_local! {
-    static SHAPINGS: std::cell::RefCell<crate::fixed::HashMap<String, Option<Rc<crate::engine::native::Shaping>>>> = std::cell::RefCell::default();
-    static NAMED_FACES: std::cell::RefCell<crate::fixed::HashMap<String, Vec<Rc<crate::engine::native::Shaping>>>> = std::cell::RefCell::default();
-}
-
 impl Machine<'_> {
     /// The shaping model of a native font loaded by file name, `None` where its sizes are not followed.
     pub(crate) fn native_shaping(&mut self, font: u32) -> Option<Rc<crate::engine::native::Shaping>> {
@@ -4293,9 +4288,9 @@ impl Machine<'_> {
         let name = self.font_name(font)?;
         let heights =
             engine != crate::project::config::Engine::XeTeX || self.int_parameter("XeTeXuseglyphmetrics")? > 0;
-        let key = format!("{}|{name}|{engine:?}|{heights}", self.base().display());
-        if let Some(found) = SHAPINGS.with(|s| s.borrow().get(&key).cloned()) {
-            return found;
+        let key = (name.clone(), heights);
+        if let Some(found) = self.scratch.shapings.get(&key) {
+            return found.clone();
         }
         let map = self.native_file(&name);
         let (file, features) = match name.trim_matches('"').strip_prefix("name:") {
@@ -4309,7 +4304,7 @@ impl Machine<'_> {
             .filter(|m| !m.graphite || !file.contains("/GR"))
             .zip(features)
             .and_then(|(m, f)| self.shaping(m, f, engine == crate::project::config::Engine::LuaTeX, heights));
-        SHAPINGS.with(|s| s.borrow_mut().insert(key, shaping.clone()));
+        self.scratch.shapings.insert(key, shaping.clone());
         shaping
     }
 
@@ -4336,10 +4331,9 @@ impl Machine<'_> {
         }
         let Some(name) = self.font_name(font) else { return Vec::new() };
         let Some(spec) = name.trim_matches('"').strip_prefix("name:") else { return Vec::new() };
-        let roots = self.resolver_mut().distribution().roots.clone();
-        let key = format!("{roots:?}|{spec}");
-        if let Some(found) = NAMED_FACES.with(|s| s.borrow().get(&key).cloned()) {
-            return found;
+        let key = spec.to_string();
+        if let Some(found) = self.scratch.named_faces.get(&key) {
+            return found.clone();
         }
         let features = spec.split_once(':').map_or("", |(_, features)| features);
         let files = self.named_font_files(&name);
@@ -4347,7 +4341,7 @@ impl Machine<'_> {
             .map(|file| crate::engine::otf::load(file).and_then(|map| self.shaping(map, features, true, true)))
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default();
-        NAMED_FACES.with(|s| s.borrow_mut().insert(key, faces.clone()));
+        self.scratch.named_faces.insert(key, faces.clone());
         faces
     }
 }

@@ -297,6 +297,8 @@ fn named(dir: &Path, path: &str) -> String {
 /// What a run says, with its findings and the files beside the document it looked for.
 fn step(dir: &Path, analysis: &Analysis, rows: &[Record], checkpoints: &Checkpoints) -> Step {
     let mut lines = said(analysis);
+    // How many steps TeX takes is counted, not run, where a run took a part of an earlier one.
+    lines.retain(|l| !l.starts_with("steps|"));
     lines.push(page(analysis));
     lines.extend(rows.iter().map(|r| format!("finding|{}", serde_json::Value::Object(r.clone()))));
     let looked = checkpoints.looked();
@@ -442,7 +444,9 @@ impl<R: Runner> Checked<R> {
             wrong.push(format!("went on at line {from}, past the first changed line {at}"));
         }
         if let (Some(full), Some((file, from))) = (full, &w.resumed) {
-            let to = w.met.as_ref().filter(|(f, _)| f == file).map_or(u32::MAX, |(_, line)| *line);
+            // Past a stretch it only skipped, the run took the lines to the end itself.
+            let met = w.met.as_ref().filter(|(f, _)| f == file && w.skipped == 0);
+            let to = met.map_or(u32::MAX, |(_, line)| *line);
             // in another file than it met: the lines of both count, which the run of one file bounds
             let between = |f: &String, line: u32| f != file || (*from..=to).contains(&line);
             let most: u64 = full.iter().filter(|((f, line), _)| between(f, *line)).map(|(_, n)| n).sum();

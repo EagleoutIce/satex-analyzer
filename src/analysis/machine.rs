@@ -2682,6 +2682,12 @@ pub(crate) struct Scratch {
     /// The font name text the last lookup read, and its `tfm` entry: a font's characters read the
     /// same name value again and again.
     pub(crate) tfm_last: Option<(Rc<[crate::engine::tex::Token]>, Option<FoundFont>)>,
+    /// The shaping of each native font set this run, by name and whether its glyphs' heights count, and of the faces one
+    /// of which a `name:` font opens. A run's own: its log takes the files they were read from (`tex-text.map`).
+    #[serde(skip)]
+    pub(crate) shapings: HashMap<(String, bool), Option<Rc<crate::engine::native::Shaping>>>,
+    #[serde(skip)]
+    pub(crate) named_faces: HashMap<String, Vec<Rc<crate::engine::native::Shaping>>>,
     /// The last letterspaced metrics made: (file's, amount, spaced).
     pub(crate) tfm_spaced:
         Option<(Rc<crate::engine::tfm::Metrics>, crate::engine::value::Scaled, Rc<crate::engine::tfm::Metrics>)>,

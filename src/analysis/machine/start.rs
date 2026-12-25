@@ -1875,6 +1875,8 @@ impl<'a> Machine<'a> {
         // The facts whole: a list left out here said `\today` undefined that only this run expanded.
         let (state, env, limits) = (self.save_path(), self.env.clone(), self.out.limits.clone());
         let kept = (self.out.facts.clone(), self.tex_errors);
+        // A served load would leave what its recording logged here.
+        let log = self.package_capture.as_ref().map(|rec| rec.log.clone());
         // All that name a fact by its place in the list.
         let texts = self.scratch.site_texts.clone();
         let sites = (self.definition_sites.clone(), self.expansion_sites.clone(), self.cond_sites.clone());
@@ -1885,6 +1887,9 @@ impl<'a> Machine<'a> {
         (self.env, self.out.limits) = (env, limits);
         (self.env.touched, self.env.kind_touched) = touched;
         (self.out.facts, self.tex_errors) = kept;
+        if let (Some(rec), Some(log)) = (&mut self.package_capture, log) {
+            rec.log.back_to(log);
+        }
         self.scratch.site_texts = texts;
         (self.definition_sites, self.expansion_sites, self.cond_sites) = sites;
         out

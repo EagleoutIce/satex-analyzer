@@ -354,7 +354,8 @@ impl<'a> Passed<'a> {
             let read = before && reread(&m.out, &mut input, &mut drive, log, source, &mut holds, &edited).is_ok();
             read.then(|| Checkpoint { machine: Rc::new(Machine { input, ..Machine::clone(m) }), drive, ..c.clone() })
         };
-        let stale = self.states.iter().filter_map(stands).collect();
+        // No read of the run that may meet them: one more of an open file, and no state in it would hold.
+        let stale = crate::project::overlay::aside(|| self.states.iter().filter_map(stands).collect());
         Prior { stale, log: log.to_vec(), runs: self.runs.clone(), ..Prior::default() }
     }
 
@@ -2506,23 +2507,8 @@ impl<'a> Checkpoints<'a> {
         // states compare with the last run's where it may rejoin it, and its kept effects of the run
         // before (`limits.call_memo_carry`) mean what they meant. A rerun of the same text meets
         // nothing, and numbers as a run from the start does.
-        // Per file of the last run's, whether the build writes it.
-        let built: Vec<bool> = self.end.as_ref().map_or_else(Vec::new, |end| {
-            end.out.files.iter().map(|f| end.out.build_file(Path::new(&f.path))).collect()
-        });
-        let loose = |f: FileId| built.get(usize::from(f)).is_some_and(|b| *b);
-        if let Some(end) = self.end.as_ref().filter(|_| self.meet) {
-            // An edit whose lines stand one for one numbers what the last run made as that run did, so it meets its
-            // states where a table of its own (a label, a file written) grew before.
-            let lines = change.as_ref().filter(|c| self.cfg.cache.rejoin && c.hi.0 == c.hi.1).and_then(|c| {
-                let of = |f: &super::FileInfo| c.path.as_deref().is_some_and(|p| Path::new(&f.path) == p);
-                let file = match c.path {
-                    Some(_) => end.out.files.iter().position(of)? as FileId,
-                    None => end.out.main_file,
-                };
-                Some((file, c.lo, c.hi.0))
-            });
-            m.out.graph.goes_on(&end.out.graph, loose, lines);
+        if self.meet {
+            self.goes_on(&mut m, change.as_ref().filter(|c| c.hi.0 == c.hi.1));
         }
         let carry = self.memo_carry.take().filter(|_| !self.meet);
         let like_last = change.is_some() || !self.meet;
@@ -2571,7 +2557,7 @@ impl<'a> Checkpoints<'a> {
         // The most a rejoin can skip lies between the last run's states ahead.
         let worth = old.first().map_or(0, |c| skippable(&old, c.at)) >= self.least;
         if let Some(end) = self.end.as_ref().filter(|e| !self.meet && self.cfg.cache.rejoin && worth && read(e)) {
-            let (had, seeded) = (m.out.graph.len(), m.out.graph.seed(&end.out.graph, loose, None));
+            let (had, seeded) = (m.out.graph.len(), m.out.graph.seed(&end.out.graph, built(end), None));
             self.seeded += u32::from(seeded.is_ok());
             numbered_alike = seeded.is_ok();
             if self.cfg.verbose >= 2 {
@@ -2795,6 +2781,22 @@ impl<'a> Checkpoints<'a> {
         analysis
     }
 
+    /// `m` goes on from a state of the last run and numbers the vertices that run made as it did. `change`: lines that
+    /// stand one for one for the last text's, so it meets that run's states where a table of its own (a label, a file
+    /// written) grew before.
+    fn goes_on(&self, m: &mut Machine, change: Option<&Change>) {
+        let Some(end) = &self.end else { return };
+        let lines = change.filter(|_| self.cfg.cache.rejoin).and_then(|c| {
+            let of = |f: &super::FileInfo| c.path.as_deref().is_some_and(|p| Path::new(&f.path) == p);
+            let file = match c.path {
+                Some(_) => end.out.files.iter().position(of)? as FileId,
+                None => end.out.main_file,
+            };
+            Some((file, c.lo, c.hi.0))
+        });
+        m.out.graph.goes_on(&end.out.graph, built(end), lines);
+    }
+
     /// What was edited since the last run, when that is one file whose old text is known.
     fn change(&self, source: &str) -> Option<Change> {
         let main = (!self.source.is_empty() && self.source != source)
@@ -2867,6 +2869,16 @@ impl<'a> Checkpoints<'a> {
             return false;
         }
         let mut m = Machine::clone(&last.machine);
+        // Its states are the last run's, numbered as that run numbers what it makes from here on.
+        self.goes_on(&mut m, Some(change));
+        if let Some(end) = &self.end {
+            if end.out.interner.holds(&m.out.interner) {
+                m.out.interner = end.out.interner.clone();
+            }
+            if let Some(lists) = m.kp.grown(&end.kp, self.cfg.limits.list_items) {
+                m.kp = lists;
+            }
+        }
         let id = m.out.main_file;
         let at = change.path.clone().unwrap_or_else(|| PathBuf::from(&m.out.files[usize::from(id)].path));
         m.input = input;
@@ -3187,6 +3199,12 @@ fn reread(
         *mouth = Rc::new(read.map_err(|line| Some((paths[usize::from(file)].clone(), line)))?);
     }
     Ok(())
+}
+
+/// Whether the build writes a file of the run that ended in `end`.
+fn built(end: &Machine) -> impl Fn(FileId) -> bool + use<> {
+    let built: Vec<bool> = end.out.files.iter().map(|f| end.out.build_file(Path::new(&f.path))).collect();
+    move |f| built.get(usize::from(f)).is_some_and(|b| *b)
 }
 
 /// The first line `now` differs from `was` on, `None` when they are the same.

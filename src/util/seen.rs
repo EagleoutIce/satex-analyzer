@@ -40,13 +40,15 @@ pub const CALLS: Parts = 1 << 21;
 pub const GROUPS: Parts = 1 << 22;
 /// The errors raised, and what the run says of itself.
 pub const DIAGNOSTICS: Parts = 1 << 23;
+/// Which names each load read and wrote: served from a cache, a load notes others than read.
+pub const FOOTPRINTS: Parts = 1 << 24;
 /// No part, but what no later run is alike in: an answer the run keeps from another ask, whose reads that ask noted, or
 /// one a limit cut.
 pub const OPEN: Parts = 1 << 31;
 
 /// The names of the parts, for `-vv`.
 pub fn names(parts: Parts) -> String {
-    const WORDS: [&str; 24] = [
+    const WORDS: [&str; 25] = [
         "text",
         "spaces",
         "lines",
@@ -71,6 +73,7 @@ pub fn names(parts: Parts) -> String {
         "calls",
         "groups",
         "diagnostics",
+        "footprints",
     ];
     let words = WORDS.iter().enumerate().filter(|(i, _)| parts >> i & 1 == 1).map(|(_, name)| *name);
     let open = (parts & OPEN != 0).then_some("an answer no run is sure of");

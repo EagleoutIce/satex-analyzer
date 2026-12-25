@@ -52,8 +52,8 @@ impl Analysis {
                 && self.preamble.as_ref().map(|p| &p.1) == preamble.as_ref().map(|p| &p.1)
                 && bound(self.kernel.as_deref(), kernel.as_deref()), "bindings before the document"),
             ((&f.loads, &f.vars, &f.shapes) == (loads, vars, shapes), "loads"),
-            ((&f.touched, f.job_ended, &f.written_files, &f.absent, &f.found, &f.unread, &f.raw_read)
-                == (touched, *job_ended, written_files, absent, found, unread, raw_read), "files met"),
+            ((f.job_ended, &f.written_files, &f.absent, &f.found, &f.unread, &f.raw_read)
+                == (*job_ended, written_files, absent, found, unread, raw_read), "files met"),
             ((&f.items, &f.label_counters) == (items, label_counters), "labels"),
             ((&f.colors, &f.color_uses, &f.color_stack) == (colors, color_uses, color_stack), "colors"),
         ];
@@ -88,6 +88,7 @@ impl Analysis {
             (self.steps == prior.steps && self.call_memo[2] == prior.call_memo[2], STEPS),
             (self.written_runs == *written_runs, BUILD),
             (f.defs == *defs, DEFINITIONS),
+            (f.touched == *touched, FOOTPRINTS),
             ((&self.calls, &self.observed) == (calls, observed), CALLS),
             ((&f.letters, &f.groups, &f.paragraph_enders, &f.conditionals) == (letters, groups, paragraph_enders, conditionals), GROUPS),
             ((&f.diagnostics, &f.skips, &f.raised) == (diagnostics, skips, raised), DIAGNOSTICS),

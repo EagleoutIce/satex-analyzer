@@ -969,7 +969,7 @@ pub struct Facts {
     /// What each package or class file read and wrote while it was loaded, in the order they ended
     /// ([`crate::analysis::footprint`]). A file loaded inside another has its own row, before it.
     #[serde(default)]
-    pub touched: Vec<(crate::engine::tex::FileId, crate::engine::env::Touched)>,
+    pub touched: Seen<Vec<(crate::engine::tex::FileId, crate::engine::env::Touched)>, { seen::FOOTPRINTS }>,
     /// The run's last path ran `\end` (tex.web § 1054), not off the end of its input.
     #[serde(default)]
     pub job_ended: bool,

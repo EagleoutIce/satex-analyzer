@@ -1136,6 +1136,12 @@ impl Log {
         self.defined_at.entry((fact.name, fact.span)).or_default().push(self.definitions.len());
         self.definitions.push((fact, relative));
     }
+
+    /// The log as it was, past work of satex's own ([`Machine::aside`]): what that work read still counts.
+    pub(super) fn back_to(&mut self, was: Self) {
+        let now = std::mem::replace(self, was);
+        (self.opened, self.written, self.spoiled) = (now.opened, now.written, now.spoiled);
+    }
 }
 
 /// Initial state of a load; reads are compared against it.
