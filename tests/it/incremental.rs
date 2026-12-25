@@ -3119,6 +3119,27 @@ fn a_replay_defines_a_name_where_its_argument_stands() {
     assert_eq!(first_difference(&said(&on), &said(&off)), None);
 }
 
+/// Intuition: how many steps TeX took to a number it cannot know is no part of what a message says. Bug class pinned:
+/// a message named the number by its steps, so runs that came to it otherwise (a package read, a package served) said
+/// it differently (`\c@figure=\count` of figures-floats/tagged-gallery).
+#[test]
+fn a_message_with_an_unknown_number_says_the_same_after_more_steps() {
+    if !installed() {
+        return;
+    }
+    let messages = |before: &str| -> Vec<String> {
+        let text = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n{before}\\message{{got \\number\\pdfuniformdeviate 90}}\n\\end{{document}}\n"
+        );
+        let facts = Machine::analyze(&text, None, &crate::support::config()).facts;
+        let kept = facts.occurrences.iter().map(|o| o.key.to_string()).filter(|key| key.starts_with("got "));
+        kept.collect()
+    };
+    let said = messages("");
+    assert!(said.len() == 1 && said[0].contains("unknown digits"), "one message of an unknown number: {said:?}");
+    assert_eq!(messages("\\relax\\relax"), said);
+}
+
 /// Intuition: a build from nothing ends with its first run where that run left nothing to read, and reports that the
 /// file was not there. The build of an edit begins with the last build's files and must end alike. Bug class pinned:
 /// an edit that took `\begin{document}` away reran on the empty `.toc` its first run left, which no build from nothing

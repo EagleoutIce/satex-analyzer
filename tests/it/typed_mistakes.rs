@@ -99,14 +99,15 @@ fn text_before_the_first_item_is_an_error_at_the_item() {
 }
 
 /// `\sec` is `\mathop{…}` in latex.ltx: in text TeX inserts `$` before it (tex.web § 1046),
-/// "Missing $ inserted", once, at the call. Pinned: library math was never checked against the mode.
+/// "Missing $ inserted", at the call. Pinned: library math was never checked against the mode. TeX's second one, at
+/// the paragraph's end, only closes the formula the first opened: one mistake is said once, at its cause.
 #[test]
 fn a_math_operator_in_text_is_missing_its_dollar() {
     if !installed() {
         return;
     }
     let doc = "\\documentclass{article}\n\\begin{document}\n\\sec{Start}\n\\end{document}\n";
-    assert_eq!(error_lines(doc), [3, 4]);
+    assert_eq!(error_lines(doc), [3]);
 }
 
 /// A footnote's text goes to an insert, away from the paragraph: a period

@@ -3,12 +3,15 @@
 \lstloadlanguages{Python,C}
 \lstdefinestyle{base}{basicstyle=\ttfamily\small,columns=fullflexible}
 \lstdefinestyle{c-style}{style=base,language=C,morekeywords={uint8_t}}
+%^ may overfull-line
 \lstMakeShortInline[style=c-style]"
+%^ may overfull-line
 \newcommand{\field}[1]{\textsf{#1}}
 \begin{document}
 \section{Data layout}
 The header holds "uint8_t flags;" and "char name[16]; /* x_y */" in that order.
 Both fields are described in the table below.
+%^ may overfull-line
 
 \begin{tabular}{ll}
   \field{flags} & "if (f & 0x01) { g(); }" \\

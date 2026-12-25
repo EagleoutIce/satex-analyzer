@@ -43,6 +43,12 @@ fn indexed(analysis: &Analysis) {
 /// The items offered after `typed`, on a line of its own at the body's end, and whether more would come.
 fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
     indexed(analysis);
+    offers_now(analysis, path, text, typed, after)
+}
+
+/// [`offers`], once the index is there: a sweep asks thousands of times, and each time [`indexed`] lists every name
+/// installed.
+fn offers_now(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
     let cut = text.rfind("\\end{document}").unwrap();
     let doc = Text::new(format!("{}{typed}{after}\n{}", &text[..cut], &text[cut..]));
     let line = text[..cut].matches('\n').count() as u32;
@@ -251,9 +257,10 @@ fn sweep(name: &str, share: Share) {
     let (mut asked, mut spent) = (0u32, std::time::Duration::ZERO);
     let mut bad: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut probing = std::time::Duration::ZERO;
+    indexed(&analysis);
     let mut ask = |typed: &str, after: &str| {
         let t = std::time::Instant::now();
-        let found = offers(&analysis, &path, &text, typed, after);
+        let found = offers_now(&analysis, &path, &text, typed, after);
         spent += t.elapsed();
         asked += 1;
         found
@@ -343,7 +350,7 @@ fn inside(
         let count = declared(n).max(probed(analysis, n).unwrap_or(0));
         let braced = (0..=count).map(|k| (format!("\\{n}{}{{", "{}".repeat(k)), "}", format!("{{{k}")));
         for (typed, close, place) in braced.chain([(format!("\\{n}["), "]", "[".to_string())]) {
-            let (items, _) = offers(analysis, path, text, &typed, close);
+            let (items, _) = offers_now(analysis, path, text, &typed, close);
             let kinds: BTreeSet<String> = items.iter().map(kind).collect();
             if !kinds.is_empty() {
                 let past = if place == format!("{{{count}") { " past its arguments" } else { "" };
