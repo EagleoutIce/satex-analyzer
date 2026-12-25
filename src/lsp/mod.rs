@@ -2581,7 +2581,7 @@ impl Engine {
                     caret.and_then(|(uri, line)| Some((engine.docs.get(uri)?.path.display().to_string(), line)));
                 handlers::warm(&analysis, caret.as_ref().map(|(path, line)| (path.as_str(), *line)));
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
-                crate::queries::query::probe_common(&analysis);
+                crate::queries::query::probe_offered(&analysis, true);
                 // the page's first key may need the whole index: read while it is quiet, not at the start
                 if engine.inbox.is_none() && crate::linter::shared::exports_ready(&analysis) {
                     drop(crate::linter::shared::exports(&analysis));
@@ -3249,7 +3249,10 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                             crate::util::progress::because("the arguments of an offer", || {
                                 let load = |p| plugins::ensure_package(analysis, text, &path, p, "").ok().flatten();
                                 let load = package.as_deref().filter(|_| loads).and_then(load);
-                                (handlers::insertion(analysis, bare, package.as_deref()), load)
+                                let sources = crate::linter::fix::Sources::default();
+                                sources.open(&path, text.body());
+                                let unread = crate::linter::shared::unread(analysis, &sources);
+                                (handlers::insertion(analysis, bare, package.as_deref(), &unread), load)
                             })
                         })
                     })

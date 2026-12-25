@@ -132,7 +132,7 @@ fn what_follows_every_run_calls_nothing_on_trial() {
     let before = asked(&analysis);
     satex::queries::query::scope_named(&analysis, None, false, |_| true);
     assert_eq!(asked(&analysis), before, "the rows of the names in force");
-    satex::queries::query::probe_common(&analysis);
+    satex::queries::query::probe_offered(&analysis, false);
     assert!(asked(&analysis) > before, "a listing asks them");
 }
 

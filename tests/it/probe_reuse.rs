@@ -139,11 +139,11 @@ fn an_answer_does_not_hang_on_the_questions_before() {
     }
     let cfg = crate::support::config();
     let run = Machine::analyze(source, None, &cfg);
-    let inside = probe::probe_inside(&run.clone(), sym(&run, "needs")).expect("an answer");
+    let inside = probe::takes(&run.clone(), sym(&run, "needs")).expect("an answer");
     assert_eq!(inside.spec.items.len(), 1, "inside `ctx` it takes an argument: {inside:?}");
     type Question = fn(&Analysis) -> String;
     let questions: [(&str, Question); 5] = [
-        ("inside", |a| format!("{:?}", probe::probe_inside(a, sym(a, "needs")))),
+        ("inside", |a| format!("{:?}", probe::takes(a, sym(a, "needs")))),
         ("at the end", |a| format!("{:?}", probe::probe(a, sym(a, "needs"), State::End))),
         ("spoils", |a| format!("{:?}", faults(a, &["spoils"]))),
         ("needs", |a| format!("{:?}", faults(a, &["needs"]))),

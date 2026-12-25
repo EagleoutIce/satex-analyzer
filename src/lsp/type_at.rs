@@ -209,8 +209,7 @@ fn reads(analysis: &Analysis, p: &Place) -> bool {
         return true;
     }
     let Some(sym) = analysis.interner.lookup(name) else { return true };
-    let meaning = analysis.env.meaning(sym);
-    let items = crate::queries::query::call_bounds(analysis, sym, meaning.as_macro().map(|m| &**m), true);
+    let items = crate::queries::query::call_items(analysis, sym, true);
     let Some(items) = items else { return true };
     // an item no bracket shows (a delimited text, a keyword, a character tested for) leaves the count open
     let open = |i: &A| matches!(i, A::Until(_) | A::Quantity(_) | A::Keyword { .. } | A::Literal(_) | A::TokenFlag(_));

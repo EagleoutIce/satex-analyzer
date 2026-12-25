@@ -385,6 +385,30 @@ The [types page](types.md#all-types) lists each type with an example.
 - **Wrappers** inherit the types of arguments they hand on whole.
 - **Use.** Types order what an editor offers. They add no narrowing to the run: the scanners already read into the [value domains](#values).
 
+## What a call reads
+
+What a command takes has one source: a call on trial. A sandbox copy of the machine runs the command on probe text and watches what is read (`analysis/probe.rs`, `takes`). A list, a hover, an insertion and the shipped index repeat that answer. A definition's parameter text or declared arguments never answer alone.
+
+| answer | meaning | what a caller does |
+|---|---|---|
+| not known yet | no trial ran for the name | writes the name alone, never "takes nothing". Asking for the name runs the trial at once |
+| open | the trial could not say | as above |
+| lower bound (`…`) | the items read before a budget cut the call, or before all ten offered groups were read | shows them with `…`, counts them as the least |
+| whole | every item, and the first character the main loop took itself | writes the call |
+
+The rules are TeX's own.
+
+- A character a parameter text took is read, whatever the macro does with it later (tex.web § 391). The main loop meeting it again after a lookahead does not end the call there.
+- An `\errmessage` before the first character was read makes the rest the recovery's reading. `\caption` outside a float gobbles one group. Such a call is refused. The trial is repeated at `\begin{document}`, at the document's start and inside the environments that share the command's rarest code.
+- A conditional takes its test: tokens, numbers and a relation (§§ 501-509). The trial ends where the test does, so the text of the arms is no argument.
+- A control sequence that a macro's own parameter took may stand in braces (`\newcommand{\x}`). One a primitive reads straight may not (`\let`).
+- A call cut by `limits.probe_steps` keeps the whole groups it had read as a lower bound.
+- A group whose text a scanner read as a number, dimension or glue is offered as one from then on (`{1}`, `{1pt}`). What TeX reads after "Missing number" is its recovery's reading.
+- A group at the place where a command awaits its math field is that command's, though the main loop reads it (§ 1151). `\sqrt` takes one.
+- Parameter texts that took every group offered show a call that wants more than a trial offers. Its answer is open.
+
+An answer is kept with the names its trials read and holds while they are bound alike. An idle server works out every offered name, the most typed first. `satex query explain` works out the names it is asked for, and `satex query scope` the most typed ones. The site build asks the same trials for `exports.tsv`, with the kernel's names under each class (`~caption#om`).
+
 ## Files written in the run
 
 `satex` writes nothing to disk. A run's written files live per path in `Outputs` ([`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)).

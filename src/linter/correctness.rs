@@ -2635,7 +2635,7 @@ fn expl3_signature_mismatch(report: &mut Report) {
         // Probing costs a run per item: a library's functions are judged by
         // the calls the run saw.
         let (mandatory, other) = if def.span.file == analysis.main_file {
-            let Some(spec) = crate::queries::query::signature(analysis, def.name, mac) else { continue };
+            let Some(spec) = crate::queries::query::signature(analysis, def.name) else { continue };
             let mandatory = spec.items.iter().filter(|i| matches!(i, crate::engine::tex::ArgType::Mandatory)).count();
             (mandatory, spec.items.len() - mandatory)
         } else {

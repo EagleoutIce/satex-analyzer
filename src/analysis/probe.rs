@@ -228,12 +228,21 @@ pub struct Probed {
     /// An environment's reading ended at a grab of its body up to `\end` (`\collect@@body`, xparse `+b`):
     /// the items are `\begin` reads, the body is none of them.
     pub body: bool,
+    /// The items a primitive reads straight from the call, by place: no braces may hold them (`\let`). One a macro's
+    /// own parameter took may stand in a group (`\newcommand{\x}`).
+    pub bare: Vec<usize>,
 }
 
 impl Probed {
-    /// Whether the call raised an error alone before it read an argument: it says nothing of what the command takes.
+    /// Whether the call raised an error before it read anything: what it read after is the recovery's, and says
+    /// nothing of what the command takes (`\caption` outside a float gobbles one group).
     pub fn refused(&self) -> bool {
-        self.error.is_some() && (!self.complete || self.spec.items.is_empty())
+        self.error.is_some()
+    }
+
+    /// The items where they are all a call reads.
+    pub fn whole(self) -> Option<Vec<ArgType>> {
+        (self.complete && !self.refused()).then_some(self.spec.items)
     }
 }
 
@@ -291,6 +300,17 @@ pub struct Watch {
     /// Reached inside a list the command opened (a box), not the main loop's group.
     pub boxed: bool,
     pub exhausted: bool,
+    /// One past the last probe character a parameter text took (tex.web § 391): read, whatever its macro does with
+    /// it. The main loop meets it only given back.
+    pub(crate) taken: usize,
+    /// How deep in a math field the command took the main loop reads (tex.web § 1151 `scan_math`).
+    pub(crate) operand: Option<i32>,
+    /// Probe characters read when the budget cut the run: a lower bound.
+    pub read: usize,
+    /// The first error came before a probe character was read: what is read after it is the recovery's.
+    pub early: bool,
+    /// The run ended where the probed conditional's test did: what it read are tokens, never a group.
+    pub(crate) tested: bool,
     /// Tokens the sandbox read up to the end of this run.
     pub steps: u64,
     pub error: Option<String>,
@@ -318,6 +338,11 @@ impl Watch {
             reached: None,
             boxed: false,
             exhausted: false,
+            taken: 0,
+            operand: None,
+            read: 0,
+            early: false,
+            tested: false,
             steps: 0,
             error: None,
             raised: Vec::new(),
@@ -353,6 +378,9 @@ impl Watch {
 
     pub(crate) fn bound(&mut self, mac: Sym, arguments: &[Vec<Token>], delimited: &[bool]) {
         self.calls += 1;
+        let here = |t: &&Token| t.span.file == self.file;
+        let last = arguments.iter().flatten().filter(here).map(|t| t.span.col as usize).max();
+        self.taken = self.taken.max(last.unwrap_or(0));
         for (param, argument) in arguments.iter().enumerate() {
             if delimited.get(param).copied().unwrap_or(false) {
                 self.delimited.extend(
@@ -389,7 +417,7 @@ impl Watch {
 pub enum State {
     /// The end of the run.
     End,
-    /// Its end, inside an environment that takes the call ([`probe_inside`]).
+    /// Its end, inside an environment that takes the call ([`takes`]).
     Inside,
     /// `\begin{document}`.
     Preamble,
@@ -399,11 +427,6 @@ pub enum State {
 
 /// What is known of `sym` at `at` without a run: an answer kept, or that there is none to ask for.
 fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
-    // A conditional reads a test, then skips text (tex.web §§ 494-500):
-    // what it skips is no argument (a `\newif` switch is `\iffalse`).
-    if matches!(analysis.env.meaning(sym).prim(), Some(crate::engine::builtins::Primitive::If(_))) {
-        return Some(None);
-    }
     // A name of the document's own is none yet at a state before its definition: that says nothing of it.
     let env = match at {
         State::Preamble => analysis.preamble.as_ref().map(|state| &state.0),
@@ -499,7 +522,7 @@ pub fn carry_ends(old: &Analysis, new: &Analysis) {
         return;
     }
     let Some(standing) = Standing::between(old, new) else { return };
-    let differs: crate::fixed::HashSet<u32> = new.env.differing(&old.env).into_iter().collect();
+    let differs: crate::fixed::HashSet<u32> = new.env.bound_otherwise(&old.env).into_iter().collect();
     let undefined = |name: &String| new.interner.lookup(name).is_none_or(|s| new.env.peek(s.0).is_none());
     standing.hand(old, new, |at, reads| {
         at == State::End && reads.is_some_and(|r| differs.is_disjoint(&r.syms) && r.made.iter().all(undefined))
@@ -572,10 +595,11 @@ pub(crate) fn earlier(ask: impl FnMut(State) -> Option<Probed>) -> Option<Probed
     read.reduce(|a, b| if b.spec.items.len() > a.spec.items.len() { b } else { a })
 }
 
-/// [`probe`] at the run's end. For a command that raises an error alone before reading its arguments, the one at a
-/// state before it ([`EARLIER`]), else (`\caption` outside a float) the first complete probe inside an environment whose
-/// code shares the rarest part of its reach. Kept beside the bare one, whose answer a later question gets as before.
-pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
+/// What a call of `sym` reads: the one routine every caller asks, worked out now. [`probe`] at the run's end. For a
+/// command that raises an error before reading anything, the one at a state before it ([`EARLIER`]), else (`\caption`
+/// outside a float) the first complete probe inside an environment whose code shares the rarest part of its reach.
+/// Kept beside the bare one, whose answer a later question gets as before.
+pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     if let Some(found) = known(analysis, sym, State::Inside) {
         return found;
     }
@@ -588,18 +612,40 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     }
     let cfg = sandbox_config(&analysis.settings);
     let base = Base::of(&cfg, analysis, State::Inside);
-    let inside = |env| Prober::new(&base, sym, Some(env)).derive().filter(|p| p.complete);
+    let inside = |env| Prober::new(&base, sym, Some(env)).derive().filter(|p| p.complete && !p.refused());
     // where the document calls it first, then the closest by code
     let tried = || called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
     let (found, files) = logged(|| tried().take(analysis.settings.limits.probe_contexts).find_map(inside));
+    // nowhere to call it: the refusal is the answer
+    let found = found.or(bare);
     // which environment answers is the document's to say, not the names'
     remember(&analysis.probes, &cfg, (sym, State::Inside), Kept { found: found.clone(), reads: None, files });
     found
 }
 
-/// What [`probe_inside`] found for `sym` when it was asked.
-pub(crate) fn found_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
-    known(analysis, sym, State::Inside).flatten()
+/// [`takes`] as far as it is worked out, with no run: `None` while it is not known yet, which is never "takes
+/// nothing".
+pub fn taken(analysis: &Analysis, sym: Sym) -> Option<Option<Probed>> {
+    if let Some(found) = known(analysis, sym, State::Inside) {
+        return Some(found);
+    }
+    let bare = known(analysis, sym, State::End)?;
+    if !bare.as_ref().is_some_and(Probed::refused) {
+        return Some(bare);
+    }
+    let before: Option<Vec<_>> = EARLIER.into_iter().map(|at| known(analysis, sym, at)).collect();
+    earlier(|at| before.as_ref()?[EARLIER.iter().position(|e| *e == at)?].clone()).map(Some)
+}
+
+/// [`takes`] of each of `syms` in turn, for answers nobody waits for: a pause between two, where a request is served
+/// or newer work takes over ([`abandonable`]). What is worked out stays.
+pub fn work_out(analysis: &Analysis, syms: impl IntoIterator<Item = Sym>) {
+    for sym in syms {
+        if taken(analysis, sym).is_none() {
+            takes(analysis, sym);
+        }
+        crate::util::progress::pause();
+    }
 }
 
 /// The innermost environments the document's calls of `sym` stand in: each call's place inside its file's `\begin`/`\end` pairs.
@@ -629,13 +675,15 @@ fn called_in(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
 /// Environments whose code sets up what `sym` reads: names their reach defines (`\@float` defines `\@captype`)
 /// or calls `sym`'s reach expands, weighted by how few environments reach them, so common machinery (`\@ifnextchar`) counts little.
 fn rare_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
+    // and the names a reach's texts name without calling them (`\ifx\@captype\@undefined`, `\def\@captype`)
+    let named = |reach: &crate::fixed::HashSet<Sym>| -> Vec<Sym> {
+        (reach.iter())
+            .filter_map(|&m| analysis.env.meaning(m).as_macro().cloned())
+            .flat_map(|m| m.replacement_text.iter().filter_map(|t| t.cs()).collect::<Vec<_>>())
+            .collect()
+    };
     let mut reach = closure(analysis, sym);
-    // and the names its macros' texts name without calling them (`\ifx\@captype\@undefined`)
-    let named: Vec<Sym> = (reach.iter())
-        .filter_map(|&m| analysis.env.meaning(m).as_macro().cloned())
-        .flat_map(|m| m.replacement_text.iter().filter_map(|t| t.cs()).collect::<Vec<_>>())
-        .collect();
-    reach.extend(named);
+    reach.extend(named(&reach));
     // the names each macro defines while it expands (`via`)
     let mut defines: crate::fixed::HashMap<Sym, Vec<Sym>> = crate::fixed::HashMap::default();
     for def in &analysis.facts.defs {
@@ -649,6 +697,8 @@ fn rare_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
             let mut c = closure(analysis, env);
             let made: Vec<Sym> = c.iter().filter_map(|m| defines.get(m)).flatten().copied().collect();
             c.extend(made);
+            // an environment no run entered defines nothing on record: its texts say what it would
+            c.extend(named(&c));
             (env, c.intersection(&reach).copied().collect())
         })
         .collect();
@@ -1096,19 +1146,24 @@ struct Prober<'b, 'c> {
     sym: Sym,
     /// An environment to really `\begin` in the sandbox before probing `sym`: what `sym` takes and raises inside it.
     context: Option<Sym>,
-    /// Runs already made, by probe text.
+    /// Runs already made, by probe text: those a budget cut too.
     seen: std::cell::RefCell<crate::fixed::HashMap<String, Option<Rc<Watch>>>>,
     spent: Spent,
     /// The reading ended at a body grab ([`Probed::body`]).
     body: std::cell::Cell<bool>,
+    /// The bare call's first error came before it read anything ([`Watch::early`]).
+    early: std::cell::Cell<bool>,
+    /// [`Probed::bare`].
+    bare: std::cell::RefCell<Vec<usize>>,
     reads: std::cell::RefCell<Reads>,
 }
 
 impl<'b, 'c> Prober<'b, 'c> {
     /// Finds what `sym` takes in copies of `base`, inside `context` if given.
     fn new(base: &'b Base<'c>, sym: Sym, context: Option<Sym>) -> Self {
-        let (seen, body, reads) = Default::default();
-        Prober { base, analysis: base.analysis, sym, context, seen, spent: Spent::of(base.cfg), body, reads }
+        let (seen, body, early, bare, reads) = Default::default();
+        let spent = Spent::of(base.cfg);
+        Prober { base, analysis: base.analysis, sym, context, seen, spent, body, early, bare, reads }
     }
 
     /// What `sym` takes, with what that was read from.
@@ -1152,18 +1207,28 @@ impl<'b, 'c> Prober<'b, 'c> {
                         self.reads.borrow_mut().add(self.analysis, &machine);
                         Some(watch)
                     })
-                    .filter(|watch| !watch.exhausted)
                     .map(Rc::new);
                 self.seen.borrow_mut().insert(text.clone(), watch.clone());
                 watch?
             }
         };
+        if watch.exhausted {
+            return None;
+        }
         let consumed = watch.reached.unwrap_or(text.len());
         // An argument a parameter text wanted delimited, and did not get,
         // was not read (tex.web § 398).
         let consumed = watch.demand.as_ref().map_or(consumed, |d| consumed.min(d.at));
         // Stopped inside the prefix: the command handed what it was offered to the main loop (a box's contents).
         Some((consumed.saturating_sub(prefix.len()), watch))
+    }
+
+    /// Whole groups the plain call from `prefix` on had read when its budget cut it: its arguments at least
+    /// (tex.web § 391 reads them before the body runs).
+    fn cut(&self, prefix: &str) -> usize {
+        let text = format!("{prefix}{}{}", ARG.repeat(TAIL), self.closer().unwrap_or_default());
+        let read = self.seen.borrow().get(&text).cloned().flatten().filter(|w| w.exhausted).map_or(0, |w| w.read);
+        read.saturating_sub(prefix.len()) / ARG.len()
     }
 
     /// `\end{name}` where `sym` opens environment `name` (macros `\name` and `\endname`): offered after the arguments,
@@ -1180,11 +1245,12 @@ impl<'b, 'c> Prober<'b, 'c> {
         if items.is_empty() && !complete {
             return None;
         }
-        // An error is the command's own answer only when it takes nothing:
+        // An error is the command's own answer only when it takes nothing or came before it read:
         // one raised on the way through its arguments is about them.
-        let error = error.filter(|_| items.is_empty());
+        let error = error.filter(|_| items.is_empty() || self.early.get());
         let raw = raw_of(&items);
-        Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get() })
+        let bare = self.bare.take();
+        Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get(), bare })
     }
 
     /// Items from `prefix` on, after `items` found before it; `bare` is where an optional argument is left out.
@@ -1241,11 +1307,38 @@ impl<'b, 'c> Prober<'b, 'c> {
                 continue;
             }
             let Some((base, plain)) = self.run(&prefix, "") else {
+                items.extend(std::iter::repeat_n(ArgType::Mandatory, self.cut(&prefix)));
                 complete = false;
                 break;
             };
             if prefix.is_empty() {
                 error = plain.error.as_deref().and_then(|e| e.lines().next()).map(|e| e.trim().to_string());
+            }
+            // Parameter texts took every group offered (`\@slowromancap` reads to an `@`): the call wants more than
+            // a trial offers, and what it took is a lower bound.
+            let offered = prefix.len() + ARG.len() * TAIL;
+            if plain.reached.is_none()
+                && plain.demand.is_none()
+                && plain.taken + 1 >= offered
+                && self.closer().is_none()
+            {
+                complete = false;
+                break;
+            }
+            // the call given all found so far decides: one that asked for other input first raised its error for that
+            if branch {
+                self.early.set(plain.early);
+            }
+            // what a conditional's test read and no scanner took: a token each (tex.web §§ 506, 507)
+            if plain.tested
+                && base > 0
+                && plain.demand.is_none()
+                && !plain.scanned.iter().any(|(p, _)| *p == prefix.len())
+            {
+                items.push(ArgType::Quantity(TOKEN.to_string()));
+                prefix.push_str(sample(TOKEN));
+                prefix.push(' ');
+                continue;
             }
             // An empty text up to a `{` found earlier is an item already taken.
             let demand =
@@ -1445,6 +1538,9 @@ impl<'b, 'c> Prober<'b, 'c> {
                     "cs" if self.run(&prefix, &spelled).is_some_and(|(_, w)| w.switch) => SWITCH.to_string(),
                     _ => kind,
                 };
+                if branch && kind == "cs" && plain.scanned.iter().any(|(p, k)| *p == at && k == "cs") {
+                    self.bare.borrow_mut().push(items.len());
+                }
                 found = Some((ArgType::Quantity(kind), spelled));
             }
             if let Some((item, text)) = found {
@@ -1500,8 +1596,14 @@ impl<'b, 'c> Prober<'b, 'c> {
                 }
                 None => {}
             }
+            // A group whose text was scanned as a quantity holds one from here on: what TeX reads after "Missing
+            // number" is its recovery's, not the command's (`\def\a#1{\ifnum#1>0 \a{…}\fi}` never ends on an `X`).
+            let typed = plain.scanned.iter().find(|(p, k)| *p == at + 1 && VALUES.contains(&k.as_str()));
+            match typed {
+                Some((_, kind)) => prefix.push_str(&format!("{{{}}}", sample(kind))),
+                None => prefix.push_str(ARG),
+            }
             items.push(ArgType::Mandatory);
-            prefix.push_str(ARG);
             star_seen = false;
         }
         (items, complete, error, forms)
@@ -1515,7 +1617,15 @@ fn wants_cs(w: &Watch, at: usize) -> bool {
 }
 
 /// What `Machine::probe_scans` calls the quantities it reads.
-const QUANTITIES: [&str; 6] = ["number", "dimen", "glue", "mudimen", "muglue", "cs"];
+const QUANTITIES: [&str; 8] = ["number", "dimen", "glue", "mudimen", "muglue", "cs", RELATION, TOKEN];
+
+/// Those of [`QUANTITIES`] a group may hold as its text.
+const VALUES: [&str; 5] = ["number", "dimen", "glue", "mudimen", "muglue"];
+
+/// The `<`, `=` or `>` of a test (tex.web § 503).
+pub const RELATION: &str = "relation";
+/// One token a conditional's test reads (§§ 506, 507).
+pub const TOKEN: &str = "token";
 
 /// The control sequence a `\newif` reads, as its signature writes it.
 pub const SWITCH: &str = "\\if⟨name⟩";
@@ -1526,6 +1636,8 @@ fn sample(kind: &str) -> &'static str {
         "number" => "1",
         "mudimen" | "muglue" => "1mu",
         "cs" | SWITCH => "\\ifP",
+        RELATION => "=",
+        TOKEN => "\\relax",
         _ => "1pt",
     }
 }

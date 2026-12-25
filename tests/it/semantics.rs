@@ -460,7 +460,7 @@ fn csname_builds_a_control_sequence() {
 fn newcommand_signature_survives() {
     let analysis = analyze_kernel(r"\newcommand{\qcite}[2][see]{#1:#2}");
     let definition = definition(&analysis, "qcite").expect("qcite");
-    let spec = query::signature(&analysis, definition.name, definition.mac.as_ref().unwrap()).expect("signature");
+    let spec = query::signature(&analysis, definition.name).expect("signature");
     assert_eq!(spec.raw, "O{see}m");
 }
 
@@ -471,7 +471,7 @@ fn document_command_signature_is_parsed() {
     }
     let analysis = analyze_kernel(r"\NewDocumentCommand\qx{s O{d} m}{#3}");
     let definition = definition(&analysis, "qx").expect("qx");
-    let spec = query::signature(&analysis, definition.name, definition.mac.as_ref().unwrap()).expect("signature");
+    let spec = query::signature(&analysis, definition.name).expect("signature");
     assert_eq!(spec.items.len(), 3);
 }
 
@@ -824,7 +824,7 @@ fn document_commands_take_the_full_argument_specification() {
     // pdflatex refuses `!` before a leading optional argument.
     let analysis = analyze_kernel(r"\NewDocumentCommand\qx{s o >{\TrimSpaces}m +m}{#4}");
     let definition = definition(&analysis, "qx").expect("qx");
-    let spec = query::signature(&analysis, definition.name, definition.mac.as_ref().unwrap()).expect("signature");
+    let spec = query::signature(&analysis, definition.name).expect("signature");
     assert_eq!(spec.items.len(), 4);
 }
 
@@ -836,6 +836,51 @@ fn sliced(analysis: &Analysis, names: &[&str], forward: bool) -> Vec<String> {
         .into_iter()
         .map(|record| record["name"].as_str().unwrap_or_default().to_string())
         .collect()
+}
+
+/// For each line holding a call of `\show`, the lines of the calls it depends on for what they made.
+fn made_for_show(source: &str) -> Vec<(u32, Vec<u32>)> {
+    use satex::analysis::graph::{EdgeKind, VertexTag};
+    let analysis = analyze(source);
+    let graph = &analysis.graph;
+    let shows = graph.vertices.iter().enumerate().filter(|(_, v)| {
+        v.tag == VertexTag::MacroCall && analysis.interner.name(v.name) == "show" && v.span.file == analysis.main_file
+    });
+    let made = |i: usize| {
+        let out = graph.outgoing(satex::engine::env::NodeId(i as u32)).iter();
+        let mut lines: Vec<u32> = out
+            .filter(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL))
+            .filter_map(|(to, _)| graph.vertex(*to))
+            .filter(|v| v.tag == VertexTag::MacroCall)
+            .map(|v| v.span.line)
+            .collect();
+        lines.sort_unstable();
+        lines
+    };
+    shows.map(|(i, v)| (v.span.line, made(i))).collect()
+}
+
+/// Intuition: a group's end gives a name back what it had (tex.web § 282), so a call after the group depends on the
+/// call that made that, not on the one in the group. Both ran one body, so one definition site stands for both. A
+/// global definition outlives the group (§ 283), and a call on an undecided arm leaves both.
+/// Bug pinned: the graph kept one maker for each site, the last call that ran it, so every `\begin{table}` hung on
+/// the `\section` before it, whose group had set the font sizes, and a slice held the whole document.
+#[test]
+fn a_group_gives_back_who_made_a_definition() {
+    let start = "\\def\\set#1{#1\\def\\x{s}}\\def\\show{\\x}\n\\set\\relax\n";
+    let after = |text: &str| made_for_show(&format!("{start}{text}\n\\show\n")).pop().expect("a last call");
+    assert_eq!(after("{\\set\\relax\\show}"), (4, vec![2]), "a local definition ends with its group");
+    assert_eq!(after("\\begingroup{\\set\\relax}\\set\\relax\\endgroup"), (4, vec![2]), "in any depth");
+    assert_eq!(after("{\\set\\global}"), (4, vec![3]), "a global one outlives it");
+    assert_eq!(after("\\set\\relax"), (4, vec![3]), "with no group the last call made it");
+    let undecided = after("\\ifnum\\pdfuniformdeviate2=0 \\set\\relax\\fi");
+    assert_eq!(undecided, (4, vec![2, 3]), "either call may have made it");
+    // Often enough that calls are replayed, not run: each reads what stands where it stands.
+    let pair = "{\\set\\relax\\show}\n\\show\n";
+    let many = made_for_show(&format!("{start}{}", pair.repeat(6)));
+    let outside: Vec<_> = many.iter().filter(|(line, _)| line % 2 == 0).collect();
+    assert_eq!(outside.len(), 6);
+    assert!(outside.iter().all(|(_, made)| *made == [2]), "{many:?}");
 }
 
 #[test]
@@ -874,11 +919,17 @@ fn a_conditional_without_an_else_keeps_the_earlier_definition() {
     assert!(names.contains(&"\\ifnum".to_string()), "got {names:?}");
 }
 
+/// Intuition: `\ref` depends on its label, not the label on its `\ref`, so a backward slice starts at the declaration
+/// and a forward one holds the reference too. Bug pinned: backwards, every `\ref` was part of the criterion and kept
+/// the text around it.
 #[test]
 fn a_label_key_can_be_a_slicing_criterion() {
     let analysis = analyze_kernel("\\section{Intro}\n\\label{fig:one}\nSee \\ref{fig:one}.\n");
-    let names = sliced(&analysis, &["fig:one"], false);
-    assert_eq!(names.iter().filter(|n| *n == "fig:one").count(), 2, "label and reference: {names:?}");
+    let holds = |forward| {
+        let names = sliced(&analysis, &["fig:one"], forward);
+        ["\\label", "\\ref"].map(|call| names.iter().any(|n| n == call))
+    };
+    assert_eq!((holds(false), holds(true)[1]), ([true, false], true), "the label, then its reference too");
 }
 
 #[test]
@@ -3803,10 +3854,9 @@ fn scope_cards_say_what_a_name_does_and_name_its_arguments() {
         let r = row(name);
         let usage = r["usage"].as_str().expect("a usage");
         assert!(usage.starts_with(name), "{name}: {usage}");
-        // every argument named: no `{1}`, `[2]`
-        let args: String =
-            usage[name.len()..].split('⟨').map(|p| p.split_once('⟩').map_or(p, |(_, after)| after)).collect();
-        assert!(!args.chars().any(|c| c.is_ascii_digit()), "{name}: {usage}");
+        // every argument named: no `{1}`, `[2]`; a default is no name (`[⟨arg1⟩ = 0]`)
+        let bare = |p: &str| p.starts_with(|c: char| c.is_ascii_digit());
+        assert!(!usage[name.len()..].split(['{', '[']).any(bare), "{name}: {usage}");
         if let Some(does) = r.get("does").and_then(|d| d.as_str()) {
             assert!(
                 does.starts_with(|c: char| c.is_uppercase() || c == '`') && does.ends_with('.'),

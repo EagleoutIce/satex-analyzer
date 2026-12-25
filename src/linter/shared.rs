@@ -1385,11 +1385,14 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
     })
 }
 
+/// A name, its file, arguments, loads, and the package it is a part of with those that replace it ([`export_names`]).
+pub type Exported = (String, String, Option<String>, usize, [String; 2]);
+
 /// The names a document can write, each with the file to load for it
-/// ([`crate::caches::exports::Exports::names`]), the arguments that file's text gives it
+/// ([`crate::caches::exports::Exports::names`]), the arguments the shipped index has for it
 /// ([`crate::caches::exports::Exports::arguments`]), how many files load it, and the package it is a part of and those
 /// that replace it, comma-separated: `satex query exports`, which the site build ships.
-pub fn export_names(analysis: &Analysis) -> Vec<(String, String, Option<String>, usize, [String; 2])> {
+pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
     let Some(e) = exports(analysis) else { return Vec::new() };
     let mut instead: crate::fixed::HashMap<String, [String; 2]> = Default::default();
     let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();

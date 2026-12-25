@@ -148,6 +148,7 @@ mod rename;
 mod reports;
 mod roots;
 mod safe_fixes;
+mod sandbox;
 mod semantics;
 mod semantics_coverage;
 mod slice;

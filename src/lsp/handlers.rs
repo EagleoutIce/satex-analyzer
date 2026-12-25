@@ -2593,8 +2593,8 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
 /// signature ([`query::signature`]).
 fn optional_default(analysis: &Analysis, name: &str, nth: usize) -> Option<String> {
     let sym = analysis.interner.lookup(crate::engine::tex::bare_name(name))?;
-    let mac = analysis.env.meaning(sym).as_macro()?.clone();
-    let spec = query::signature(analysis, sym, &mac)?;
+    analysis.env.meaning(sym).as_macro()?;
+    let spec = query::signature(analysis, sym)?;
     let optional = spec.items.iter().filter_map(|a| match a {
         crate::engine::tex::ArgType::Optional(d) => Some(d.clone()),
         crate::engine::tex::ArgType::Delimited { open: '[', default, .. } => Some(default.clone()),
@@ -3316,10 +3316,8 @@ fn command_items(
         item.detail = item.detail.take().map(|d| typed_usage(&d, &roles));
         // what a call reads: the best few probed where they can be called, the rest from what the run knows
         let Some(sym) = analysis.interner.lookup(&item.label) else { continue };
-        let meaning = analysis.env.meaning(sym);
-        let mac = meaning.as_macro().map(|m| &**m);
-        let Some(read) = query::known_items(analysis, sym, mac, i < probes) else {
-            // its body may read on: say so, the name alone is written
+        let Some(read) = query::call_items(analysis, sym, i < probes) else {
+            // not worked out yet, or its end not seen: say so, the name alone is written until it is asked
             let said = "arguments not known, writes the name only";
             item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
                 Some((usage, by)) => format!("{usage}, {said}  ({by}"),
@@ -3329,9 +3327,7 @@ fn command_items(
         };
         // the row was made before this: `known` where letters do not say it all
         if let Some(data) = item.data.as_mut() {
-            // `read` is what the run knows where nothing was probed
-            let letters = if i < probes { query::arg_letters(analysis, sym, mac) } else { query::letters_of(&read) };
-            data["args"] = serde_json::json!(letters);
+            data["args"] = serde_json::json!(query::letters_of(&read));
             data["known"] = serde_json::json!(true);
         }
         if item.command.is_none() {
@@ -3547,27 +3543,34 @@ fn picked(name: &str) -> String {
     format!("{name}{{$1}}")
 }
 
-/// What taking the command `name` writes, asked once it is taken or about to be: as its item says it, with a probe
-/// call where only one tells what it reads. A name `analysis` does not define is asked of `package`, by the
-/// installation's names, else by a run that loads it ([`crate::linter::shared::loading`]). `None` where none says.
-pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>) -> Option<String> {
+/// What taking the command `name` writes, asked once it is taken or about to be: what a call on trial in `analysis`
+/// reads ([`query::call_items`]), worked out now. Where that cannot say, as the kernel's `\\caption` before a class
+/// is read, what the shipped index's trials showed under `package` or one of `unread`, the files the text loads that
+/// no run has read. Last a run that loads `package` is asked for a name `analysis` does not define, and a run of the
+/// unread class for one it does ([`crate::linter::shared::loading`]). `None` where none says.
+pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>, unread: &[String]) -> Option<String> {
     use crate::linter::shared;
     let defined =
         |sym: &crate::engine::tex::Sym| !matches!(analysis.env.meaning(*sym), crate::engine::tex::Meaning::Undefined);
     if analysis.settings.conventions.completion.pick.iter().any(|p| p == name) {
         return Some(picked(name));
     }
-    let Some(sym) = analysis.interner.lookup(name).filter(defined) else {
-        let package = package?;
-        return match shared::export_arguments(analysis, name, package) {
-            Some(args) => Some(letters_snippet(name, &args)),
-            None => insertion(&shared::loading(analysis, package)?, name, None),
-        };
-    };
-    let meaning = analysis.env.meaning(sym);
-    let read = query::known_items(analysis, sym, meaning.as_macro().map(|m| &**m), true)?;
-    let roles = crate::analysis::roles::roles(analysis, name);
-    Some(signature_snippet(name, &read, &roles).map_or_else(|| name.to_string(), |(_, snippet)| snippet))
+    let sym = analysis.interner.lookup(name).filter(defined);
+    if let Some(read) = sym.and_then(|sym| query::call_items(analysis, sym, true)) {
+        let roles = crate::analysis::roles::roles(analysis, name);
+        return Some(signature_snippet(name, &read, &roles).map_or_else(|| name.to_string(), |(_, snippet)| snippet));
+    }
+    let stems = unread.iter().filter_map(|f| f.rsplit_once('.')).map(|(stem, _)| stem);
+    let shipped = package.into_iter().chain(stems).find_map(|file| shared::export_arguments(analysis, name, file));
+    match (shipped, sym) {
+        (Some(args), _) => Some(letters_snippet(name, &args)),
+        (None, None) => insertion(&shared::loading(analysis, package?)?, name, None, &[]),
+        // the kernel's name before its class is read: the class's run lets one call it
+        (None, Some(_)) => {
+            let class = unread.iter().find_map(|f| f.strip_suffix(".cls"))?;
+            insertion(&shared::loading(analysis, class)?, name, None, &[])
+        }
+    }
 }
 
 /// Math-only items (`data.math`, tex.web § 1046) typed at `pos` in text write their math's delimiters

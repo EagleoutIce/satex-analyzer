@@ -1052,27 +1052,28 @@ def signed():
     return ["article.cls", "report.cls", "book.cls", *sorted(n if n.endswith(".cls") else f"{n}.sty" for n in first_download())]
 
 
-# what `satex query explain` calls the arguments of a command letters say: `som`, `O{0}m`, a name a macro reads
-LETTERS = re.compile(r"(?:[mos]|O\{[^{}]*\})*")
-
-
 def signatures(satex, work, names):
-    """`names` (file: its commands the text says no arguments of) to their letters where a call on trial shows them
-    all, empty for none. Without them a page whose document has not run writes `\\subsection` without braces."""
+    """`names` (file: its commands) to the letters of their arguments (`args` of `satex query explain`, what the page's
+    own list says once the document ran) where a call on trial shows them all, empty for none. Under a class also
+    the kernel's names (`~name`), which a call may need the class for: `\\caption` is an error without a float. Without
+    them a page whose document has not run writes `\\subsection` without braces."""
     def asked(job):
         file, commands = job
         doc = probe_doc(work / "exports", file if file.endswith(".cls") else file.removesuffix(".sty"))
+        ask = lambda *query: json.loads(proc([str(satex), "--format", "json", "query", *query, "-f", str(doc)], cwd=doc.parent, text=True, capture_output=True, check=False).stdout or "[]")
+        kernel = []
+        if file.endswith(".cls"):
+            held = {r["name"][1:] for r in ask("scope", "--lean") if r.get("package") == "kernel" and re.fullmatch(r"\\[A-Za-z]{3,}", r["name"])}
+            kernel = sorted(held - set(commands))
         out = {}
-        # a few names a run: the command line has a longest length
-        for at in range(0, len(commands), 200):
-            part = [f"\\{n}" for n in commands[at:at + 200]]
-            got = proc([str(satex), "--format", "json", "query", "explain", *part, "-f", str(doc)], cwd=doc.parent, text=True, capture_output=True, check=False)
-            for r in json.loads(got.stdout or "[]"):
-                said = r.get("signature")
-                if said is not None and LETTERS.fullmatch(said) and r["name"].startswith("\\"):
-                    out.setdefault((file, r["name"][1:]), re.sub(r"O\{[^{}]*\}", "o", said))
+        for mark, some in (("", commands), ("~", kernel)):
+            # a few names a run: the command line has a longest length
+            for at in range(0, len(some), 200):
+                for r in ask("explain", *(f"\\{n}" for n in some[at:at + 200])):
+                    if r.get("args") is not None and r["name"].startswith("\\"):
+                        out.setdefault((file, mark + r["name"][1:]), r["args"])
         return out
-    return {k: v for got in parallel("[4/4] arguments of the commands offered first", [(f, tuple(n)) for f, n in names.items() if n], asked) for k, v in got.items()}
+    return {k: v for got in parallel("[4/4] arguments of the commands offered first", [(f, tuple(n)) for f, n in names.items() if n or f.endswith(".cls")], asked) for k, v in got.items()}
 
 
 def exports_run(satex, work, held):
@@ -1090,14 +1091,17 @@ def exports_run(satex, work, held):
     # those `signed`, and the packages they are made of or stand for: graphics' `\\includegraphics` is graphicx's
     sure = set(signed())
     sure |= {r["file"] for r in rows if sure & {r.get("whole", ""), *r.get("wider", "").split(",")}}
-    unsaid = {}
+    asked = {f: [] for f in sure if f.endswith(".cls")}
     for r in rows:
-        if r["file"] in sure and r.get("args") is None and re.fullmatch("=?[A-Za-z]{3,}", r["name"]):
-            unsaid.setdefault(r["file"], []).append(r["name"].lstrip("="))
-    said = signatures(satex, work, unsaid)
+        if r["file"] in sure and re.fullmatch("=?[A-Za-z]{3,}", r["name"]):
+            asked.setdefault(r["file"], []).append(r["name"].lstrip("="))
+    said = signatures(satex, work, asked)
     for r in rows:
-        args = r["args"] if r.get("args") is not None else said.get((r["file"], r["name"].lstrip("=")))
+        args = said.get((r["file"], r["name"].lstrip("=")))
         by.setdefault(r["file"], []).append(r["name"] + ("" if args is None else f"#{args}"))
+    for (file, name), args in sorted(said.items()):
+        if name.startswith("~") and file in by:
+            by[file].append(f"{name}#{args}")
     loads.update({f: "#".join([*(loads[f].split("#") + ["", ""])[:3], a]) for f, (a, _) in always.items()})
     return "".join("\t".join([f"{f}#{loads[f]}", *names]) + "\n" for f, names in sorted(by.items())).encode()
 

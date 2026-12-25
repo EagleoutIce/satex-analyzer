@@ -239,3 +239,5 @@ lean::generated_cases_agree
 lean::shared_cases_agree
 lean::the_model_is_proved
 lean::the_type_lattice_agrees
+# A minute of pdflatex trials against the sandbox's answers.
+sandbox::tex_reads_what_the_sandbox_says

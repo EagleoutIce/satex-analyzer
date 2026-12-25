@@ -422,6 +422,10 @@ impl Machine<'_> {
     /// have held it. Here it may be any of the three, so the test stays undecided.
     pub(super) fn scan_relation(&mut self, by: Sym, known: bool) -> Option<char> {
         let Some(token) = self.next_non_blank_x_token() else { return Some('=') };
+        // of the conditional on trial alone: one inside a macro reads the macro's text
+        if self.probe.as_ref().is_some_and(|w| w.sym == by) {
+            self.probe_scans(token, crate::analysis::probe::RELATION);
+        }
         if let Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other) = token.tok {
             return Some(c);
         }

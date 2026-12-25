@@ -236,17 +236,8 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
             let sym = analysis.interner.lookup(scan.name(&first)?)?;
             let meaning = analysis.env.meaning(sym);
             let mac = meaning.as_macro();
-            // a macro without parameters whose text ends in a letter, `}` or other character reads no further
-            let ends = |m: &crate::engine::tex::MacroDef| {
-                m.arity() == 0
-                    && m.replacement_text
-                        .last()
-                        .is_some_and(|t| matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::End)))
-            };
-            // none read is known only of a command that cannot read on (`\\sqrt` is `\\protect\\sqrt␣`)
-            let known = crate::queries::query::call_items(analysis, sym, mac.map(|m| &**m), false)
-                .filter(|items| !items.is_empty() || mac.is_none_or(|m| ends(m)))
-                .or_else(|| mac.filter(|m| ends(m)).map(|_| Vec::new()))
+            // not worked out: what the parameter text reads at least (tex.web § 391), said as a guess
+            let known = crate::queries::query::call_items(analysis, sym, false)
                 .filter(|items| items.iter().all(|i| matches!(i, A::Star | A::Optional(_) | A::Mandatory)));
             let guess = known.is_none();
             for item in known.unwrap_or_else(|| vec![A::Mandatory; mac.map_or(0, |m| m.arity().into())]) {

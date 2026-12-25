@@ -654,7 +654,9 @@ impl Machine<'_> {
             written.extend(self.lasting_paragraph().or_else(|| self.stored_text()));
         }
         crate::analysis::observe::warned(self, &text, at);
+        let unread = error && self.probe_read() == Some(0);
         if let Some(watch) = self.probe.as_mut().filter(|_| error) {
+            watch.early |= watch.error.is_none() && unread && watch.taken == 0;
             watch.error.get_or_insert_with(|| text.clone());
             watch.errors += 1;
         }

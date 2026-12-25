@@ -40,6 +40,9 @@ impl Machine<'_> {
             self.abs_exact = None;
             self.testing_kind.pop();
             self.testing.pop();
+            if self.probe_tested(by) {
+                return;
+            }
             let decided = match &range {
                 Some(num) if num.hi < 0 => Some(-1),
                 Some(num) if num.lo == num.hi => Some(num.lo),
@@ -66,6 +69,9 @@ impl Machine<'_> {
         let relating = self.relating.take();
         self.testing_kind.pop();
         self.testing.pop();
+        if self.probe_tested(by) {
+            return;
+        }
         // The names behind the conditional's own.
         if matches!(cond, Cond::Defined | Cond::Csname | Cond::IfX) {
             operands[1..].iter().for_each(|&sym| self.note_tested(sym));

@@ -1583,9 +1583,8 @@ fn a_recursive_one_argument_macro_takes_one_argument() {
 }
 
 /// One macro, one answer: `query definitions` lists every definition without probing its calls, and
-/// said `\def\twice#1{#1#1}` takes "at least 1, the end not seen" where `explain` says 1. A body that
-/// does not end in a command hands on to nothing, so its parameter text is all it reads. One that
-/// does (`\def\more#1{\twice}`) keeps its open end.
+/// said `\def\twice#1{#1#1}` takes "at least 1, the end not seen" where `explain` says 1. Both ask a call on
+/// trial, which also sees what a command called last reads on (`\def\more#1{\twice}` takes two).
 #[test]
 fn definitions_and_explain_agree_on_takes() {
     let analysis = analyze("\\def\\twice#1{#1#1}\\def\\none{1}\\def\\more#1{\\twice}");
@@ -1597,7 +1596,7 @@ fn definitions_and_explain_agree_on_takes() {
         assert_eq!(listed(&format!("\\{name}")).as_ref(), explain_one(&analysis, name).get("takes"), "\\{name}");
     }
     assert_eq!(listed("\\twice"), Some(json!({ "min": 1, "max": 1 })));
-    assert_eq!(listed("\\more").and_then(|t| t.get("max").cloned()), Some(Json::Null));
+    assert_eq!(listed("\\more"), Some(json!({ "min": 2, "max": 2 })));
 }
 
 /// Intuition: `--at` asks what a name means at a place, and before its definition a user's macro means

@@ -87,8 +87,11 @@ impl<'a> Machine<'a> {
         self.file_call = Some((sym, Span::new(file, 1, 1)));
         self.push_tokens(std::iter::once(call).chain(args.iter().copied()).collect());
         self.run();
+        // its frame gone: read whole
+        let read = self.probe_read().unwrap_or(text.len());
         let mut watch = *self.probe.take().expect("set above");
         watch.exhausted = watch.reached.is_none() && (self.halted || self.out.exhausted);
+        watch.read = read.max(watch.taken);
         watch.steps = self.out.steps;
         watch.switch = self.out.interner.lookup("ifP").is_some_and(|s| self.is_switch(s));
         let interner = &self.out.interner;
@@ -105,24 +108,58 @@ impl<'a> Machine<'a> {
     /// read so far, less what a lookahead gave back (§ 325), and the run
     /// ends there.
     pub(crate) fn probe_waits(&mut self) {
-        let Some(file) = self.probe.as_ref().map(|w| w.file) else { return };
-        let given = self.input.iter().filter_map(|f| if let Frame::Returned(ts) = f { Some(ts) } else { None });
-        let given = given.flatten().filter(|t| t.span.file == file && self.recent_file_spans.contains(&t.span));
-        let read = given
-            .map(|t| t.span.col.saturating_sub(1) as usize)
-            .min()
-            .or_else(|| self.reading(file).map(|mouth| mouth.here().col.saturating_sub(1) as usize));
+        let read = self.probe_read();
         if let Some(watch) = &mut self.probe {
             watch.reached = watch.reached.or(read);
         }
         self.halted = true;
     }
 
+    /// How many characters of the probe's file the command has read: what the file gave, less what a lookahead
+    /// gave back (§ 325).
+    pub(crate) fn probe_read(&self) -> Option<usize> {
+        let file = self.probe.as_ref()?.file;
+        let given = self.input.iter().filter_map(|f| if let Frame::Returned(ts) = f { Some(ts) } else { None });
+        let given = given.flatten().filter(|t| t.span.file == file && self.recent_file_spans.contains(&t.span));
+        given
+            .map(|t| t.span.col.saturating_sub(1) as usize)
+            .min()
+            .or_else(|| self.reading(file).map(|mouth| mouth.here().col.saturating_sub(1) as usize))
+    }
+
+    /// The probed name is the conditional `by`, whose test is read (tex.web § 498): the run ends here, as the text of
+    /// its arms is no argument (§§ 494-500).
+    pub(crate) fn probe_tested(&mut self, by: Sym) -> bool {
+        let own = self.probe.as_ref().is_some_and(|w| w.sym == by);
+        if own {
+            self.probe_waits();
+            self.probe.iter_mut().for_each(|w| w.tested = true);
+        }
+        own
+    }
+
     /// Whether the main loop took a probe character straight from its file:
     /// the command being probed did not consume it.
     pub(super) fn probe_reached(&mut self, token: Token) -> bool {
-        let Some(watch) = &self.probe else { return false };
-        if token.span.file != watch.file || self.last_file != Some(watch.file) {
+        // a group where a command awaits its operand is that command's math field, though the main loop reads it
+        // (tex.web § 1151 `scan_math`), up to the brace that closes it
+        let awaited = self.math_operand.is_some() && matches!(token.tok, Tok::Chr(_, Catcode::Begin));
+        let Some(watch) = &mut self.probe else { return false };
+        if token.span.file != watch.file {
+            return false;
+        }
+        if let Some(depth) = watch.operand.or(awaited.then_some(0)) {
+            let depth = match token.tok {
+                Tok::Chr(_, Catcode::Begin) => depth + 1,
+                Tok::Chr(_, Catcode::End) => depth - 1,
+                _ => depth,
+            };
+            watch.operand = (depth > 0).then_some(depth);
+            watch.taken = watch.taken.max(token.span.col as usize);
+            return false;
+        }
+        // one a parameter text took comes from the file only given back: read all the same (tex.web § 391)
+        if self.last_file != Some(watch.file) || token.span.col as usize <= watch.taken {
             return false;
         }
         let boxed = self.env.nest().is_some_and(|n| n.level);

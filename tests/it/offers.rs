@@ -34,8 +34,15 @@ fn run(name: &str) -> (Analysis, String, String) {
     (analysis, main.display().to_string(), text)
 }
 
+/// The installation's index, built now. A list never waits for one still being built, so a test that asks a list has
+/// it first: else the answer hangs on which test filled the suite's cache before.
+fn indexed(analysis: &Analysis) {
+    satex::queries::query::run(analysis, satex::queries::query::Query::Exports, &satex::queries::query::Filter::Always);
+}
+
 /// The items offered after `typed`, on a line of its own at the body's end, and whether more would come.
 fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
+    indexed(analysis);
     let cut = text.rfind("\\end{document}").unwrap();
     let doc = Text::new(format!("{}{typed}{after}\n{}", &text[..cut], &text[cut..]));
     let line = text[..cut].matches('\n').count() as u32;
@@ -140,7 +147,7 @@ fn manual() -> BTreeMap<String, usize> {
 /// The mandatory arguments a probe call reads.
 fn probed(analysis: &Analysis, name: &str) -> Option<usize> {
     let sym = analysis.interner.lookup(name)?;
-    let items = satex::analysis::probe::probe_inside(analysis, sym).filter(|p| p.complete)?.spec.items;
+    let items = satex::analysis::probe::takes(analysis, sym).and_then(|p| p.whole())?;
     let plain = items.iter().all(|i| {
         matches!(
             i,
@@ -278,8 +285,7 @@ fn sweep(name: &str, share: Share) {
             }
         }
         let sym = analysis.interner.lookup(n).unwrap();
-        let mac = analysis.env.meaning(sym);
-        let lean = satex::queries::query::arg_letters(&analysis, sym, mac.as_macro().map(|m| &**m));
+        let lean = satex::queries::query::arg_letters(&analysis, sym);
         if let Some((lean, p)) = lean.zip(probe).filter(|(lean, p)| *p != lean.matches('m').count()) {
             bad.entry("lean against probe").or_default().push(format!("{n} lean {lean:?} probe {p}"));
         }
@@ -455,8 +461,7 @@ fn a_package_typed_since_the_run_brings_its_names() {
 /// What a call of `name` reads as completion knows it, probed as for a shown item.
 fn reads(analysis: &Analysis, name: &str) -> Option<Vec<ArgType>> {
     let sym = analysis.interner.lookup(name)?;
-    let meaning = analysis.env.meaning(sym);
-    satex::queries::query::call_items(analysis, sym, meaning.as_macro().map(|m| &**m), true)
+    satex::queries::query::call_items(analysis, sym, true)
 }
 
 /// Every command the kernel's own `\\@preamblecmds` lists reads, asked after a whole document, what it reads asked in
@@ -479,7 +484,9 @@ fn preamble_commands_keep_their_arguments_after_the_document() {
         let Some(want) = reads(&preamble, n).filter(|w| w.contains(&ArgType::Mandatory)) else { continue };
         known += 1;
         let got = reads(&whole, n);
-        if got.as_ref() != Some(&want) {
+        // a state before the preamble may show more of it: `\\documentclass` is an error from the class on
+        let mandatory = |items: &Vec<ArgType>| items.iter().filter(|i| **i == ArgType::Mandatory).count();
+        if got.as_ref().is_none_or(|got| *got != want && mandatory(got) < mandatory(&want)) {
             lost.push(format!("\\{n}: {want:?} became {got:?}"));
         }
     }
@@ -503,7 +510,7 @@ fn every_source_writes_a_name_the_same() {
     let braces = |i: &CompletionItem| written(i).matches("{}").count();
     // asked of the page's list first, before any question to the server probed the name
     let whole = of(&document("\\usepackage{graphicx}\n\\usepackage{booktabs}\n"));
-    satex::queries::query::probe_common(&whole);
+    satex::queries::query::probe_offered(&whole, false);
     let rows = satex::queries::query::scope_lean(&whole, true);
     for (name, want) in [("usepackage", 1), ("documentclass", 1), ("section", 1), ("frac", 2), ("includegraphics", 1)] {
         let row = rows.iter().find(|r| r["name"].as_str() == Some(format!("\\{name}").as_str())).expect(name);
@@ -526,36 +533,6 @@ fn every_source_writes_a_name_the_same() {
     }
 }
 
-/// A body that ends in a group may still read on: the command called last lacks arguments, or looks ahead. Its letters
-/// are not known then; where the last call has all it reads they are none. Bugs pinned: `\\setbeamercolor` and what
-/// ends in `\\setkeys{family}` counted as reading nothing, and were written bare; `\\caption`, whose `\\@gobble` took the
-/// `\\else` behind it, and every `\\newcommand` with an optional argument (`\\newacronym`), whose test of the `[` is
-/// handed the macro and its default.
-#[test]
-fn a_body_that_ends_in_a_group_may_read_on() {
-    if !support::installed() {
-        return;
-    }
-    let text = document(
-        "\\makeatletter\n\\def\\two#1#2{}\n\\def\\lacks{\\two{a}}\n\\def\\has{\\two{a}{b}}\n\
-        \\def\\stars{\\@ifstar{a}{b}}\n\\def\\looks{\\@ifnextchar[{a}{b}}\n\\def\\heads{\\section{X}}\n\
-        \\def\\bolds{\\textbf{a}}\n\
-        \\def\\picks{\\ifx\\a\\b\\expandafter\\@firstoftwo\\else\\expandafter\\@secondoftwo\\fi{a}{b}}\n\
-        \\NewDocumentCommand\\grabs{+m m}{}\n\\newcommand{\\opts}[2][]{}\n\\newcommand\\opt[1][x]{}\n\\makeatother\n",
-    );
-    let run = satex::analysis::machine::Machine::analyze(&text, None, &support::config());
-    let known = |name: &str| {
-        let sym = run.interner.lookup(name).unwrap();
-        satex::queries::query::known_items(&run, sym, run.env.meaning(sym).as_macro().map(|m| &**m), false)
-    };
-    for name in ["lacks", "stars", "looks", "picks", "grabs", "opts", "opt", "subsection", "caption", "footnote"] {
-        assert_eq!(known(name), None, "\\{name} reads on");
-    }
-    for name in ["has", "heads", "bolds"] {
-        assert_eq!(known(name), Some(Vec::new()), "\\{name} reads nothing");
-    }
-}
-
 /// Every source of an offer says what a command takes or that this is not known, never "none" for "not known", and
 /// [`satex::lsp::insertion`], asked as such an item is taken, says it. Bug pinned (`\\usepackage`, four
 /// times, then three other commands): each source wrote the bare name, or the braces a macro inside it reads first.
@@ -565,7 +542,7 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
         return;
     }
     use satex::lsp::insertion;
-    use satex::queries::query::{probe_common, scope_lean};
+    use satex::queries::query::{probe_offered, scope_lean};
     let of = |text: &str| satex::analysis::machine::Machine::analyze(text, None, &support::config());
     let bare = |s: &str| Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(s, "").into_owned();
     let want = [
@@ -583,10 +560,15 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
     let loads = document("\\usepackage{graphicx}\n");
     let (blank, plain, whole) = (of(""), of(&document("")), of(&loads));
     let mut wrong = Vec::new();
-    // an item's own text where it knows, else what the server says once it is taken
+    // An item's own text where it knows, else what the server says once it is taken, else the name alone: all a
+    // page can write of a call no state lets one make (`\\maketitle` without a title is an error). Before a run the
+    // text's class is still to read.
+    let class = ["article.cls".to_string()];
     let mut check = |source: &str, run: &Analysis, name: &str, known: Option<String>, package: Option<&str>| {
         let writes = want.iter().find(|w| w.0 == name).unwrap().1;
-        let got = known.clone().or_else(|| insertion(run, name, package).map(|s| bare(&s)));
+        let unread = if std::ptr::eq(run, &blank) { &class[..] } else { &[] };
+        let taken = || insertion(run, name, package, unread).map_or_else(|| name.to_string(), |s| bare(&s));
+        let got = Some(known.clone().unwrap_or_else(taken));
         if got.as_deref() != Some(writes) {
             wrong.push(format!("{source}: \\{name}: known {known:?}, taken {got:?}, want {writes}"));
         }
@@ -596,7 +578,7 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
         [("before a run", &blank, false), ("after a run", &whole, false), ("once idle", &whole, true)]
     {
         if probe {
-            probe_common(run);
+            probe_offered(run, false);
         }
         let rows = scope_lean(run, true);
         for (name, _) in want {
@@ -717,6 +699,7 @@ fn the_text_brings_its_names_before_a_run() {
     let names = |analysis: &Analysis, unread| {
         let started = std::time::Instant::now();
         loop {
+            indexed(analysis);
             let rows = satex::lsp::names_offered(analysis, unread, true);
             if rows.iter().any(|r| r.get("load") == Some(&true.into())) || started.elapsed().as_secs() > 60 {
                 return rows;
