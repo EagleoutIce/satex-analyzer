@@ -639,7 +639,12 @@ impl Machine<'_> {
     /// or a one-character one that may be a letter or not ([`Machine::settle_letters`]).
     pub(crate) fn text_known(&mut self, tokens: &[Token]) -> Option<String> {
         let letter = |t: &Token| t.cs().is_some_and(|s| self.undecided_letter(s).is_some());
-        if self.has_unknown(tokens) || !self.catcodes.all_known() && tokens.iter().any(letter) {
+        // A `\csname` of one of several names prints any of them.
+        let several = |t: &Token| t.cs().is_some_and(|s| self.is_one_of_names(s));
+        if self.has_unknown(tokens)
+            || tokens.iter().any(several)
+            || !self.catcodes.all_known() && tokens.iter().any(letter)
+        {
             return None;
         }
         let escape = match self.escape_state() {

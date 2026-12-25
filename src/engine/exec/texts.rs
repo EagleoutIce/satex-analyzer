@@ -201,7 +201,7 @@ impl Machine<'_> {
                                     Meaning::Unknown | Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, _)
                                 )
                         }
-                        None => token.cs().is_some_and(|sym| self.is_unknown_name(sym)),
+                        None => token.cs().is_some_and(|sym| self.is_unknown_name(sym) || self.is_one_of_names(sym)),
                     };
                 let escaped = matches!(
                     (kind, token.tok),
@@ -621,27 +621,34 @@ impl Machine<'_> {
         Some(self.spelled(body, &text, at))
     }
 
-    /// What `\string` (`by`) prints for each name a one-of token stands for, when each text is one known name and
-    /// `\escapechar` is known.
+    /// What `\string` (`by`) prints for each name `t` stands for, a one-of token whose texts are one known name each or a
+    /// `\csname` of several names, when `\escapechar` is known.
     fn spellings_of_one_of(&mut self, t: Token, by: Sym) -> Option<Vec<Rc<[Token]>>> {
-        let texts = self.one_of_members(t)?;
-        let escape = match self.name(self.env.identity(by)) == "csstring" {
-            true => None,
-            false => self.escape_state()?,
-        };
-        let mut out = Vec::with_capacity(texts.len());
-        for text in texts {
-            let [x] = &text[..] else { return None };
-            let name = self.name(x.cs()?);
-            // A marker stands for text; an empty name prints `\csname\endcsname`.
-            if name.is_empty() || name.starts_with(|c: char| c < ' ') {
-                return None;
+        let names: Vec<(String, Span)> = match self.one_of_members(t) {
+            Some(texts) => (texts.iter())
+                .map(|text| match &text[..] {
+                    [x] => Some((self.name(x.cs()?).to_string(), x.span)),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?,
+            None => {
+                crate::analysis::machine::spelled_names(self.name(t.cs()?))?.map(|name| (name.into(), t.span)).collect()
             }
-            let spelled =
-                format!("{}{}", escape.map(String::from).unwrap_or_default(), crate::engine::tex::printed_name(name));
-            out.push(self.text_tokens(&spelled, x.span).into());
+        };
+        // A marker stands for text; an empty name prints `\csname\endcsname`.
+        let marks = |c: char| c < ' ' || crate::engine::tex::is_unknown_char(c);
+        if names.iter().any(|(name, _)| name.is_empty() || name.contains(marks)) {
+            return None;
         }
-        Some(out)
+        let escape = match self.name(self.env.identity(by)) == "csstring" {
+            true => String::new(),
+            false => self.escape_state()?.map(String::from).unwrap_or_default(),
+        };
+        let spell = |(name, at): &(String, Span)| {
+            let text = format!("{escape}{}", crate::engine::tex::printed_name(name));
+            self.text_tokens(&text, *at).into()
+        };
+        Some(names.iter().map(spell).collect())
     }
 
     /// What a name prints before its characters (tex.web § 63): under an unknown `\escapechar` at most one character. The

@@ -2254,6 +2254,23 @@ fn a_two_token_delimiter_passes_printed_digits() {
     assert!(body(&analysis, "one").ends_with("pt"), "{}", body(&analysis, "one"));
 }
 
+/// Intuition: `\csname` over a text that is `aa` or `bb` names one of two control sequences, and `\string` prints one of the
+/// two names (tex.web §§ 262, 372). `\detokenize` prints either too. Bug pinned: both printed satex's own mark for such a
+/// name, both names in one after NUL characters, and `satex query files` listed that as a file fontspec looked for.
+#[test]
+fn a_name_that_is_one_of_two_prints_as_one_of_them() {
+    let analysis = analyze(
+        r"\ifnum\pdfrandomseed=3 \def\x{aa}\else\def\x{bb}\fi \def\cut#1.#2\nil{\def\r{#2}}
+          \edef\y{\expandafter\string\csname\x.end\endcsname}\expandafter\cut\y\nil
+          \edef\z{\detokenize\expandafter{\csname\x.end\endcsname}}",
+    );
+    assert_eq!(body(&analysis, "r"), "end", "the end both names share");
+    for name in ["y", "z"] {
+        let text = body(&analysis, name);
+        assert!(!text.contains('\0'), "\\{name} holds satex's own mark: {text:?}");
+    }
+}
+
 /// One read of one of several texts settles it for the copies still waiting: a test found `#1`
 /// not empty, so the guarded call never meets `\nil`. Bug (graphics' `\GPT@Reverse`): a copy
 /// held every text again, and a false arm took the delimiter for an argument.

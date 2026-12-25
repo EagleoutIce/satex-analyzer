@@ -6015,6 +6015,11 @@ impl Machine<'_> {
         self.env.set(sym, b, global);
     }
 
+    /// Whether `sym` stands for one of several names a `\csname` spelled ([`ONE_OF_NAMES`]).
+    pub(crate) fn is_one_of_names(&self, sym: Sym) -> bool {
+        self.out.interner.own(sym) && self.out.interner.name(sym).starts_with(ONE_OF_NAMES)
+    }
+
     /// Whether `sym` stands for a name built from partly unknown text. A number's own name that
     /// holds a definition is not one: it is that definition's ([`Machine::unknown_name_token`]).
     pub(crate) fn is_unknown_name(&self, sym: Sym) -> bool {
