@@ -2630,7 +2630,13 @@ fn a_copy_of_an_allocated_register_is_that_register_and_no_other() {
     let setup = format!(
         r"{ZERO_OR_ONE}\countdef\allocationnumber=21 \def\new#1{{\global\advance\count10 by1 \allocationnumber\count10 \global\countdef#1=\allocationnumber}}\count10=22 \ifnum\n=0 \advance\count10 by1 \fi"
     );
-    let rows: [(&str, String, &[&str], &[&str]); 8] = [
+    let rows: [(&str, String, &[&str], &[&str]); 9] = [
+        (
+            "a copy of one of two numbers",
+            r"\count9=1 \countdef\a=\numexpr3+\n\relax\let\b\a\b=5 \edef\R{\the\count9,\the\a}".into(),
+            &["1,5"],
+            &["5,5"],
+        ),
         ("written by the copy", r"\new\a\let\b\a\a=1 \b=5 \edef\R{\the\a}".into(), &["5"], &["0", "1"]),
         ("read by the copy", r"\new\a\let\b\a\b=1 \advance\a by4 \edef\R{\the\b}".into(), &["5"], &["1", "4"]),
         ("a copy in a group", r"\new\a\a=1 {\let\b\a\b=5 }\edef\R{\the\a}".into(), &["1"], &["5"]),

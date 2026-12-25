@@ -218,7 +218,7 @@ impl Machine<'_> {
         }
         // The name's own slot is written with them only while it is that register's.
         for cell in cells {
-            let theirs = self.env.value(cell);
+            let theirs = self.env.slot(cell).map_or(Value::Unknown, |b| b.value.clone());
             joined = Some(joined.map_or(theirs.clone(), |own| own.join(&theirs, self.env.sets)));
         }
         if joined != own {
@@ -461,8 +461,8 @@ impl Machine<'_> {
     /// `\let\name\src` of the unnumbered register `src`: two names of one register from here.
     pub(super) fn copy_unnumbered(&mut self, name: Sym, src: Sym, global: bool) {
         let (from, to) = (self.register_number_sym(src), self.register_number_sym(name));
-        let number = self.env.value(from);
-        let value = self.env.value(src);
+        // As it stands: [`crate::engine::env::Env::value`] knows no interval.
+        let [number, value] = [from, src].map(|sym| self.env.slot(sym).map_or(Value::Unknown, |b| b.value.clone()));
         self.env.set_value(to, number, global);
         self.env.set_value(name, value, global);
         let [from, to] = [src, name].map(|sym| format!("{SHARED}{}", self.name(sym)));
