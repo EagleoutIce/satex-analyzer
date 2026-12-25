@@ -159,9 +159,9 @@ impl<'a> Machine<'a> {
             // An engine parameter's value lives on its primitive's name, whatever the name means now: latex.ltx makes
             // `\everypar` a `\newtoks` and sets the primitive through `\tex_everypar:D`, and a later `\let\everypar\everypar` (wrapfig) must not drop what it holds.
             let home = |m: &Self| {
-                crate::engine::builtins::primitive_names(m.out.plugins.engine)
-                    .get(spelled.as_str())
-                    .is_some_and(|p| p.is_parameter())
+                crate::engine::builtins::primitive_names(m.out.plugins.engine).get(spelled.as_str()).is_some_and(|&p| {
+                    p.is_parameter() || p == Primitive::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)
+                })
             };
             if let Some(old) = self.env.slot_kind(name)
                 && !matches!(old.value, crate::engine::value::Value::Unknown)

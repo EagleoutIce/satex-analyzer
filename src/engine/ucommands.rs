@@ -8,6 +8,10 @@ use crate::engine::builtins::UMath;
 use crate::engine::env::GroupKind;
 use crate::engine::mode::Modes;
 use crate::engine::tex::{Catcode, Span, Sym, Tok, Token};
+use crate::engine::value::Value;
+
+/// The level of the list a `\Uroot` waits for its radicand in, once its degree is read.
+const DEGREE: &str = "degree";
 
 impl Machine<'_> {
     pub(crate) fn umath_command(&mut self, command: UMath, by: Sym, span: Span) {
@@ -18,7 +22,9 @@ impl Machine<'_> {
             }
             UMath::Shift { start, display } => return self.umath_shift(start, display, by, span),
             UMath::Radical { root } => {
-                self.scan_keywords(&["width"], &["left", "middle", "right"], &[]);
+                if self.out.plugins.engine.has_luatex() {
+                    self.scan_keywords(&["width"], &["left", "middle", "right"], &[]);
+                }
                 let code = self.scan_family_slot();
                 if !root {
                     if self.mode.within(Modes::ANY_MATH) {
@@ -26,6 +32,9 @@ impl Machine<'_> {
                     }
                     return self.await_math_operand(span);
                 }
+                // Its radicand follows the degree ([`Machine::degree_read`]).
+                let level = self.env.depth() as i64;
+                self.set_engine(DEGREE, Value::Int(level), false);
             }
             UMath::Along { .. } => {
                 self.scan_keywords(&["width"], &["left", "middle", "right"], &[]);
@@ -37,6 +46,15 @@ impl Machine<'_> {
             }
             // The delimiter in the middle; `natural_before` began the fraction.
             UMath::Skewed { delims } => {
+                // A second fraction of a list ("Ambiguous") drops two tokens for its delimiters, whatever they are.
+                if std::mem::take(&mut self.scratch.ambiguous) {
+                    for _ in 0..if delims { 2 } else { 0 } {
+                        while let Some(token) = self.next_non_blank_x_token()
+                            && token.cs().is_some_and(|sym| self.env.meaning(sym).is_relax())
+                        {}
+                    }
+                    return;
+                }
                 for _ in 0..if delims { 3 } else { 1 } {
                     self.scan_delimiter();
                 }
@@ -51,6 +69,16 @@ impl Machine<'_> {
         if !matches!(command, UMath::Extensible | UMath::Along { list: false }) {
             self.await_math_operand(span);
         }
+    }
+
+    /// The character or group just read was an operand: whether it was the degree of a `\Uroot`, whose radicand follows.
+    pub(crate) fn degree_read(&mut self) -> bool {
+        let level = Value::Int(self.env.depth() as i64);
+        let degree = self.out.plugins.engine.has_luatex() && self.engine_value(DEGREE) == level;
+        if degree {
+            self.set_engine(DEGREE, Value::Int(0), false);
+        }
+        degree
     }
 
     /// Any of these keywords, in any order: with a dimension, alone, or with a number.
@@ -90,17 +118,18 @@ impl Machine<'_> {
             Some(GroupKind::Math { display }) => Some(display),
             _ => None,
         };
-        if start && self.mode.within(Modes::ANY_MATH) || !start && open.is_none() && !self.mode.meets(Modes::ANY_MATH) {
+        // In a formula a start is an error too, and then ends it as a stop of another kind does.
+        let nested = start && self.mode.within(Modes::ANY_MATH);
+        if nested && open.is_some() || !start && open.is_none() && !self.mode.meets(Modes::ANY_MATH) {
             let text = format!("You can't use `\\{}' here", self.name(by));
             error(self, "misused-command", text);
-            if start {
-                *self.natural = None;
+            if !nested {
+                return;
             }
-            return;
         }
-        if !start {
+        if !start || nested {
             if let Some(open) = open
-                && open != display
+                && (nested || open != display)
             {
                 let (kind, end) = if open { ("Display", "display") } else { ("Inline", "") };
                 error(self, "display-half-closed", format!("{kind} math should end with \\Ustop{end}math"));

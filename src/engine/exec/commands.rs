@@ -55,6 +55,9 @@ impl Machine<'_> {
             *self.material |= match p {
                 // Objects and settings add no node (pdfTeX manual).
                 Primitive::Pdf(PdfOp::Object | PdfOp::Variable) => 0,
+                Primitive::Command(
+                    crate::engine::builtins::Syntax::PdfXForm | crate::engine::builtins::Syntax::PdfXImage,
+                ) => 0,
                 // Between two rows its list tells what it brings (§ 785).
                 Primitive::Mode(crate::engine::builtins::ModeCmd::NoAlign) if self.between_rows() => 0,
                 // Glue, kerns and penalties are no box (§ 1000). Whatsits are not counted either.
@@ -379,6 +382,8 @@ impl Machine<'_> {
                 match next.cs().or_else(|| self.active_cs(next)).map(|sym| (sym, self.env.meaning(sym))) {
                     Some((sym, meaning)) if matches!(meaning.prim(), Some(P::If(c)) if c != Cond::Case) => {
                         let Some(P::If(cond)) = meaning.prim() else { unreachable!("matched above") };
+                        // LuaTeX's `\ifcondition`, nothing alone, is a false test here (probed).
+                        let cond = if cond == Cond::Condition { Cond::False } else { cond };
                         self.conditional(cond, sym, span, true);
                     }
                     // etex.ch: `\unless` before `\ifcase` or a non-conditional is an error, and the
@@ -444,6 +449,12 @@ impl Machine<'_> {
                 };
                 if let Some(stored) = stored {
                     self.note_assignment(by, stored, global, span);
+                }
+                // LuaTeX puts a node with them where a paragraph may be: no kern or ligature goes past it.
+                if matches!(self.name(by), "localbrokenpenalty" | "localinterlinepenalty")
+                    && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
+                {
+                    self.append_item(crate::engine::mode::Item::Node(crate::engine::mode::LOCAL_PAR));
                 }
                 // The mouth appends `\endlinechar` to every line (tex.web § 240). expl3 sets an
                 // ignorable space, which ends a parameter text.

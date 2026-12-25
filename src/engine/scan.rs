@@ -462,24 +462,47 @@ impl Machine<'_> {
     pub(crate) fn read_level(&mut self, sym: Sym) -> Option<RegKind> {
         let meaning = self.env.meaning(sym);
         match meaning.prim() {
-            Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable)) => Some(self.pdf_variable_level()),
+            Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable)) => {
+                self.scratch.pdf_variable = self.pdf_variable();
+                self.scratch.pdf_variable.map(|(kind, _)| kind)
+            }
             _ => self.internal_level(&meaning),
         }
     }
 
-    /// LuaTeX manual, "PDF variables": the name after `\pdfvariable`, and
-    /// the level of the variable it names.
-    pub(crate) fn pdf_variable_level(&mut self) -> RegKind {
+    /// LuaTeX manual, "PDF variables": the name after `\pdfvariable`, its level and slot. A name of none is left
+    /// in the input.
+    pub(crate) fn pdf_variable(&mut self) -> Option<(RegKind, Sym)> {
         const DIMENS: [&str; 6] = ["horigin", "vorigin", "linkmargin", "destmargin", "threadmargin", "xformmargin"];
-        const TEXTS: [&str; 6] = ["pageattr", "pageresources", "pagesattr", "xformattr", "xformresources", "trailerid"];
-        if DIMENS.iter().any(|k| self.scan_keyword(k)) {
-            return RegKind::Dimen;
+        const TEXTS: [&str; 7] =
+            ["pageattr", "pageresources", "pagesattr", "xformattr", "xformresources", "trailerid", "pkmode"];
+        #[rustfmt::skip]
+        const NUMBERS: [&str; 27] = [
+            "compresslevel", "objcompresslevel", "recompress", "decimaldigits", "gamma", "imageresolution",
+            "imageapplygamma", "imagegamma", "imagehicolor", "imageaddfilename", "pkresolution", "pkfixeddpi",
+            "inclusionerrorlevel", "inclusioncopyfonts", "gentounicode", "pagebox", "minorversion", "majorversion",
+            "uniqueresname", "omitcidset", "omitcharset", "omitinfodict", "omitmediabox", "omitprocset",
+            "suppressoptionalinfo", "ignoreunknownimages", "ptexprefix",
+        ];
+        let kinds = [(RegKind::Dimen, &DIMENS[..]), (RegKind::Toks, &TEXTS[..]), (RegKind::Count, &NUMBERS[..])];
+        for (kind, names) in kinds {
+            if let Some(name) = names.iter().find(|k| self.scan_keyword(k)) {
+                return Some((kind, self.engine_sym(&format!("pdfvariable.{name}"))));
+            }
         }
-        if TEXTS.iter().any(|k| self.scan_keyword(k)) {
-            return RegKind::Toks;
+        None
+    }
+
+    /// The value of the variable `slot`, INITEX's where none was set. A format may have set any.
+    pub(crate) fn pdf_variable_value(&mut self, slot: Sym, kind: RegKind) -> Value {
+        if self.env.get(slot).is_some() || !self.no_format() {
+            return self.env.value(slot);
         }
-        self.skip_letters();
-        RegKind::Count
+        match kind {
+            RegKind::Dimen => Value::Dimen(0),
+            RegKind::Toks => Value::Toks(std::rc::Rc::from([])),
+            _ => Value::Int(i64::from(self.name(slot).ends_with("majorversion"))),
+        }
     }
 
     /// Reads a keyword of no interest.

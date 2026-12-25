@@ -1,5 +1,5 @@
 % XeTeX 3.141592653-2.6-0.999998 (TeX Live 2026)
-% cases 81e8a47eab055c1c
+% cases b46b78109bbd7c90
 % renew with SATEX_COMPLIANCE=record cargo test --test it compliance_matrix::the_stored_answers_are_the_engines
 1;1.0pt;1.0pt plus 1.0pt;1.0mu;q;0.0pt;0.0pt;0.0pt;1;1.0pt;1.0pt;q;0.0pt	12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;\relax	1;0;V;I;E;E;0.0pt;10000;;nullfont
 :76	\Uchar
@@ -22,7 +22,7 @@ subformula leftright	=[A]	2.0=4	2.2=M
 noalign	=[A]	2.0=5
 noexpand	=[\Uchar 65]
 meaning	=[\Uchar]
-afterassignment	=[\afterassignment \edef \zc {\relax,91}A]
+afterassignment	=[\afterassignment \edef \zc {\relax,81}A]
 futurelet	=[\futurelet \zc A]
 global	=[\global A]
 immediate	=[\immediate A]
@@ -67,7 +67,7 @@ subformula leftright	=[A]	2.0=4	2.2=M
 noalign	=[A]	2.0=5
 noexpand	=[\Ucharcat 65 12]
 meaning	=[\Ucharcat]
-afterassignment	=[\afterassignment \edef \zc {\relax,92}A]
+afterassignment	=[\afterassignment \edef \zc {\relax,82}A]
 futurelet	=[\futurelet \zc A]
 global	=[\global A]
 immediate	=[\immediate A]
@@ -103,7 +103,7 @@ dimen glue	=0	1.10=macro:->0.0pt	2.2=H	2.3=O
 ifdefined	=0	1.10=macro:->T
 ifcat	=0	1.10=macro:->T	2.2=H	2.3=O
 string	=0	1.10=macro:->\Udelcode\Udelcode \Udelcode
-afterassignment	=0	1.10=macro:->\relax,93
+afterassignment	=0	1.10=macro:->\relax,83
 long	=0	1.4=3
 vmode insert	=0	2.0=2
 hmode	=0	2.0=2	2.2=H
@@ -130,11 +130,11 @@ tokens	!
 count	=-1	1.10=macro:->-1	2.2=H	2.3=O
 dimen glue	=-1	1.10=macro:->-1.0pt	2.2=H	2.3=O
 ifcat	=-1	1.10=macro:->T	2.2=H	2.3=O
-random	=-14
-random	=-20
+random	=-10
 -2^31	=-2147483647
-random	=-39
-random	=-9
+random	=-3
+random	=-37
+random	=-7
 0 -0	=0
 1	=1
 2^30-1	=1073741823
@@ -149,7 +149,7 @@ futurelet let frozen	=3	1.10=\Udelcodenum
 setbox	=3	1.10=macro:->0.0pt
 ifdefined	=3	1.10=macro:->T
 string	=3	1.10=macro:->\Udelcodenum\Udelcodenum \Udelcodenum
-afterassignment	=3	1.10=macro:->\relax,94
+afterassignment	=3	1.10=macro:->\relax,84
 long	=3	1.4=3
 vmode insert	=3	2.0=2
 hmode	=3	2.0=2	2.2=H
@@ -170,34 +170,40 @@ group	=\zR 	1.4=3
 letter spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->3
 skipped	=or
-:34	\Udelimiter
-+relax letter empty else doubled
-plain undecided file rescan toks csname expandnext global protected active fileif index15 random	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-random	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
+:44	\Udelimiter
++ifx relax letter equals par else doubled
+lowercase	=15.2859pt,4.30554pt,0.0pt,0;0.0pt,0.0pt,0
+*	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+unpinned	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
 index255	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.5=17.50003pt	0.6=6.83331pt
 let	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Udelimiter
 count	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0
-glue	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+glue setbox	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
 ifdefined	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
+hmode	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2	2.2=H
 discretionary	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=H
 math	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M
-column	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4
+cell preamble	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
 subformula	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
 noalign	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=5
 ifcat	=27.50008pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 meaning	=[\Udelimiter]
-write aftergroup	=\zR 
-*	=\zR 	2.0=4	2.2=M	2.9=cmr10
-digitletter	=\zR 	2.2=H	2.3=O
-skipped	=or
+aftergroup spaceless equalsactive	=\zR 
+ifx	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+group	=\zR 	1.4=3
+number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\Udelimiter 4 2 40 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\Udelimiter 4 2 40 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+par	=\zR 	2.0=2
+relax letter equals else doubled	=\zR 	2.0=4	2.2=M	2.9=cmr10
+outer	=macro:->17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 :84	\Umathaccent
 +everyhbox output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 everyhbox tokens	!
 ifcat	=32.50009pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 lowercase	=5.28589pt,6.94444pt,0.0pt,0;0.0pt,0.0pt,0
 long	=6.94444pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0	1.4=3
-plain undecided file expansion argument rescan unexpanded toks output csname expandafter expandnext noexpand afterassignment futurelet global protected immediate unless named active fileend fileif everyeof index15 index16 random	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0
-index0 unpinned random	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0	0.12=7.50002pt
+*	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0
+index0 unpinned	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0	0.12=7.50002pt
 index255	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0	0.5=7.50002pt	0.6=9.47221pt
 let frozen	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathaccent
 count	=7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0
@@ -222,31 +228,37 @@ the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hb
 number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\Umathaccent 0 1 127 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\Umathaccent 0 1 127 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 par	=\zR 	2.0=2
-*	=\zR 	2.0=4	2.2=M	2.9=cmr10
+bare relax undefined letter minus equals empty parameter else huge	=\zR 	2.0=4	2.2=M	2.9=cmr10
 doubled	=\zR 	2.0=5	2.2=M	2.9=cmr10
 spaceother digitletter	=\zR 	2.2=H	2.3=O
 outer	=macro:->7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0
 skipped	=or
-:31	\Umathchar
-+everyhbox output tokens relax minus empty else
-everyhbox tokens	!
-long	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.4=3
-plain file rescan output csname expandnext protected fileif index15 random	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-random	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=15.00003pt
-let frozen	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathchar
+:44	\Umathchar
++ifx relax letter equals par else doubled
+lowercase	=12.7859pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+*	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+unpinned	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=15.00003pt
+index255	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.5=15.00003pt	0.6=6.83331pt
+let	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathchar
 count	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0
-string	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->\Umathchar\Umathchar \Umathchar
+glue setbox	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+ifdefined	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
+hmode	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2	2.2=H
+discretionary	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=H
 math	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M
-column	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4
-leftright	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+cell preamble	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+subformula	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
 noalign	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=5
-globaldefs	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.9=cmr10
 ifcat	=27.50008pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 meaning	=[\Umathchar]
-write aftergroup	=\zR 
-*	=\zR 	2.0=4	2.2=M	2.9=cmr10
-spaceother digitletter	=\zR 	2.2=H	2.3=O
-skipped	=or
+aftergroup spaceless equalsactive	=\zR 
+ifx	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+group	=\zR 	1.4=3
+number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\Umathchar 0 1 65 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\Umathchar 0 1 65 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+par	=\zR 	2.0=2
+relax letter equals else doubled	=\zR 	2.0=4	2.2=M	2.9=cmr10
+outer	=macro:->15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 :79	\Umathchardef
 +output tokens
 tokens	!
@@ -257,7 +269,7 @@ count	=\Umathchar"0"1"41	1.10=macro:->0
 dimen glue setbox	=\Umathchar"0"1"41	1.10=macro:->0.0pt
 ifdefined	=\Umathchar"0"1"41	1.10=macro:->T
 string	=\Umathchar"0"1"41	1.10=macro:->\Umathchardef\Umathchardef \Umathchardef
-afterassignment	=\Umathchar"0"1"41	1.10=macro:->\relax,96
+afterassignment	=\Umathchar"0"1"41	1.10=macro:->\relax,86
 long	=\Umathchar"0"1"41	1.4=3
 vmode insert	=\Umathchar"0"1"41	2.0=2
 hmode	=\Umathchar"0"1"41	2.0=2	2.2=H
@@ -279,33 +291,37 @@ outer	=macro:->\Umathchar"0"1"41
 skipped	=or
 expandnext	=undefined
 ifcat	=undefined	1.10=macro:->T	2.2=H	2.3=O
-:43	\Umathcharnum
-+everyhbox output tokens ifx relax minus par else
-everyhbox tokens	!
+:57	\Umathcharnum
++ifx relax letter equals par else doubled
 16	=10.2778pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+lowercase	=12.23033pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 ifcat	=12.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 0 -0	=13.75003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-long	=13.88889pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.4=3
-plain expansion rescan output noexpand immediate everyeof index15	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-let frozen	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathcharnum
+*	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+unpinned	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=14.44446pt
+index255	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.5=14.44446pt	0.6=6.83331pt
+let	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathcharnum
 count	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0
-string	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->\Umathcharnum\Umathcharnum \Umathcharnum
+glue setbox	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+ifdefined	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 hmode	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2	2.2=H
+discretionary	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=H
 math	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M
-preamble	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
-leftright	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+cell preamble	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+subformula	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
 noalign	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=5
-globaldefs	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.9=cmr10
 1	=15.83337pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 15	=15.83337pt,6.94444pt,0.0pt,0;0.0pt,0.0pt,0
-*	=7.50002pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+-1 255 256 32767 2^30-1 2^30 2^31-1 -2^31	=7.50002pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 meaning	=[\Umathcharnum]
-aftergroup equalsactive	=\zR 
+aftergroup spaceless equalsactive	=\zR 
 ifx	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+group	=\zR 	1.4=3
 number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\Umathcharnum 3 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\Umathcharnum 3 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 par	=\zR 	2.0=2
-relax minus else	=\zR 	2.0=4	2.2=M	2.9=cmr10
-spaceother	=\zR 	2.2=H	2.3=O
+relax letter equals else doubled	=\zR 	2.0=4	2.2=M	2.9=cmr10
+outer	=macro:->14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 :93	\Umathcharnumdef
 +output tokens
 tokens	!
@@ -321,7 +337,8 @@ count	=\Umathchar"0"0"3	1.10=macro:->0
 dimen glue setbox	=\Umathchar"0"0"3	1.10=macro:->0.0pt
 ifdefined	=\Umathchar"0"0"3	1.10=macro:->T
 string	=\Umathchar"0"0"3	1.10=macro:->\Umathcharnumdef\Umathcharnumdef \Umathcharnumdef
-afterassignment	=\Umathchar"0"0"3	1.10=macro:->\relax,97
+afterassignment	=\Umathchar"0"0"3	1.10=macro:->\relax,87
+long	=\Umathchar"0"0"3	1.4=3
 vmode insert	=\Umathchar"0"0"3	2.0=2
 hmode	=\Umathchar"0"0"3	2.0=2	2.2=H
 discretionary	=\Umathchar"0"0"3	2.0=3	2.2=H
@@ -358,7 +375,7 @@ futurelet let frozen	=0	1.4=321	1.10=\Umathcode
 setbox	=0	1.4=321	1.10=macro:->0.0pt
 ifdefined	=0	1.4=321	1.10=macro:->T
 string	=0	1.4=321	1.10=macro:->\Umathcode\Umathcode \Umathcode
-afterassignment	=0	1.4=321	1.10=macro:->\relax,98
+afterassignment	=0	1.4=321	1.10=macro:->\relax,88
 vmode insert	=0	1.4=321	2.0=2
 hmode	=0	1.4=321	2.0=2	2.2=H
 discretionary	=0	1.4=321	2.0=3	2.2=H
@@ -394,7 +411,7 @@ futurelet let frozen	=3	1.4=3	1.10=\Umathcodenum
 setbox	=3	1.4=3	1.10=macro:->0.0pt
 ifdefined	=3	1.4=3	1.10=macro:->T
 string	=3	1.4=3	1.10=macro:->\Umathcodenum\Umathcodenum \Umathcodenum
-afterassignment	=3	1.4=3	1.10=macro:->\relax,99
+afterassignment	=3	1.4=3	1.10=macro:->\relax,89
 vmode insert	=3	1.4=3	2.0=2
 hmode	=3	1.4=3	2.0=2	2.2=H
 discretionary	=3	1.4=3	2.0=3	2.2=H
@@ -417,26 +434,43 @@ group	=\zR 	1.4=3
 letter spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->3	1.4=3
 skipped	=or
-:30	\Uradical
-+everyhbox output tokens ifx ifnum undefined minus par huge
+:84	\Uradical
++everyhbox output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 everyhbox tokens	!
+lowercase	=15.2859pt,9.00278pt,3.39731pt,0;0.0pt,0.0pt,0
+global long	=16.94446pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.4=3
 globaldefs	=16.94446pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.4=3	2.9=cmr10
-*	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0
-frozen	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=\Uradical
-dimen	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+plain undecided file expansion argument rescan unexpanded toks output csname expandafter expandnext noexpand afterassignment futurelet protected immediate unless named active fileend fileif everyeof index15 index16 random	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0
+index0 unpinned random	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
+index255	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	0.5=17.50003pt	0.6=10.26666pt	0.7=2.13342pt
+let frozen	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=\Uradical
+count	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->0
+dimen glue setbox	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+ifdefined	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 string	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->\Uradical\Uradical \Uradical
-insert	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=2
+vmode insert	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=2
 hmode	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=2	2.2=H
+discretionary	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=3	2.2=H
+math	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M
 display	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M	2.3=O	2.6=100.0pt
-preamble	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
-leftright	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+column	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4
+cell preamble firstcell	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+subformula leftright	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+noalign	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=5
+ifcat	=27.50008pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 meaning	=[\Uradical]
-equalsactive	=\zR 
-ifx ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+write aftergroup spaceless equalsactive lineend	=\zR 
+ifx if ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+group	=\zR 	1.4=3
+the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hbox {\zrm $\Uradical 3 112{A}\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\Uradical 3 112{A}\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\Uradical 3 112{A}\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 par	=\zR 	2.0=2
-undefined minus huge	=\zR 	2.0=4	2.2=M	2.9=cmr10
-spaceother	=\zR 	2.2=H	2.3=O
+*	=\zR 	2.0=4	2.2=M	2.9=cmr10
+doubled	=\zR 	2.0=5	2.2=M	2.9=cmr10
+spaceother digitletter	=\zR 	2.2=H	2.3=O
+outer	=macro:->17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0
+skipped	=or
 :76	\XeTeXOTcountfeatures
 +output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
@@ -452,7 +486,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXOTcountfeatures \zo 1 1 ]
 global	=[0\XeTeXOTcountfeatures \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,100}\XeTeXOTcountfeatures \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,91}\XeTeXOTcountfeatures \zo 1 1 ]
 futurelet	=[0\zc \XeTeXOTcountfeatures \zo 1 1 ]
 *	=[0]
 let frozen	=[0]	1.10=\XeTeXOTcountfeatures
@@ -512,7 +546,7 @@ subformula leftright	=[01 ]	2.0=4	2.2=M
 noalign	=[01 ]	2.0=5
 expandafter long protected immediate	=[0\XeTeXOTcountlanguages \zo 1 1 ]
 global	=[0\XeTeXOTcountlanguages \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,101}\XeTeXOTcountlanguages \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,92}\XeTeXOTcountlanguages \zo 1 1 ]
 futurelet	=[0\zc \XeTeXOTcountlanguages \zo 1 1 ]
 meaning	=[\XeTeXOTcountlanguages]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -538,7 +572,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXOTcountscripts 	2.0=2
 expandafter long protected immediate	=[0\XeTeXOTcountscripts \zo 1 1 ]
 global	=[0\XeTeXOTcountscripts \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,2}\XeTeXOTcountscripts \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,93}\XeTeXOTcountscripts \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXOTcountscripts \zo 1 1 ]
@@ -585,7 +619,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXOTfeaturetag \zo 1 1 ]
 global	=[0\XeTeXOTfeaturetag \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,3}\XeTeXOTfeaturetag \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,94}\XeTeXOTfeaturetag \zo 1 1 ]
 futurelet	=[0\zc \XeTeXOTfeaturetag \zo 1 1 ]
 *	=[0]
 let frozen	=[0]	1.10=\XeTeXOTfeaturetag
@@ -629,7 +663,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXOTlanguagetag \zo 1 1 ]
 global	=[0\XeTeXOTlanguagetag \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,4}\XeTeXOTlanguagetag \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,95}\XeTeXOTlanguagetag \zo 1 1 ]
 futurelet	=[0\zc \XeTeXOTlanguagetag \zo 1 1 ]
 *	=[0]
 let frozen	=[0]	1.10=\XeTeXOTlanguagetag
@@ -674,7 +708,7 @@ empty	=[-1{}	2.0=2
 ifnum	=[0 ]	1.10=macro:->T
 expandafter long protected immediate	=[0\XeTeXOTscripttag \zo 1 1 ]
 global	=[0\XeTeXOTscripttag \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,5}\XeTeXOTscripttag \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,96}\XeTeXOTscripttag \zo 1 1 ]
 futurelet	=[0\zc \XeTeXOTscripttag \zo 1 1 ]
 *	=[16689035321 ]
 let frozen	=[16689035321 ]	1.10=\XeTeXOTscripttag
@@ -714,7 +748,7 @@ futurelet let frozen	=3	1.10=\XeTeXcharclass
 setbox	=3	1.10=macro:->0.0pt
 ifdefined	=3	1.10=macro:->T
 string	=3	1.10=macro:->\XeTeXcharclass\XeTeXcharclass \XeTeXcharclass
-afterassignment	=3	1.10=macro:->\relax,6
+afterassignment	=3	1.10=macro:->\relax,97
 globaldefs global	=3	1.4=3
 vmode insert	=3	2.0=2
 hmode	=3	2.0=2	2.2=H
@@ -746,7 +780,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXcharglyph 	2.0=2
 expandafter long protected immediate	=[0\XeTeXcharglyph \zo 1 1 ]
 global	=[0\XeTeXcharglyph \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,7}\XeTeXcharglyph \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,98}\XeTeXcharglyph \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXcharglyph \zo 1 1 ]
@@ -806,7 +840,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXcountfeatures 	2.0=2
 expandafter long protected immediate	=[0\XeTeXcountfeatures \zo 1 1 ]
 global	=[0\XeTeXcountfeatures \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,8}\XeTeXcountfeatures \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,99}\XeTeXcountfeatures \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXcountfeatures \zo 1 1 ]
@@ -835,7 +869,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXcountglyphs 	2.0=2
 expandafter long protected immediate	=[0\XeTeXcountglyphs \zo 1 1 ]
 global	=[0\XeTeXcountglyphs \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,9}\XeTeXcountglyphs \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,100}\XeTeXcountglyphs \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXcountglyphs \zo 1 1 ]
@@ -898,7 +932,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXcountselectors \zo 1 1 ]
 global	=[0\XeTeXcountselectors \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,10}\XeTeXcountselectors \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,101}\XeTeXcountselectors \zo 1 1 ]
 futurelet	=[0\zc \XeTeXcountselectors \zo 1 1 ]
 meaning	=[\XeTeXcountselectors]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -939,7 +973,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXcountvariations 	2.0=2
 expandafter long protected immediate	=[0\XeTeXcountvariations \zo 1 1 ]
 global	=[0\XeTeXcountvariations \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,11}\XeTeXcountvariations \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,2}\XeTeXcountvariations \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXcountvariations \zo 1 1 ]
@@ -990,7 +1024,7 @@ dimen glue setbox	=done	1.10=macro:->0.0pt
 ifdefined	=done	1.10=macro:->T
 ifcat	=done	1.10=macro:->T	2.2=H	2.3=O
 string	=done	1.10=macro:->\XeTeXdefaultencoding\XeTeXdefaultencoding \XeTeXdefaultencoding
-afterassignment	=done	1.10=macro:->macro:->done,12
+afterassignment	=done	1.10=macro:->macro:->done,3
 globaldefs global	=done	1.4=3
 vmode insert	=done	2.0=2
 hmode	=done	2.0=2	2.2=H
@@ -1014,7 +1048,7 @@ dimen glue	=0	1.10=macro:->0.0pt	2.2=H	2.3=O
 ifdefined	=0	1.10=macro:->T
 ifcat	=0	1.10=macro:->T	2.2=H	2.3=O
 string	=0	1.10=macro:->\XeTeXdelcode\XeTeXdelcode \XeTeXdelcode
-afterassignment	=0	1.10=macro:->\relax,13
+afterassignment	=0	1.10=macro:->\relax,4
 globaldefs global	=0	1.4=3
 vmode insert	=0	2.0=2
 hmode	=0	2.0=2	2.2=H
@@ -1041,8 +1075,11 @@ tokens	!
 count	=-1	1.10=macro:->-1	2.2=H	2.3=O
 dimen glue	=-1	1.10=macro:->-1.0pt	2.2=H	2.3=O
 ifcat	=-1	1.10=macro:->T	2.2=H	2.3=O
+random	=-12
+random	=-20
 -2^31	=-2147483647
-random	=-25
+random	=-31
+random	=-9
 0 -0	=0
 1	=1
 2^30-1	=1073741823
@@ -1057,7 +1094,7 @@ futurelet let frozen	=3	1.10=\Udelcodenum
 setbox	=3	1.10=macro:->0.0pt
 ifdefined	=3	1.10=macro:->T
 string	=3	1.10=macro:->\XeTeXdelcodenum\XeTeXdelcodenum \XeTeXdelcodenum
-afterassignment	=3	1.10=macro:->\relax,14
+afterassignment	=3	1.10=macro:->\relax,5
 globaldefs global	=3	1.4=3
 vmode insert	=3	2.0=2
 hmode	=3	2.0=2	2.2=H
@@ -1078,25 +1115,27 @@ group	=\zR 	1.4=3
 letter spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->3
 skipped	=or
-:33	\XeTeXdelimiter
-+ifx ifnum undefined equals par huge
-lowercase	=15.2859pt,4.30554pt,0.0pt,0;0.0pt,0.0pt,0
-*	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-unpinned	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
-dimen setbox	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
-insert	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2
-hmode	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2	2.2=H
+:42	\XeTeXdelimiter
++everyhbox output tokens if ifnum bare undefined minus empty parameter huge
+everyhbox tokens	!
+globaldefs	=16.94446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.4=3	2.9=cmr10
+plain file argument unexpanded output csname expandnext afterassignment futurelet long protected unless named fileif index16 random	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+index0 random	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
+frozen	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Udelimiter
+dimen	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+string	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->\XeTeXdelimiter\XeTeXdelimiter \XeTeXdelimiter
+vmode insert	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2
 display	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M	2.3=O	2.6=100.0pt
-cell preamble	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+column	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4
+firstcell	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+leftright	=17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
 meaning	=[\Udelimiter]
-spaceless equalsactive	=\zR 
-ifx ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
-group	=\zR 	1.4=3
-number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\XeTeXdelimiter 4 2 40 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
-edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\XeTeXdelimiter 4 2 40 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
-par	=\zR 	2.0=2
-undefined equals huge	=\zR 	2.0=4	2.2=M	2.9=cmr10
-outer	=macro:->17.50003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+write lineend	=\zR 
+if ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hbox {\zrm $\XeTeXdelimiter 4 2 40 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+*	=\zR 	2.0=4	2.2=M	2.9=cmr10
+spaceother digitletter	=\zR 	2.2=H	2.3=O
+skipped	=or
 :76	\XeTeXfeaturecode
 +output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
@@ -1128,7 +1167,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXfeaturecode \zo 1 1 ]
 global	=[0\XeTeXfeaturecode \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,15}\XeTeXfeaturecode \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,7}\XeTeXfeaturecode \zo 1 1 ]
 futurelet	=[0\zc \XeTeXfeaturecode \zo 1 1 ]
 meaning	=[\XeTeXfeaturecode]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1142,7 +1181,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfeaturecode \zo 1 1 ]
 skipped	=or
 :75	\XeTeXfeaturename
-+rescan output tokens ifx if ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++output tokens ifx if ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifcat ifnum	!
 bare undefined else doubled	=[	2.0=2
 parameter	=[##	2.0=2
@@ -1168,7 +1207,7 @@ equals	=[=\relax 	2.0=2
 letter	=[X	2.0=2
 noexpand	=[\XeTeXfeaturename \zo 1]
 meaning	=[\XeTeXfeaturename]
-afterassignment	=[\afterassignment \edef \zc {\relax,16}1]
+afterassignment	=[\afterassignment \edef \zc {\relax,8}1]
 futurelet	=[\futurelet \zc 1]
 global	=[\global 1]	1.4=3
 immediate	=[\immediate 1]
@@ -1188,7 +1227,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[\outer 1]
 skipped	=or
 :76	\XeTeXfindfeaturebyname
-+rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1218,7 +1257,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXfindfeaturebyname \zo 1 1 ]
 global	=[0\XeTeXfindfeaturebyname \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,17}\XeTeXfindfeaturebyname \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,9}\XeTeXfindfeaturebyname \zo 1 1 ]
 futurelet	=[0\zc \XeTeXfindfeaturebyname \zo 1 1 ]
 meaning	=[\XeTeXfindfeaturebyname]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1232,7 +1271,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfindfeaturebyname \zo 1 1 ]
 skipped	=or
 :76	\XeTeXfindselectorbyname
-+rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1262,7 +1301,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXfindselectorbyname \zo 1 1 ]
 global	=[0\XeTeXfindselectorbyname \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,18}\XeTeXfindselectorbyname \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,10}\XeTeXfindselectorbyname \zo 1 1 ]
 futurelet	=[0\zc \XeTeXfindselectorbyname \zo 1 1 ]
 meaning	=[\XeTeXfindselectorbyname]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1276,7 +1315,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfindselectorbyname \zo 1 1 ]
 skipped	=or
 :76	\XeTeXfindvariationbyname
-+rescan output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
++output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 bare undefined else	=[-1	2.0=2
 parameter	=[-1##	2.0=2
@@ -1306,7 +1345,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXfindvariationbyname \zo 1 1 ]
 global	=[0\XeTeXfindvariationbyname \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,19}\XeTeXfindvariationbyname \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,11}\XeTeXfindvariationbyname \zo 1 1 ]
 futurelet	=[0\zc \XeTeXfindvariationbyname \zo 1 1 ]
 meaning	=[\XeTeXfindvariationbyname]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1320,12 +1359,12 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfindvariationbyname \zo 1 1 ]
 skipped	=or
 :77	\XeTeXfirstfontchar
-+rescan output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
++output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if	!
 ifnum	=[0 1 ]	1.10=macro:->T
 expandafter long protected immediate	=[0\XeTeXfirstfontchar \zo 1 1 ]
 global	=[0\XeTeXfirstfontchar \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,20}\XeTeXfirstfontchar \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,12}\XeTeXfirstfontchar \zo 1 1 ]
 futurelet	=[0\zc \XeTeXfirstfontchar \zo 1 1 ]
 bare undefined else	=[1	2.0=2
 parameter	=[1##	2.0=2
@@ -1365,7 +1404,7 @@ spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXfirstfontchar \zo 1 1 ]
 skipped	=or
 :77	\XeTeXfonttype
-+rescan output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
++output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if	!
 bare undefined else	=[0	2.0=2
 ifnum	=[0 1 ]	1.10=macro:->T
@@ -1377,7 +1416,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXfonttype 	2.0=2
 expandafter long protected immediate	=[0\XeTeXfonttype \zo 1 1 ]
 global	=[0\XeTeXfonttype \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,21}\XeTeXfonttype \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,13}\XeTeXfonttype \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXfonttype \zo 1 1 ]
@@ -1388,7 +1427,6 @@ count	=[21 1 ]	1.10=macro:->0
 dimen glue setbox	=[21 1 ]	1.10=macro:->0.0pt
 ifdefined	=[21 1 ]	1.10=macro:->T
 string	=[21 1 ]	1.10=macro:->\XeTeXfonttype\XeTeXfonttype \XeTeXfonttype
-globaldefs	=[21 1 ]	1.4=3
 vmode insert	=[21 1 ]	2.0=2
 hmode	=[21 1 ]	2.0=2	2.2=H
 discretionary	=[21 1 ]	2.0=3	2.2=H
@@ -1429,7 +1467,6 @@ meaning	=[\XeTeXgenerateactualtext]
 +rescan everyhbox output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 everyhbox tokens	!
 0 -1 2^30-1 2^30 2^31-1 -2^31 -0 random	=10.33864pt,11.31227pt,2.91086pt,0;0.0pt,0.0pt,0
-random	=10.33864pt,11.31227pt,2.91086pt,0;0.0pt,0.0pt,0	0.12=10.33864pt
 255	=11.98479pt,11.31227pt,2.91086pt,0;0.0pt,0.0pt,0
 lowercase	=12.26584pt,11.31227pt,2.91086pt,0;0.0pt,0.0pt,0
 1 15	=12.54689pt,11.31227pt,2.91086pt,0;0.0pt,0.0pt,0
@@ -1497,7 +1534,7 @@ noalign	=[0.0pt\zo 1 1 ]	2.0=5
 empty	=[0.0pt{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXglyphbounds \zo 1 1 ]
 global	=[0\XeTeXglyphbounds \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,23}\XeTeXglyphbounds \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,15}\XeTeXglyphbounds \zo 1 1 ]
 futurelet	=[0\zc \XeTeXglyphbounds \zo 1 1 ]
 meaning	=[\XeTeXglyphbounds]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1522,7 +1559,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXglyphindex 	2.0=2
 expandafter long protected immediate	=[0\XeTeXglyphindex \zo 1 1 ]
 global	=[0\XeTeXglyphindex \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,24}\XeTeXglyphindex \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,16}\XeTeXglyphindex \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXglyphindex \zo 1 1 ]
@@ -1564,7 +1601,7 @@ equals	=[=\relax 	2.0=2
 letter	=[X	2.0=2
 noexpand	=[\XeTeXglyphname \zo 1]
 meaning	=[\XeTeXglyphname]
-afterassignment	=[\afterassignment \edef \zc {\relax,25}acute.dup]
+afterassignment	=[\afterassignment \edef \zc {\relax,17}acute.dup]
 futurelet	=[\futurelet \zc acute.dup]
 global	=[\global acute.dup]	1.4=3
 immediate	=[\immediate acute.dup]
@@ -1632,7 +1669,7 @@ dimen glue setbox	=done	1.10=macro:->0.0pt
 ifdefined	=done	1.10=macro:->T
 ifcat	=done	1.10=macro:->T	2.2=H	2.3=O
 string	=done	1.10=macro:->\XeTeXinputencoding\XeTeXinputencoding \XeTeXinputencoding
-afterassignment	=done	1.10=macro:->macro:->done,26
+afterassignment	=done	1.10=macro:->macro:->done,18
 global	=done	1.4=3
 vmode insert	=done	2.0=2
 hmode	=done	2.0=2	2.2=H
@@ -1687,7 +1724,7 @@ count	=[ab]	1.10=macro:->0
 dimen glue setbox	=[ab]	1.10=macro:->0.0pt
 ifdefined	=[ab]	1.10=macro:->T
 string	=[ab]	1.10=macro:->\XeTeXinterchartoks\XeTeXinterchartoks \XeTeXinterchartoks
-afterassignment	=[ab]	1.10=macro:->\relax,27
+afterassignment	=[ab]	1.10=macro:->\relax,19
 global	=[ab]	1.4=3
 vmode insert	=[ab]	2.0=2
 hmode	=[ab]	2.0=2	2.2=H
@@ -1753,7 +1790,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXisdefaultselector \zo 1 1 ]
 global	=[0\XeTeXisdefaultselector \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,28}\XeTeXisdefaultselector \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,20}\XeTeXisdefaultselector \zo 1 1 ]
 futurelet	=[0\zc \XeTeXisdefaultselector \zo 1 1 ]
 meaning	=[\XeTeXisdefaultselector]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1796,7 +1833,7 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXisexclusivefeature \zo 1 1 ]
 global	=[0\XeTeXisexclusivefeature \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,29}\XeTeXisexclusivefeature \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,21}\XeTeXisexclusivefeature \zo 1 1 ]
 futurelet	=[0\zc \XeTeXisexclusivefeature \zo 1 1 ]
 meaning	=[\XeTeXisexclusivefeature]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
@@ -1822,7 +1859,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXlastfontchar 	2.0=2
 expandafter long protected immediate	=[0\XeTeXlastfontchar \zo 1 1 ]
 global	=[0\XeTeXlastfontchar \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,30}\XeTeXlastfontchar \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,22}\XeTeXlastfontchar \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXlastfontchar \zo 1 1 ]
@@ -1956,23 +1993,27 @@ doubled	=\zR 	2.0=5	2.2=M	2.9=cmr10
 spaceother digitletter	=\zR 	2.2=H	2.3=O
 outer	=macro:->7.50002pt,9.47221pt,0.0pt,0;0.0pt,0.0pt,0
 skipped	=or
-:34	\XeTeXmathchar
-+if ifnum bare undefined equals parameter huge
-lowercase	=12.7859pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-*	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-index0 unpinned	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=15.00003pt
-dimen setbox	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+:42	\XeTeXmathchar
++everyhbox output tokens if ifnum bare undefined minus empty parameter huge
+everyhbox tokens	!
+plain file argument unexpanded output csname expandnext afterassignment futurelet long protected unless named fileif index16 random	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+index0 random	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=15.00003pt
+frozen	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathchar
+dimen	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+string	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->\XeTeXmathchar\XeTeXmathchar \XeTeXmathchar
 vmode insert	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2
 display	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M	2.3=O	2.6=100.0pt
-cell firstcell	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+column	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4
+firstcell	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+leftright	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+globaldefs	=15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.9=cmr10
 meaning	=[\Umathchar]
-spaceless lineend	=\zR 
+write lineend	=\zR 
 if ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
-group	=\zR 	1.4=3
 the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hbox {\zrm $\XeTeXmathchar 0 1 65 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
-edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\XeTeXmathchar 0 1 65 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
-bare undefined equals parameter huge	=\zR 	2.0=4	2.2=M	2.9=cmr10
-outer	=macro:->15.00003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+*	=\zR 	2.0=4	2.2=M	2.9=cmr10
+spaceother digitletter	=\zR 	2.2=H	2.3=O
+skipped	=or
 :79	\XeTeXmathchardef
 +output tokens
 tokens	!
@@ -1983,7 +2024,7 @@ count	=\Umathchar"0"1"41	1.10=macro:->0
 dimen glue setbox	=\Umathchar"0"1"41	1.10=macro:->0.0pt
 ifdefined	=\Umathchar"0"1"41	1.10=macro:->T
 string	=\Umathchar"0"1"41	1.10=macro:->\XeTeXmathchardef\XeTeXmathchardef \XeTeXmathchardef
-afterassignment	=\Umathchar"0"1"41	1.10=macro:->\relax,34
+afterassignment	=\Umathchar"0"1"41	1.10=macro:->\relax,26
 global	=\Umathchar"0"1"41	1.4=3
 vmode insert	=\Umathchar"0"1"41	2.0=2
 hmode	=\Umathchar"0"1"41	2.0=2	2.2=H
@@ -2005,32 +2046,33 @@ outer	=macro:->\Umathchar"0"1"41
 skipped	=or
 expandnext	=undefined
 ifcat	=undefined	1.10=macro:->T	2.2=H	2.3=O
-:48	\XeTeXmathcharnum
-+if bare letter equals parameter doubled
+:55	\XeTeXmathcharnum
++everyhbox output tokens if ifnum bare undefined minus empty parameter huge
+everyhbox tokens	!
 16	=10.2778pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-lowercase	=12.23033pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-0 -0	=13.75003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-global	=13.88889pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.4=3
+0 -0 random	=13.75003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+random	=13.75003pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=13.75003pt
 *	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-index0 unpinned	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=14.44446pt
-index255	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.5=14.44446pt	0.6=6.83331pt
-glue setbox	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
-ifdefined	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
-vmode	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2
-discretionary	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=H
-cell firstcell	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
-subformula	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+index0	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=14.44446pt
+frozen	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\Umathcharnum
+dimen	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+string	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->\XeTeXmathcharnum\XeTeXmathcharnum \XeTeXmathcharnum
+vmode insert	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=2
+display	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M	2.3=O	2.6=100.0pt
+column	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4
+firstcell	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+leftright	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+globaldefs	=14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.9=cmr10
 1	=15.83337pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 15	=15.83337pt,6.94444pt,0.0pt,0;0.0pt,0.0pt,0
 -1 255 256 32767 2^30-1 2^30 2^31-1 -2^31	=7.50002pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 meaning	=[\Umathcharnum]
-spaceless lineend	=\zR 
-if	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
-group	=\zR 	1.4=3
+write lineend	=\zR 
+if ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
 the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hbox {\zrm $\XeTeXmathcharnum 3 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
-edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\XeTeXmathcharnum 3 A\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
-bare letter equals parameter doubled	=\zR 	2.0=4	2.2=M	2.9=cmr10
-outer	=macro:->14.44446pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+bare undefined minus empty parameter huge	=\zR 	2.0=4	2.2=M	2.9=cmr10
+spaceother digitletter	=\zR 	2.2=H	2.3=O
+skipped	=or
 :93	\XeTeXmathcharnumdef
 +output tokens
 tokens	!
@@ -2046,7 +2088,7 @@ count	=\Umathchar"0"0"3	1.10=macro:->0
 dimen glue setbox	=\Umathchar"0"0"3	1.10=macro:->0.0pt
 ifdefined	=\Umathchar"0"0"3	1.10=macro:->T
 string	=\Umathchar"0"0"3	1.10=macro:->\XeTeXmathcharnumdef\XeTeXmathcharnumdef \XeTeXmathcharnumdef
-afterassignment	=\Umathchar"0"0"3	1.10=macro:->\relax,36
+afterassignment	=\Umathchar"0"0"3	1.10=macro:->\relax,28
 global	=\Umathchar"0"0"3	1.4=3
 vmode insert	=\Umathchar"0"0"3	2.0=2
 hmode	=\Umathchar"0"0"3	2.0=2	2.2=H
@@ -2084,7 +2126,7 @@ futurelet let frozen	=0	1.4=321	1.10=\Umathcode
 setbox	=0	1.4=321	1.10=macro:->0.0pt
 ifdefined	=0	1.4=321	1.10=macro:->T
 string	=0	1.4=321	1.10=macro:->\XeTeXmathcode\XeTeXmathcode \XeTeXmathcode
-afterassignment	=0	1.4=321	1.10=macro:->\relax,37
+afterassignment	=0	1.4=321	1.10=macro:->\relax,29
 vmode insert	=0	1.4=321	2.0=2
 hmode	=0	1.4=321	2.0=2	2.2=H
 discretionary	=0	1.4=321	2.0=3	2.2=H
@@ -2120,7 +2162,7 @@ futurelet let frozen	=3	1.4=3	1.10=\Umathcodenum
 setbox	=3	1.4=3	1.10=macro:->0.0pt
 ifdefined	=3	1.4=3	1.10=macro:->T
 string	=3	1.4=3	1.10=macro:->\XeTeXmathcodenum\XeTeXmathcodenum \XeTeXmathcodenum
-afterassignment	=3	1.4=3	1.10=macro:->\relax,38
+afterassignment	=3	1.4=3	1.10=macro:->\relax,30
 vmode insert	=3	1.4=3	2.0=2
 hmode	=3	1.4=3	2.0=2	2.2=H
 discretionary	=3	1.4=3	2.0=3	2.2=H
@@ -2147,8 +2189,8 @@ skipped	=or
 +everyhbox output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 everyhbox tokens	!
 lowercase	=25.07501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0
-plain undecided file expansion argument rescan unexpanded toks output csname expandafter expandnext noexpand afterassignment futurelet long protected immediate unless named active fileend fileif everyeof index15 index16 random	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0
-index0 unpinned random	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0	0.12=27.57501pt
+*	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0
+index0 unpinned	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0	0.12=27.57501pt
 index255	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0	0.5=27.57501pt	0.6=10.0375pt
 let frozen	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\XeTeXpdffile
 count	=27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0
@@ -2175,7 +2217,7 @@ the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hb
 number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm A\XeTeXpdffile "zimage.pdf" \xdef \zT {0.0pt,0.0pt,0}}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm A\XeTeXpdffile "zimage.pdf" \xdef \zT {0.0pt,0.0pt,0}}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 minus equals empty par huge	=\zR 	2.0=2
-*	=\zR 	2.0=3	2.2=H	2.9=cmr10
+bare relax undefined letter parameter else doubled	=\zR 	2.0=3	2.2=H	2.9=cmr10
 spaceother digitletter	=\zR 	2.2=H	2.3=O
 outer	=macro:->27.57501pt,10.0375pt,0.0pt,0;0.0pt,0.0pt,0
 skipped	=or
@@ -2186,7 +2228,7 @@ empty huge	=[0	2.0=2
 doubled	=[0\XeTeXpdfpagecount 	2.0=2
 expandafter long protected immediate	=[0\XeTeXpdfpagecount "zimage.pdf" ]
 global	=[0\XeTeXpdfpagecount "zimage.pdf" ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,40}\XeTeXpdfpagecount "zimage.pdf" ]
+afterassignment	=[0\edef \zc {\relax,32}\XeTeXpdfpagecount "zimage.pdf" ]
 par	=[0\par 	2.0=2
 minus equals spaceless	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXpdfpagecount "zimage.pdf" ]
@@ -2209,11 +2251,10 @@ cell preamble firstcell	=[1]	2.0=4	2.2=H
 subformula leftright	=[1]	2.0=4	2.2=M
 noalign	=[1]	2.0=5
 meaning	=[\XeTeXpdfpagecount]
-everyhbox write aftergroup digitletter equalsactive lineend	=\zR 
+group everyhbox write aftergroup digitletter equalsactive lineend	=\zR 
 number	=\zR 	1.10=macro:->0\edef \zR {[1]}
 the	=\zR 	1.10=macro:->0\zR {[1]}
 edef	=\zR 	1.10=macro:->\edef \zR {[1]}
-group	=\zR 	1.4=3
 spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXpdfpagecount "zimage.pdf" ]
 skipped	=or
@@ -2222,8 +2263,8 @@ skipped	=or
 everyhbox tokens	!
 ifcat	=69.72238pt,6.94444pt,1.94444pt,0;3.33333pt plus 1.66666pt minus 1.11111pt,0.0pt,0	1.10=macro:->T
 lowercase	=7.00752pt,4.30554pt,0.0pt,0;0.0pt,0.0pt,0
-*	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
-index0 unpinned	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=9.50752pt
+plain undecided file expansion argument rescan unexpanded toks output csname expandafter expandnext noexpand afterassignment futurelet long protected immediate unless named active fileend fileif everyeof index15 index16 random	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
+index0 unpinned random	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.12=9.50752pt
 index255	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	0.5=9.50752pt	0.6=6.83331pt
 let frozen	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=\XeTeXpicfile
 count	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->0
@@ -2242,14 +2283,13 @@ cell preamble firstcell	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
 subformula leftright	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
 noalign	=9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	2.0=5
 meaning	=[\XeTeXpicfile]
-write aftergroup spaceless equalsactive lineend	=\zR 
+group write aftergroup spaceless equalsactive lineend	=\zR 
 ifx if ifnum	=\zR 	1.10=macro:->F	2.0=2	2.2=H	2.9=cmr10
-group	=\zR 	1.4=3
 the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hbox {\zrm A\XeTeXpicfile "zimage.png" \xdef \zT {0.0pt,0.0pt,0}}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm A\XeTeXpicfile "zimage.png" \xdef \zT {0.0pt,0.0pt,0}}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm A\XeTeXpicfile "zimage.png" \xdef \zT {0.0pt,0.0pt,0}}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
 minus equals empty par huge	=\zR 	2.0=2
-bare relax undefined letter parameter else doubled	=\zR 	2.0=3	2.2=H	2.9=cmr10
+*	=\zR 	2.0=3	2.2=H	2.9=cmr10
 spaceother digitletter	=\zR 	2.2=H	2.3=O
 outer	=macro:->9.50752pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0
 skipped	=or
@@ -2268,26 +2308,41 @@ skipped	=or
 *	=3
 32767	=32767
 meaning	=[\XeTeXprotrudechars]
-:35	\XeTeXradical
-+if bare letter empty parameter doubled
+:84	\XeTeXradical
++everyhbox output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
+everyhbox tokens	!
+lowercase	=15.2859pt,9.00278pt,3.39731pt,0;0.0pt,0.0pt,0
 global	=16.94446pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.4=3
-plain undecided file argument toks csname expandnext afterassignment protected unless active fileif random	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0
-index0 random	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
+globaldefs	=16.94446pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.4=3	2.9=cmr10
+plain undecided file expansion argument rescan unexpanded toks output csname expandafter expandnext noexpand afterassignment futurelet long protected immediate unless named active fileend fileif everyeof index15 index16 random	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0
+index0 unpinned random	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	0.12=17.50003pt
 index255	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	0.5=17.50003pt	0.6=10.26666pt	0.7=2.13342pt
-glue	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
+let frozen	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=\Uradical
+count	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->0
+dimen glue setbox	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->0.0pt
 ifdefined	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->T
-vmode	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=2
+string	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	1.10=macro:->\XeTeXradical\XeTeXradical \XeTeXradical
+vmode insert	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=2
+hmode	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=2	2.2=H
 discretionary	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=3	2.2=H
+math	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M
+display	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=3	2.2=M	2.3=O	2.6=100.0pt
 column	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4
-firstcell	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
-subformula	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+cell preamble firstcell	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=H
+subformula leftright	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=4	2.2=M
+noalign	=17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0	2.0=5
+ifcat	=27.50008pt,6.83331pt,0.0pt,0;0.0pt,0.0pt,0	1.10=macro:->T
 meaning	=[\Uradical]
-write lineend	=\zR 
-if	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
+group write aftergroup spaceless equalsactive lineend	=\zR 
+ifx if ifnum	=\zR 	1.10=macro:->F	2.0=3	2.2=M	2.9=cmr10
 the	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->07=\hbox {\zrm $\XeTeXradical 3 112{A}\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+number	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->0\setbox 7=\hbox {\zrm $\XeTeXradical 3 112{A}\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+edef	=\zR 	1=12;97;65;1000;28993;92;13;macro:->v;\char"7;undefined;macro:->\setbox 7=\hbox {\zrm $\XeTeXradical 3 112{A}\xdef \zT {0.0pt,0.0pt,0}$}\edef \zR {0.0pt,0.0pt,0.0pt,0;\zT }
+par	=\zR 	2.0=2
 *	=\zR 	2.0=4	2.2=M	2.9=cmr10
 doubled	=\zR 	2.0=5	2.2=M	2.9=cmr10
-digitletter	=\zR 	2.2=H	2.3=O
+spaceother digitletter	=\zR 	2.2=H	2.3=O
+outer	=macro:->17.50003pt,10.26666pt,2.13342pt,0;0.0pt,0.0pt,0
 skipped	=or
 :75	\XeTeXrevision
 +output tokens ifx if ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
@@ -2320,19 +2375,18 @@ noalign	=[.999998]	2.0=5
 empty	=[.999998{}	2.0=2
 noexpand	=[\XeTeXrevision ]
 meaning	=[\XeTeXrevision]
-afterassignment	=[\afterassignment \edef \zc {\relax,43}.999998]
+afterassignment	=[\afterassignment \edef \zc {\relax,35}.999998]
 futurelet	=[\futurelet \zc .999998]
 global	=[\global .999998]	1.4=3
 immediate	=[\immediate .999998]
 long	=[\long .999998]
 protected	=[\protected .999998]
 expandafter	=[\relax .999998]
-everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
+group everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
 fileend	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
 number	=\zR 	1.10=macro:->0\edef \zR {[.999998]}
 the	=\zR 	1.10=macro:->0\zR {[.999998]}
 edef	=\zR 	1.10=macro:->\edef \zR {[.999998]}
-group	=\zR 	1.4=3
 spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[\outer .999998]
 skipped	=or
@@ -2367,16 +2421,15 @@ relax	=[-1\relax 	2.0=2
 empty	=[-1{}	2.0=2
 expandafter long protected immediate	=[0\XeTeXselectorcode \zo 1 1 ]
 global	=[0\XeTeXselectorcode \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,44}\XeTeXselectorcode \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,36}\XeTeXselectorcode \zo 1 1 ]
 futurelet	=[0\zc \XeTeXselectorcode \zo 1 1 ]
 meaning	=[\XeTeXselectorcode]
 ifcat	=[\zo 1 1 ]	1.10=macro:->T
-everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
+group everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
 fileend	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
 number	=\zR 	1.10=macro:->0\font ="[lmroman10-regular.otf]" \edef \zR {[-11 1 ]}
 edef	=\zR 	1.10=macro:->\font ="[lmroman10-regular.otf]" \edef \zR {[-11 1 ]}
 the	=\zR 	1.10=macro:->\nullfont ="[lmroman10-regular.otf]" \edef \zR {[-11 1 ]}
-group	=\zR 	1.4=3
 spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[0\XeTeXselectorcode \zo 1 1 ]
 skipped	=or
@@ -2407,7 +2460,7 @@ equals	=[=\relax 	2.0=2
 letter	=[X	2.0=2
 noexpand	=[\XeTeXselectorname \zo 1]
 meaning	=[\XeTeXselectorname]
-afterassignment	=[\afterassignment \edef \zc {\relax,45}1]
+afterassignment	=[\afterassignment \edef \zc {\relax,37}1]
 futurelet	=[\futurelet \zc 1]
 global	=[\global 1]	1.4=3
 immediate	=[\immediate 1]
@@ -2417,12 +2470,11 @@ protected	=[\protected 1]
 relax	=[\relax 	2.0=2
 expandafter	=[\relax 1]
 empty	=[{}	2.0=2
-everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
+group everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
 fileend	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
 number	=\zR 	1.10=macro:->0\font ="[lmroman10-regular.otf]" \edef \zR {[1]}
 edef	=\zR 	1.10=macro:->\font ="[lmroman10-regular.otf]" \edef \zR {[1]}
 the	=\zR 	1.10=macro:->\nullfont ="[lmroman10-regular.otf]" \edef \zR {[1]}
-group	=\zR 	1.4=3
 spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->[\outer 1]
 skipped	=or
@@ -2502,7 +2554,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXvariation 	2.0=2
 expandafter long protected immediate	=[0\XeTeXvariation \zo 1 1 ]
 global	=[0\XeTeXvariation \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,46}\XeTeXvariation \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,38}\XeTeXvariation \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXvariation \zo 1 1 ]
@@ -2545,7 +2597,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXvariationdefault 	2.0=2
 expandafter long protected immediate	=[0\XeTeXvariationdefault \zo 1 1 ]
 global	=[0\XeTeXvariationdefault \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,47}\XeTeXvariationdefault \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,39}\XeTeXvariationdefault \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXvariationdefault \zo 1 1 ]
@@ -2588,7 +2640,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXvariationmax 	2.0=2
 expandafter long protected immediate	=[0\XeTeXvariationmax \zo 1 1 ]
 global	=[0\XeTeXvariationmax \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,48}\XeTeXvariationmax \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,40}\XeTeXvariationmax \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXvariationmax \zo 1 1 ]
@@ -2631,7 +2683,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXvariationmin 	2.0=2
 expandafter long protected immediate	=[0\XeTeXvariationmin \zo 1 1 ]
 global	=[0\XeTeXvariationmin \zo 1 1 ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,49}\XeTeXvariationmin \zo 1 1 ]
+afterassignment	=[0\edef \zc {\relax,41}\XeTeXvariationmin \zo 1 1 ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXvariationmin \zo 1 1 ]
@@ -2673,7 +2725,7 @@ equals	=[=\relax 	2.0=2
 letter	=[X	2.0=2
 noexpand	=[\XeTeXvariationname \zo 1]
 meaning	=[\XeTeXvariationname]
-afterassignment	=[\afterassignment \edef \zc {\relax,50}1]
+afterassignment	=[\afterassignment \edef \zc {\relax,42}1]
 futurelet	=[\futurelet \zc 1]
 global	=[\global 1]	1.4=3
 immediate	=[\immediate 1]
@@ -2704,7 +2756,7 @@ letter	=[0X	2.0=2
 doubled	=[0\XeTeXversion 	2.0=2
 expandafter long protected immediate	=[0\XeTeXversion ]
 global	=[0\XeTeXversion ]	1.4=3
-afterassignment	=[0\edef \zc {\relax,51}\XeTeXversion ]
+afterassignment	=[0\edef \zc {\relax,43}\XeTeXversion ]
 par	=[0\par 	2.0=2
 relax	=[0\relax 	2.0=2
 futurelet	=[0\zc \XeTeXversion ]
@@ -2763,7 +2815,7 @@ cell preamble firstcell	=[D:20260101120000Z]	2.0=4	2.2=H
 subformula leftright	=[D:20260101120000Z]	2.0=4	2.2=M
 noalign	=[D:20260101120000Z]	2.0=5
 empty	=[D:20260101120000Z{}	2.0=2
-afterassignment	=[\afterassignment \edef \zc {\relax,52}D:20260101120000Z]
+afterassignment	=[\afterassignment \edef \zc {\relax,44}D:20260101120000Z]
 noexpand	=[\creationdate ]
 meaning	=[\creationdate]
 futurelet	=[\futurelet \zc D:20260101120000Z]
@@ -2784,7 +2836,7 @@ skipped	=or
 +output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if	!
 ifcat ifnum	=[0	1.10=macro:->T
-afterassignment	=[0\edef \zc {\relax,53}\elapsedtime ]
+afterassignment	=[0\edef \zc {\relax,45}\elapsedtime ]
 expandafter long protected immediate	=[0\elapsedtime ]
 global	=[0\elapsedtime ]	1.4=3
 futurelet	=[0\zc \elapsedtime ]
@@ -2815,7 +2867,7 @@ column	=[6865]	2.0=4
 cell preamble firstcell	=[6865]	2.0=4	2.2=H
 subformula leftright	=[6865]	2.0=4	2.2=M
 noalign	=[6865]	2.0=5
-afterassignment	=[\afterassignment \edef \zc {\relax,54}6865]
+afterassignment	=[\afterassignment \edef \zc {\relax,46}6865]
 noexpand	=[\filedump offset 0 length 2 {zprobe.tex}]
 meaning	=[\filedump]
 futurelet	=[\futurelet \zc 6865]
@@ -2854,7 +2906,7 @@ column	=[D:20260101120000Z]	2.0=4
 cell preamble firstcell	=[D:20260101120000Z]	2.0=4	2.2=H
 subformula leftright	=[D:20260101120000Z]	2.0=4	2.2=M
 noalign	=[D:20260101120000Z]	2.0=5
-afterassignment	=[\afterassignment \edef \zc {\relax,55}D:20260101120000Z]
+afterassignment	=[\afterassignment \edef \zc {\relax,47}D:20260101120000Z]
 noexpand	=[\filemoddate {zprobe.tex}]
 meaning	=[\filemoddate]
 futurelet	=[\futurelet \zc D:20260101120000Z]
@@ -2891,7 +2943,7 @@ column	=[6]	2.0=4
 cell preamble firstcell	=[6]	2.0=4	2.2=H
 subformula leftright	=[6]	2.0=4	2.2=M
 noalign	=[6]	2.0=5
-afterassignment	=[\afterassignment \edef \zc {\relax,56}6]
+afterassignment	=[\afterassignment \edef \zc {\relax,48}6]
 noexpand	=[\filesize {zprobe.tex}]
 meaning	=[\filesize]
 futurelet	=[\futurelet \zc 6]
@@ -2919,7 +2971,7 @@ count	=T	1.10=macro:->0
 dimen glue setbox	=T	1.10=macro:->0.0pt
 ifdefined	=T	1.10=macro:->T
 string	=T	1.10=macro:->\ifprimitive\ifprimitive \ifprimitive
-afterassignment	=T	1.10=macro:->macro:->T,57
+afterassignment	=T	1.10=macro:->macro:->T,49
 globaldefs global	=T	1.4=3
 vmode insert	=T	2.0=2
 hmode	=T	2.0=2	2.2=H
@@ -2964,7 +3016,7 @@ noalign	=[900150983CD24FB0D6963F7D28E17F72]	2.0=5
 ifnum	=[CD24FB0D6963F7D28E17F72]	1.10=macro:->T
 empty	=[D41D8CD98F00B204E9800998ECF8427E	2.0=2
 fileend	=[D41D8CD98F00B204E9800998ECF8427E{abc}]
-afterassignment	=[\afterassignment \edef \zc {\relax,58}900150983CD24FB0D6963F7D28E17F72]
+afterassignment	=[\afterassignment \edef \zc {\relax,50}900150983CD24FB0D6963F7D28E17F72]
 futurelet	=[\futurelet \zc 900150983CD24FB0D6963F7D28E17F72]
 global	=[\global 900150983CD24FB0D6963F7D28E17F72]	1.4=3
 immediate	=[\immediate 900150983CD24FB0D6963F7D28E17F72]
@@ -2983,16 +3035,14 @@ skipped	=or
 :76	\normaldeviate
 +output tokens ifx if ifcat bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifcat	!
-file unexpanded active	=[-11991]
-glue	=[-11991]	1.10=macro:->0.0pt
-insert	=[-11991]	2.0=2
-display	=[-11991]	2.0=3	2.2=M	2.3=O	2.6=100.0pt
-column	=[-11991]	2.0=4
-preamble	=[-83727]	2.0=4	2.2=H
-subformula	=[-83727]	2.0=4	2.2=M
-undecided	=[-9503]
-ifdefined	=[11215]	1.10=macro:->T
-discretionary	=[32411]	2.0=3	2.2=H
+file toks expandnext	=[-11991]
+count	=[-11991]	1.10=macro:->0
+firstcell	=[-11991]	2.0=4	2.2=H
+leftright	=[-11991]	2.0=4	2.2=M
+expansion	=[-83727]
+vmode	=[-83727]	2.0=2
+undecided	=[26474]
+frozen	=[32411]	1.10=\normaldeviate
 bare undefined else	=[8186	2.0=2
 parameter	=[8186##	2.0=2
 minus	=[8186-\relax 	2.0=2
@@ -3003,19 +3053,22 @@ letter	=[8186X	2.0=2
 par	=[8186\par 	2.0=2
 relax	=[8186\relax 	2.0=2
 *	=[8186]
-let frozen	=[8186]	1.10=\normaldeviate
-count	=[8186]	1.10=macro:->0
-dimen setbox	=[8186]	1.10=macro:->0.0pt
+let	=[8186]	1.10=\normaldeviate
+dimen glue setbox	=[8186]	1.10=macro:->0.0pt
+ifdefined	=[8186]	1.10=macro:->T
 string	=[8186]	1.10=macro:->\normaldeviate\normaldeviate \normaldeviate
 globaldefs	=[8186]	1.4=3
-vmode	=[8186]	2.0=2
+insert	=[8186]	2.0=2
 hmode	=[8186]	2.0=2	2.2=H
+discretionary	=[8186]	2.0=3	2.2=H
 math	=[8186]	2.0=3	2.2=M
-cell firstcell	=[8186]	2.0=4	2.2=H
-leftright	=[8186]	2.0=4	2.2=M
+display	=[8186]	2.0=3	2.2=M	2.3=O	2.6=100.0pt
+column	=[8186]	2.0=4
+cell preamble	=[8186]	2.0=4	2.2=H
+subformula	=[8186]	2.0=4	2.2=M
 noalign	=[8186]	2.0=5
 empty	=[8186{}	2.0=2
-afterassignment	=[\afterassignment \edef \zc {\relax,59}8186]
+afterassignment	=[\afterassignment \edef \zc {\relax,51}8186]
 futurelet	=[\futurelet \zc 8186]
 global	=[\global -11991]	1.4=3
 immediate	=[\immediate -11991]
@@ -3027,7 +3080,7 @@ expandafter	=[\relax 8186]
 ifnum	=[]	1.10=macro:->T
 group everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
 fileend	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
-number	=\zR 	1.10=macro:->0\edef \zR {[-11991]}
+number	=\zR 	1.10=macro:->0\edef \zR {[8186]}
 the	=\zR 	1.10=macro:->0\zR {[8186]}
 edef	=\zR 	1.10=macro:->\edef \zR {[8186]}
 spaceother	=\zR 	2.2=H	2.3=O
@@ -3054,7 +3107,7 @@ column	=[A]	2.0=4
 cell preamble firstcell	=[A]	2.0=4	2.2=H
 subformula leftright	=[A]	2.0=4	2.2=M
 noalign	=[A]	2.0=5
-afterassignment	=[\afterassignment \edef \zc {\relax,60}A]
+afterassignment	=[\afterassignment \edef \zc {\relax,52}A]
 futurelet	=[\futurelet \zc A]
 global	=[\global A]	1.4=3
 immediate	=[\immediate A]
@@ -3078,7 +3131,7 @@ skipped	=or
 +output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifnum	!
 ifcat	=[0	1.10=macro:->T
-afterassignment	=[0\edef \zc {\relax,61}\randomseed ]
+afterassignment	=[0\edef \zc {\relax,53}\randomseed ]
 expandafter long protected immediate	=[0\randomseed ]
 global	=[0\randomseed ]	1.4=3
 futurelet	=[0\zc \randomseed ]
@@ -3092,7 +3145,7 @@ par	=[1\par 	2.0=2
 doubled	=[1\randomseed 	2.0=2
 relax	=[1\relax 	2.0=2
 *	=[1]
-let frozen	=[1]	1.10=\randomseed
+let	=[1]	1.10=\randomseed
 count	=[1]	1.10=macro:->0
 dimen glue setbox	=[1]	1.10=macro:->0.0pt
 ifdefined	=[1]	1.10=macro:->T
@@ -3100,6 +3153,7 @@ string	=[1]	1.10=macro:->\randomseed\randomseed \randomseed
 globaldefs	=[1]	1.4=3
 vmode insert	=[1]	2.0=2
 hmode	=[1]	2.0=2	2.2=H
+discretionary	=[1]	2.0=3	2.2=H
 math	=[1]	2.0=3	2.2=M
 display	=[1]	2.0=3	2.2=M	2.3=O	2.6=100.0pt
 column	=[1]	2.0=4
@@ -3107,7 +3161,7 @@ cell preamble firstcell	=[1]	2.0=4	2.2=H
 subformula leftright	=[1]	2.0=4	2.2=M
 noalign	=[1]	2.0=5
 empty	=[1{}	2.0=2
-discretionary	=[3]	2.0=3	2.2=H
+frozen	=[3]	1.10=\randomseed
 meaning	=[\randomseed]
 group everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
 fileend	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
@@ -3157,26 +3211,26 @@ skipped	=or
 1 -1	=1
 2^30-1	=1073741823
 2^30	=1073741824
+random	=13
 15	=15
 16	=16
-random	=19
+random	=21
 2^31-1 -2^31	=2147483647
 255	=255
 256	=256
-random	=26
 *	=3
 count	=3	1.10=macro:->0
 setbox	=3	1.10=macro:->0.0pt
 string	=3	1.10=macro:->\setrandomseed\setrandomseed \setrandomseed
-afterassignment	=3	1.10=macro:->macro:->3,63
+afterassignment	=3	1.10=macro:->macro:->3,55
 globaldefs global	=3	1.4=3
 insert	=3	2.0=2
 hmode	=3	2.0=2	2.2=H
 display	=3	2.0=3	2.2=M	2.3=O	2.6=100.0pt
 column	=3	2.0=4
 32767	=32767
-random	=33
-random	=7
+random	=6
+random	=9
 meaning	=[\setrandomseed]
 undefined empty else spaceless	=\zR 
 if	=\zR 	1.10=macro:->F
@@ -3185,7 +3239,7 @@ edef	=\zR 	1.10=macro:->\setrandomseed 3 \edef \zR {1}
 +output tokens ifx if bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if	!
 ifcat ifnum	=[0	1.10=macro:->T
-afterassignment	=[0\edef \zc {\relax,64}\shellescape ]
+afterassignment	=[0\edef \zc {\relax,56}\shellescape ]
 expandafter long protected immediate	=[0\shellescape ]
 global	=[0\shellescape ]	1.4=3
 futurelet	=[0\zc \shellescape ]
@@ -3244,7 +3298,7 @@ cell preamble firstcell	=[-1]	2.0=4	2.2=H
 subformula leftright	=[-1]	2.0=4	2.2=M
 noalign	=[-1]	2.0=5
 fileend	=[-1{ac}]
-afterassignment	=[\afterassignment \edef \zc {\relax,65}-1]
+afterassignment	=[\afterassignment \edef \zc {\relax,57}-1]
 futurelet	=[\futurelet \zc -1]
 global	=[\global -1]	1.4=3
 immediate	=[\immediate -1]
@@ -3303,7 +3357,7 @@ subformula leftright	=[0]	2.0=4	2.2=M
 noalign	=[0]	2.0=5
 empty	=[0{}	2.0=2
 huge	=[1516446631	2.0=2
-afterassignment	=[\afterassignment \edef \zc {\relax,66}0]
+afterassignment	=[\afterassignment \edef \zc {\relax,58}0]
 futurelet	=[\futurelet \zc 0]
 global	=[\global 0]	1.4=3
 immediate	=[\immediate 0]
@@ -3501,7 +3555,7 @@ XeTeXcharglyph	=[0\zo 1 1 ]
 \ifprimitive	=F
 :3	meaning \setbox8=\hbox{\csname zq\endcsname}
 \primitive	=
-\XeTeXinterwordspaceshaping	=0
+\XeTeXinterwordspaceshaping	=0	2.2=H	2.3=O
 \ifprimitive	=F
 :1	meaning \skipdef\zq=9 
 \primitive	=
@@ -3812,8 +3866,8 @@ XeTeXcharglyph	=[0\zo 1 1 ]
 \XeTeXmathchardef	=\Umathchar"0"0"7
 :3	number \inputlineno
 \Umathcodenum	=0	2.2=H	2.3=O
-\Uchar	=[<]
-\XeTeXmathchardef	=\Umathchar"0"0"3A
+\Uchar	=[^^\]
+\XeTeXmathchardef	=\Umathchar"0"0"1A
 :2	number \interlinepenalties=2 100 200
 \XeTeXuseglyphmetrics	=100
 \Uchar	=[d]

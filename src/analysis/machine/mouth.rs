@@ -80,6 +80,20 @@ impl<'a> Machine<'a> {
         self.read(false)
     }
 
+    /// tex.web §§ 380, 506: a conditional's operand takes the `\endtemplate` behind a `v` part as a command that does
+    /// not expand. The `v` part then ends in no `&` or `\cr`.
+    pub(crate) fn operand_ends_template(&mut self) -> bool {
+        if !self.in_v_part() {
+            return false;
+        }
+        let Some(token) = self.list_token().or_else(|| self.read_token(false)) else { return false };
+        let ends = self.end_template_read(token);
+        if !ends {
+            self.unread_uncounted(token);
+        }
+        ends
+    }
+
     /// Every token read counts against the budget, so a runaway loop in any reader terminates.
     pub(super) fn read(&mut self, across_files: bool) -> Option<Token> {
         let token = match self.list_token() {
@@ -1487,6 +1501,8 @@ impl<'a> Machine<'a> {
         if nest.is_some_and(|n| n.level) && self.mode.meets(crate::engine::mode::Modes::HORIZONTAL) {
             self.end_graf();
         }
+        let capped = nest.is_some_and(|n| n.level) && self.natural.is_none_or(|n| n.capped);
+        self.scratch.max_depth = capped.then(|| self.dimen_parameter("boxmaxdepth"));
         let level = self.env.group_level();
         let popped = self.unsave();
         let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);

@@ -1778,7 +1778,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "Udelimiter", P::Command(Syntax::Numbers(3)));
         if !engine.has_luatex() {
             // LuaTeX registers its own `\Uradical` below
-            put(it, "Uradical", P::Command(Syntax::Numbers(2)));
+            put(it, "Uradical", P::Command(Syntax::UMath(UMath::Radical { root: false })));
         }
         put(it, "Umathaccent", P::Command(Syntax::MathAccent));
         put(it, "Uchar", P::Convert(Convert::Uchar { catcode: false }));
@@ -1815,7 +1815,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "XeTeXmathchar", P::Command(Syntax::Numbers(3)));
         put(it, "XeTeXmathcharnum", P::Command(Syntax::Numbers(1)));
         put(it, "XeTeXdelimiter", P::Command(Syntax::Numbers(3)));
-        put(it, "XeTeXradical", P::Command(Syntax::Numbers(2)));
+        put(it, "XeTeXradical", P::Command(Syntax::UMath(UMath::Radical { root: false })));
         put(it, "XeTeXmathaccent", P::Command(Syntax::MathAccent));
         put(it, "XeTeXrevision", P::Convert(Convert::XetexRevision));
         for n in "XeTeXdashbreakstate XeTeXgenerateactualtext XeTeXhyphenatablelength
@@ -2960,6 +2960,10 @@ pub fn verdict(p: Primitive) -> Judgment {
         P::Accent => at!(
             V::Exact,
             "tex.web §§ 1123-1125 for TFM fonts: the accent box, its shift by the x-height, the kerns and the character after the assignments. Widens where the font, either character or what follows is not known",
+        ),
+        P::Pdf(PdfOp::Variable) => at!(
+            V::Approximated,
+            "the manual's variables are set, read and undone as parameters are. It runs as a command, where LuaTeX expands it"
         ),
         P::Pdf(_) => at!(
             V::Approximated,

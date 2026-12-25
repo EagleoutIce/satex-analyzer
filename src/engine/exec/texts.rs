@@ -78,7 +78,8 @@ impl Machine<'_> {
     /// its table has the name, and a nameless undefined one where no text named it before: which, satex does not know.
     pub(crate) fn note_named(&mut self, sym: Sym) {
         let missing = self.out.plugins.engine.has_luatex() && self.defined_unsplit(sym) == Some(false);
-        self.last_named_cs = Some(if missing { self.unknown } else { sym });
+        // No table has the empty name.
+        self.last_named_cs = Some(if missing { self.unknown } else { sym }).filter(|_| !self.name(sym).is_empty());
     }
 
     /// Expands a gullet primitive and puts its characters back: swallowing them would let a delimited argument run past
@@ -417,6 +418,13 @@ impl Machine<'_> {
         // Prepared before the slot is looked at, as a number scan does.
         self.amb_base = self.count_slot(sym).and_then(|slot| self.env.scanning(slot).map(|scanning| (slot, scanning)));
         let level = self.read_level(sym);
+        // LuaTeX's `\pdfvariable` of no variable: the token behind it is the wrong one, and gone.
+        if level.is_none()
+            && self.env.meaning(sym).prim() == Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable))
+        {
+            let Some(token) = self.next_x_token() else { return Vec::new() };
+            return self.the_nothing(token);
+        }
         // Only the interval this quantity leaves may type its digits.
         (self.abs, self.abs_exact) = (None, None);
         let value = self.internal_quantity(sym, span);
@@ -848,7 +856,7 @@ impl Machine<'_> {
             return None;
         }
         let sym = self.intern(&name);
-        self.last_named_cs = Some(sym);
+        self.last_named_cs = (!name.is_empty()).then_some(sym);
         crate::analysis::observe::csname(self, &name, span, next);
         if let Some((from, at)) = self.name_slot.take() {
             crate::analysis::observe::slot(self, &name, from, at);

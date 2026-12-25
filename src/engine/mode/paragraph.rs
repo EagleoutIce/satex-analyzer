@@ -217,6 +217,7 @@ impl Machine<'_> {
             word: (0, false),
             space_factor: Some(1000),
             ligature: None,
+            covered: None,
             no_boundary: false,
             solid: 0,
             line: None,

@@ -656,6 +656,7 @@ impl Machine<'_> {
         // tex.web § 1183: the list's group holds `incompleat_noad`; a group in it has none yet.
         let level = Value::Int(self.env.depth() as i64);
         if self.engine_value("fraction") == level {
+            self.scratch.ambiguous = true;
             // not prose: TeX's own message
             return self.mode_error(at, "Ambiguous; you need another { and }".into());
         }

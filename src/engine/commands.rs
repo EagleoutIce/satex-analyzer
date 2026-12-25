@@ -49,7 +49,24 @@ pub(crate) fn umath_parts(code: i64) -> (i64, i64, i64) {
 }
 /// A delimiter code: family from bit 21, flagged by bit 30.
 pub(crate) const UDEL_FLAG: i64 = 1 << 30;
+
+/// textcodes.c: the `\delcode` of a small variant LuaTeX's `\Udelcode` stored, family and character packed as TeX82's.
+pub(crate) fn small_delimiter(code: i64) -> i64 {
+    let family = (code - UDEL_FLAG) >> UDEL_FAMILY_SHIFT;
+    crate::engine::value::wrap(((family << 8) + (code & UDEL_SLOT)) << 12)
+}
+
+/// textcodes.c: LuaTeX keeps family and character of both variants of a `\delcode`, each masked. Of a negative number
+/// the parts read back as another (probed: `-1` as 2100991).
+pub(crate) fn split_delimiter(code: i64) -> i64 {
+    let family = (code / (1 << 20)) & 0xff;
+    let slot = (code % (1 << 20) / (1 << 12)) & UDEL_SLOT;
+    crate::engine::value::wrap(((family << 8) + slot) << 12) + (code & 0xf00) + (code % (1 << 8) & UDEL_SLOT)
+}
 const UDEL_FAMILY_SHIFT: i64 = 21;
+
+/// The character in such a code.
+const UDEL_SLOT: i64 = (1 << UDEL_FAMILY_SHIFT) - 1;
 const XETEX_REVISION: &str = ".999998";
 /// tex.web § 1253 and § 1264: interaction levels, `\batchmode` = 0 up to
 /// `\errorstopmode` = 3.
@@ -1104,6 +1121,21 @@ impl Machine<'_> {
         self.env.value(sym).as_dimen()
     }
 
+    /// Whether this is INITEX's state: a format is being made, or none was read.
+    pub(crate) fn no_format(&self) -> bool {
+        self.reading_format() || self.out.plugins.kernel == crate::plugins::Kernel::None
+    }
+
+    /// textcodes.c: `\Udelcodenum`'s number, 0 where family or character is out of range.
+    fn scan_packed_delimiter(&mut self, span: Span) -> Option<i64> {
+        let code = self.scan_int()?;
+        if (0..1 << (UDEL_FAMILY_SHIFT + 8)).contains(&code) && code & UDEL_SLOT <= i64::from(char::MAX as u32) {
+            return Some(UDEL_FLAG | code);
+        }
+        self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, "Invalid delimiter code".into());
+        Some(0)
+    }
+
     fn special_value(&mut self, special: Special, by: Sym) -> Option<Value> {
         match special {
             Special::BoxDimen => {
@@ -1135,8 +1167,7 @@ impl Machine<'_> {
                 let code = self.char_code_known(table, c).map(|code| match code & UDEL_FLAG {
                     // LuaTeX packs family and character as the small ones of a `\delcode` (probed).
                     flag if !math && flag != 0 && code > 0 && self.out.plugins.engine.has_luatex() => {
-                        let family = (code - UDEL_FLAG) >> 21;
-                        crate::engine::value::wrap(((family << 8) + (code & 0x1f_ffff)) << 12)
+                        small_delimiter(code)
                     }
                     _ => code,
                 });
@@ -1341,6 +1372,7 @@ impl Machine<'_> {
                 let c = c.and_then(crate::engine::tex::char_of);
                 self.scan_optional_equals();
                 let code = match (num, math) {
+                    (true, false) if self.out.plugins.engine.has_luatex() => self.scan_packed_delimiter(span),
                     (true, _) => self.scan_int(),
                     (false, true) => self.scan_umath_char(),
                     (false, false) => {
@@ -2903,8 +2935,7 @@ impl Machine<'_> {
                 // tex.web §§ 935, 960: no `scanner_status`, so a file may end within the text.
                 let text = self.read_general_text_absorbing();
                 // tex.web § 1252: only INITEX loads patterns, as a run without a format is one.
-                let initex = self.reading_format() || self.out.plugins.kernel == crate::plugins::Kernel::None;
-                if patterns && !initex && !self.out.plugins.engine.has_luatex() {
+                if patterns && !self.no_format() && !self.out.plugins.engine.has_luatex() {
                     self.mode_error(span, "Patterns can be loaded only by INITEX".into());
                 } else {
                     self.store_hyphenation(patterns, text);
@@ -3133,12 +3164,14 @@ impl Machine<'_> {
                 if self.scan_keyword("fraction") {
                     self.scan_int();
                 }
+                self.await_math_operand(span);
             }
             Syntax::MathAccent => {
                 while ["fixed", "bottom"].iter().any(|k| self.scan_keyword(k)) {}
                 for _ in 0..3 {
                     self.scan_int();
                 }
+                self.await_math_operand(span);
             }
             Syntax::FileName => {
                 self.read_file_name();
@@ -4066,10 +4099,25 @@ impl Machine<'_> {
     /// expand goes back behind a frozen `\pdfprimitive` (`\string` prints that
     /// name), and the frozen one puts back a token that means it.
     fn primitive_meaning(&mut self, by: Sym, span: Span) {
-        let Some(token) = self.next_token() else { return };
-        let Some(sym) = token.cs() else { return };
-        let name = self.name(sym).to_string();
-        let Some(p) = primitive_named(self.out.plugins.engine, &name) else { return };
+        // Read as `\noexpand` reads its token (tex.web § 369): the name may stand behind a file's end.
+        let scanner = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Normal);
+        let token = self.next_token();
+        self.scanner = scanner;
+        let Some(token) = token else { return };
+        let name = token.cs().map(|sym| self.name(sym).to_string());
+        let Some((name, p)) = name.and_then(|n| primitive_named(self.out.plugins.engine, &n).map(|p| (n, p))) else {
+            // LuaTeX says so and reads the token again, the others drop it.
+            if self.out.plugins.engine.has_luatex() {
+                self.unread(token);
+                self.diagnose(
+                    crate::analysis::facts::Severity::Warning,
+                    "misused-command",
+                    span,
+                    "Missing primitive name".into(),
+                );
+            }
+            return;
+        };
         // The frozen copy puts back the primitive itself: it is never frozen again.
         let frozen = if !crate::engine::builtins::expandable(p) && !self.name(by).starts_with(FROZEN) {
             self.unread(token);

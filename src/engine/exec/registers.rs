@@ -563,6 +563,17 @@ impl Machine<'_> {
         self.keep_expr(kept.map(|a| (a.expr, a.value)), target);
     }
 
+    /// LuaTeX's `\pdfvariable ⟨name⟩ ⟨equals⟩ ⟨value⟩`: nothing where the name is of no variable.
+    pub(crate) fn assign_pdf_variable(&mut self) {
+        let Some((kind, slot)) = self.pdf_variable() else { return };
+        self.read_equals();
+        let value = self.scan_register_value(kind);
+        self.clear_abs();
+        self.amb = None;
+        let global = self.take_global();
+        self.env.set_value(slot, value, global);
+    }
+
     /// The count just scanned, as an expression over the recorded load's leaves, its exact reads taken back.
     /// The caller keeps it with the value ([`Machine::keep_expr`]).
     pub(super) fn scanned_kept(&mut self, kind: RegKind, value: &Value) -> Option<crate::engine::env::Scanned> {
@@ -1089,6 +1100,14 @@ impl Machine<'_> {
             return Some((target, target, kind, spread));
         }
         let sym = self.read_cs()?;
+        if self.env.meaning(sym).prim() == Some(Primitive::Pdf(crate::engine::builtins::PdfOp::Variable)) {
+            let (kind, slot) = self.pdf_variable()?;
+            if self.env.get(slot).is_none() {
+                let value = self.pdf_variable_value(slot, kind);
+                self.env.set_value(slot, value, false);
+            }
+            return Some((Some(slot), Some(slot), kind, None));
+        }
         self.note_variable(sym, token.span);
         // `\advance\tex_escapechar:D` changes `\escapechar` itself.
         let sym = self.env.identity(sym);

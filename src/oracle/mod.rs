@@ -190,14 +190,19 @@ fn squeeze(text: &str) -> String {
     text.replace("##", "#").split_whitespace().collect()
 }
 
+/// Whether `token` is one token, not one that stands for unknown text. A character `^^B` the text holds is itself.
+pub fn known(token: &Token, analysis: &Analysis) -> bool {
+    match token.tok {
+        Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+        Tok::Cs(sym) => !matches!(analysis.interner.name(sym).chars().next(), Some('\u{1}'..='\u{8}')),
+        _ => true,
+    }
+}
+
 /// Where `text` may end when it starts at any of `from`. A run of known
 /// tokens is read as one string, as the engine's answer is.
 fn ends(text: &[Token], a: &Analysis, want: &[char], mut at: BTreeSet<usize>, depth: u8) -> BTreeSet<usize> {
-    let known = |t: &Token| match t.tok {
-        Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
-        Tok::Cs(sym) => !matches!(a.interner.name(sym).chars().next(), Some('\u{1}'..='\u{8}')),
-        _ => true,
-    };
+    let known = |t: &Token| known(t, a);
     let mut rest = text;
     while !rest.is_empty() && !at.is_empty() {
         let run = rest.iter().take_while(|t| known(t)).count();

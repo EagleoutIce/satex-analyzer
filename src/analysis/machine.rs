@@ -2666,6 +2666,15 @@ pub(crate) struct Scratch {
     /// before its group is undone (tex.web § 1196).
     #[serde(skip)]
     pub(crate) formula_end: Option<(crate::engine::mode::Dim, bool)>,
+    /// `\boxmaxdepth` as the box whose list set it ends: read before its group is undone (tex.web § 1086).
+    #[serde(skip)]
+    pub(crate) max_depth: Option<crate::engine::mode::Dim>,
+    /// The `\Uskewed` now run is its list's second fraction ("Ambiguous").
+    #[serde(skip)]
+    pub(crate) ambiguous: bool,
+    /// The variable [`Machine::read_level`] read behind `\pdfvariable`, for the read of its value.
+    #[serde(skip)]
+    pub(crate) pdf_variable: Option<(crate::engine::tex::RegKind, Sym)>,
     /// Each TFM font found this run, by name, with its path: a font is looked up per character
     /// set, and each lookup asks the file system.
     pub(crate) tfm: HashMap<String, Option<FoundFont>>,

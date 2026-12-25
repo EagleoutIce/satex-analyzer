@@ -1153,6 +1153,14 @@ fn enter(
         {
             m.tex_error(&error, span);
         }
+        // A chunk Lua cannot parse ran nothing.
+        if cut.is_none()
+            && !spoiled
+            && let (What::Chunk(code), Err(mlua::Error::SyntaxError { .. })) = (&what, &result)
+            && !code.chars().any(|c| crate::engine::tex::is_unknown_char(c) || matches!(c, '\u{1}'..='\u{8}'))
+        {
+            return Some(Printed::default());
+        }
         let line = text.as_ref().map_or(1, |text| stopped_at(&trace, &chunk_name(&lua, text)));
         let mut texts = vec![(text, line)];
         let paths: Vec<String> =

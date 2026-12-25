@@ -464,10 +464,11 @@ fn line(case: &Case, i: usize, written: bool) -> String {
     }
 }
 
-/// `\noindent\par` sets TeX's error count back (tex.web § 1096), or a hundred errors end the run (§ 82).
+/// `\noindent\par` sets TeX's error count back (tex.web § 1096), or a hundred errors end the run (§ 82). It comes behind
+/// the levels: a `\par` a case let to `}` would close the group that case left open, and hide it.
 fn guard(i: usize) -> String {
-    let count = r"\setbox254=\vbox{\noindent\par}\edef\zc{\ifvmode V\else H\fi}";
-    format!(r"{count}\immediate\write9{{Q{i}g:\the\currentgrouplevel,\the\currentiflevel,\zc}}")
+    let levels = format!(r"\immediate\write9{{Q{i}g:\the\currentgrouplevel,\the\currentiflevel,\zc}}");
+    format!(r"\edef\zc{{\ifvmode V\else H\fi}}{levels}\setbox254=\vbox{{\noindent\par}}")
 }
 
 /// The batch with the lines `runs` picks, the others empty, so each case keeps its line in every document.
@@ -820,7 +821,7 @@ fn given(analysis: &Analysis, main: &Path) -> BTreeMap<(u32, &'static str), Vec<
         }
         let tokens = mac.replacement_text.to_vec();
         let text = satex::oracle::written(&tokens, analysis);
-        let known = def.certain && !text.chars().any(|c| c == '\u{2}' || satex::engine::tex::is_unknown_char(c));
+        let known = def.certain && tokens.iter().all(|t| satex::oracle::known(t, analysis));
         out.entry((line, slot)).or_default().push((text, known, tokens));
     }
     out

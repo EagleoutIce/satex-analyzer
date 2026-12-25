@@ -797,9 +797,14 @@ impl Machine<'_> {
             {
                 return self.math_fraction(by, at);
             }
-            // They append what they build once it is read.
+            // They append what they build once it is read, and a saved box or image nothing.
             Primitive::Command(
-                Syntax::UMath(_) | Syntax::UseResource | Syntax::PdfXForm | Syntax::Deferred | Syntax::Obsolete,
+                Syntax::UMath(_)
+                | Syntax::UseResource
+                | Syntax::PdfXForm
+                | Syntax::PdfXImage
+                | Syntax::Deferred
+                | Syntax::Obsolete,
             ) => return,
             // `note_mark` appends a mark once its text is read.
             Primitive::Command(Syntax::NumberText) => return,

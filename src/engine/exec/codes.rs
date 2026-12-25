@@ -45,6 +45,9 @@ impl Machine<'_> {
                 Value::Int(crate::engine::builtins::pack_math_code(*n, self.out.plugins.engine))
             }
             (CodeTable::Math, _) => Value::Unknown,
+            (CodeTable::Delimiter, Value::Int(n)) if *n < 0 && self.out.plugins.engine.has_luatex() => {
+                Value::Int(crate::engine::commands::split_delimiter(*n))
+            }
             _ => value,
         };
         let global = self.take_global();

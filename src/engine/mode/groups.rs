@@ -212,6 +212,9 @@ impl Machine<'_> {
         {
             crate::analysis::observe::align(self, crate::analysis::facts::Align::BoxEnd);
         }
+        if nest.code == Some(group::MATH) && self.degree_read() {
+            self.await_math_operand(span);
+        }
         if !nest.level {
             self.mode = self.mode.without(Modes::ANY_MATH).union(nest.mode.and(Modes::ANY_MATH));
             // The noad of the group, or the one it is a script of, is the tail again.
@@ -389,7 +392,8 @@ impl Machine<'_> {
             _ => {
                 // tex.web § 668: `vpackage` moves the depth past
                 // `\boxmaxdepth` into the height.
-                let limit = if n.capped { Dim::ANY } else { self.dimen_parameter("boxmaxdepth") };
+                let inner = self.scratch.max_depth.take();
+                let limit = if n.capped { inner.unwrap_or(Dim::ANY) } else { self.dimen_parameter("boxmaxdepth") };
                 let (along, depth) = if n.depth.hi <= limit.lo {
                     (n.along, n.depth)
                 } else if n.depth.lo >= limit.hi {
@@ -859,11 +863,14 @@ impl Machine<'_> {
         }
         // tex.web § 1193: a `$` that meets another group in math is `off_save`.
         if self.mode.within(Modes::ANY_MATH) {
-            let depth = self.env.depth();
+            // The next list of a `\mathchoice` opens where the one before it closes (§ 1174).
+            let at =
+                |m: &Self| (m.env.depth(), m.env.nest().filter(|n| n.code == Some(group::MATH_CHOICE)).map(|n| n.part));
+            let open = at(self);
             self.close_group(GroupKind::Math { display: self.mode == Modes::DISPLAY_MATH }, token);
             // A join lost the formula's group: this `$` closed nothing, and the
             // `\\par` waiting behind it would ask for it forever.
-            if self.env.depth() == depth && self.mode.within(Modes::ANY_MATH) {
+            if at(self) == open && self.mode.within(Modes::ANY_MATH) {
                 self.mode = Modes::HORIZONTAL;
             }
             return;

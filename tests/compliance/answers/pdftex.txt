@@ -8358,7 +8358,7 @@ ifcat ifnum	=[0	1.10=macro:->T
 afterassignment	=[0\edef \zc {\relax,57}\pdfelapsedtime ]
 expandafter global long protected immediate	=[0\pdfelapsedtime ]
 futurelet	=[0\zc \pdfelapsedtime ]
-math	=[226]	2.0=3	2.2=M
+string	=[742]	1.10=macro:->\pdfelapsedtime\pdfelapsedtime \pdfelapsedtime
 meaning	=[\pdfelapsedtime]
 group everyhbox write aftergroup spaceless digitletter equalsactive lineend	=\zR 
 fileend	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O

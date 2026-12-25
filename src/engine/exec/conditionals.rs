@@ -558,6 +558,8 @@ impl Machine<'_> {
             Cond::IfX => 13,
             Cond::Eof => 14,
             Cond::True => 15,
+            // LuaTeX's type of an `\unless\ifcondition`
+            Cond::False if self.name(self.env.identity(by)) == "ifcondition" => 25,
             Cond::False => 16,
             Cond::Case => 17,
             Cond::Defined => 18,
@@ -1323,6 +1325,11 @@ impl Machine<'_> {
             Some((smallvec::smallvec![m.meaning_operands(sym, Some(itself))], None))
         };
         loop {
+            if self.operand_ends_template() {
+                // LuaTeX compares the command (`endv`, the code of category 9), which no token's is.
+                const ENDV: (u32, u8) = (0, 9);
+                return one(if self.out.plugins.engine.has_luatex() { ENDV } else { CONTROL_SEQUENCE });
+            }
             let token = self.next_token()?;
             let noexpanded = self.read_noexpanded(token);
             if self.split_empty_pending(token, noexpanded) {

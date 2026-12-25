@@ -72,6 +72,10 @@ const MODULE_DEPTH: usize = 8;
 pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
     match op {
         LuaOp::Direct | LuaOp::Late => {
+            // Its `{` may stand behind a file's end, unlike that of a text `scan_toks` reads (tex.web § 473).
+            if m.scan_left_brace() {
+                m.unread_uncounted(Token::new(Tok::Chr('{', Catcode::Begin), span));
+            }
             let code = run::general_text(m, true);
             let code = crate::engine::tex::lua_string(&without_par(m, &code), &m.out.interner);
             let late = op == LuaOp::Late;

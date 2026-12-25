@@ -87,7 +87,13 @@ impl<'a> Machine<'a> {
         // The `{` put in is the operand, read next.
         self.math_operand = self.math_operand.filter(|_| fits == Some(false) && math);
         match fits {
-            Some(true) => false,
+            Some(true) => {
+                if self.category_of(token) != Some(Catcode::Begin) && !self.implicit_begin(token) && self.degree_read()
+                {
+                    self.math_operand = Some(token.span);
+                }
+                false
+            }
             Some(false) if math => {
                 self.diagnose(Severity::Warning, "missing-left-brace", token.span, "missing { inserted".into());
                 self.unread(token);
@@ -95,6 +101,7 @@ impl<'a> Machine<'a> {
                 true
             }
             _ => {
+                self.degree_read();
                 self.possible_tex_error("Missing { inserted", at);
                 self.diagnose(
                     Severity::Imprecision,
@@ -105,6 +112,10 @@ impl<'a> Machine<'a> {
                 false
             }
         }
+    }
+
+    fn implicit_begin(&self, token: Token) -> bool {
+        token.cs().is_some_and(|sym| matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::Begin)))
     }
 
     /// `sym`'s operand meaning for `scan_math` ([`Machine::math_operand`]): `None` when skipped or expanded on the way,

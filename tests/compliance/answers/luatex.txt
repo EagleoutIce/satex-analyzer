@@ -3023,7 +3023,7 @@ spaceother digitletter	=\zR 	2.2=H	2.3=O
 outer	=macro:->8.0pt,6.83331pt,0.0pt,0;5.0pt plus 1.0fil,0.0pt,0
 skipped	=or
 :79	\glet
-+output tokens bare relax undefined else doubled
++output tokens bare relax undefined par else doubled
 tokens	!
 meaning	=[\glet]
 *	=\relax
@@ -3176,8 +3176,7 @@ noalign	=3	2.0=5
 32767	=32767
 ifcat	=97	1.10=macro:->T	2.2=H	2.3=O
 meaning	=[\hjcode]
-group everyhbox write aftergroup bare relax undefined minus equals empty parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined minus equals empty par parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
 number	=\zR 	1.10=macro:->0\hjcode `=3 \edef \zR {97}
 the	=\zR 	1.10=macro:->97=3 \edef \zR {97}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -3186,7 +3185,7 @@ letter spaceother	=\zR 	2.2=H	2.3=O
 outer	=macro:->3
 skipped	=or
 :93	\hpack
-+everyhbox output tokens bare relax undefined letter minus equals parameter else huge doubled
++everyhbox output tokens bare relax undefined letter minus equals par parameter else huge doubled
 everyhbox tokens	!
 -1sp	=-0.00002pt,0.0pt,0.0pt
 toosmall	=-16383.99998pt,0.0pt,0.0pt
@@ -3214,12 +3213,12 @@ cell preamble firstcell	=3.0pt,0.0pt,0.0pt	2.0=4	2.2=H
 subformula leftright	=3.0pt,0.0pt,0.0pt	2.0=4	2.2=M
 noalign	=3.0pt,0.0pt,0.0pt	2.0=5
 meaning	=[\hpack]
-group write aftergroup empty par spaceless equalsactive lineend	=\zR 
+group write aftergroup empty spaceless equalsactive lineend	=\zR 
 the	=\zR 	1.10=macro:->07=\hpack to 3pt{}\edef \zR {0.0pt,0.0pt,0.0pt}
 number	=\zR 	1.10=macro:->0\setbox 7=\hpack to 3pt{}\edef \zR {0.0pt,0.0pt,0.0pt}
 ifx if ifnum	=\zR 	1.10=macro:->F
 edef	=\zR 	1.10=macro:->\setbox 7=\hpack to 3pt{}\edef \zR {0.0pt,0.0pt,0.0pt}
-bare relax undefined letter minus equals parameter else huge	=\zR 	2.0=2
+bare relax undefined letter minus equals par parameter else huge	=\zR 	2.0=2
 doubled	=\zR 	2.0=3	2.2=H
 spaceother digitletter	=\zR 	2.2=H	2.3=O
 outer	=macro:->0.0pt,0.0pt,0.0pt
@@ -3277,8 +3276,7 @@ subformula leftright	=3	2.0=4	2.2=M
 noalign	=3	2.0=5
 32767	=32767
 meaning	=[\hyphenationmin]
-group everyhbox write aftergroup bare relax undefined minus equals empty parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined minus equals empty par parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
 the	=\zR 	1.10=macro:->-1=3 \edef \zR {-1}
 number	=\zR 	1.10=macro:->0\hyphenationmin =3 \edef \zR {-1}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -3397,8 +3395,7 @@ noalign	=T	2.0=5
 unless	=T	2.1=1
 meaning	=[\ifcondition]
 outer	=\outer macro:->T	2.2=H	2.3=O
-group everyhbox write aftergroup bare relax undefined empty parameter else doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined empty par parameter else doubled spaceless digitletter equalsactive lineend	=\zR 
 number	=\zR 	1.10=macro:->0\def \zR {T}
 the	=\zR 	1.10=macro:->0\zR {T}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -3556,8 +3553,7 @@ ifcat	=12,1	1.10=macro:->T	2.2=H	2.3=O
 expansion argument unexpanded toks everyhbox lowercase output	=12,12
 preamble	=12,12	2.0=4	2.2=H
 meaning	=[\initcatcodetable]
-write bare relax undefined minus empty parameter else huge doubled	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+write bare relax undefined minus empty par parameter else huge doubled	=\zR 
 the	=\zR 	1.10=macro:->03 \begingroup \catcodetable 3 \xdef \zR {12,1}\endgroup 
 number	=\zR 	1.10=macro:->0\initcatcodetable 3 \begingroup \catcodetable 3 \xdef \zR {12,1}\endgroup 
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -4472,8 +4468,7 @@ cell preamble	=TRT	2.0=4	2.2=H
 subformula	=TRT	2.0=4	2.2=M
 noalign	=TRT	2.0=5
 meaning	=[\mathdir]
-group aftergroup relax else doubled spaceless equalsactive	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group aftergroup relax par else doubled spaceless equalsactive	=\zR 
 number	=\zR 	1.10=macro:->0TRT \edef \zR {TLT}
 ifx	=\zR 	1.10=macro:->F
 edef	=\zR 	1.10=macro:->\mathdir TRT \edef \zR {TLT}
@@ -4494,8 +4489,7 @@ cell preamble	=1	2.0=4	2.2=H
 subformula	=1	2.0=4	2.2=M
 noalign	=1	2.0=5
 meaning	=[\mathdirection]
-group aftergroup relax equals else doubled spaceless equalsactive	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group aftergroup relax equals par else doubled spaceless equalsactive	=\zR 
 number	=\zR 	1.10=macro:->01 \edef \zR {0}
 ifx	=\zR 	1.10=macro:->F
 edef	=\zR 	1.10=macro:->\mathdirection 1 \edef \zR {0}
@@ -4757,7 +4751,7 @@ toosmall	=-16383.99998pt plus 1.0fil minus 2.0pt
 1sp halfsp	=0.00002pt plus 1.0fil minus 2.0pt
 0pt belowhalfsp	=0.0pt plus 1.0fil minus 2.0pt
 maxdimen roundsover toolarge 1073741823sp	=16383.99998pt plus 1.0fil minus 2.0pt
-*	=3.0pt plus 1.0fil minus 2.0pt
+plain undecided rescan protected	=3.0pt plus 1.0fil minus 2.0pt
 frozen	=3.0pt plus 1.0fil minus 2.0pt	1.10=\mathsurroundskip
 setbox	=3.0pt plus 1.0fil minus 2.0pt	1.10=macro:->0.0pt
 ifdefined	=3.0pt plus 1.0fil minus 2.0pt	1.10=macro:->T
@@ -4765,8 +4759,7 @@ insert	=3.0pt plus 1.0fil minus 2.0pt	2.0=2
 hmode	=3.0pt plus 1.0fil minus 2.0pt	2.0=2	2.2=H
 leftright	=3.0pt plus 1.0fil minus 2.0pt	2.0=4	2.2=M
 meaning	=[\mathsurroundskip]
-aftergroup undefined spaceless	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+*	=\zR 
 the	=\zR 	1.10=macro:->0.0pt=3pt plus 1fil minus 2pt \edef \zR {0.0pt}
 :94	\nohrule
 +output tokens ifx if ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
@@ -5166,8 +5159,7 @@ cell preamble firstcell	=3	2.0=4	2.2=H
 subformula leftright	=3	2.0=4	2.2=M
 noalign	=3	2.0=5
 meaning	=[\pdfvariable]
-group everyhbox write aftergroup bare relax undefined empty parameter else doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined empty par parameter else doubled spaceless digitletter equalsactive lineend	=\zR 
 number the	=\zR 	1.10=macro:->0=3 \edef \zR {0}
 ifx if ifnum	=\zR 	1.10=macro:->F
 edef	=\zR 	1.10=macro:->[internal backend integer]=3 \edef \zR {0}
@@ -5211,8 +5203,7 @@ subformula leftright	=3	2.0=4	2.2=M
 noalign	=3	2.0=5
 32767	=32767
 meaning	=[\postexhyphenchar]
-group everyhbox write aftergroup bare relax undefined minus equals empty parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined minus equals empty par parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
 the	=\zR 	1.10=macro:->0=3 \edef \zR {0}
 number	=\zR 	1.10=macro:->0\postexhyphenchar =3 \edef \zR {0}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -5257,8 +5248,7 @@ subformula leftright	=3	2.0=4	2.2=M
 noalign	=3	2.0=5
 32767	=32767
 meaning	=[\posthyphenchar]
-group everyhbox write aftergroup bare relax undefined minus equals empty parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined minus equals empty par parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
 the	=\zR 	1.10=macro:->0=3 \edef \zR {0}
 number	=\zR 	1.10=macro:->0\posthyphenchar =3 \edef \zR {0}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -5334,8 +5324,7 @@ subformula leftright	=3	2.0=4	2.2=M
 noalign	=3	2.0=5
 32767	=32767
 meaning	=[\preexhyphenchar]
-group everyhbox write aftergroup bare relax undefined minus equals empty parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined minus equals empty par parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
 the	=\zR 	1.10=macro:->0=3 \edef \zR {0}
 number	=\zR 	1.10=macro:->0\preexhyphenchar =3 \edef \zR {0}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -5379,8 +5368,7 @@ noalign	=3	2.0=5
 32767	=32767
 ifcat	=45	1.10=macro:->T	2.2=H	2.3=O
 meaning	=[\prehyphenchar]
-group everyhbox write aftergroup bare relax undefined minus equals empty parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group everyhbox write aftergroup bare relax undefined minus equals empty par parameter else huge doubled spaceless digitletter equalsactive lineend	=\zR 
 number	=\zR 	1.10=macro:->0\prehyphenchar =3 \edef \zR {45}
 the	=\zR 	1.10=macro:->45=3 \edef \zR {45}
 ifx if ifnum	=\zR 	1.10=macro:->F
@@ -5518,8 +5506,7 @@ cell preamble firstcell	=V	2.0=4	2.2=H
 subformula leftright	=V	2.0=4	2.2=M
 noalign	=V	2.0=5
 meaning	=[\saveboxresource]
-group write aftergroup bare relax undefined minus empty parameter else spaceless equalsactive lineend	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+group write aftergroup bare relax undefined minus empty par parameter else spaceless equalsactive lineend	=\zR 
 number the	=\zR 	1.10=macro:->0=1 \setbox 7=\hbox {\vrule }\immediate \saveboxresource 7 \edef \zR {V}
 ifx if ifnum	=\zR 	1.10=macro:->F
 edef	=\zR 	1.10=macro:->\outputmode =1 \setbox 7=\hbox {\vrule }\immediate \saveboxresource 7 \edef \zR {V}
@@ -5552,8 +5539,7 @@ count	=12	1.10=macro:->12	2.2=H	2.3=O
 dimen glue	=12	1.10=macro:->12.0pt	2.2=H	2.3=O
 ifcat	=12	1.10=macro:->T	2.2=H	2.3=O
 meaning	=[\savecatcodetable]
-write bare relax undefined minus empty parameter else huge doubled	=\zR 
-par	=\zR 	0.0=0	0.1=0.0pt	0.2=0.0pt	0.3=0.0mu	0.4=	0.8=0	0.9=0.0pt	0.10=0.0pt	0.11=qq	1.3=999	1.7=undefined	1.8=undefined	2.0=0	2.3=O
+write bare relax undefined minus empty par parameter else huge doubled	=\zR 
 ifx if ifnum	=\zR 	1.0=11	1.10=macro:->F
 number the	=\zR 	1.10=macro:->12=11 \savecatcodetable 3 \catcode 64=12 \begingroup \catcodetable 3 \xdef \zR {12}\endgroup 
 edef	=\zR 	1.10=macro:->\catcode 64=11 \savecatcodetable 3 \catcode 64=12 \begingroup \catcodetable 3 \xdef \zR {12}\endgroup 

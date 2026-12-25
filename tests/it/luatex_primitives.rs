@@ -344,3 +344,176 @@ fn the_primitives_of_the_sets_are_named() {
         ),
     ]);
 }
+
+/// The group level behind each start of a formula, which a "Missing { inserted" raises. `\L` keeps it in `\l`.
+fn levels(engine: Engine, cases: &[(&str, &str)]) {
+    for (formula, want) in cases {
+        let source = format!(r"\def\L{{\xdef\l{{\the\currentgrouplevel}}}}\setbox7\hbox{{{formula}\L");
+        let analysis = crate::umath::run(engine, &source);
+        assert_eq!(crate::support::body(&analysis, "l"), *want, "{formula}");
+    }
+}
+
+/// `\Uroot` reads a degree, then a radicand, each a character or a group, "Missing {" where there is none. Fault pinned:
+/// the radicand was never asked for.
+#[test]
+fn a_root_reads_its_degree_and_its_radicand() {
+    levels(
+        Engine::LuaTeX,
+        &[
+            (r"$\Uroot 0 1 ", "3"),
+            (r"$\Uroot 0 1 a", "3"),
+            (r"$\Uroot 0 1 {{a}b}", "3"),
+            (r"$\Uroot 0 1 ab", "2"),
+            (r"$\Uroot 0 1 {a}{b}", "2"),
+            (r#"$\Uroot 0 1 \mathchar"41 \mathchar"41 "#, "2"),
+            (r"$\Uroot 0 1 {\Uroot 0 1 {a}{b}}", "3"),
+            (r"$\Uroot\Uroot", "4"),
+        ],
+    );
+}
+
+/// `\Umathaccent` and XeTeX's radicals take an operand as `\mathaccent` and `\radical` do. Fault pinned: none was asked
+/// for, so no `{` was put in.
+#[test]
+fn a_unicode_accent_or_radical_takes_an_operand() {
+    let accent = [(r"$\Umathaccent 0 0 1 ", "3"), (r"$\Umathaccent 0 0 1 a", "2")];
+    levels(Engine::LuaTeX, &accent);
+    levels(Engine::XeTeX, &accent);
+    levels(Engine::XeTeX, &[(r"$\XeTeXradical 0 1 ", "3"), (r"$\Uradical 0 1 ", "3"), (r"$\Uradical 0 1 a", "2")]);
+}
+
+/// `\Ustartmath` in a formula is an error, and ends the formula as a stop does. Fault pinned: the formula went on.
+#[test]
+fn a_formula_started_in_a_formula_ends_it() {
+    levels(Engine::LuaTeX, &[(r"$\Ustartmath", "1"), (r"\Ustartmath\Ustartmath", "1")]);
+}
+
+/// The second fraction of a list ("Ambiguous") drops two tokens for its delimiters: here a `}` and a `{`. Fault pinned:
+/// it read three delimiters, each with an error.
+#[test]
+fn an_ambiguous_fraction_drops_two_tokens() {
+    levels(Engine::LuaTeX, &[(r"${A\over B\Uskewedwithdelims..", "3"), (r"${A\over B\Uskewedwithdelims\relax}{", "3")]);
+}
+
+/// LuaTeX keeps one delimiter code, whichever primitive wrote it, family and character masked (textcodes.c). Fault
+/// pinned: `\delcode` read 0 behind `\Udelcode`, and `\Udelcodenum` stored a TeX82 code.
+#[test]
+fn delimiter_codes_read_back_packed() {
+    reads(&[
+        (r"\Udelcode`\B=1 2 ", r"\the\delcode`\B", "1056768"),
+        (r"\Udelcodenum`\B=5000 ", r"\the\delcode`\B,\the\Udelcodenum`\B", "20480000,20480000"),
+        (r"\Udelcodenum`\B=1056768 ", r"\the\delcode`\B", "33554432"),
+        (r"\Udelcodenum`\B=-1 ", r"\the\delcode`\B", "0"),
+        (r#"\Udelcodenum`\B="1FFFFFFF "#, r"\the\delcode`\B", "0"),
+        (r"\delcode`\B=-1 ", r"\the\delcode`\B", "2100991"),
+        (r"\delcode`\B=-1048577 ", r"\the\delcode`\B", "269487871"),
+    ]);
+}
+
+/// `\pdfvariable` sets and reads the variable its name says, and leaves a name of none in the input. Fault pinned: any
+/// letters were taken for a name, and no value was kept.
+#[test]
+fn a_pdf_variable_keeps_its_value() {
+    let level = r"\pdfvariable compresslevel";
+    reads(&[
+        (&format!("{level}=3 "), &format!("\\the{level}"), "3"),
+        (&format!("{{\\global{level} 3 {level} 4 }}"), &format!("\\the{level}"), "3"),
+        (&format!("\\advance{level} by 3 "), &format!("\\the{level}"), "3"),
+        (r"\pdfvariable horigin 3pt \dimen1=\pdfvariable horigin ", r"\the\dimen1", "3.0pt"),
+        (r"\pdfvariable pageattr{ab}", r"\the\pdfvariable pageattr", "ab"),
+        ("", r"\the\pdfvariable pageheight", "0ageheight"),
+        (r"\setbox0\vbox{\pdfvariable X\xdef\l{\ifhmode H\fi}\par}", r"\l", "H"),
+    ]);
+}
+
+/// `\primitive` before a name of no primitive leaves it ("Missing primitive name"). Fault pinned: the name was gone.
+#[test]
+fn a_name_of_no_primitive_stays() {
+    reads(&[(r"\def\zq{M}", r"[\primitive\zq][\primitive a]", "[M][a]")]);
+}
+
+/// `\csname\endcsname` names nothing for `\lastnamedcs`. Fault pinned: it gave `\csname\endcsname` itself.
+#[test]
+fn no_name_leaves_no_last_named_command() {
+    let set = r"\expandafter\let\expandafter\x\csname ab\endcsname";
+    reads(&[
+        (set, r"[\expandafter\string\lastnamedcs]", r"[\ab]"),
+        (&format!(r"{set}\setbox0\hbox{{\csname\endcsname}}"), r"[\expandafter\string\lastnamedcs]", "[]"),
+    ]);
+}
+
+/// `\localbrokenpenalty` puts a node into the line, past which no kern goes: `AV` is not kerned.
+#[test]
+fn a_local_penalty_parts_a_kerned_pair() {
+    reads(&[(r"\setbox0\hbox{A\localbrokenpenalty=1 V}", r"\the\wd0", "15.00003pt")]);
+}
+
+/// A `\par` in a `\mathchoice` list closes each list left ("Missing } inserted"), then the formula and its box (tex.web
+/// §§ 1047, 1064, 1174). Fault pinned: the second list stayed open.
+#[test]
+fn a_paragraph_end_closes_every_list_of_a_choice() {
+    levels(
+        Engine::PdfTeX,
+        &[
+            (r"$\mathchoice\par", "1"),
+            (r"$\mathchoice{a\par", "1"),
+            (r"$\mathchoice{a}{b\par", "1"),
+            (r"$\mathchoice{a}{b}{c}{\par", "1"),
+        ],
+    );
+}
+
+/// `\unless` before `\ifcondition` makes it a true test of its own: `\fi` closes one conditional, the other stays.
+/// Fault pinned: both arms were read.
+#[test]
+fn unless_makes_ifcondition_a_test() {
+    let test = r"\unless\ifcondition";
+    reads(&[
+        (&format!(r"{test}\edef\r{{\the\currentiftype,\the\currentiflevel}}\fi"), r"\r", "-25,1"),
+        (&format!(r"{test}\iffalse\def\r{{T}}\else\def\r{{F}}\fi"), r"\r\the\currentiflevel", "F1"),
+    ]);
+}
+
+/// A Lua chunk that does not parse runs nothing, and LuaTeX goes on. Fault pinned: what it might have done was unknown.
+#[test]
+fn a_chunk_lua_cannot_parse_does_nothing() {
+    reads(&[(
+        r"\count7=2 \directlua{lua.get_functions_table()[1]=function()tex.count[7]=3end}\luadef\zq=1 \zq",
+        r"\the\count7",
+        "2",
+    )]);
+}
+
+/// What `\unskip` and `\unkern` uncover is the character it was (etex.ch `\lastnodetype`: 0, a ligature 7).
+#[test]
+fn a_character_uncovered_is_known() {
+    let shown = r"\xdef\l{\the\lastnodetype}}";
+    for (list, want) in
+        [(r"A\kern1pt\unkern", "0"), (r"A\hskip1pt\unskip", "0"), (r"A{ }\unskip", "0"), (r"fi\hskip1pt\unskip", "7")]
+    {
+        let analysis = crate::umath::run(Engine::PdfTeX, &format!(r"\setbox0\hbox{{{list}{shown}"));
+        assert_eq!(crate::support::body(&analysis, "l"), want, "{list}");
+    }
+}
+
+/// `\boxmaxdepth` set in a box is the one it is packed with (tex.web § 1086). Fault pinned: such a box's size was unknown.
+#[test]
+fn a_box_is_packed_with_its_own_boxmaxdepth() {
+    let boxes = [
+        (r"\vbox{\hbox{A}\boxmaxdepth=5pt\vskip1pt}", "7.83331pt"),
+        (r"\vbox{\boxmaxdepth=5pt\hbox{A}}", "6.83331pt"),
+        (r"\vbox{\hbox{g}\boxmaxdepth=1pt}", "5.24998pt"),
+    ];
+    for (list, want) in boxes {
+        let analysis = crate::umath::run(Engine::PdfTeX, &format!(r"\setbox0{list}\edef\l{{\the\ht0}}"));
+        assert_eq!(crate::support::body(&analysis, "l"), want, "{list}");
+    }
+}
+
+/// In LuaTeX the end of a `v` part is a command no token's category equals: `\ifcat\relax` is false there.
+#[test]
+fn a_template_that_ends_in_a_test_is_no_relax() {
+    let row = r"\setbox7\vbox{\halign{#\ifcat\relax\cr A\cr}\xdef\l{T}\else\xdef\l{F}\fi";
+    assert_eq!(crate::support::body(&crate::umath::run(Engine::LuaTeX, row), "l"), "F");
+}

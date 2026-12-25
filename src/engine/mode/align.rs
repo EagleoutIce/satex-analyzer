@@ -896,8 +896,11 @@ impl Machine<'_> {
     /// in `\endtemplate`, a command past `outer_call` (§ 336): whether
     /// `token` is that one, read while its cell still waits for its end.
     pub(crate) fn end_template_read(&mut self, token: Token) -> bool {
-        token.tok == Tok::Cs(self.end_template)
-            && self.cell_base.is_none()
+        token.tok == Tok::Cs(self.end_template) && self.in_v_part()
+    }
+
+    pub(crate) fn in_v_part(&mut self) -> bool {
+        self.cell_base.is_none()
             && self.templated()
             && !self.between_rows()
             && self.tpl_int("incell") == 1

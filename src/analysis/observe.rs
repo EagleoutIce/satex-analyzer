@@ -1939,17 +1939,10 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
     let op = match op {
         PdfOp::Extension if m.scan_keyword("literal") => PdfOp::Literal,
         PdfOp::Extension if m.scan_keyword("obj") => PdfOp::Object,
-        // LuaTeX's "PDF variables": a name, then a value of its kind, which is the backend's, not the run's.
+        // LuaTeX's "PDF variables": a name, then a value of its kind.
         // Others read what follows by their own syntax, which the run leaves in the input as before.
         PdfOp::Variable => {
-            let level = m.pdf_variable_level();
-            m.read_equals();
-            match level {
-                RegKind::Dimen => drop(m.scan_dimen()),
-                RegKind::Toks => drop(m.read_toks_value()),
-                _ => drop(m.scan_number()),
-            }
-            return;
+            return m.assign_pdf_variable();
         }
         PdfOp::Extension => {
             use crate::engine::builtins::Syntax as S;

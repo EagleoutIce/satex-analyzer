@@ -733,7 +733,7 @@ pub struct Natural {
     pub first: First,
     /// Whether a vertical list holds a box or rule, so the next takes interline glue (tex.web § 679 `prev_depth`). On a paragraph: whether it may still be empty, so `\par` makes no line (§ 1096).
     pub prior: bool,
-    /// Whether `\boxmaxdepth` was set while building: `package` reads it (tex.web § 1086) past where satex still sees it.
+    /// Whether `\boxmaxdepth` was set while building: `package` reads it before the group ends (tex.web § 1086).
     pub capped: bool,
     /// The tail, nearest item first: what `\lastskip` reads (tex.web § 424) and `\unskip` uncovers (§ 1105). `\sw@slant` in the LaTeX kernel reaches three deep.
     pub tail: [Last; TAIL],
@@ -755,6 +755,8 @@ pub struct Natural {
     pub space_factor: Option<i64>,
     /// Whether `tail[0]` is a ligature (tex.web § 143), where known: `\lastnodetype` tells them apart. Its letters go in [`crate::engine::linebreak::Kp::Box`]'s `lig`.
     pub ligature: Option<u32>,
+    /// The same of a character under the last item, which `\unskip` uncovers.
+    pub covered: Option<u32>,
     /// A `\noboundary` came: the word it ends, or the one it starts, meets
     /// no boundary character (tex.web §§ 1030, 1038).
     pub no_boundary: bool,
@@ -1062,7 +1064,7 @@ impl Natural {
             self.tail[1] = Last::Other;
         }
         self.tail[0] = item;
-        self.ligature = None;
+        self.covered = self.ligature.take();
         self.held = self.held.saturating_add(1);
     }
 
@@ -1089,6 +1091,7 @@ impl Natural {
             // Which character only `\/` asks, with a look at all of the list.
             tail: n.tail.map(|l| if matches!(l, Last::Char(_)) { Last::Char(None) } else { l }),
             ligature: n.ligature.map(|l| u32::from(l != 0)),
+            covered: n.covered.map(|l| u32::from(l != 0)),
             ..*n
         };
         // Copies are large: most lists that differ do so here.
@@ -1111,7 +1114,7 @@ impl Natural {
         self.below = self.below.filter(|_| !matches!(next, Last::Unknown(_))).map(|k| k.saturating_sub(1));
         self.tail.copy_within(1.., 0);
         self.tail[TAIL - 1] = next;
-        self.ligature = None;
+        self.ligature = self.covered.take();
         self.held = self.held.saturating_sub(1);
     }
 
@@ -1224,7 +1227,7 @@ impl Natural {
             next[i + 1] = prev.merge(*cur);
         }
         self.tail = next;
-        self.ligature = None;
+        (self.ligature, self.covered) = (None, None);
     }
 
     /// tex.web § 651, § 669: glue and kerns add their size along the list.
@@ -1371,6 +1374,7 @@ impl Natural {
             word: self.word,
             space_factor: if self.space_factor == other.space_factor { self.space_factor } else { None },
             ligature: if self.ligature == other.ligature { self.ligature } else { None },
+            covered: if self.covered == other.covered { self.covered } else { None },
             no_boundary: self.no_boundary || other.no_boundary,
             math_prev: if self.math_prev == other.math_prev { self.math_prev } else { Some(None) },
             math_class: if self.math_class == other.math_class { self.math_class } else { Some(-1) },
@@ -1520,6 +1524,8 @@ const WHATSIT: i8 = 9;
 const MATH_NODE: i8 = 10;
 /// A boundary of LuaTeX, over which a word goes on (`\lastnodetype` is -1).
 const BOUNDARY: i8 = -2;
+/// LuaTeX's node of `\localbrokenpenalty` and relatives, which ends a word (`\lastnodetype` is -1).
+pub(crate) const LOCAL_PAR: i8 = -1;
 /// A box register's last item when no node type tells it: a character,
 /// another item, an hbox, a vbox; a positive number is an alignment row of that many columns.
 const ITEM_CHAR: i64 = -1;
