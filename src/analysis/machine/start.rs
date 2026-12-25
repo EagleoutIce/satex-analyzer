@@ -1278,16 +1278,23 @@ impl<'a> Machine<'a> {
         let written =
             |end: &str| analysis.written.iter().find(|(n, _)| n.ends_with(end)).and_then(|(_, t)| t.as_deref());
         let bcf = written(".bcf");
-        let control =
-            written("-blx.bib").and_then(|t| t.split("options = {").nth(1)?.split('}').next()?.rsplit(':').next());
-        let control = control.map(|sorting| format!("{sorting}/global//global/global/global"));
+        let control: Option<Vec<&str>> = written("-blx.bib")
+            .and_then(|t| Some(t.split("options = {").nth(1)?.split('}').next()?.split(':').collect()));
+        let named = control.as_ref().and_then(|c| c.last());
+        let named = named.map(|sorting| format!("{sorting}/global//global/global/global"));
         let list =
-            loaded("biblatex").then(|| control.as_deref().map_or_else(|| crate::plugins::bib::bcf_datalist(bcf), Some));
+            loaded("biblatex").then(|| named.as_deref().map_or_else(|| crate::plugins::bib::bcf_datalist(bcf), Some));
         // A list not known: the last `.bbl` stays, or with none the file is any text.
         let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else { return any_text(at) };
         let option = |key: &str| bcf?.split(&format!("<bcf:key>{key}</bcf:key>")).nth(1).map(str::trim_start);
-        let on = |key: &str| option(key).is_some_and(|v| v.starts_with("<bcf:value>1<"));
-        let number = |key: &str| option(key)?.strip_prefix("<bcf:value>")?.split('<').next()?.parse().ok();
+        // The control entry gives its options by place (blx-bibtex.def, `\blx@ctrl`).
+        let places = [("useprefix", 4), ("labeldateparts", 9), ("maxsortnames", 14), ("minsortnames", 15)];
+        let value = |key: &str| match &control {
+            Some(c) => c.get(places.iter().find(|(name, _)| *name == key)?.1).copied(),
+            None => option(key)?.strip_prefix("<bcf:value>")?.split('<').next(),
+        };
+        let on = |key: &str| value(key) == Some("1");
+        let number = |key: &str| value(key)?.parse().ok();
         let sort_names = number("maxsortnames").zip(number("minsortnames"));
         let (dates, prefix, natbib) = (on("labeldateparts"), on("useprefix"), loaded("natbib"));
         let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, preamble };

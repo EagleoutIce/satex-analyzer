@@ -169,6 +169,25 @@ fn the_bibtex_backends_list_is_the_one_the_document_reads() {
     assert!(got[2].starts_with("[1] Bo Zed."), "{got:?}");
 }
 
+/// Intuition: with BibTeX as backend the options biber reads in the `.bcf` stand in the control
+/// entry, by place. Bug class pinned: options read from the file only one backend writes, so an
+/// author-year citation lost its label date and printed the title. An entry without a date is `n.d.`
+/// (both tools write `labeldatesource` `nodate`).
+#[test]
+fn both_backends_give_author_year_citations_their_dates() {
+    if !crate::support::installed() {
+        return;
+    }
+    let bib = "@book{a, author={Al Ni}, title={Fine}, year={2018}}\n@article{b, author={Bo Zed}, title={One}, date={2019-03-04}}\n\
+               @misc{c, author={Cy Oh}, title={None}}\n";
+    for backend in ["biber", "bibtex"] {
+        let doc = biber("\\cite{a}. \\cite{b}. \\cite{c}", "authoryear");
+        let doc = doc.replace("backend=biber", &format!("backend={backend}"));
+        let got = typeset(&format!("dates-{backend}"), &doc, bib);
+        assert_eq!(got[0], "Ni 2018. Zed 2019. Oh n.d.", "{backend}: {got:?}");
+    }
+}
+
 /// Intuition: the `.bbl` is a file of the build, which satex makes and holds in memory. Under
 /// LuaTeX the kernel asks Lua whether a file is there (`\IfFileExists` is `kpse.find_file`,
 /// then `lfs.attributes`), and Lua must see the files the run sees. Pins a disk-only answer:

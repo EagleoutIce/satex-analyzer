@@ -493,7 +493,7 @@ impl<'a> Scan<'a> {
 pub struct Style<'a> {
     /// biber's list, as biblatex's `.bcf` names it; None with BibTeX.
     pub list: Option<&'a str>,
-    /// Whether biber gives label dates (the `.bcf`'s `labeldateparts`).
+    /// Whether biber gives label dates (`labeldateparts`).
     pub dates: bool,
     pub natbib: bool,
     /// biber's `maxsortnames` and `minsortnames`: a longer name list sorts by the first `min` names.
@@ -929,6 +929,8 @@ fn biber_bbl(entries: &[&Entry], list: &str, dates: bool) -> String {
                 out.push_str(&format!("      \\field{{extradate}}{{{n}}}\n"));
             }
             out.push_str("      \\field{extradatescope}{labelyear}\n      \\field{labeldatesource}{}\n");
+        } else if dates {
+            out.push_str("      \\field{labeldatesource}{nodate}\n");
         }
         if let Some(name) = label_name(e) {
             out.push_str(&format!("      \\field{{labelnamesource}}{{{name}}}\n"));
