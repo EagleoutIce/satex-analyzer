@@ -725,6 +725,10 @@ fn an_error_names_the_line_that_led_to_it() {
         ),
     ];
     for (name, preamble, body, says, line, cause) in rows {
+        // a small TeX Live lacks it
+        if preamble.contains("pgfplots") && !crate::support::installed_file_has("pgfplots.sty", "") {
+            continue;
+        }
         let main = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\\end{{document}}\n");
         let json: Vec<serde_json::Value> =
             serde_json::from_str(&lint_in(&format!("led-{name}"), &[("main.tex", &main)], "json")).unwrap();

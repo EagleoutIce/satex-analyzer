@@ -765,7 +765,6 @@ impl Search<'_> {
         };
         let mut holes: Vec<Vec<(u32, u32)>> = Vec::new();
         let mut prev: Vec<u32> = places.iter().map(|(o, _)| o.0).collect();
-        let mut shared = 0;
         let close = |at: Vec<u32>, prev: &mut Vec<u32>, holes: &mut Vec<Vec<(u32, u32)>>| {
             if prev.iter().zip(&at).any(|(p, a)| p < a) {
                 holes.push(prev.iter().zip(&at).map(|(&p, &a)| (p, a)).collect());
@@ -777,11 +776,10 @@ impl Search<'_> {
                 let at: Vec<u32> = places.iter().map(|(_, p)| p.map(t).unwrap_or(t)).collect();
                 close(at.clone(), &mut prev, &mut holes);
                 prev = at.iter().map(|a| a + 1).collect();
-                shared += self.u[t as usize].toks;
             }
         }
         close(places.iter().map(|(o, _)| o.1).collect(), &mut prev, &mut holes);
-        Group { places: places.into_iter().map(|(o, _)| o).collect(), holes, shared }
+        Group { places: places.into_iter().map(|(o, _)| o).collect(), holes }
     }
 }
 
@@ -792,7 +790,6 @@ type Texts = HashMap<FileId, Rc<Text>>;
 struct Group {
     places: Vec<(u32, u32)>,
     holes: Vec<Vec<(u32, u32)>>,
-    shared: u32,
 }
 
 fn clones(report: &mut Report) {

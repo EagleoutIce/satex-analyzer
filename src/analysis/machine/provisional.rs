@@ -572,7 +572,17 @@ pub(super) fn splice_records(
     let b = !reindex && end.name_reads.list.count() >= at.name_reads.list.count()
         || rows(&new.name_reads.list, &at.name_reads.list, &mut reads, |r| span(r.place()));
     let c = rows(&new.key_names, &at.key_names, &mut end.key_names, |r| span(r.3));
+    // The conditionals are found by place: kept where both runs hold the same rows. One the rest met first and this
+    // run had met too would stand twice.
+    let mut d = true;
+    if !Rows::differing(&*new.out.facts.conditionals, &*at.out.facts.conditionals).is_empty() {
+        let rows = end.out.facts.conditionals.iter().enumerate();
+        let found = rows.map(|(i, c)| (c.at, i)).collect::<crate::fixed::LookupMap<_, _>>();
+        d = found.len() == end.out.facts.conditionals.len();
+        end.cond_sites = found;
+    }
     let checks = [
+        (d, "conditionals"),
         (a, "lines written"),
         (b, "names read"),
         (c, "names from keys"),
@@ -644,7 +654,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
     let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
-    let Analysis { interner, graph, calls, observed, files: _, main_file: _, literate: _, project: _, plugins: _, distribution: _,
+    let Analysis { interner, graph, calls, observed, files, main_file: _, literate: _, project: _, plugins: _, distribution: _,
         document_depth: _, preamble_cost: _, entry: _, format: _, config: _, settings: _, metadata: _, kernel_sites: _, fonts: _,
         font_states: _, env: _, wild: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
         journal_size: _, held_tokens_left: _, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
@@ -678,7 +688,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
             }
             _ => false,
         }, "calls"),
-        (new.files == at.files, "files"),
+        // A build file the last run looked for and this one read ([`FileInfo::sought`]) stays read where the rest left it.
+        (rows(&new.files, &at.files, files, |_| window.is_none()), "files"),
         (same(&(new.main_file, &new.literate, &new.project, &new.plugins, &new.distribution, new.document_depth),
             &(at.main_file, &at.literate, &at.project, &at.plugins, &at.distribution, at.document_depth)), "setup"),
         (same(&(new.preamble_cost, &new.entry, &new.format, &new.config, &new.metadata),

@@ -720,7 +720,7 @@ fn files_after_a_change_of_directory_are_not_known() {
 /// lists hold is not known, a callback luaotfload leaves alone is. Bug pinned: false for sure.
 #[test]
 fn luaotfloads_callbacks_are_not_known() {
-    if !crate::support::installed() {
+    if !crate::support::installed() || !crate::support::installed_file_has("luaotfload-main.lua", "") {
         return;
     }
     let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
@@ -896,7 +896,7 @@ fn a_lualatex_job_starts_with_all_its_lua_run() {
 /// Checked with `lualatex` (TeX Live 2026): it has `math` and not `dflt`.
 #[test]
 fn a_fonts_scripts_do_not_hang_on_its_features() {
-    if !crate::support::installed() {
+    if !crate::support::installed() || !crate::support::installed_file_has("latinmodern-math.otf", "") {
         return;
     }
     let analysis = analyze_latex(

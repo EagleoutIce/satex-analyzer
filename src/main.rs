@@ -711,8 +711,11 @@ fn is_stream(path: &Path) -> bool {
 }
 
 /// Whether a word of the command line is a file or folder meant as the input: one spelled as a path or as
-/// a TeX file or archive. A switch or command name that happens to name a folder is not.
+/// a TeX file or archive. A switch or command name that happens to name a folder is not: on Windows `\a` is one too.
 fn names_an_input(path: &Path) -> bool {
+    if path.to_string_lossy().starts_with('\\') && !path.to_string_lossy().starts_with("\\\\") {
+        return false;
+    }
     let spelled = path.components().count() > 1
         || path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
             ["tex", "sty", "cls", "dtx", "ins", "zip", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz2"].contains(&e)

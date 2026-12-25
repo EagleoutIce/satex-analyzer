@@ -720,9 +720,13 @@ pub(crate) fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Caches this process uses, each open under a shared lock until it ends, so [`prune_caches`] leaves them alone.
-static IN_USE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::fs::File>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Caches this process uses, last used last, each open under a shared lock, so [`prune_caches`] leaves them alone.
+static IN_USE: std::sync::Mutex<std::collections::VecDeque<(PathBuf, std::fs::File)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// The caches [`IN_USE`] holds at most: a session of a day uses thousands, a process may open 256 files on macOS.
+/// One it lets go may be pruned, and is built again.
+const MARKED: usize = 100;
 
 /// Mark a cache as just used (for the LRU order) and as in use ([`IN_USE`]). A cache stored anew is another file under the same name, so the mark moves to it.
 pub(crate) fn touch(path: &Path) {
@@ -731,7 +735,11 @@ pub(crate) fn touch(path: &Path) {
     let Some(file) = in_use_mark(path, true, cache) else { return };
     // Without file locks (the browser's) no other process prunes.
     let _ = file.try_lock_shared();
-    crate::util::lock(&IN_USE).insert(path.to_path_buf(), file);
+    let mut used = crate::util::lock(&IN_USE);
+    used.retain(|(p, _)| p != path);
+    used.push_back((path.to_path_buf(), file));
+    let over = used.len().saturating_sub(MARKED);
+    used.drain(..over);
 }
 
 /// Whether some process runs on the cache at `path` ([`touch`]): its file is locked.
@@ -1680,6 +1688,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Intuition: a session of a day uses thousands of caches, and each mark is an open file. Bug pinned: every cache
+    /// ever used stayed open, so after a thousand no file could be opened and every run failed.
+    #[test]
+    fn a_long_session_holds_a_bounded_number_of_files_open() {
+        let dir = std::env::temp_dir().join(format!("satex-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = (0..MARKED + 20).map(|i| dir.join(format!("kept-{i}.postcard"))).collect();
+        for file in &files {
+            std::fs::write(file, "x").unwrap();
+            touch(file);
+        }
+        assert!(crate::util::lock(&IN_USE).len() <= MARKED);
+        assert!(in_use(files.last().unwrap()), "the last one used is held");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Intuition: the bound is on the directory, not on the caches that happen to be free. Bug pinned: the oldest cache was one a
     /// process runs on, so the cache crossing the bound stayed and nothing newer was tried: a run's store left the directory over
     /// its bound (CI). The newer caches go, least recently used first, until it holds.
@@ -1701,7 +1725,7 @@ mod tests {
         std::fs::File::options().append(true).open(&names[0]).unwrap().set_modified(ago(300)).unwrap();
         prune_caches(&dir, keep(250));
         let left: Vec<bool> = names.iter().map(|n| n.exists()).collect();
-        IN_USE.lock().unwrap().remove(&names[0]);
+        crate::util::lock(&IN_USE).retain(|(p, _)| *p != names[0]);
         assert_eq!(left, [true, false, true], "what is in use stays and the least recently used of the rest goes");
         assert!(dir_size(&dir) <= 250, "{}", dir_size(&dir));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1724,7 +1748,7 @@ mod tests {
         let pruned = prune_caches(&dir, keep(bytes / 2));
         assert_eq!((pruned.files, names[0].exists(), names[1].exists()), (1, true, false));
         // The process is done with it: the bound holds again.
-        IN_USE.lock().unwrap().remove(&names[0]);
+        crate::util::lock(&IN_USE).retain(|(p, _)| *p != names[0]);
         let mut files = 0;
         crate::util::eventually(|| {
             files += prune_caches(&dir, keep(bytes / 2)).files;

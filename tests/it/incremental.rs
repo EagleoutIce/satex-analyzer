@@ -3772,6 +3772,17 @@ fn fed_back() -> Vec<(&'static str, u32, String)> {
                 each(5, &|i, to| format!("\\section{{S{i}}}\\label{{s{i}}}\n\\Cref{{s{to}}} says so.\n\n")),
             ),
         ),
+        // the rows of the tests met count one more in the rerun, before a stretch it takes over
+        (
+            "a test only the rerun meets",
+            2,
+            doc(
+                "\\makeatletter\n\\newcommand\\seen{\\@ifundefined{r@late}{}{\\ifnum\\c@page=1 \\fi}}\n\\newcommand\\size[1]{\\ifnum#1>2 big\\else small\\fi}\n",
+                format!(
+                    "\\seen\n{WORDS}\\size1 {WORDS}\\size2 {WORDS}\\size3 on page \\pageref{{late}}.\n\n{WORDS}\\section{{Late}}\\label{{late}}\n\\size4 {WORDS}"
+                ),
+            ),
+        ),
         (
             "a label that moves",
             3,

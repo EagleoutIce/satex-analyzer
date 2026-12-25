@@ -8,17 +8,19 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { load, loadModule } from '../load.mjs';
 
-const site = process.argv[2] ?? 'target/site', t0 = performance.now();
+// Milliseconds this process has worked: the clock counts the machine's other jobs too, and failed whole pushes for them.
+const worked = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+const site = process.argv[2] ?? 'target/site', t0 = worked();
 const read = (name) => readFileSync(join(site, name));
 const end = (why, lines = []) => {
-  console.log(`${why ? 'FAIL' : 'ok  '} wasm smoke ${((performance.now() - t0) / 1000).toFixed(1)} s${why ? `: ${why}` : ''}${lines.map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`);
+  console.log(`${why ? 'FAIL' : 'ok  '} wasm smoke ${((worked() - t0) / 1000).toFixed(1)} s${why ? `: ${why}` : ''}${lines.map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`);
   process.exit(why ? 1 : 0);
 };
 const example = (name) => readFileSync(new URL(`../examples/${name}`, import.meta.url));
 const examples = readdirSync(new URL('../examples/', import.meta.url)).filter((n) => n.endsWith('.tex')).sort();
 const enc = (text) => new TextEncoder().encode(text);
 const tail = (run) => run.lines.map((l) => l[1]).filter((l) => l.trim()).slice(-8);
-const seconds = (since) => (performance.now() - since) / 1000;
+const seconds = (since) => (worked() - since) / 1000;
 // the lint's JSON records, from the engine's stdout lines
 const findings = (run) => { try { const rows = JSON.parse(run.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n')); return Array.isArray(rows) ? rows : []; } catch { return []; } };
 const crashed = (run) => run.status === 'aborted' || run.status === 101;
@@ -51,7 +53,7 @@ try {
     ['every example lints, bounded, with no kernel built inline', async () => {
       for (const name of examples) {
         inProject({ [name]: example(name), 'refs.bib': example('refs.bib') });
-        const since = performance.now(), run = await lint(name);
+        const since = worked(), run = await lint(name);
         const built = run.lines.map((l) => l[1]).filter((l) => /building kernel cache/.test(l));
         if (built.length) throw Object.assign(new Error(`${name} builds a kernel the bundle lacks`), { lines: built });
         if (crashed(run) || ![0, 1].includes(run.status)) throw Object.assign(new Error(`${name} ended with ${run.status}`), { lines: tail(run) });
@@ -63,8 +65,8 @@ try {
     ['an edit and a relint: warm is no slower, the edit shows', async () => {
       const first = 'thesis.tex', text = example(first).toString();
       inProject({ [first]: text, 'refs.bib': example('refs.bib') });
-      const cold = performance.now(); await lint(first); const coldS = seconds(cold);
-      const warm = performance.now(); const again = await lint(first); const warmS = seconds(warm);
+      const cold = worked(); await lint(first); const coldS = seconds(cold);
+      const warm = worked(); const again = await lint(first); const warmS = seconds(warm);
       if (crashed(again)) throw Object.assign(new Error('the relint stopped'), { lines: tail(again) });
       if (warmS > coldS * 1.5 + 2) throw new Error(`the relint took ${warmS.toFixed(1)} s after ${coldS.toFixed(1)} s`);
       inProject({ [first]: text.replace('\\end{document}', '\\satexeditedundefined\n\\end{document}'), 'refs.bib': example('refs.bib') });
@@ -83,7 +85,7 @@ try {
       };
       for (const [name, text] of Object.entries(documents)) {
         inProject({ [`${name}.tex`]: text });
-        const since = performance.now(), run = await lint(`${name}.tex`, []);
+        const since = worked(), run = await lint(`${name}.tex`, []);
         if (crashed(run) || ![0, 1, 2].includes(run.status)) throw Object.assign(new Error(`${name} ended with ${run.status}`), { lines: tail(run) });
         if (seconds(since) > 20) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
       }
@@ -91,7 +93,7 @@ try {
     // The Typeset panel's query: it answers a document with paragraphs of text, as rows, in time.
     ['the typeset query answers', async () => {
       inProject({ 'typeset.tex': '\\documentclass{article}\n\\begin{document}\nHello typeset smoke.\n\n\\end{document}\n' });
-      const since = performance.now(), run = await engine.run([...kernel.args, '--format', 'json', 'query', 'typeset', '-f', 'typeset.tex']);
+      const since = worked(), run = await engine.run([...kernel.args, '--format', 'json', 'query', 'typeset', '-f', 'typeset.tex']);
       const rows = findings(run); // the query's rows are JSON records too
       if (crashed(run) || run.status !== 0 || !rows.some((r) => Object.values(r).some((v) => typeof v === 'string' && v.includes('Hello typeset smoke')))) throw Object.assign(new Error(`typeset gave exit ${run.status} and ${rows.length} rows`), { lines: tail(run) });
       if (seconds(since) > 20) throw new Error(`typeset took ${seconds(since).toFixed(0)} s`);
@@ -103,7 +105,7 @@ try {
       const uri = 'file:///work/lsp.tex', text = '\\documentclass{article}\n\\begin{document}\n\\textbf{x} \\tex\n\\end{document}\n';
       inProject({ 'lsp.tex': text });
       engine.reset([...kernel.args], '/work');
-      const since = performance.now();
+      const since = worked();
       const init = await send('initialize', { processId: null, rootUri: 'file:///work', capabilities: {} }, 1);
       if (!init.some((m) => m.id === 1 && m.result)) throw new Error('initialize did not reply');
       await send('initialized', {});
@@ -172,7 +174,7 @@ try {
   ];
   const failed = [];
   for (const [name, fn] of cases) {
-    const since = performance.now();
+    const since = worked();
     try { await fn(); console.log(`ok   ${seconds(since).toFixed(1).padStart(5)} s  ${name}`); }
     catch (e) { failed.push(name); console.log(`FAIL ${seconds(since).toFixed(1).padStart(5)} s  ${name}: ${e?.message ?? e}${(e?.lines ?? []).map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`); }
   }
