@@ -967,7 +967,8 @@ const ASKED: &str = r"\endlinechar=-1 \read16 to\u \endlinechar=13 ";
 /// the first `\fi`.
 #[test]
 fn a_skipped_name_of_any_meaning_is_a_row() {
-    let any = r"\def\m{\let\x\iftrue}\n=\pdfuniformdeviate 10 \relax\ifcase\n\m\or\let\x=a\or\let\x=b\or\let\x=c\or\let\x=d\or\let\x=e\or\let\x=f\or\let\x=g\or\let\x=h\else\let\x\relax\fi";
+    // no arm names `\x`: a skip past it would count the `\iftrue` it holds
+    let any = r"\def\m{\let\x\iftrue}\def\t#1{\let\x#1}\n=\pdfuniformdeviate 10 \relax\ifcase\n\m\or\t a\or\t b\or\t c\or\t d\or\t e\or\t f\or\t g\or\t h\else\t\relax\fi";
     let rows = |rest: &str| {
         let analysis = analyze_plain(&format!(r"{ZERO_OR_ONE}{any}{rest}"));
         crate::support::diagnosed(&analysis, "unknown-kind")
@@ -1171,7 +1172,7 @@ fn a_token_of_several_texts_is_read_as_each_of_them() {
 }
 
 /// Intuition: `\advance` on glue adds plain 32-bit words: neither `\maxdimen` nor an overflow is checked (tex.web § 1239).
-/// Fault pinned: an unknown sum was held to ±`\maxdimen`, so a test beyond it was decided. Rows as pdfTeX, XeTeX and
+/// Fault pinned: an unknown sum was held to ±`\maxdimen`, so a test of its stretch beyond it was decided. Rows as pdfTeX, XeTeX and
 /// LuaTeX give them.
 #[test]
 fn advanced_glue_passes_maxdimen() {
@@ -1182,11 +1183,12 @@ fn advanced_glue_passes_maxdimen() {
         known(r"\skip0=\m plus\m\advance\skip0\skip0 \advance\skip0\skip0 \edef\R{\the\skip0}"),
         "-0.00006pt plus -0.00006pt"
     );
-    let rows: [(&str, String, &[&str]); 1] = [(
-        "a sum of 16380pt and up to 99pt",
-        r"\dimen1=\pdfuniformdeviate 100pt \skip1=\dimen1 \skip0=16380pt \advance\skip0\skip1 \edef\R{\ifnum\skip0>1073741823 b\else s\fi}".into(),
-        &["b", "s"],
-    )];
+    let sum =
+        r"\dimen1=\pdfuniformdeviate 100pt \skip1=\dimen1 plus\dimen1 \skip0=16380pt plus16380pt \advance\skip0\skip1 ";
+    let rows: [(&str, String, &[&str]); 2] = [
+        ("a width", format!(r"{sum}\edef\R{{\ifnum\skip0>1073741823 b\else s\fi}}"), &["b", "s"]),
+        ("a stretch", format!(r"{sum}\edef\R{{\ifnum\gluestretch\skip0>1073741823 b\else s\fi}}"), &["b", "s"]),
+    ];
     texts_stay_possible(MAX, &rows);
 }
 

@@ -437,13 +437,15 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Skipped text holds a name of any meaning, or unknown text: one row per name, as every later skip rests on the same.
+    /// Skipped text holds a name of any meaning (one row per name, as every later skip rests on the same), or unknown text
+    /// or a name such text may have defined (one row for all).
     #[cold]
     fn assume_no_conditional(&mut self, sym: Sym, span: Span) {
         self.approximated = true;
-        let what = match self.is_unknown_marker(sym) {
-            true => "unknown text".to_string(),
-            false => self.out.interner.cs(sym).to_string(),
+        let named = !self.is_unknown_marker(sym) && self.env.peek(sym.0).is_some();
+        let (sym, what) = match named {
+            true => (sym, self.out.interner.cs(sym).to_string()),
+            false => (self.unknown, "unknown text, or a name it may have defined,".to_string()),
         };
         let message =
             format!("{what} may hold a conditional, `\\else`, `\\or` or `\\fi`, and is skipped as if it held none");
