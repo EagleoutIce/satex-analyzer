@@ -212,8 +212,8 @@ impl Machine<'_> {
         // test, not just the hull's (the set lift narrows too).
         let members = self.members_of(sym, exact.as_deref(), num);
         let within = |n: &Num| Num::full(true).meet(n) == Some(*n);
-        // A scan read a dimension that may lie past `\maxdimen`: what it holds is more than what was read.
-        let held = (quantity == Quantity::Dimen && within(&num))
+        // A scan read a register that may lie past `\maxdimen`: it holds more than what was read. A print is only read.
+        let held = (quantity == Quantity::Dimen && within(&num) && self.printed_fraction(sym).is_none())
             .then(|| self.env.slot(sym))
             .flatten()
             .map(|b| b.value.member_nums().unwrap_or_else(|| vec![b.value.num().map_or(Num::full(false), |(_, n)| n)]))

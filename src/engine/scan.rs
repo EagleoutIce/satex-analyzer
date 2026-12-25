@@ -1267,9 +1267,10 @@ impl Machine<'_> {
         // Read in `pt` and unsigned, the print is the value: one number on
         // the path, which a test of it narrows ([`Machine::decide_numbers`]).
         // Its magnitude is one value too, also where a sign comes before it.
-        if let Some((f, mag)) = print.filter(|p| self.abs == Some(p.1)) {
+        // One past `\maxdimen` reads as `\maxdimen` each time.
+        if let Some((f, mag)) = print.filter(|p| self.abs == Some(clamp_dimen(&p.1))) {
             self.abs_from = (!negative).then_some((f, crate::engine::value::Quantity::Dimen, 0));
-            self.abs_lin = Some((mag, crate::engine::value::Lin::atom(f)));
+            self.abs_lin = (self.abs == Some(mag)).then(|| (mag, crate::engine::value::Lin::atom(f)));
         }
         if negative {
             self.abs = self.abs.take().map(|num| num.neg());
