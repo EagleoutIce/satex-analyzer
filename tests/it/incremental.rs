@@ -3969,7 +3969,10 @@ fn every_kind_of_line(sections: usize) -> String {
 /// what the rules find in them, is what a fresh run says and finds.
 /// Bug pinned: a running sum of the characters justified paragraphs set was compared where the runs meet. A paragraph
 /// with a footnote counted some twice, so every key in one ran the document to its end (24 s for 16,000 lines). Any
-/// other statistic among what must be equal there would do the same for its kind of line.
+/// other statistic among what must be equal there would do the same for its kind of line. Second bug: a key in a
+/// heading makes the table of contents a character longer, and the rerun that went on from a later state of the
+/// run before took that state's floats with the places their text had there. The first figure's caption then
+/// reached the page one character short (`word⟦s⟧`).
 #[test]
 fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
     if !installed() {
@@ -4067,6 +4070,38 @@ fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
     });
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Intuition: a float waits in a box register for its page, so its text is counted long before it is placed. A key in
+/// a heading makes the table of contents a character longer, and the build's rerun goes on from a later state of the
+/// run before, where every character stands one further on.
+/// Bug pinned: the registers of that state kept the run before's counts, and the first figure reached its page a
+/// character early: its caption read `word⟦s⟧`, the last letter never placed.
+#[test]
+fn a_float_keeps_its_text_where_a_rerun_goes_on_from_the_run_before() {
+    if !installed() {
+        return;
+    }
+    /// The section whose heading is edited, of how many: a figure of an earlier one waits for its page there.
+    const AT: usize = 3;
+    const OF: usize = 5;
+    let text = every_kind_of_line(OF);
+    let dir = crate::support::tmp_root().join("incremental-float-rejoin");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let heading = format!("Heading {AT}");
+    let place = text.find(&heading).unwrap() + heading.len();
+    let edited = format!("{}x{}", &text[..place], &text[place..]);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    std::fs::write(&main, &text).unwrap();
+    Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+    std::fs::write(&main, &edited).unwrap();
+    let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.build_runs > 1, "the heading reaches the table of contents in a rerun");
+    assert_eq!(first_difference(&said(&run), &said(&full)), None);
 }
 
 /// Intuition: a run stopped for a newer key says nothing, so it leaves nothing: the next run starts from the last

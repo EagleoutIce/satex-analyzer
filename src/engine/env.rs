@@ -2903,6 +2903,19 @@ impl Env {
         self.marks.iter().map(|m| m.nest.as_deref())
     }
 
+    /// Each saved nest becomes what `to` makes of it, given how many groups are open under it: a run that goes on
+    /// from another's state counts the characters set before a box otherwise ([`Nest::from`]).
+    pub fn renest(&mut self, mut to: impl FnMut(usize, &Nest) -> Nest) {
+        for (i, mark) in Rc::make_mut(&mut self.marks).iter_mut().enumerate() {
+            if let Some(nest) = &mut mark.nest {
+                let now = to(i, nest);
+                if now != **nest {
+                    *nest = Rc::new(now);
+                }
+            }
+        }
+    }
+
     /// The group code of the innermost list, past the plain groups in it.
     pub fn list_code(&self) -> Option<u8> {
         self.marks.iter().rev().find_map(|m| m.nest.as_deref())?.code

@@ -553,7 +553,7 @@ pub fn command(args: &[String]) -> i32 {
             skips.iter().filter(|(k, _)| k.0 == op.id).map(|(k, n)| format!("{} {n}", k.1)).collect();
         let (wrong, of) = refuted.get(&op.id).copied().unwrap_or_default();
         let count = of.max(total.sites.get(&op.id).copied().unwrap_or_default());
-        println!("{}: {count} places, {wrong} against the claim; left out: {}", op.id, reasons.join(", "));
+        println!("{}: {count} places, {wrong} against the claim. Left out: {}", op.id, reasons.join(", "));
         if wrong * 100 > op.tolerance * of {
             bad += 1;
             println!("  more than the {} in a hundred it allows: its filters are too weak", op.tolerance);

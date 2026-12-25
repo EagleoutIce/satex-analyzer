@@ -1254,7 +1254,7 @@ impl Machine<'_> {
         let more_lists = self.kp.holds(&t.kp);
         let mut end = Box::new(t.clone());
         let window = None;
-        provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false, joined.is_some())?;
+        let moved = provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false, joined.is_some())?;
         if let Some((defs, expansions)) = joined {
             (end.out.facts.defs, end.out.facts.expansions) = (defs, expansions);
         }
@@ -1277,6 +1277,53 @@ impl Machine<'_> {
         let open = t.env.nests().flatten().filter_map(|n| n.natural).chain(*t.natural.peek());
         for list in open.filter_map(|n| n.para.items) {
             end.kp.recount(list, [&self.kp, &c.kp, &t.kp], by);
+        }
+        // Text a register or a box not yet placed holds stands where this run set it: used after here (a float
+        // on its page), it is placed there.
+        let ranges = |mine: &[(u32, u32)], met: &[(u32, u32)], then: &[(u32, u32)]| {
+            provisional::ranges_moved(mine, met, then, moved).ok_or("box text numbered apart")
+        };
+        let held = |m: &Machine, n: &i64| m.box_chars.get(n).cloned().unwrap_or_default();
+        for (n, then) in &t.box_chars {
+            end.box_chars.insert(*n, ranges(&held(self, n), &held(c, n), then)?);
+        }
+        (end.fetched, end.carried_chars, end.aside) = (
+            ranges(&self.fetched, &c.fetched, &t.fetched)?,
+            ranges(&self.carried_chars, &c.carried_chars, &t.carried_chars)?,
+            ranges(&self.aside, &c.aside, &t.aside)?,
+        );
+        if t.box_saves != c.box_saves {
+            let old = |s: &(usize, i64, Option<super::CharRanges>)| s.2.clone().unwrap_or_default();
+            if self.box_saves.len() != c.box_saves.len() {
+                return Err("box text numbered apart");
+            }
+            for (i, save) in t.box_saves.iter().enumerate() {
+                let (mine, met) = (self.box_saves.get(i).map(old), c.box_saves.get(i).map(old));
+                let now = ranges(&mine.unwrap_or_default(), &met.unwrap_or_default(), &old(save))?;
+                end.box_saves[i].2 = save.2.as_ref().map(|_| now);
+            }
+        } else {
+            end.box_saves = self.box_saves.clone();
+        }
+        if t.box_inexact != c.box_inexact {
+            end.box_inexact = provisional::shift(t.box_inexact, moved).ok_or("box text numbered apart")?;
+        } else {
+            end.box_inexact = self.box_inexact;
+        }
+        // A box still open began where this run counts: one open since before the stretch as this run has it.
+        let (mine, met): (Vec<_>, Vec<_>) = (self.env.nests().collect(), c.env.nests().collect());
+        let mut apart = self.carried_chars.len() != c.carried_chars.len();
+        end.env.renest(|i, nest| {
+            let was = |nests: &Vec<Option<&crate::engine::mode::Nest>>| nests.get(i).copied().flatten().map(|n| n.from);
+            let from = match was(&met) == Some(nest.from) {
+                true => was(&mine),
+                false => provisional::shift(nest.from, moved),
+            };
+            apart |= from.is_none();
+            crate::engine::mode::Nest { from: from.unwrap_or(nest.from), ..*nest }
+        });
+        if apart {
+            return Err("box text numbered apart");
         }
         // Counts go on from this run's: the stretch's own counted on top.
         let reads = |slot: usize| t.streams_read[slot].get() > uses;

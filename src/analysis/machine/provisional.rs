@@ -347,10 +347,28 @@ trait Offsets: Sized + Clone + PartialEq {
 }
 
 /// Where the differently set characters begin and end, in the last run's count, and how far later ones moved.
-type Move = (u32, u32, i64);
+pub(super) type Move = (u32, u32, i64);
+
+/// Character ranges a state holds (`then`), as this run counts them: those the stretch left as the state it began
+/// at had them (`met`) are this run's (`mine`), those it added move with the rest ([`shift`]). `None` where one
+/// names a character the runs set apart, or the runs held other ranges before the stretch.
+pub(super) fn ranges_moved(
+    mine: &[(u32, u32)],
+    met: &[(u32, u32)],
+    then: &[(u32, u32)],
+    by: Move,
+) -> Option<Vec<(u32, u32)>> {
+    if then == met {
+        return Some(mine.to_vec());
+    }
+    let alike = then.iter().zip(met).take_while(|(a, b)| a == b).count();
+    let kept = mine.get(..alike).filter(|_| mine.len() == met.len() || alike == 0)?;
+    let rest = then[alike..].iter().map(|r| r.moved(by));
+    kept.iter().copied().map(Some).chain(rest).collect()
+}
 
 /// An offset before the differing characters stays, one after them moves, one among them is unknown.
-fn shift(x: u32, (resume, from, by): Move) -> Option<u32> {
+pub(super) fn shift(x: u32, (resume, from, by): Move) -> Option<u32> {
     match x {
         _ if x < resume => Some(x),
         _ if x < from => None,
@@ -622,7 +640,7 @@ members! { HashSet: std::hash::Hash, Eq; BTreeSet: Ord; }
 /// rest left it as the last run's end has it. Rows may differ on the edited lines of `window`,
 /// or anywhere without one ([`Machine::rejoin`]). End names are this run's where it holds them all, else must equal its own.
 #[rustfmt::skip]
-pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool, joined: bool) -> Result<(), &'static str> {
+pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool, joined: bool) -> Result<Move, &'static str> {
     let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
     let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
@@ -745,5 +763,5 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (hot(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |_| true), "overfull"),
         (keyed(&n.lines, &a.lines, line_reads, line), "lines read"),
     ];
-    checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, what)| Err(what))
+    checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(by), |(_, what)| Err(what))
 }
