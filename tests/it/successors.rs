@@ -27,7 +27,8 @@ fn lint(
     let analysis = Machine::analyze(&document, Some(&main), &cfg);
     let out = satex::linter::lint(&analysis)
         .into_iter()
-        .filter(|r| codes.iter().any(|c| r["code"] == *c))
+        // what `satex lint` shows without `--all`: a library's `\csname` is not the document's to change
+        .filter(|r| codes.iter().any(|c| r["code"] == *c) && r["origin"] != "library")
         .map(|r| {
             let edits = r.get("edits").and_then(|e| e.as_array()).into_iter().flatten();
             let replacements = edits.map(|e| e["replacement"].as_str().unwrap_or_default().to_string()).collect();

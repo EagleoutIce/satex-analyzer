@@ -8298,7 +8298,8 @@ fn definition_reaches_a_package_command_and_its_key() {
 
 /// The PDF's column handles (`doc/site/pdfedit.ts`): `columns` names each table's widths as text snapshots, with
 /// array.sty loaded (its `\@tabarray` calls `\@array` as `\@@array`) and for `tabularx`. A nested table is no column
-/// of the outer. Dragged widths, retyped column letters and typed text print through the snapshot printer as edits
+/// of the outer and a table of its own:
+/// the view keeps its boxes out of the outer's columns (`pdfedit.ts`, `place`). Dragged widths, retyped column letters and typed text print through the snapshot printer as edits
 /// of those bytes alone, and a node whose text moved is refused.
 #[test]
 fn pdf_widths_and_typing_print_through_snapshots() {
@@ -8318,11 +8319,12 @@ fn pdf_widths_and_typing_print_through_snapshots() {
         shape,
         [
             (json!([5, 7]), vec![Value::Null, json!("3.26cm"), json!("\\dimexpr 2cm+1pt")]),
+            (json!([6, 6]), vec![json!("1cm")]),
             (json!([8, 10]), vec![Value::Null, Value::Null]),
         ],
         "{got}"
     );
-    assert_eq!(tables[1]["width"]["text"], ".9\\linewidth");
+    assert_eq!(tables[2]["width"]["text"], ".9\\linewidth");
     // each column's letter with its width: what the PDF's alignment buttons rewrite
     let specs: Vec<Value> = tables[0]["cols"].as_array().unwrap().iter().map(|c| c["spec"]["text"].clone()).collect();
     assert_eq!(specs, [json!("l"), json!("p{3.26cm}"), json!("p{\\dimexpr 2cm+1pt}")], "{got}");

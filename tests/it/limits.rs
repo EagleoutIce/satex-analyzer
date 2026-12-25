@@ -690,13 +690,14 @@ fn a_document_spells_nothing_of_satexs_own() {
         assert_eq!(expand(engine, &defined, name), "N", "{engine:?}");
         assert_eq!(
             expand(engine, "", &format!("\\expandafter\\string{name}|\\number`\\^^G|\\string\\^^C")),
-            "\\\u{2}notexpanded:|7|\\\u{3}",
+            // characters 2 and 3, as pdfTeX's terminal shows them (tex.web § 49)
+            "\\^^Bnotexpanded:|7|\\^^C",
             "{engine:?}"
         );
     }
     // pdfTeX reads four bytes.
     let taken = expand(Engine::PdfTeX, "\\def\\x#1#2#3#4{(#1)}", "\\x\u{10ffff}|");
-    assert_eq!(taken, "(\u{f4})|");
+    assert_eq!(taken, "(^^f4)|");
     // XeTeX reads one character, any one to satex, and all that stands around it.
     let kept = expand(Engine::XeTeX, "", "12\u{10fff9}34|5\u{10fff6}6|x");
     assert!(kept.starts_with("12") && kept.contains("34|5") && kept.ends_with("6|x"), "{kept:?}");
