@@ -196,7 +196,7 @@ impl Machine<'_> {
     }
 
     /// The character `\newlinechar` names, if it names one, in text that is [`Machine::settled`].
-    pub(super) fn newline_char(&mut self) -> Option<char> {
+    pub(crate) fn newline_char(&mut self) -> Option<char> {
         self.int_parameter("newlinechar").and_then(crate::engine::tex::char_of)
     }
 

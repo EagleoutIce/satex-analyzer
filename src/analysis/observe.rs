@@ -983,7 +983,19 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
             && m.package().is_none() => {}
         None => return,
     }
-    line(m, tokens, span);
+    // `\newlinechar` ends a line of the file (tex.web § 58): a command starting the next is read back as its own
+    // (biblatex writes `\bibstyle` and `\bibdata` with one `\write`).
+    let newline = m.newline_char();
+    let (mut from, mut depth) = (0, 0i32);
+    for (i, t) in tokens.iter().enumerate() {
+        depth += i32::from(t.is_cat(Catcode::Begin)) - i32::from(t.is_cat(Catcode::End));
+        let ends = matches!(t.tok, Tok::Chr(c, _) if Some(c) == newline);
+        if ends && depth == 0 && head(m, &tokens[i + 1..]).is_some() {
+            line(m, &tokens[from..i], span);
+            from = i + 1;
+        }
+    }
+    line(m, &tokens[from..], span);
 }
 
 /// A deferred `\write` expands at shipout, where `\protect` acts as `\noexpand`

@@ -633,10 +633,10 @@ fn math_still_open(report: &mut Report) {
     if let Some(d) = raised.min_by_key(|d| d.severity != Seen::Warning) {
         let end = d.origin.unwrap_or(d.span);
         // The `$` TeX itself inserted for an earlier error has no character to blame: that error is reported.
-        if inserted_dollar_before(report, end) {
+        let opened = d.opened;
+        if inserted_dollar_before(report, opened.unwrap_or(end), end) {
             return;
         }
-        let opened = d.opened;
         let on = opened.map(|_| format!(" on line {}", end.line)).unwrap_or_default();
         let mut message = format!("math mode was still on where the paragraph ended{on}: {}", d.message);
         let severity = match d.severity {
@@ -673,16 +673,18 @@ fn math_still_open(report: &mut Report) {
     }
 }
 
-/// Whether TeX inserted a `$` (`Missing $ inserted`) earlier in the paragraph that ends at `end`.
-fn inserted_dollar_before(report: &Report, end: Span) -> bool {
-    let Some((_, text)) = report.edits().text(end.file) else { return false };
+/// Whether TeX inserted a `$` (`Missing $ inserted`) in the paragraph of `at`, where the formula opened, up to it or
+/// before `end`, where the paragraph ended. That may be in a package file, or at a line before `at` (a body set again).
+fn inserted_dollar_before(report: &Report, at: Span, end: Span) -> bool {
+    let Some((_, text)) = report.edits().text(at.file) else { return false };
     let blank = |line: &u32| text.line(*line).trim().is_empty();
-    let from = (1..end.line).rev().find(blank).unwrap_or(0);
+    let from = (1..at.line).rev().find(blank).unwrap_or(0);
+    let to = if end.file == at.file { at.line.max(end.line.saturating_sub(1)) } else { at.line };
     let analysis = report.analysis;
     analysis.facts.occurrences.iter().any(|o| {
-        o.span.file == end.file
+        o.span.file == at.file
             && o.span.line > from
-            && o.span.line < end.line
+            && o.span.line <= to
             && o.key.starts_with("Missing $ inserted")
             && crate::linter::shared::is_error(analysis, o)
     })

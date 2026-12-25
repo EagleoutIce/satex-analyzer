@@ -1446,6 +1446,8 @@ fn a_marker_or_an_internal_name_on_the_page_is_reported() {
         ("printed-no-value", pair, "The pair is \\pair[y]{x} here.", 0),
         ("printed-no-value", tested, "The pair is \\pair{x} here.", 0),
         ("printed-no-value", "", "The marker is \\texttt{-NoValue-}, or -NoValue- in prose.", 0),
+        // a required argument left out prints it too, after TeX's own error
+        ("printed-no-value", "\\NewDocumentCommand\\at{r()}{(#1)}", "Read \\at x here.", 0),
         ("at-outside-makeatletter", "\\title{T}\n\\newcommand\\head{\\@title}\n", "The head is \\head.", 1),
         ("at-outside-makeatletter", "\\title{T}\n", "They work at NASA\\@. The title is long.", 0),
         (
@@ -1605,6 +1607,14 @@ fn an_inserted_dollar_blames_no_written_one() {
     }
     let found = told("inserted", "", "Costs $5 and $10 in total.\nSee a_b now.", "math-still-open");
     assert!(found.is_empty(), "{found:?}");
+    // TeX's `$` opened the formula on the line the paragraph ends on; `\@ undefined` in the preamble opens one that
+    // only a package's `\par` ends.
+    for (name, preamble, body) in
+        [("same-line", "", "See a_b now.\\par"), ("preamble", "\\usepackage{graphicx}\n\\@ifundefined{u}{}{}\n", "x")]
+    {
+        let found = told(name, preamble, body, "math-still-open");
+        assert!(found.is_empty(), "{name}: {found:?}");
+    }
 }
 
 /// `\end{document}` swallowed by an open argument is there: a second one helps nobody.

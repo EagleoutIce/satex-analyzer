@@ -1073,6 +1073,14 @@ fn open_at_end(report: &mut Report) {
 /// The marker of a left-out argument (ltcmd's `\c_novalue_tl`) among the set characters.
 fn printed_no_value(report: &mut Report) {
     const MARKER: &str = "-NoValue-";
+    // A required argument left out (`r()`, `R()`) prints the marker too: TeX's error says so, and comes first.
+    let analysis = report.analysis;
+    let required = |o: &crate::analysis::facts::Occurrence| {
+        o.key.contains("Required argument missing") && crate::linter::shared::is_error(analysis, o)
+    };
+    if analysis.facts.occurrences.iter().any(required) {
+        return;
+    }
     let view = report.text();
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::new();

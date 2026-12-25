@@ -674,6 +674,16 @@ fn math_left_open_is_reported() {
     assert!(found[0].contains("math mode was still on"), "{found:?}");
 }
 
+/// Intuition: what a `\write` puts after `\newlinechar` is a line of its own when the file is read back. Bug: biblatex
+/// with `backend=bibtex` writes `\bibstyle` and `\bibdata` in one `\write`, so no database counted as named.
+#[test]
+fn a_database_named_behind_a_newline_is_named() {
+    let body =
+        "\\makeatletter\\immediate\\write\\@auxout{\\string\\bibstyle{plain}^^J\\string\\bibdata{refs}}\\cite{k}";
+    let Some(doc) = on_disk("newline-bibdata", &math_document(body), true) else { return };
+    assert!(findings(&doc.analysis, "missing-bibliography").is_empty());
+}
+
 /// Intuition: a forgotten `$` is reported where the formula starts, and the message names the paragraph's end. Bug
 /// pinned: it stood at the paragraph's end, lines away. A display no `$` opened keeps its place.
 #[test]
