@@ -59,6 +59,8 @@ struct Effects {
     seen: HashMap<Body, (usize, i64, i64)>,
     /// The macros asked for by [`Machine::defines_ahead`], and whether the call showed their arguments.
     ahead: HashMap<(Sym, bool), bool>,
+    /// The macros asked for by [`Machine::waits_for`], and the delimiter.
+    waits: HashMap<(Sym, Tok), bool>,
     /// The text is expanded before it runs: no `\noexpand` is left, and an undecided test may have ended the scan, so
     /// each arm counts.
     expanded: bool,
@@ -519,8 +521,10 @@ impl<'a> Machine<'a> {
         // A quantity here is read, not assigned: the value after a target (`\escapechar\m@ne`), the
         // operand of `\the`, a test or an expression, and after a test's relation.
         let (mut operand, mut test) = (false, false);
-        // The delimiters a macro called here reads up to: never code.
-        let mut delimiters: Vec<(Tok, usize)> = Vec::new();
+        // The delimiters a macro called here reads up to, never code: how many braces are open there, and the call.
+        let mut delimiters: Vec<(Tok, usize, usize)> = Vec::new();
+        // The last macro called, until a delimiter ends what it reads.
+        let mut caller = None::<Sym>;
         // How many tokens a test still compares, how many of them unexpanded, and where a `\let`'s source stands: names
         // there do not run.
         let (mut compared, mut source_at) = ((0u8, 0u8), None::<usize>);
@@ -631,9 +635,21 @@ impl<'a> Machine<'a> {
                 }
                 continue;
             };
-            if delimiters.last() == Some(&(t.tok, braces.len())) {
-                delimiters.pop();
-                definer = None;
+            // The call behind it may wait for its own still: it stands in an argument of the one that ends here.
+            if let Some(n) = delimiters.iter().rposition(|&(tok, at, _)| tok == t.tok && at >= braces.len()) {
+                let ended = delimiters.split_off(n);
+                delimiters.extend(ended.iter().filter(|d| d.2 != ended[0].2));
+                (definer, caller) = (None, None);
+                continue;
+            }
+            // A copy of `\let` as a separator: what the last call expands to reads up to it.
+            if definer.is_none()
+                && self.defines_next(cs)
+                && let Some(by) = caller
+                && *fx.waits.entry((by, t.tok)).or_insert_with(|| self.waits_for(by, t.tok, &mut fx.left))
+            {
+                fx.deeper = true;
+                caller = None;
                 continue;
             }
             // A `\let`'s source is copied, not obeyed.
@@ -768,10 +784,11 @@ impl<'a> Machine<'a> {
                 }
                 Meaning::Macro(ref m) if called => {
                     let lits = m.parameter_text.items.iter().rev().filter_map(|p| match p {
-                        ParamItem::Lit(tok @ Tok::Cs(_)) => Some((*tok, braces.len())),
+                        ParamItem::Lit(tok @ Tok::Cs(_)) => Some((*tok, braces.len(), i)),
                         _ => None,
                     });
                     delimiters.extend(lits);
+                    caller = Some(cs);
                     let (after, read) =
                         self.call_effects((cs, &**m), &text[i + 1..], (level, inside), dropped, fx, span);
                     left = left.min(after);
@@ -958,6 +975,27 @@ impl<'a> Machine<'a> {
             out.extend_from_slice(text.get(i..).unwrap_or_default());
         }
         Cow::Owned(out)
+    }
+
+    /// Whether a macro at most `limits.may_run_depth` below `sym` reads up to `delimiter`.
+    fn waits_for(&self, sym: Sym, delimiter: Tok, left: &mut usize) -> bool {
+        let mut seen = HashSet::from_iter([sym]);
+        let mut queue = std::collections::VecDeque::from([(sym, 0u8)]);
+        while let Some((sym, depth)) = queue.pop_front() {
+            let Meaning::Macro(m) = self.env.meaning(sym) else { continue };
+            if m.parameter_text.items.iter().any(|p| matches!(p, ParamItem::Lit(tok) if *tok == delimiter)) {
+                return true;
+            }
+            let text: &[Token] = &m.replacement_text;
+            if depth == self.limits.may_run_depth || text.len() > *left {
+                continue;
+            }
+            *left -= text.len();
+            self.env.walked.add(text.len());
+            let called = text.iter().filter_map(|t| t.cs()).filter(|&cs| seen.insert(cs));
+            queue.extend(called.map(|cs| (cs, depth + 1)));
+        }
+        false
     }
 
     /// Whether `sym` reaches a look at the next token (`\futurelet`) and a definition of a name it takes from behind

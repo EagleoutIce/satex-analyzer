@@ -728,6 +728,7 @@ Code no path runs keeps what it may do (`may_run`, `may_run.rs`): pending code a
 - A category set for a character not known joins into each character, any category only where the one set is not known either.
 - Reached macros are followed `limits.may_run_depth` (3) levels deep, and a report says when more were reached.
 - Reported as `joined-code-may-define`. Code that raises an error, or runs a name of no meaning, makes it a gap: TeX may stop there. A name a call read before may take is data, and so is any in dropped text, which begins behind the call that was cut.
+- What a call reads up to is no command, also where that delimiter is a copy of `\let`, as expl3's separators are. A call in one of the arguments may still wait for a delimiter of its own. Where only a macro the call expands to reads up to it, at most `limits.may_run_depth` below, the report says that not all was followed.
 - What it would write, typeset or load is not followed.
 - An expansion assigns nothing, so what a cut drops from an `\edef` also runs where the text runs: the unknown token that stands for it leads to the dropped code (`cut_texts`). A token joined with other text loses that link.
 - A name of unknown meaning that runs does the same over the macros a join left it one of.

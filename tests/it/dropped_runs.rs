@@ -145,6 +145,9 @@ fn a_call_ended_by_its_learned_effect_may_do_what_no_run_of_it_did() {
     );
 }
 
+/// A copy of `\let` that `\each` reads as its delimiter, as expl3 names its separators.
+const SEP: &str = "\\let\\sep\\let\\def\\flag{0}\\def\\one{1}\\def\\brk#1\\stop{}\\def\\each#1#2\\sep{#2}\\def\\till#1\\sep{}\\def\\kind#1{\\till}\\def\\two\\mark#1\\sep{}";
+
 /// A line cut at its step budget drops the rest of `\work`, whose assignments TeX makes: the values before it were
 /// kept as exact, so the arm TeX never takes ran alone and its `\errmessage` was reported as certain.
 #[test]
@@ -171,6 +174,9 @@ fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
             "\\flag",
             "0",
         ),
+        ("a copy of \\let", SEP, "\\sep\\flag\\one", "\\flag", "0"),
+        ("one behind what a call expands to", SEP, "\\kind x\\sep\\sep\\flag\\one", "\\flag", "0"),
+        ("one behind the delimiter", SEP, "\\each x{\\brk}\\sep\\sep\\flag\\one", "\\flag", "0"),
         ("the last", "\\toks1={a}", "\\undefinedafter\\toks1={b}", "\\the\\toks1", "a"),
         // In text that runs, a definer before `\noexpand` defines it (feynmf: `\let\noexpand\relax`).
         ("a primitive", "\\def\\f{F}", "\\let\\noexpand\\relax", "\\noexpand\\f", "\\f"),
@@ -196,6 +202,9 @@ fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
 /// behind the group, so later parses ran on unknown text. A name behind a call counted as its target where the call
 /// reached a `\futurelet` and a `\def#1` at any depth. Every l3fp macro does over its error messages, so after an
 /// `\fp_eval:n` cut short `\use_i:nn` and others were unknown, and the end of the document made 1500 forks for 97.
+/// expl3's separators are copies of `\let`: a call takes one as its delimiter. A call in braces between them
+/// (`\each x{\brk}\sep`) that waits for a delimiter of its own hid that, and `\sep\flag\one` defined `\flag`. So did a
+/// first delimiter inside an argument the cut left unknown, and a call whose expansion only reads on.
 #[test]
 fn a_cut_line_keeps_what_its_rest_leaves_alone() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
@@ -219,6 +228,10 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
         ("another name", "\\def\\flag{0}", "\\def\\other{1}", "\\flag", "0"),
         ("behind a call that looks far down", far, "\\wa\\flag", "\\flag", "0"),
         ("behind a call that defines a name of its own", own, "\\wa\\flag", "\\flag", "0"),
+        ("behind a delimiter", SEP, "\\each x{y}\\sep\\flag\\one", "\\flag", "0"),
+        ("behind a delimiter past an argument not seen", SEP, "\\two\\u\\sep\\flag\\one", "\\flag", "0"),
+        ("behind the delimiter of what a call expands to", SEP, "\\kind x\\sep\\flag\\one", "\\flag", "0"),
+        ("behind a delimiter after a call in braces", SEP, "\\each x{\\brk}\\sep\\flag\\one", "\\flag", "0"),
     ];
     crate::support::table(
         &rows,
