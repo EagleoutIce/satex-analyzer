@@ -378,12 +378,12 @@ Numbers are intervals or small sets, text is a class of characters, a name may h
 
 ```text
 $ satex query diagnostics -f doc/src/wiki/how/example.tex
-severity     code            count  message                            file            
-imprecision  undecided-loop  2      \ifnum decides a loop and could …  example.tex     @ example.tex:3:11
-imprecision  undecided-loop  1      \ifnum decides a loop and could …  example.tex     @ example.tex:3:11
-assumption   page-one-arm    1      an undecided choice while a page…  latex.ltx       @ latex.ltx:20715:3
-assumption   page-one-arm    1      an undecided choice while a page…  latex.ltx       @ latex.ltx:20717:7
-assumption   clock-assumed   1      the document is assumed to be co…  expl3-code.tex  @ expl3-code.tex:8203:38
+severity     code            count  message                                     file            
+imprecision  undecided-loop  2      \ifnum decides a loop and could not be de…  example.tex     @ example.tex:3:11
+imprecision  undecided-loop  1      \ifnum decides a loop and could not be de…  example.tex     @ example.tex:3:11
+assumption   page-one-arm    1      an undecided choice while a page is made …  latex.ltx       @ latex.ltx:20715:3
+assumption   page-one-arm    1      an undecided choice while a page is made …  latex.ltx       @ latex.ltx:20717:7
+assumption   clock-assumed   1      the document is assumed to be compiled at…  expl3-code.tex  @ expl3-code.tex:8203:38
 ```
 
 `undecided-loop` on line 3 says the result is wider than a real run. The `assumption` rows say where SaTeX had to choose, about the page and the clock.

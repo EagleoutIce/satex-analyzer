@@ -194,12 +194,12 @@ A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-gro
 
 ```text
 $ satex trace -f samples/paper.tex
-index  step         name                      detail    arguments           file           
-0      expand       \documentclass                                          paper.tex      @ paper.tex:1:1
-2      open-file    article                   /usr/lo…                      paper.tex      @ paper.tex:1:1
-3      expand       \par                                                    paper.tex      @ paper.tex:2:1
-4      expand       \newif                              \ifdraft            paper.tex      @ paper.tex:3:1
-6      define       \ifdraft                  iffalse                       paper.tex      @ paper.tex:3:7
+index  step         name                        detail          arguments           file           
+0      expand       \documentclass                                                  paper.tex      @ paper.tex:1:1
+2      open-file    article                     /usr/local/te…                      paper.tex      @ paper.tex:1:1
+3      expand       \par                                                            paper.tex      @ paper.tex:2:1
+4      expand       \newif                                      \ifdraft            paper.tex      @ paper.tex:3:1
+6      define       \ifdraft                    iffalse                             paper.tex      @ paper.tex:3:7
 … 198 more lines omitted
 ```
 
@@ -342,12 +342,12 @@ Package and class identification banners, passed options, and other one-off even
 
 ```text
 $ satex query occurrences -f samples/paper.tex --filter 'kind=identification'
-kind            key                   detail                  file                  
-identification  article               2025/01/22 v1.4n Stan…  article.cls           @ article.cls:45:1
-identification  size11.clo            2025/01/22 v1.4n Stan…  size11.clo            @ size11.clo:44:1
-identification  amsmath               2025/07/09 v2.17z AMS…  amsmath.sty           @ amsmath.sty:29:1
-identification  amstext               2024/11/17 v2.01 AMS …  amstext.sty           @ amstext.sty:26:1
-identification  amsgen                1999/11/30 v2.0 gener…  amsgen.sty            @ amsgen.sty:26:1
+kind            key                   detail                           file                  
+identification  article               2025/01/22 v1.4n Standard LaTe…  article.cls           @ article.cls:45:1
+identification  size11.clo            2025/01/22 v1.4n Standard LaTe…  size11.clo            @ size11.clo:44:1
+identification  amsmath               2025/07/09 v2.17z AMS math fea…  amsmath.sty           @ amsmath.sty:29:1
+identification  amstext               2024/11/17 v2.01 AMS text        amstext.sty           @ amstext.sty:26:1
+identification  amsgen                1999/11/30 v2.0 generic functi…  amsgen.sty            @ amsgen.sty:26:1
 … 38 more lines omitted
 ```
 
@@ -357,14 +357,14 @@ Where a piece of text can come from, with or without expansion. `--text` is a li
 
 ```text
 $ satex query produces -f samples/paper.tex --text 1.5em
-kind        tag          name           detail                             file           
-source      class                       \vskip 1.5em%                      article.cls    @ article.cls:184:14
-source      class                       \vskip 1.5em%                      article.cls    @ article.cls:243:12
-source      class                       \vskip 1.5em}                      article.cls    @ article.cls:253:10
-source      class                       \itemindent -1.5em%                article.cls    @ article.cls:392:40
-source      class                       \advance\leftmargin 1.5em}%        article.cls    @ article.cls:395:45
-source      class                       {\list{}{\listparindent 1.5em%     article.cls    @ article.cls:399:40
-source      class                       \setlength\@tempdima{1.5em}%       article.cls    @ article.cls:532:26
+kind        tag          name           detail                                      file           
+source      class                       \vskip 1.5em%                               article.cls    @ article.cls:184:14
+source      class                       \vskip 1.5em%                               article.cls    @ article.cls:243:12
+source      class                       \vskip 1.5em}                               article.cls    @ article.cls:253:10
+source      class                       \itemindent -1.5em%                         article.cls    @ article.cls:392:40
+source      class                       \advance\leftmargin 1.5em}%                 article.cls    @ article.cls:395:45
+source      class                       {\list{}{\listparindent 1.5em%              article.cls    @ article.cls:399:40
+source      class                       \setlength\@tempdima{1.5em}%                article.cls    @ article.cls:532:26
 … 11 more lines omitted
 ```
 
@@ -372,11 +372,11 @@ Text the document never writes out appears only through an expansion. These rows
 
 ```text
 $ satex query produces -f samples/paper.tex --text Introduction --filter 'kind!=source'
-kind        tag      name                                              detail    file       
-macro body  macro    \r@sec:intro                                      {1}{1}{…  paper.aux  @ paper.aux:6:11
-occurrence  section  Introduction                                      Introdu…  paper.tex  @ paper.tex:33:1
-occurrence  write    \@writefiletoccontentslinesectionnumberline1Int…  \@write…  latex.ltx  @ latex.ltx:9552:34
-occurrence  write    \newlabelsec:intro11Introductionsection.1         \newlab…  latex.ltx  @ latex.ltx:9552:34
+kind        tag      name                                                       detail    file       
+macro body  macro    \r@sec:intro                                               {1}{1}{…  paper.aux  @ paper.aux:6:11
+occurrence  section  Introduction                                               Introdu…  paper.tex  @ paper.tex:33:1
+occurrence  write    \@writefiletoccontentslinesectionnumberline1Introduction…  \@write…  latex.ltx  @ latex.ltx:9552:34
+occurrence  write    \newlabelsec:intro11Introductionsection.1                  \newlab…  latex.ltx  @ latex.ltx:9552:34
 ```
 
 ## Files and setup
@@ -422,12 +422,12 @@ The files, packages and classes the document reads, and what loaded each. Lua mo
 
 ```text
 $ satex query dependencies -f samples/paper.tex --filter 'kind=package'
-name            kind     options     status          file                
-amsmath         package              read            paper.tex           @ paper.tex:4:1
-amstext         package              read            amsmath.sty         @ amsmath.sty:126:1
-amsgen          package              read            amstext.sty         @ amstext.sty:27:1
-amsbsy          package              read            amsmath.sty         @ amsmath.sty:127:1
-amsgen          package              already-loaded  amsbsy.sty          @ amsbsy.sty:27:1
+name            kind     options     by              status          file                
+amsmath         package                              read            paper.tex           @ paper.tex:4:1
+amstext         package              amsmath         read            amsmath.sty         @ amsmath.sty:126:1
+amsgen          package              amstext         read            amstext.sty         @ amstext.sty:27:1
+amsbsy          package              amsmath         read            amsmath.sty         @ amsmath.sty:127:1
+amsgen          package              amsbsy          already-loaded  amsbsy.sty          @ amsbsy.sty:27:1
 … 49 more lines omitted
 ```
 
@@ -437,13 +437,13 @@ The dependency graph as records. `--format dot` renders it as DOT.
 
 ```text
 $ satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'
-tag                  name                                                          file       
-macro-call           \documentclass                                                paper.tex  @ paper.tex:1:1
-variable-definition  \pkgcls@targetdate                                            paper.tex  @ paper.tex:1:1
-use                  @                                                             paper.tex  @ paper.tex:1:1
-use                  11pt                                                          paper.tex  @ paper.tex:1:1
-macro-call           \par                                                          paper.tex  @ paper.tex:2:1
-… 544 more lines omitted
+tag                  name                                                                   file       
+macro-call           \documentclass                                                         paper.tex  @ paper.tex:1:1
+variable-definition  \pkgcls@targetdate                                                     paper.tex  @ paper.tex:1:1
+use                  @                                                                      paper.tex  @ paper.tex:1:1
+use                  11pt                                                                   paper.tex  @ paper.tex:1:1
+macro-call           \par                                                                   paper.tex  @ paper.tex:2:1
+… 545 more lines omitted
 ```
 
 ### project
@@ -524,12 +524,12 @@ Everything SaTeX noticed while interpreting the document: widened conditionals, 
 
 ```text
 $ satex query diagnostics -f samples/paper.tex
-severity    code                count  message                         file            
-assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:9350:12
-assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20715:3
-assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20717:7
-assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
-assumption  clock-assumed       1      the document is assumed to be…  expl3-code.tex  @ expl3-code.tex:8203:38
+severity    code                count  message                                  file            
+assumption  page-one-arm        1      an undecided choice while a page is ma…  latex.ltx       @ latex.ltx:9350:12
+assumption  page-one-arm        1      an undecided choice while a page is ma…  latex.ltx       @ latex.ltx:20715:3
+assumption  page-one-arm        1      an undecided choice while a page is ma…  latex.ltx       @ latex.ltx:20717:7
+assumption  forced-page-breaks  1      the page fills or may fill here, and p…  paper.tex       @ paper.tex:82:15
+assumption  clock-assumed       1      the document is assumed to be compiled…  expl3-code.tex  @ expl3-code.tex:8203:38
 ```
 
 ### gaps
@@ -707,13 +707,13 @@ The scratch document is the root's preamble as written, the body definitions the
 
 ```text
 $ satex query controls my@draft my@wide -f samples/mypackage.sty
-tag     name         for       means                     value  governs  detail    file           
-switch  \ifmy@draft  my@draft                            false  4                  mypackage.sty  @ mypackage.sty:6:7
-switch  \ifmy@wide   my@wide                             false  0                  mypackage.sty  @ mypackage.sty:7:7
-use     \newcommand  my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:3
-macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:15
-use     \newcommand  my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:3
-macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:15
+tag     name         for       means                      value  governs  detail    file           
+switch  \ifmy@draft  my@draft                             false  4                  mypackage.sty  @ mypackage.sty:6:7
+switch  \ifmy@wide   my@wide                              false  0                  mypackage.sty  @ mypackage.sty:7:7
+use     \newcommand  my@draft  \ifmy@draft, the switch …                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:3
+macro   \mymode      my@draft  \ifmy@draft, the switch …                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:15
+use     \newcommand  my@draft  \ifmy@draft, the switch …                  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:3
+macro   \mymode      my@draft  \ifmy@draft, the switch …                  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:15
 ```
 
 # JSON requests
