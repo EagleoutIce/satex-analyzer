@@ -2502,28 +2502,24 @@ fn environment_mismatch(report: &mut Report) {
             Some((o.span, open, found, o.key.clone(), o.certain, i))
         })
         .collect();
-    // Every other error the run raised, where the document led to it.
-    let errors: Vec<Span> = facts
-        .diagnostics
-        .iter()
-        .filter(|d| crate::analysis::machine::TEX_ERRORS.iter().any(|(c, _)| *c == d.code))
-        .filter_map(|d| d.origin)
-        .chain(
-            facts
-                .occurrences
-                .iter()
-                .filter(|o| crate::linter::shared::is_error(report.analysis, o) && !o.key.contains(" ended by "))
-                .map(|o| o.span),
-        )
+    // Every other error the run raised, where the document led to it, with its place in run order: the occurrences before it.
+    let engine = |code: &str| crate::analysis::machine::TEX_ERRORS.iter().any(|(c, _)| *c == code);
+    let raised = |o: &crate::analysis::facts::Occurrence| {
+        crate::linter::shared::is_error(report.analysis, o) && !o.key.contains(" ended by ")
+    };
+    let errors: Vec<(usize, Span)> = (facts.diagnostics.iter().filter(|d| engine(d.code)))
+        .filter_map(|d| Some((d.after, d.origin?)))
+        .chain(facts.occurrences.iter().enumerate().filter(|(_, o)| raised(o)).map(|(at, o)| (at, o.span)))
         .collect();
     // An error inside the environment before its `\end` may have ended it early (TeX's recovery, or over-approximated input), so the mismatch may be its consequence.
     let begin = |open: &str, end: Span| {
         let begins = facts.occurrences.iter().filter(|o| o.kind == OccKind::BeginEnvironment && o.key == open);
         begins.filter(|o| o.span.file == end.file && o.span < end).map(|o| o.span).max()
     };
-    let cascade = |open: &str, end: Span| {
+    // One raised after it is none, wherever it stands: a body taken whole raises its errors at its `\begin`.
+    let cascade = |open: &str, end: Span, i: usize| {
         let begin = begin(open, end)?;
-        errors.iter().filter(|e| begin < **e && **e < end).min().copied()
+        errors.iter().filter(|(at, e)| *at <= i && begin < *e && *e < end).map(|(_, e)| *e).min()
     };
     // `\@currenvir` starts as `document`, so an `\end` in the preamble is "ended by" a document never begun: it closes nothing, and TeX says `Extra \endgroup`.
     // Asked in the run's order, for a file read before the `\end` may have begun it.
@@ -2567,7 +2563,7 @@ fn environment_mismatch(report: &mut Report) {
         let begin = begin.filter(|b| (b.file, b.line) != (span.file, span.line));
         report.about(begin.map(|b| report.at(b).noted("begun here")).into_iter().collect());
         // Over-approximated: reported as a consequence to check, never as a certain fault.
-        let cause = cascade(&open, span)
+        let cause = cascade(&open, span, i)
             .map(|at| Unsure::After(Rest::Gap, format!("the error at {}", report.place(at))))
             .or_else(|| crate::linter::shared::doubt(report.analysis(), i));
         if let Some(cause) = cause {

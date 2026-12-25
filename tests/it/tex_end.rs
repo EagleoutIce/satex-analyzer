@@ -259,3 +259,24 @@ fn an_error_stands_at_the_text_that_raises_it() {
     let table = "\\begin{tabular}{lr}\na & b \\\\\n[ms] & 12 \\\\\n\\end{tabular}\n";
     assert_eq!(raised("next-line", table), [5]);
 }
+
+/// Intuition: only what TeX says before an error can be its cause. A body a command takes whole raises its own errors at
+/// its `\begin`, above the `\end` that TeX has complained about already.
+/// Bug class pinned: what came first was read off the source's order, so TeX's first error "may follow from" a later one.
+#[test]
+fn an_error_never_follows_from_a_later_one() {
+    if !crate::support::installed() {
+        return;
+    }
+    let display = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{multline}\n  a + b \\\\\n  \
+                   c \\shoveleft\n\\end{multline}\n\\end{document}\n";
+    let frame = "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n\\begin{columns}\\begin{column}{1cm}\na\n\
+                 \\end{colum}\\end{columns}\n\\end{frame}\n\\end{document}\n";
+    for (tag, source, first) in
+        [("order-display", display, "ended by \\end{$}"), ("order-frame", frame, "\\end{colum}")]
+    {
+        let found = lint(tag, source);
+        let said = found.iter().find(|f| f.contains("environment-mismatch") && f.contains(first));
+        assert!(said.is_some_and(|f| !f.contains("may follow from")), "{tag}: {found:#?}");
+    }
+}
