@@ -302,8 +302,8 @@ fn an_installed_input_is_not_missing_early() {
 /// argument to unknown text, says where (file:line), not that it reached the end.
 /// Bug pinned: `satex lint` said "complete: the run reached the end" while the run raised
 /// unsupported gaps, which the default `lint_off: analysis-imprecision` keeps out of the findings.
-/// An input file ends inside a conditional whose `\fi` a cut call may have held. (A file that leaves one open for sure no
-/// longer serves: `\end` closes it with TeX's note, so that run is complete.)
+/// An input file ends inside a conditional whose `\fi` a name of any meaning in skipped text may have taken. (A file that
+/// leaves one open for sure no longer serves: `\end` closes it with TeX's note, so that run is complete.)
 #[test]
 fn the_cli_verdict_names_where_the_run_gave_up() {
     if !crate::support::installed() {

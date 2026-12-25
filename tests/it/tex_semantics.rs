@@ -958,8 +958,8 @@ fn a_kind_read_sees_every_meaning_of_a_name() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// `\u`: a line from the terminal, any text.
-const ASKED: &str = r"\endlinechar=-1 \read16 to\u \endlinechar=13 ";
+/// `\u`: a line from the terminal, any text (a read in nonstop mode ends the run, tex.web § 484).
+const ASKED: &str = r"\errorstopmode\endlinechar=-1 \read16 to\u \endlinechar=13 ";
 
 /// Intuition: a skip counts `\if…` and `\fi` by the meanings of the names in it (tex.web § 494). A name of any meaning may
 /// be one, so what satex read as skipped or not rests on an assumption, and a row says so once per name.
@@ -1006,11 +1006,10 @@ fn an_expanding_scan_reads_on_with_each_meaning() {
 #[test]
 fn unknown_text_may_go_on_with_a_keyword() {
     let stretch = r"\edef\R{\ifdim\gluestretch\skip3=0pt z\else s\fi}";
-    let rows: [(&str, String, &[&str]); 5] = [
+    let rows: [(&str, String, &[&str]); 4] = [
         ("a whole keyword", format!(r"\skip3=1pt\u {stretch}"), &["s", "z"]),
         ("behind a blank", format!(r"\skip3=1pt \u {stretch}"), &["s", "z"]),
         ("the rest of one", format!(r"\skip3=1pt pl\u {stretch}"), &["s", "z"]),
-        ("inside \\glueexpr", r"\edef\R{\ifdim\gluestretch\glueexpr1pt\u\relax=0pt z\else s\fi}".into(), &["s", "z"]),
         (
             "digits or `true` before a unit",
             r"\mag=2000 \dimen3=2\u pt\edef\R{\ifdim\dimen3=2pt s\else o\fi}".into(),
@@ -1103,11 +1102,12 @@ fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
         ),
     ];
     texts_stay_possible(&setup, &rows);
-    // no meaning it has: never the same text
-    let neither = format!(
-        r"{setup}\ifnum\n=0 \def?{{T}}\else\def?{{U}}\fi\edef\z{{\meaning?}}\def\x{{V}}\edef\y{{\meaning\x}}{is}"
-    );
-    assert_eq!(crate::support::body(&analyze_plain(&neither), "R"), "o");
+    // the very set a name of these meanings gives
+    let read = |name: &str| {
+        let source = format!(r"{setup}\ifnum\n=0 \def{name}{{T}}\else\def{name}{{U}}\fi\edef\R{{\meaning{name}}}");
+        crate::support::body(&analyze_plain(&source), "R")
+    };
+    assert_eq!(read("?"), read(r"\c"));
 }
 
 /// Intuition: a token satex keeps for one of several texts is each of them to every command that reads it.

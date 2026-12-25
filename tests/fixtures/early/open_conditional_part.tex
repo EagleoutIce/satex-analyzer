@@ -1,2 +1,3 @@
-\def\empty{}\def\start#1{#1\start\empty}\def\stop#1\stoppoint{}
-\ifnum\pdfuniformdeviate 2=0 \start abcdef{\stop x\fi}\stoppoint
+\def\picks#1{\let\pick#1}\def\opens{\let\pick\iftrue}\count1=\pdfuniformdeviate 10 \relax
+\ifcase\count1 \picks a\or\picks b\or\picks c\or\picks d\or\picks e\or\picks f\or\picks g\or\picks h\or\picks i\else\opens\fi
+\ifnum\count1<5 \iffalse\pick\fi a
