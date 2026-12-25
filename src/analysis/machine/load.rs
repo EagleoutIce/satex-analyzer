@@ -222,7 +222,7 @@ impl<'a> Machine<'a> {
             // reads from the installation, as a class its size file
             _ => self.cfg.load.inputs || self.reading_format() || self.installed(&search, kind),
         };
-        let by = self.package();
+        let (by, depth) = self.requester(kind);
         let mut status = if !follow {
             LoadStatus::NotFollowed
         } else if self.cfg.load.skip.iter().any(|p| p == name) {
@@ -360,7 +360,7 @@ impl<'a> Machine<'a> {
             status,
             required,
             provided: None,
-            depth: self.file_depth,
+            depth,
             certain: self.exact(),
             call,
         });
@@ -567,6 +567,24 @@ impl<'a> Machine<'a> {
             .map(|list| crate::engine::tex::comma_split(&list))
             .unwrap_or_default();
         (current, directory, kind, options)
+    }
+
+    /// The package or class that asks for a load of `kind`, and how deep the load stands below the document. latex.ltx
+    /// keeps the one that asks for a package on top of `\@currnamestack`. Its file may be over: `\RequirePackage{x}` on
+    /// the last line looks for a `[` behind the file's end.
+    fn requester(&self, kind: LoadKind) -> (Option<Sym>, u16) {
+        let stack = self.out.interner.lookup("@currnamestack").filter(|_| kind.is_package());
+        let stack = stack.and_then(|sym| self.env.slot(sym)?.meaning.as_macro());
+        // `{⟨name⟩}{⟨extension⟩}{⟨category of @⟩}` per level
+        let name = stack.and_then(|m| {
+            let end = m.replacement_text.iter().position(|t| matches!(t.tok, Tok::Chr(_, Catcode::End)))?;
+            Some(self.text_of(m.replacement_text.get(1..end)?))
+        });
+        let by = name.filter(|name| !name.is_empty()).and_then(|name| self.out.interner.lookup(&name));
+        let by = by.or_else(|| self.package());
+        let asks = |l: &&Load| l.kind.is_package() && by.is_some_and(|by| l.name == self.name(by));
+        let above = self.out.facts.loads.iter().rev().find(asks).map_or(0, |l| l.depth.saturating_add(1));
+        (by, self.file_depth.max(above))
     }
 
     /// The replacement text of the macro `cs`.

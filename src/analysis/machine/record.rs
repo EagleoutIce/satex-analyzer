@@ -314,7 +314,8 @@ impl<'a> Machine<'a> {
         }
         // Engine errors satex reports itself, met on a path that approximated since the paths parted: the approximation may
         // be what led there, so they are not TeX's for certain.
-        if severity == Severity::Warning && self.approximated && ENGINE_WARNINGS.contains(&code) {
+        let engine = ENGINE_WARNINGS.contains(&code) || ENGINE_ERRORS.contains(&code);
+        if severity == Severity::Warning && self.approximated && engine {
             severity = Severity::Imprecision;
         }
         self.raise_gap(severity, code);

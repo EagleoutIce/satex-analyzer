@@ -699,9 +699,13 @@ fn a_label_in_a_float_is_defined_once() {
         let source = format!("\\documentclass{{{class}}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
         std::fs::write(&path, &source).unwrap();
         let analysis = Machine::analyze(&source, Some(&path), &crate::support::config());
+        let text = body.clone() + &parts.concat();
         let label = satex::engine::builtins::OccKind::Label;
-        let labels = analysis.facts.occurrences.iter().filter(|o| o.kind == label).count();
-        let wanted = (body.clone() + &parts.concat()).matches("\\label").count();
+        let own = |o: &&satex::analysis::facts::Occurrence| {
+            o.kind == label && text.contains(&format!("\\label{{{}}}", o.key))
+        };
+        let labels = analysis.facts.occurrences.iter().filter(own).count();
+        let wanted = text.matches("\\label").count();
         let wrong = ["duplicate-label", "reference-name-mismatch", "undefined-reference"];
         let found: Vec<Record> =
             satex::linter::lint(&analysis).into_iter().filter(|r| wrong.iter().any(|w| r["code"] == *w)).collect();

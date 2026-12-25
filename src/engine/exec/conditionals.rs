@@ -1,6 +1,10 @@
 //! Conditionals: tests, undecided arms, \else and \fi.
 
 use super::*;
+use crate::engine::value::Value;
+
+/// A level that a closer behind a cut ended: 1 while it may be open still.
+const MAY_BE_OPEN: &str = "conds.maybe";
 
 impl Machine<'_> {
     /// A conditional is read one token at a time. `pass_text` skips the untaken
@@ -1147,6 +1151,21 @@ impl Machine<'_> {
         true
     }
 
+    /// A closer ends a level. Behind a cut TeX need not run it ([`Machine::behind_cut`]), so the level may be open still.
+    fn level_closes(&mut self) {
+        if self.behind_cut() && !self.conds.is_empty() {
+            self.set_engine(MAY_BE_OPEN, Value::Int(1), true);
+        }
+    }
+
+    /// A closer finds no level open: a possible error where one closed before may be open still.
+    fn level_missed(&mut self) {
+        if self.fixed_engine_int(MAY_BE_OPEN) != Some(0) {
+            self.set_engine(MAY_BE_OPEN, Value::Int(0), true);
+            self.approximated = true;
+        }
+    }
+
     /// `\else` and `\or` (`or`): the taken arm is over.
     pub(super) fn conditional_else(&mut self, span: Span, or: bool) {
         self.note_conds(true);
@@ -1154,6 +1173,7 @@ impl Machine<'_> {
         if self.closes_before_output(span) {
             return;
         }
+        self.level_closes();
         // tex.web § 510: past its limit it is "Extra \else" or "Extra \or", ignored.
         let extra = match self.conds.last().map(|c| c.limit) {
             Some(CondLimit::Fi) => true,
@@ -1170,6 +1190,7 @@ impl Machine<'_> {
         match Rc::make_mut(&mut self.conds).last_mut() {
             None => {
                 // tex.web § 510: "Extra \else", ignored.
+                self.level_missed();
                 self.diagnose(
                     Severity::Warning,
                     "extra-else",
@@ -1238,8 +1259,10 @@ impl Machine<'_> {
         if self.closes_before_output(span) {
             return;
         }
+        self.level_closes();
         if self.conds.is_empty() {
             // tex.web § 510: "Extra \fi", ignored.
+            self.level_missed();
             self.diagnose(Severity::Warning, "extra-fi", span, "\\fi outside a conditional".into());
             return;
         }

@@ -60,12 +60,18 @@ impl Machine<'_> {
             *self.material |= match p {
                 // Objects and settings add no node (pdfTeX manual).
                 Primitive::Pdf(PdfOp::Object | PdfOp::Variable) => 0,
+                // Between two rows its list tells what it brings (§ 785).
+                Primitive::Mode(crate::engine::builtins::ModeCmd::NoAlign) if self.between_rows() => 0,
                 // Glue, kerns and penalties are no box (§ 1000). Whatsits are not counted either.
                 Primitive::Typeset(_)
                 | Primitive::Write
                 | Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
                 | Primitive::Mode(
-                    crate::engine::builtins::ModeCmd::Vertical(crate::engine::builtins::Material::Unpackage { .. })
+                    crate::engine::builtins::ModeCmd::Vertical(
+                        crate::engine::builtins::Material::Unpackage { .. }
+                        | crate::engine::builtins::Material::Glue
+                        | crate::engine::builtins::Material::Fil(_),
+                    )
                     | crate::engine::builtins::ModeCmd::Horizontal(crate::engine::builtins::Material::Unpackage {
                         ..
                     }),

@@ -48,8 +48,6 @@ const XETEX_REVISION: &str = ".999998";
 /// tex.web § 1253 and § 1264: interaction levels, `\batchmode` = 0 up to
 /// `\errorstopmode` = 3.
 pub const ERROR_STOP_MODE: i64 = 3;
-/// tex.web § 552: `\nullfont` has seven parameters, all zero.
-const NULL_FONT_PARAMS: i64 = 7;
 /// tex.web § 1259: `at` sizes must be below 2048pt.
 const MAX_AT_SIZE: Scaled = 2048 * UNIT;
 /// tex.web § 1259: `scaled` factors run from 1 to 32768.
@@ -918,11 +916,7 @@ impl Machine<'_> {
                 }
                 let metrics = self.font_metrics(font);
                 // A character the font lacks measures 0 (etex_man § 3.10).
-                let b = match metrics {
-                    Some(m) => m.char_box(c, size).unwrap_or_default(),
-                    None if font == 0 => Default::default(),
-                    None => return None,
-                };
+                let b = metrics?.char_box(c, size).unwrap_or_default();
                 Some(Value::Dimen(match item {
                     L::FontCharWd => b.width,
                     L::FontCharHt => b.height,
@@ -1479,7 +1473,10 @@ impl Machine<'_> {
         let sym = (font != 0).then(|| self.font_key(font, Key::Static("char")));
         let record = match sym.and_then(|sym| self.env.read_value(sym)).map(|b| &b.value) {
             Some(Value::Facts(r)) if r.len() == CHAR_FIELDS.len() => r.clone(),
-            _ => return (self.font_metrics(font), self.font_size(font), self.font_field(font, "hyphenchar")),
+            _ => {
+                let hyph = self.font_entry_value(FontParam::HyphenChar, font, "hyphenchar");
+                return (self.font_metrics(font), self.font_size(font), hyph.unwrap_or(Value::Unknown));
+            }
         };
         let [native, name, add, size, hyph] = &record[..] else { unreachable!("checked length") };
         let metrics = self.metrics_of(font, native, name).and_then(|base| match add.as_dimen() {
@@ -1540,7 +1537,10 @@ impl Machine<'_> {
     }
 
     fn file_metrics(&mut self, font: u32) -> Option<Rc<crate::engine::tfm::Metrics>> {
-        if font == 0 || self.font_native(font) != Some(false) {
+        if font == 0 {
+            return Some(crate::engine::tfm::Metrics::null());
+        }
+        if self.font_native(font) != Some(false) {
             return None;
         }
         let name = self.font_field(font, "name");
@@ -2357,9 +2357,7 @@ impl Machine<'_> {
         match from_tfm {
             Some(value) => Some(Value::Dimen(value)),
             // An extension of the table starts at zero (tex.web § 580).
-            None if font == 0 || k > self.tfm_params(font).unwrap_or(NULL_FONT_PARAMS as usize) => {
-                Some(Value::Dimen(0))
-            }
+            None if k > self.tfm_params(font).unwrap_or(crate::engine::tfm::NULL_FONT_PARAMS) => Some(Value::Dimen(0)),
             None => None,
         }
     }
@@ -2400,7 +2398,6 @@ impl Machine<'_> {
             FontParam::HyphenChar if font == 0 => Some(Value::Int('-' as i64)),
             FontParam::SkewChar if font == 0 => Some(Value::Int(-1)),
             FontParam::CharCode(default) => Some(Value::Int(default.into())),
-            FontParam::TagCode { .. } if font == 0 => Some(Value::Int(-1)),
             FontParam::TagCode { .. } => {
                 let c = field.rsplit('.').next()?.parse().ok()?;
                 Some(Value::Int(self.font_metrics(font)?.tag_code(c)))
@@ -2411,7 +2408,7 @@ impl Machine<'_> {
 
     pub(crate) fn font_params(&mut self, font: u32) -> Option<i64> {
         if font == 0 {
-            return Some(self.engine_int("font0.params").unwrap_or(NULL_FONT_PARAMS));
+            return Some(self.engine_int("font0.params").unwrap_or(crate::engine::tfm::NULL_FONT_PARAMS as i64));
         }
         self.font_field(font, "params").as_int()
     }
@@ -3947,9 +3944,6 @@ impl Machine<'_> {
                 let font = self.scan_font_ident();
                 let c = self.scan_named(Names::Char, self.read_at);
                 let (font, c) = (font?, u32::try_from(c?).ok()?);
-                if font == 0 {
-                    return Some(false);
-                }
                 // xetex.web `\iffontchar`: a native font has the character
                 // when its map gives a glyph other than `.notdef`.
                 if let Some(map) = self.native_charmap(font) {

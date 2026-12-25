@@ -90,7 +90,7 @@ fn text_a_stopped_run_never_reached_names_its_inputs() {
 #[test]
 fn a_reference_by_number_is_one_under_any_spelling() {
     let head = "\\documentclass{article}\n\\usepackage{hyperref}\n\\newcommand\\rf[1]{\\ref{#1}}\n\\begin{document}\n\
-                \\section{One}\\label{sec:one}\n\\newpage\nSome text here. As shown in Figure~";
+                \\section{One}\\label{sec:one}\n\\newpage\nSome text here. As shown in";
     let tail = ", the result holds for all inputs.\n\\end{document}\n";
     for (name, call, hits) in [
         ("plain", "\\ref{sec:one}", 1),
@@ -100,9 +100,12 @@ fn a_reference_by_number_is_one_under_any_spelling() {
         ("named", "\\autoref{sec:one}", 0),
         ("page", "\\pageref{sec:one}", 0),
     ] {
-        let Some(analysis) = run(name, &format!("{head}{call}{tail}")) else { return };
-        let got = (found(&analysis, "reference-name-mismatch"), found(&analysis, "bare-reference"));
-        assert_eq!(got, (hits, hits), "{call}");
+        // a wrong name is the one fault of a reference that has it: no finding says it has none
+        for (word, expected) in [(" Figure~", (hits, 0)), ("~", (0, hits))] {
+            let Some(analysis) = run(name, &format!("{head}{word}{call}{tail}")) else { return };
+            let got = (found(&analysis, "reference-name-mismatch"), found(&analysis, "bare-reference"));
+            assert_eq!(got, expected, "{word}{call}");
+        }
     }
 }
 

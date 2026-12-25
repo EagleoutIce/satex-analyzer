@@ -72,7 +72,10 @@ impl Machine<'_> {
         let Some(font) = self.current_font() else { return false };
         let absent = match self.native_shaping(font) {
             Some(shaping) => shaping.lacks(c),
-            None => self.char_font(font).0.is_some_and(|m| !m.has_char(c)),
+            None => match self.char_font(font).0 {
+                Some(m) if m.is_empty() => return true,
+                m => m.is_some_and(|m| !m.has_char(c)),
+            },
         };
         // an unknown character may be one the font has: it stays a hole in the text
         absent && !char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char)

@@ -366,6 +366,25 @@ fn unused_package(report: &mut Report) {
     }
     // a meaning the document used and lost since (`\\appendix` puts another in its place) is bound no more
     let reads = crate::analysis::graph::EdgeKind::READS;
+    // one the document's own definition replaced counts for the package, unless something else read it first
+    // (`\\renewcommand` asks for it)
+    let mut replaced: BTreeMap<crate::engine::env::NodeId, &[Sym]> = BTreeMap::new();
+    for d in analysis.facts.defs.iter().filter(|d| d.global || d.depth == 0) {
+        let now = analysis.env.slot(d.name).and_then(|b| b.defs.last()).and_then(|n| analysis.graph.vertex(*n));
+        if let Some(packages) = readers.get(&d.span.file)
+            && now.is_some_and(|v| analysis.project_file(v.span.file) && !readers.contains_key(&v.span.file))
+        {
+            replaced.insert(d.node, packages);
+            packages.iter().for_each(|p| _ = bound.entry(*p).or_default().insert(d.name));
+        }
+    }
+    let replaced_names: BTreeSet<Sym> =
+        (replaced.keys().filter_map(|n| analysis.graph.vertex(*n))).map(|v| v.name).collect();
+    let every = (0..if replaced.is_empty() { 0 } else { analysis.graph.len() }).map(crate::engine::env::NodeId::at);
+    for from in every.filter(|&n| analysis.graph.vertex(n).is_some_and(|v| !readers.contains_key(&v.span.file))) {
+        let read = analysis.graph.outgoing(from).iter().filter(|(_, k)| k.intersects(reads));
+        acts.extend(read.filter_map(|(to, _)| replaced.get(to)).copied().flatten());
+    }
     for e in analysis.facts.expansions.iter().filter(|e| analysis.project_file(e.span.file)) {
         let last = analysis.env.slot(e.name).and_then(|b| b.defs.last());
         for (def, _) in e.node.iter().flat_map(|n| analysis.graph.outgoing(*n)).filter(|(_, k)| k.intersects(reads)) {
@@ -375,7 +394,7 @@ fn unused_package(report: &mut Report) {
     }
     for (load, package) in asked {
         let Some(names) = bound.get(&package) else { continue };
-        if acts.contains(&package) || names.iter().any(|n| consumed.contains(n)) {
+        if acts.contains(&package) || names.iter().any(|n| consumed.contains(n) && !replaced_names.contains(n)) {
             continue;
         }
         // a run that did not reach the end may not have met the use: a note, never a fix

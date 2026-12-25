@@ -207,6 +207,8 @@ fn a_command_used_and_then_replaced_was_used() {
     let run = |id, body| lint(id, &["unused-package"], "\\usepackage{pkga}\n", body, &[(&name, &text)]).len();
     assert_eq!(run("used-then-lost", "\\greet \\def\\greet{mine}\\greet"), 0);
     assert_eq!(run("lost-unused", "\\def\\greet{mine}\\greet"), 1);
+    // without the package it stops with "Command \greet undefined"
+    assert_eq!(run("lost-asked", "\\renewcommand\\greet{mine}\\greet"), 0);
 }
 
 /// pkgb redefines `\greet` but restores pkga's version, changing it again only inside a group. The

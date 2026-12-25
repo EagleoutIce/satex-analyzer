@@ -2138,6 +2138,8 @@ fn c_is_space(c: &str) -> bool {
 /// The kind of a note that marks math: the class of the atom set next, `i` for
 /// an italic letter, then an empty note closes it.
 const MATH: char = '\u{6}';
+/// How a math note begins.
+pub(crate) const MATH_NOTE: &str = "\u{E000}\u{6}";
 
 /// The slot of the symbol family (OMS, family 2) a math code names, as the character it draws.
 /// Math classes of an atom (tex.web § 1151).
@@ -5303,25 +5305,37 @@ pub(crate) fn origin_of(analysis: &Analysis, package: Option<Sym>, file: FileId)
 /// tens of thousands the kernel allocates for its own bookkeeping).
 /// `does` is the one-line description of a documented kernel command.
 pub fn scope(analysis: &Analysis, before: Option<(FileId, u32, u32)>, all: bool) -> Vec<Record> {
-    scope_named(analysis, before, all, |_| true).into_iter().map(|row| row.full(analysis)).collect()
+    probe_common(analysis);
+    let late = late_args(analysis);
+    // a full row probes more names: what every row's name takes is read before
+    let rows: Vec<_> = scope_named(analysis, before, all, |_| true).into_iter().map(|row| (late(row), row)).collect();
+    let full = rows.into_iter().map(|(args, row)| {
+        let mut record = row.full(analysis);
+        record.extend(args.map(|args| ("args".to_string(), json!(args))));
+        record
+    });
+    full.collect()
+}
+
+/// The arguments of a row's name where a probe found them: a row is made once, maybe before its name was probed.
+fn late_args(analysis: &Analysis) -> impl Fn(&ScopeRow) -> Option<String> {
+    let probed: BTreeSet<u32> = crate::util::lock(&analysis.probes).keys().map(|(sym, _)| sym.0).collect();
+    move |row| {
+        let sym = analysis.interner.lookup(&row.name).filter(|s| probed.contains(&s.0))?;
+        arg_letters(analysis, sym, analysis.env.meaning(sym).as_macro().map(|m| &**m))
+    }
 }
 
 /// [`scope`] lean: each name with its tag, shape (`effective`) and package only, what a
 /// completion list shows; the rest (`usage`, `does`, the place) is what [`ScopeRow::full`] adds.
 pub fn scope_lean(analysis: &Analysis, all: bool) -> Vec<Record> {
-    let probed: BTreeSet<u32> = crate::util::lock(&analysis.probes).keys().map(|(sym, _)| sym.0).collect();
-    let mut records = Vec::new();
-    for row in scope_named(analysis, None, all, |_| true) {
+    let late = late_args(analysis);
+    let lean = |row: &ScopeRow| {
         let mut record = row.lean_known();
-        // a row is made once, maybe before its name was probed
-        if let Some(sym) = analysis.interner.lookup(&row.name).filter(|s| probed.contains(&s.0))
-            && let Some(args) = arg_letters(analysis, sym, analysis.env.meaning(sym).as_macro().map(|m| &**m))
-        {
-            record.insert("args".into(), json!(args));
-        }
-        records.push(record);
-    }
-    records
+        record.extend(late(row).map(|args| ("args".to_string(), json!(args))));
+        record
+    };
+    scope_named(analysis, None, all, |_| true).into_iter().map(lean).collect()
 }
 
 /// The first sentence of `does`, at most [`DOC_CHARS`] characters, its Markdown marks dropped:

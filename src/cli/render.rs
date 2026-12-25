@@ -88,8 +88,9 @@ pub fn plain(value: &Json) -> String {
                 None => format!("{min}+"),
             }
         }
-        // any other object by its fields: `set en`
-        Json::Object(map) => {
+        // any other object by its fields: `set en`. One that holds objects (a step's `state`) stays JSON, which says
+        // what belongs to what.
+        Json::Object(map) if !map.values().any(holds_object) => {
             let shown = map.iter().map(|(k, v)| (k, plain(v))).filter(|(_, v)| !v.is_empty());
             shown.map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")
         }
@@ -97,7 +98,10 @@ pub fn plain(value: &Json) -> String {
     }
 }
 
-/// The page a record's `documentation` names, for the link on it.
+fn holds_object(value: &Json) -> bool {
+    value.is_object() || value.as_array().is_some_and(|items| items.iter().any(holds_object))
+}
+
 /// `key`'s value in `record` as plain text, empty when it has none.
 fn field(record: &Record, key: &str) -> String {
     let text = record.get(key).map(plain).unwrap_or_default();

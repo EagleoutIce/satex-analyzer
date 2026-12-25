@@ -1242,6 +1242,8 @@ fn the_rows_of_an_alignment_start_the_page() {
         ("a rule between rows", r"\halign{#\cr\noalign{\hrule}}", "1", "100.0pt"),
         ("no row", r"\halign{#\cr}", "0", EMPTY),
         ("a kern between rows", r"\halign{#\cr\noalign{\kern2pt}}", "0", EMPTY),
+        ("glue between rows", r"\halign{#\cr\noalign{\vskip2pt\vfil}}", "0", EMPTY),
+        ("an empty group between rows", r"\halign{#\cr\noalign{}}", "0", EMPTY),
         ("in a vbox", r"\setbox1\vbox{\halign{#\cr x\cr}}", "0", EMPTY),
     ];
     crate::support::table(
@@ -1580,6 +1582,40 @@ fn an_unknown_penalty_may_end_the_page() {
     );
 }
 
+/// Intuition: `\nullfont` has no character and only zero parameters (tex.web § 552), so text set in it measures nothing,
+/// whatever it is. TikZ sets stray text of a picture so. Bug pinned: the font had no metrics, so its text was of
+/// unknown size, and one stray word in a `\matrix` left the whole picture's size open. Values from pdfTeX.
+#[test]
+fn text_in_nullfont_measures_nothing() {
+    const FONT: &str = r"\font\rm=cmr10 \rm ";
+    let rows = [
+        ("a word", r"\nullfont\setbox0\hbox{elm f\-g}\edef\R{\the\wd0,\the\ht0}", "0.0pt,0.0pt"),
+        ("around a skip", r"\setbox0\hbox{a\nullfont elm\hskip3pt x\rm b}\edef\R{\the\wd0}", "13.55559pt"),
+        ("behind a character", r"\setbox0\hbox{a\nullfont\kern2pt}\edef\R{\the\wd0}", "7.00002pt"),
+        (
+            "unknown digits",
+            r"\nullfont\count1=\pdfuniformdeviate100 \setbox0\hbox{\the\count1}\edef\R{\the\wd0}",
+            "0.0pt",
+        ),
+        ("no node", r"\nullfont\setbox0\hbox{\kern3pt x\xdef\R{\the\lastkern}}", "3.0pt"),
+        ("in a cell", r"\nullfont\setbox0\vbox{\halign{#&#\hskip3pt\hfil\cr a&b \cr}}\edef\R{\the\wd0}", "3.0pt"),
+        ("an accent", r"\nullfont\setbox0\hbox{\accent18 e}\edef\R{\the\wd0}", "0.0pt"),
+        (
+            "its tables",
+            r"\edef\R{\the\fontdimen2\nullfont,\the\hyphenchar\nullfont,\iffontchar\nullfont65 y\else n\fi}",
+            "0.0pt,45,n",
+        ),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, text, want)| {
+            let got = crate::support::last_body(&analyze_plain(&format!("{FONT}{text}")), "R");
+            (got != want).then(|| format!("{got}, pdfTeX {want}"))
+        },
+    );
+}
+
 /// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
 /// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]
@@ -1605,11 +1641,12 @@ fn a_forced_break_is_not_forgotten() {
 /// that comes next. pdfTeX: a goal of 100.0pt, a total of 2.0pt. satex read `\maxdimen` and 0pt.
 #[test]
 fn an_output_routine_reads_the_page_that_fired_it() {
-    let source = r"\vsize=100pt \topskip=0pt \output={\xdef\G{\the\pagegoal}\xdef\T{\the\pagetotal}\setbox0\box255 \deadcycles=0 }\hrule height2pt\penalty-10000
-        \def\W{100.0pt}\ifx\G\W\def\Goal{}\fi\def\W{2.0pt}\ifx\T\W\def\Total{}\fi";
+    let source = r"\vsize=100pt \topskip=0pt \output={\xdef\G{\the\pagegoal}\xdef\T{\the\pagetotal}\setbox0\box255 \deadcycles=0 }\hrule height2pt\penalty-10000 ";
     let analysis = analyze_plain(source);
-    for name in ["Goal", "Total"] {
-        assert!(crate::support::maybe_defined(&analysis, name), "\\{name}");
+    for (name, size) in [("G", "100.0pt"), ("T", "2.0pt")] {
+        let read = crate::support::last_definition(&analysis, name);
+        assert_eq!(crate::support::last_body(&analysis, name), size, "\\{name}");
+        assert!(read.is_some_and(|d| d.certain), "\\{name}");
     }
 }
 

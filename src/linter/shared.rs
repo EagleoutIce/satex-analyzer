@@ -121,9 +121,11 @@ pub fn readable(text: &str) -> String {
     static CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:\\?\x03|\\\^\^C)([A-Za-z]+)((?:\x03|\^\^C)any)?").expect("a valid pattern")
     });
-    // what is left of a name's inner marks: raw ones, and printed ones beside unknown text
+    // what is left of a name's inner marks: raw ones, and printed ones beside unknown text. A math note of a typeset
+    // row ([`crate::queries::query::MATH_NOTE`]) is no name, a view reads it.
     static INNER: std::sync::LazyLock<[regex::Regex; 2]> = std::sync::LazyLock::new(|| {
-        [r"[\x02-\x08]\d*", r"\^\^[B-H]\d*"].map(|p| regex::Regex::new(p).expect("a valid pattern"))
+        let raw = format!(r"({})|[\x02-\x08]\d*", crate::queries::query::MATH_NOTE);
+        [&*raw, r"\^\^[B-H]\d*"].map(|p| regex::Regex::new(p).expect("a valid pattern"))
     });
     let known = |word: &str| crate::engine::exec::primitive_of_any(word).is_some();
     let out = RAW.replace_all(&out, "…");
@@ -154,7 +156,7 @@ pub fn readable(text: &str) -> String {
         }
     });
     let out = STATE.replace_all(&out, |c: &regex::Captures| state(c).unwrap_or_else(|| "…".to_string()));
-    let out = INNER[0].replace_all(&out, "…");
+    let out = INNER[0].replace_all(&out, |c: &regex::Captures| c.get(1).map_or("…", |m| m.as_str()).to_string());
     let out = if unknown { INNER[1].replace_all(&out, "…") } else { out };
     RUN.replace_all(&out, "…").into_owned()
 }
@@ -1640,6 +1642,9 @@ mod readable_tests {
             (r"\^^Bunknown name:text of:dslo_*^^D5", "…"),
             (r"\^^Bcount10", r"\count10"),
         ];
+        // Pins `typeset`: each math note of `marked` lost its mark, and the document view set formulas as text.
+        let math = "\u{e000}\u{6}1\u{e001}∑\u{e000}\u{6}\u{e001}";
+        assert_eq!(readable(&format!("{math} \u{6}4")), format!("{math} …"));
         for (name, read) in printed {
             assert!(super::names_internals(name), "{name}");
             assert_eq!(readable(name), read);

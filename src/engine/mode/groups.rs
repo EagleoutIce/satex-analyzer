@@ -675,6 +675,7 @@ impl Machine<'_> {
             // its text and the boxes used in it reach the page
             let own = self.gather_chars(&nest, now);
             self.place_chars(own, false);
+            self.ship_mag(kind != BoxState::Unknown);
             self.ship_pending();
             if kind == BoxState::Unknown {
                 *self.natural = None;

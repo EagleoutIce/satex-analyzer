@@ -752,6 +752,7 @@ impl Machine<'_> {
         let Some((font, (Some(metrics), Some(size), hyph))) = font.zip(read) else { return self.unmetered_char(c) };
         if !metrics.has_char(c) {
             return match char::from_u32(c).and_then(crate::engine::tex::unknown_number_chars) {
+                _ if metrics.is_empty() => self.missing_char(c),
                 Some(chars) => self.unknown_number_char(c, &metrics, size, chars, count),
                 None if unknown => self.unmetered_char(c),
                 None => self.missing_char(c),

@@ -19,8 +19,11 @@ const SLANT: usize = 1;
 /// tex.web § 572: `store_scaled` keeps z below 2^23 by halving it.
 const Z_LIMIT: i64 = 1 << 23;
 
+/// tex.web § 552: the parameters of `\nullfont`.
+pub(crate) const NULL_FONT_PARAMS: usize = 7;
+
 /// The parts of a TFM file TeX's font tables hold.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Metrics {
     pub design_size: Scaled,
     first_char: usize,
@@ -117,6 +120,18 @@ impl Metrics {
             params: words(param_base, np)?,
             letterspace: 0,
         })
+    }
+
+    /// tex.web § 552: `\nullfont` has no character and seven parameters, all zero.
+    pub fn null() -> Rc<Metrics> {
+        thread_local!(static NULL: Rc<Metrics> =
+            Rc::new(Metrics { first_char: 1, params: vec![0; NULL_FONT_PARAMS], ..Default::default() }));
+        NULL.with(Rc::clone)
+    }
+
+    /// Whether the font has no character at all, so also none that unknown text may hold.
+    pub fn is_empty(&self) -> bool {
+        self.char_info.is_empty()
     }
 
     /// The smallest and largest character code (tex.web § 540, `bc` and
