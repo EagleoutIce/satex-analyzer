@@ -1757,39 +1757,53 @@ declare global {
     const out: Tok[] = [], re = /(?<!\\)%[^\n]*|(?:\\%|[^\s~%])+/g, [read, off] = composed(unset(text, from, to).slice(from, to));
     for (const m of read.matchAll(re)) {
       if (m[0][0] === '%') continue;
-      const t = m[0].replace(/\\\\|\\[A-Za-z@]+\*?|\\(?![A-Za-z@])|[{}$^_]/g, '');
+      const t = m[0].replace(/\\\\|\\[()[\]]|\\[A-Za-z@]+\*?|\\(?![A-Za-z@])|[{}$^_]/g, '');
       if (t) out.push({ s: from + off[m.index]!, e: from + off[m.index + m[0].length]!, t });
     }
     return out;
   }
   /** Source words `toks` matched to the page's words `words` (both in reading order): per word of the source, the
-   * index of the page word that shows it, -1 where none does. Equal spellings pair up in order; one missing or extra
-   * on either side (a macro's text, a dropped command) is skipped by looking a few words ahead; a word the page
-   * hyphenated across rows (`consec-` `tetur`) is its first part; one that starts the other (`here.\footnote{A` is
-   * `here.A`, the page sets `here.` and the `A` in the footnote) pairs with it before looking ahead. Case aside: TeX
-   * sets a `\\MakeUppercase`d title (amsart's) in capitals its source spells in small letters. */
+   * index of the page word that shows it, -1 where none does. Of all matchings in order the one that pairs the most
+   * letters: a glyph spelled as a later word (the `x` of `$x_1$ or x`) never takes that word's place, whatever a
+   * macro's text, a dropped command or a display's glyphs put between. A word the page hyphenated across rows
+   * (`consec-` `tetur`) is its first part, a formula's glyphs (`a` `+` `b`) go with it and stand for no word; one that
+   * starts the other (`here.\footnote{A` is `here.A`, the page sets `here.` and the `A` in the footnote) pairs with it.
+   * Case aside: TeX sets a `\\MakeUppercase`d title (amsart's) in capitals its source spells in small letters. */
   function aligned(toks: string[], words: string[]): number[] {
-    const n = (t: string) => t.normalize('NFKC').replace(/[\u2010-\u2014]/g, '-').toLowerCase();
-    const walk = (A: string[], B: string[], hyph: boolean) => {
-      const out = A.map(() => -1), eq = (i: number, j: number) => A[i] === B[j] || hyph && B[j]!.endsWith('-') && j + 1 < B.length && A[i] === B[j]!.slice(0, -1) + B[j + 1];
-      const LOOK = 4;
-      for (let i = 0, j = 0; i < A.length && j < B.length;) {
-        if (eq(i, j)) { out[i] = j; j += A[i] === B[j] ? 1 : 2; i++; continue; }
-        const a = A[i]!, b = B[j]!;
-        if (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a))) { out[i++] = j++; continue; }
-        let step: [number, number] | null = null;
-        for (let k = 1; k <= LOOK && !step; k++) step = j + k < B.length && eq(i, j + k) ? [0, k] : i + k < A.length && eq(i + k, j) ? [k, 0] : null;
-        if (step) { i += step[0]; j += step[1]; } else { i++; j++; }
+    const n = (t: string) => t.normalize('NFKC').replace(/[\u2010-\u2014]/g, '-').toLowerCase(), A = toks.map(n), B = words.map(n), w = B.length + 1;
+    /** How many page words from `j` on spell token `a` together: parted by a hyphen at a row's end, or a formula's glyphs. */
+    const spell = (a: string, j: number): number => {
+      for (let k = j, got = 0; k < B.length; k++) {
+        const b = B[k]!, rest = a.slice(got);
+        if (b && rest.startsWith(b)) got += b.length;
+        else if (b.length > 1 && b.endsWith('-') && rest.startsWith(b.slice(0, -1))) got += b.length - 1;
+        else return 0;
+        if (got === a.length) return k + 1 - j;
       }
-      return out;
+      return 0;
     };
-    const A = toks.map(n), B = words.map(n), out = walk(A, B, true);
-    // the same walk from the end: words after a stretch the page sets apart (a display's glyphs, more words than the
-    // source has) pair from their side, where the walk from the start lost step (`\] ok`: "ok" paired with nothing)
-    const back = walk([...A].reverse(), [...B].reverse(), false).reverse().map((j) => j < 0 ? -1 : B.length - 1 - j);
-    for (let i = A.length - 1, hi = B.length; i >= 0; i--) {
-      if (out[i]! < 0 && back[i]! >= 0 && back[i]! < hi && !out.slice(0, i).some((j) => j >= back[i]!)) out[i] = back[i]!;
-      if (out[i]! >= 0) hi = out[i]!;
+    /** What token `i` and page word `j` pair for: the letters they share (a part of a word half of them), the words taken. */
+    const pair = (i: number, j: number): [number, number] => {
+      const a = A[i]!, b = B[j]!;
+      if (a === b) return [2 * a.length, 1];
+      if (a[0] !== b[0]) return [0, 1];
+      const k = spell(a, j);
+      return k ? [2 * a.length - 1, k] : Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a)) ? [Math.min(a.length, b.length), 1] : [0, 1];
+    };
+    // best[i, j]: the most letters tokens i.. and words j.. pair
+    const best = new Int32Array((A.length + 1) * w);
+    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) {
+      const [v, k] = pair(i, j);
+      best[i * w + j] = Math.max(best[(i + 1) * w + j]!, best[i * w + j + 1]!, v && v + best[(i + 1) * w + j + k]!);
+    }
+    const out = A.map(() => -1);
+    for (let i = 0, j = 0; i < A.length && j < B.length;) {
+      const [v, k] = pair(i, j), now = best[i * w + j]!;
+      if (v && now === v + best[(i + 1) * w + j + k]!) {
+        // (a formula's glyphs are no word to put a caret in: taken, not paired)
+        if (k === 1 || B[j]!.endsWith('-') || B[j]!.length >= 3) out[i] = j;
+        i++; j += k;
+      } else if (now === best[i * w + j + 1]!) j++; else i++;
     }
     return out;
   }

@@ -27,6 +27,16 @@ test('aligned: a word set in capitals pairs with its source', () => {
   assert.deepEqual(E.aligned(['Plain', 'Title', 'Quokka', 'Words'], ['PLAIN', 'TITLE', 'QUOKKA', 'WORDS']), [0, 1, 2, 3]);
 });
 
+// Intuition: a formula's glyphs are page words of their own, spelled like words nearby. Pins the caret after `or x` put on
+// the `x` of `$x_1$` as its build landed, 71 px off (paired by looking a few words ahead).
+test('aligned: a formula glyph never takes a later word', () => {
+  const text = 'cost \\(x_{1}\\) and \\(a+b\\) or x more', toks = E.tokens(text, 0, text.length).map((t) => t.t);
+  assert.deepEqual(toks, ['cost', 'x1', 'and', 'a+b', 'or', 'x', 'more']);
+  assert.deepEqual(E.aligned(toks, ['cost', 'x', '1', 'and', 'a', '+', 'b', 'or', 'x', 'more']), [0, -1, 3, -1, 7, 8, 9]);
+  // a fraction's glyphs in the page's own order spell nothing: the words around still pair
+  assert.deepEqual(E.aligned(['of', 'x+2y', 'or', 'x'], ['of', 'x', 'y', '2', 'or', 'x']), [0, -1, 4, 5]);
+});
+
 // Intuition: `changed` gives the longest common start and then the longest common end that does not overlap it, so a
 // typed run is found exactly where it went. Pins an end that overlapped the start (`aaa` → `aaaa`).
 test('changed: the longest common start and end, never overlapping', () => {

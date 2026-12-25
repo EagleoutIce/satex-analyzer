@@ -117,13 +117,6 @@
     "match": "^pdf-title-centered: the caret moved",
     "why": "the echo of a centered \\maketitle title is centered now (other words within 2.5 bp of the landed build, sa\\TeX moved as page pixels); open: after the build lands the caret goes 2 characters back (Sampleq|qq, 14 px): the landing caret in a macro argument read elsewhere (\\title), typecaret's pdfTypeDraw landing"
   },
-  "math-burst": {
-    "kind": "ux",
-    "owner": "main (sweep round, PE.aligned)",
-    "since": "2026-11-22",
-    "match": "caret",
-    "why": "red on HEAD 40766a3d too: caret jumps 71 px when a fast-typed formula's build lands; pgkeys land-02-align.patch pairs words with split glyphs but does not fix it yet"
-  },
   "burst-3rows": {
     "kind": "ux",
     "owner": "main (night sweep 2026-11-23: red on 40766a3d's site too)",
