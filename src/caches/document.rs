@@ -362,8 +362,11 @@ where
     held(source, roots, cfg).ok()
 }
 
+/// What a run kept nowhere was asked, and where its value is to be kept.
+type Unheld = (Asked, Option<Box<Kept>>);
+
 /// [`known`], else what a run's answer goes under, and where it is kept (`None`: nowhere).
-fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, Box<(Asked, Option<Box<Kept>>)>>
+fn held<T>(source: &str, roots: &[PathBuf], cfg: &Config) -> Result<T, Box<Unheld>>
 where
     T: Clone + Send + serde::de::DeserializeOwned + 'static,
 {
