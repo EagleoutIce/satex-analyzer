@@ -167,6 +167,10 @@ mod macros {
     }
 }
 
+/// A name bound to more than a number or a macro: its meaning and value, the meanings it may have, and whether it is
+/// certain ([`Binding`]).
+type Bound = (u32, Meaning, Value, Option<Vec<Meaning>>, bool);
+
 /// A cached LaTeX2e kernel: the meanings and catcodes `latex.ltx` leaves behind, so later runs skip interpreting it.
 #[derive(Serialize, Deserialize)]
 pub struct Format {
@@ -188,7 +192,7 @@ pub struct Format {
     #[serde(with = "crate::fixed::shared")]
     calls: Rc<Calls>,
     /// Everything else.
-    bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>,
+    bindings: Vec<Bound>,
     catcodes: Vec<(char, u8)>,
     /// Files the kernel was read from, in read order. Spans in the macro bodies carry their numbers,
     /// so an installing run must hand out the same numbers, or definitions point at the wrong file.
@@ -862,21 +866,22 @@ impl Format {
         for i in 0..interner.len() as u32 {
             let Some(binding) = env.get(Sym(i)) else { continue };
             let may = binding.may.as_ref().map(|may| may.to_vec());
+            let plain = may.is_none() && binding.certain;
             let number = match binding.value {
                 Value::Int(n) => Some((false, n)),
                 Value::Dimen(n) => Some((true, n)),
                 _ => None,
             };
             match (&binding.meaning, number) {
-                (Meaning::Undefined, _) if may.is_none() => {}
-                (Meaning::Unknown, Some((dimen, n))) if may.is_none() => match numbers.last_mut() {
+                (Meaning::Undefined, _) if plain => {}
+                (Meaning::Unknown, Some((dimen, n))) if plain => match numbers.last_mut() {
                     Some(l) if l.dimen == dimen && l.first as usize + l.values.len() == i as usize => l.values.push(n),
                     _ => numbers.push(Numbers { first: i, dimen, values: vec![n] }),
                 },
-                (Meaning::Macro(mac), _) if may.is_none() && matches!(binding.value, Value::Unknown) => {
+                (Meaning::Macro(mac), _) if plain && matches!(binding.value, Value::Unknown) => {
                     macros.push((i, mac.clone()));
                 }
-                _ => bindings.push((i, binding.meaning.clone(), binding.value.clone(), may)),
+                _ => bindings.push((i, binding.meaning.clone(), binding.value.clone(), may, binding.certain)),
             }
         }
         Some(Format {
@@ -981,9 +986,8 @@ impl Format {
         let numbers =
             self.numbers.iter().map(|run| (run.first, run.values.len(), run.values.iter().map(|&n| run.value(n))));
         let macros = self.macros.into_iter().map(|(i, mac)| (i, Binding::builtin(Meaning::Macro(mac))));
-        let bindings = self.bindings.into_iter().map(|(i, meaning, value, may)| {
-            let (certain, may) = (may.is_none(), may.map(Into::into));
-            (i, Binding { value, certain, may, ..Binding::builtin(meaning) })
+        let bindings = self.bindings.into_iter().map(|(i, meaning, value, may, certain)| {
+            (i, Binding { value, certain, may: may.map(Into::into), ..Binding::builtin(meaning) })
         });
         *env = Env::holding(interner.len(), numbers, macros.chain(bindings));
         env.aliases = self.aliases.iter().map(|&(a, b)| (Sym(a), Sym(b))).collect();
@@ -1022,8 +1026,7 @@ impl Format {
         let map: Vec<u32> = used.iter().map(|&u| (next, next += u32::from(u)).0).collect();
         let to = |i: u32| map[i as usize];
         let all = used.iter().enumerate().filter(|u| *u.1).map(|(i, _)| (i as u32, map[i])).collect();
-        type Bindings = Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>;
-        let (macros, mut bindings): (Vec<(u32, MacroDef)>, Bindings) =
+        let (macros, mut bindings): (Vec<(u32, MacroDef)>, Vec<Bound>) =
             postcard::from_bytes(&write(all).0.ok()?).ok()?;
         bindings.iter_mut().for_each(|b| b.0 = to(b.0));
         Some(Format {
@@ -1332,7 +1335,7 @@ mod tests {
             bindings: (0..interner.len() as u32)
                 .filter_map(|i| {
                     let binding = env.get(Sym(i))?;
-                    Some((i, binding.meaning.clone(), binding.value.clone(), None))
+                    Some((i, binding.meaning.clone(), binding.value.clone(), None, true))
                 })
                 .collect(),
             catcodes: vec![('@', 11)],
@@ -1380,7 +1383,7 @@ mod tests {
         let call = |sym| Token::new(Tok::Cs(Sym(sym)), Span::new(1, 2, 3));
         let text =
             |sym| Meaning::Macro(Rc::new(MacroDef { replacement_text: vec![call(sym)].into(), ..(**mac).clone() }));
-        format.bindings = vec![(2, text(4), body.2.clone(), Some(vec![text(4), text(0)]))];
+        format.bindings = vec![(2, text(4), body.2.clone(), Some(vec![text(4), text(0)]), false)];
         (format.sites, format.aliases, format.gaps) = (vec![(2, 1, 7, 1)], vec![(4, 2)], vec![("gap".into(), 2)]);
         format.typed = vec![4, 0];
         let small = format.compacted(1).expect("renumbered");
@@ -1390,7 +1393,7 @@ mod tests {
             (small.sites, small.aliases, small.gaps),
             (vec![(1, 1, 7, 1)], vec![(2, 1)], vec![("gap".into(), 1)])
         );
-        let [(1, meaning, _, Some(may))] = &small.bindings[..] else { panic!("one binding of `mymacro`") };
+        let [(1, meaning, _, Some(may), false)] = &small.bindings[..] else { panic!("one binding of `mymacro`") };
         let called = |m: &Meaning| m.as_macro().map(|m| (m.replacement_text[0].tok, m.replacement_text[0].span));
         let expected = |sym| Some((Tok::Cs(Sym(sym)), Span::new(1, 2, 3)));
         assert_eq!(called(meaning), expected(2));
@@ -1538,7 +1541,7 @@ mod tests {
         let set = vec![relax.clone(), Meaning::Undefined];
         format.names.push("maybe");
         let index = format.names.len() as u32 - 1;
-        format.bindings.push((index, relax, Value::Unknown, Some(set.clone())));
+        format.bindings.push((index, relax, Value::Unknown, Some(set.clone()), false));
         let bytes = postcard::to_allocvec(&format).expect("encodes");
         let back: Format = postcard::from_bytes(&bytes).expect("decodes");
         let (mut interner, mut env) = (Interner::default(), Env::default());
@@ -1546,6 +1549,34 @@ mod tests {
         let binding = env.slot(Sym(index)).expect("bound");
         assert_eq!(binding.may.as_deref(), Some(&set[..]));
         assert!(!binding.certain);
+    }
+
+    /// Intuition: a join of many meanings, or of a number and no number, leaves a name uncertain without a set of what
+    /// it may be. Bug pinned: the cache kept the set alone, so such a name came back certain, and one that may have no
+    /// meaning came back undefined for sure.
+    #[test]
+    fn an_uncertain_name_stays_uncertain_in_the_cache() {
+        let cases = [
+            ("macro", sample().bindings[0].1.clone(), Value::Unknown),
+            ("number", Meaning::Unknown, Value::Int(3)),
+            ("undefined", Meaning::Undefined, Value::Unknown),
+        ];
+        let (mut interner, mut env) = (Interner::default(), Env::default());
+        for (name, meaning, value) in cases.clone() {
+            let binding = Binding { value, certain: false, ..Binding::builtin(meaning) };
+            env.set(interner.intern(name), binding, true);
+        }
+        let source = std::env::current_exe().expect("a file");
+        let roots = Roots::new(&[], None, None);
+        let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
+        let format = format.expect("captured").compacted(0).expect("renumbered");
+        let back: Format = postcard::from_bytes(&postcard::to_allocvec(&format).expect("encodes")).expect("decodes");
+        let (mut names, mut installed) = (Interner::default(), Env::default());
+        back.install(&mut names, &mut installed);
+        for (name, ..) in cases {
+            let bound = names.lookup(name).and_then(|s| installed.get(s));
+            assert!(bound.is_some_and(|b| !b.certain), "{name}");
+        }
     }
 
     #[test]

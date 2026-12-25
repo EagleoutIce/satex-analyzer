@@ -246,7 +246,7 @@ pub fn tried<T, E>(f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     out
 }
 
-/// `f`, and what it read, kept from the logs around it: the caller hands it to them later ([`relog`]).
+/// `f`, and what it read, kept from the logs around it: the caller hands it to them later ([`logged_again`]).
 pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
     let logs = (Held::new(&LOG, Some(Vec::new())), Held::new(&OUTSIDE, Some(Vec::new())));
     let out = f();
@@ -256,23 +256,18 @@ pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
     (out, reads)
 }
 
-/// Logs `reads` as if they were made now.
-pub(crate) fn relog(reads: &[Read]) {
-    LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.extend_from_slice(reads)));
-    served(reads);
-}
-
 /// `f`, and what it read or looked for, the overlay's files included: what an answer it gives stands on. A log
 /// around it takes the same.
 pub fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
     struct Outer(Option<Vec<Read>>, bool);
     impl Drop for Outer {
         fn drop(&mut self) {
+            let own = self.1 || self.0.is_some() && OWN.get();
             LOG.set(self.0.take());
-            OWN.set(self.1);
+            OWN.set(own);
         }
     }
-    let mut outer = Outer(LOG.replace(Some(Vec::new())), own_read(false));
+    let mut outer = Outer(LOG.replace(Some(Vec::new())), own_read(true));
     let out = f();
     let mut reads: Vec<Read> = Vec::new();
     for read in LOG.take().unwrap_or_default() {
@@ -483,12 +478,12 @@ pub fn len(path: &Path) -> Option<u64> {
 
 /// What `path` holds now, as a hash: the overlay's text, else the file's bytes ([`content_hash`]), else 0.
 pub fn fingerprint(path: &Path) -> u64 {
-    content_hash(path).unwrap_or(0)
+    content_hash(path).map_or(0, |hash| hash.max(1))
 }
 
-/// The [`fingerprint`] of a file holding `bytes`.
+/// The [`fingerprint`] of a file holding `bytes`, never that of no file: an empty text hashes to 0.
 pub fn print_of(bytes: &[u8]) -> u64 {
-    bytes_hash(bytes)
+    bytes_hash(bytes).max(1)
 }
 
 /// Logs a read of `path`'s text that took it from elsewhere (a cache stamped with it): a run
@@ -784,6 +779,44 @@ mod tests {
         assert_eq!(text(&dir.join("b.tex")), None);
         remove(&dir.join("a.tex"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a run that looked for a file and found none says another thing than one that read an empty file.
+    /// Bug pinned: both had print 0, so an answer kept without the file stood when an empty one came.
+    #[test]
+    fn an_empty_file_is_another_answer_than_none() {
+        let path = scratch("empty");
+        let (none, held) = (Read::of(&path), logged(|| read_held(&path).is_err()).1);
+        set(&path, String::new());
+        assert!(!none.holds() && held.iter().all(|r| !r.holds()), "an empty text came");
+        assert!(Read::of(&path).holds());
+        remove(&path);
+        std::fs::write(&path, "").unwrap();
+        assert!(!none.holds(), "an empty file came");
+        let empty = Read::of(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(!empty.holds() && none.holds(), "the file went");
+    }
+
+    /// Intuition: a build's run keeps its state after it read a file of the build ([`own_read`]), however the read came
+    /// into its log. Bug pinned: one made inside [`logged`], or logged again from a kept answer, was in the log untold.
+    #[test]
+    fn an_own_read_is_told_however_it_came_into_the_log() {
+        let path = scratch("own");
+        set_written(&path, "x".into());
+        let reads = logged(|| read_bytes(&path).is_ok()).1;
+        assert!(!own_read(true), "no log was open around it");
+        for way in ["inside a log", "logged again"] {
+            log(true);
+            own_read(true);
+            match way {
+                "logged again" => logged_again(&reads),
+                _ => _ = logged(|| read_bytes(&path).is_ok()),
+            }
+            assert!(own_read(true), "{way}");
+            assert_eq!(log(false), reads, "{way}");
+        }
+        remove(&path);
     }
 
     #[test]

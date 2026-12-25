@@ -5362,10 +5362,9 @@ mod tests {
 
         let dir = fresh(&format!("satex-config-frozen [final]-{}", std::process::id()));
         write(&dir.join("project"), "a.tex", "");
-        let held = |cfg: &Config| {
-            let project = Project { freeze_other_repositories: false, ..cfg.project.clone() };
-            crate::linter::Frozen::new(&project, &[]).holds(&dir.join("project/a.tex"))
-        };
+        let file = dir.join("project/a.tex").canonicalize().unwrap();
+        let matches = |glob: &String| globset::Glob::new(glob).unwrap().compile_matcher().is_match(&file);
+        let held = |cfg: &Config| cfg.project.frozen.iter().any(matches);
         let top = globs("project: {frozen: ['project/**']}", &dir.join(FILE_NAME));
         let mut block = globs("profiles: {package: {project: {frozen: ['project/**']}}}", &dir.join(FILE_NAME));
         let before = held(&block);

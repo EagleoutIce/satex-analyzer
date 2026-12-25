@@ -389,6 +389,8 @@ impl DependencyGraph {
         for &i in &moves {
             self.sites.remove(&site(&at.vertices[i]));
         }
+        // a row names the vertex that stood where its call is
+        self.rows = CallRows::default();
         for i in moves {
             self.vertices[i].span = new.vertices[i].span;
             self.sites.insert_mut(site(&new.vertices[i]), NodeId::at(i));
@@ -517,13 +519,16 @@ impl DependencyGraph {
                 end.vertices[b] = t.vertices[b].clone();
             }
         }
-        // Made by the stretch, not here yet. A vertex `c` held and this run never made stays
-        // unmade: nothing names it, and what would is refused below.
+        // Made by the stretch: met twice where this run made it too, else new here. A vertex `c` held and this run
+        // never made stays unmade: nothing names it, and what would is refused below.
         let made = c.made() as u32;
-        let mut fresh: Vec<(u32, usize)> = (0..t.vertices.len())
+        let (met, mut fresh): (Vec<_>, Vec<_>) = (0..t.vertices.len())
             .map(|i| (t.stamp(NodeId::at(i)), i))
-            .filter(|&(s, i)| s != UNMADE && s >= made && !end.is_made(NodeId::at(i)))
-            .collect();
+            .filter(|&(s, _)| s != UNMADE && s >= made)
+            .partition(|&(_, i)| end.is_made(NodeId::at(i)));
+        for (_, i) in met {
+            end.keep_shared(i, &t.vertices[i].cds);
+        }
         fresh.sort_unstable();
         let base = end.made() as u32;
         for &(_, i) in &fresh {
@@ -636,6 +641,7 @@ impl DependencyGraph {
         g.defs_of = self.defs_of.clone();
         g.ends = self.ends.iter().filter_map(|(k, v)| Some((get(*k)?, *v))).collect();
         g.reader = self.reader.and_then(get);
+        g.overflow = self.overflow.and_then(get);
         g
     }
 
@@ -940,30 +946,18 @@ impl DependencyGraph {
             Some(_) => self.site_id((span, name, tag)),
             None => self.sites.get(&(span, name, tag)).copied(),
         };
+        // past the cap one vertex stands for every new site
+        let found = found.or(self.overflow);
         if let Some(id) = found.filter(|&id| !self.is_made(id)) {
             self.make(id, Vertex { tag, name, key, span, cds: cds.to_vec(), within });
             self.new_edges(id, within, cds);
             return id;
         }
         if let Some(id) = found {
-            // Only a change unshares the vertex's chunk.
-            if self.vertices[id.index()].cds != cds {
-                let vertex = &mut self.vertices[id.index()];
-                // Past this many, a set: `contains` scans `cds` once per condition of the vertex.
-                const SCANNED: usize = 16;
-                if cds.len() > SCANNED {
-                    let keep: crate::fixed::HashSet<(NodeId, u32)> = cds.iter().map(|c| (c.on, c.arm)).collect();
-                    vertex.cds.retain(|c| keep.contains(&(c.on, c.arm)));
-                } else {
-                    vertex.cds.retain(|c| cds.contains(c));
-                }
-            }
+            self.keep_shared(id.index(), cds);
             if let Some(reader) = self.reader.filter(|reader| *reader != id) {
                 self.add_edge(reader, id, EdgeKind::EXPANDS);
             }
-            return id;
-        }
-        if let Some(id) = self.overflow {
             return id;
         }
         if self.cap > 0 && self.vertices.len() + 1 >= self.cap {
@@ -972,6 +966,23 @@ impl DependencyGraph {
         let id = self.append(Vertex { tag, name, key, span, cds: cds.to_vec(), within });
         self.new_edges(id, within, cds);
         id
+    }
+
+    /// Vertex `at` was met again under `cds`: it keeps the conditions both visits had.
+    fn keep_shared(&mut self, at: usize, cds: &[ControlDep]) {
+        // Only a change unshares the vertex's chunk.
+        if self.vertices[at].cds == cds {
+            return;
+        }
+        let vertex = &mut self.vertices[at];
+        // Past this many, a set: `contains` scans `cds` once per condition of the vertex.
+        const SCANNED: usize = 16;
+        if cds.len() > SCANNED {
+            let keep: crate::fixed::HashSet<(NodeId, u32)> = cds.iter().map(|c| (c.on, c.arm)).collect();
+            vertex.cds.retain(|c| keep.contains(&(c.on, c.arm)));
+        } else {
+            vertex.cds.retain(|c| cds.contains(c));
+        }
     }
 
     /// The edges a vertex gets when it is made.
@@ -2290,6 +2301,69 @@ mod seeded {
         assert_eq!(call(&mut next, 1, 4, 5), NodeId::at(3), "a new one comes after them");
         assert_eq!(call(&mut next, 1, 2, 5), own);
         assert!(next.holds(&end));
+    }
+
+    fn under(g: &mut DependencyGraph, line: u32, on: &[(NodeId, u32)]) -> NodeId {
+        let cds: Vec<ControlDep> = on.iter().map(|&(on, arm)| ControlDep { on, arm }).collect();
+        g.push(VertexTag::MacroCall, Sym(line), at(1, line), None, &cds)
+    }
+
+    /// Intuition: past the cap one vertex stands for every new site, so only what all of them depend on is its
+    /// condition, and each caller has an edge to it. Bug pinned: it kept the first site's conditions, and two things
+    /// that can be in one run looked as if they could not.
+    #[test]
+    fn the_vertex_past_the_cap_stands_for_every_site_it_is_given_for() {
+        let mut g = DependencyGraph::with_cap(3);
+        let (test, caller) = (under(&mut g, 1, &[]), under(&mut g, 2, &[]));
+        let shared = under(&mut g, 3, &[(test, 0)]);
+        assert!(g.full());
+        g.set_reader(Some(caller));
+        assert_eq!(under(&mut g, 4, &[]), shared);
+        assert_eq!(g.vertex(shared).expect("made").cds, []);
+        assert!(g.outgoing(caller).iter().any(|e| e.0 == shared && e.1.intersects(EdgeKind::EXPANDS)));
+    }
+
+    /// Intuition: a graph renumbered for its file still stands for all sites past the cap by one vertex, and says it is
+    /// not whole. Bug pinned: a rerun's stored graph said it was.
+    #[test]
+    fn a_compacted_graph_that_was_full_stays_full() {
+        let mut g = DependencyGraph::with_cap(2);
+        assert!(g.seed(&DependencyGraph::with_cap(2), |_| false, None).is_ok());
+        (1..4).for_each(|line| _ = under(&mut g, line, &[]));
+        assert!(g.full());
+        assert!(g.compacted(&g.compaction().expect("seeded")).full());
+    }
+
+    /// Intuition: a run that takes over a stretch of the last one ends as if it had run it: a vertex it made before and
+    /// the stretch made too was met twice, and keeps the conditions both visits had. Bug pinned: it kept its own.
+    #[test]
+    fn a_vertex_made_here_and_in_the_stretch_taken_over_keeps_what_both_visits_depend_on() {
+        let mut last = DependencyGraph::default();
+        let test = under(&mut last, 1, &[]);
+        under(&mut last, 2, &[]);
+        let mut c = DependencyGraph::default();
+        under(&mut c, 1, &[]);
+        assert!(c.seed(&last, |_| false, None).is_ok());
+        let (mut here, mut t) = (c.clone(), c.clone());
+        let met = under(&mut here, 2, &[(test, 0)]);
+        assert_eq!(under(&mut t, 2, &[]), met);
+        let end = here.rejoined_alike(&c, &t).expect("alike");
+        assert_eq!(end.vertex(met).expect("made").cds, []);
+    }
+
+    /// Intuition: after an edit moved a call, a call at its old place is another one. Bug pinned: the row of the old
+    /// place still answered, with the vertex that stands elsewhere now.
+    #[test]
+    fn a_call_where_a_moved_one_stood_is_a_new_vertex() {
+        let ask =
+            |g: &mut DependencyGraph, line| g.call(VertexTag::MacroCall, Sym(1), at(1, line), None, &[], (&[], 0)).0;
+        let (mut end, mut new) = (DependencyGraph::default(), DependencyGraph::default());
+        let moved = ask(&mut end, 1);
+        let before = end.clone();
+        assert_eq!(ask(&mut new, 2), moved);
+        assert!(end.splice(&new, &before, |_| true));
+        assert_eq!(ask(&mut end, 2), moved);
+        assert_ne!(ask(&mut end, 1), moved);
     }
 
     /// An unmade vertex that moves to a new site leaves its old site to the made one there.

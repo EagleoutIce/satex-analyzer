@@ -34,7 +34,7 @@ impl<T> Told<T> {
         let (answer, made) = self.0.get()?;
         seen::note(made.parts);
         made.missed.iter().for_each(|name| seen::missed(name));
-        overlay::relog(&made.disk);
+        overlay::logged_again(&made.disk);
         Some(answer)
     }
 

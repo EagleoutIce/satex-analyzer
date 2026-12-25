@@ -1438,7 +1438,7 @@ fn lint_kept(
     if kept.noting && !crate::analysis::probe::unwanted() {
         kept.share(index.derived.take(), last.as_ref());
     }
-    crate::project::overlay::relog(&sources.disk.take());
+    crate::project::overlay::logged_again(&sources.disk.take());
     crate::util::seen::noting(false);
     for (by, of) in COVERS {
         // by line: one rule may stand at the command, the other at its argument

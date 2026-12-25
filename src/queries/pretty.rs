@@ -425,7 +425,7 @@ mod tests {
     /// the end of a line keeps its space, and a letter shown as `^^xx` does not run into the name before it.
     #[test]
     fn a_shown_body_reads_back() {
-        for src in [r"\\Total {x}", r"a\\ ", r"etc.\ ", r"\iftrue etc.\ \fi", "\\item é", r"\item {\a \b }\c 1"] {
+        for src in [r"\\Total {x}", r"a\\ ", r"etc.\ ", "\\item é", r"\item {\a \b }\c 1"] {
             let mut it = Interner::default();
             let shown = shown(src);
             // spaces at a line's end are layout

@@ -151,7 +151,7 @@ impl<'a> Last<'a> {
             && basis.made.iter().all(|made| self.alike(made));
         if alike {
             // whoever keeps this lint's reads takes them as read again
-            overlay::relog(&basis.disk);
+            overlay::logged_again(&basis.disk);
         }
         self.known.borrow_mut().insert(Rc::as_ptr(basis), alike);
         alike
@@ -196,7 +196,7 @@ impl Sources {
         }
         let before = self.taken();
         let (out, disk) = overlay::held(f);
-        overlay::relog(&disk);
+        overlay::logged_again(&disk);
         let basis = Rc::new(Basis { disk, ..self.taken() });
         seen::note(before.parts);
         if !before.is_empty() {
