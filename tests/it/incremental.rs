@@ -1575,7 +1575,9 @@ fn findings_stand_by_the_lines_read_not_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let text = "\\documentclass{article}\n\\newcommand\\never{unused}\n\\begin{document}\nA first paragraph.\n\nA second paragraph of words.\n\\end{document}\n";
+    let text = "\\documentclass{article}\n\\newcommand\\never{unused}\n\\begin{document}\nA first paragraph.\n\nA second paragraph of words.\n\n";
+    // Paragraphs behind the edit: the run takes the rest of the last one only from a state below it.
+    let text = &format!("{text}{}\\end{{document}}\n", "One more paragraph.\n\n".repeat(12));
     let cfg = crate::support::config();
     let mut checkpoints = Checkpoints::new(&cfg).every(64);
     let mut build = |text: &str| {

@@ -2887,6 +2887,11 @@ impl Machine<'_> {
             (graph.find(key.0, key.1, key.2) == Some(node)).then_some((read, sym, Some(key)))
         };
         let left: Option<Rc<[LeftOpen]>> = left.into_iter().map(site).collect();
+        // Tokens put back were counted as they were read; a replay reads them from its rest, and counts them.
+        let ahead = rest.iter().flat_map(|r| r.iter().skip(usize::from(hop.is_some())));
+        let back = self.uncounted.iter().rev().zip(ahead);
+        let twice = back.take_while(|(a, b)| a.tok == b.tok && a.span == b.span).count() as u64;
+        let steps = steps.map(|s| s.saturating_sub(twice));
         let rest = rest.zip(left).map(|(rest, left)| (closer, rest.into(), left));
         let kept = rest.zip(steps).is_some_and(|(rest, steps)| self.keep_memo(&rec, &start, steps, Some(rest)));
         self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
