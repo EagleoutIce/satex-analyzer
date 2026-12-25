@@ -541,9 +541,9 @@ fn a_label_that_opens_a_frame_stands_after_nothing() {
         let found = records_in("beamer", name, body, "", "unnumbered-label");
         found.iter().filter_map(|r| r["message"].as_str().map(str::to_string)).collect::<Vec<_>>()
     };
-    // the rule reads this class: a label before its caption is one that stands after nothing
-    let early = body.replace("\\caption{C}\\label{y}", "\\label{y}\\caption{C}");
-    assert!(!said("frame-label-early", &early).is_empty(), "the rule says nothing at all");
+    // the rule reads this class: a label before anything is numbered records an empty number
+    let early = "\\begin{document}\n\\label{w}\n\\begin{frame}{T}See~\\ref{w}.\\end{frame}\n\\end{document}\n";
+    assert!(!said("frame-label-early", early).is_empty(), "the rule says nothing at all");
     let said = said("frame-label", body);
     assert!(said.is_empty(), "{said:#?}");
 }
