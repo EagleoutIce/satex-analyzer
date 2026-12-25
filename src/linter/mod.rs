@@ -1901,7 +1901,8 @@ mod tests {
     /// spans, HTML entities and indented code lines. A lone `—` is a
     /// table's empty cell, not prose.
     fn joins_clauses(literal: &str) -> bool {
-        if literal == "—" {
+        // a mark alone is code that looks for it
+        if matches!(literal, "—" | ";") {
             return false;
         }
         let prose: Vec<&str> = literal.lines().filter(|l| !l.starts_with("    ")).collect();
@@ -1950,6 +1951,7 @@ mod tests {
     fn no_message_joins_clauses() {
         let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let files = walkdir::WalkDir::new(src).into_iter().filter_map(Result::ok);
+        let mut joined = Vec::new();
         for path in files.map(|e| e.into_path()).filter(|p| p.extension().is_some_and(|e| e == "rs")) {
             let all = crate::project::overlay::read_to_string(&path).unwrap();
             let text = all.split("#[cfg(test)]").next().unwrap_or_default().as_bytes();
@@ -1973,13 +1975,16 @@ mod tests {
                         let near = before.rsplitn(3, '\n').take(2).any(|l| l.contains("// not prose"));
                         let after = String::from_utf8_lossy(&text[end..]);
                         let marked = near || after.lines().next().is_some_and(|l| l.contains("// not prose"));
-                        assert!(marked || !joins_clauses(&literal), "{}: {literal:?}", path.display());
+                        if !marked && joins_clauses(&literal) {
+                            joined.push(format!("{}: {literal:?}", path.display()));
+                        }
                         end + 1
                     }
                     _ => i + 1,
                 };
             }
         }
+        assert!(joined.is_empty(), "{joined:#?}");
     }
 }
 

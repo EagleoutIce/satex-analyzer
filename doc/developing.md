@@ -129,6 +129,7 @@ Run the tier script itself outside a slot, or it runs all shards in its own.
 All shards share the suite's caches in `target/scratch/test-cache`, so the kernel and every package are built once.
 A shard killed by the OOM killer reruns its unfinished tests, then one at a time, and names what still does not finish.
 `scripts/precommit.sh` runs `fast` and then `slow`.
+Before a push to `main` run `scripts/ci-local.sh`. It tests your last commit as CI does on Linux: same image, same TeX Live, same build profile. A pass holds until a file the Rust jobs read changes.
 Per edit run `changed`, before a commit `fast`, and before a push `slow` too (`cargo test --profile fast --test it` alone also works).
 Every tier run records its failures in `target/scratch/last-failed.txt`, and the next run starts with those tests.
 `FAIL_FAST=1` (always with `changed`) runs the rest in a cheap and then a dear batch and stops after the first batch that fails.

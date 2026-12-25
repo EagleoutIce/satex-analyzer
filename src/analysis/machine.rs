@@ -4650,7 +4650,8 @@ const MAY_OUTPUT: &str = "\u{2}may:";
 /// tex.web § 82: after this many errors in one paragraph TeX gives up
 /// ("That makes 100 errors; please try again").
 const MAX_ERRORS: u32 = 100;
-/// What TeX says at its hundredth error (not prose: TeX's own words).
+/// What TeX says at its hundredth error.
+// not prose: TeX's own words
 const HUNDREDTH: &str = "That makes 100 errors; please try again";
 
 pub(crate) const WIDEN_ON: [&str; 6] = [

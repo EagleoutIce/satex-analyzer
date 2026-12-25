@@ -1852,6 +1852,8 @@ impl<'a> Machine<'a> {
         // The facts whole: a list left out here said `\today` undefined that only this run expanded.
         let (state, env, limits) = (self.save_path(), self.env.clone(), self.out.limits.clone());
         let kept = (self.out.facts.clone(), self.tex_errors);
+        // Both name facts by their place in the list.
+        let sites = (self.definition_sites.clone(), self.scratch.site_texts.clone());
         let out = f(self);
         self.restore_path(state);
         // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
@@ -1859,6 +1861,7 @@ impl<'a> Machine<'a> {
         (self.env, self.out.limits) = (env, limits);
         (self.env.touched, self.env.kind_touched) = touched;
         (self.out.facts, self.tex_errors) = kept;
+        (self.definition_sites, self.scratch.site_texts) = sites;
         out
     }
 

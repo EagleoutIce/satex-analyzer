@@ -6,6 +6,8 @@ How to build, test and debug satex quickly is in [doc/developing.md](doc/develop
 
 Run `scripts/setup-hooks.sh` once per clone. It points git at `.githooks`, which checks your commit message, keeps conflict markers and stray `dbg!` calls out of a commit, and runs `cargo fmt --all --check` and clippy before a push, which CI checks too.
 
+A push to `main` also needs a pass of `scripts/ci-local.sh`. It runs CI's Linux tests on your last commit, in the image CI uses, so it needs Docker.
+
 Commit messages follow the conventional form `type(scope): subject`, with a lowercase subject and no full stop. A commit message is that one header line: no body. The types are:
 
 ```

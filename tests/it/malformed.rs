@@ -5,7 +5,7 @@
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Config, Load};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Documents the mutations start from: a group, an argument, an environment, text.
 const SEEDS: [&[u8]; 3] = [
@@ -91,9 +91,11 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("malformed"));
     let cfg = latex(&dir);
+    // else the first document builds it, and counts as slow
+    crate::support::warm_suite_kernel();
     let mut wrong = Vec::new();
     for (bytes, errs) in mutants() {
-        let start = Instant::now();
+        let start = crate::support::worked();
         let alone = findings(&run(&dir, &cfg, &bytes));
         std::fs::write(dir.join("body.tex"), &bytes).unwrap();
         let shown = String::from_utf8_lossy(&bytes).into_owned();
@@ -109,8 +111,9 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
                 wrong.push(format!("{shown:?}\n  main:  {alone:?}\n  {wrapper}: {input:?}"));
             }
         }
-        if start.elapsed() > SLOW {
-            wrong.push(format!("slow ({:?}): {shown:?}", start.elapsed()));
+        let took = crate::support::worked() - start;
+        if took > SLOW {
+            wrong.push(format!("slow ({took:?}): {shown:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
