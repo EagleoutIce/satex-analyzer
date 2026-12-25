@@ -218,3 +218,14 @@ test('a display takes the room TeX gives it', () => {
   near(gaps(shapes.plain, 20), [12, 18]);
   near(gaps(shapes.fraction, 330), [24, 24.8]);
 });
+
+/** A list item typed is a row of its own, as a paragraph is: laid as text it went onto the row of the item before it,
+ * and the next item's words were pulled up into the row typed into. Its `[label]` is no body text. */
+test('an item starts a row and breaks one', () => {
+  assert.match(prose('\n\\item charlie'), /¶_?charlie$/);
+  assert.match(prose('one\n\\item two'), /^one.* ¶_?two$/);
+  assert.doesNotMatch(prose('one\n\\item[x] two'), /x|\[/);
+  assert.ok(E.breaksRow('a\n\\item b') && E.breaksRow('a\\par b') && E.breaksRow('a\\\\b'));
+  assert.ok(!E.breaksRow('a \\itemsep \\parbox b \\end{tabular}'));
+  assert.ok(E.breaksRow('a\n\\end{itemize}\nb') && E.breaksRow('a \\subsection{x}'));
+});

@@ -8683,7 +8683,9 @@
     // a whole frame or float: one tint per page around all of it, not one per line
     const union = (rs) => Object.values(rs.reduce((u, r) => { const b = u[r.page]; u[r.page] = b ? { page: r.page, l: Math.min(b.l, r.l), t: Math.min(b.t, r.t), r: Math.max(b.r, r.r), d: Math.max(b.d, r.d) } : { ...r }; return u; }, {}));
     for (const r of coarse ? union(rects) : rects) mark(r.page, coarse ? ' coarse' : '', r.l, r.t, r.r, r.d);
-    const word = same[Math.min(nth, same.length - 1)];
+    // a frame's words stand on each of its steps: those of the step shown first, so a step holding the line stays
+    const seen = same.filter((w) => !pdfBody.querySelector(`.pdf-page[data-page="${w[0]}"]`)?.hidden), among = seen.length ? seen : same;
+    const word = among[Math.min(nth, among.length - 1)];
     if (word) mark(word[0], ' word', word[1], word[2], word[3], word[4]);
     // a word only a hidden overlay step sets: that step is shown, so what is typed there is seen
     if (word && (go || !again)) pdfReveal(pdfBody.querySelector(`.pdf-page[data-page="${word[0]}"]`));
@@ -9443,6 +9445,21 @@
     pdfScroll(spot.page, spot.y);
   }
   pdfBackButton.onclick = (e) => { e.preventDefault(); pdfReturn(); };
+  /** pdfCols' table `t` with its lines as build `b` has them: SyncTeX's lines are that build's, the table's those of
+   * the text its columns were asked for. Unmapped, a row typed since moved `\\end{tabular}` onto the caption's line,
+   * the column chips and bars drawn over the caption. */
+  let pdfTabMap = [];
+  function pdfTabThen(b, t) {
+    const from = pdfCols?.text, to = b && pdfBuiltText(b);
+    if (typeof from !== 'string' || typeof to !== 'string' || from === to) return t;
+    if (pdfTabMap[0] !== from || pdfTabMap[1] !== to) pdfTabMap = [from, to, self.satexLayers.lineMap(from, to)];
+    return { ...t, lines: t.lines.map(pdfTabMap[2]) };
+  }
+  const pdfTabExtent = (b, t) => PE.extent(b?.boxes ?? [], state.file, pdfTabThen(b, t));
+  function pdfTabColumns(b, t) {
+    const all = pdfCols.tables.map((o) => pdfTabThen(b, o));
+    return PE.columns(b?.boxes ?? [], state.file, all[pdfCols.tables.indexOf(t)] ?? pdfTabThen(b, t), all, b?.wordList ?? []);
+  }
   /** Line `line` of `file` in the text the run's `facts` are of (`runTexts`), as the shown build's line (layers.ts
    * lineMap): the layers place the run's facts on the build's pages, whose text is another while a build lands
    * under the keys or before its run. */
@@ -10318,7 +10335,7 @@
         // the layer shows every table, a hover the one under the pointer
         if (!pdfOverlayOn.widths && i !== pdfHoverTable) continue;
         // one row of chips: every column's box starts at the table's top on its page, each chip within its column
-        const placed = PE.columns(pdf.boxes ?? [], state.file, t, pdfCols.tables, pdf.wordList ?? []), tops = new Map();
+        const placed = pdfTabColumns(pdf, t), tops = new Map();
         for (const c of placed) tops.set(c.page, Math.min(tops.get(c.page) ?? Infinity, c.t));
         for (const c of placed) {
           const col = t.cols[c.k], d = pdfDrag?.t === i && pdfDrag.k === c.k ? pdfDrag : null;
@@ -10505,11 +10522,11 @@
   function pdfRest(live) { return live && pdfRound ? Math.min(pdfAuto.delay, Math.max(0, pdfRound.ms - pdfLiveMs())) : pdfAuto.delay; }
   const PE = self.satexPdfEdit;
   function pdfColsAsk() {
-    const asked = uri(), file = state.file, v = version;
+    const asked = uri(), file = state.file, v = version, text = editor.text();
     lsp('satex/dialogApply', { textDocument: { uri: asked }, kind: 'columns' }).then((r) => {
       // an answer for an older text is dropped: the run of the newer one asks again
       if (!r?.tables || asked !== uri() || v !== version) return;
-      pdfCols = { ...r, file };
+      pdfCols = { ...r, file, text };
       // a pointer resting on the table since the ask: its chips show without another move
       if (!pdfDrag && pdf?.boxes) { const e = pdfHoverLast, at = e && document.elementFromPoint(e.clientX, e.clientY); if (at) pdfHoverAt({ clientX: e.clientX, clientY: e.clientY, target: at }); pdfOverlay(); }
     }).catch(() => {});
@@ -10602,11 +10619,11 @@
     // a width as written, else an l, c or r column's letter that becomes a p column
     const grow = !col?.width && !!col?.spec && !!PE.respec(col.align, '');
     if (!(col?.node || grow) || !img?.naturalWidth || pdfDrag) return null;
-    const was = +g.dataset.w, whole = PE.extent(pdf.boxes, state.file, t)?.w ?? was, block = pdfBlocks().get(page);
+    const was = +g.dataset.w, whole = pdfTabExtent(pdf, t)?.w ?? was, block = pdfBlocks().get(page);
     // the line the table sits on (a minipage's, an item's), else \linewidth as the run ended, else the text block
     const line = PE.room(pdf.boxes, state.file, t) ?? (pdfCols.linewidth ? pdfCols.linewidth * 72 / 72.27 : block ? block.r - block.l : Infinity);
     // tabularx: a column grows into its X columns, each kept 1 cm wide
-    const xs = PE.columns(pdf.boxes, state.file, t, pdfCols.tables, pdf.wordList ?? []).filter((c) => t.cols[c.k].align === 'X');
+    const xs = pdfTabColumns(pdf, t).filter((c) => t.cols[c.k].align === 'X');
     const room = xs.length ? was + xs.reduce((n, c) => n + c.w, 0) - xs.length * 72 / 2.54 : line - (whole - was);
     const target = uri(), lw = pdfCols.linewidth ? pdfCols.linewidth * 72 / 72.27 : Number.isFinite(line) ? line : 0;
     // the node rewritten: the width's own, else the column's letter, loading array where its `>{…}` or `m` needs it
@@ -11570,9 +11587,9 @@
   function pdfColAt([page, x, y]) {
     if (pdfCols?.file !== state.file || !pdf?.boxes) return null;
     for (const [i, t] of pdfCols.tables.entries()) {
-      const b = PE.extent(pdf.boxes, state.file, t);
+      const b = pdfTabExtent(pdf, t);
       if (!b || b.page !== page || y < b.y - b.h - 14 || y > b.y + b.d) continue;
-      const c = PE.columns(pdf.boxes, state.file, t, pdfCols.tables, pdf.wordList ?? []).find((c) => c.page === page && x >= c.x && x <= c.x + c.w);
+      const c = pdfTabColumns(pdf, t).find((c) => c.page === page && x >= c.x && x <= c.x + c.w);
       if (c && t.cols[c.k]?.spec) return { kind: 'table-column', t: i, k: c.k, col: t.cols[c.k], env: t.env, seps: pdfCols.seps, r: pdfTableRows(t).find((w) => y >= w.y0 - 1 && y <= w.y1 + 1)?.r };
     }
     return null;
@@ -11986,7 +12003,7 @@
     if (img?.naturalWidth && pdfCols?.file === state.file && pdf?.boxes) {
       const [x, y] = pdfPoint(img, e);
       // the label row above the table, the gutter left of it and the band under it (the controls' places) count as the table
-      hit = pdfCols.tables.findIndex((t) => { const b = PE.extent(pdf.boxes, state.file, t); return b && b.page === page && pdfTabReach(b, x, y); });
+      hit = pdfCols.tables.findIndex((t) => { const b = pdfTabExtent(pdf, t); return b && b.page === page && pdfTabReach(b, x, y); });
     }
     if (hit !== pdfHoverTable) { pdfHoverTable = hit; pdfOverlay(); }
   }
@@ -12055,7 +12072,7 @@
     let at = b;
     // an empty cell: inside its spaces, one kept each side when it has them (`& x &`)
     if (a === b) { let s0 = a; while (s0 > 0 && /[ \t]/.test(text[s0 - 1])) s0--; at = a - s0 >= 2 ? s0 + 1 : a; }
-    const col = PE.columns(pdf.boxes, state.file, t, pdfCols.tables, pdf.wordList ?? []).find((p) => p.k === c.k && p.page === page);
+    const col = pdfTabColumns(pdf, t).find((p) => p.k === c.k && p.page === page);
     if (!col) return false;
     const align = t.cols[c.k].align, h = (row.y1 - row.y0) * 0.8, gx = align === 'r' ? col.x + col.w - 2 : align === 'c' ? col.x + col.w / 2 : col.x + 2;
     typeInHome();
@@ -12069,9 +12086,11 @@
   /** The source rows of table `t` (pdfCols) on its page, top to bottom: `{ r, y0, y1 }` from the boxes of each row's
    * line, rows sharing a line told apart by their baselines; a row set nowhere has none. */
   function pdfTableRows(t) {
-    const b = pdf?.boxes && PE.extent(pdf.boxes, state.file, t), text = editor.text(), g = b && pdfTableCells(t, text);
+    const b = pdf?.boxes && pdfTabExtent(pdf, t), text = editor.text(), g = b && pdfTableCells(t, text);
     if (!g) return [];
-    const lines = g.rows.map((r) => text.slice(0, r[0][0]).split('\n').length), out = [];
+    // each row's line in the build's text, as the boxes count
+    const built = pdfBuiltText(pdf), at = typeof built === 'string' && built !== text ? self.satexLayers.lineMap(text, built) : (n) => n;
+    const lines = g.rows.map((r) => at(text.slice(0, r[0][0]).split('\n').length)), out = [];
     const boxes = [...new Set(lines)].flatMap((l) => pdfBoxesAt(state.file, l)).filter((x) => x.page === b.page && x.h + x.d > 0 && x.y - x.h >= b.y - b.h - 1 && x.y + x.d <= b.y + b.d + 1);
     // the cells' boxes: a whole row's box (the widest) closes on the line after its `\\`, the next row's line
     const wide = Math.max(0, ...boxes.map((x) => x.w)) * 0.95;
@@ -12106,7 +12125,7 @@
    * under a column its ×, on each line between columns (and the outer edges) a +; left of a row its grip and ×, on
    * each line between rows a +. The chip's name and the row's grip drag to reorder. */
   function pdfTabBars(i, t, placed, box) {
-    const b = PE.extent(pdf.boxes, state.file, t), on = (what, k) => pdfTabOn?.t === i && pdfTabOn[what] === k ? ' on' : '';
+    const b = pdfTabExtent(pdf, t), on = (what, k) => pdfTabOn?.t === i && pdfTabOn[what] === k ? ' on' : '';
     const ops = (key, html) => `<span class="pdf-tab-ops" data-key="${i}:${key}">${html}</span>`, page = placed[0]?.page, foot = Math.max(...placed.map((c) => c.d));
     for (const c of placed) box(c.page, `pdf-tabbar pdf-colbar${on('col', c.k)}`, c.x, foot + 12, c.x + c.w, foot + 26, '', ops(`col:${c.k}`, pdfTabBtn(i, 'col', 'delete', c.k, '×', `Delete column ${c.k + 1}`)));
     const xs = pdfColLines(placed), n = xs.length - 1;
@@ -12123,9 +12142,9 @@
     if (!pt || pdfCols?.file !== state.file || !pdf?.boxes) return null;
     const [page, x, y] = pt;
     for (const [i, t] of pdfCols.tables.entries()) {
-      const b = PE.extent(pdf.boxes, state.file, t);
+      const b = pdfTabExtent(pdf, t);
       if (!b || b.page !== page || !pdfTabReach(b, x, y)) continue;
-      const placed = PE.columns(pdf.boxes, state.file, t, pdfCols.tables, pdf.wordList ?? []).filter((c) => c.page === page), rows = pdfTableRows(t);
+      const placed = pdfTabColumns(pdf, t).filter((c) => c.page === page), rows = pdfTableRows(t);
       const xs = pdfColLines(placed), ys = pdfTabRowLines(rows), near = (vs, v, d) => { const k = vs.findIndex((u) => Math.abs(u - v) <= d); return k < 0 ? null : k; };
       const left = x < (placed.length ? Math.min(...placed.map((c) => c.x)) : b.x) - 1, below = y > Math.max(b.y + b.d, ...placed.map((c) => c.d));
       const col = left ? null : placed.find((c) => x >= c.x && x <= c.x + c.w)?.k ?? null, row = below ? null : rows.find((w) => y >= w.y0 - 1 && y <= w.y1 + 1)?.r ?? null;
@@ -13907,7 +13926,10 @@
       pdfAskRunFont(g.text, g.at, inner.at(-1));
       const plain = exited && outer.some(Boolean) && para.find((t) => t.w && !pdfOuterCtx(B, Math.max(0, B.lastIndexOf('\n\n', t.s)), t.s).some(Boolean));
       // (an empty item: the font of the text before it, on the item's own baseline)
-      const like = face?.like, f = like ? { ...pdfFontOf(pdfImg(like[0]), like), base: face.box.y } : D ? { ...pdfFontOf(img, D.text), base: pdfFontOf(img, D.word).base } : pdfFontOf(img, plain ? plain.w : w[5] ? w : para[0].w), ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
+      // (the baseline is the row's that is set, whatever word lends the face: a stand-in start, `w` without text, on
+      // another row than the paragraph's first word set the typed text outside its row's canvas, unseen)
+      const like = face?.like, src = plain ? plain.w : w[5] ? w : para[0].w, F0 = pdfFontOf(img, src);
+      const f = like ? { ...pdfFontOf(pdfImg(like[0]), like), base: face.box.y } : D ? { ...pdfFontOf(img, D.text), base: pdfFontOf(img, D.word).base } : { ...F0, base: F0.base + w[4] - src[4] }, ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
       ctx.font = `${f.size * k}px ${f.family}`;
       // the row's word space as the page set it, else a third of an em (TeX's text fonts)
       const line = pdfImgWords(img).filter((v) => pdfOnRow(v, w)).sort((x, y) => x[1] - y[1]);
@@ -13951,13 +13973,14 @@
       const med = (xs) => xs.length ? xs.sort((p, q) => p - q)[xs.length >> 1] : null;
       const lines = [...Map.groupBy(pdfImgWords(img), (v) => Math.round(v[4]))].sort((p, q) => p[0] - q[0]).map(([y, ws]) => [y, Math.min(...ws.map((v) => v[1])), Math.max(...ws.map((v) => v[3]))]);
       const inList = PE.listPar(g.text, g.at);
-      const indent = inList ? inList[0] * f.size : med(lines.map(([, x]) => x - left).filter((d) => d > 1 && d < 3 * f.size)) ?? 1.5 * f.size;
+      // (in a list from where the clicked row's line box starts, the item's text edge)
+      const indent = inList ? inList[0] * f.size + (hb ? Math.max(0, hb.x - left) : 0) : med(lines.map(([, x]) => x - left).filter((d) => d > 1 && d < 3 * f.size)) ?? 1.5 * f.size;
       // the gap only between a paragraph's short last row and an indented first row after it (a heading's is no parskip)
       const parskip = inList ? inList[1] * f.size : Math.max(med(lines.slice(1).filter(([, x], i) => Math.abs(x - left - indent) < 1 && lines[i][2] < right - 2 * f.size).map(([y], i, all) => y - lines[lines.indexOf(all[i]) - 1][0] - skip).filter((d) => d > -0.5 && d < 2 * skip)) ?? 0, 0);
       // the paragraph's rows after A's as the page set them, each its words (the first after a word space)
       const later = [];
-      // (up to a break the source forces, `\\par` or `\\\\`: TeX never runs a line on over one, nor takes words back)
-      const forced = (a, b) => /\\par(?![A-Za-z@])|\\\\/.test(B.slice(a, b));
+      // (up to a break the source forces, PE.breaksRow)
+      const forced = (a, b) => PE.breaksRow(B.slice(a, b));
       // (none after a display laid out in its place: the rows below it, its own glyphs' too, stand as they are)
       for (let t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || u.w[4] > w[4] + 1)), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
         const n = t.w, s0 = t.s, nrow = para.filter((u) => u.w[0] === n[0] && Math.abs(u.w[4] - n[4]) < 1 && u.s >= s0), last = nrow.at(-1);
@@ -14742,10 +14765,13 @@
     const w = c.word, shown = w[5].normalize('NFKC'), plain = (t) => verb ? t : t.replace(PDF_ENV_MARK, '').replace(/\\([A-Za-z@]+)\s*/g, (_, n) => pdfSymbol(n) || (pdfCommandBox(n)?.t ?? '')).replace(/\\[()[\]]|[{}$\\^_~]/g, '').replace(/\s+/g, ' ');
     const typed = g.text.slice(c.anchor, Math.max(g.at, m ? m[0] + m[1].length : g.at)), into = m ? g.at - m[0] : 0, col = Math.min(shown.length, (m ? Math.max(0, glued ? shown.lastIndexOf(cased(now)) : shown.indexOf(cased(now))) : 0) + into);
     let cx = verb ? w[1] + (w[3] - w[1]) / Math.max(1, shown.length) * col : pdfBounds(img, w)[col], cy = 0;
+    // a word's row holds no `&` and no `\\`: what was typed past a cell's or a row's end is the build's to set (it
+    // showed as written, over the next cells)
+    const inRow = (t) => verb ? t : t.split(/(?<!\\)(?:&|\\\\)/)[0];
     // the pages lag the text: the row is laid out again at once with the text as now written, until the build lands
     // an environment begun in the typed text (Insert ▸ Aligned) is a block of its own, no text of the word's row
     // nothing typed since the build (a click only placed the caret): the page as built, never redrawn
-    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(typed)), plain(g.text.slice(c.anchor, g.at)).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; pdfRelay(); }
+    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(inRow(typed))), plain(inRow(g.text.slice(c.anchor, g.at))).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; pdfRelay(); }
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${(w[2] + cy) / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     pdfCaretAnchor();
   }
@@ -14834,9 +14860,9 @@
   function pdfTableOf(img, w) {
     const b = img.__build ?? pdf;
     if (pdfCols?.file !== state.file || !b?.boxes) return null;
-    const hits = pdfCols.tables.map((t) => [t, PE.extent(b.boxes, state.file, t)]).filter(([, x]) => x && x.page === w[0] && w[1] >= x.x - 1 && w[3] <= x.x + x.w + 1 && w[4] >= x.y - x.h - 1 && w[4] <= x.y + x.d + 1);
+    const hits = pdfCols.tables.map((t) => [t, pdfTabExtent(b, t)]).filter(([, x]) => x && x.page === w[0] && w[1] >= x.x - 1 && w[3] <= x.x + x.w + 1 && w[4] >= x.y - x.h - 1 && w[4] <= x.y + x.d + 1);
     const [t, box] = hits.sort((p, q) => p[1].w - q[1].w)[0] ?? [];
-    return t ? { t, box, cols: PE.columns(b.boxes, state.file, t, pdfCols.tables, b.wordList ?? []), aligns: t.cols.map((c) => c.align[0] ?? 'l').join('') } : null;
+    return t ? { t, box, cols: pdfTabColumns(b, t), aligns: t.cols.map((c) => c.align[0] ?? 'l').join('') } : null;
   }
   /** Table `box` of page `img` drawn again as `S` (PE.tableShift) lays it out, in bands: a row's columns before the
    * edited one moved by `s`, its column's other cells by their share, the columns after by `delta` more; between rows
@@ -15005,7 +15031,11 @@
     const words = set.map(([a, b, t], j) => { const v = src(j), moved = v && v !== row[k] && v[5] === t && Math.abs(v[3] - v[1] - (b - a)) < 0.01;
       return `<i style="${moved ? '' : own}left:${(a - l) / (r - l) * 100}%;width:${(b - a) / (r - l) * 100}%">${moved ? `<span style="visibility:hidden">${escape(t)}</span>` : (() => { const own = pdfOwns(ctx, f, t), wf = pdfWordFont(ctx, f, t, size); ctx.font = wf; const m = ctx.measureText(t).width; ctx.font = `${style}${size}px ${font}`; const runs = pdfInkRuns(img, j === ti ? w : v ?? w, t); return `<span style="transform:scaleX(${(b - a) / Math.max(0.1, m)})${own ? '' : `;font:${f.fb ?? ''}${size * (f.xs ?? 1) * px}px/1 ${PDF_ECHO_FONT}`}">${runs ? runs.map(([x, k]) => (k ? `<b style="font:inherit;color:${pdfRgb(k)}">${escape(x)}</b>` : escape(x))).join('') : escape(t)}</span>`; })()}</i>`; }).join('');
     const hue = pdfColours(img, l - 12, bt, r + 12, bb);
-    const sp = pdfUnder(img.parentElement, `<span class="pdf-echo" style="left:${l / pw * 100}%;top:${bt / ph * 100}%;width:${(r - l + 1) / pw * 100}%;height:${hh / ph * 100}%;font:${style}${size * px}px/1 ${font};background:${pdfRgb(hue?.paper)};color:${pdfRgb(hue?.ink, '#000')}"><canvas class="pdf-echo-px"></canvas>${words}</span>`);
+    // in a picture the paper covers the words as they stood alone: what the text grows over (a node's edge, the
+    // connector) is the drawing's, never erased
+    const sheet = pdfRgb(hue?.paper), old = [node ? line[0][1] : w[1], row.at(-1)[3]];
+    const paper = drawn || node ? `linear-gradient(90deg,transparent ${(old[0] - l) / (r - l + 1) * 100}%,${sheet} 0 ${(old[1] - l) / (r - l + 1) * 100}%,transparent 0)` : sheet;
+    const sp = pdfUnder(img.parentElement, `<span class="pdf-echo" style="left:${l / pw * 100}%;top:${bt / ph * 100}%;width:${(r - l + 1) / pw * 100}%;height:${hh / ph * 100}%;font:${style}${size * px}px/1 ${font};background:${paper};color:${pdfRgb(hue?.ink, '#000')}"><canvas class="pdf-echo-px"></canvas>${words}</span>`);
     // the moved words as the page's pixels, drawn now on a canvas under the typed text: a CSS background of the page
     // image paints a frame late (the row showed paper without its words on the first key)
     if (sp) pdfLaid.set(sp, laidOut);

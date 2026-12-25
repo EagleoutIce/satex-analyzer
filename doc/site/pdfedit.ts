@@ -99,6 +99,7 @@ declare global {
       start(): object;
       mathAt(text: string, at: number, kind: string, inline?: string): [number, number, string, number];
       listPar(text: string, at: number): [number, number] | null;
+      breaksRow(text: string): boolean;
       callAround(text: string, at: number): { name: string; from: number; open: number; close: number } | null;
       styleAt(text: string, at: number): { it: boolean | null; bf: boolean | null; tt: boolean | null; size: number | null };
       leave(text: string, at: number, step: number): number | null;
@@ -2090,6 +2091,11 @@ declare global {
    * The first piece has no gap and may be empty, as may the last (the caret's empty word after a space).
    * A control word eats the spaces after it, one line end among them (TeX's state S); one `sym` spells (`\\S`: §)
    * sets that glyph; one it gives a box (`\\TeX` as the run set it) is a piece of its own holding that box. */
+  const ITEM_ARGS = /\s*(\[[^\]]*\]\s*)?/y;
+  /** Whether `text` ends a row whatever room is left (`\\par`, `\\item`, `\\\\`, a heading, a list's or another
+   * block's `\\begin`/`\\end`): TeX never runs a line on over one, nor takes words back across it. */
+  const BLOCKS = /\\(?:par|item|chapter|(?:sub)*section|(?:sub)?paragraph)(?![A-Za-z@])|\\\\|\\(?:begin|end)\s*\{(?:itemize|enumerate|description|quote|quotation|center|flushleft|flushright|figure|table)\*?\}/;
+  const breaksRow = (text: string) => BLOCKS.test(text);
   function prose(raw: string, refs?: (cmd: string, arg: string) => RefSet, outer: string[] = [], sym?: (name: string) => Spelled): Prose[] {
     const re = /(?<!\\)(%[^\n]*)|(\\\\\*?(?:\s*\[[^\]]*\])?)|\\(?:begin|end)\s*\{[^{}]*\}|\\([A-Za-z@]+)\*?\s*\{|\\([A-Za-z@]+)\*?|\\(?=[^A-Za-z@\s])|[{}$^_]|[\s~]+|[^]/gu;
     // per open group: its context
@@ -2111,6 +2117,13 @@ declare global {
           if (!set.sure) { if (cur.t) next(false); cur.t = set.t; cur.ctx = top().ctx; cur.dim = true; next(false); }
           else { if (cur.t && cur.ctx !== top().ctx) next(false); if (!cur.t) cur.ctx = top().ctx; cur.t += set.t; }
         }
+        continue;
+      }
+      // an `\\item` starts a row of its own as a paragraph does; its `[label]` is set as the label, never as text
+      if (cmd === 'item') {
+        if (cur.t || !out.length) next(false);
+        cur.par = true;
+        ITEM_ARGS.lastIndex = re.lastIndex; ITEM_ARGS.exec(raw); re.lastIndex = ITEM_ARGS.lastIndex;
         continue;
       }
       // `\\\\` (its `*` and `[len]` too) ends the row: the next piece starts the next one (ltspace.dtx `\\@normalcr`)
@@ -2541,7 +2554,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
+  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

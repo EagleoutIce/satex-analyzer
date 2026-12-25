@@ -772,7 +772,8 @@ fn delimited_scan_over_one_of_where_some_texts_hold_the_delimiter() {
 
 // Arms of an undecided conditional that reach the same `\fi` go on as one path (SEMANTICS.md § 14).
 
-const UNKNOWN_DIMS: &str = r"\setbox0\hbox{x}\dimen1=\wd0 \setbox2\hbox{y}\dimen3=\wd2 ";
+const UNKNOWN_DIMS: &str =
+    r"\setbox0\hbox to\pdfnormaldeviate sp{}\dimen1=\wd0 \setbox2\hbox to\pdfnormaldeviate sp{}\dimen3=\wd2 ";
 
 /// Arms that only set data join at their `\fi`: the next undecided test
 /// parts one path in two, not two in four, and the joined register is an

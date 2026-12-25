@@ -1,7 +1,7 @@
 // How a build's pages replace the shown ones while a person types (scenarios/swap.mjs). Every animation frame of the
 // typing is sampled: the pages in view (image, opacity, the build it shows), their layers, the scroll place.
 // What must hold in every frame, whatever the machine's load:
-//   - no page in view without a drawn image, none dimmed (`blank`, `dim`)
+//   - nothing kinds/frames.mjs forbids (a page blank, dimmed or doubled, typed text over text)
 //   - a page never shows an older build after a newer one (`back`)
 //   - the pages do not scroll without a wheel or a key that moves them (`scroll`)
 //   - a layer that showed before the typing and shows after it shows in every frame between (`layers`): its marks may
@@ -18,6 +18,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sleep } from '../lib.mjs';
 import { load, settled, ctx } from '../engine.mjs';
+import { PROBE, judgeFrames } from './frames.mjs';
 
 const J = JSON.stringify;
 
@@ -39,12 +40,11 @@ const SAMPLER = `(() => { if (self.__swap) return; const S = self.__swap = { on:
     if (S.on) {
       const sc = document.querySelector('#play-pdf .pdf-pages'), view = sc?.getBoundingClientRect();
       const pages = !sc ? [] : [...sc.querySelectorAll('.pdf-page')].filter((e) => { const r = e.getBoundingClientRect(); return !e.hidden && r.bottom > view.top + 8 && r.top < view.bottom - 8; }).map((e) => {
-        const img = e.querySelector(':scope > img:not(.pdf-fade)'), layers = {};
+        const img = e.querySelector(':scope > img'), layers = {}, now = self.__frame.page(e);
         for (const o of e.querySelectorAll('.pdf-ov')) { const c = o.classList[1]; if (!c) continue; const l = layers[c] ??= [0, 0, 1]; l[0]++; if (seen(o)) l[1]++; l[2] = Math.min(l[2], +getComputedStyle(o).opacity); }
-        const drawn = !!img && img.complete && img.naturalWidth > 0 && !/^data:image\\/svg/.test(img.currentSrc || img.src);
-        return { n: +e.dataset.page, el: id(e), drawn, op: img ? +getComputedStyle(img).opacity : 0, gen: img?.__build?.gen ?? 0, layers, off: drawn ? offWords(e, img) : [] };
+        return { ...now, el: id(e), gen: img?.__build?.gen ?? 0, layers, off: now.drawn ? offWords(e, img) : [] };
       });
-      S.frames.push({ t: performance.now(), box: id(sc), scroll: sc ? Math.round(sc.scrollTop) : null, count: sc ? sc.querySelectorAll('.pdf-page').length : 0, pages,
+      S.frames.push({ t: performance.now(), over: self.__frame.overlaps(), box: id(sc), scroll: sc ? Math.round(sc.scrollTop) : null, count: sc ? sc.querySelectorAll('.pdf-page').length : 0, pages,
         running: !!document.querySelector('#play-pdf.pdf-running'), echo: document.querySelectorAll('.pdf-echo').length });
     }
     requestAnimationFrame(tick);
@@ -56,8 +56,7 @@ const SAMPLER = `(() => { if (self.__swap) return; const S = self.__swap = { on:
 export function judge(frames, sc) {
   const fails = [], hit = (what, list, show) => { if (list.length) fails.push(`${what} in ${list.length} of ${frames.length} frames (first at ${Math.round(list[0].t - frames[0].t)} ms: ${J(show(list[0])).slice(0, 220)})`); };
   hit('no pages', frames.filter((f) => !f.pages.length), (f) => ({ count: f.count }));
-  hit('a page in view not drawn', frames.filter((f) => f.pages.some((p) => !p.drawn)), (f) => f.pages.filter((p) => !p.drawn).map((p) => p.n));
-  hit('a page in view dimmed', frames.filter((f) => f.pages.some((p) => p.drawn && p.op < 0.99)), (f) => f.pages.filter((p) => p.op < 0.99).map((p) => [p.n, p.op]));
+  fails.push(...judgeFrames(frames));
   // per page the build shown never goes back
   const last = new Map(), back = [];
   for (const f of frames) for (const p of f.pages) { if (p.gen < (last.get(p.n) ?? 0)) back.push({ t: f.t, n: p.n, from: last.get(p.n), to: p.gen }); else last.set(p.n, p.gen); }
@@ -106,6 +105,7 @@ export async function swap(p, sc) {
   }
   // a page scrolled to after the caret is placed (the pages follow the editor's cursor when it moves)
   if (sc.scrollTo) { await p.eval(`document.querySelector('#play-pdf .pdf-page[data-page="${sc.scrollTo}"]').scrollIntoView({ block: 'start' })`); await sleep(800); }
+  await p.eval(PROBE);
   await p.eval(SAMPLER);
   const gen0 = await p.eval(`Math.max(0, ...[...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.__build?.gen ?? 0))`);
   const dump = process.env.E2E_DUMPFRAMES ? join(ctx.out, `${sc.name}-frames`) : null;
