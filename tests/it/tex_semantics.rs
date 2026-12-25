@@ -1852,6 +1852,18 @@ const RULES: &[Rule] = &[
         "",
     ),
     Rule("letterspaced name", PdfTeX, r"\font\f=cmr10 \letterspacefont\g\f 2000 \edef\R{\fontname\g}", "cmr10+1000ls"),
+    Rule(
+        "letterspaced name while scanned",
+        PdfTeX,
+        r"\font\f=cmr10 \letterspacefont\g=\f\ifdefined\g\def\R{T}\else\def\R{F}\fi",
+        "T",
+    ),
+    Rule(
+        "no axis of a font file",
+        XeTeX,
+        r#"\font\f="[lmroman10-regular.otf]" \edef\R{\the\XeTeXvariation\f 1 X}"#,
+        "01X",
+    ),
     Rule("copied font", PdfTeX, r"\font\f=cmr10 \pdfcopyfont\h\f \h\edef\R{\fontname\the\pdfcopyfont}", "cmr10"),
     // A `\valign`'s rows are restricted horizontal, leaders without glue are dropped, a formula ends in a math node, a
     // row follows its interline glue (tex.web § 799).

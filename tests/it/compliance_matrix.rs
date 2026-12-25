@@ -463,7 +463,8 @@ fn line(case: &Case, i: usize, written: bool) -> String {
 
 /// `\noindent\par` sets TeX's error count back (tex.web § 1096), or a hundred errors end the run (§ 82).
 fn guard(i: usize) -> String {
-    let count = r"\setbox254=\vbox{\noindent\par}\edef\zc{\ifvmode V\else H\fi}";
+    // A hook a case set globally runs when the next case's box opens, before its reset.
+    let count = r"\global\everyvbox={}\global\everyhbox={}\global\everypar={}\global\everymath={}\setbox254=\vbox{\noindent\par}\edef\zc{\ifvmode V\else H\fi}";
     format!(r"{count}\immediate\write9{{Q{i}g:\the\currentgrouplevel,\the\currentiflevel,\zc}}")
 }
 

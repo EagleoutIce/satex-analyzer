@@ -965,6 +965,13 @@ impl Machine<'_> {
         use crate::engine::builtins::XeQuery as Q;
         let (has_font, numbers, name) = query.operands();
         let font = if has_font { self.scan_font_ident()? } else { self.current_font()? };
+        // xetex.web § 1457: the variation queries scan their axis for an AAT font only, which no font file
+        // named `[...]` is, and are 0 else.
+        if matches!(query, Q::Variation | Q::VariationMin | Q::VariationMax | Q::VariationDefault)
+            && self.font_name(font).is_some_and(|name| name.contains('['))
+        {
+            return Some(Value::Int(0));
+        }
         if self.font_native(font) == Some(false) {
             let mut range = || self.font_metrics(font).map_or((1, 0), |m| m.char_range());
             return Some(match query {
@@ -2966,6 +2973,12 @@ impl Machine<'_> {
             }
             Syntax::CopyFont { amount } => {
                 let Some(name_cs) = self.read_r_token() else { return };
+                // pdftex.web `new_letterspaced_font`: the name is the null font while its operands are scanned.
+                if amount {
+                    let prefixes = self.prefixes;
+                    self.define(name_cs, Meaning::Primitive(Primitive::FontIdent(0)), by, DefMode::Declare, span);
+                    self.prefixes = prefixes;
+                }
                 self.scan_optional_equals();
                 let font = self.scan_font_ident();
                 // pdftex.web `letter_space_font`: the amount is kept within a thousandth's thousand.
