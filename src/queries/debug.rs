@@ -223,7 +223,10 @@ pub fn compact(rows: &[Record], file: &str, source: &str, shown: impl Fn(&Record
         ) {
             continue;
         }
-        let call = if r.text("step") == "expand" { name.to_string() } else { written(r) };
+        let call = match r.text("step") {
+            "expand" | "undefined" => name.to_string(),
+            _ => written(r),
+        };
         let at = format!("l.{} {call}", r.field("line").unwrap_or(&Json::Null));
         let then = match (r.text("step"), r.field("detail").and_then(Json::as_str)) {
             ("condition", Some("undecided")) => "undecided".to_string(),
