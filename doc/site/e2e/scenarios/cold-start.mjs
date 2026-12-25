@@ -1,6 +1,7 @@
-// The first visit (kinds/cold.mjs): a fresh browser reaches the default example's findings within `ms`.
+// The first visit (kinds/cold.mjs): a fresh browser shows the default example at once and has run it within `ms`.
 export default [
-  { kind: 'cold', name: 'cold-first-findings', ms: 10000, still: 15000 },
+  { kind: 'cold', name: 'cold-first-findings', text: 300, view: 1000, ms: 2000, still: 15000 },
+  { kind: 'cold', name: 'cold-first-key', early: '%early ', text: 300, ms: 2000, still: 15000 },
   { kind: 'start', name: 'start-document', file: 'chapter.tex', edit: ['node distance=2.4', '7'], ms: 1000 },
   // every example opened, then built by the browser's pdfTeX (compile server blocked): no request leaves the site
   { kind: 'offline', name: 'examples-offline', ms: 300000,

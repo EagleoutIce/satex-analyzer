@@ -106,16 +106,16 @@ const part = (head) => {
   return /[;}]$/.test(line) ? line : `${page.slice(at, page.indexOf(`\n${indent}}`, at))}\n}`;
 };
 
-// Pins stored findings standing for another text, root, kernel or setting than their own.
-test('stored findings are shown for exactly the start document as shipped', () => {
+// Pins stored findings and typeset rows standing for another text, root, kernel or setting than their own.
+test('the stored view is shown for exactly the start document as shipped', () => {
   const texts = { 'a.tex': 'one', 'b.tex': 'two' }, findings = { 'b.tex': [{ code: 'x' }] };
   const shows = (state, flags = [], ex = 'a.tex') => {
     const shown = [], s = { root: 'a.tex', kernel: 0, files: ['a.tex', 'b.tex'], texts: { ...texts }, ...state };
-    new Function('state', 'manifest', 'configFlags', 'shippedList', 'path', 'showProvisional', 'ex', `${part('function shippedFindings(ex)')}\nshippedFindings(ex);`)(
-      s, { sample: 'a.tex', texts, findings }, () => flags, () => ['a.tex', 'b.tex'], (n) => `/w/${n}`, (p) => shown.push(p.uri), ex);
+    new Function('state', 'manifest', 'configFlags', 'shippedList', 'path', 'showProvisional', 'typesetShow', 'uri', 'ex', `${part('function shippedView(ex)')}\nshippedView(ex);`)(
+      s, { sample: 'a.tex', texts, findings, rows: [] }, () => flags, () => ['a.tex', 'b.tex'], (n) => `/w/${n}`, (p) => shown.push(p.uri), () => shown.push('rows'), () => 'u', ex);
     return shown;
   };
-  assert.deepEqual(shows({}), ['file:///w/b.tex']);
+  assert.deepEqual(shows({}), ['file:///w/b.tex', 'rows']);
   for (const [state, ...more] of [[{ texts: { ...texts, 'b.tex': 'two ' } }], [{ root: 'b.tex' }], [{ kernel: 1 }], [{ files: ['a.tex'] }], [{}, ['--set', 'engine=luatex']], [{}, [], 'c.tex']])
     assert.deepEqual(shows(state, ...more), [], JSON.stringify([state, ...more]));
 });

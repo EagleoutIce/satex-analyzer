@@ -94,18 +94,19 @@ async function runner(url) {
   ctx.cdp = b.cdp; ctx.url = url;
   let p;
   b.cdp.on('Page.javascriptDialogOpening', () => p?.s('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}));
-  const load = async (watch) => {
+  const load = async (watch, kind) => {
     // a fresh browser context per scenario: no state (caret, cache, edited files, a stopped server) leaks between them
     watch(p = await page(b.cdp, url, OUT));
     ctx.opened = watch;
-    if (!await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
+    // a first visit is measured from before the playground's start
+    if (kind !== 'cold' && !await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
   };
   const run = async (sc, round) => {
     const t0 = Date.now();
     let r;
     reseed();
     try {
-      r = await guarded(async (watch) => { await load(watch); return RUN[sc.kind ?? 'type'](p, sc); }, { limit: LIMIT, stops: sc.kind === 'crash' });
+      r = await guarded(async (watch) => { await load(watch, sc.kind); return RUN[sc.kind ?? 'type'](p, sc); }, { limit: LIMIT, stops: sc.kind === 'crash' });
     } catch (e) {
       r = { name: sc.name, fails: [`error: ${String(e?.message ?? e).slice(0, 300)}`], perf: [], info: {} };
       r.hung = !!e?.hung;

@@ -180,6 +180,11 @@ check(`${sampled.length} of ${offered.length} packages on demand resolve`, offer
     check(`${n}'s stored findings are its first run's`, own && a.join() === b.join(), `${a.length}; only stored: ${a.filter((x) => !b.includes(x))}; only found: ${b.filter((x) => !a.includes(x))}`);
   }
   check('the start document has stored findings', Object.values(manifest.findings).flat().length > 0);
+  check('the start document has stored typeset rows', manifest.rows?.length > 0);
+  // the build's caches made without the calls' arguments served no run of the page: every package was read again
+  const caches = (await say('satex/caches', { textDocument: { uri: `file://${dir}/${manifest.sample}` } }, 2)).find((m) => m.id === 2)?.result ?? [];
+  const stale = caches.filter((l) => l.includes('root differs: arguments'));
+  check('the shipped caches serve the first run', caches.length > 0 && !stale.length, stale.slice(0, 3).join('; '));
 }
 
 // The language server: a finding for hello.tex, a completion, a hover.

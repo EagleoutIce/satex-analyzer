@@ -1,13 +1,28 @@
 // A first visit: a fresh browser context (no IndexedDB, no kept bundles) to the first findings of the default
 // example. The site ships the kernel's caches (build.py `kernel_caches`): a visit that builds the kernel itself
 // (minutes) is a failure, and while any cache builds the status line's share moves (src/util/progress.rs `share`).
-// Scenario fields: `ms`, the bound to the first findings (perf); `still`, the longest a kernel build's share may stand.
+// The stored view (build.py `first_view`) shows before the engine is up: the source, the findings, the typeset text.
+// Scenario fields: `text`, `view` and `ms`, the bounds to the source, to the stored findings and typeset text, and to
+// the run of the text as it is (perf); `still`, the longest a kernel build's share may stand. `early`: typed as soon
+// as the source shows, before the editor and the engine are there: it must stay, and `ms` bounds its findings.
 import { sleep } from '../lib.mjs';
 
 export async function cold(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const seen = new Set(), shares = [];
   let h = null, at = 0, still = 0;
+  // since the navigation, as the page counts it
+  // (asked while the navigation replaces the document, a question fails: asked again)
+  const when = async (e) => {
+    for (let k = 0; k < 100; k++, await sleep(20)) try { return await p.until(e, sc.limit ?? 600000) ? await p.eval('Math.round(performance.now())') : null; } catch {}
+    return null;
+  };
+  const text = await when(`document.querySelector('#play-source')?.value || document.querySelector('.cm-line')?.textContent`);
+  let view = null;
+  if (sc.early) {
+    await p.eval(`(document.querySelector('#play-source') ?? document.querySelector('.cm-content')).focus()`);
+    await p.drv.type(sc.early, () => 0);
+  } else view = await when(`document.querySelector('#play-list li') && document.querySelector('#typeset-body p.ts')`);
   for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await sleep(200)) {
     h = await p.eval('self.satexHealth?.() ?? null').catch(() => null);
     if (!h) continue;
@@ -17,18 +32,21 @@ export async function cold(p, sc) {
       if (+pct !== shares.at(-1)) { shares.push(+pct); at = Date.now(); }
       still = Math.max(still, Date.now() - at);
     }
-    if (h.shown !== null && !h.busy && !h.running && !h.boot) break;
+    if (h.shown !== null && h.shown >= h.version && !h.busy && !h.running && !h.due && !h.boot) break;
   }
   const ms = Date.now() - p.t0;
-  Object.assign(res.info, { ms, steps: [...seen], shares, still });
+  Object.assign(res.info, { text, view, ms, steps: [...seen], shares, still });
+  if (sc.early && !h?.text?.includes(sc.early)) res.fails.push(`what was typed before the editor was there is lost (${sc.early})`);
+  if (text > sc.text) res.perf.push(`the source shows after ${text} ms > ${sc.text} ms`);
+  if (view > sc.view) res.perf.push(`the stored findings and typeset text show after ${view} ms > ${sc.view} ms`);
   if (h?.shown == null) res.fails.push(`no findings within ${(sc.limit ?? 600000) / 1000} s (${h?.status})`);
   if (seen.has('kernel cache')) res.fails.push(`the kernel cache was built in the browser (${[...seen].join(', ')}): the site's own did not load`);
   if (still > sc.still) res.fails.push(`the kernel build's share stood still for ${(still / 1000).toFixed(1)} s (${shares.join(' → ')} %)`);
-  if (ms > sc.ms) res.perf.push(`first findings after ${(ms / 1000).toFixed(1)} s > ${sc.ms / 1000} s`);
+  if (ms > sc.ms) res.perf.push(`the run's findings after ${(ms / 1000).toFixed(1)} s > ${sc.ms / 1000} s`);
   return res;
 }
 
-/** `start`: what a visit shows at once is the start document's own (build.py `first_findings`, `first_answer`), and an
+/** `start`: what a visit shows at once is the start document's own (build.py `first_view`, `first_answer`), and an
  * edit of its picture is a build of one pass over the kept format. The compile server is blocked, as on the static site.
  * Fields: `file` and `edit` (`[from, to]`), the change; `ms` (perf), last key to new page. */
 export async function start(p, sc) {

@@ -1211,7 +1211,7 @@
   }
   /** The package of `i`, a name of `satex/names` with `load`, loaded in the text: the server says where the load goes, `moved`
    * how much longer the text got above. A question dropped for a newer text is asked again. */
-  function loadLater(i, place, moved = () => {}, tries = 40) {
+  function loadLater(i, place, moved = (/** @type {number} */ _by) => {}, tries = 40) {
     if (!i.data?.load || i.additionalTextEdits?.length) return;
     const file = uri();
     lsp('completionItem/resolve', { label: i.label, data: { fill: true, uri: file, package: i.data.package, load: true } }).catch(() => null).then((r) => place.turn(() => {
@@ -6575,11 +6575,12 @@
   };
   tabs.ondblclick = (e) => { const n = e.target.closest('button')?.dataset.name; if (n && !(n in state.ro)) renameFile(n); };
 
-  /** The start document's findings as the site's build stored them, until the first run's replace them: only of exactly
-   * the texts, root, kernel and settings they were made with. */
-  function shippedFindings(ex) {
+  /** The start document's findings and typeset rows as the site's build stored them, until the first run's replace
+   * them: only of exactly the texts, root, kernel and settings they were made with (the build's own satex made them). */
+  function shippedView(ex) {
     if (ex !== manifest.sample || state.root !== ex || state.kernel || configFlags().length || state.files.join('\n') !== shippedList(ex).join('\n') || state.files.some((n) => state.texts[n] !== manifest.texts[n])) return;
     for (const [n, ds] of Object.entries(manifest.findings ?? {})) showProvisional({ uri: `file://${path(n)}`, version: null, diagnostics: structuredClone(ds), stored: true });
+    if (manifest.rows) typesetShow(uri(), null, structuredClone(manifest.rows));
   }
   /** An example in place of the project: its files (as last edited), its root, its command. */
   async function example(ex, { file = ex, list = null, root = null, command = null } = {}) {
@@ -6603,7 +6604,7 @@
     redraw();
     // the text is there to read and type in: the start goes on in the status line
     bootClose();
-    shippedFindings(ex);
+    shippedView(ex);
     if (!await restart() || state.example !== ex) return; // another example was picked meanwhile: its own switch goes on
     args.value = command ?? commandOf(ex);
     outBox.hidden = true;
@@ -17012,7 +17013,7 @@
     else if (link && await openLink(link, hash)) {}
     else if (upload) await project(Object.fromEntries(Object.entries(upload.texts).map(([n, t]) => [n, encode(t)])), 'Your project, kept in this browser', upload.root, undefined, upload.id);
     else await example(ex, { file: shared.has(hash) ? hash : ex, ...typed && { file: manifest.sample } });
-    if (early?.focus && state.file === manifest.sample) { editor.select(early.caret); editor.refocus(); }
+    if (early?.focus && state.file === manifest.sample) { editor.select([early.caret[0], early.caret[1]]); editor.refocus(); }
     if (typed) keepDrafts();
     const opening = hash.match(/^open=(.+):(\d+)$/);
     if (opening) await openPlace(opening[1], { line: Number(opening[2]) - 1, character: 0 });

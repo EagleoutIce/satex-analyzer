@@ -1816,9 +1816,10 @@ def first_answer(satex, out, work, project):
             "outputs": [[n, len(d)] for n, d in wrote.items()], "at": emit(out, "play/first.bin.gz", gz(b"".join(wrote.values())))}
 
 
-def first_findings(satex, work, project):
-    """The start document's findings, which the page shows until its own first run ends: what the language server
-    publishes of exactly the shipped texts, under the page's settings, with the caches the page starts with."""
+def first_view(satex, work, project):
+    """The start document's findings and typeset rows, which the page shows until its own first run ends: what the
+    language server answers of exactly the shipped texts, under the page's settings, with the caches the page starts
+    with."""
     kernel, _, flags = KERNELS[0]
     files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]}
     def asked():
@@ -1840,7 +1841,7 @@ def first_findings(satex, work, project):
             while (line := server.stdout.readline().strip()):
                 size = int(line.split(b":")[1]) if line.lower().startswith(b"content-length") else size
             return json.loads(server.stdout.read(size)) if size else None
-        found = {}
+        found, rows = {}, None
         try:
             send("initialize", {"processId": None, "rootUri": at.as_uri(), "capabilities": {}}, id=1)
             send("initialized", {})
@@ -1850,13 +1851,18 @@ def first_findings(satex, work, project):
             while set(found) != set(sources) and (m := heard()):
                 if m.get("method") == "textDocument/publishDiagnostics":
                     found[m["params"]["uri"].removeprefix(f"{at.as_uri()}/")] = m["params"]["diagnostics"]
+            send("satex/typeset", {"textDocument": {"uri": (at / SAMPLE).as_uri()}}, id=2)
+            while (m := heard()) and (m.get("id") != 2 or "method" in m):
+                pass
+            rows = m and m.get("result")
         finally:
             server.kill()
             server.wait()
         shutil.rmtree(at, ignore_errors=True)
         here = f"/work/ex/{Path(SAMPLE).stem}"
-        return json.loads(json.dumps(found).replace(str(at), here)) if set(found) == set(sources) else {}
-    return memo(work, "first-findings", [files, inspect.getsource(first_findings)], asked, key=BINARY)
+        whole = set(found) == set(sources)
+        return json.loads(json.dumps({"findings": found if whole else {}, "rows": rows if whole else None}).replace(str(at), here))
+    return memo(work, "first-view", [files, inspect.getsource(first_view)], asked, key=BINARY)
 
 
 def sample_texts(project, samples):
@@ -2007,7 +2013,7 @@ def playground(satex, wasm, work, out):
         "wasm": emit_local(out, "play/satex.wasm", wasm_bytes), "wasmSize": len(wasm_bytes),
         "kernels": kernels, "packages": extra, "seeds": seeds(satex, work, project, packages), "preload": first_download(), "unavailable": UNAVAILABLE, "queries": queries, "queryAbout": query_about, "filtered": filtered, "rules": rules,
         "tex": browser_tex(satex, out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
-        "completion": completion, "samples": samples, "sample": SAMPLE, "texts": sample_texts(project, samples), "findings": first_findings(satex, work, project), "root": "../",
+        "completion": completion, "samples": samples, "sample": SAMPLE, "texts": sample_texts(project, samples), **first_view(satex, work, project), "root": "../",
         "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": projects(), "plugins": plugins(), "typePlugins": tiles,
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
