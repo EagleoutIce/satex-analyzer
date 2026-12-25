@@ -723,6 +723,11 @@ def probe_doc(probes, name):
     return doc
 
 
+# The page's server keeps each call's arguments (completion reads them). A cache recorded without them serves no
+# such run: the browser then read every package of the sample again (~8 s).
+AS_SERVER = ["--set", "record_arguments=true"]
+
+
 # Kernels: the sample's files and the cache entries of running it. A kernel's
 # cache directory stays from the last build: satex rebuilds what this binary cannot use, and
 # `cache export` writes only the valid entries.
@@ -732,7 +737,7 @@ def kernel_caches(satex, work, project, kernel, flags):
     shared, alone = work / f"cache-{kernel}", work / f"cache-{kernel}-sample"
     archive = work / f"satex-cache-{kernel}.bin"
     stamp = archive.with_suffix(".key")
-    want = f"{KEY} {digest(json.dumps([SAMPLE, *((project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]])]).encode())}"
+    want = f"{KEY} {digest(json.dumps([SAMPLE, *((project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]), *AS_SERVER]).encode())}"
     built = stamp.read_text() if stamp.is_file() else None
     if archive.is_file() and built == want:
         return archive
@@ -748,7 +753,7 @@ def kernel_caches(satex, work, project, kernel, flags):
     for f in shared.glob(own + "*"):
         shutil.copy2(f, alone / f.name)
     kenv = dict(os.environ, SATEX_CACHE=str(alone))
-    proc([str(satex), *flags, "lint", "-f", SAMPLE], cwd=project, env=kenv, capture_output=True, check=False)
+    proc([str(satex), *flags, *AS_SERVER, "lint", "-f", SAMPLE], cwd=project, env=kenv, capture_output=True, check=False)
     # another kernel's format the sample's run built (XeTeX's, ~25 MB) is no part of this one's first download
     for f in alone.glob("format-*"):
         if not f.name.startswith(own):
@@ -899,7 +904,7 @@ def bundle(satex, work):
         """One cache archive per package or class held by the entries running every example made,
         from a copy of the kernel's caches (`satex cache export --only`)."""
         # the runs of every example: a --fast build ships no package caches (the page makes them)
-        return memo(work, f"fresh-{kernel}", [kernel, flags, tree_digest(project), first_download()], lambda: fresh_run(kernel, flags),
+        return memo(work, f"fresh-{kernel}", [kernel, flags, tree_digest(project), first_download(), AS_SERVER], lambda: fresh_run(kernel, flags),
                     key=KEY, later={}, reuse=False)
 
     def fresh_run(kernel, flags):
@@ -915,7 +920,7 @@ def bundle(satex, work):
         first = [probe_doc(probes, n) for n in installed(first_download()) if kernel != "plain" and not n.endswith(".cls")]
         # all kernels' runs share the JOBS slots (proc), so a kernel done early leaves no core idle
         with concurrent.futures.ThreadPoolExecutor(JOBS) as inner:
-            list(inner.map(lambda job: proc([str(satex), *flags, "lint", "-f", job[1].name], cwd=job[0], env=penv,
+            list(inner.map(lambda job: proc([str(satex), *flags, *AS_SERVER, "lint", "-f", job[1].name], cwd=job[0], env=penv,
                                             capture_output=True, check=False), [(project, d) for d in docs if runs_on(kernel, d)] + [(probes, d) for d in first]))
         out = work / f"export-{kernel}.bin"
         held = set(json.loads(run(str(satex), "--format", "json", "cache", "export", str(out), env=penv))["holds"].values())

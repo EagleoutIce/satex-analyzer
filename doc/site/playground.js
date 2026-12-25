@@ -2326,6 +2326,7 @@
     area.addEventListener('input', changed);
     const pos = () => { const before = area.value.slice(0, area.selectionStart).split('\n'); return { line: before.length - 1, character: before.at(-1).length }; };
     return {
+      area,
       prefs: () => { area.style.fontSize = `${play.font_size}px`; area.style.fontFamily = play.font; area.wrap = play.wrap ? 'soft' : 'off'; },
       text: () => area.value, set: (t, readOnly = false) => { area.value = t; area.readOnly = readOnly; changed(); }, diagnostics: () => {},
       apply: (edits) => { area.value = edited(area.value, edits); changed(); },
@@ -16991,12 +16992,17 @@
     kernelBox.value = String(state.kernel);
     try {
       editor = await codemirror($('play-editor'), '');
-      $('play-source').remove();
     } catch (e) {
       console.warn('CodeMirror did not load, the editor is a textarea', e);
       editor = textarea($('play-source'));
       editor.prefs();
     }
+    // the page's own textarea (play.html): what was typed there before the editor came is the sample's text, the
+    // caret where it was left
+    const area = $('play-source'), early = 'sample' in area.dataset ? { text: area.value, caret: [area.selectionStart, area.selectionEnd], focus: document.activeElement === area } : null;
+    const typed = !!early && early.text !== sampleTexts[manifest.sample];
+    if (typed) state.texts[manifest.sample] = early.text;
+    if (area !== editor.area) area.remove();
     button.textContent = 'Run';
     button.disabled = false;
     if (setting) cfgFromLink(setting);
@@ -17005,7 +17011,9 @@
     if (local_) await openLocal(local_);
     else if (link && await openLink(link, hash)) {}
     else if (upload) await project(Object.fromEntries(Object.entries(upload.texts).map(([n, t]) => [n, encode(t)])), 'Your project, kept in this browser', upload.root, undefined, upload.id);
-    else await example(ex, { file: shared.has(hash) ? hash : ex });
+    else await example(ex, { file: shared.has(hash) ? hash : ex, ...typed && { file: manifest.sample } });
+    if (early?.focus && state.file === manifest.sample) { editor.select(early.caret); editor.refocus(); }
+    if (typed) keepDrafts();
     const opening = hash.match(/^open=(.+):(\d+)$/);
     if (opening) await openPlace(opening[1], { line: Number(opening[2]) - 1, character: 0 });
     offlineSetup();

@@ -202,6 +202,15 @@
 <div id="play-toast" class="toast" role="status"></div>
 <div id="play-drop" class="drop" hidden>Drop files, a folder or a .zip</div>
 <script id="satex-play" type="application/json">{{manifest}}</script>
+<script>
+// The sample's text at once, before any script below loads: the editor takes over what is typed here (playground.js).
+// Anything else to be shown (a link, kept edits, a project) waits for the editor, nothing typed meanwhile.
+{ const m = JSON.parse(document.getElementById('satex-play').textContent), area = document.getElementById('play-source');
+  let kept = null; try { kept = JSON.parse(localStorage.getItem('satex-drafts')); } catch {}
+  if (!m.local && ['', '#', '#' + m.sample].includes(location.hash) && !kept?.upload && !(m.sample in (kept?.texts ?? {}))) {
+    area.value = m.texts[m.sample]; area.setSelectionRange(0, 0); area.dataset.sample = '';
+  } else area.readOnly = true; }
+</script>
 <script src="{{root}}{{strokesjs}}" defer></script>
 <script src="{{root}}{{drawjs}}" defer></script>
 <script src="{{root}}{{lengthsjs}}" defer></script>
