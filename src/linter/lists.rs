@@ -268,13 +268,11 @@ fn numbered(report: &mut Report) {
         for (_, start, end) in &labels {
             let after = text.offset(*end).map_or("", |at| &text.body()[at..]);
             bracketed |= after.trim_start().starts_with('[');
-            let tight = text.slice(*end, Pos::new(end.line, end.col + 1)).is_some_and(|c| !c.trim().is_empty());
-            edits.push(Edit {
-                path: path.clone(),
-                start: *start,
-                end: *end,
-                replacement: if tight { " " } else { "" }.into(),
-            });
+            // one space behind `\item`, whatever stood behind the label: `\ignorespaces` skipped that
+            let rest = after.trim_start_matches([' ', '\t']);
+            let gap = if rest.is_empty() || rest.starts_with(['\n', '\r']) { "" } else { " " };
+            let end = Pos::new(end.line, end.col + after.len() - rest.len());
+            edits.push(Edit { path: path.clone(), start: *start, end, replacement: gap.into() });
         }
         let mut applicability = Applicability::Safe;
         let mut edits = Some(edits);

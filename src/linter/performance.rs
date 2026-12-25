@@ -569,13 +569,17 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
     for expansion in &analysis.facts.expansions {
         let span = expansion.span;
         let Some(&at) = raised.get(&span) else { continue };
-        if at.file != begin.file || at.before(begin.line, begin.col) || !seen.insert(at) {
+        if at.file != begin.file || at.before(begin.line, begin.col) {
             continue;
         }
         if index.load_spans().contains(&span) || !requests(expansion.name) {
             continue;
         }
         let Some((options, names)) = edits.load_request(span) else { continue };
+        // once per error: the call of a document macro and the request in its body both lead there
+        if !seen.insert(at) {
+            continue;
+        }
         for name in names {
             out.push(crate::analysis::facts::Load {
                 name,

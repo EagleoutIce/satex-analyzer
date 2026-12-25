@@ -3062,9 +3062,11 @@ fn an_eps_image_converted_through_the_shell_has_its_bounding_box() {
                 &["-no-shell-escape"],
             );
             assert_eq!(body(&analysis, "scaled"), want, "a draft box, as pdflatex makes");
-            // TeX Live 2022's graphics stops at "File `./logo' not found", the missing graphic.
-            let errs = raised(&analysis).contains(&"error".to_string());
-            assert!(errs || codes(&analysis).contains(&"missing-graphic".to_string()), "{mode:?}");
+            // The image's line is an error: pdftex.def's own (`raised-error`), or `shell-escape`, which takes it over
+            // as its cause. TeX Live 2022's graphics stops at "File `./logo' not found", the missing graphic.
+            let found = satex::linter::lint(&analysis);
+            let errs = found.iter().any(|f| f["severity"] == "error" && f["line"] == 3);
+            assert!(errs || codes(&analysis).contains(&"missing-graphic".to_string()), "{mode:?}: {found:?}");
             continue;
         }
         assert_eq!(body(&analysis, "nat"), "286.06805pt,81.30354pt", "{mode:?}");
