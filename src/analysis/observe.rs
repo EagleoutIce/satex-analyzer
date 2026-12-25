@@ -1138,7 +1138,7 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         // elsewhere (`\def\@currentlabel{H1}`) is no number of `\@currentcounter`.
         let set_in = |name: &str| {
             let slot = m.out.interner.lookup(name).and_then(|s| m.env.slot(s))?;
-            let files = slot.defs.iter().map(|d| m.out.graph.vertex(*d).map(|v| v.span.file));
+            let files = slot.defs.iter().map(|d| m.out.graph.vertex(d.site).map(|v| v.span.file));
             files.reduce(|a, b| if a == b { a } else { None }).flatten()
         };
         let made = set_in("@currentlabel").is_some_and(|file| set_in("@currentcounter") == Some(file));
@@ -1330,6 +1330,22 @@ fn shape(shapes: &mut Vec<Shape>, prefix: &str, suffix: &str) -> usize {
             shapes.len() - 1
         }
     }
+}
+
+/// Whether some macro cites keys of the shape `prefix⟨key⟩`: one that writes a line and spells the prefix, as `\\@citex`
+/// writes `\\citation{k}` and reads `\\b@k`. It tells a `\\bibitem` from a `\\label` where the document cites nothing.
+fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
+    let prefix: Vec<char> = prefix.chars().collect();
+    let char_of = |t: &Token| match t.tok {
+        Tok::Chr(c, _) => Some(c),
+        _ => None,
+    };
+    let spells = |body: &[Token]| {
+        body.split(|t| char_of(t).is_none_or(|c| "{}".contains(c)))
+            .any(|word| word.iter().filter_map(char_of).eq(prefix.iter().copied()))
+    };
+    let write = |s: Sym| m.env.peek(s.0).is_some_and(|b| b.meaning.prim() == Some(Primitive::Write));
+    m.env.macros().any(|(_, body)| spells(body) && body.iter().any(|t| t.cs().is_some_and(write)))
 }
 
 /// Gives a key read back from a file the run wrote to the call that wrote it there: a margin
@@ -1563,6 +1579,21 @@ pub fn relate(m: &mut Machine) {
     };
     declared.retain(|d| !state(d.0));
     named.retain(|n| !state(n.0));
+    // A shape the document declares and never uses: its macros tell what uses it.
+    let heads: crate::fixed::HashSet<&str> = shapes.iter().filter_map(|s| s.2.as_deref()).collect();
+    let used: crate::fixed::HashSet<&str> =
+        reads.iter().filter(|r| !heads.contains(m.name(r.call))).map(|r| m.name(r.name)).collect();
+    let cited: Vec<usize> = (0..shapes.len())
+        .filter(|&at| shapes[at].2.is_some() && shapes[at].3.is_none() && !shapes[at].0.is_empty())
+        .filter(|&at| {
+            let (prefix, suffix, ..) = &shapes[at];
+            !declared.iter().any(|d| d.0 == at && used.contains(format!("{prefix}{}{suffix}", d.1).as_str()))
+                && cited_by_macros(m, prefix)
+        })
+        .collect();
+    for at in cited {
+        shapes[at].3 = Some(String::new());
+    }
     let declaring: crate::fixed::HashSet<usize> = declared.iter().map(|d| d.2).collect();
     // Keys document calls declared while they ran: not a name the call
     // read as its own (`\begin{document}` reads `\document`), nor a file
@@ -2565,6 +2596,10 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     let shape = starts.then(|| crate::analysis::facts::Shape {
         width: m.line_shape()[0].known(),
         skips: ["leftskip", "rightskip", "parfillskip"].map(|n| m.glue_parameter(n)),
+        passes: (|| {
+            let emergency = m.dimen_parameter("emergencystretch").known()?;
+            Some([m.int_parameter("pretolerance")?, m.int_parameter("tolerance")?, emergency])
+        })(),
     });
     // what the list holds before the first character: the indent box, or nothing. A space set as a
     // character first (tagging's fake spaces) may stand before the indent box: then not known.

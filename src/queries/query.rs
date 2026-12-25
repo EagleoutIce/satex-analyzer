@@ -2337,13 +2337,19 @@ fn par_start(text: &crate::analysis::facts::Text, (began, end): (u32, u32), reco
         record.insert("just".into(), json!(shape.just()));
         // the lines as broken (§ 815: the parameters at the paragraph's end), else as they would be here
         let broken = text.breaks[..text.breaks.partition_point(|b| b.0 <= end)].last().filter(|b| b.0 > began);
-        let (width, skips) =
-            broken.map_or((shape.width, shape.skips), |(_, p)| (Some(p.width), [p.left, p.right, p.fill].map(Some)));
+        let (width, skips, passes) = broken.map_or((shape.width, shape.skips, shape.passes), |(_, p)| {
+            (Some(p.width), [p.left, p.right, p.fill].map(Some), Some([p.pretolerance, p.tolerance, p.emergency]))
+        });
         if let (Some(width), [Some(left), Some(right), Some(fill)]) = (width, skips) {
             let glue = |g: crate::engine::value::Glue| {
                 json!([pt(g.width), pt(g.stretch.amount), g.stretch.order, pt(g.shrink.amount), g.shrink.order])
             };
-            record.insert("shape".into(), json!({ "broken": broken.is_some(), "width": pt(width), "left": glue(left), "right": glue(right), "fill": glue(fill) }));
+            let mut lines = json!({ "broken": broken.is_some(), "width": pt(width), "left": glue(left), "right": glue(right), "fill": glue(fill) });
+            // `\pretolerance`, `\tolerance`, `\emergencystretch`, where all are known
+            if let Some([pre, tolerance, emergency]) = passes {
+                lines["passes"] = json!([pre, tolerance, pt(emergency)]);
+            }
+            record.insert("shape".into(), lines);
         }
     }
     if let Ok(k) = text.skips.binary_search_by_key(&began, |s| s.0) {

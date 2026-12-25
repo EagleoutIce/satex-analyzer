@@ -45,11 +45,13 @@ export function displaySpace(h: number, d: number, em: number) {
 type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean; tie?: boolean };
 /** The lines a paragraph may take: its right edge, its left margin, the indent and gap of a new paragraph, the rows the
  * page set after the first (each its left edge and its own words, gaps set), whether a row may take words up (`pull`). */
-type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; first?: number };
+type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; passes?: Passes | null; first?: number };
 /** A glue: its width, stretch and its order, shrink and its order (tex.web §150), in bp. */
 type Glue5 = [number, number, number, number, number];
 /** The glue at a paragraph's lines' ends: \leftskip, \rightskip, \parfillskip. */
 type Skips = { left: Glue5; right: Glue5; fill: Glue5 };
+/** The passes TeX breaks a paragraph in: \pretolerance, \tolerance, \emergencystretch (bp). */
+type Passes = { pretolerance: number; tolerance: number; emergency: number };
 /** Rows laid out: each its left edge, its pieces placed (`x`), the page row it takes (`from`: -2 the first, -1 a new
  * one) and a new row's baseline shift from the row before (`dy`); `freed` the page rows whose words all went up. */
 /** A piece of prose as typed (pdfedit.ts `prose`). */
@@ -98,6 +100,7 @@ declare global {
       scan(text: string, from: number, to: number, st: object, out?: { s: number; e: number; t: string }[]): { math: string; groups: [number, string][] };
       start(): object;
       mathAt(text: string, at: number, kind: string, inline?: string): [number, number, string, number];
+      envSpans(text: string, at: number): [number, number][];
       listPar(text: string, at: number): [number, number] | null;
       breaksRow(text: string): boolean;
       callAround(text: string, at: number): { name: string; from: number; open: number; close: number } | null;
@@ -153,8 +156,10 @@ declare global {
       refSet(f: RefFacts, cmd: string, arg: string, labelled: (key: string) => boolean): RefSet;
       auxLabels(aux: string[]): { labels: Map<string, string[]>; bib: Map<string, string[]> };
       hunks(was: string, now: string, max?: number): [number, number, string][] | null;
-      fit(pieces: Piece[], first: number, width: number, tolerance?: number, skips?: Skips): { breaks: number[]; ratios: number[] } | null;
+      fit(pieces: Piece[], first: number, width: number, tolerance?: number, skips?: Skips, emergency?: number, cuts?: boolean): { breaks: number[]; ratios: number[] } | null;
+      lines(pieces: Piece[], first: number, width: number, skips?: Skips, passes?: Passes): { breaks: number[]; ratios: number[] } | null;
       glue(before: string, space: number): { gap: number; st: number; sh: number };
+      rowGlue(ws: [number, number, string][], space: number): { gap: number; st: number; sh: number }[];
       centered(box: [number, number], row: [number, number], growth: number): number;
       centeredAt(text: string, at: number): boolean;
       tokens(text: string, from: number, to: number): Tok[];
@@ -1307,6 +1312,15 @@ declare global {
     }
     return open;
   }
+  /** The bodies of the environments around `at`, innermost first: from after `\\begin{…}` to the `\\end`. */
+  function envSpans(text: string, at: number): [number, number][] {
+    const open: [string, number][] = [], out: [number, number][] = [];
+    for (const m of text.matchAll(/(?<!\\)%[^\n]*|\\(begin|end)\s*\{([^{}]*)\}/g)) {
+      if (m[1] === 'begin') open.push([m[2]!, m.index + m[0].length]);
+      else if (m[1] && open.at(-1)?.[0] === m[2]) { const b = open.pop()![1]; if (b <= at && at <= m.index) out.push([b, m.index]); }
+    }
+    return out;
+  }
   /** A new paragraph's indent and gap at `at`, in the text's size, where a LaTeX list sets them (ltlists `\listparindent`
    * 0; size10.clo `\parsep` 4, 2 and 0 pt by depth), else null: the page's own. */
   function listPar(text: string, at: number): [number, number] | null {
@@ -1537,47 +1551,76 @@ declare global {
    * may give up (TeX's shrink, a third for Computer Modern), the row then set to the edge; with `justify` a row broken
    * for the next ends at the edge as TeX sets it (not the first, whose words before `x0` are the page's). Pure:
    * positions only, in bp. */
-  /** TeX's total-fit line breaking (Knuth and Plass) of one paragraph's `pieces`: a break before a piece with a space
-   * (`gap`, its `st` stretch and `sh` shrink, else half and a third of it, Computer Modern's) or after a hyphen
-   * (`hy`, penalty 50); the first line `first` wide, the rest `width`; each line's badness 100·r³ for its glue's
-   * ratio r, at most `tolerance` (TeX's 200), demerits (10 + badness)² (+ 50² at a hyphen), the last line filled
-   * (`\\parfillskip`). The breaks with least total demerits: the pieces starting each line after the first, and each
-   * line's glue ratio (0 for the last). Null when no break sequence keeps every line within the tolerance.
-   * `skips`: the glue at the lines' ends, inside `first` and `width`: its infinite stretch leaves the spaces natural. */
-  function fit(pieces: Piece[], first: number, width: number, tolerance = 200, skips: Skips = PLAIN): { breaks: number[]; ratios: number[] } | null {
+  /** TeX's passes over a paragraph with LaTeX's parameters (ltplain.dtx) where the run tells none. */
+  const PASSES: Passes = { pretolerance: 100, tolerance: 200, emergency: 0 };
+  /** TeX's badness of a line whose glue takes ratio `r`: a whole number (tex.web §108), so lines hardly shrunk tie. */
+  const badness = (r: number) => { const t = Math.trunc(297 * Math.abs(r)); return t > 1290 ? 10000 : Math.floor((t ** 3 + 0x20000) / 0x40000); };
+  /** One pass of TeX's total-fit line breaking (Knuth and Plass, tex.web §§ 829-890) over one paragraph's `pieces`: a
+   * break before a piece with a space (`gap`, its `st` stretch and `sh` shrink, else half and a third of it, Computer
+   * Modern's) or after a hyphen (`hy`, penalty 50; `hw` the hyphen's width where TeX puts one); the first line `first`
+   * wide, the rest `width`, each with badness at most `tolerance`. The breaks with least total demerits: (10 + badness)²,
+   * a penalty's square, 10000 where two lines' tightness differ by more than a class or both end in hyphens, 5000 for a
+   * hyphen before the last line. The answer: the pieces starting each line after the first, and each line's glue ratio
+   * (0 for the last). Null when no break sequence keeps every line within the tolerance.
+   * `skips`: the glue at the lines' ends, inside `first` and `width`: its infinite stretch leaves the spaces natural.
+   * `emergency`: stretch every line has besides (\emergencystretch), no part of its spaces' own. `cuts` false: no break
+   * at a hyphenation point (TeX's first pass), only at hyphens written. `over`: TeX's last pass, which leaves a line
+   * overfull where no other way is left (§854), so it always answers. None before the caret's empty word: TeX drops
+   * a paragraph's last space (§816). */
+  function fit(pieces: Piece[], first: number, width: number, tolerance = 200, skips: Skips = PLAIN, emergency = 0, cuts = true, over = false): { breaks: number[]; ratios: number[] } | null {
     const n = pieces.length, st = (q: Piece) => q.st ?? q.gap / 2, sh = (q: Piece) => q.sh ?? q.gap / 3;
     // prefix sums of widths, stretch and shrink, the glue before piece j counted from j on
     const W = [0], S = [0], H = [0];
-    pieces.forEach((q, j) => { W.push(W[j]! + q.n + (j ? q.gap : 0)); S.push(S[j]! + (j ? st(q) : 0)); H.push(H[j]! + (j ? sh(q) : 0)); });
-    const can = (j: number) => j > 0 && (pieces[j]!.gap > 0 && !pieces[j]!.mg && !pieces[j]!.tie || !!pieces[j - 1]!.hy || pieces[j - 1]!.pen != null);
-    // best[j]: least demerits of lines covering pieces 0..j-1 with a break before j (j = n: the end)
+    // (the space at the paragraph's end goes, § 816: what stands after the last ink is the caret's empty word)
+    const text = pieces.findLastIndex((q) => q.n > 0);
+    pieces.forEach((q, j) => { if (j > text) { W.push(W[j]!); S.push(S[j]!); H.push(H[j]!); return; } W.push(W[j]! + q.n + (j ? q.gap : 0)); S.push(S[j]! + (j ? st(q) : 0)); H.push(H[j]! + (j ? sh(q) : 0)); });
+    const can = (j: number) => { const q = pieces[j]!, p = pieces[j - 1]!; return q.gap > 0 && !q.mg && !q.tie && j <= text || !!p.hy && (cuts || !p.hw) || p.pen != null; };
+    // [node][tightness class of the line ending there]: least demerits, the node and class before, the ratio
     const ends = [[skips.left, skips.right], [skips.left, skips.right, skips.fill]].map((gs) => ({
-      w: gs.reduce((m, g) => m + g[0], 0), st: gs.reduce((m, g) => m + (g[2] ? 0 : g[1]), 0), sh: gs.reduce((m, g) => m + (g[4] ? 0 : g[3]), 0), fil: gs.some((g) => g[2] > 0 && g[1] > 0) }));
-    const best: number[] = Array(n + 1).fill(Infinity), from: number[] = Array(n + 1).fill(-1), ratio: number[] = Array(n + 1).fill(0);
-    best[0] = 0;
+      w: gs.reduce((m, g) => m + g[0], 0), st: gs.reduce((m, g) => m + (g[2] ? 0 : g[1]), emergency), sh: gs.reduce((m, g) => m + (g[4] ? 0 : g[3]), 0), fil: gs.some((g) => g[2] > 0 && g[1] > 0) }));
+    type Node = { d: number; from: number; was: number; r: number } | null;
+    const best = (qs: Node[]) => qs.reduce((m, q, c) => (q && (m < 0 || q.d < qs[m]!.d) ? c : m), -1);
+    const at: Node[][] = Array.from({ length: n + 1 }, () => [null, null, null, null]);
+    at[0]![2] = { d: 0, from: -1, was: 0, r: 0 };
+    let live = [0];
     for (let j = 1; j <= n; j++) {
       if (j < n && !can(j)) continue;
-      for (let i = j - 1; i >= 0; i--) {
-        if (best[i] === Infinity || (i && !can(i))) continue;
+      const last = j === n, e = ends[+last]!, end = pieces[j - 1]!, hyphen = !last && !!end.hy;
+      // TeX's demerits (tex.web §859): a break's penalty squared, a hyphen's \hyphenpenalty 50
+      const pen = last ? 0 : end.hy ? 50 : Math.max(0, end.pen ?? 0);
+      for (let k = live.length - 1; k >= 0; k--) {
         // the line i..j-1: its glue from i+1 on (the space before i is dropped at a break)
-        // a line ending at a hyphenation point carries the hyphen (`hw` wide)
-        const last = j === n, e = ends[+last]!, L = i ? width : first, w = W[j]! - W[i]! - (i ? pieces[i]!.gap : 0) + (j < n && pieces[j - 1]!.hy ? pieces[j - 1]!.hw ?? 0 : 0) + e.w, str = S[j]! - S[i + 1]! + e.st, shr = H[j]! - H[i + 1]! + e.sh;
+        const i = live[k]!, L = i ? width : first, w = W[j]! - W[i]! - (i ? pieces[i]!.gap : 0) + (hyphen ? end.hw ?? 0 : 0) + e.w, str = S[j]! - S[i + 1]! + e.st, shr = H[j]! - H[i + 1]! + e.sh;
         if (w - shr > Math.max(first, width) + 0.01) break; // a line from further left is longer still: none fits
-        if (w - shr > L + 0.01) continue;
-        const r = w <= L && e.fil ? 0 : w < L ? (str > 0 ? (L - w) / str : Infinity) : w > L ? (L - w) / shr : 0;
-        if (r < -1) continue;
-        const bad = Math.min(10000, 100 * Math.abs(r) ** 3);
+        const r = w <= L && e.fil ? 0 : w < L ? (str > 0 ? (L - w) / str : Infinity) : w > L ? (shr > 0 ? (L - w) / shr : -Infinity) : 0;
+        if (r < -1 && w - shr > L + 0.01) continue;
+        const bad = badness(r);
         if (bad > tolerance) continue;
-        // TeX's demerits (tex.web §859): a break's penalty squared, a hyphen's \\hyphenpenalty 50
-        const pen = last ? 0 : pieces[j - 1]?.hy ? 50 : Math.max(0, pieces[j - 1]?.pen ?? 0);
-        const d = best[i]! + (10 + bad) ** 2 + pen ** 2;
-        if (d < best[j]!) { best[j] = d; from[j] = i; ratio[j] = r; }
+        const cls = r < 0 ? (bad > 12 ? 3 : 2) : bad > 99 ? 0 : bad > 12 ? 1 : 2;
+        const own = (10 + bad) ** 2 + pen ** 2 + (i && pieces[i - 1]!.hy ? (last ? 5000 : hyphen ? 10000 : 0) : 0);
+        at[i]!.forEach((p, c) => {
+          if (!p) return;
+          const d = p.d + own + (Math.abs(c - cls) > 1 ? 10000 : 0), q = at[j]![cls];
+          if (!q || d < q.d) at[j]![cls] = { d, from: i, was: c, r: Math.max(-1, r) };
+        });
       }
+      if (over && live.length && !at[j]!.some(Boolean)) {
+        const i = live.at(-1)!, L = i ? width : first, least = W[j]! - W[i]! - (i ? pieces[i]!.gap : 0) + (hyphen ? end.hw ?? 0 : 0) + e.w - (H[j]! - H[i + 1]! + e.sh);
+        if (least > L + 0.01 || last) { const c = best(at[i]!); at[j]![least > L ? 3 : 0] = { d: at[i]![c]!.d, from: i, was: c, r: least > L ? -1 : 0 }; live = []; }
+      }
+      if (at[j]!.some(Boolean)) live.push(j);
     }
-    if (best[n] === Infinity) return null;
+    const least = best(at[n]!);
+    if (least < 0) return null;
     const breaks: number[] = [], ratios: number[] = [];
-    for (let j = n; j > 0; j = from[j]!) { ratios.unshift(ratio[j]!); if (from[j]! > 0) breaks.unshift(from[j]!); }
+    for (let j = n, c = least; j > 0;) { const q = at[j]![c]!; ratios.unshift(q.r); if (q.from > 0) breaks.unshift(q.from); [j, c] = [q.from, q.was]; }
     return { breaks, ratios };
+  }
+  /** TeX's lines of a paragraph (tex.web §863): a pass without hyphenation within \pretolerance, then one with it
+   * within \tolerance, then one with \emergencystretch, the last of them with lines overfull where nothing fits. */
+  function lines(pieces: Piece[], first: number, width: number, skips: Skips = PLAIN, p: Passes = PASSES): { breaks: number[]; ratios: number[] } | null {
+    return (p.pretolerance >= 0 ? fit(pieces, first, width, p.pretolerance, skips, 0, false) : null)
+      ?? (p.emergency > 0 ? fit(pieces, first, width, p.tolerance, skips) ?? fit(pieces, first, width, p.tolerance, skips, p.emergency, true, true) : fit(pieces, first, width, p.tolerance, skips, 0, true, true));
   }
   /** The interword glue after word `before` for a font whose space is `space` bp, as TeX's \\nonfrenchspacing sets
    * it with Computer Modern's proportions (stretch half the space, shrink a third, extra space a third): scaled by the
@@ -1588,12 +1631,21 @@ declare global {
     const sf = /[.?!]/.test(c) && /\p{Lu}/u.test(t.at(-2) ?? '') ? 999 : ({ '.': 3000, '?': 3000, '!': 3000, ':': 2000, ';': 1500, ',': 1250 } as Record<string, number>)[c] ?? 1000;
     return { gap: space + (sf >= 2000 ? space / 3 : 0), st: space / 2 * sf / 1000, sh: space / 3 * 1000 / sf };
   }
+  /** The glue before each word of a page row (`ws`: left, right, text; the first has none) for a font whose space is
+   * `space`: a word's own space is the font's as the row stretched or shrank it, and what it differs from that by stays
+   * its own (a bold space, a kern). */
+  function rowGlue(ws: [number, number, string][], space: number): { gap: number; st: number; sh: number }[] {
+    const g = ws.map((_, i) => glue(i ? ws[i - 1]![2] : '', space)), at = ws.map((w, i) => (i ? w[0] - ws[i - 1]![1] : 0));
+    const rs = g.slice(1).map((q, i) => { const d = at[i + 1]! - q.gap; return d / (d > 0 ? q.st : q.sh); }).sort((a, b) => a - b), r = rs[rs.length >> 1] ?? 0;
+    // (a gap a tenth of a space short of what such glue is here is none: a label's, set in a box of its own)
+    return g.map((q, i) => { const own = at[i]! - r * (r > 0 ? q.st : q.sh); return !i ? q : own < q.gap - space / 10 ? { gap: at[i]!, st: 0, sh: 0 } : { ...q, gap: own }; });
+  }
   /** Pieces `a..b` set as a line `L` wide (the hyphen after a `hy` end, `last` the paragraph's last) between `skips`
    * (tex.web §§ 657-664): `x` how far right of the line's left edge they start, `r` the ratio their spaces take. */
   function setLine(all: Piece[], a: number, b: number, L: number, last: boolean, skips: Skips = PLAIN): { x: number; r: number } {
     const ends = [skips.left, skips.right, ...(last ? [skips.fill] : [])];
     let free = L - ends.reduce((m, g) => m + g[0], 0), str = 0, shr = 0;
-    for (let j = a; j < b; j++) {
+    for (let j = a, e = last ? all.findLastIndex((q) => q.n > 0) + 1 || b : b; j < Math.min(b, e); j++) {
       const q = all[j]!;
       if (j > a) { free -= q.gap; str += q.st ?? q.gap / 2; shr += q.sh ?? q.gap / 3; }
       free -= q.n;
@@ -1603,20 +1655,26 @@ declare global {
     const total = ends.reduce((m, g) => m + (g[o] === order ? g[i]! : 0), order ? 0 : free > 0 ? str : shr), r = total > 0 ? free / total : 0;
     return { x: skips.left[0] + (skips.left[o] === order ? r * skips.left[i]! : 0), r: order ? 0 : r };
   }
+  /** The least a line's glue is set: all of its shrink (tex.web §664), and a tenth for words measured a little wide. */
+  const TIGHTEST = -1.1;
   function reflow<P extends Piece>(pieces: P[], x0: number, line: Line<P>): Flow<P> {
     // `fit`: TeX's total fit over the typed pieces and every page row after them, each line but the last justified;
     // greedy below where nothing fits within the tolerance, or a new paragraph or display is typed
     const all = line.fit && !pieces.some((q) => q.par || q.brk || q.disp != null) ? [...pieces, ...line.rows.flatMap((r) => r.pieces)] : null;
     // `breaks`: the lines TeX's own breaker gave for these pieces (`satex/break`), else the echo's total fit
-    const given = !!all && !!line.breaks && line.breaks.breaks.every((b) => b > 0 && b < all.length);
     // `skips`: the lines set between the paragraph's own glue, the first after a box `first` wide (its indent)
     const sk = line.skips ?? PLAIN, fil = sk.left[1] > 0, at0 = fil ? line.left + (line.first ?? 0) : x0 - sk.left[0];
-    const k = all && (given ? line.breaks : fit(all, line.right - at0, line.right - line.left, 200, sk));
+    // (never lines too long to set with these pieces, broken for another text or width: their words ran together)
+    // (each line where the page has that row, one past them where the last stands: a caption's hang under its label)
+    const from = (li: number) => { const s = line.rows[li - 1] ?? line.rows.at(-1); return !li ? at0 : fil || !s ? line.left : s.x - sk.left[0]; };
+    const given = !!all && !!line.breaks && line.breaks.breaks.every((b) => b > 0 && b < all.length)
+      && [0, ...line.breaks.breaks].every((a, li, s) => setLine(all, a, s[li + 1] ?? all.length, line.right - from(li), s[li + 1] == null, sk).r > TIGHTEST);
+    const k = all && (given ? line.breaks : lines(all, line.right - at0, line.right - from(1), sk, line.passes ?? PASSES));
     if (all && k) {
       const starts = [0, ...k.breaks], rows: Flow<P>['rows'] = starts.map((a, li) => {
         const b = starts[li + 1] ?? all.length, slot = li ? line.rows[li - 1] : null, out: (P & { x: number })[] = [];
-        // (set with these pieces' widths, also at breaks from TeX's: a piece measured wider never runs past the edge)
-        const l = !li ? at0 : fil || !slot ? line.left : slot.x - sk.left[0], set = setLine(all, a, b, line.right - l, b === all.length, sk), r = set.r, start = l + set.x;
+        // (an overfull line sticks out, as TeX's: its spaces shrunk further ran its words together)
+        const l = from(li), set = setLine(all, a, b, line.right - l, b === all.length, sk), r = Math.max(set.r, TIGHTEST), start = l + set.x;
         let x = start;
         for (let j = a; j < b; j++) {
           const q = all[j] as P;
@@ -1626,7 +1684,7 @@ declare global {
         }
         // a line broken at a hyphenation point ends with the hyphen
         const end = all[b - 1];
-        if (b < all.length && end?.hy) out.push({ gap: 0, n: end.hw ?? 0, t: '-', x } as unknown as P & { x: number });
+        if (b < all.length && end?.hy && end.hw !== 0) out.push({ gap: 0, n: end.hw ?? 0, t: '-', x } as unknown as P & { x: number });
         return { x: start, from: li ? (slot ? li - 1 : -1) : -2, dy: li && !slot ? line.skip : 0, par: false, out };
       });
       return { rows, freed: line.rows.map((_, i) => i).filter((i) => i >= starts.length - 1) };
@@ -1638,7 +1696,7 @@ declare global {
     // (`fit`) a paragraph typed last (Enter, then its words to the end: no page row after it, no display, no `\\\\`) is set by
     // TeX's total fit like any other, its lines justified, a formula broken at its penalties; greedy where none fits
     const lastPar = pieces.findLastIndex((q) => q.par), tail = line.fit && lastPar > 0 && !line.rows.length ? pieces.slice(lastPar) : null;
-    const tailFit = tail && !tail.some((q, j) => q.disp != null || q.brk || j && q.par) ? fit(tail, line.right - line.left - line.indent, line.right - line.left) : null;
+    const tailFit = tail && !tail.some((q, j) => q.disp != null || q.brk || j && q.par) ? lines(tail, line.right - line.left - line.indent, line.right - line.left, PLAIN, line.passes ?? PASSES) : null;
     const lay = () => {
       for (; i < queue.length; i++) {
         const q = queue[i]!;
@@ -1656,7 +1714,7 @@ declare global {
               x += p.n;
             }
             const end = tail![b - 1];
-            if (b < tail!.length && end?.hy) out.push({ gap: 0, n: end.hw ?? 0, t: '-', x } as unknown as P & { x: number });
+            if (b < tail!.length && end?.hy && end.hw !== 0) out.push({ gap: 0, n: end.hw ?? 0, t: '-', x } as unknown as P & { x: number });
             rows.push({ x: line.left + (li ? 0 : line.indent), from: -1, dy: line.skip + (li ? 0 : after ?? line.parskip), par: !li, out });
           });
           sunk = true;
@@ -2385,12 +2443,12 @@ declare global {
     const next = /^\n([^\n]*)/.exec(text.slice(end))?.[1] ?? '', body = next.trim() && !/^\s*\\end\b/.test(next) ? '\n\n\n' : '\n\n';
     return { kind: 'new', at: end, body, caret: end + 2, ghost: { x: left + (heading(above) ? 0 : indent), base: above.base + skip, h: above.d - above.t } };
   }
-  /** Whether page word `v` stands on the row of word `r`: its baseline; raised within its height, narrower than it
+  /** Whether page word `v` stands on the row of word `r`: its baseline; raised by three quarters of its height at most (a word of the row above, set close, is none), narrower than it
    * is tall or of a smaller size (a \\thanks ∗, a footnote's number, an exponent `−1`); or dipped below it by less than a third of the row's height, its top
    * above the baseline (the \\TeX logo's lowered E: `TEXbook` stood on no row and the echo dropped the row's rest). */
   function onRow(v: Word, r: Word): boolean {
     const h = r[4] - r[2];
-    return Math.abs(v[4] - r[4]) < 1 || v[4] < r[4] && v[4] > r[2] && (v[3] - v[1] < h || v[4] - v[2] < h * 0.85) || v[4] > r[4] && v[4] - r[4] < h / 3 && v[2] < r[4] - h / 2;
+    return Math.abs(v[4] - r[4]) < 1 || v[4] < r[4] && v[4] > r[2] + h / 4 && (v[3] - v[1] < h || v[4] - v[2] < h * 0.85) || v[4] > r[4] && v[4] - r[4] < h / 3 && v[2] < r[4] - h / 2;
   }
   /** The words of row `line` (in order) from word `w` on, while they follow each other (a gap under 3 em of their
    * height: never another column's or node's words on the same baseline); `back`: from the first of them before `w`. */
@@ -2667,7 +2725,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { asRead, block, placed, stops, slots, lineSlot, sideTag, escaped, readTo, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
+  self.satexPdfEdit = { asRead, block, placed, stops, slots, lineSlot, sideTag, escaped, readTo, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere, envSpans, lines, rowGlue };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

@@ -1,7 +1,8 @@
 // What typing shows is what the build shows: at each place the words of the typing preview (playground.js
 // `satexPdfShown`) are held against the words of the build that lands, by position. One table per scenario
 // (`shown-<name>.md` beside the results): per step the farthest typed word and the farthest word of the page, in bp,
-// right after the last key and right before the landing.
+// right after the last key and right before the landing. Where no preview is drawn (the text is the one the page was
+// built from again) the page as it stands at the last key is held against the build: a stale page fails.
 // Scenario fields: `source`, `places`: [{ place, word (a word target of probe.js), steps: [keys, …], at }], `max` the
 // bound in bp. A step's keys are typed as a burst; the next step starts once its build landed.
 import { writeFileSync } from 'node:fs';
@@ -57,17 +58,17 @@ export async function shown(p, sc) {
           if (S.snaps.at(-1)?.key !== key) S.snaps.push({ key, ws, text, ms: performance.now() - S.keys }); else S.snaps.at(-1).text = text; };
         requestAnimationFrame(tick); })()`);
       for (const k of typed) { await p.key(k); await sleep(12); }
-      await p.eval(`(self.__shown.keys = performance.now(), 0)`);
+      // (`bare`: the page as it stands at the last key, what a person sees where no preview is drawn)
+      await p.eval(`(() => { const S = self.__shown; S.keys = performance.now(); S.bare = { ws: satexPdfShown(), ms: 0 }; return 0; })()`);
       // the build of the text as typed, the preview gone
       const ok = await p.drv.until(['newBuild', 'built', { not: 'echo' }, { health: { due: false } }], 40000, 500);
-      const got = await p.eval(`(() => { const S = self.__shown; S.on = false; const t = satexHealth().text; return { snaps: S.snaps.filter((q) => q.text === t).map(({ ws, ms }) => ({ ws, ms })), built: satexPdfWords() }; })()`);
+      const got = await p.eval(`(() => { const S = self.__shown; S.on = false; const t = satexHealth().text; const seen = S.snaps.filter((q) => q.text === t).map(({ ws, ms }) => ({ ws, ms })); return { snaps: seen.length ? seen : [S.bare], drawn: seen.length, built: satexPdfWords() }; })()`);
       if (!ok) { res.fails.push(`${name}: the build did not land`); rows.push([name, 'no build', '', '', '']); continue; }
-      if (!got.snaps.length) { res.fails.push(`${name}: no typing preview seen`); rows.push([name, 'no preview', '', '', '']); continue; }
       if (!got.snaps.at(-1).ws.length || !got.built.length) { res.fails.push(`${name}: no word shown or built to compare`); continue; }
       const mine = typed.filter((k) => k.length === 1).join('').split(/\s+/).filter((t) => t.length > 2);
       const of = (q) => { const d = distances(q.ws, got.built); return { typed: worst(d.at.filter(([t]) => mine.some((m) => t.includes(m)))), page: worst(d.at), lost: d.lost, news: d.new }; };
       const first = of(got.snaps[0]), last = of(got.snaps.at(-1)), max = Math.max(...[last.typed, last.page].map(([, x, y]) => Math.hypot(x, y)));
-      rows.push([name, say(first.typed), say(last.typed), say(last.page), last.lost.slice(0, 4).join(' ') + (last.lost.length || last.news.length ? ` / ${last.news.slice(0, 4).join(' ')}` : ''), got.snaps.length]);
+      rows.push([name, say(first.typed), say(last.typed), say(last.page), last.lost.slice(0, 4).join(' ') + (last.lost.length || last.news.length ? ` / ${last.news.slice(0, 4).join(' ')}` : ''), got.drawn]);
       if (process.env.E2E_DUMPFRAMES) writeFileSync(join(ctx.out, `${sc.name}-${rows.length}.json`), J(got));
       if (max > (pl.max ?? sc.max ?? 1.5) || last.lost.length) res.fails.push(`${name}: shown ${say(last.page)} bp off the build${last.lost.length ? `, ${J(last.lost.slice(0, 5))} not in it (it has ${J(last.news.slice(0, 5))})` : ''}`);
     }

@@ -61,13 +61,6 @@
     "match": "^caret jumped",
     "why": "the same root as tc-type-begin-arg: the echo sets the environment's body on the row typed in, TeX a centred row a \\topsep lower"
   },
-  "tc-type-load-keeps-caret": {
-    "kind": "ux",
-    "owner": "server (Rust: src/caches/exports.rs `scan`) + Type-mode echo",
-    "since": "2026-11-19",
-    "match": "^(compile:|caret jumped|settle: not settled)",
-    "why": "x lands (the check this scenario guards); the build fails on the \\usepackage{amstex} the exports index offers for align (tc-type-align-loads) and the echo's environment row jumps (tc-type-begin-arg); the echo of a display's body (x typed into align or equation, no load needed) stays after the build has it, so the page never settles"
-  },
   "enter-in-list": {
     "kind": "ux",
     "owner": "preview (echo of a typed \\item)",

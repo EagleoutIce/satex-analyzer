@@ -154,3 +154,59 @@ test('no line ends at a tie', () => {
   const rows = E.reflow([{ n: 80, gap: 0 }, { n: 15, gap: 3 }, { n: 8, gap: 3, tie: true }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [] }).rows;
   assert.ok(rows.length >= 1 && !rows.slice(1).some((r) => r.out[0].tie), 'no row starts after a tie');
 });
+
+// Intuition: TeX tries a paragraph without hyphenation, then with it, then with \emergencystretch, and at last leaves a
+// line overfull (tex.web §863): the same passes give the rows pdfTeX set, justified, \sloppy, ragged and centred. Pins an
+// echo that broke `someone` where TeX's first pass had lines without a hyphen, and set a \sloppy caption in one tight pass.
+test('lines: the rows pdfTeX broke, by its passes', () => {
+  const { paragraphs } = JSON.parse(readFileSync(new URL('./fixtures/broken-paragraphs.json', import.meta.url), 'utf8'));
+  const none = [0, 0, 0, 0, 0], fil = [0, 1, 1, 0, 0], ends = { ragged: { left: none, right: fil, fill: fil }, center: { left: fil, right: fil, fill: none } };
+  for (const p of paragraphs) {
+    const text = (w) => w.map((q) => q[0]).join('');
+    const ps = p.words.flatMap((w, i) => w.map(([t, n], j) => ({ t, n, gap: 0, ...(!j && i ? E.glue(text(p.words[i - 1]), 3.33333) : {}), ...(j < w.length - 1 ? { hy: true, hw: 3.33333 } : {}) })));
+    const f = E.lines(ps, p.width, p.width, ends[p.mode], p.mode === 'sloppy' ? { pretolerance: 100, tolerance: 9999, emergency: 30 } : undefined);
+    const rows = [0, ...f.breaks].map((a, i) => ps.slice(a, f.breaks[i]).map((q, j) => (j && q.gap ? ' ' : '') + q.t).join('') + (f.breaks[i] && ps[f.breaks[i] - 1].hy ? '-' : ''));
+    assert.deepEqual(rows, p.rows, `${p.mode}, ${p.width}pt`);
+  }
+});
+// Intuition: a word wider than the line: TeX's last pass leaves the row it ends overfull (§854) and goes on after it,
+// with the word before it too where that alone would be too loose a line.
+test('lines: an overfull line, never no answer', () => {
+  assert.deepEqual(E.lines([{ n: 30, gap: 0 }, { n: 150, gap: 3 }, { n: 10, gap: 3 }], 100, 100).breaks, [2]);
+});
+// Intuition: breaks given for a narrower setting of the same words may not fit these pieces: the row's spaces would shrink
+// to nothing and its words run together (`workedforyears.` in a ragged caption). The echo then breaks them itself.
+test('reflow drops given breaks its words do not fit', () => {
+  const ps = Array.from({ length: 6 }, (_, j) => ({ n: 30, gap: j ? 4 : 0 })), line = { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true };
+  assert.deepEqual(E.reflow(ps, 0, { ...line, breaks: { breaks: [4], ratios: [0, 0] } }).rows.map((r) => r.out.length), [3, 3]);
+});
+// Intuition: a page row's spaces are the font's, all stretched alike; what a gap has besides (a bold label's space after
+// `1:`, a tie) stays its own when the row is set anew. Pins a caption whose words moved 4 bp as it got its second line.
+test('rowGlue: a row\'s stretch taken out, its odd gap kept', () => {
+  // `Figure 1: Runs of the engine` stretched by half its stretch, the label's gap 1 wider than the font's
+  const said = ['Fig', '1:', 'Runs', 'of', 'the', 'engine'], ws = [];
+  let x = 0;
+  said.forEach((t, i) => { const g = E.glue(said[i - 1] ?? '', 3); if (i) x += g.gap + 0.5 * g.st + (i === 2 ? 1 : 0); ws.push([x, x + 10, t]); x += 10; });
+  const gaps = E.rowGlue(ws, 3).slice(1).map((q) => +q.gap.toFixed(6));
+  assert.deepEqual(gaps, [3, 5, 3, 3, 3]);
+  // the gap a label has inside a box of its own is narrower than a space after `:` gets, and never stretches
+  const boxed = ws.map(([l, r, t], i) => (i > 1 ? [l - 2.5, r - 2.5, t] : [l, r, t])), own = boxed[2][0] - boxed[1][1];
+  assert.deepEqual(E.rowGlue(boxed, 3)[2], { gap: own, st: 0, sh: 0 });
+});
+// Intuition: a space typed at a paragraph's end sets nothing (tex.web §816); between two words the line may break at it.
+test('lines: no line of its own for the caret\'s empty word', () => {
+  const w = (n, gap, t = 'x') => ({ n, gap, t });
+  assert.deepEqual(E.lines([w(60, 0), w(38, 3), w(0, 3, '')], 100, 100).breaks, []);
+  assert.deepEqual(E.lines([w(60, 0), w(37, 3), w(0, 3, ''), w(45, 0), w(52, 3)], 100, 100).breaks, [2]);
+  // nor any width: a centred row does not move by half a space, a full one does not break
+  const none = [0, 0, 0, 0, 0], fil = [0, 1, 1, 0, 0], at = (ps) => E.reflow(ps, 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips: { left: fil, right: fil, fill: none } }).rows[0].out[0].x;
+  assert.equal(at([w(20, 0), w(17, 3), w(0, 3, '')]), at([w(20, 0), w(17, 3)]));
+  assert.deepEqual(E.lines([w(60, 0), w(37, 3), w(0, 3, '')], 100, 100).breaks, []);
+});
+// Intuition: a frame's body is set where it ends, so its paragraphs are looked for there: innermost body first.
+test('envSpans: the bodies around a place, innermost first', () => {
+  const s = '\\begin{a}x\\begin{b}y\\end{b}z % \\end{a}\n\\end{a}', body = (at) => E.envSpans(s, at).map(([b, e]) => s.slice(b, e));
+  assert.deepEqual(body(s.indexOf('y')), ['y', 'x\\begin{b}y\\end{b}z % \\end{a}\n']);
+  assert.deepEqual(body(s.indexOf('z')), ['x\\begin{b}y\\end{b}z % \\end{a}\n']);
+  assert.deepEqual(body(0), []);
+});

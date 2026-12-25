@@ -13049,7 +13049,7 @@
     const set = (l) => { l.items.sort((a, b) => a.l - b.l); return { ...l, t: Math.min(...l.items.map((q) => q.t)), d: Math.max(...l.items.map((q) => q.d)) }; };
     for (const l of pdfLinesOf(page)) {
       // a word under an echo's row is drawn there anew; one below a pushed block stands lower
-      const dy = P && l.y > P.top + Math.max(0, P.dy) && l.y < P.foot ? P.dy : 0;
+      const dy = pdfInPush(P, page, l.l + 1) && l.y > P.top + Math.max(0, P.dy) && l.y < P.foot ? P.dy : 0;
       const items = l.words.filter((w) => !rows.some((r) => { const y = (w[2] + w[4]) / 2; return y >= r.t && y <= r.d && w[3] > r.x0; })).map((w) => ({ l: w[1], t: w[2] + dy, r: w[3], d: w[4] + dy, w, dx: 0, dy }));
       if (items.length || rows.length) out.push({ ...l, y: l.y + dy, items });
     }
@@ -13263,7 +13263,7 @@
         const f = pdfTextFind(c.page, c.word);
         if (f) got = { file: f.file, line: f.line, col: f.col + 1, end: [f.line, f.col + f.len], guess: true };
       }
-      if (got && !got.guess) got = { ...got, line: rowLine(got.file, got.line) };
+      if (got && !got.guess) got = { ...got, ...rowPlace(got.file, got.line, got.col) };
       unread = !!bare && !got;
       const miss = !got || !(got.file in state.texts);
       if (!got && c.math) [edge, from, span, weak] = [c.math.at, c.math.at, [0, 0], true];
@@ -13308,6 +13308,13 @@
   }
   /** Line `line` of the shown run's text of `file` (its rows' and their characters' lines) as a line of the open text. */
   const rowLine = (file, line) => lineNow(tsText[0] === file ? tsText[1] : null, file, line);
+  /** A row's place in `file` (line and column from 1) in the open text: the edits since on its own line move the column too. */
+  function rowPlace(file, line, col) {
+    const now = editor.text(), was = tsText[0] === file && file === state.file ? tsText[1] : null, a = typeof was === 'string' && was !== now ? pdfLineStarts(was)[line - 1] : null;
+    if (a == null) return { line: rowLine(file, line), col };
+    const at = a + col - 1, [p, q] = PE.changed(was, now), pos = pdfPos(now, at < p ? at : at < was.length - q ? p : at + now.length - was.length);
+    return { line: pos.line + 1, col: pos.character + 1 };
+  }
   /** A click at boundary `k` of page word `word` whose letters the run read in a macro's definition (readAt's `got`,
    * with the row's characters): the edges of a call's output are the call's own. The run sets all of a call's output
    * (its body's characters and its arguments') at one site, the call's last character. Where the glyphs on both sides
@@ -13467,11 +13474,17 @@
   const pdfParaOf = new WeakMap();
   function pdfParaWords(b, at) {
     // in a note (`\\footnote{…}`) the note is the paragraph: its text alone, on its own rows at the foot (PE.noteRow)
-    const B = pdfBuiltText(b), note = PE.noteAt(B, at), [p0, p1] = note ?? PE.paragraph(B, at), key = `${state.file}:${p0}:${p1}`, memo = pdfParaOf.get(b) ?? new Map();
+    const B = pdfBuiltText(b), note = PE.noteAt(B, at), [p0, p1] = note ?? PE.paragraph(B, at), key = `${state.file}:${p0}:${p1}:${pdfCaret?.page}`, memo = pdfParaOf.get(b) ?? new Map();
     pdfParaOf.set(b, memo);
     if (memo.has(key)) return memo.get(key);
     const l0 = pdfPos(B, p0).line + 1, l1 = pdfPos(B, p1).line + 1, rows = new Map();
     for (let l = l0; l <= l1; l++) for (const x of pdfBoxesAt(state.file, l, b)) if (setPoint(x)) rows.set(`${x.page}|${Math.round(x.y)}`, x);
+    // a body TeX read whole before it set it (a beamer frame, a `tabularx`) stands on the line that ended it: its rows are
+    // those of the innermost such environment, its words paired over all of that body
+    const whole = !note && !rows.size ? PE.envSpans(B, at).find(([, e]) => pdfBoxesAt(state.file, pdfPos(B, e).line + 1, b).some(setPoint)) : null;
+    // (a frame of several steps: the page typed on)
+    const all = whole ? pdfBoxesAt(state.file, pdfPos(B, whole[1]).line + 1, b).filter(setPoint) : [], pg = all.some((x) => x.page === pdfCaret?.page) ? pdfCaret.page : all[0]?.page;
+    for (const x of all) if (x.page === pg) rows.set(`${x.page}|${Math.round(x.y)}`, x);
     // the row after a display ends the paragraph: SyncTeX gives it the line the paragraph ended on (the next one, an
     // `\end`), so the page's next set row, when it is of that line, is the paragraph's too (`\] ok`: "ok" paired with no word)
     const last = [...rows.values()].sort((p, q) => p.page - q.page || p.y - q.y).at(-1);
@@ -13486,8 +13499,8 @@
       if (!note || PE.noteRow(B.slice(p0, p1), on.map((w) => w[5]))) on.forEach((w) => words.add(w));
     }
     const list = [...words].sort((p, q) => p[0] - q[0] || (Math.abs(p[4] - q[4]) < 2 ? p[1] - q[1] : p[4] - q[4]));
-    const toks = PE.tokens(B, p0, p1), map = PE.aligned(toks.map((t) => t.t), list.map((w) => w[5]));
-    const out = toks.map((t, i) => ({ ...t, w: list[map[i]] ?? null }));
+    const toks = whole ? PE.tokens(B, whole[0], whole[1]) : PE.tokens(B, p0, p1), map = PE.aligned(toks.map((t) => t.t), list.map((w) => w[5]));
+    const out = toks.map((t, i) => ({ ...t, w: list[map[i]] ?? null })).filter((t) => t.s >= p0 && t.e <= p1);
     memo.set(key, out);
     return out;
   }
@@ -13632,18 +13645,19 @@
   /** The text the newest run set at offset `at` of the open file's text `text`: its typeset row, which tells how the
    * paragraph's lines are set (`shape`: queries/query.rs `par_start`) and where they broke (`linebreaks`). Null where the
    * run set none in that paragraph. */
-  let pdfRowSpans = { rows: null, spans: null };
+  let pdfRowSpans = { rows: null, was: null, spans: null };
   function pdfRowAt(text, at) {
     const [file, was] = tsText;
     if (file !== state.file || was == null || !typesetRows) return null;
-    if (pdfRowSpans.rows !== typesetRows) {
+    // (of the text too: rows that came before their text had the places after the edit off by its length)
+    if (pdfRowSpans.rows !== typesetRows || pdfRowSpans.was !== was) {
       const starts = pdfLineStarts(was), spans = [];
       for (const r of typesetRows) {
         if (!r.shape || !rowIn(r.path)) continue;
         // where its characters are written: read there (`origins`), else set there (`sites`)
         for (const q of [...(r.origins ?? []).filter((o) => o.line && (o.source ?? 'document') === 'document' && (!o.path || rowIn(o.path))), ...(r.sites ?? []).filter((x) => !x.same && (!x.path || rowIn(x.path)))]) spans.push([starts[q.line - 1] + q.col - 1, r]);
       }
-      pdfRowSpans = { rows: typesetRows, spans: spans.sort((a, b) => a[0] - b[0]) };
+      pdfRowSpans = { rows: typesetRows, was, spans: spans.sort((a, b) => a[0] - b[0]) };
     }
     const [p, q] = PE.changed(was, text), o = at <= p ? at : Math.max(p, Math.min(at - (text.length - was.length), was.length - q)), spans = pdfRowSpans.spans;
     const hit = spans.findLast((x) => x[0] <= o) ?? spans.find((x) => x[0] >= o);
@@ -13679,15 +13693,78 @@
     }
     return gaps.length ? gaps.sort((a, b) => a - b)[gaps.length >> 1] : em / 3;
   }
+  /** Piece `q` (PE.reflow) at the places TeX may break its word: after a hyphen or dash written, and nowhere else in such
+   * a word (tex.web §§ 899, 1039), else at its hyphenation points (`cuts`, else the run's), the hyphen `hw` wide. A page
+   * word is cut where its glyphs stand, typed text by its measure `width`, together `whole` wide. */
+  function pdfSplit(q, width, hw, cuts, whole) {
+    const t = q.t ?? q.w?.[5]?.normalize('NFKC'), dashes = t ? [...t.matchAll(/[-\u2010\u2013\u2014](?=.)/g)].map((m) => m.index + 1) : [];
+    const of = q.of ?? { word: t, at: 0 };
+    const points = dashes.length ? dashes : t && (cuts !== undefined ? cuts : (pdfHyphens().get(of.word) ?? pdfHyphenate(of.word))?.map((c) => c - of.at).filter((c) => c > 0 && c < t.length));
+    if (!points?.length) return [q];
+    const xs = q.t == null ? pdfBounds(pdfImg(q.w[0]), q.w) : null, at = [0, ...points, t.length], ends = at.slice(1).map((b, i) => [at[i], b]);
+    const scale = whole ? whole / ends.reduce((m, [a, b]) => m + width(t.slice(a, b)), 0) : 1;
+    return ends.map(([a, b], i) => {
+      const last = i === ends.length - 1, part = { ...q, gap: i ? 0 : q.gap, st: i ? 0 : q.st, sh: i ? 0 : q.sh, hy: !last || q.hy, hw: last ? q.hw : dashes.length ? 0 : hw, wc: (q.wc0 ?? 0) + a, cut: a, at: q.at != null ? q.at + a : undefined };
+      return xs ? { ...part, n: xs[b] - xs[a], w: [q.w[0], xs[a], q.w[2], xs[b], q.w[4], t.slice(a, b)] } : { ...part, n: width(t.slice(a, b)) * scale, t: t.slice(a, b), word: t, lead: a && width(t.slice(0, a)) };
+    });
+  }
+  /** The page's rows of paragraph `para` above A's (of word `w`), each its words from the margin `left` on, from the last
+   * break the source forces on: what TeX breaks together with A's row. None where they begin on the page before. */
+  function pdfRowsAbove(para, A, w, left, forced) {
+    let out = [], prev = null;
+    for (const u of para) {
+      if (u.s >= A.s || u.w[0] === w[0] && u.w[4] >= w[4] - 1) break;
+      if (u.w[0] !== w[0]) return [];
+      if (prev && pdfOnRow(u.w, prev.w)) { prev = u; continue; }
+      if (prev && forced(prev.s, u.s)) out = [];
+      out.push(pdfRun(pdfImgWords(pdfImg(w[0])).filter((v) => pdfOnRow(v, u.w)).sort((a, b) => a[1] - b[1]), u.w, true).filter((v) => v[1] > left - 1));
+      prev = u;
+    }
+    return prev && forced(prev.s, A.s) || out.some((ws) => !ws.length) ? [] : out;
+  }
+  /** How the lines of the paragraph the caret is in were set, `one` or `many`: kept while it is typed in, its builds too. */
+  let pdfWaysOf = { key: '', ways: {} };
+  const pdfWays = (g) => {
+    const key = `${state.file}|${PE.paragraph(g.text, g.at)[0]}`;
+    if (pdfWaysOf.key !== key) pdfWaysOf = { key, ways: {} };
+    return pdfWaysOf.ways;
+  };
+  /** The words TeX broke between the page rows `rows` (each its pieces) in one again, their parts told `of` which word:
+   * the hyphen it set goes, the word's rest follows without a space. `spelled`: whether the source spells a text so (a
+   * hyphen written stays, `well-known`). */
+  function pdfRejoin(rows, spelled) {
+    rows.slice(1).forEach((r, i) => {
+      const p = rows[i].at(-1), q = r[0], head = p?.w?.[5].normalize('NFKC'), tail = q?.w?.[5].normalize('NFKC');
+      if (!head || !tail || !/.[-\u2010\u2013\u2014]$/.test(head)) return;
+      const at = head.length - 1, set = !spelled(head + tail.replace(/[^\p{L}\p{N}]+$/u, '')), word = (set ? head.slice(0, at) : head) + tail;
+      if (set && !spelled(word.replace(/[^\p{L}\p{N}]+$/u, ''))) return;
+      const xs = set && pdfBounds(pdfImg(p.w[0]), p.w);
+      Object.assign(p, set ? { n: xs[at] - xs[0], w: [p.w[0], xs[0], p.w[2], xs[at], p.w[4], head.slice(0, at)], hy: true, hw: xs[at + 1] - xs[at], of: { word, at: 0 }, was: p.w } : { hy: true, hw: 0 });
+      Object.assign(q, { gap: 0, st: 0, sh: 0, ...(set && { of: { word, at } }) });
+    });
+  }
   /** The line box of a row (its words `ws` in order) among SyncTeX boxes `bs`: the innermost `(` around it on its
-   * baseline that is more than the row's own width (a centered caption's text box is not), else the widest; null if none. */
+   * baseline that is more than the row's own width (a centered caption's text box is not), else the widest; null if none.
+   * A row whose first words hang out of its box on the left (an item's label) has the box of the words after them. */
   function pdfLineBox(bs, ws) {
     if (!ws.length) return null;
     const l = ws[0][1], r = ws.at(-1)[3], t = Math.min(...ws.map((v) => v[2])), d = Math.max(...ws.map((v) => v[4]));
     const around = pdfBy(bs, 'page', (x) => x.page).get(ws[0][0])?.filter((y) => y.kind === '(' && y.y >= t && y.y <= d + 0.5 && y.x - 1 <= l && r <= y.x + y.w + 1).sort((p, q) => p.w - q.w) ?? [];
-    return around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? null;
+    return around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? pdfLineBox(bs, ws.slice(1));
   }
-  /** Whether row `ws` stands centered in line box `box`: as far from both its edges (a caption, `\centering`). */
+  /** How much deeper the box around row `ws` of build `b` gets when the row's text, in font `f`, is `now`: a vbox that
+   * ends right below its last line is as deep as that line (tex.web § 668); 0 where the row ends no box. */
+  function pdfSag(b, ws, f, now) {
+    if (!ws.length) return 0;
+    const [pg, l, t, , d] = ws[0], on = pdfBoxesOn(pg, b), row = (q) => q.x - 1 <= l && ws.at(-1)[3] <= q.x + q.w + 1;
+    const last = on.find((q) => q.kind === '(' && q.y >= t && q.y <= d + 0.5 && row(q) && on.some((v) => v.kind === '[' && row(v) && Math.abs(v.y + v.d - q.y - q.d) < 0.05));
+    if (!last) return 0;
+    const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
+    ctx.font = `${f.size}px ${f.family}`;
+    // (a round letter's overshoot is no depth)
+    const ink = ctx.measureText(now).actualBoundingBoxDescent, sag = (ink > f.size / 20 ? ink : 0) - last.d;
+    return Math.abs(sag) > f.size / 20 ? sag : 0;
+  }
   /** Whether row `ws` stands centered in line box `box`, also without the raised marks at its end: a \\thanks or footnote
    * mark is often set with `\\rlap` (article's \\maketitle), sticking out of the box it is centered in. */
   const pdfCentered = (box, ws) => {
@@ -13974,7 +14051,8 @@
     // a key deleted at a word's end: the page still shows the deleted glyphs)
     // a change past the caret's paragraph (a table's column spec the widget wrote) is no text of its row: the paragraph
     // stands as built (else the change's arguments were echoed after it as prose: `runs. [ht] l>p3.9cmr`)
-    if (!open && P >= g.at && (B === g.text || P >= PE.paragraph(g.text, g.at)[1])) {
+    // (past its end in both texts: words deleted at a paragraph's end are its own, they stayed until the build)
+    if (!open && P >= g.at && (B === g.text || P >= Math.max(PE.paragraph(g.text, g.at)[1], PE.paragraph(B, p)[1]))) {
       // the build is the text up to the caret: the caret in the word that holds it, else before the next one
       const t = para.find((t) => t.s <= g.at && g.at <= t.e), next = para.find((t) => t.s >= g.at), prev = para.findLast((t) => t.e <= g.at);
       // where the click put it, on the build it clicked, while no key moved it: the clicked glyph's own box, never
@@ -14137,26 +14215,22 @@
       // (up to a break the source forces, PE.breaksRow)
       const forced = (a, b) => PE.breaksRow(B.slice(a, b));
       // (none after a display laid out in its place: the rows below it, its own glyphs' too, stand as they are)
+      // (words the change took away stand on them as the page set them: painted over, no pieces of the new lines)
       for (let t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || u.w[4] > w[4] + 1)), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
         const n = t.w, s0 = t.s, nrow = para.filter((u) => u.w[0] === n[0] && Math.abs(u.w[4] - n[4]) < 1 && u.s >= s0), last = nrow.at(-1);
         // the row's page words from its first source word on (`TeXbook [2]`, `1.1`: macro output kept)
         // the words before it on its row too (a hyphenated word's tail, a reference's number: `tion 1 says`)
         const ws = pdfRun(pdfImgWords(page(n[0])).filter((v) => pdfOnRow(v, n)).sort((a, b) => a[1] - b[1]), n, true);
-        later.push({ x: n[1], n, row: ws.map((v) => ({ w: v })), pieces: ws.map((v, j) => ({ gap: j ? v[1] - ws[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: n[4] })) });
+        const gone = new Set(nrow.filter((u) => u.s < Math.max(edit, upto0 - dl)).map((u) => u.w)), stay = ws.slice(gone.size ? ws.findLastIndex((v) => gone.has(v)) + 1 : 0);
+        later.push({ x: ws[0][1], n, row: ws.map((v) => ({ w: v })), pieces: stay.map((v, j) => ({ gap: j ? v[1] - stay[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: n[4] })) });
         prev = last ?? prev;
         t = last && para.find((u) => u.s > last.s && (u.w[0] !== n[0] || u.w[4] > n[4] + 1));
         if (t && forced(prev.s, t.s)) break;
       }
       // a word the build broke at a row's end (`Sec-` / `tion`) is one word again with a hyphenation point in it, no space:
       // read as two words, the line was set with a space and a hyphen too many, the caret moved as the build landed
-      later.forEach((r, i) => {
-        const h = i ? later[i - 1].pieces.at(-1) : pieces.at(-1), q = r.pieces[0], t = h?.w?.[5]?.normalize('NFKC') ?? '';
-        if (!q?.w || !/\p{L}-$/u.test(t)) return;
-        const at = t.length - 1, word = t.slice(0, at) + q.w[5].normalize('NFKC'), xs = pdfBounds(page(h.w[0]), h.w);
-        if (!B.slice(A.e).includes(word)) return; // the source's own hyphen (`well-known`)
-        Object.assign(h, { n: xs[at] - xs[0], w: [h.w[0], xs[0], h.w[2], xs[at], h.w[4], t.slice(0, at)], hy: true, hw: xs[at + 1] - xs[at], of: { word, at: 0 } });
-        Object.assign(q, { gap: 0, of: { word, at } });
-      });
+      const spelled = (t) => B.slice(para[0].s, para.at(-1).e).includes(t);
+      if (later.length) pdfRejoin([pieces, ...later.map((r) => r.pieces)], spelled);
       // TeX's lines without hyphenation (PE.reflow): overflow runs on into the rows below, a deletion takes words up
       // TeX's total fit (PE.fit) with the font's interword glue: the natural space from the page's ragged rows (a
       // paragraph's last), stretch and shrink as Computer Modern's, scaled after punctuation (\\nonfrenchspacing); a
@@ -14164,16 +14238,25 @@
       // (a paragraph of one row that stays one, a heading's, a cell's, a caption's, keeps the page's own spaces)
       // (a centred row's words leave room at both its sides)
       const mid = !!hb && pdfCentered(hb, line), stop = pieces.reduce((n, q) => n + q.gap + q.n, w[3]), over = mid ? stop - line[0][1] > right - left + 0.5 : stop > right;
+      // TeX breaks the paragraph as a whole: the rows above A's may break anew too
+      const up = D || pre || verb || !line.length ? [] : pdfRowsAbove(para, A, w, left, forced);
       const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, right, f.size), wide = 2.5 * sp, seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
-      // (between two page words narrower than TeX shrinks a space, two thirds: a formula's glyphs, `x` `1` `+`, stand as
-      // set. Each given a word's space, the line was too wide once the build held the formula, and broke a word early)
+      // (a page word's space as its row shows it, the row's stretch taken out: PE.rowGlue)
+      const spaces = new Map();
+      for (const ws of [line, ...up, ...later.map((r) => r.row.map((t) => t.w))]) PE.rowGlue(ws.map((v) => [v[1], v[3], v[5]]), sp).forEach((q, j) => { if (j) spaces.set(ws[j], { ...q, at: ws[j][1] - ws[j - 1][3] }); });
       // (a `~` after the word in the source: a space no line breaks at, `Section~\\ref{…}`)
-      const ties = fits ? para.filter((t) => B[t.e] === '~') : [], tied = (p) => !!p.w && ties.some((t) => t.w === p.w || !!p.of && p.of.word === B.slice(t.s, t.e));
-      const glueOf = (prev, q) => ({ ...(tied(prev) && { tie: true }), ...(q.gap > wide ? { st: 0, sh: 0 } : prev.w && q.w && q.gap < 0.6 * sp ? { st: 0, sh: 0, mg: true } : PE.glue(prev.t ?? prev.w?.[5] ?? '', sp)) });
-      seq.forEach((q, j) => {
+      const ties = para.filter((t) => B[t.e] === '~'), tied = (p) => !!p.w && ties.some((t) => t.w === p.w || !!p.of && p.of.word === B.slice(t.s, t.e));
+      const spacing = (q, prev) => {
         // (a formula's own space keeps its math glue)
-        if (j && q.gap > 0 && !q.mg) Object.assign(q, glueOf(seq[j - 1], q));
-      });
+        if (!(q.gap > 0) || q.mg) return {};
+        const o = q.w && spaces.get(q.was ?? q.w), tie = tied(prev) && { tie: true };
+        // (between two page words narrower than TeX shrinks a space, two thirds: a formula's glyphs, `x` `1` `+`, stand as
+        // set. Each given a word's space, the line was too wide once the build held the formula, and broke a word early)
+        if (q.gap > wide || prev.w && q.w && q.gap < 0.6 * sp) return { ...tie, st: 0, sh: 0, ...(q.gap <= wide && { mg: true }) };
+        return { ...tie, ...(o && Math.abs(o.at - q.gap) < 0.01 ? { gap: o.gap, st: o.st, sh: o.sh } : PE.glue(prev.t ?? prev.w?.[5] ?? '', sp)) };
+      };
+      const glued = (prev, qs) => qs.map((q, j) => (j || prev ? { ...q, ...spacing(q, qs[j - 1] ?? prev) } : q));
+      seq.forEach((q, j) => { if (j) Object.assign(q, spacing(q, seq[j - 1])); });
       // words at TeX's hyphenation points (the run's, pdfHyphens): a line may break inside one, as TeX did; the page's
       // words split by their glyphs' places, typed ones by their measure (never the word the caret is in)
       // the words TeX breaks (`satex/break`): A's row up to A as the page set it, then the pieces' words, each piece
@@ -14197,47 +14280,73 @@
       // where TeX's total fit sets the lines (`fits`, no break typed, not TeX's own breaks: those index the pieces as
       // they are), the clicked row's own words up to A are pieces too, spaced by the font's glue: TeX sets the whole line, so their spaces shrink or stretch with what is typed (pdfTeX
       // shrinks the row to take a typed word up where the echo, keeping the page's spaces, wrapped it)
-      const whole = fits && !verb && !texWords && !pieces.some((q) => q.par || q.brk || q.disp != null), head = whole ? rowBoxes.filter((v) => v[1] < w[3] - 0.5) : [];
+      const whole = (fits || up.length > 0) && !verb && !texWords && !pieces.some((q) => q.par || q.brk || q.disp != null);
+      // (an item's label hangs left of the line: no glue between it and the text)
+      let head = whole ? (fits ? rowBoxes : line.filter((v) => v[3] <= w[3] + 0.5)).filter((v) => v[1] < w[3] - 0.5 && v[1] > left - 1) : [];
       // how the run sets this paragraph's lines (bp). One line may be set otherwise than several (a caption that fits is a
       // centred box, a longer one a paragraph): each way as last seen while the caret is in it
-      const ran = whole ? pdfRowAt(g.text, g.at) : null, ways = c.shapes ??= {};
-      if (ran?.linebreaks?.length > 1) ways.many = ran.shape;
-      if (!later.length && line.length) ways.one = mid ? PDF_MID : ran?.shape;
+      const ran = whole ? pdfRowAt(g.text, g.at) : null, ways = pdfWays(g);
+      // (a row that fills its line tells neither: as seen before)
+      if (!later.length && !up.length && line.length && (mid || !ways.one || right - line.at(-1)[3] > 4)) ways.one = mid ? PDF_MID : ran?.shape;
       // (the run of this very text set it as a box, not a paragraph, with glue that fills its line: centred by it)
       else if (ran && tsText[1] === g.text && !ran.shape.broken && ran.align?.some((q) => q.mark.startsWith('fill') && q.at >= (ran.detail ?? '').length)) ways.one = PDF_MID;
-      const one = whole && stop - line[0][1] + later.reduce((n, r) => n + r.pieces.reduce((m, q) => m + q.gap + q.n, 0), 0) <= right - left;
+      const one = whole && !up.length && stop - line[0][1] + later.reduce((n, r) => n + r.pieces.reduce((m, q) => m + q.gap + q.n, 0), 0) <= right - left;
+      // (several lines: as the run set this text, or one it broke)
+      if (ran && (ran.linebreaks?.length > 1 || !one && tsText[1] === g.text)) ways.many = ran.shape;
       const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape, bp = (q) => q.map((x, i) => (i % 2 || !i ? x * 72 / 72.27 : x));
+      const passes = shape?.passes && { pretolerance: shape.passes[0], tolerance: shape.passes[1], emergency: shape.passes[2] * 72 / 72.27 };
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
-      const lead = head.map((v, i) => ({ gap: i ? v[1] - head[i - 1][3] : 0, n: v[3] - v[1], w: v, ride: w[4] }));
-      lead.forEach((q, j) => { if (j) Object.assign(q, glueOf(lead[j - 1], q)); });
-      if (fits) {
+      // (rows of the paragraph the page ends short of the edge: set ragged, whatever the run made of it)
+      // (a justified one reaches it on every row but the last and those a break in the source ends)
+      const short = [...Map.groupBy(onPage, (t) => Math.round(t.w[4])).values()].some((ts, i, rs) => rs[i + 1] && !forced(ts.at(-1).s, rs[i + 1][0].s) && right - Math.max(...pdfImgWords(img).filter((v) => pdfOnRow(v, ts[0].w) && v[1] < right).map((v) => v[3])) > 1);
+      if (skips && !one && !skips.right[1] && short) skips.right = [0, 1, 1, 0, 0];
+      // the first line as TeX starts it: a centred row stands where its own width put it, a longer line from the margin
+      const in0 = (ran?.indent ?? 0) * 72 / 72.27, first = para[0]?.w && pdfOnRow(para[0].w, w) ? in0 : 0;
+      let start = !head.length ? w[3] : mid ? left + first + (skips?.left[0] ?? 0) : head[0][1];
+      let lead = glued(null, head.map((v, i) => ({ gap: i ? v[1] - head[i - 1][3] : 0, n: v[3] - v[1], w: v, ride: w[4] })));
+      let all = null, slots = /** @type {any[]} */ (later);
+      if (fits || up.length) {
         const H = pdfHyphens(), hw = width('-');
         // the word the caret is in has no points of its own while typed: those the run gave it as built that stand
         // before the edit in it stay (`Sen-` of `Sentence`, typed into as `SenQtence`, still breaks after `Sen`)
         const stem = /\p{L}*$/u.exec(B.slice(0, P))[0], asBuilt = stem + B.slice(P, edit) + /^\p{L}*/u.exec(B.slice(edit))[0];
         const typedWord = stem + g.text.slice(P, edit + dl) + /^\p{L}*/u.exec(g.text.slice(edit + dl))[0];
         const stemCuts = (t) => t === typedWord && asBuilt !== t ? (H.get(asBuilt) ?? pdfHyphenate(asBuilt))?.filter((c) => c <= stem.length) : null;
-        const split = (q) => {
-          const t = q.t ?? q.w?.[5]?.normalize('NFKC'), of = q.of ?? { word: t, at: 0 };
-          const cuts = t && (q.ix === into ? stemCuts(t) : (H.get(of.word) ?? pdfHyphenate(of.word))?.map((c) => c - of.at).filter((c) => c > 0 && c < t.length));
-          if (!cuts?.length) return [q];
-          const xs = q.t == null ? pdfBounds(page(q.w[0]), q.w) : null, at = [0, ...cuts, t.length];
-          return at.slice(0, -1).map((a, i) => {
-            const b = at[i + 1], part = { ...q, gap: i ? 0 : q.gap, st: i ? 0 : q.st, sh: i ? 0 : q.sh, hy: i < at.length - 2 || !!q.hy, hw: i < at.length - 2 ? hw : q.hw ?? hw, wc: (q.wc0 ?? 0) + a, cut: a, at: q.at != null ? q.at + a : undefined };
-            // a typed word's parts share its width as TeX sets it (a ligature spans a part's end)
-            const whole = !xs && !q.ctx && pdfTexWidth.get(fkey + t), scale = whole ? whole / at.slice(0, -1).reduce((m, c, j) => m + width(t.slice(c, at[j + 1])), 0) : 1;
-            return xs ? { ...part, n: xs[b] - xs[a], w: [q.w[0], xs[a], q.w[2], xs[b], q.w[4], t.slice(a, b)] } : { ...part, n: width(t.slice(a, b), q.ctx) * scale, t: t.slice(a, b), word: t, lead: a && width(t.slice(0, a), q.ctx) };
-          });
-        };
-        tagged.splice(0, tagged.length, ...tagged.flatMap(split));
-        for (const r of later) r.pieces = r.pieces.flatMap(split);
+        // (a typed word's parts share its width as TeX sets it: a ligature spans a part's end)
+        const split = (q) => pdfSplit(q, (t) => width(t, q.ctx), hw, q.ix === into ? stemCuts(q.t) ?? null : undefined, q.ctx ? undefined : pdfTexWidth.get(fkey + q.t));
+        // page rows as pieces, spaced by the font's glue
+        const asSet = (rows) => rows.map((ws, i) => glued(i ? { w: rows[i - 1].at(-1) } : null, ws.map((v, j) => ({ gap: j ? v[1] - ws[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: v[4] }))));
+        const cut = (rs) => { pdfRejoin(rs, spelled); return rs.map((r) => r.flatMap(split)); }, ends = (rs) => rs.map((r) => r.length).map((_, i, ns) => ns.slice(0, i + 1).reduce((a, b) => a + b, 0));
+        // what the lines are set in: the first from where the page starts it, the others from the margin
+        const x0 = up[0]?.[0][1], breaksOf = (qs) => PE.lines(qs, right - (skips?.left[1] ? left : x0), right - left, skips ?? undefined, passes)?.breaks;
+        if (up.length && whole && head.length) {
+          // (only where the echo's own breaking gives the page's rows for the text as built: else those above stand)
+          const was = cut(asSet([...up, line.filter((v) => v[1] > left - 1), ...later.map((r) => r.row.map((t) => t.w))])), old = ends(was).slice(0, -1);
+          if (String(breaksOf(was.flat())) === String(old)) {
+            const again = cut([...asSet(up), glued({ w: up.at(-1).at(-1) }, [{ ...lead[0], gap }, ...lead.slice(1)]), fits ? tagged : glued(lead.at(-1), tagged), ...later.map((r) => r.pieces)]), above = again.slice(0, up.length), n = ends(above), qs = again.flat();
+            const br = pdfRunBreaks(ran, qs) ? pdfRunBreaks(ran, qs).breaks : breaksOf(qs) ?? [], same = n.findIndex((e, i) => br[i] !== e), from = same < 0 ? up.length : same;
+            // the rows from the first one that breaks otherwise; none does: A's row and those after it, by the same breaks
+            if (from < up.length || fits) all = { from, breaks: { breaks: br.slice(from).map((b) => b - (from ? n[from - 1] : 0)) }, pieces: again.slice(from, up.length + 2).flat(), later: again.slice(up.length + 2) };
+          }
+        }
+        if (all) later.forEach((r, i) => { r.pieces = all.later[i]; });
+        else if (fits) {
+          const [t, ...ls] = cut([tagged, ...later.map((r) => r.pieces)]);
+          tagged.splice(0, tagged.length, ...t);
+          later.forEach((r, i) => { r.pieces = ls[i]; });
+        }
       }
-      const flow = PE.reflow([...lead, ...tagged], lead.length ? head[0][1] : w[3], { right, left, indent, skip, parskip, rows: later, pull: dl < 0, fit: fits, skips, first: (ran?.indent ?? 0) * 72 / 72.27, breaks: pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
+      if (!all && !fits) { head = []; lead = []; start = w[3]; }
+      // the rows the words are laid on: from the first above that changes, A's own, those after it
+      const own = { own: true, x: head[0]?.[1] ?? w[3], n: w, row: [...head.map((v) => ({ w: v })), ...row, ...keptW.map((v) => ({ w: v }))], pieces: [] };
+      const redo = all ? up.slice(all.from).map((ws) => ({ own: false, x: ws[0][1], n: ws[0], row: ws.map((v) => ({ w: v })), pieces: [] })) : [];
+      if (redo.length) { slots = [...redo.slice(1), own, ...later]; start = redo[0].x; }
+      const flow = PE.reflow(all ? all.pieces : [...lead, ...tagged], start, { right: mid && !fits && !all ? right + line[0][1] - left : right, left, indent, skip, parskip, rows: slots, pull: dl < 0, fit: fits || !!all, skips, passes, first: redo.length ? (all.from ? 0 : in0) : first, breaks: all ? all.breaks : pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
       const rows = [];
       for (const fr of flow.rows) {
-        const prev = rows.at(-1), L = later[fr.from];
+        const prev = rows.at(-1), L = fr.from === -2 ? redo[0] ?? own : slots[fr.from];
         let r;
-        if (fr.from === -2) r = { img, w, row: [...head.map((v) => ({ w: v })), ...row, ...keptW.map((v) => ({ w: v }))], x: Math.min(fr.x, head[0]?.[1] ?? fr.x), f, k, out: fr.out };
+        if (L?.own) r = { img, w: own.n, row: own.row, x: Math.min(fr.x, head[0]?.[1] ?? fr.x), f, k, out: fr.out };
         else if (L) { const nimg = page(L.n[0]); r = { img: nimg, w: null, row: L.row, x: Math.min(fr.x, L.x), f: pdfFontOf(nimg, L.n), k: nimg.naturalWidth / pageSize(nimg)[0], out: fr.out, n: L.n }; }
         else { const o = prev.n ?? prev.w, n = [o[0], fr.x, o[2] + fr.dy, fr.x, o[4] + fr.dy, '']; r = { img: prev.img, w: null, row: [], x: fr.x, f: { ...prev.f, base: prev.f.base + fr.dy }, k: prev.k, out: fr.out, n, extra: true, dy: fr.dy }; }
         rows.push(r);
@@ -14251,32 +14360,38 @@
         else if (pre && xK != null) { cx = xK; w = K.w; }
       }
       // a row whose words all went up is painted empty
-      for (const ix of flow.freed) { const L = later[ix], nimg = page(L.n[0]); rows.push({ img: nimg, w: null, row: L.row, x: L.x, f: pdfFontOf(nimg, L.n), k: nimg.naturalWidth / pageSize(nimg)[0], out: [], n: L.n }); }
+      for (const ix of flow.freed) { const L = slots[ix], nimg = page(L.n[0]); rows.push({ img: nimg, w: null, row: L.row, x: L.x, f: pdfFontOf(nimg, L.n), k: nimg.naturalWidth / pageSize(nimg)[0], out: [], n: L.n }); }
+      // a box ends with the depth of its last line (a float's, a cell's): one that gets or loses a descender moves what follows
+      const lowest = flow.rows.at(-1), ends = !D && lowest && (flow.freed.length || lowest.from < 0 && (lowest.from === -1 || !slots.length) || lowest.from === slots.length - 1);
+      const sag = !ends ? 0 : pdfSag(b, later.at(-1)?.row.map((t) => t.w) ?? line, f, [...(lowest.from === -2 && !redo.length && !head.length ? line.filter((v) => v[1] <= own.n[1]).map((v) => v[5]) : []), ...lowest.out.map((q) => q.t ?? q.w?.[5] ?? '')].join(' '));
       // rows past the paragraph's own push what the page sets below them down (cut at the page's foot), never over it
       const extra = rows.filter((r) => r.extra);
       if (extra.length) {
-        const e0 = extra[0], pg = e0.n[0], blk = pdfBlock(pg), foot = blk ? blk.d + 1 : Infinity, nimg = pdfImg(pg + 1), nb = nimg?.naturalWidth ? pdfBlock(pg + 1) : null;
-        pdfEchoPush(e0.img, e0.n[4] - e0.dy + 0.5, extra.reduce((d, r) => d + r.dy, 0));
-        // a row past the text area's foot goes on at the top of the next page's (its `n` moved in place: the caret's too):
+        const e0 = extra[0], pg = e0.n[0], top = e0.n[4] - e0.dy + 0.5, foot = (pdfFoot(pg, top) ?? Infinity) + 1, { from: col, to } = pdfOnward(pg, e0.x + 1, top), nimg = to && pdfImg(to.page), nb = to && pdfBlock(to.page);
+        pdfEchoPush(e0.img, top, extra.reduce((d, r) => d + r.dy, sag), e0.x + 1);
+        // a row past the text area's foot goes on at the top of the next column's or page's (its `n` moved in place: the caret's too):
         // the first one on the baseline the next page's first row stands on (TeX's \\topskip below its top), else as far
         // below the top as it passed the foot; never by the foot alone, which an overfull page (`\\vspace*` past the
         // text area) sets above rows still on it, and the rows went below the next page's first one
         const pass = extra.find((r) => r.n[0] === pg && r.n[4] > foot);
-        const first = nb && pdfImgWords(nimg).reduce((m, v) => Math.min(m, v[4]), Infinity);
+        const first = nb && pdfImgWords(nimg).reduce((m, v) => (v[1] >= to.l && v[3] <= to.r ? Math.min(m, v[4]) : m), Infinity), dx = nb && Number.isFinite(to.l) && Number.isFinite(col.l) ? to.l - col.l : 0;
         const sh = !nb || !pass ? 0 : (first - nb.t < 2 * skip ? first : nb.t - 1 + Math.min(pass.n[4] - foot, skip)) - pass.n[4];
         if (nb) for (const r of extra) {
           if (r.n[0] !== pg || r.n[4] <= foot) continue;
-          Object.assign(r, { img: nimg, k: nimg.naturalWidth / pageSize(nimg)[0], f: { ...r.f, base: r.f.base + sh } });
-          r.n[0] = pg + 1; r.n[2] += sh; r.n[4] += sh;
+          Object.assign(r, { img: nimg, k: nimg.naturalWidth / pageSize(nimg)[0], f: { ...r.f, base: r.f.base + sh }, x: r.x + dx });
+          for (const q of r.out) q.x += dx;
+          if (r.n === w) cx += dx;
+          r.n[0] = to.page; r.n[1] += dx; r.n[3] += dx; r.n[2] += sh; r.n[4] += sh;
         }
       }
       // a deletion that freed rows pulls what follows up (from the next page's top too)
-      else if (flow.freed.length) { const L = later[flow.freed[0]], nimg = page(L.n[0]); pdfEchoPush(nimg, L.n[2] - 0.5, -flow.freed.length * skip); }
+      else if (flow.freed.length) { const L = slots[flow.freed[0]], nimg = page(L.n[0]); pdfEchoPush(nimg, L.n[2] - 0.5, sag - flow.freed.length * skip, L.n[1]); }
+      else if (sag) { const n = later.at(-1)?.n ?? own.n; pdfEchoPush(page(n[0]), n[4] + 0.5, sag, n[1] + 1); }
       // a centered row (a caption, `\centering`) that did not wrap stays centered: it moves by half its change, the words up to A redrawn from the page too
       const r0 = rows[0];
       if (D) r0.x = Math.min(r0.x, D.l);
-      else if (rows.length === 1 && !fits && hb && line.length && !verb) {
-        const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), c = pdfCentered(hb, line) ? (Math.max(...r0.out.map((q) => q.x + q.n)) - end0) / 2 : 0;
+      else if (rows.length === 1 && !fits && !all && hb && line.length && !verb) {
+        const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), ink = r0.out.filter((q) => q.n > 0).map((q) => q.x + q.n), c = pdfCentered(hb, line) ? ((ink.length ? Math.max(...ink) : w[3]) - end0) / 2 : 0;
         if (c) {
           for (const q of r0.out) q.x -= c;
           r0.out.unshift(...line.filter((v) => v[3] <= w[3] + 0.5).map((v) => ({ w: v, x: v[1] - c, n: v[3] - v[1] })));
@@ -14388,45 +14503,80 @@
     }
     return pdfBlocksOf.map.get(page) ?? null;
   }
+  /** Where the text of page `page` below `top` may reach (bp): the text area's foot, or where the notes begin that stand
+   * at it (TeX sets them there whatever the text above does), a line of theirs above them for their rule. */
+  let pdfFeet = null;
+  function pdfFoot(page, top = 0) {
+    const blk = pdfBlock(page);
+    if (!blk) return null;
+    if (pdfFeet?.of !== pdfBlocksOf || pdfFeet.file !== state.file) pdfFeet = { of: pdfBlocksOf, file: state.file, by: new Map() };
+    if (!pdfFeet.by.has(page)) {
+      const B = pdfBuiltText(pdf), lines = pdfBoxesOn(page).filter((x) => x.file === state.file).map((x) => x.line), starts = B && lines.length ? pdfLineStarts(B) : null;
+      const at = (l) => starts[Math.min(Math.max(l, 0), starts.length - 1)], from = starts && at(lines.reduce((m, l) => Math.min(m, l)) - 1), to = starts && at(lines.reduce((m, l) => Math.max(m, l)) + 1);
+      const rows = (starts ? PE.notes(B, from, Math.max(to, from)) : []).flatMap(([a]) => pdfParaWords(pdf, a)).map((t) => t.w).filter((v) => v && v[0] === page && v[1] < blk.r && v[3] > blk.l);
+      const low = rows.reduce((m, v) => (v[4] > m[4] ? v : m), [0, 0, 0, 0, 0]), h = low[4] - low[2];
+      pdfFeet.by.set(page, rows.length && low[4] > blk.d - 1.5 * h ? rows.reduce((m, v) => Math.min(m, v[2]), Infinity) - h : Infinity);
+    }
+    const notes = pdfFeet.by.get(page);
+    return notes > top ? Math.min(notes, blk.d) : blk.d;
+  }
+  /** The columns of page `page`, left to right: SyncTeX's vertical boxes that reach from `top` to the text's foot, each less
+   * wide than the text area. None on a page of one column. */
+  function pdfColumns(page, top) {
+    const blk = pdfBlock(page), foot = pdfFoot(page, top), out = [];
+    if (!blk) return out;
+    for (const v of pdfBoxesOn(page)) if (v.kind === '[' && v.w > 0 && v.w < (blk.r - blk.l) * 0.9 && v.y - v.h <= top + 1 && v.y + v.d >= foot - 1 && !out.some((o) => Math.abs(o.l + 1 - v.x) < 1)) out.push({ page, l: v.x - 1, r: v.x + v.w + 1 });
+    return out.sort((p, q) => p.l - q.l);
+  }
+  /** Where TeX sets on what passes the foot of the column (or page) that `x` stands in below `top`: `{ from, to }`, each
+   * `{ page, l, r }`, `to` null after the last page. */
+  function pdfOnward(page, x, top) {
+    const whole = (pg) => ({ page: pg, l: -Infinity, r: Infinity }), cols = pdfColumns(page, top), i = cols.findIndex((c) => c.l <= x && x <= c.r);
+    const next = pdfImg(page + 1)?.naturalWidth && pdfBlock(page + 1) ? pdfColumns(page + 1, pdfBlock(page + 1).t)[0] ?? whole(page + 1) : null;
+    return i < 0 ? { from: whole(page), to: next } : { from: cols[i], to: cols[i + 1] ?? next };
+  }
+  /** Whether page place (`page`, `x`) stands in the column the echo's push `P` moved. */
+  const pdfInPush = (P, page, x) => P?.page === page && x >= P.l && x <= P.r;
   /** The run's text area (views.ts `textArea`) pdfBlock uses, asked for build `pdf`; null when unknown. */
   let pdfAreaOf = { pdf: null, area: null };
-  /** The text area of page image `img` from `top` (bp) down moved `dy` bp (lower; higher when negative), as TeX's page
-   * builder would: what passes its foot continues at the top of the next page's text area, that page's text moved as
+  /** The text area of page image `img`, of the column `x` stands in where the page has columns, from `top` (bp) down moved
+   * `dy` bp (lower; higher when negative), as TeX's page
+   * builder would: what passes its foot continues at the top of the next column or page's text area, that text moved as
    * much (a deletion pulls the next page's first lines up to fill the foot). Header and footer stay. */
   let pdfPushWas = null;
-  function pdfEchoPush(img, top, dy) {
+  function pdfEchoPush(img, top, dy, x) {
     // the same push as the key before: its canvases again (a page-sized repaint a key was most of the echo's cost)
     // (keyed by the text areas too: one known only later, the run's \\textheight, makes another push; a push made
     // while the foot stood above `top` drew nothing, and kept drawing nothing, the picture under the new rows)
-    const page = +img.parentElement.dataset.page, next = pdfImg(page + 1), areas = JSON.stringify([pdfBlock(page), next?.naturalWidth ? pdfBlock(page + 1) : null]);
-    const key = `${img.currentSrc}|${next?.currentSrc}|${top}|${dy}|${areas}`;
-    pdfPushed = { page, top, dy, foot: (pdfBlock(page)?.d ?? pageSize(img)[1]) + 1 };
+    const page = +img.parentElement.dataset.page, { from: col, to } = pdfOnward(page, x, top), next = to && pdfImg(to.page), nb = to && pdfBlock(to.page), head = nb ? nb.t - 1 : 0, nfoot = nb ? pdfFoot(to.page, head) + 1 : 0;
+    const key = JSON.stringify([img.currentSrc, next?.currentSrc, top, dy, pdfFoot(page, top), col.l, to?.l, head, nfoot]);
+    pdfPushed = { page, top, dy, foot: (pdfFoot(page, top) ?? pageSize(img)[1]) + 1, l: col.l, r: col.r };
     // (under the page's element as it is now: one drawn again since holds the same image, the old one is detached)
     if (pdfPushWas?.key === key) { for (const [im, cv] of pdfPushWas.cvs) pdfUnder((im === 0 ? img : next).parentElement, cv); return; }
-    const cvs = [], band = (im, from, to, paint) => {
-      const [pw, ph] = pageSize(im), k = im.naturalWidth / pw, W = im.naturalWidth, H = Math.ceil((to - from) * k);
+    // `c`: the column painted, all of the page's width where it has none
+    const cvs = [], band = (im, c, from, to, paint) => {
+      const [pw, ph] = pageSize(im), k = im.naturalWidth / pw, l = Math.max(0, c.l), W = Math.ceil((Math.min(pw, c.r) - l) * k), H = Math.ceil((to - from) * k);
       if (H <= 0) return;
       const cv = Object.assign(document.createElement('canvas'), { width: W, height: H, className: 'pdf-echo pdf-push' }), g = cv.getContext('2d');
-      g.fillStyle = pdfRgb(pdfColours(im, 0, from, pageSize(im)[0], Math.min(to, from + 40))?.paper);
+      g.fillStyle = pdfRgb(pdfColours(im, l, from, Math.min(pw, c.r), Math.min(to, from + 40))?.paper);
       g.fillRect(0, 0, W, H);
-      // `src` from y `a` to `b` (its page's bp) drawn at `y` of this band
-      paint((src, a, b, y) => { const kk = src.naturalWidth / pageSize(src)[0]; if (b > a) g.drawImage(pdfPixels(src), 0, a * kk, src.naturalWidth, (b - a) * kk, 0, (y - from) * k, W, (b - a) * k); });
-      cv.style.cssText = `left:0;top:${from / ph * 100}%;width:100%;height:${(to - from) / ph * 100}%`;
+      // `src`'s column `sc` from y `a` to `b` (its page's bp) drawn at `y` of this band
+      paint((src, sc, a, b, y) => { const kk = src.naturalWidth / pageSize(src)[0]; if (b > a) g.drawImage(pdfPixels(src), Math.max(0, sc.l) * kk, a * kk, W / k * kk, (b - a) * kk, 0, (y - from) * k, W, (b - a) * k); });
+      cv.style.cssText = `left:${l / pw * 100}%;top:${from / ph * 100}%;width:${W / k / pw * 100}%;height:${(to - from) / ph * 100}%`;
       pdfUnder(im.parentElement, cv);
       cvs.push([im === img ? 0 : 1, cv]);
     };
-    const blk = pdfBlock(page), foot = blk ? blk.d + 1 : pageSize(img)[1];
-    const nb = next?.naturalWidth ? pdfBlock(page + 1) : null, head = nb ? nb.t - 1 : 0, nfoot = nb ? nb.d + 1 : 0;
+    const foot = pdfPushed.foot;
     if (dy >= 0) {
-      band(img, top, foot, (draw) => draw(img, top, foot - dy, top + dy));
+      band(img, col, top, foot, (draw) => draw(img, col, top, foot - dy, top + dy));
       // what passed the foot: the rows the echo adds there (pdfTypeDraw sets them on the next page) and the text after them
       // (none of the page's own when it already ran past its foot, an overfull page: the rows alone go over)
       const over = Math.max(0, Math.min(dy, foot - top)), rows = dy - over;
-      if (nb && (over > 0 || top >= foot)) band(next, head, nfoot, (draw) => { draw(img, foot - over, foot, head + rows); draw(next, head, nfoot - dy, head + dy); });
+      if (nb && (over > 0 || top >= foot)) band(next, to, head, nfoot, (draw) => { draw(img, col, foot - over, foot, head + rows); draw(next, to, head, nfoot - dy, head + dy); });
     } else {
       const up = -dy;
-      band(img, top, foot, (draw) => { draw(img, top + up, foot, top); if (nb) draw(next, head, head + up, foot - up); });
-      if (nb) band(next, head, nfoot, (draw) => draw(next, head + up, nfoot, head));
+      band(img, col, top, foot, (draw) => { draw(img, col, top + up, foot, top); if (nb) draw(next, to, head, head + up, foot - up); });
+      if (nb) band(next, to, head, nfoot, (draw) => draw(next, to, head + up, nfoot, head));
     }
     pdfPushWas = { key, cvs };
   }
@@ -14473,7 +14623,7 @@
     const typed = out.filter((q) => q.w == null);
     if (typed.length) pdfPainted.push({ page: +img.parentElement.dataset.page, x0, t: band[0], d: band[1], end: Math.max(...typed.map((q) => q.x + q.n)) });
     cv.style.cssText = `left:${x0 / pw * 100}%;top:${top / ph * 100}%;width:${(x1 - x0) / pw * 100}%;height:${(bot - top) / ph * 100}%`;
-    pdfLaid.set(cv, { text: pdfSeen().text, t: band[0], d: band[1], x0, x1, moved, typed: typed.filter((q) => q.at != null), drawn: typed.map((q) => [q.x, q.x + q.n, q.t ?? '']) });
+    pdfLaid.set(cv, { text: pdfSeen().text, t: band[0], d: band[1], x0, x1, moved, typed: typed.filter((q) => q.at != null), base: (w ?? n ?? all[0])[4], drawn: typed.map((q) => [q.x, q.x + q.n, q.t ?? '']) });
     pdfUnder(img.parentElement, cv);
     return hue;
   }
@@ -14580,7 +14730,7 @@
       if (s?.m) return { page: s.m.from[0], x: Math.min(Math.max(x, s.l), s.r) - s.m.dx, y: y - s.m.dy };
     }
     const P = pdfPushed;
-    return P?.page === page && y > P.top + Math.max(0, P.dy) && y < P.foot ? { page, x, y: y - P.dy } : { page, x, y };
+    return pdfInPush(P, page, x) && y > P.top + Math.max(0, P.dy) && y < P.foot ? { page, x, y: y - P.dy } : { page, x, y };
   }
   const PDF_RELAY = ':scope > :not(img, canvas, .pdf-caret, .pdf-echo, .pdf-raster, .pdf-relaid, .pdf-grid, .pdf-keys)';
   /** The overlays on what the echo moved, laid where it set it: one over moved words goes with them (to their new
@@ -14608,7 +14758,7 @@
         const l = parseFloat(st.left) / 100 * pw, t = parseFloat(st.top) / 100 * ph, r = l + (parseFloat(st.width) || 0) / 100 * pw, d = t + (parseFloat(st.height) || 0) / 100 * ph;
         // one across the line pushed from or the text's foot cannot move whole: hidden until the build lands, never left
         // on what the push moved away; a taller one wholly between them (an environment's frame) moves with the block
-        const Q = pdfPushed, reached = Q && Q.page === pg && d > Q.top + 0.5;
+        const Q = pdfPushed, reached = pdfInPush(Q, pg, (l + r) / 2) && d > Q.top + 0.5;
         if (reached && (t < Q.top - 0.5 || d > Q.foot)) { el.classList.add('pdf-relay-hid'); continue; }
         if (d - t > 30 && !reached) continue;
         const row = (m) => m.from[0] === pg && m.from[2] < d && m.from[4] > t, on = pdfMoved.filter((m) => row(m) && m.from[1] < r - 0.5 && m.from[3] > l + 0.5);
@@ -14626,7 +14776,7 @@
           // the word the overlay ends before, moved on its row: the overlay ends as far before it
           const next = pdfMoved.filter((m) => row(m) && m.from[1] >= r - 0.5 && stays(m)).sort((p, q) => p.from[1] - q.from[1])[0];
           put(el, pg, l, t, next ? r + next.dx : Math.max(r, typed.end + 0.5), d);
-        } else if (P && P.page === pg && t >= P.top - 0.5 && d <= P.foot) { if (d + P.dy <= P.foot) put(el, pg, l, t + P.dy, r, d + P.dy); }
+        } else if (pdfInPush(P, pg, (l + r) / 2) && t >= P.top - 0.5 && d <= P.foot) { if (d + P.dy <= P.foot) put(el, pg, l, t + P.dy, r, d + P.dy); }
         else continue;
         el.classList.add('pdf-relay-hid');
       }
@@ -15140,10 +15290,12 @@
    * table's rules stretched over the gap), the row's other cells by the column's share (`p` 0, `m` ½, `b` all: their
    * baseline is the cell's first, middle or last line). The caret's [x, dy] from `w`'s row, null where no cell box holds `w`. */
   function pdfCellWrap(img, T, w, now, into) {
-    const b = img.__build ?? pdf, mid = (w[1] + w[3]) / 2, k = T.cols.reduce((m, c) => Math.abs(c.x + c.w / 2 - mid) < Math.abs(m.x + m.w / 2 - mid) ? c : m).k;
+    // (the column `w` stands in or nearest to: by the middles, a wide column's first words were its narrow neighbour's)
+    const b = img.__build ?? pdf, mid = (w[1] + w[3]) / 2, off = (c) => Math.max(c.x - mid, mid - c.x - c.w, 0), k = T.cols.reduce((m, c) => (off(c) < off(m) ? c : m)).k;
     const v = { p: 0, X: 0, m: 0.5, b: 1 }[T.aligns[k]], inBox = (x, q) => x[0] === q.page && q.x - 0.5 <= x[1] && x[3] <= q.x + q.w + 0.5 && q.y - q.h - 2 <= x[2] && x[4] <= q.y + q.d + 2;
     // the cell's box: a vbox as wide as the column around `w` (an `m` cell's is centred on the row's axis: nearest by its middle)
-    const colW = T.cols.find((c) => c.k === k)?.w ?? Infinity, near = (q) => Math.abs((q.y - q.h + q.y + q.d) / 2 - (w[2] + w[4]) / 2);
+    // (a column known by its ink only, an `X`, is wider than that: any box inside the table's own)
+    const col = T.cols.find((c) => c.k === k), colW = !col ? Infinity : col.measured || col.approx ? T.box.w - 4 : col.w, near = (q) => Math.abs((q.y - q.h + q.y + q.d) / 2 - (w[2] + w[4]) / 2);
     const cell = (b?.boxes ?? []).filter((q) => q.kind === '[' && q.w > 0 && q.w < colW + 3 && q.page === w[0] && q.x - 0.5 <= w[1] && w[3] <= q.x + q.w + 0.5 && near(q) < q.h + q.d + 12).sort((p, q) => near(p) - near(q))[0];
     if (v == null || !cell) return null;
     const [pw, ph] = pageSize(img), kk = img.naturalWidth / pw, words = pdfImgWords(img), own = words.filter((x) => inBox(x, { ...cell, h: cell.h + 4, d: cell.d + 4 })).sort((p, q) => p[4] - q[4] || p[1] - q[1]);
@@ -15156,10 +15308,12 @@
     const toks = own.flatMap((x) => x[1] === w[1] && x[4] === w[4] ? typed.map((t, i) => ({ t, n: width(t), caret: i === typed.length - 1 })) : [{ w: x, n: x[3] - x[1] }]);
     // the width as written (`p{2cm}`; SyncTeX's box of a cell may hold the padding), else the box's (`X`)
     const len = T.t.cols[k]?.width && self.satexLayers.length(T.t.cols[k].width), cw = len ? len.pt * 72 / 72.27 : cell.w;
-    const fit = PE.fit(toks.map((q, i) => ({ gap: i ? sp : 0, n: q.n })), cw, cw), lines = [[]];
-    let used = 0;
-    if (fit) toks.forEach((q, i) => { if (i && fit.breaks.includes(i)) lines.push([]); lines.at(-1).push(q); });
-    else for (const q of toks) { if (lines.at(-1).length && used + sp + q.n - lines.at(-1).length * sp / 3 > cw + 0.01) { lines.push([]); used = 0; } used += (lines.at(-1).length ? sp : 0) + q.n; lines.at(-1).push(q); }
+    const rows = toks.reduce((o, q) => (q.w && o.at(-1)?.at(-1)?.w && q.w[4] > o.at(-1).at(-1).w[4] + 1 ? o.push([q]) : o.at(-1).push(q), o), [[]]), hw = width('-');
+    toks.forEach((q, i) => Object.assign(q, i ? PE.glue(toks[i - 1].t ?? toks[i - 1].w[5], sp) : { gap: 0 }));
+    pdfRejoin(rows, (t) => (pdfBuiltText(b) ?? '').includes(t));
+    // (LaTeX sets every such box \\sloppy: ltboxes.dtx \\@arrayparboxrestore)
+    const pieces = rows.flat().flatMap((q) => pdfSplit(q, width, hw, q.caret ? null : undefined));
+    const lines = PE.reflow(pieces, cell.x, { left: cell.x, right: cell.x + cw, indent: 0, skip, parskip: 0, rows: [], fit: true, passes: { pretolerance: 100, tolerance: 9999, emergency: 3 * f.size } }).rows.map((r) => r.out);
     const dy = (lines.length - bases.length) * skip, box = T.box, pg = +img.parentElement.dataset.page, L = box.x - 1, R = box.x + box.w + 1;
     // the cut: the palest pixel row under the cell's last line (no glyph, no rule: the vertical rules only)
     let cut = Math.max(...own.map((x) => x[4])) + 1;
@@ -15170,7 +15324,7 @@
       cut += (best + 0.5) / kk;
     } catch {} // a page that cannot be read: just under the last line
     if (dy) {
-      pdfEchoPush(img, cut, dy);
+      pdfEchoPush(img, cut, dy, cell.x);
       // the table's rules and colours across the gap: its pixel row at the cut, stretched
       const cv = Object.assign(document.createElement('canvas'), { width: Math.ceil((R - L) * kk), height: Math.max(1, Math.ceil(Math.abs(dy) * kk)), className: 'pdf-echo' });
       if (dy > 0 && cut < box.y + box.d) { cv.getContext('2d').drawImage(pdfPixels(img), L * kk, (cut - 0.25) * kk, (R - L) * kk, 0.5, 0, 0, cv.width, cv.height); cv.style.cssText = `left:${L / pw * 100}%;top:${cut / ph * 100}%;width:${(R - L) / pw * 100}%;height:${dy / ph * 100}%`; pdfUnder(img.parentElement, cv); }
@@ -15184,11 +15338,9 @@
     pdfTableChips(img, box, (x) => x, dy);
     let cx = cell.x, cy = 0;
     lines.forEach((ln, i) => {
-      // justified as TeX sets a paragraph, all lines but the last
-      const base = bases[0] + i * skip, out = [], gap = sp + (i < lines.length - 1 && ln.length > 1 ? (cw - ln.reduce((m, q) => m + q.n, 0) - sp * (ln.length - 1)) / (ln.length - 1) : 0);
-      let x = cell.x;
-      for (const q of ln) { if (out.length) x += gap; out.push({ ...q, x }); if (q.caret) [cx, cy] = [x + width(q.t.slice(0, Math.max(0, into - last))), base - w[4]]; x += q.n; }
-      pdfEchoPaint({ img, w: null, row: i ? [] : own.map((u) => ({ w: u })), x: cell.x - 0.5, f: { ...f, base }, k: kk, out, n: [pg, cell.x, base - (w[4] - w[2]), cell.x + cell.w, base, ''] });
+      const base = bases[0] + i * skip, q = ln.find((q) => q.caret);
+      if (q) [cx, cy] = [q.x + width(q.t.slice(0, Math.max(0, into - last))), base - w[4]];
+      pdfEchoPaint({ img, w: null, row: i ? [] : own.map((u) => ({ w: u })), x: cell.x - 0.5, f: { ...f, base }, k: kk, out: ln, n: [pg, cell.x, base - (w[4] - w[2]), cell.x + cell.w, base, ''] });
     });
     return [cx, cy];
   }
@@ -15248,7 +15400,7 @@
     const pg = +img.parentElement.dataset.page, ti = whole ? before.length + k : 0;
     set.forEach(([a, b, t], j) => { const v = src(j); if (j !== ti && v && v !== row[k]) pdfMoved.push({ from: v, page: pg, dx: a - v[1], dy: 0 }); });
     if (set[ti]) pdfPainted.push({ page: pg, x0: set[ti][0], t: w[2], d: w[4], end: set[ti][1] });
-    const laidOut = { t: bt, d: bb, x0: l, x1: r, own: w, drawn: set[ti] ? [set[ti]] : [], typed: [], moved: set.flatMap(([a], j) => { const v = j === ti ? w : src(j); return v ? [{ from: v, dx: a - v[1], dy: 0 }] : []; }) };
+    const laidOut = { t: bt, d: bb, x0: l, x1: r, own: w, drawn: set[ti] ? [set[ti]] : [], typed: [], base: w[4], moved: set.flatMap(([a], j) => { const v = j === ti ? w : src(j); return v ? [{ from: v, dx: a - v[1], dy: 0 }] : []; }) };
     const words = set.map(([a, b, t], j) => { const v = src(j), moved = v && v !== row[k] && v[5] === t && Math.abs(v[3] - v[1] - (b - a)) < 0.01;
       return `<i style="${moved ? '' : own}left:${(a - l) / (r - l) * 100}%;width:${(b - a) / (r - l) * 100}%">${moved ? `<span style="visibility:hidden">${escape(t)}</span>` : (() => { const own = pdfOwns(ctx, f, t), wf = pdfWordFont(ctx, f, t, size); ctx.font = wf; const m = ctx.measureText(t).width; ctx.font = `${style}${size}px ${font}`; const runs = pdfInkRuns(img, j === ti ? w : v ?? w, t); return `<span style="transform:scaleX(${(b - a) / Math.max(0.1, m)})${own ? '' : `;font:${f.fb ?? ''}${size * (f.xs ?? 1) * px}px/1 ${PDF_ECHO_FONT}`}">${runs ? runs.map(([x, k]) => (k ? `<b style="font:inherit;color:${pdfRgb(k)}">${escape(x)}</b>` : escape(x))).join('') : escape(t)}</span>`; })()}</i>`; }).join('');
     const hue = pdfColours(img, l - 12, bt, r + 12, bb);
@@ -15464,7 +15616,9 @@
         if (!m && c) {
           const before = t.slice(Math.max(0, c.at - 200), c.at), word = /[\w@*:./-]*$/.exec(before)[0], place = placeAt(before.slice(0, before.length - word.length));
           if (!place || !word) return;
-          const p = pdfPos(t, c.at), all = (await pdfWithin(completions(p, p.character - word.length, place, uri(), true))) ?? [], item = rank(all, word).find((i) => prefixed(i, word));
+          const all = await pdfArgItems(pdfPos(t, c.at), word, place), item = rank(all, word).find((i) => prefixed(i, word));
+          // (keys let past a wait over the queue's bound: the pick would replace them)
+          if (editor.text() !== t || pdfCaretNow()?.at !== c.at) return;
           pdfMenuOff();
           if (item) pdfArgApply(item, c.at - word.length, true); else if (all.length) pdfArgShow();
           return;
@@ -15639,6 +15793,21 @@
     Object.assign(pdfMenu, { items: shown, typed, sel: reselect(shown, was) });
     pdfMenuDraw();
   }
+  /** What `place`'s argument offers for `word`, typed up to `p`: the server's list, with the kept one where it is empty or
+   * cut short (a run or a kernel under way holds the server, which then says what it knows). Where neither has a name
+   * that starts so, asked again as the server gets free, 4 s at most: a Tab there took nothing and the keys after it
+   * went into the name. */
+  async function pdfArgItems(p, word, place) {
+    for (const until = performance.now() + 4000; ;) {
+      const got = (await pdfWithin(completions(p, p.character - word.length, place, uri(), true))) ?? [], cut = !got.length || got.incomplete, had = new Set(got.map((i) => i.label));
+      const all = cut ? [...got, ...(keptFor(place) ?? []).filter((i) => !had.has(i.label))] : got;
+      if (!cut || !word || all.some((i) => prefixed(i, word)) || performance.now() > until) return all;
+      await new Promise((ok) => setTimeout(ok, 100));
+      // (the answer kept for this very place is the cut one)
+      served = null;
+      asked.clear();
+    }
+  }
   /** The list of the argument the caret stands in (`\\usepackage{|}` packages, `\\begin{` environments, `\\ref{` labels), asked
    * where the caret is: what the editor's list offers there, written over the word typed, without a `\\`. */
   async function pdfArgShow() {
@@ -15646,9 +15815,10 @@
     const place = placeAt(before.slice(0, before.length - word.length));
     if (!place) return pdfMenuOff();
     const from = g.at - word.length, p = pdfPos(g.text, g.at);
-    const all = (await pdfWithin(completions(p, p.character - word.length, place, uri(), true))) ?? [];
-    const now = pdfSeen();
-    if (!pdfCaret || now.text.slice(from, now.at) !== word) return;
+    const all = await pdfArgItems(p, word, place), now = pdfSeen(), typed = now.text.slice(from, now.at);
+    if (!pdfCaret || now.at < from || now.text.slice(0, from) !== g.text.slice(0, from)) return;
+    // typed on while the list came: the list of the word as it is now
+    if (typed !== word) return /^[\w@*:./-]*$/.test(typed) ? pdfArgShow() : undefined;
     const items = rank(all, word).slice(0, 60);
     if (!items.length) return pdfMenuOff();
     if (!pdfMenu) { pdfMenu = { el: Object.assign(document.createElement('ul'), { className: 'complete type-complete', role: 'listbox' }) }; document.body.append(pdfMenu.el); }
@@ -17262,12 +17432,12 @@
     const put = (v, pg, dx, dy) => out.push([pg, v[1] + dx, v[2] + dy, v[3] + dx, v[4] + dy, v[5]]);
     for (const [pg, r] of rows) {
       for (const m of r.moved) { moved.add(m.from); if (m.from !== r.own) put(m.from, pg, m.dx, m.dy); }
-      for (const [a, b, t] of r.drawn) if (t.trim()) out.push([pg, a, r.t + 1, b, r.d - (r.own ? 0 : 1.5), t]);
+      for (const [a, b, t] of r.drawn) if (t.trim()) out.push([pg, a, r.t + 1, b, r.base ?? r.d, t]);
     }
     const P = pdfPushed;
     for (const v of [...pdfBody.querySelectorAll('.pdf-page img')].filter((i) => i.naturalWidth).flatMap((i) => pdfImgWords(i))) {
       const m = !moved.has(v) && pdfMoved.find((q) => q.from === v);
-      if (m) put(v, m.page, m.dx, m.dy); else if (!under(v)) put(v, v[0], 0, P?.page === v[0] && v[2] >= P.top - 1 && v[4] <= P.foot ? P.dy : 0);
+      if (m) put(v, m.page, m.dx, m.dy); else if (!under(v)) put(v, v[0], 0, pdfInPush(P, v[0], (v[1] + v[3]) / 2) && v[2] >= P.top - 1 && v[4] <= P.foot ? P.dy : 0);
     }
     return out;
   };

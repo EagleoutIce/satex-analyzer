@@ -583,6 +583,8 @@ pub struct Shape {
     pub width: Option<crate::engine::value::Scaled>,
     /// `\leftskip`, `\rightskip`, `\parfillskip`.
     pub skips: [Option<crate::engine::value::Glue>; 3],
+    /// `\pretolerance`, `\tolerance`, `\emergencystretch`: the passes its lines break in (tex.web § 863).
+    pub passes: Option<[i64; 3]>,
 }
 
 impl Shape {

@@ -5262,11 +5262,11 @@ fn varioref_labels_per_run_are_those_tex_writes() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Runs that wrote a value 40 and then 41 (a page that moved) leave 40..41 in
+/// Runs that wrote a value 40 and then 41 (a page that moves to and fro) leave 40..41 in
 /// the widened `.aux`, not `4` and any digits: the next run's `\ifcase` over it
 /// reaches two arms, never its `\else` (`\alphalph`'s error arm, which forked
-/// every widened run of a thesis). That run writes 41, which the interval
-/// holds, so the build ends there.
+/// every widened run of a thesis). That run writes 40..41 again, so the build ends there.
+/// Where it writes 41 whichever it read, one more run reads 41, as LaTeX's last run does.
 #[test]
 fn a_number_two_runs_wrote_is_read_back_as_their_interval() {
     if !installed() {
@@ -5274,18 +5274,27 @@ fn a_number_two_runs_wrote_is_read_back_as_their_interval() {
     }
     let dir = crate::support::tmp_root().join(format!("satex-number-interval-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("pages.tex");
-    let source = "\\documentclass{article}\\makeatletter\n\\begin{document}\n\
-        \\ifdefined\\pg \\ifcase\\numexpr\\pg-40\\relax\\gdef\\GotA{}\\or\\gdef\\GotB{}\\else\\gdef\\GotC{}\\fi\\fi\n\
-        \\immediate\\write\\@auxout{\\string\\gdef\\string\\pg{\\ifdefined\\pg 41\\else 40\\fi}}\n\\end{document}\n";
-    std::fs::write(&path, source).unwrap();
-    let mut cfg = crate::support::config();
-    cfg.limits.build_widen_after = 1;
-    let analysis = Machine::analyze(source, Some(&path), &cfg);
+    let run = |name: &str, next: &str| {
+        let path = dir.join(name);
+        let source = format!(
+            "\\documentclass{{article}}\\makeatletter\n\\begin{{document}}\n\
+             \\ifdefined\\pg \\ifcase\\numexpr\\pg-40\\relax\\gdef\\GotA{{}}\\or\\gdef\\GotB{{}}\\else\\gdef\\GotC{{}}\\fi\\fi\n\
+             \\immediate\\write\\@auxout{{\\string\\gdef\\string\\pg{{\\the\\numexpr\\ifdefined\\pg {next}\\else 40\\fi\\relax}}}}\n\\end{{document}}\n"
+        );
+        std::fs::write(&path, &source).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.limits.build_widen_after = 1;
+        Machine::analyze(&source, Some(&path), &cfg)
+    };
+    let (moves, settles) = (run("moves.tex", "81-\\pg"), run("settles.tex", "41"));
     std::fs::remove_dir_all(dir).ok();
-    assert!(maybe_defined(&analysis, "GotA") && maybe_defined(&analysis, "GotB"));
-    assert!(undefined(&analysis, "GotC"), "the else arm is out of the interval");
-    assert_eq!(analysis.build_runs, 3);
+    assert!(maybe_defined(&moves, "GotA") && maybe_defined(&moves, "GotB"));
+    assert!(undefined(&moves, "GotC"), "the else arm is out of the interval");
+    // the run that reads the interval writes it
+    assert_eq!(moves.build_runs, 3);
+    assert!(undefined(&settles, "GotA") && !undefined(&settles, "GotB") && undefined(&settles, "GotC"));
+    // and here one more, which reads what that one wrote
+    assert_eq!(settles.build_runs, 4);
 }
 
 /// A build file named only in another (a part `.aux` the main `.aux` names) is
@@ -6179,7 +6188,7 @@ fn typeset_names_kernel_environments_and_alignment() {
     assert!(plain.get("env").is_none());
 }
 
-/// A typeset row says how its lines are set (`shape`: width and the glue at both ends, § 881), and a `p` column's cell
+/// A typeset row says how its lines are set (`shape`: width, the glue at both ends, § 881, and the passes, § 863), and a `p` column's cell
 /// how wide it is (`par`): what the typing preview and the Typeset view lay their lines by.
 #[test]
 fn typeset_reports_line_shapes_and_column_widths() {
@@ -6188,7 +6197,7 @@ fn typeset_reports_line_shapes_and_column_widths() {
     }
     let rows = |width: &str| {
         let analysis = analyze(&format!(
-            "\\documentclass{{article}}\n\\begin{{document}}\nplain\n\n{{\\centering middle\\par}}\n\n\\begin{{tabular}}{{l|p{{{width}}}|}}\nleft & cell text\n\\end{{tabular}}\n\\end{{document}}\n"
+            "\\documentclass{{article}}\n\\begin{{document}}\nplain\n\n{{\\centering middle\\par}}\n\n{{\\sloppy loose\\par}}\n\n\\begin{{tabular}}{{l|p{{{width}}}|}}\nleft & cell text\n\\end{{tabular}}\n\\end{{document}}\n"
         ));
         satex::queries::query::run(
             &analysis,
@@ -6206,6 +6215,11 @@ fn typeset_reports_line_shapes_and_column_widths() {
         (&plain["width"], &plain["fill"]),
         (&serde_json::json!(345.0), &serde_json::json!([0.0, 1.0, 1, 0.0, 0]))
     );
+    // the passes its lines break in: LaTeX's, and \sloppy's (3 em of the 10pt font)
+    assert_eq!(plain["passes"], serde_json::json!([100, 200, 0.0]));
+    let loose = shape("loose")["passes"].clone();
+    assert_eq!((&loose[0], &loose[1]), (&serde_json::json!(100), &serde_json::json!(9999)));
+    assert!((loose[2].as_f64().expect("a length") - 30.0).abs() < 0.01, "{loose}");
     let middle = shape("middle");
     assert_eq!((&middle["left"], &middle["fill"]), (&serde_json::json!([0.0, 1.0, 1, 0.0, 0]), &none));
     let marks = |rows: &[satex::queries::query::Record]| -> Vec<String> {
