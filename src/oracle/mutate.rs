@@ -325,6 +325,11 @@ impl<'a> Base<'a> {
         Some((f, self.files[f].text.offset(Pos::new(span.line, span.col))?))
     }
 
+    fn span(&self, file: usize, at: usize) -> Span {
+        let pos = self.files[file].text.pos(at);
+        Span::new(self.files[file].id, pos.line, pos.col)
+    }
+
     fn line(&self, (file, at): (usize, usize)) -> u32 {
         self.files[file].text.pos(at).line
     }
@@ -397,6 +402,16 @@ impl<'a> Base<'a> {
     fn definition(&self, d: &Definition) -> Option<(usize, Range<usize>, Vec<Range<usize>>)> {
         let (f, at) = self.at(d.key).filter(|_| d.spelled)?;
         let mut rest = self.from(f, at);
+        // a name that a macro defines (`\newcommand{\x}`) is where the run places it: the command stands before
+        if rest.first().is_some_and(|(_, r)| self.text(f, r).strip_prefix('\\') == Some(self.a.interner.name(d.name))) {
+            let all = &self.files[f].lexemes;
+            let skipped =
+                |l: &Lexed| matches!(l.0.tok, Tok::Chr('*', _) | Tok::Chr(_, Catcode::Begin | Catcode::Space));
+            let before = all[..all.len() - rest.len()].iter().rposition(|l| !skipped(l));
+            if let Some(i) = before.filter(|&i| matches!(all[i].0.tok, Tok::Cs(_))) {
+                rest = &all[i..];
+            }
+        }
         let (start, command) =
             rest.first().filter(|(l, _)| matches!(l.tok, Tok::Cs(_))).map(|(_, r)| (r.start, self.text(f, r)))?;
         rest = &rest[1..];
@@ -536,9 +551,8 @@ impl<'a> Base<'a> {
         }
         if let Some(want) = &find.def {
             for d in facts.defs.iter() {
-                let (Some((f, by)), Some((_, whole, bodies))) = (self.spelled(d.key, want), self.definition(d)) else {
-                    continue;
-                };
+                let Some((f, whole, bodies)) = self.definition(d) else { continue };
+                let Some((_, by)) = self.spelled(self.span(f, whole.start), want) else { continue };
                 let key = name(d.name).to_string();
                 let Some(at) = self.text(f, &(by.end..whole.end)).find(&format!("\\{key}")) else { continue };
                 let named = by.end + at + 1..by.end + at + 1 + key.len();
@@ -570,7 +584,11 @@ impl<'a> Base<'a> {
                 };
                 let spot = facts.text.at.get(i)?;
                 // read from the file itself, not out of a macro's argument
-                (facts.text.site.get(i) == Some(&spot.span)).then_some(())?;
+                // (the file then stands at it, or right behind it)
+                let (site, span) = (facts.text.site.get(i)?, spot.span);
+                ((site.file, site.line) == (span.file, span.line)
+                    && site.col.checked_sub(span.col).is_some_and(|d| d <= 1))
+                .then_some(())?;
                 Some(Row {
                     file: f,
                     whole: at..at + len,
