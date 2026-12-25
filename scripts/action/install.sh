@@ -34,11 +34,18 @@ else
   asset="satex-${version#v}-$target.$ext"
   base="https://github.com/$repo/releases/download/$version"
   work=$(mktemp -d)
-  curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
   curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$base/SHA256SUMS" ||
     { echo "::error::no SHA256SUMS for $version: nothing is installed unverified"; exit 1; }
   want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$work/SHA256SUMS")
   [ -n "$want" ] || { echo "::error::$asset is not in SHA256SUMS"; exit 1; }
+  # The runner's tool cache keeps the binary (self-hosted runners, a second use in one job), under the checksum of the
+  # archive it came from: a release built again has another and is downloaded again.
+  kept="${RUNNER_TOOL_CACHE:+$RUNNER_TOOL_CACHE/satex/$want}"
+  if [ -n "$kept" ] && [ -f "$kept/complete" ]; then
+    cp "$kept"/satex* "$bindir/"
+    echo "satex $version: reused from the runner's tool cache"
+  else
+  curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
   if command -v sha256sum >/dev/null; then got=$(sha256sum "$work/$asset" | cut -d' ' -f1); else got=$(shasum -a 256 "$work/$asset" | cut -d' ' -f1); fi
   [ "$got" = "$want" ] || { echo "::error::checksum mismatch for $asset"; exit 1; }
   if [ "$ext" = zip ]; then
@@ -47,6 +54,8 @@ else
     mkdir "$work/x" && tar -xzf "$work/$asset" -C "$work/x"
   fi
   cp "$(find "$work/x" -type f \( -name satex -o -name satex.exe \) | head -n1)" "$bindir/"
+  if [ -n "$kept" ]; then mkdir -p "$kept" && cp "$bindir"/satex* "$kept/" && touch "$kept/complete"; fi
+  fi
   echo "version=$version" >> "${GITHUB_OUTPUT:-/dev/null}"
 fi
 chmod +x "$bindir"/satex* 2>/dev/null || true

@@ -1454,6 +1454,9 @@ impl<'a> Machine<'a> {
         {
             self.out.facts.groups.push((opened, span));
         }
+        if closer == GroupKind::Simple && self.cr_inserted(token) {
+            return;
+        }
         // tex.web § 800 `fin_align`: the entry group goes first.
         self.close_entry();
         let inner = crate::analysis::observe::current_environment(self);

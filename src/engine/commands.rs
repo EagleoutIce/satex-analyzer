@@ -3885,22 +3885,15 @@ impl Machine<'_> {
         let Some(sym) = token.cs() else { return };
         let name = self.name(sym).to_string();
         let Some(p) = primitive_named(self.out.plugins.engine, &name) else { return };
-        let builtin = |m: Meaning| crate::engine::env::Binding::builtin(m);
         // The frozen copy puts back the primitive itself: it is never frozen again.
-        if !crate::engine::builtins::expandable(p) && !self.name(by).starts_with(FROZEN) {
-            let frozen = self.intern(&format!("{FROZEN}{}", self.name(self.env.identity(by))));
-            self.env.set(
-                frozen,
-                builtin(Meaning::Primitive(Primitive::Convert(crate::engine::builtins::Convert::Primitive))),
-                true,
-            );
+        let frozen = if !crate::engine::builtins::expandable(p) && !self.name(by).starts_with(FROZEN) {
             self.unread(token);
-            self.unread(Token::new(Tok::Cs(frozen), span));
-            return;
-        }
-        let frozen = self.intern(&format!("{FROZEN}{name}"));
-        self.env.set(frozen, builtin(Meaning::Primitive(p)), true);
-        self.unread(Token::new(Tok::Cs(frozen), span));
+            let by = self.name(self.env.identity(by)).to_string();
+            self.frozen(&by, Primitive::Convert(crate::engine::builtins::Convert::Primitive), span)
+        } else {
+            self.frozen(&name, p, span)
+        };
+        self.unread(frozen);
     }
 
     // ---- conditionals ---------------------------------------------------------

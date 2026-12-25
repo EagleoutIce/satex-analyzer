@@ -39,9 +39,24 @@ inputs:
   texlive-packages:
     description: Extra TeX Live packages to install, one per line.
     default: ''
-  cache:
-    description: Reuse satex's package caches between runs.
+  texlive-cache:
+    description: Keep the installed TeX Live between runs (the `cache` input of setup-texlive-action).
     default: 'true'
+  cache:
+    description: Keep satex's caches between runs. `false` turns off both restoring and saving.
+    default: 'true'
+  cache-restore:
+    description: Restore the caches of an earlier run. `false` starts empty, for example to replace a bad entry.
+    default: 'true'
+  cache-save:
+    description: "`auto` saves when a cache changed, except in pull requests from forks. `true` saves in those too, `false` never saves."
+    default: auto
+  cache-key:
+    description: Extra part of the cache key, to keep jobs of one repository apart.
+    default: ''
+  cache-dir:
+    description: Folder of the caches, relative to the workspace. Empty is a folder in the runner's temporary directory.
+    default: ''
   working-directory:
     description: Directory of the project.
     default: .
@@ -86,6 +101,7 @@ runs:
       uses: TeX-Live/setup-texlive-action@eb78d21f41941476d9121e3a0abcab73265c876f # v4
       with:
         version: ${{ inputs.texlive-version }}
+        cache: ${{ inputs.texlive-cache }}
         packages: |
           scheme-small
           ${{ inputs.texlive-packages }}
@@ -97,25 +113,25 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         SATEX_VERSION_USED: ${{ steps.install.outputs.version }}
-      run: |
-        tl=none
-        if command -v tex >/dev/null; then tl=$(tex --version | head -n1 | tr -c 'A-Za-z0-9.\n' '-' | tr -s -); fi
-        cfg=nocfg
-        if [ -f satex.yaml ]; then cfg=$({ sha256sum satex.yaml 2>/dev/null || shasum -a 256 satex.yaml; } | cut -c1-16); fi
-        sat="${SATEX_VERSION_USED:-$(satex --version | head -n1 | tr -c 'A-Za-z0-9.\n' '-' | tr -s -)}"
-        echo "family=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-" >> "$GITHUB_OUTPUT"
-        echo "prefix=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-$cfg" >> "$GITHUB_OUTPUT"
-        echo "SATEX_CACHE=$RUNNER_TEMP/satex-cache" >> "$GITHUB_ENV"
+        CACHE_DIR: ${{ inputs.cache-dir }}
+        CACHE_KEY: ${{ inputs.cache-key }}
+      run: '"${{ github.action_path }}/scripts/action/cache.sh" key'
 
     - name: Restore the satex cache
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && inputs.cache-restore == 'true'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
-        path: ${{ runner.temp }}/satex-cache
-        key: ${{ steps.key.outputs.prefix }}-${{ github.run_id }}
+        path: ${{ steps.key.outputs.dir }}
+        # entries are saved under what they hold, so the newest of the prefix is the one wanted
+        key: ${{ steps.key.outputs.prefix }}-newest
         restore-keys: |
           ${{ steps.key.outputs.prefix }}-
           ${{ steps.key.outputs.family }}
+
+    - name: Note what the cache holds
+      if: inputs.cache == 'true'
+      shell: bash
+      run: '"${{ github.action_path }}/scripts/action/cache.sh" before'
 
     - name: Lint
       id: lint
@@ -129,12 +145,22 @@ runs:
         INPUT_SARIF_DIR: ${{ inputs.sarif-dir }}
       run: '"${{ github.action_path }}/scripts/action/lint.sh"'
 
+    - name: Report what the cache saved
+      id: cached
+      if: ${{ !cancelled() && steps.key.outcome == 'success' }}
+      shell: bash
+      env:
+        CACHE_SAVE: ${{ inputs.cache-save }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD: ${{ github.event.pull_request.head.repo.full_name }}
+      run: '"${{ github.action_path }}/scripts/action/cache.sh" after'
+
     - name: Save the satex cache
-      if: always() && inputs.cache == 'true'
+      if: ${{ !cancelled() && steps.cached.outputs.save == 'true' }}
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
-        path: ${{ runner.temp }}/satex-cache
-        key: ${{ steps.key.outputs.prefix }}-${{ github.run_id }}
+        path: ${{ steps.key.outputs.dir }}
+        key: ${{ steps.key.outputs.prefix }}-${{ steps.cached.outputs.state }}
 
     - name: Upload SARIF
       if: always() && inputs.format == 'sarif' && inputs.upload-sarif == 'true'

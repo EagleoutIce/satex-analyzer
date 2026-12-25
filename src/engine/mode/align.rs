@@ -710,6 +710,45 @@ impl Machine<'_> {
         true
     }
 
+    /// tex.web § 1132: a `}` that meets a cell's own group ends the alignment, the last `\cr` missing. One goes in before
+    /// the `}`, which is read again, so the cell gets its `v` part and the row its end. `false` where satex does not know
+    /// that a cell waits for one: the group closes as it stands.
+    pub(crate) fn cr_inserted(&mut self, token: Token) -> bool {
+        let entry = self.halign().is_some_and(|n| n.part == ENTRY) && !self.mode.is_empty() && !self.between_rows();
+        // what an approximated run left out may have ended the cell
+        if !entry || self.approximated || self.after_cut() {
+            return false;
+        }
+        const MISSING: &str = "Missing \\cr inserted";
+        let mut is = |what: &'static str, n: i64| {
+            let sym = self.tpl(what);
+            self.env.value(sym) == Value::Int(n)
+        };
+        let (cell, omit, before_v) = (is("ok", 1) && is("incell", 1), is("omit", 1), is("vdone", 0));
+        if !cell {
+            self.possible_tex_error(MISSING, token.span);
+            return false;
+        }
+        self.diagnose(Severity::Warning, "mismatched-group", token.span, MISSING.into());
+        // The `\cr` ends the cell at its own brace count, or with up to two `{` put in (§ 1127). In the `u` and `v` parts and
+        // behind a `{` left open TeX meets the `}` again and again, until its hundredth error.
+        let read = i64::from(matches!(token.tok, Tok::Chr(_, Catcode::End)));
+        let ends = |base: i64| base != i64::MIN && (-2..=0).contains(&(self.align_state + read - base));
+        if !omit && !(before_v && self.cell_base.is_some_and(ends)) {
+            return false;
+        }
+        if self.category_of(token) == Some(Catcode::End) {
+            self.unread(token);
+        } else {
+            // `off_save` closes the group before another closer (§ 1064), its `}` not counted yet
+            self.unread(Token::new(Tok::Chr('}', Catcode::End), token.span));
+            self.align_state -= 1;
+        }
+        let cr = self.frozen("cr", Primitive::Command(crate::engine::builtins::Syntax::Nothing), token.span);
+        self.unread(cr);
+        true
+    }
+
     /// Whether the innermost alignment's cells are not set with their templates, so a `$` one opens is not seen.
     pub(crate) fn templates_lost(&mut self) -> bool {
         let ok = self.tpl("ok");

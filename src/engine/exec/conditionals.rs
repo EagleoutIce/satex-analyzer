@@ -195,12 +195,7 @@ impl Machine<'_> {
 
     /// Puts back `yes\else no\fi`, its closers frozen: no redefinition reaches them.
     fn unread_arms(&mut self, yes: Vec<Token>, no: Vec<Token>, span: Span) {
-        let mut frozen = |name: &str, p: Primitive| {
-            let sym = self.intern(&format!("{}{name}", crate::engine::tex::FROZEN));
-            self.env.set(sym, Binding::builtin(Meaning::Primitive(p)), true);
-            Token::new(Tok::Cs(sym), span)
-        };
-        let (or, fi) = (frozen("else", Primitive::Else), frozen("fi", Primitive::Fi));
+        let (or, fi) = (self.frozen("else", Primitive::Else, span), self.frozen("fi", Primitive::Fi, span));
         self.push_tokens(yes.into_iter().chain([or]).chain(no).chain([fi]).collect());
     }
 
@@ -1111,10 +1106,19 @@ impl Machine<'_> {
     /// tex.web § 510: an `\else`, `\or` or `\fi` met while its own test is read
     /// (`\ifnum…>20\else`) waits. An unredefinable `\relax` ends the test first.
     pub(super) fn insert_relax(&mut self, by: Sym, span: Span) {
-        let relax = self.intern(&format!("{}relax", crate::engine::tex::FROZEN));
-        self.env.set(relax, Binding::builtin(Meaning::Primitive(Primitive::Relax)), true);
+        let relax = self.frozen("relax", Primitive::Relax, span);
         self.unread(Token::new(Tok::Cs(by), span));
-        self.unread(Token::new(Tok::Cs(relax), span));
+        self.unread(relax);
+    }
+
+    /// A token that is the primitive `name` whatever the document makes of that name (tex.web §§ 222, 510, 1132). It acts
+    /// as `name` ([`crate::engine::env::Env::identity`]), so what tells primitives apart by name knows it too.
+    pub(crate) fn frozen(&mut self, name: &str, p: Primitive, span: Span) -> Token {
+        let copy = self.intern(&format!("{}{name}", crate::engine::tex::FROZEN));
+        self.env.set(copy, Binding::builtin(Meaning::Primitive(p)), true);
+        let original = self.intern(name);
+        self.env.aliases.insert(copy, original);
+        Token::new(Tok::Cs(copy), span)
     }
 
     /// tex.web § 1100: an output routine of a document that compiles

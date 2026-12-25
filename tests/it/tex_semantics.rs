@@ -1588,6 +1588,59 @@ const RULES: &[Rule] = &[
         "v",
     ),
     Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
+    Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
+    // tex.web § 1132: a `}` in a cell stands behind a missing `\cr`, which brings the cell's `v` part and `\everycr`.
+    // satex closed the alignment without them, and without the error.
+    Rule(
+        "missing cr, v part",
+        PdfTeX,
+        r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr a\cr b}}\edef\R{\the\count1}",
+        "2",
+    ),
+    Rule(
+        "missing cr, everycr",
+        PdfTeX,
+        r"\count1=0 \setbox0\vbox{\everycr{\noalign{\global\advance\count1 1 }}\halign{#\cr a}}\edef\R{\the\count1}",
+        "2",
+    ),
+    Rule(
+        "missing cr, omit",
+        PdfTeX,
+        r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr\omit a}}\edef\R{\the\count1}",
+        "0",
+    ),
+    Rule(
+        "missing cr, brace count off",
+        PdfTeX,
+        r"\let\bgroup={\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr\bgroup a}b}}\edef\R{\the\count1}",
+        "1",
+    ),
+    Rule(
+        "missing cr, valign",
+        PdfTeX,
+        r"\count1=0 \setbox0\hbox{\valign{#\global\advance\count1 1 \cr a}}\edef\R{\the\count1}",
+        "1",
+    ),
+    Rule(
+        "missing cr, redefined",
+        PdfTeX,
+        r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr\noalign{\gdef\cr{}}a}}\edef\R{\the\count1}",
+        "1",
+    ),
+    // pdfTeX manual, `\pdfprimitive`: the primitive itself. satex's copy was lost where a command is told by its name.
+    Rule(
+        "pdfprimitive, a parameter",
+        PdfTeX,
+        r"\def\tolerance{}\pdfprimitive\tolerance=7 \edef\R{\the\pdfprimitive\tolerance}",
+        "7",
+    ),
+    Rule("pdfprimitive, unkern", PdfTeX, r"\setbox0\hbox{\kern3pt\pdfprimitive\unkern}\edef\R{\the\wd0}", "0.0pt"),
+    Rule(
+        "pdfprimitive, cr",
+        PdfTeX,
+        r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr a\pdfprimitive\cr}}\edef\R{\the\count1}",
+        "1",
+    ),
     // tex.web § 288: the first use of `\mag` fixes it. satex took each new one.
     Rule("mag", PdfTeX, r"\mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
     Rule("mag, used", PdfTeX, r"\dimen0=1truept \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),

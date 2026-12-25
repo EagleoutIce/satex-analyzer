@@ -1004,6 +1004,7 @@ fn a_refused_assignment_raises_what_pdftex_raises() {
         r"\skip2=1pt \divide\skip2 by 0",
         r"\skip1=1pt plus -1fillll",
         r"\skip1=1pt plus 1filllll",
+        r"\setbox0\vbox{\halign{#\cr a}}",
     ];
     let source = format!("{PRELUDE}\n{}\n", lines.join("\n"));
     let [sure, _] = satex_errors(&source);
