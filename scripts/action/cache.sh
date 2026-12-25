@@ -14,13 +14,13 @@ temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 before="$temp/satex-cache-before"
 
 # One line per cache entry with its content. Left out: what holds the runner's own file times
-# (`content-hashes`, `probe`), is written anew on every machine, and is cheap to make again.
+# (`content-hashes`, `kept`, `probe`), is written anew on every machine, and is cheap to make again.
 entries() {
   [ -d "$1" ] || return 0
   (
     cd "$1"
     for f in *.postcard; do
-      case "$f" in "*.postcard" | probe-* | content-hashes-*) continue ;; esac
+      case "$f" in "*.postcard" | probe-* | content-hashes-* | kept-*) continue ;; esac
       sha "$f"
     done
   ) | LC_ALL=C sort -k2

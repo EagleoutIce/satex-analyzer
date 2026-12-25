@@ -4089,7 +4089,13 @@ impl Config {
                 let next = match crate::util::nearest::closest(keys, &paths()) {
                     Some(near) => format!(". Did you mean `{near}`?"),
                     None if known.is_empty() => String::new(),
-                    None => format!(". Options there: {}", known.join(", ")),
+                    // a block with an option per rule is a page long: the reference holds the rest
+                    None => {
+                        const SHOWN: usize = 12;
+                        let more = known.len().saturating_sub(SHOWN);
+                        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+                        format!(". Options there: {}{more}", known[..known.len().min(SHOWN)].join(", "))
+                    }
                 };
                 format!("no option `{migrated}` in {FILE_NAME}{next}")
             })?;
@@ -4476,8 +4482,11 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         if let Some((without, key)) =
             unknown.and_then(|name| key_paths(&incoming, name).into_iter().find_map(|at| without(&at, name)))
         {
+            let paths = paths();
+            let near = crate::util::nearest::closest(&key, &paths).filter(|near| *near != key);
+            let near = near.map_or(String::new(), |near| format!(". Did you mean `{near}`?"));
             warn(format!(
-                "satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies",
+                "satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies{near}",
                 shown.display()
             ));
             incoming = without;

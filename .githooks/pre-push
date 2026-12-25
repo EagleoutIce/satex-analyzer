@@ -1,7 +1,7 @@
 #!/bin/sh
 # The checks CI would fail on that run in seconds here: the messages of the
-# commits being pushed, the formatting, and clippy.  The tests are CI's job;
-# they take minutes.
+# commits being pushed, the formatting, and clippy.  The tests take longer: scripts/ci-local.sh runs
+# them as CI does, and a push to main needs its pass.
 set -eu
 
 root=$(git rev-parse --show-toplevel)
@@ -17,9 +17,15 @@ all_zero() {
 }
 
 engine=
-while read -r _ local_sha _ remote_sha; do
+while read -r _ local_sha remote_ref remote_sha; do
     if all_zero "$local_sha"; then
         continue
+    fi
+    # first, as it needs no build
+    if [ "$remote_ref" = refs/heads/main ] && [ -z "${SATEX_PUSH_UNTESTED:-}" ] && ! ./scripts/ci-local.sh --passed "$local_sha"; then
+        echo "pre-push: $(git rev-parse --short "$local_sha") did not pass CI's tests here, run \`scripts/ci-local.sh\` first" >&2
+        echo "pre-push: (SATEX_PUSH_UNTESTED=1 pushes it all the same)" >&2
+        exit 1
     fi
     if all_zero "$remote_sha"; then
         # A new branch: the commits it carries that no remote has yet.

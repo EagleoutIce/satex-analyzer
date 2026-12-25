@@ -168,8 +168,11 @@ fn unreferenced_numbered_display(report: &mut Report) {
         if body.labels.iter().any(|(_, key)| referenced.contains(key.as_str())) {
             continue;
         }
-        let here: Vec<&str> =
+        let mut here: Vec<&str> =
             body.labels.iter().map(|(_, key)| key.as_str()).filter(|key| declared.contains_key(key)).collect();
+        // one key on two rows is one label to name: `duplicate-label` says the rest
+        let mut named = crate::fixed::HashSet::default();
+        here.retain(|key| named.insert(*key));
         let message = match here.as_slice() {
             [] => format!("{name} stepped a counter and carries no label, so its number cannot be referenced"),
             [one] => format!("{name} is numbered and its label `{one}` is never referenced"),
