@@ -1,10 +1,10 @@
-%! files: refs.bib ch-intro.inc ch-defs.inc
+%! files: refs.bib ch-intro.tex ch-defs.tex
 \documentclass{report}
-\input{ch-defs.inc}
+\input{ch-defs}
 \usepackage[backend=biber,style=alphabetic,sorting=nyt]{biblatex}
 \addbibresource{refs.bib}
 \begin{document}
-\input{ch-intro.inc}
+\input{ch-intro}
 \chapter{Results}
 The result matches \tidestudy{} and~\cite{\tidekey}.
 \printbibliography[heading=bibintoc,title=References]

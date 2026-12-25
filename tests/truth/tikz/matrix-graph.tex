@@ -13,8 +13,10 @@ The entries are reached by row and column.
 %^ may raised-error
       oak   & elm  \\
 %^ may raised-error
+%^ missing-character nullfont
       birch & pine \\
 %^ may raised-error
+%^ missing-character nullfont
     };
     \wire{m-1-1}{m-1-2}
     \wire{m-2-1}{m-3-1}
@@ -22,7 +24,9 @@ The entries are reached by row and column.
   \end{tikzpicture}%
 }
 %^ tex@12 Single ampersand used with wrong catcode
-%^ tex@17 No shape named `m-3-1' is known
-%^ tex@18 I do not know the key '/tikz/fit'
+%^ tex@22 No shape named `m-3-1' is known
+%^ tex@23 I do not know the key '/tikz/fit'
+%^4 raised-error No shape named
+%^3 raised-error I do not know the key '/tikz/fit'
 %^ may raised-error
 \end{document}
