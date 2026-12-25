@@ -1442,6 +1442,14 @@ fn raised_errors(report: &mut Report) {
         if own.iter().any(|(at, _)| at.file == o.span.file && at.line == o.span.line) {
             continue;
         }
+        // The terminal read a call stops with behind its own message (`\msg_fatal:nn`) is that error's stop.
+        if o.key == crate::analysis::machine::TERMINAL_READ {
+            let before = analysis.facts.occurrences.iter().take(i);
+            let said = before.filter(|p| crate::linter::shared::is_error(analysis, p)).last();
+            if said.is_some_and(|p| p.call == o.call && p.call.is_some() && (p.certain || !o.certain)) {
+                continue;
+            }
+        }
         let (mut span, via) = crate::linter::shared::requested_at(analysis, view, o.span);
         // A file read more than once (beamer writes each fragile frame to the same one): the reading it came from
         // is the one the document asked for last.

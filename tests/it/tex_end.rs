@@ -342,3 +342,21 @@ fn a_name_cut_by_category_codes_is_told_whole() {
     assert!(!undefined["fix"].to_string().contains("ExplSyntaxOn"), "{undefined}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Intuition: `\msg_fatal:nn` says what is wrong, then stops TeX with a read from the terminal: one error. A `\read` that
+/// nothing announced is an error of its own.
+/// Bug class pinned: the stop of an error was a second error, listed before it.
+#[test]
+fn the_read_that_stops_a_fatal_message_is_no_second_error() {
+    if !crate::support::installed() || !crate::support::installed_file_has("fontspec.sty", "cannot-use-pdftex") {
+        return;
+    }
+    let raised = |tag: &str, head: &str| {
+        let source = format!("\\documentclass{{article}}\n{head}\n\\begin{{document}}\nx\n\\end{{document}}\n");
+        lint(tag, &source).into_iter().filter(|f| f.contains("raised-error")).collect::<Vec<_>>()
+    };
+    let fatal = raised("stop", "\\usepackage{fontspec}");
+    assert!(matches!(&fatal[..], [one] if one.contains("requires either XeTeX or")), "{fatal:#?}");
+    let bare = raised("read", "\\read16 to\\x");
+    assert!(matches!(&bare[..], [one] if one.contains("cannot \\read from terminal")), "{bare:#?}");
+}

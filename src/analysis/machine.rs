@@ -4601,6 +4601,9 @@ const ENGINE_WARNINGS: [&str; 10] = [
     "terminal-read-fatal",
 ];
 
+/// What TeX says when it would read from the terminal in a nonstop mode (tex.web § 484).
+pub(crate) const TERMINAL_READ: &str = "*** (cannot \\read from terminal in nonstop modes)";
+
 /// Errors of the engine that keep TeX's recovery but carry satex's wording: raised like
 /// [`TEX_ERRORS`] where the path is TeX's, a note otherwise. The arithmetic ones (tex.web
 /// §§ 445, 448, 1236, 1240 and e-TeX's expressions) leave the limit, or the register as it was.

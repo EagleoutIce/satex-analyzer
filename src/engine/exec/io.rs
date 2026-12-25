@@ -515,8 +515,7 @@ impl Machine<'_> {
         if level > 1 {
             return false;
         }
-        let text = "*** (cannot \\read from terminal in nonstop modes)".into();
-        self.fatal_error("terminal-read-fatal", text, span);
+        self.fatal_error("terminal-read-fatal", crate::analysis::machine::TERMINAL_READ.into(), span);
         true
     }
 
