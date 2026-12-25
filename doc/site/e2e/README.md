@@ -8,7 +8,7 @@ The unit tests without a browser live in `doc/site/tests` (`node doc/site/views.
 
 ```sh
 cargo playground                  # once: builds target/playground/satex-playground and target/site
-scripts/e2e.sh quick              # the push check, about 5 min
+scripts/e2e.sh quick              # the push check, about 8 min
 scripts/e2e.sh full               # every scenario
 scripts/e2e.sh perf               # timing bounds as failures
 scripts/e2e.sh release            # builds, runs full, stamps the tree for scripts/release.sh
@@ -50,7 +50,7 @@ Each run writes `results.md`, `results.json`, a screenshot per failure and, when
 
 ## Tiers
 
-- `quick`: the behaviors a push must not break, one scenario each, within about five minutes.
+- `quick`: one scenario for each fault a user reported (`run.mjs` checks it) and a few behaviors no report covers, within about eight minutes.
 - `full`: every scenario. Timing bounds are reported beside a pass but fail nothing.
 - `perf`: the typing scenarios whose timing bounds fail there: echo draw p95 ≤ 8 ms, the last key in the source ≤ 200 ms. The book (`book-300-pages`): a key ≤ 100 ms and a frame ≤ 250 ms while it is analyzed, built and scrolled. Machine load moves these, so they are their own tier and never a correctness failure.
 

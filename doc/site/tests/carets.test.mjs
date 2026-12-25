@@ -1,7 +1,7 @@
 // The caret's stops on the pages (pdfedit.ts `step`, `slots`, `sideTag`): whole documents walked by the arrow keys.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { test } from './harness.mjs';
+import { apply, test } from './harness.mjs';
 
 /** `doc` with `‸` marks taken out: the text, and where each mark stood. */
 const marked = (doc) => {
@@ -129,4 +129,27 @@ test('arrows: the examples walk the same both ways', () => {
     const text = readFileSync(new URL(f, dir), 'utf8'), [lo] = E.bodyEnds(text, []), stops = walk(text, E.step(text, lo, 1, []), 1);
     assert.deepEqual(walk(text, stops.at(-1), -1).reverse().filter((p) => p >= stops[0]), stops, f);
   }
+});
+
+// Intuition: the space a typed `\` brings keeps the name off the next word, and goes with whoever ends the name: a
+// brace typed, or an item picked from the list that brings its braces. Pins `A.\textbf{Q}  Student`, two spaces.
+test('the space typed with a backslash goes once the name ends in braces', () => {
+  const E = self.satexPdfEdit;
+  let text = 'A. Student', at = 2, fresh = null;
+  for (const c of '\\textb') { const [a, b, body, step] = E.typed(text, at, c, '\\(', false, fresh); text = apply(text, [a, b, body]); fresh = E.grow(fresh, a, b, body.length); at = a + step; }
+  const picked = (body) => apply(text, [2, E.past(text, at, body, fresh), body]);
+  assert.equal(picked('\\textbf{}'), 'A.\\textbf{} Student');
+  assert.equal(picked('\\textbullet'), 'A.\\textbullet  Student', 'a bare name keeps it off the next word');
+  assert.equal(E.past(text, at, '\\textbf{}', null), at, 'a space of the text stays');
+});
+
+// Intuition: a call whose arguments are all empty holds nothing: the gate lets it go, asked by a key or by a writer
+// that asks it again. Pins the second Backspace in `\textbf{}` answered "it would delete the command".
+test('the gate lets an empty call go, never one that holds something', () => {
+  const E = self.satexPdfEdit, [text, [inside]] = marked('\\author{A.\\textbf{‸} Student}\n');
+  const e = E.key(text, inside, 'Backspace');
+  assert.equal(E.checked(text, e), null);
+  assert.equal(apply(text, e), '\\author{A. Student}\n');
+  const full = '\\author{A.\\textbf{b} Student}\n', a = full.indexOf('\\textbf');
+  assert.match(E.checked(full, [a, a + '\\textbf{b}'.length, '']), /delete the command/);
 });

@@ -85,6 +85,7 @@ declare global {
       readOffset(src: string, k: number): number;
       checked(text: string, edit: [number, number, string, number?], o?: object): string | null;
       naming(text: string, at: number, fresh?: [number, number] | null): boolean;
+      past(text: string, at: number, body: string, fresh: [number, number] | null | undefined): number;
       entries(texts: Record<string, string>, root: string, kind: string): [string, number, number, number][];
       shortTitle(text: string, head: number, k: number): [number, number, string, number] | null;
       bothTitles(text: string, head: number): [number, number, string] | null;
@@ -832,12 +833,14 @@ declare global {
     const typing = (m: Mark, own: (m: Mark) => boolean) => m.t.startsWith('\\begin{') && own(m);
     if (!balanced(gone) && !balanced(gone.filter((m) => !typing(m, freshWas)))) return 'it would unbalance the braces or the math around it';
     if (!balanced(added) && !balanced(added.filter((m) => !typing(m, ownNow)))) return 'it would unbalance the braces or the math';
+    // a call whose arguments are all empty holds nothing: its command may go with it
+    const dropped = body === '' ? /^\\(?!(?:begin|end)(?![A-Za-z@]))[A-Za-z@]+(?=\*?(?:\[[^[\]{}]*\])?(?:\{\})+$)/.exec(text.slice(a, b))?.[0] : undefined;
     for (const m of gone) {
       if (m.t === 'par' || freshWas(m)) continue;
       if (o.all && ownWas(m)) continue;
       if (!ownWas(m)) return m.t[0] === '\\' ? `it would change the command ${m.t}` : 'it would change the markup around it';
       // a formula's delimiters go only in pairs (balanced above): a whole formula may go
-      if (m.t[0] === '\\' && m.t !== o.drop && !ESC.test(m.t) && !/^\\[()[\]]$/.test(m.t)) return `it would delete the command ${m.t}`;
+      if (m.t[0] === '\\' && m.t !== o.drop && m.t !== dropped && !ESC.test(m.t) && !/^\\[()[\]]$/.test(m.t)) return `it would delete the command ${m.t}`;
       if (/^(%|verb|&|#)$/.test(m.t)) return 'it would delete markup';
       // an argument's braces go only with their command
       const arg = m.t === '{' ? argOf(text, m.s) : null;
@@ -930,6 +933,10 @@ declare global {
   const lone = (text: string, at: number) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text.slice(Math.max(0, at - 64), at));
   /** Whether a command's name is being typed at `at`: a lone `\` before it, or a name typed since the caret was put. */
   const naming = (text: string, at: number, fresh: [number, number] | null = null) => { const cs = nameEnd(text, at); return lone(text, at) || cs >= 0 && !!fresh && fresh[0] <= cs && cs < fresh[1]; };
+  /** Where a write of `body` ending at `at` ends: past the space typed with a `\` (`fresh`) that kept the name off the next
+   * word, once `body` no longer ends in a name. Every writer that ends a name takes it along (typing, the list's pick). */
+  const past = (text: string, at: number, body: string, fresh: [number, number] | null | undefined) =>
+    at + (text[at] === ' ' && !!fresh && fresh[0] <= at && at < fresh[1] && !/[A-Za-z@]$/.test(body) ? 1 : 0);
   /** What typing `c` at `at` of `text` writes so the source stays compilable: `[from, to, body, caret]`, the text
    * `from..to` replaced by `body` and the caret `caret` past `from`. In text a special character is escaped and `$`
    * opens math with its closer (`inline`: `\(`, `$` or `auto`, the document's most used). In math a character goes
@@ -947,19 +954,19 @@ declare global {
     const fr = (p: number) => !!fresh && fresh[0] <= p && p < fresh[1], letter = /^[A-Za-z@]$/.test(c);
     // the space typed after a `\` (to keep it off the next word) goes once the name is a control symbol
     // `\[` or `\(` outside math opens a formula: its closer comes with it, the caret inside (never a lone opener)
-    if (lone(text, at) && (c === '[' || c === '(') && !readTo(text, at - 1).math) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), c === '[' ? '[\\]' : '(\\)', 1];
+    if (lone(text, at) && (c === '[' || c === '(') && !readTo(text, at - 1).math) return [at, past(text, at, c, fresh), c === '[' ? '[\\]' : '(\\)', 1];
     // a formula's own closer typed by hand (`\)`): past the one that came with its opener, the typed `\` gone
     if (lone(text, at) && (c === ')' || c === ']') && readTo(text, at - 1).math === (c === ')' ? '\\(' : '\\[')) {
-      const to = at + (text[at] === ' ' && fr(at) ? 1 : 0), end = text.indexOf(`\\${c}`, to);
+      const to = past(text, at, c, fresh), end = text.indexOf(`\\${c}`, to);
       if (end >= 0) return [at - 1, to, '', end - to + 2];
     }
-    if (lone(text, at)) return letter ? [at, at, c, 1] : [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), c, 1];
+    if (lone(text, at)) return letter ? [at, at, c, 1] : [at, past(text, at, c, fresh), c, 1];
     // its own space, never one of the text's: a letter typed then renames only what was typed
     if (c === '\\') return [at, at, '\\ ', 1];
     const cs = nameEnd(text, at), own = cs >= 0 && fr(cs);
     if (cs >= 0 && letter) return own ? [at, at, c, 1] : [at, at, `{}${c}`, 3];
     // its argument ends the name: the space that kept it off the next word goes
-    if (cs >= 0 && c === '{' && own) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), '{}', 1];
+    if (cs >= 0 && c === '{' && own) return [at, past(text, at, c, fresh), '{}', 1];
     if (cs >= 0 && c === ' ' && !own) return [at, at, '{} ', 3];
     if (c === '}' && text[at] === '}' && fr(at)) return [at, at, '', 1];
     // past the commands' own spaces too (`\\to\\infty  }`): they go, the group closes after the name
@@ -969,7 +976,7 @@ declare global {
     if (!st.math) {
       // a further argument of a command typed here: `\href{…}{`, `\includegraphics[…]{`
       const call = c === '{' ? /\\[A-Za-z@]+\*?(?:\[[^[\]{}\n]*\]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})+$/.exec(text.slice(Math.max(0, at - 400), at)) : null;
-      if (call && fr(at - call[0].length)) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), '{}', 1];
+      if (call && fr(at - call[0].length)) return [at, past(text, at, c, fresh), '{}', 1];
       // the second `$` of a closing `$$`: the display formula is left already
       if (c === '$' && text.startsWith('\\]', at - 2) && fr(at - 1)) return [at, at, '', 0];
       if (c !== '$') { const body = escaped(c, scopeOf(text)); return [at, at, body, body.length]; }
@@ -1140,15 +1147,15 @@ declare global {
     return `${l.slice(-20)}‸${r.slice(0, 20)}`;
   }
   /** The call around or before `at` whose arguments are all empty (`\\textbf{}`, `\\frac{}{}`, a script's `^{}`, a bare
-   * `{}`), `[from, to]` and its command; null where one holds something. */
-  function emptyCall(text: string, at: number): [number, number, string] | null {
+   * `{}`), `[from, to]`; null where one holds something. */
+  function emptyCall(text: string, at: number): [number, number] | null {
     const inside = text[at - 1] === '{' && text[at] === '}', m = /(?:\\([A-Za-z@]+)\*?(?:\[[^[\]{}]*\])?|[_^])?(?:\{\})+$/.exec(text.slice(Math.max(0, at - 200), inside ? at + 1 : at));
     if (!m || /^(begin|end)$/.test(m[1] ?? '') || lone(text, (inside ? at + 1 : at) - m[0].length)) return null;
     let to = inside ? at + 1 : at;
     // a later argument of a call whose earlier one holds something
     if (m[0][0] === '{' && /[}\]]/.test(text[to - m[0].length - 1] ?? '')) return null;
     if (m[1]) while (text.startsWith('{}', to)) to += 2;
-    return [(inside ? at + 1 : at) - m[0].length, to, m[1] ? `\\${m[1]}` : ''];
+    return [(inside ? at + 1 : at) - m[0].length, to];
   }
   function erased(text: string, at: number, back: boolean, fresh: [number, number] | null = null): [number, number] {
     const v = verbatimAt(text, at);
@@ -1265,9 +1272,7 @@ declare global {
       : k === 'Enter' || k === 'Shift+Enter' ? broken(text, at, k === 'Shift+Enter', o.fresh ?? null)
         : typed(text, at, k, o.inline, o.smart, o.fresh ?? null);
     if (typeof e === 'string') return e;
-    // a call with nothing in it may go with its command
-    const call = k.endsWith('Backspace') || k.endsWith('Delete') ? emptyCall(text, at) : null, drop = call && call[0] === e[0] && call[1] === e[1] ? call[2] : undefined;
-    return checked(text, e, { ...o, row: k === 'Enter', ...(drop ? { drop } : {}) }) ?? e;
+    return checked(text, e, { ...o, row: k === 'Enter' }) ?? e;
   }
   /** The entries of a table of contents (`toc`), list of figures (`lof`) or of tables (`lot`), in the order the
    * document sets them from `root` (`\input`, `\include` followed in `texts`): where each entry's text is written,
@@ -2536,7 +2541,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
+  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

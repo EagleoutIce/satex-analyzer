@@ -9,6 +9,11 @@ const markedAfter = (text) => `new Promise((r) => { const t0 = performance.now()
 /** The part of the page in the middle of the PDF pane: page and tenth of its height. */
 const PLACE = `(() => { const v = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), y = v.top + v.height / 2; const i = [...document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')].findIndex((e) => e.getBoundingClientRect().bottom >= y);
   const r = document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')[i].getBoundingClientRect(); return i + 1 + ' ' + Math.round(10 * (y - r.top) / r.height); })()`;
+/** Whether the Typeset view sets `first` and `fifth` on one row. A word there is a span per glyph run: searched in the
+ * text nodes joined. */
+const LINES_OF_CELL = `(() => { const nodes = [], walk = document.createTreeWalker(document.getElementById('play-typeset'), NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) nodes.push(n);
+  const all = nodes.map((n) => n.data).join(''), top = (w) => { let k = all.indexOf(w); if (k < 0) return null; for (const n of nodes) { if (k < n.length) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 1); return Math.round(r.getBoundingClientRect().top); } k -= n.length; } };
+  return top('first') === null ? 'no preview' : Math.abs(top('first') - top('fifth')) < 4 ? 'one line' : 'wrapped'; })()`;
 const UNDER_A_SECOND = /^\d{1,3}$/;
 const NEW_FILE = [{ click: { sel: '#play-upload' } }, { click: { sel: '#play-upmenu [data-pick=new]' } }, { wait: 300 }];
 const PLAIN = '\\documentclass{article}\n\\begin{document}\n\\section{One}\nA line.\n\\end{document}\n';
@@ -72,7 +77,7 @@ export default [
     steps: 'a table caption; click its end, type " like Quokka": the echo keeps the caption one centered line, as the build sets it (was: the new words on a line of their own at the left margin)' },
   { kind: 'user', name: 'u-ts-wider-column', source: '\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{p{1.5cm}l}\nfirst second third fourth fifth & b\\\\\n\\end{tabular}\n\\end{document}\n',
     do: [{ click: { sel: '.side-tabs [data-panel=play-typeset]' } }, { wait: 800 }, { editor: 'p{1' }, { type: '1' }, { settle: true }, { wait: 500 },
-      { js: `(() => { const top = (w) => { const walk = document.createTreeWalker(document.getElementById('play-typeset'), NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) { const k = n.data.indexOf(w); if (k < 0) continue; const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + w.length); return Math.round(r.getBoundingClientRect().top); } return null; }; return top('first') !== null && Math.abs(top('first') - top('fifth')) < 4 ? 'one line' : top('first') + ' ' + top('fifth'); })()` }],
+      { js: LINES_OF_CELL }],
     expect: [{ js: /^one line$/ }],
     steps: 'a p{1.5cm} column, Typeset shown; the width made 11.5cm: the cell\'s five words stand on one line (was: no preview of the wider column)' },
   { kind: 'user', name: 'u-pdf-abstract-by-maketitle', pdf: true, source: '\\documentclass{amsart}\n\\title{A title}\n\\begin{document}\n\\begin{abstract}\nWe measure wombats here.\n\\end{abstract}\n\\maketitle\nThe text.\n\\end{document}\n', word: { word: 'wombats' },

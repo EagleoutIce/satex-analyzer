@@ -971,6 +971,20 @@ fn labels(items: &[Value]) -> Vec<&str> {
     items.iter().filter_map(|i| i["label"].as_str()).collect()
 }
 
+/// A command that reads no argument takes no keys, however long it runs: the braces behind it are a group of their
+/// own. The bug pinned: `\Blinddocument{` offered `lang`, `locale`, `words`, the keys its body sets, because the
+/// call ran out of steps before it could show that it read nothing.
+#[test]
+fn no_keys_are_offered_behind_a_command_that_reads_no_argument() {
+    let text =
+        "\\documentclass{article}\n\\usepackage{blindtext}\n\\begin{document}\n\\Blinddocument{}\n\\end{document}\n";
+    let (mut server, uri, _, _) = open_loaded("no-argument", text);
+    let line = text.lines().nth(3).unwrap();
+    let inside = line.find('{').unwrap() + 1;
+    let offered = complete(&mut server, &uri, 3, inside as u32);
+    assert_eq!(labels(&offered), Vec::<&str>::new());
+}
+
 /// [`labels`] of a reference's completion without its "Browse all labels…" entry, which opens a
 /// view instead of naming a key.
 fn ref_keys(items: &[Value]) -> Vec<&str> {

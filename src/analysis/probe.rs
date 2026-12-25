@@ -709,8 +709,9 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
 
 /// Whether a call of `sym` looks an argument's text up as a key: one probe call with a marker there, after `groups`
 /// (the call's arguments before it), and whether the code formed a key store's name of it
-/// ([`key_stored`]). True where the run cannot say: no budget, or no macro at its end (TikZ's `\fill` is one only inside
-/// a picture, the kernel's is a length).
+/// ([`key_stored`]). Keys are offered on that evidence alone: a call that runs out of steps before it forms one (a
+/// long body that reads nothing) shows none. True where there is no call to make: no macro (TikZ's `\fill` is one only
+/// inside a picture, the kernel's is a length).
 pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bool {
     use crate::analysis::roles::{KeyKind, Role, RoleKind, Ty};
     const MARKER: &str = "satexprobekey";
@@ -733,10 +734,9 @@ pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bo
     });
     let kind = RoleKind::Type(Ty::Key(KeyKind::Option));
     let found: Vec<Role> = store.map(|(prefix, suffix)| Role { arg: 0, kind, prefix, suffix }).into_iter().collect();
-    if found.is_empty() && watch.exhausted {
-        return true;
+    if !(found.is_empty() && watch.exhausted) {
+        remember(&analysis.probed_roles, &cfg, name, found.clone());
     }
-    remember(&analysis.probed_roles, &cfg, name, found.clone());
     !found.is_empty()
 }
 

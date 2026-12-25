@@ -15479,7 +15479,7 @@
     seen: () => { const c = pdfCaret; return c && !pdfSel && c.v === version && c.file === state.file && c.target === uri() ? { text: editor.text(), at: c.at } : null; },
     turn: pdfQueue,
     write: (late, item) => {
-      pdfWritten(() => [late.from, late.to, late.insert, late.caret - late.from], { free: true });
+      pdfWritten((text, _, fresh) => [late.from, PE.past(text, late.to, late.insert, fresh), late.insert, late.caret - late.from], { free: true });
       if (late.from === late.to && opensArgument(item)) pdfMenuShow();
     },
   };
@@ -15495,7 +15495,7 @@
       return text;
     });
     // the offset counted before the replacement: the fields before the first one are none
-    (now ? pdfWritten : pdfEdit)((text, at) => [from, at, body, caret >= 0 ? caret : zero >= 0 ? zero : body.length], { free: true });
+    (now ? pdfWritten : pdfEdit)((text, at, fresh) => [from, PE.past(text, at, body, fresh), body, caret >= 0 ? caret : zero >= 0 ? zero : body.length], { free: true });
     // the first field's default text (`\\emph{arg}`) is a hint: the first key typed there replaces it, as a selected field
     const hinted = () => {
       if (!pdfCaret) return;

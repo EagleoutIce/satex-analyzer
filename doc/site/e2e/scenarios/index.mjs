@@ -1,5 +1,5 @@
 // Every scenario, by area (one file each), and the tiers. `quick` holds the behaviors a push must not break, within
-// about five minutes; `full` is every scenario; `perf` the typing scenarios whose timing bounds (echo draw p95, key to
+// about eight minutes; `full` is every scenario; `perf` the typing scenarios whose timing bounds (echo draw p95, key to
 // source) count as failures there. A name is unique across areas.
 import typingPdf from './typing-pdf.mjs';
 import titles from './titles-footnotes.mjs';
@@ -47,11 +47,18 @@ const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, click
 export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.map((sc) => ({ area, ...sc })));
 
 export const TIERS = {
-  quick: ['title-human', 'draw-plus', 'prose-burst', 'caption', 'pagebreak', 'fz-thanks-mark', 'click-footnote', 'click-macro-start',
-    'math-display-preview', 'select-backspace', 'tint-bang', 'tint-hello', 'col-align', 'forest-child', 'tc-src-ref', 'dbl-pdf-tikz',
-    'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x', 'tab-memory', 'chrome-mouse', 'phone-chrome',
-    'fz-ts-display-typed-once', 'fz-pdf-display-typed', 'fz-land-after-call', 'fz-ts-macro-text-caret', 'fz-pdf-tint-listing',
-    ...edits.map((sc) => sc.name), ...braces.map((sc) => sc.name), 'u-usepackage-braces', 'u-blinddocument-bare', 'u-unknown-marked-soon', 'layout'],
+  quick: [
+    // one for each fault a user reported (tests/reports.yaml, run.mjs checks it)
+    'prose-burst', 'tikz-thesis', 'braces-first-run', 'u-edit-latency-thesis', 'math-sum', 'u-bar-family-samples', 'table-col-insert',
+    'pdf-scroll-kept-on-rebuild', 'u-key-bold', 'click-footnote', 'u-no-offers-in-no-argument', 'forest-child', 'ctx-menus', 'after-macro-pdf',
+    'u-ts-wider-column', 'u-editor-echo-after-command', 'u-pdf-ref-where', 'gen-index-term', 'braces-not-loaded', 'u-locate-menu',
+    'landing-live-click', 'caption', 'u-pdf-ctrl-left-words', 'u-pdf-finding-fix-hover', 'draw-plus', 'u-pages-after-failure',
+    'examples-offline', 'cold-first-findings', 'u-tags', 'u-unknown-marked-soon', 'emph', 'table-empty-cell-type', 'edit-type-dbl',
+    'u-pdf-finding-mark-word', 'u-insert-forest-tree', 'u-tikz-edit-builds-fast', 'gen-foot-number', 'u-explain-stays', 'ts-show-menu',
+    'crash-panic', 'u-tab-enters-a-tab', 'u-pdf-zoom-keeps-place', 'u-lstinline-is-code', 'u-crop-image', 'tab-memory', 'u-root-from-scratch',
+    'swap-failed-build', 'u-pdf-abstract-by-maketitle',
+    // what no report covers
+    'math-display-preview', 'select-backspace', 'col-align', 'newpara-pdf', 'phone-chrome', 'layout'],
   perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'cold-first-key', 'book-300-pages', 'offers-in-every-state', 'start-document'],
 };
 
