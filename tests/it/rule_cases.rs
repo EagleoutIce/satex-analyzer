@@ -88,8 +88,10 @@ fn wrong(case: &Case) -> Option<String> {
     }
     let mut cfg =
         Config { load: Load { classes: true, packages: true, ..Default::default() }, ..crate::support::config() };
-    let on = (format!("lints.{}.enabled", case.rule), "true".to_string());
-    for (key, value) in std::iter::once(&on).chain(&case.sets) {
+    // a rule that is off unless asked for is asked for
+    let number = satex::linter::all().find(|r| r.code == case.rule).map_or("", |r| r.number());
+    cfg.lint_off.retain(|off| *off != case.rule && *off != number);
+    for (key, value) in &case.sets {
         if let Err(why) = cfg.set(key, value) {
             return Some(format!("{key}={value}: {why}"));
         }
