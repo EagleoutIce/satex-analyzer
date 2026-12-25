@@ -30,11 +30,19 @@ type TableOp = { what: 'row' | 'col'; act: 'insert' | 'delete' | 'move'; at: num
 type Form = { kind: 'len'; num: number; unit: string } | { kind: 'share'; num: number; name: string; lead: boolean };
 /** A piece of a paragraph for the echo's line breaking: its width `n` and the space before it `gap` (bp); `par` starts
  * a new paragraph (Enter), `brk` a new row of the same one (`\\\\`). Anything else it carries (its text, the page word it is) rides along. */
-/** `disp`: display math, centered on a row of its own, that much more space above it (bp), `dshort` when the row
- * before ends left of it, `below` after it. */
+/** The space a display `h` over and `d` under its baseline (ems) takes beyond a line's skip, as TeX sets it in a LaTeX
+ * class: \\abovedisplayskip and \\belowdisplayskip of an em, a box too tall for the skip of 1.2 em kept 0.1 em clear
+ * of the line before (0.2 deep) or after (0.7 high). Where the line before ends 2 em or more left of it (`pad`), the
+ * short skips: none above, 0.6 em below. */
+export function displaySpace(h: number, d: number, em: number) {
+  const over = Math.max(0, h - 0.9) * em, under = Math.max(0, d - 0.4) * em;
+  return { disp: em + over, dshort: over, below: em + under, bshort: 0.6 * em + under, pad: 2 * em };
+}
+/** `disp`: display math, centered on a row of its own, that much more space above it (bp), `below` after it; `dshort`
+ * and `bshort` instead where the row before ends `pad` left of it (displaySpace). */
 /** `pen`: a break after it costs that penalty (a formula's relation or binary operator); `mg`: its gap is a formula's
  * own space, no break (TeX breaks math only at penalties). */
-type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean };
+type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean };
 /** The lines a paragraph may take: its right edge, its left margin, the indent and gap of a new paragraph, the rows the
  * page set after the first (each its left edge and its own words, gaps set), whether a row may take words up (`pull`). */
 type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; first?: number };
@@ -1560,7 +1568,7 @@ declare global {
       return { rows, freed: line.rows.map((_, i) => i).filter((i) => i >= starts.length - 1) };
     }
     const queue = [...pieces], rows: Flow<P>['rows'] = [{ x: x0, from: -2, dy: 0, par: false, out: [] }], slots: { x: number; from: number }[] = [];
-    let ri = 0, x = x0, i = 0, after: number | null = null, sunk = false, gaps = 0;
+    let ri = 0, x = x0, i = 0, after: number | null = null, sunk = false, gaps = 0, short = false;
     const shrink = line.shrink ?? 0;
     const take = () => { const r = line.rows[ri]!; queue.push(...r.pieces); return { x: r.x, from: ri++ }; };
     // (`fit`) a paragraph typed last (Enter, then its words to the end: no page row after it, no display, no `\\\\`) is set by
@@ -1599,14 +1607,14 @@ declare global {
           sunk ||= own || !!q.brk;
           const s = !q.par && !sunk && (slots.shift() ?? (ri < line.rows.length ? take() : null));
           const at = q.disp != null ? (line.left + line.right - q.n) / 2 : line.left + (q.par ? line.indent : 0);
-          // TeX's short skip above a display whose row before ends left of it (an empty row after Enter): no
-          // \abovedisplayskip, only what a tall formula adds
-          const dy = line.skip + (q.disp != null && r.out.every((o) => o.x + o.n <= at) ? q.dshort ?? q.disp : q.disp ?? after ?? (q.par ? line.parskip : 0));
+          // TeX's short skips about a display whose row before ends left of it (an empty row after Enter)
+          short = q.disp != null && r.out.every((o) => o.x + o.n + (q.pad ?? 0) <= at);
+          const dy = line.skip + (short ? q.dshort ?? q.disp! : q.disp ?? after ?? (q.par ? line.parskip : 0));
           rows.push(r = s ? { x: s.x, from: s.from, dy: 0, par: false, out: [] } : { x: at, from: -1, dy, par: !!q.par, out: [] });
           x = r.x - (own ? 0 : q.gap);
           gaps = own ? 0 : -q.gap;
         }
-        after = q.disp != null ? q.below ?? 0 : null;
+        after = q.disp != null ? (short ? q.bshort ?? q.below : q.below) ?? 0 : null;
         if (own) { r.out.push({ ...q, gap: 0, x }); x += q.n; continue; }
         x += q.gap;
         if (r.out.length) gaps += q.gap;
@@ -2528,7 +2536,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
+  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

@@ -14483,10 +14483,9 @@
     const out = [];
     for (const r of verb ? [{ s: from, e: to, kind: '' }] : PE.mathRuns(text, from, to)) {
       if (r.kind) {
-        // TeX's space about a display (about an em at 10pt), more for a formula taller or deeper than a line
         pdfMathWidths(text.slice(r.b, r.be));
         const box = self.satexMath.layout(text.slice(r.b, r.be), M.metric, r.kind === 'display'), em = M.em;
-        if (r.kind === 'display') { out.push({ gap: 0, n: box.w * em, math: box, M, disp: (0.8 + Math.max(0, box.h - 0.7)) * em, dshort: Math.max(0, box.h - 0.7) * em, below: (0.8 + Math.max(0, box.d - 0.25)) * em }); continue; }
+        if (r.kind === 'display') { out.push({ gap: 0, n: box.w * em, math: box, M, ...PE.displaySpace(box.h, box.d, em) }); continue; }
         // a formula in text as its parts between its glue (TeX's math spaces: thin, medium 4mu plus 2mu minus 4mu, thick
         // 5mu plus 5mu), the line breaking only where it may (after a relation or binary operator, at their penalties)
         let before = null;
@@ -14629,18 +14628,21 @@
     const c = pdfCaret, el = pdfBody.querySelector('.pdf-caret');
     // the same caret on the same row of the same build cannot have moved on screen: no layout read (one a key forced
     // the page's layout mid-typing)
-    const key = el && `${el.style.top}|${el.parentElement?.dataset.page}|${pdfGen}`;
-    if (c && pdfCaretWas?.c === c && pdfCaretWas.key === key) return;
+    // a build moves it by swapping its page's image, told by the image shown: `pdfGen` is ahead while a newer answer's
+    // pages are still drawn, so a draw in between left the swap's move uncorrected and took an echo's move for a build's
+    const page = el?.parentElement?.dataset.page, img = el?.parentElement?.querySelector(':scope > img:not(.pdf-fade)');
+    const key = el && `${el.style.top}|${page}`;
+    if (c && pdfCaretWas?.c === c && pdfCaretWas.key === key && pdfCaretWas.img === img) return;
     const top = el?.getBoundingClientRect().top, sc = pdfBody.querySelector('.pdf-pages');
     // only a new build moves it so: the echo's own rows (a display formula typed, a wrap) move the caret, not the pages.
     // Measured in the list's own coordinates: a scroll of the viewer's since the last draw is theirs, never the build's
     const dy = top != null && sc && pdfCaretWas ? top + sc.scrollTop - pdfCaretWas.top - pdfCaretWas.scroll : 0;
     // and only to keep a caret the viewer can see: pages scrolled away from it stay where they are
     const seen = sc && pdfCaretWas && (y => y >= sc.getBoundingClientRect().top && y <= sc.getBoundingClientRect().bottom)(pdfCaretWas.top + pdfCaretWas.scroll - sc.scrollTop);
-    if (c && pdfCaretWas?.c === c && pdfCaretWas.gen !== pdfGen && Math.abs(dy) > 2 && seen) {
+    if (c && pdfCaretWas?.c === c && pdfCaretWas.page === page && pdfCaretWas.img !== img && Math.abs(dy) > 2 && seen) {
       sc.scrollTop += dy; if (pdfKeep) pdfKeep[1] += dy;
     }
-    pdfCaretWas = c && el ? { c, top: el.getBoundingClientRect().top, scroll: sc?.scrollTop ?? 0, key, gen: pdfGen } : null;
+    pdfCaretWas = c && el ? { c, top: el.getBoundingClientRect().top, scroll: sc?.scrollTop ?? 0, key, page, img } : null;
     ovNearSoon();
   }
   /** The caret over the pages: in its word as the last build set it, the word as now written beside it while the pages lag. */

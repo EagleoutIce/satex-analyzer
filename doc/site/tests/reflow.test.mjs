@@ -203,3 +203,18 @@ test('prose: the groups the typed text starts in', () => {
   assert.equal(ctx('ld}\n\nNext', ['textbf']), 'ld:textbf Next:');
   assert.equal(ctx('more', ['emph']), 'more:emph');
 });
+
+// Intuition: the echo leaves a display the room pdfTeX will, or what follows it jumps when the page lands. The bug
+// pinned: 2 pt too little about a one-line formula, 2 pt too much below one after a short line. Expected: baseline to
+// baseline in an article at 10 pt, measured in pdfTeX's output (pt).
+test('a display takes the room TeX gives it', () => {
+  const em = 10, at = { ...LINE, right: 345, skip: 12 }, shapes = { plain: [0.69, 0.2], fraction: [1.107, 0.69] };
+  const gaps = ([h, d], lead) => {
+    const rows = E.reflow([p(lead, 0), p(20, 0, E.displaySpace(h, d, em)), p(10)], 0, at).rows;
+    return [rows[1].dy, rows[2].dy];
+  };
+  const near = (got, want) => assert.ok(got.every((x, i) => Math.abs(x - want[i]) < 0.25), `${got} want ${want}`);
+  near(gaps(shapes.plain, 330), [22, 22]);
+  near(gaps(shapes.plain, 20), [12, 18]);
+  near(gaps(shapes.fraction, 330), [24, 24.8]);
+});
