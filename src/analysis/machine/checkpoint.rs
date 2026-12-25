@@ -2348,7 +2348,7 @@ impl<'a> Checkpoints<'a> {
     /// Analyzes `source`, the document at `path`. Resumes from the last checkpoint whose input is
     /// unchanged, else starts from the beginning. The result equals a full run either way.
     pub fn analyze(&mut self, source: &str, path: &Path) -> Analysis {
-        self.analyze_at(source, Some(path))
+        self.analyze_at(source, Some(path).filter(|p| *p != Path::new(crate::project::overlay::NO_FILE)))
     }
 
     /// [`Checkpoints::analyze`] of a text without a file, under a clock of its own: [`Machine::analyze_once`], on from

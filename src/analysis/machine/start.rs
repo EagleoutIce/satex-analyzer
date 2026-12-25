@@ -515,8 +515,9 @@ impl<'a> Machine<'a> {
 
     /// [`Machine::analyze`] without writing the checkpoints yet; the caller stores them later
     /// ([`Deferred::store`]). Written aside and renamed, so a stopped process leaves them whole.
+    /// The command line's run: a text piped in is built like a file, as the job `texput`.
     pub fn analyze_later(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Analysis, Option<Deferred<'a>>) {
-        Machine::analyze_named(source, path, cfg, None)
+        Machine::analyze_named(source, path.or(Some(Path::new(NO_FILE))), cfg, None)
     }
 
     fn analyze_named(
@@ -1171,9 +1172,14 @@ impl<'a> Machine<'a> {
         placed.iter().filter_map(|at| Some((at.clone(), crate::project::overlay::text(at)?))).collect()
     }
 
+    /// The file with extension `ext` the job at `path` names: that of a piped text ([`NO_FILE`]) is `texput`.
+    fn job_file(path: &Path, ext: &str) -> PathBuf {
+        if path == Path::new(NO_FILE) { Path::new("texput") } else { path }.with_extension(ext)
+    }
+
     /// Where the build's bibliography tool leaves its `.bbl`.
     pub(super) fn bbl_path(base: &Path, path: &Path) -> Option<PathBuf> {
-        Some(base.join(path.file_stem()?).with_extension("bbl"))
+        Some(base.join(Machine::job_file(path, "bbl")))
     }
 
     /// The build's `.bbl`, made when its first run looks for it, from the citations so far.
@@ -1350,7 +1356,7 @@ impl<'a> Machine<'a> {
     /// sorted by sort key (`key@shown`), sub-entries after `!`, one entry's pages merged,
     /// a page format after `|` (`|textbf`). None without index entries.
     pub(super) fn virtual_ind(analysis: &Analysis, path: &Path) -> Option<(PathBuf, Option<String>)> {
-        let at = path.with_extension("ind");
+        let at = Machine::job_file(path, "ind");
         let idx = analysis.written.iter().find(|(name, _)| name.ends_with(".idx")).and_then(|(_, t)| t.as_deref());
         let Some(idx) = idx else { return Some((at, None)) };
         // (sort keys, shown levels, page as printed)

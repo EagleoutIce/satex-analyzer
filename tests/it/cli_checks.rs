@@ -159,6 +159,35 @@ fn a_stream_is_read_from_the_current_folder() {
     }
 }
 
+/// Intuition: a text piped in is the job `texput`, built as often as a file. Bug class pinned: how often a document is
+/// built hung on whether it has a path, so a piped one never read back what it wrote (`Figure ??`, `[?]`, no contents)
+/// and the rules on its references were silent.
+#[test]
+fn a_piped_document_is_built_like_a_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{R}\\label{s}\nSee Figure~\\ref{s}.\\cite{k}\n\
+                \\bibliographystyle{plain}\\bibliography{refs}\n\\end{document}\n";
+    let bib = "@book{k, author={Al Ni}, title={T}, publisher={P}, year={2000}}\n";
+    let dir = folder("piped", &[("texput.tex", text), ("refs.bib", bib)]);
+    let run = |command: &[&str], file: &str| {
+        let input = std::fs::File::open(dir.join("texput.tex")).unwrap();
+        let args = [command, &["-f", file]].concat();
+        let out = crate::support::satex().args(args).current_dir(&dir).stdin(input).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).replace("texput.tex", "<input>")
+    };
+    let typeset = ["query", "typeset", "--format", "compact"];
+    let piped = run(&typeset, "-");
+    assert!(!piped.contains("??") && !piped.contains("[?]"), "{piped}");
+    assert_eq!(piped, run(&typeset, "texput.tex"));
+    let lint = ["lint", "--format", "compact"];
+    let found = run(&lint, "-");
+    assert!(found.contains("reference-name-mismatch"), "{found}");
+    assert_eq!(found, run(&lint, "texput.tex"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "the build's files stay in memory");
+}
+
 /// A file name is bytes. Bug pinned: a name that is no UTF-8 ended the run in a panic.
 #[cfg(target_os = "linux")]
 #[test]
