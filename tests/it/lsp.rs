@@ -810,7 +810,7 @@ fn completion_offers_images_graphics_can_read() {
 /// library suffix, and only the installation's files were offered.
 #[test]
 fn completion_lists_project_files_first_for_input() {
-    let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\input{chapter}\n\\begin{document}\n\\end{document}\n\\input{}\n\\include{}\n";
+    let text = "\\documentclass{article}\n\\newcommand\\take[1]{\\input{#1}}\n\\input{chapter}\\take{chapter}\n\\begin{document}\n\\end{document}\n\\input{}\n\\include{}\n\\take{}\n";
     let dir = crate::support::tmp_root().join(format!("satex-lsp-inputs-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::write(dir.join("chapter.tex"), "x").unwrap();
@@ -818,7 +818,7 @@ fn completion_lists_project_files_first_for_input() {
     std::fs::write(dir.join("main.tex"), text).unwrap();
     let mut server = serve(&dir, true);
     let (uri, _) = open_file(&mut server, &dir, "main.tex");
-    for (line, open) in [(5, "\\input{"), (6, "\\include{")] {
+    for (line, open) in [(5, "\\input{"), (6, "\\include{"), (7, "\\take{")] {
         let items = complete(&mut server, &uri, line, open.len() as u32);
         let names = labels(&items);
         let first: Vec<_> = names.iter().take(3).collect();
@@ -1703,8 +1703,9 @@ mod roots {
     }
 
     /// The trace widget's trace of a line runs from the open run's last checkpoint before it and records what
-    /// a run from the start records. Pins opening the trace, which ran the whole preamble again (14 s in the
-    /// browser on the thesis example).
+    /// a run from the start records, but for each step's number in the whole run: the open run counted none, and a wrong
+    /// one would name another step to `--steps` (39 for step 62531 once). Pins opening the trace, which ran the whole
+    /// preamble again (14 s in the browser on the thesis example).
     #[test]
     fn a_trace_from_a_checkpoint_is_the_trace_from_the_start() {
         if !crate::support::installed() {
@@ -1739,7 +1740,13 @@ mod roots {
         };
         let records = &reply["result"][0]["records"];
         assert!(records.as_array().is_some_and(|r| r.iter().any(|e| e["arguments"] == json!(["traced"]))), "{reply}");
-        assert_eq!(records, &fresh[0]["records"]);
+        assert!(records.as_array().unwrap().iter().all(|r| r["index"].is_null()), "{records}");
+        let mut from_start = fresh[0]["records"].clone();
+        for r in from_start.as_array_mut().unwrap() {
+            assert!(r["index"].is_u64(), "{r}");
+            r["index"] = Value::Null;
+        }
+        assert_eq!(records, &from_start);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

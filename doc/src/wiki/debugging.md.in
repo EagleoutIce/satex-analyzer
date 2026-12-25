@@ -37,7 +37,7 @@ A row has these fields:
 - `ahead` is the input that comes next.
 - `fork` names the arms of undecided conditionals this path took, as `0.1`.
 
-`index` numbers the steps of the whole trace. `--steps 120:120` records only the step that has the number 120 without it, and `--lines`, `--from` and `--to` number none anew. `--include-internal` adds steps, so it numbers them differently.
+`index` numbers the steps of the whole trace. `--steps 120:120` records only the step that has the number 120 without it, and `--lines`, `--from` and `--to` number none anew. `--include-internal` adds steps, so it numbers them differently. The trace the editor opens on a line starts from a state kept near it, which numbered no step, so its `index` is empty there. `event` counts the rows recorded, wherever the run began.
 
 A trace of a whole thesis has millions of steps, so narrow it down. `--lines FROM:TO` records only those lines and what their calls do. `--from` and `--to` take a position, `--steps` a range of step numbers. `--filter` keeps the rows a [query filter](queries.md) accepts. The [trace query](queries.md#trace) lists every option.
 

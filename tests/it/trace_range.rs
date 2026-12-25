@@ -375,8 +375,8 @@ fn a_trace_step_shows_its_call_and_a_stop_shows_the_state_there() {
     assert!(call["body"].as_str().unwrap().starts_with("#1#1"), "{call}");
     assert!(call["inserts"].as_str().unwrap().starts_with("abab"), "{call}");
     assert!(full[1].to_string().contains("new"), "{full}");
-    let index = call["index"].as_u64().unwrap() as u32;
-    let stopped = ask(Some(index));
+    let event = call["event"].as_u64().unwrap() as u32;
+    let stopped = ask(Some(event));
     assert!(stopped[1].to_string().contains("old") && !stopped[1].to_string().contains("new"), "{stopped}");
     let _ = std::fs::remove_dir_all(&dir);
 }

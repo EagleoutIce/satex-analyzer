@@ -5673,9 +5673,9 @@
   const atStep = new Map();
   /** One query of the run stopped at record `r`'s event, cached. */
   function stopped(r, queries) {
-    const k = `${r.index}|${JSON.stringify(queries)}`;
+    const k = `${r.event}|${JSON.stringify(queries)}`;
     if (!atStep.has(k)) {
-      const request = { file: path(state.root ?? state.file), config: { ...traceFor.config, trace_stop: String(r.index) }, queries };
+      const request = { file: path(state.root ?? state.file), config: { ...traceFor.config, trace_stop: String(r.event) }, queries };
       atStep.set(k, lsp('workspace/executeCommand', { command: 'satex/query', arguments: [request] }).then((rs) => rs?.[0]?.records ?? []).catch(() => []));
     }
     return atStep.get(k);
@@ -5683,7 +5683,7 @@
   /** The card of a name in the trace: what Explain says at once, its meaning at the step once the run stopped there answers. */
   async function showTip(ref, pin = false) {
     const name = ref.dataset.cs, si = +(ref.closest('[data-step]')?.dataset.step ?? trace?.cur ?? -1), r = trace?.steps[si];
-    const label = r ? `at step ${trace.order.includes(si) ? trace.order.indexOf(si) + 1 : `event ${r.index}`}` : '';
+    const label = r ? `at step ${trace.order.includes(si) ? trace.order.indexOf(si) + 1 : `event ${r.event}`}` : '';
     const mean = (m) => `<p class="tr-tip-mean"><b>meaning ${label}</b> <code>${m == null ? 'undefined' : csText(m)}</code></p>`;
     const open = () => pin || (!trTip.dataset.pin && ref.matches(':hover'));
     const show = (head, rec) => {

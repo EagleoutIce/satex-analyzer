@@ -75,7 +75,11 @@ named_enum! {
 /// at which [`Span`]. Held by [`Analysis::trace`], the sequence `satex trace` prints.
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Event {
-    pub index: u32,
+    /// Its number among all of the run's steps. `None` in a run gone on from a state that counted none
+    /// ([`Checkpoints::trace_from`]).
+    pub index: Option<u32>,
+    /// Its place among the events kept, which `trace_stop` names: the same wherever the run began.
+    pub nth: u32,
     pub depth: u16,
     pub kind: Step,
     pub name: Sym,
@@ -3396,8 +3400,8 @@ pub struct Machine<'a> {
     head_call: bool,
     /// The trace reached `limits.trace` and its truncation was reported.
     trace_full: bool,
-    /// The steps the trace kept or `--steps` left out: the next step's `index`.
-    traced: u32,
+    /// The steps the trace kept or `--steps` left out: the next step's `index`. `None` where not known.
+    traced: Option<u32>,
     /// The token the last `get_r_token` read: the name a definition makes.
     pub(crate) name_token: Option<Token>,
     /// A definition [`Machine::definition_site`] placed at its name: the
@@ -3690,12 +3694,12 @@ mod project_files {
         let dir = std::env::temp_dir().join(format!("satex-place-{}", std::process::id()));
         let inside = dir.join("project/part");
         std::fs::create_dir_all(&inside).unwrap();
-        std::fs::write(inside.join("in.tex"), "\\relax\n").unwrap();
+        std::fs::write(inside.join("inner.tex"), "\\relax\n").unwrap();
         std::fs::write(dir.join("out.tex"), "\\relax\n").unwrap();
         let mut cfg = Config::default();
         cfg.load.format = false;
         // INITEX: no character is a brace yet
-        let source = "\\input part/in \\input ../out \\input part/in\n";
+        let source = "\\input part/inner \\input ../out \\input part/inner\n";
         let mut run = Machine::analyze(source, Some(&dir.join("project/main.tex")), &cfg);
         let own = |run: &Analysis| (0..run.files.len()).map(|f| run.project_file(f as FileId)).collect::<Vec<_>>();
         let first = own(&run);
@@ -3706,10 +3710,10 @@ mod project_files {
             let file = run.files.iter().position(|f| f.path.ends_with(name)).expect(name);
             run.project_file(file as FileId)
         };
-        assert!(is(&run, "in.tex") && !is(&run, "out.tex"));
+        assert!(is(&run, "inner.tex") && !is(&run, "out.tex"));
         // the answer is of one main file: read as another document's, the same files lie elsewhere
-        run.main_file = run.files.iter().position(|f| f.path.ends_with("in.tex")).unwrap() as FileId;
-        assert!(!is(&run, "out.tex") && !is(&run, "main.tex") && is(&run, "in.tex"));
+        run.main_file = run.files.iter().position(|f| f.path.ends_with("inner.tex")).unwrap() as FileId;
+        assert!(!is(&run, "out.tex") && !is(&run, "main.tex") && is(&run, "inner.tex"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

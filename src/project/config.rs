@@ -2487,7 +2487,7 @@ area! {
         pub trace_end_col: u32 = u32::MAX,
         /// Record only these steps of the run.
         pub trace_steps: Option<(u64, u64)> = None,
-        /// Stop the run at this trace event, so queries see the state there.
+        /// Stop the run at this one of the trace's events (its `event`), so queries see the state there.
         #[serde(default)]
         pub trace_stop: Option<u32> = None,
         pub timings: bool = false,

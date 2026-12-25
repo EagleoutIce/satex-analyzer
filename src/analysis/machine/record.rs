@@ -43,7 +43,9 @@ impl<'a> Machine<'a> {
 
     /// Whether `--steps` keeps the step last numbered.
     fn in_trace_steps(&self) -> bool {
-        self.cfg.trace_steps.is_none_or(|(a, b)| (a..=b).contains(&u64::from(self.traced.saturating_sub(1))))
+        self.cfg
+            .trace_steps
+            .is_none_or(|(a, b)| self.traced.is_some_and(|n| (a..=b).contains(&u64::from(n.saturating_sub(1)))))
     }
 
     fn in_trace_lines(&self, span: Span) -> bool {
@@ -170,11 +172,11 @@ impl<'a> Machine<'a> {
             return;
         }
         // numbered before `--steps` and `--lines` pick, so a step has one number whatever they keep
-        self.traced += 1;
+        self.traced = self.traced.map(|n| n + 1);
         if !self.in_trace_steps() || !self.in_trace_lines(span) {
             return;
         }
-        let index = self.traced - 1;
+        let (index, nth) = (self.traced.map(|n| n - 1), self.out.trace.len() as u32);
         if self.out.trace.len() >= self.cfg.limits.trace {
             self.trace_full = true;
             self.diagnose(
@@ -218,6 +220,7 @@ impl<'a> Machine<'a> {
         let fork = self.choices.iter().map(|c| c.arm.to_string()).collect::<Vec<_>>().join(".").into();
         self.out.trace.push(Event {
             index,
+            nth,
             depth: self.within.len() as u16,
             kind,
             name,
@@ -231,7 +234,7 @@ impl<'a> Machine<'a> {
             set: self.out.facts.text.at.len() as u32,
             call: None,
         });
-        if self.cfg.trace_stop == Some(index) {
+        if self.cfg.trace_stop == Some(nth) {
             self.halted = true;
         }
     }

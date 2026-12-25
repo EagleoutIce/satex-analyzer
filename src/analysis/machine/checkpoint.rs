@@ -1980,12 +1980,13 @@ impl<'a> Checkpoints<'a> {
 
     /// A trace of lines (`cfg.trace_lines`), run from the last checkpoint before them under `cfg`,
     /// instead of from the start. `None` where no checkpoint is before them, or none holds for `source`.
-    /// `whole`: to the run's end, else only past the lines.
+    /// `whole`: to the run's end, else only past the lines. No checkpoint knows how many steps a trace would have
+    /// numbered before it, so the events carry no number, and a range of steps is not answered.
     pub fn trace_from<'b>(&self, source: &str, cfg: &'b Config, whole: bool) -> Option<Analysis>
     where
         'a: 'b,
     {
-        let (first, last) = cfg.trace_lines?;
+        let (first, last) = cfg.trace_lines.filter(|_| cfg.trace_steps.is_none())?;
         let _files = self.placed_files();
         let traced = |m: &Machine<'a>, f| super::record::is_trace_file(cfg.trace_file.as_deref(), &m.out, f);
         // before the lines: the file is open short of them, or not opened yet
@@ -2005,7 +2006,7 @@ impl<'a> Checkpoints<'a> {
         reread(&c.machine.out, &mut input, &mut drive, &self.log[..c.reads], source, &mut HashMap::default()).ok()?;
         let mut m: Machine<'b> = Machine::clone(&c.machine);
         (m.input, m.cfg, m.started) = (input, std::borrow::Cow::Borrowed(cfg), std::time::Instant::now());
-        m.checkpoints.resume = Some(Box::new(drive));
+        (m.checkpoints.resume, m.traced) = (Some(Box::new(drive)), None);
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
         let file = (0..m.out.files.len()).map(|f| f as crate::engine::tex::FileId).find(|&f| traced(&c.machine, f));
         m.checkpoints.stop = file.filter(|_| !whole).map(|f| (f, last, false));

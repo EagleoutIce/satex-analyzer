@@ -265,7 +265,9 @@ pub fn trace(
         if steps.is_empty() {
             return Err("no step to show: the range holds none of the document's commands".into());
         }
-        let inner = |from: u64, to: u64| debug::steps(analysis, |e| (from..to).contains(&u64::from(e.index)));
+        let inner = |from: u64, to: u64| {
+            debug::steps(analysis, |e| e.index.is_some_and(|i| (from..to).contains(&u64::from(i))))
+        };
         if crate::cli::stepper::run(steps, &inner) {
             return Ok(Output::Done);
         }
@@ -304,7 +306,7 @@ fn step_through(
     use debug::Fields;
     let steps = debug::Steps::new(analysis);
     // the run's last step number: a range keeps fewer steps than the run made
-    let total = analysis.trace.last().map_or(0, |e| e.index + 1);
+    let total = analysis.trace.last().and_then(|e| e.index).map_or(0, |i| i + 1);
     let ansi = matches!(
         anstream::stdout().current_choice(),
         anstream::ColorChoice::Always | anstream::ColorChoice::AlwaysAnsi
@@ -344,8 +346,9 @@ fn step_through(
                 Some(name) => crate::project::config::names_file(analysis.file_name(event.span.file), name),
                 None => event.span.file == analysis.main_file,
             };
+        let index = event.index.unwrap_or(event.nth);
         if !keep(event) {
-            hidden = Some(hidden.map_or((event.index, event.index), |(from, _)| (from, event.index)));
+            hidden = Some(hidden.map_or((index, index), |(from, _)| (from, index)));
             continue;
         }
         let skipped = match skip {
@@ -369,7 +372,7 @@ fn step_through(
         let _ = writeln!(
             out,
             "[{}/{total}] {} {shown}  {}:{}:{}  depth {}",
-            event.index + 1,
+            index + 1,
             paint(crate::cli::render::step_style(event.kind), event.kind.as_str()),
             r.text("file"),
             event.span.line,

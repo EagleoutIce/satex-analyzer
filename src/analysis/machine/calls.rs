@@ -446,10 +446,9 @@ pub(crate) struct Memo {
     ops: Rc<[ListCommand]>,
     /// Each name read, whether more than its meaning, and what it held.
     reads: Vec<(u32, bool, Option<Part>)>,
-    /// More values one read (by index) may hold: runs that differed only there made the same
-    /// effect, so it stands for each ([`merged`]). One read at most: a second would admit
-    /// pairs no run met.
-    more: Vec<(u32, Option<Part>)>,
+    /// More values one read (by index) may hold, each with its run's steps: runs that differed only there made the
+    /// same effect, so it stands for each ([`merged`]). One read at most: a second would admit pairs no run met.
+    more: Vec<(u32, Option<Part>, u64)>,
     /// Its heat: replays since kept, plus the heat of the variant it displaced (frequency with
     /// dynamic aging). The hottest stay, and a newcomer competes with them ([`Memos::hold`]).
     #[serde(skip)]
@@ -498,7 +497,7 @@ pub(crate) struct Memo {
     /// to read. A call that reads past its text leaves that call's token ([`Machine::end_calls_at_hop`]).
     /// A replay closes the group, if any, and reads them.
     rest: Option<Rest>,
-    /// The steps the run stands for ([`Machine::memo_steps`]), which a replay counts again.
+    /// The steps the run stands for ([`Machine::memo_steps`]), which a replay counts again ([`Memo::stood`]).
     #[serde(default)]
     steps: u64,
     approximated: bool,
@@ -647,6 +646,16 @@ impl Memo {
 
     fn after(&self) -> &[Token] {
         self.told.as_ref().map_or(&[], |t| &t.after)
+    }
+
+    /// The steps of the run that met what `env` holds: a loop to a bound takes as many as the bound says, whatever
+    /// it leaves.
+    fn stood(&self, env: &crate::engine::env::Env) -> u64 {
+        let Some(&(i, ..)) = self.more.first() else { return self.steps };
+        let (sym, value, own) = &self.reads[i as usize];
+        let now = env.peek(*sym);
+        let other = || self.more.iter().find(|m| Part::read_alike(now, m.1.as_ref(), *value));
+        if Part::read_alike(now, own.as_ref(), *value) { self.steps } else { other().map_or(self.steps, |m| m.2) }
     }
 
     /// Where a call on `args` in `env` has the user's tokens the run wrote ([`Memo::carried_spans`]).
@@ -893,7 +902,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         if (s, v) != (t, w) {
             return None;
         }
-        let held = part(a, b, *v) || e.more.iter().any(|(j, m)| *j as usize == i && part(m, b, *v));
+        let held = part(a, b, *v) || e.more.iter().any(|(j, m, _)| *j as usize == i && part(m, b, *v));
         if !held {
             if differ.is_some() {
                 return None;
@@ -907,6 +916,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         && e.kinds == n.kinds
         && e.logged == n.logged
         && e.names == n.names
+        && e.breaks == n.breaks
         && e.args.iter().zip(n.args.iter()).all(|(a, b)| same_tokens(a, b))
         && uses_alike(e, n)
         && e.vars == n.vars
@@ -932,12 +942,12 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         return None;
     }
     let mut m = e.clone();
-    m.steps = e.steps.max(n.steps);
-    if let Some(i) = differ {
-        if e.more.iter().any(|(j, _)| *j as usize != i) || e.more.len() + 2 > values {
-            return None;
-        }
-        m.more.push((i as u32, n.reads[i].2.clone()));
+    match differ {
+        Some(i) if e.more.iter().any(|(j, ..)| *j as usize != i) || e.more.len() + 2 > values => return None,
+        Some(i) => m.more.push((i as u32, n.reads[i].2.clone(), n.steps)),
+        // The same reads and other steps: what told the runs apart is in neither's guard, the later one is nearer.
+        None if e.more.is_empty() => m.steps = n.steps,
+        None => {}
     }
     Some(m)
 }
@@ -1174,7 +1184,7 @@ impl Sieve {
     fn end(&mut self, m: &Memo) -> usize {
         let mut at = 0;
         // A read of several values ends the path: the variant is a candidate past its prefix.
-        let upto = m.more.iter().map(|(i, _)| *i as usize).min().unwrap_or(m.reads.len());
+        let upto = m.more.iter().map(|(i, ..)| *i as usize).min().unwrap_or(m.reads.len());
         for (sym, value, b) in &m.reads[..upto] {
             let (sym, value, print) = (*sym, *value, b.as_ref().map_or(0, |b| b.print(*value)));
             let (mut e, mut last) = (self.nodes[at].0, Self::NONE);
@@ -3975,6 +3985,7 @@ impl Machine<'_> {
         }
         // The run began with its caller's lists that were read out gone, and their calls ended.
         self.end_used_up_lists();
+        let steps = memo.stood(&self.env);
         // Records around this call read what its run read.
         let kinds: Vec<u32> = memo.kinds.iter().map(|k| k.0).collect();
         let reads = memo.reads.iter().map(|(sym, value, _)| (*sym, *value));
@@ -4128,7 +4139,7 @@ impl Machine<'_> {
             self.sync_end_line();
         }
         self.out.call_memo[1] += 1;
-        self.out.call_memo[2] += memo.steps;
+        self.out.call_memo[2] += steps;
         true
     }
 
@@ -4290,7 +4301,9 @@ impl Machine<'_> {
                     let alike = || {
                         let now = env.peek(*sym);
                         Part::read_alike(now, b.as_ref(), *value)
-                            || m.more.iter().any(|(j, b)| *j as usize == i && Part::read_alike(now, b.as_ref(), *value))
+                            || m.more
+                                .iter()
+                                .any(|(j, b, _)| *j as usize == i && Part::read_alike(now, b.as_ref(), *value))
                     };
                     crate::invariant!(changed(*sym) || alike(), "a name said unchanged holds another value");
                     !changed(*sym) || alike()

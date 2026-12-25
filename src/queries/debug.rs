@@ -120,6 +120,7 @@ impl<'a> Steps<'a> {
         let analysis = self.analysis;
         let mut record = place(analysis, event.span);
         record.insert("index".into(), json!(event.index));
+        record.insert("event".into(), json!(event.nth));
         record.insert("depth".into(), json!(event.depth));
         record.insert("step".into(), json!(event.kind.as_str()));
         let name = match (event.name, event.kind) {
