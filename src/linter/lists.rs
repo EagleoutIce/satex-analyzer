@@ -285,7 +285,7 @@ fn numbered(report: &mut Report) {
             edits.push(Edit { path: path.clone(), start: *start, end, replacement: gap.into() });
         }
         let mut applicability = Applicability::Safe;
-        let mut edits = Some(edits).filter(|_| !apart);
+        let mut edits = (!apart).then_some(edits);
         // A list inside counts how deep it stands: its labels change with this one's kind.
         if bracketed || holds_list(report.analysis(), &list) {
             applicability = Applicability::Unsafe;

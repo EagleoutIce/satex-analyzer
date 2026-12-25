@@ -541,7 +541,7 @@ fn statements(line: &str) -> Vec<&str> {
                 false
             }
             (Some(q), _) => {
-                quote = Some(q).filter(|_| c != q);
+                quote = (c != q).then_some(q);
                 false
             }
             (None, '{') => {
