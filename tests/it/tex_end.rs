@@ -314,3 +314,31 @@ fn an_undefined_command_hides_no_other_error_at_its_place() {
         assert!(found.iter().any(|f| f.starts_with("3 ") && f.contains(told)), "{told}: {found:#?}");
     }
 }
+
+/// Intuition: `\keys_set:nn` outside `\ExplSyntaxOn` is `\keys` and four characters: no package that defines a `\keys`
+/// repairs it, nor an escaped `_`. A command before a subscript stays an undefined command.
+/// Bug class pinned: a name cut by category codes was looked up as if the author had meant the piece.
+#[test]
+fn a_name_cut_by_category_codes_is_told_whole() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-cut-name"));
+    let rows = |body: &str| -> Vec<serde_json::Value> {
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        std::fs::write(dir.join("doc.tex"), source).unwrap();
+        let args = ["lint", "-f", "doc.tex", "--format", "json"];
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        rows.into_iter().filter(|r| r["category"] == "correctness").collect()
+    };
+    let cut = rows("\\keys_set:nn{a}{b}");
+    let undefined = cut.iter().find(|r| r["code"] == "undefined-control-sequence").expect("the undefined name");
+    assert!(undefined["message"].as_str().unwrap().contains("\\keys_set:nn"), "{undefined}");
+    assert!(undefined["fix"].as_str().unwrap().contains("\\ExplSyntaxOn"), "{undefined}");
+    assert!(cut.iter().all(|r| r.get("edits").is_none()), "{cut:#?}");
+    let subscript = rows("$\\nosuchname_a:b$");
+    let undefined = subscript.iter().find(|r| r["code"] == "undefined-control-sequence").expect("the undefined name");
+    assert!(!undefined["fix"].to_string().contains("ExplSyntaxOn"), "{undefined}");
+    let _ = std::fs::remove_dir_all(dir);
+}

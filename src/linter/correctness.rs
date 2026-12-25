@@ -802,6 +802,16 @@ fn undefined_control_sequences(report: &mut Report) {
         let raw = report.analysis.interner.name(expansion.name);
         // In every run only where no undecided conditional and no parted path encloses it.
         let certain = expansion.meaning == MeaningKind::Undefined && expansion.cds.is_empty();
+        let math = expansion.mode.test(crate::engine::mode::Modes::ANY_MATH) == Some(true);
+        if certain
+            && !math
+            && let Some(whole) = expl3_name(report, expansion.span)
+        {
+            let message = format!("`{whole}` is read as `{name}` here, which is undefined: `_` and `:` are no letters");
+            let help = "put the code between `\\ExplSyntaxOn` and `\\ExplSyntaxOff`";
+            report.add_as(Severity::Error, expansion.span, &name, message, Some(help.into()));
+            continue;
+        }
         let elsewhere = match certain && local.contains(&expansion.name) {
             true => (elsewheres.entry(expansion.name))
                 .or_insert_with(|| defined_elsewhere(report.analysis, expansion.name))
@@ -868,6 +878,20 @@ fn undefined_control_sequences(report: &mut Report) {
             }
         }
     }
+}
+
+/// The expl3 name the text spells at `at`, which category codes cut where it stands: read with `_` and `:` as letters
+/// it is a defined command, or it has a signature.
+fn expl3_name(report: &Report, at: Span) -> Option<String> {
+    let (_, text) = report.edits().text(at.file)?;
+    let line = text.columns(at.line);
+    let letter = |c: &char| c.is_ascii_alphabetic() || matches!(c, '_' | ':' | '@');
+    let col = (at.col as usize).checked_sub(1)?;
+    let start = line.get(..=col)?.iter().rposition(|c| !letter(c)).filter(|&i| line[i] == '\\')?;
+    let word: String = line[start + 1..].iter().take_while(|c| letter(c)).collect();
+    let analysis = report.analysis;
+    let defined = || analysis.interner.lookup(&word).is_some_and(|sym| analysis.env.is_defined(sym));
+    (word.contains('_') && (word.contains(':') || defined())).then(|| format!("\\{word}"))
 }
 
 /// How sure [`load_fixes`] is: the rules that offer it declare it.
@@ -1470,7 +1494,7 @@ fn raised_errors(report: &mut Report) {
             }
             (None, None) => {
                 // what an undefined command or environment was to read says nothing of its own
-                let mut fixes = match view.lost_at(span) {
+                let mut fixes = match view.lost_at(span) || expl3_name(report, span).is_some() {
                     true => Vec::new(),
                     false => super::repair::repairs(&report.edits(), span, &message),
                 };
