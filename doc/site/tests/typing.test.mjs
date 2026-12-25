@@ -334,21 +334,68 @@ test('typing: < > | " by their text commands, math in plain TeX', () => {
   assert.equal(PE.typed(plain, 1, '"')[2], '"');
 });
 
-// Intuition: a heading keeps its label and the preamble takes no paragraph. Pins Enter at a heading's end gluing its
+// Intuition: a heading keeps its label, what is typed after it is a paragraph, and the preamble takes none. Pins Enter at a heading's end gluing its
 // `\label` to the next word, and Enter at the end of `\title{…}` writing text before `\begin{document}`.
 test('Enter at the end of a heading or title', () => table([
-  ['\\section{T}\\label{a}\nx', 10, 'Enter', '\\section{T}\\label{a}\n\n|\nx'],
-  ['\\section{T} \\label{a} \\index{t}\nx', 10, 'Enter', '\\section{T} \\label{a} \\index{t}\n\n|\nx'],
+  ['\\section{T}\\label{a}\nx', 10, 'Enter', '\\section{T}\\label{a}\n\n|\n\nx'],
+  ['\\section{T} \\label{a} \\index{t}\nx', 10, 'Enter', '\\section{T} \\label{a} \\index{t}\n\n|\n\nx'],
+  // the next line's text stays its own paragraph, a list or the end needs none
+  ['\\section{T}\n\\end{document}', 10, 'Enter', '\\section{T}\n\n|\n\\end{document}'],
   ['\\title{T}\n\\begin{document}\n', 8, 'Enter', /preamble/],
+  // the caret behind the heading's brace, the label on the next line, a comment between
+  ['\\section{T}\\label{a}\nx', 11, 'Enter', '\\section{T}\\label{a}\n\n|\n\nx'],
+  ['\\section{T}% c\n\\label{a}\nx', 10, 'Enter', '\\section{T}% c\n\\label{a}\n\n|\n\nx'],
+  // a label starts the next paragraph after a blank line: not the heading's
+  ['\\section{T}\n\n\\label{a} x', 10, 'Enter', '\\section{T}\n\n|\n\n\\label{a} x'],
+  // an item ends behind its label and behind a command around its last word
+  ['\\begin{itemize}\n\\item a\\label{i}\n\\end{itemize}', 23, 'Enter', '\\begin{itemize}\n\\item a\\label{i}\n\\item |\n\\end{itemize}'],
+  ['\\begin{itemize}\n\\item \\emph{a}\n\\end{itemize}', 29, 'Enter', '\\begin{itemize}\n\\item \\emph{a}\n\\item |\n\\end{itemize}'],
+  // a note in an item holds its own paragraphs
+  ['\\begin{itemize}\n\\item a\\footnote{b\n}\n\\end{itemize}', 34, 'Enter', '\\begin{itemize}\n\\item a\\footnote{b\n\n|\n}\n\\end{itemize}'],
   // the next item is indented as its line
   ['\\begin{itemize}\n  \\item a', 25, 'Enter', '\\begin{itemize}\n  \\item a\n  \\item |'],
 ]));
+
+// Intuition: an empty item is a place of its own, a space after its command, wherever the source line ends. Pins
+// `\item{}Q` written at the end of a line that holds `\item` alone.
+test('typing into an empty item', () => {
+  const item = (s, end = '') => `\\begin{itemize}\n\\item${s}\n\\item b\n\\end{itemize}${end}`, at = item('').indexOf('\n\\item b');
+  table([['Q', ' Q|'], [' ', ' |'], ['5', ' 5|'], ['%', ' \\%|'], ['$', ' \\(|\\)']].map(([k, want]) => [item(''), at, k, item(want)]));
+  // a command that sets text itself keeps its `{}`: a space there would be lost to the reader of the source, and an argument taken
+  table([['\\TeX b', 4, 'Q', '\\TeX{}Q| b']]);
+});
+
+// Intuition: a letter written with its accent command is one letter to every key: Backspace and Delete take it whole, an
+// arrow passes it whole, Ctrl+Backspace takes the word it is in. Pins `caf\'e` + Backspace leaving `caf\'`.
+test('accent commands: one letter to every key', () => {
+  for (const e of ["\\'e", "\\'{e}", '\\c c', '\\v{c}', '{\\"\\i}', '\\"{\\i}', '\\ss ', '\\o{}', '{\\ae}']) {
+    const t = `caf${e}s x`, end = 3 + e.length;
+    table([[t, end, 'Backspace', 'caf|s x'], [t, 3, 'Delete', 'caf|s x'], [t, end + 1, 'Ctrl+Backspace', '| x'], [t, 0, 'Ctrl+Delete', '| x'], [t, end, 'z', `caf${e}z|s x`]]);
+    assert.equal(E.step(t, 3, 1, []), end, `Right over ${e}`);
+    assert.equal(E.step(t, end, -1, []), 3, `Left over ${e}`);
+    assert.deepEqual(E.wordAt(t, end), [0, `${E.asRead(`caf${e}`)}s`, end + 1], `the word around ${e}`);
+  }
+  assert.deepEqual(E.erased('a \\l', 4, true, [2, 4]), [3, 4], 'a name being typed is no letter yet');
+  assert.equal(E.asRead('\\emph{\\\'a} \\\\\'b'), '\\emph{á} \\\\\'b', "an argument's braces stay, a row's end is no accent");
+});
+
+// Intuition: `\item` ends what stands before it, so each item is a block of its own rows, with its text past the label.
+// Pins the text of an item just made drawn into the item above it.
+test('block: an item is its own', () => {
+  const t = 'Before.\n\\begin{itemize}\n  \\item one\n  \\item[two] three\n four % \\item no\n  \\item\n\\end{itemize}\nAfter', of = (w, k = 1) => { const [a, b, from] = E.block(t, t.indexOf(w) + k); return [t.slice(a, from), t.slice(from, b)]; };
+  assert.deepEqual(of('Before'), ['', 'Before.']);
+  assert.deepEqual(of('one'), ['  \\item ', 'one']);
+  for (const w of ['three', 'four', 'two']) assert.deepEqual(of(w), ['  \\item[two] ', 'three\n four % \\item no'], w);
+  assert.deepEqual(of('\n\\end', 0), ['  \\item', ''], 'an empty one');
+  assert.deepEqual(of('After'), ['', 'After']);
+});
 
 // Intuition: `caf\'e` is one word to the person who typed it, its é one letter. Pins "Not typed here: comes from code
 // satex cannot place" for a word written with accent commands.
 test('accent commands: the word stands in the source', () => {
   for (const [line, word, spelled] of [['and caf\\\'e au lait', 'café', 'caf\\\'e'], ['Schr\\"odinger and', 'Schrödinger', 'Schr\\"odinger'],
-    ['the \\\'{E}cole.', 'École', '\\\'{E}cole'], ['na{\\"\\i}ve', 'naïve', 'na{\\"\\i}ve'], ['gar\\c{c}on', 'garçon', 'gar\\c{c}on']]) {
+    ['the \\\'{E}cole.', 'École', '\\\'{E}cole'], ['na{\\"\\i}ve', 'naïve', 'na{\\"\\i}ve'], ['gar\\c{c}on', 'garçon', 'gar\\c{c}on'],
+    ['die Stra\\ss e.', 'Straße', 'Stra\\ss e'], ['S\\o{}ren', 'Søren', 'S\\o{}ren'], ['{\\AE}ther', 'Æther', '{\\AE}ther']]) {
     const [[a, b]] = E.spans(line, word);
     assert.equal(line.slice(a, b), spelled);
     assert.equal(E.editable(line, a, b, []), null, spelled);
@@ -358,4 +405,19 @@ test('accent commands: the word stands in the source', () => {
   }
   assert.equal(E.readOffset('caf\\\'e', 3), 3, 'before the accent command, never inside it');
   assert.deepEqual(E.spans('a\\\\\'quoted\' row', 'quoted'), [[4, 10]]);
+});
+
+// Intuition: keys go only where the page shows the source: a place found in another text, none at all, or one outside what a
+// page is set from is refused before a caret stands. Pins text written before `\documentclass`.
+test('placed: a place is proven in the text as it stands', () => {
+  const t = '\\documentclass{beamer}\n\\title{Over}\n\\begin{document}\n\\begin{frame}{Steps}\nFirst\n\\end{frame}\n% \\end{document}\n\\end{document}\nlate\n';
+  const why = (at, text = t) => E.placed(t, { at, text }), of = (s) => t.indexOf(s) + s.length;
+  for (const s of ['First', 'Steps', 'Over', '% \\end{document}']) assert.equal(why(of(s)), '', s);
+  assert.match(why(0), /no page/, 'the start of the file');
+  assert.match(why(of('\\title{Over}')), /no page/, 'between the preamble\'s commands');
+  assert.match(why(of('late')), /no page/, 'after the end');
+  for (const at of [undefined, null, NaN, -1, t.length + 1, 1.5]) assert.match(why(at), /not found/, String(at));
+  assert.match(why(of('First'), t.replace('First', 'Fist')), /changed/, 'a map of an older text');
+  assert.match(E.placed(t, { at: of('First') }), /changed/, 'no text it was found in');
+  assert.equal(E.placed('a chapter', { at: 0, text: 'a chapter' }), '', 'a file without a preamble starts with text');
 });

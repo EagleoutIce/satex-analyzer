@@ -35,7 +35,8 @@
     if (!ix) return null;
     // one text: its index entry; several or a regex: every word in page order (a few such scenarios)
     const all = typeof t.word === 'string' ? ix.words.get(t.word) ?? [] : (self.satexPdfWords?.() ?? []).filter((w) => Array.isArray(t.word) ? t.word.includes(w[5]) : new RegExp(t.match, 'u').test(w[5]));
-    const keep = all.filter((w) => (t.page == null || w[0] === t.page) && (t.minH == null || w[4] - w[2] > t.minH) && (t.maxH == null || w[4] - w[2] < t.maxH)
+    const laid = (p) => document.querySelector(`#play-pdf .pdf-page[data-page="${p}"] img`)?.getBoundingClientRect().width > 0;
+    const keep = all.filter((w) => (t.page == null || w[0] === t.page) && (!t.laid || laid(w[0])) && (t.minH == null || w[4] - w[2] > t.minH) && (t.maxH == null || w[4] - w[2] < t.maxH)
       && (t.after == null || rowOf(ix, w, t.after).some((v) => v[3] < w[1] && w[1] - v[3] < 8)) && (t.beside == null || rowOf(ix, w, t.beside).length));
     const w = keep.at(t.nth ?? 0);
     return w && { w, dpi: ix.dpi };
@@ -43,7 +44,8 @@
   /** A page word's box in client px: [left, top, right, bottom, scale]; with `scroll` ([top, bottom] margins, default
    * [120, 200]) its page scrolled to bring it into view first. */
   async function wordBox(t) {
-    const hit = wordOf(t);
+    // (a word of a hidden page, a slide's earlier step, has no box: a click on it went to the window's corner)
+    const hit = wordOf({ ...t, laid: true });
     if (!hit) return null;
     const { w, dpi } = hit, img = () => document.querySelector(`#play-pdf .pdf-page[data-page="${w[0]}"] img`);
     const box = () => { const i = img(), r = i.getBoundingClientRect(), k = r.width / (i.naturalWidth * 72 / dpi); return [r.left + w[1] * k, r.top + w[2] * k, r.left + w[3] * k, r.top + w[4] * k, k, w[0], w[5]]; };
@@ -89,18 +91,20 @@
     }
     return p && [p[0] + (t.dx ?? 0), p[1] + (t.dy ?? 0)];
   }
+  /** The first page image in sight: a slide's earlier steps are hidden, and never drawn. */
+  const front = () => imgs().find((i) => i.checkVisibility());
   const NAMED = {
     quiet,
     built: () => !document.getElementById('play-pdf')?.classList.contains('pdf-running'),
     ready: () => /^Ready/.test(document.getElementById('play-status')?.textContent ?? ''),
     caret: () => !!document.querySelector('.pdf-caret'),
     dialog: () => !!document.querySelector('dialog.sd-dialog[open]') || !!document.getElementById('play-view')?.open,
-    pdf: () => !!document.querySelector('#pdf-body .pdf-page img')?.complete && !!self.satexPdfWordIndex?.()?.words.size,
+    pdf: () => !!front()?.complete && !!self.satexPdfWordIndex?.()?.words.size,
     // builds: `newBuild` a page drawn from a build other than those `{ mark: 'builds' }` saw, or the same text again
-    // from the cache; `oneBuild` every drawn page of one build; `drawn` the first page's image decoded
+    // from the cache; `oneBuild` every drawn page of one build; `drawn` the first image in sight decoded
     newBuild: () => imgs().some((i) => i.__build && (!seen.has(i.__build) || i.__build.text === text() && /in cache/.test(document.getElementById('pdf-status')?.textContent ?? ''))),
-    oneBuild: () => { const b = imgs()[0]?.__build; return !!b && imgs().every((i) => !i.__build || i.__build === b); },
-    drawn: () => imgs()[0]?.naturalWidth > 100,
+    oneBuild: () => { const b = front()?.__build; return !!b && imgs().every((i) => !i.__build || i.__build === b); },
+    drawn: () => front()?.naturalWidth > 100,
     echo: () => !!document.querySelector('.pdf-echo'),
     words: () => !!self.satexPdfWordIndex?.()?.words.size,
   };

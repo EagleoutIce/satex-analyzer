@@ -5,7 +5,7 @@
 // object with one verb:
 //   { text } the root's text set at once · { editor: needle, before } a click into the editor after (with `before`, at)
 //   the first `needle` · { type } keys typed one by one · { key } a named key · { chord: 'b', mods = 2 } Ctrl+key
-//   { paste } text inserted as one input · { clip } a paste from the clipboard · { pdf: word, at: 'end'|'start'|'mid', clicks = 1, page, shift } a click on a page word
+//   { paste } text inserted as one input · { clip } a paste from the clipboard · { pdf: word, at: 'end'|'start'|'mid', clicks = 1, page, shift, soon } a click on a page word (`soon`: the next step at once)
 //   (Type mode, after a build) · { ts: text } a click at the end of `text` in the Typeset view, Type mode on
 //   { select: word } a mouse drag over a page word · { js: expr } the page's answer kept (`expect: [{ js: regex }]`)
 //   · { watch: target, ms } the first text of `target` as it changes · { drag: word, dx, dy } a mouse drag from a page word ({ drag: [from, to] } between targets) · { wheel: target, dy } the wheel turned over a target · { reload: true } the playground loaded again
@@ -92,7 +92,7 @@ export async function user(p, sc) {
         const x = a.at === 'start' ? w[0] + 0.6 : a.at === 'mid' ? (w[0] + w[2]) / 2 : w[2] - 0.6 * w[6], y = (w[1] + w[3]) / 2;
         if (a.shift) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, modifiers: 8 });
         else for (let c = 1; c <= (a.clicks ?? 1); c++) await p.mouse(x, y, c);
-        await sleep(400);
+        if (!a.soon) await sleep(400);
       } else if (a.hold) {
         // the mouse pressed on a page word and released once the page's image was replaced under it (a build landing)
         const w = await d.word({ word: a.hold, ...(a.page && { page: a.page }), scroll: [120, 200] });

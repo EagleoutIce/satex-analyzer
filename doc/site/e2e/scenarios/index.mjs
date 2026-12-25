@@ -35,6 +35,7 @@ import menus from './menus.mjs';
 import pf1 from './pf1.mjs';
 import pf4 from './pf4.mjs';
 import tsClicks from './typeset-clicks.mjs';
+import pageEdits from './page-edits.mjs';
 import shown from './shown.mjs';
 import braces from './braces.mjs';
 import reported from './reported.mjs';
@@ -43,7 +44,7 @@ import motion from './motion.mjs';
 
 const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, clicks, select, edits, 'tints-typeset': tints, widgets,
   completion, 'double-click': dbl, 'footer-blank': foot, 'echo-paragraphs': newpara, 'follow-highlight': follow,
-  'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, pf1, pf4, 'typeset-clicks': tsClicks, generated, braces, reported, shown, layout, motion };
+  'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, pf1, pf4, 'typeset-clicks': tsClicks, 'page-edits': pageEdits, generated, braces, reported, shown, layout, motion };
 
 export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.map((sc) => ({ area, ...sc })));
 

@@ -217,6 +217,8 @@ test('snapWidth and resized: snapped, readable, near the drop', () => {
 // the aligner then had to skip (`\LaTeX\ ` read as the word `\`).
 test('tokens: a line break and a control space set no word', () => {
   assert.deepEqual(E.tokens(String.raw`a \\ b\\ \LaTeX\ c`, 0, 99).map((t) => t.t), ['a', 'b', 'c']);
+  // the space after `\\ss` ends its name, the word goes on
+  assert.deepEqual(E.tokens(String.raw`die Stra\ss e da`, 4, 16).map((t) => [t.s, t.e, t.t]), [[4, 13, 'Straße'], [14, 16, 'da']]);
 });
 // Intuition: an option's `]` inside braces is text: the short title `[{a]b}]` ends at its own `]`. Pins the contents
 // entry and the heading's title cut at the braced `]` (`\section{{}}]{…}` written back).

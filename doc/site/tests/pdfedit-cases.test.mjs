@@ -179,7 +179,7 @@ test("Typing in a typeset view", async () => {
     assert.equal(word.slice(0, at - start), typed, 'caret after the typed character');
   }
   assert.equal(text, '\\greet{looool}');
-  assert.deepEqual(E.wordAt('a bc', 4), [2, 'bc'], 'the caret at a word end is in it');
+  assert.deepEqual(E.wordAt('a bc', 4), [2, 'bc', 4], 'the caret at a word end is in it');
   assert.equal(E.wordAt('a  b', 2), null, 'between words none');
 });
 // "Type in the argument instead": the first argument of a use of the macro, on its line or a neighbour, never the

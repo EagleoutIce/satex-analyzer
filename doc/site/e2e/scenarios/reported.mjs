@@ -84,4 +84,12 @@ export default [
     do: [{ pdf: 'wombats', at: 'end' }, { type: 'Q' }, { wait: 500 }],
     expect: [{ has: /We measure wombatsQ here/ }],
     steps: 'amsart keeps the abstract and \\maketitle sets it; click the end of its word "wombats", type Q: written in the abstract (was: the click went to \\maketitle)' },
+  // a slide's title and item clicked and typed into at once, the source editor's cursor at the file's start before: the keys
+  // go into the clicked word, or nowhere with the reason said (a frame's title is an environment's argument), never elsewhere
+  ...[['item', 'First', /^\\documentclass\{beamer\} ?\n[^]*> First main point[^]*\\end\{document\}\s*$/, /^/], ['title', 'Steps', /^\\documentclass\{beamer\} ?\n(?![^]*main)[^]*\{frame\}\{Steps\}/, /^Not typed here: “Steps” is not plain text/]].flatMap(([n, word, has, said]) => [false, true].map((built) => (
+    { kind: 'user', name: `rep-slide-type-${n}${built ? '-building' : ''}`, example: 'slides.tex', pdf: true, word: { word }, do: [
+      { editor: '\\documentclass', before: true }, ...(built ? [{ key: 'End' }, { type: ' ' }, { key: 'Home' }] : []), { pdf: word, soon: true }, { type: ' main' }, { wait: 500 },
+      { js: `document.getElementById('play-toast').textContent` }],
+    expect: [{ has }, { js: said }],
+    steps: `slides.tex, the editor's cursor at its start${built ? ', an edit still compiling' : ''}: click "${word}" on the slide and type at once (was: once before \\documentclass, by a click on a hidden step of the frame)` }))),
 ];
