@@ -299,7 +299,8 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
             format!("\\{n}: {takes:?}, math {:?}", probe::needs_math(on, sym(on, n)))
         })
     };
-    let (kept, alone) = (crate::support::config(), config());
+    let (mut kept, alone) = (crate::support::config(), config());
+    kept.cache.answers = true;
     let first = document("", "word");
     let old = run(&first, own, false, &kept);
     let said = ask(&old);
@@ -335,4 +336,47 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Intuition: processes share one store, and one that writes it takes over what another added. A name has another place in
+/// each store, so every answer's reads move, and afterwards each document still finds its own answers. Bug pinned: the
+/// moved place, not the old one, was noted as moved. So answers stood on names they never read, and a store with a place
+/// past the other's end ended the command in a panic.
+#[test]
+fn stores_joined_keep_what_each_answer_read() {
+    if !installed() {
+        return;
+    }
+    let mut kept = crate::support::config();
+    kept.cache.answers = true;
+    // the same few commands, met in another order and beside other names: the stores number them apart
+    let document = |defs: &str, body: &str| {
+        format!("\\documentclass{{article}}\n{defs}\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let calling = "\\def\\first#1{\\second{#1}}\\def\\second#1{\\third{#1}}\\def\\third#1{}\n";
+    let texts = [
+        (document(calling, "one"), ["first", "second", "third", "label", "emph"]),
+        (
+            document(&calling.replace("\\third#1{}", "\\third#1#2{}"), "two $x$"),
+            ["emph", "label", "third", "second", "first"],
+        ),
+        (document(&calling.replace("{#1}", ""), "three"), ["third", "emph", "first", "second", "label"]),
+    ];
+    let ask = |(text, names): &(String, [&str; 5]), keep: bool| {
+        satex::analysis::answers::forget();
+        let run = Machine::analyze(text, None, &kept);
+        let said = satex::util::work::during("probe", || {
+            names.map(|n| {
+                let takes = probe::takes(&run, sym(&run, n)).map(|p| p.spec.items);
+                format!("\\{n}: {takes:?}, math {:?}", probe::needs_math(&run, sym(&run, n)))
+            })
+        });
+        if keep {
+            satex::analysis::answers::save(&run, true);
+        }
+        said
+    };
+    let said: Vec<_> = texts.iter().map(|t| ask(t, true).0).collect();
+    let again: Vec<_> = texts.iter().map(|t| ask(t, false)).collect();
+    assert_eq!(again, said.into_iter().map(|s| (s, 0)).collect::<Vec<_>>());
 }

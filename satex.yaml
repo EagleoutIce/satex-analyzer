@@ -661,7 +661,7 @@ cache:  # the interpreted kernel and packages kept between runs
   document: true  # keep each document's whole analysis: an unchanged rerun executes nothing
     #! affects: speed
     #! example: off: every run reads the document again, its packages from their caches
-  answers: true  # keep what a command was found to take, for every run that binds all it reads alike
+  answers: false  # keep what a command was found to take, for every run that binds all it reads alike
     #! affects: speed
     #! example: off: each run calls the commands on trial again before completion knows their arguments
   rejoin: true  # a build's rerun goes on from a later state of the last run once its own state equals the last run's

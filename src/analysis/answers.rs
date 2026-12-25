@@ -139,7 +139,9 @@ impl Store {
                         let name = name_at(self, name);
                         self.bound(name, print)
                     });
-                    (*r, bound[*r as usize]) = (here, Some(here));
+                    // `r` is still its place there
+                    bound[*r as usize] = Some(here);
+                    *r = here;
                 }
                 answer.reads.sort_unstable();
                 let had = self.at.answers.get(&key).map(|at| &self.answers[*at].1);
