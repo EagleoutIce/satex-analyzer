@@ -555,7 +555,7 @@ button.small { padding: .05rem .6rem; font-size: .78rem; border-radius: var(--r-
 .statdetail .stat-pop { position: fixed; right: 1rem; left: auto; bottom: 2.9rem; max-width: calc(100vw - 2rem); }
 .stat-pop dt { color: var(--muted); } .stat-pop dd { margin: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .stat-pop dd:empty::before { content: "–"; color: var(--muted); }
-.toast { position: fixed; left: 50%; bottom: calc(var(--bar-h-bottom, 0px) + 1.4rem); transform: translate(-50%, 1rem); opacity: 0; pointer-events: none; z-index: 30; max-width: calc(100% - 32px);
+.toast { position: fixed; left: 50%; bottom: calc(var(--bar-h-bottom, 0px) + 1.4rem); transform: translate(-50%, 1rem); opacity: 0; pointer-events: none; z-index: 30; width: max-content; max-width: calc(100% - 32px);
   background: var(--fg); color: var(--bg); padding: .5rem 1rem; border-radius: 1.2rem; overflow-wrap: anywhere; box-shadow: var(--shadow); font-size: .9rem; transition: opacity .2s var(--ease), transform .2s var(--ease); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .toast:has(.toast-undo) { pointer-events: auto; }
@@ -1536,7 +1536,7 @@ dialog[autofocus]:focus-visible { outline: none; }
 .draw-grip:hover, .draw-grip:focus-visible { opacity: 1; outline: none; background-image: linear-gradient(135deg, transparent 48%, var(--accent) 48% 60%, transparent 60% 74%, var(--accent) 74% 86%, transparent 86%); }
 .draw-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 /* one column: the pad leaves the results in view */
-@media (max-width: 52rem) { .draw-dialog .draw-pad { width: min(var(--draw-w, 100%), 100%, 50dvh); max-width: none; align-self: center; } }
+@media (max-width: 52rem) { .draw-dialog .draw-pad { width: min(var(--draw-w, 100%), 100%, 34dvh); max-width: none; align-self: center; } }
 @media (max-height: 34rem) {
   .cache-dialog.draw-dialog { height: calc(100dvh - 1rem); }
   .draw-dialog > :not(header, footer, template), .draw-dialog .draw-box, .draw-dialog .draw-results { flex: none; min-height: auto; max-height: none; overflow: visible; }
@@ -1602,7 +1602,7 @@ dialog[autofocus]:focus-visible { outline: none; }
 .typeset .ts-sketch { display: block; max-width: 100%; height: auto; margin: .3em 0; color: var(--fg, currentColor); }
 .typeset .ts-sketch path { stroke-linecap: round; stroke-linejoin: round; } .typeset .ts-sketch path.ts-shape { fill: color-mix(in srgb, currentColor 12%, transparent); }
 .typeset .ts-sketch.approximate { outline: 1px dashed var(--muted); outline-offset: 2px; }
-.typeset .ts-sketch text { fill: currentColor; text-anchor: middle; dominant-baseline: central; font-family: var(--mono, monospace); }
+.typeset .ts-sketch text { fill: currentColor; text-anchor: middle; dominant-baseline: central; font-family: 'Latin Modern Roman', 'CMU Serif', Georgia, serif; }
 /* a text the run put by its box stands on its baseline from its left end */
 .typeset .ts-sketch text.ts-base { text-anchor: start; dominant-baseline: alphabetic; }
 .ts-typing .ts-sketch text { cursor: text; }
@@ -2325,6 +2325,8 @@ a.cmd-edit:hover, a.cmd-edit:focus-visible { background: color-mix(in srgb, var(
   /* the severity pills keep their counts: the word would be cut. The pane has no box here, so no container query reaches the bar */
   .statusbar .pill-word { display: none; }
   .statusbar { gap: .3rem .5rem; } .statusbar #cache-open { font-size: 0; } .statusbar #cache-count { font-size: 12.5px; } #play-status .st-num:not(.st-left) { display: none; }
+  /* the run's time is its clock, which opens it: two letters and an ellipsis say nothing */
+  .statusbar #t-time-text { display: none; }
   /* a finding's words wrap: beside its place one line would hold the rule's name only */
   #lsp-diagnostics li:not(.open) .msg { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
   .side-tabs .split-toggle { display: none; }
@@ -2488,6 +2490,8 @@ body:not(.show-lenses) .cm-lens-line { display: none; }
 /* a card: one 4:3 stage, the window as big as its capture fits in it, centred, so its frame hugs the capture */
 .cards .shot-stage { display: grid; place-items: center; aspect-ratio: 4 / 3; container-type: size; }
 .cards .shot-win img { width: auto; max-width: 100cqw; max-height: 100cqh; }
+/* (100vw counts the scrollbar in: the page would scroll sideways by its width) */
+body:has(.cards-wrap.ring) { overflow-x: clip; }
 /* the showcase ring (site.ts): full width, the cards on a ring, the front one largest; arrows on its edges */
 .cards-wrap.ring { position: relative; width: 100vw; margin-inline: calc(50% - 50vw); padding-block: var(--s48) var(--s24); overflow-x: clip; }
 .ring .cards { display: block; position: relative; perspective: 1700px; transform-style: preserve-3d; cursor: grab; touch-action: pan-y; user-select: none; }

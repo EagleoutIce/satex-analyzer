@@ -41,8 +41,10 @@ function measure(rows, off) {
     }
   }
   boxes.sort((a, b) => a.t - b.t);
-  // a menu, dialog, card or sticky header lies over the page on purpose
-  const layer = (e) => e.closest('dialog, header, [popover], [role=tooltip], [role=menu], [role=listbox]');
+  // a menu, dialog or card and what sticks to an edge (a header, a list's footer) lie over the page on purpose
+  const layer = (e) => {
+    for (let a = e; a && a !== document.body; a = a.parentElement) if (a.matches('dialog, header, [popover], [role=tooltip], [role=menu], [role=listbox]') || getComputedStyle(a).position === 'sticky') return a;
+  };
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length && boxes[j].t < boxes[i].b; j++) {
     const a = boxes[i], b = boxes[j], w = Math.min(a.r, b.r) - Math.max(a.l, b.l), h = Math.min(a.b, b.b) - b.t;
     if (a.e !== b.e && w > 2 && h > .3 * Math.min(a.b - a.t, b.b - b.t) && layer(a.e) === layer(b.e)) out.push(`"${a.s}" (${name(a.e)}) overlaps "${b.s}" (${name(b.e)})`);
