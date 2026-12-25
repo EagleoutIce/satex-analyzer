@@ -243,7 +243,7 @@ pub(crate) fn find(analysis: &Analysis, asked: Asked, sym: Sym, at: State) -> Op
             all.iter().rev().filter(stands).find_map(|a| {
                 let back = |r: &Read| analysis.answers_file(r.clone(), false);
                 let files: Vec<Read> = a.files.iter().map(back).collect();
-                files.iter().all(Read::holds).then(|| (a, files))
+                files.iter().all(Read::holds).then_some((a, files))
             })
         });
         let Some((answer, files)) = found else {

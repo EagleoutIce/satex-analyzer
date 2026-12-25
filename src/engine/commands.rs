@@ -61,7 +61,7 @@ pub(crate) fn small_delimiter(code: i64) -> i64 {
 pub(crate) fn split_delimiter(code: i64) -> i64 {
     let family = (code / (1 << 20)) & 0xff;
     let slot = (code % (1 << 20) / (1 << 12)) & UDEL_SLOT;
-    crate::engine::value::wrap(((family << 8) + slot) << 12) + (code & 0xf00) + (code % (1 << 8) & UDEL_SLOT)
+    crate::engine::value::wrap(((family << 8) + slot) << 12) + (code & 0xf00) + ((code % (1 << 8)) & UDEL_SLOT)
 }
 const UDEL_FAMILY_SHIFT: i64 = 21;
 

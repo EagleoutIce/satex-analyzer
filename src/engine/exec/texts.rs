@@ -79,7 +79,7 @@ impl Machine<'_> {
     pub(crate) fn note_named(&mut self, sym: Sym) {
         let missing = self.out.plugins.engine.has_luatex() && self.defined_unsplit(sym) == Some(false);
         // No table has the empty name.
-        self.last_named_cs = Some(if missing { self.unknown } else { sym }).filter(|_| !self.name(sym).is_empty());
+        self.last_named_cs = (!self.name(sym).is_empty()).then_some(if missing { self.unknown } else { sym });
     }
 
     /// Expands a gullet primitive and puts its characters back: swallowing them would let a delimited argument run past

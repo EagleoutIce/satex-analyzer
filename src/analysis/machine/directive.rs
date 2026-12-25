@@ -266,9 +266,8 @@ impl Machine<'_> {
             }
             // what the run itself never reads (a rule, a report) is no setting of a stretch of text
             let all = |c: &Config| serde_json::to_string(c).unwrap_or_default();
-            let run = |c: &Config| {
-                (all(&c.interpretation(&|p| p.clone(), Default::default())), c.limits.clone(), c.clock.clone())
-            };
+            let run =
+                |c: &Config| (all(&c.interpretation(&|p| p.clone(), Default::default())), c.limits.clone(), c.clock);
             if all(&before) != all(&cfg) && run(&before) == run(&cfg) {
                 let message =
                     format!("`{key}` has no effect here, it goes into satex.yaml: only the run reads this line");
