@@ -21,7 +21,7 @@ interface RunResult { lines: [string, string][]; status: number | string; ms: nu
 /** The engine's calls (SatexEngine's and LocalEngine's alike). */
 interface Engine {
   init(base?: string, manifest?: Rec, given?: Rec): Promise<Rec>; run(args: string[], edits?: Record<string, any>, cwd?: string): Promise<RunResult>;
-  lsp(message: Rec, cancelled?: () => boolean): Promise<Rec[]>; reset(args?: string[], cwd?: string): unknown;
+  lsp(message: Rec, cancelled?: () => boolean, waits?: () => boolean): Promise<Rec[]>; reset(args?: string[], cwd?: string): unknown;
   bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<unknown>;
   bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<unknown>; ahead(base: string, entries: Entry[]): Promise<unknown>;
   /** Under `satex gui`: the files changed on disk meanwhile, not overwritten, with their text. */
@@ -220,7 +220,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     const module = await createSatex({
       onStatus,
       onNote,
-      cancelled: () => stale(),
+      cancelled: () => stale() ? 1 : waited() ? 2 : 0,
       mail: mailTake,
       onMail: (json: string) => mailReply(json),
       instantiateWasm(imports: WebAssembly.Imports, done: (i: WebAssembly.Instance, m: WebAssembly.Module) => void) {
@@ -264,8 +264,10 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
   let server: Mod | null = null, serverArgs: string[] = [], serverCwd = '/work', serverLines: [string, string][] = [], logged = 0;
   /** Whether the page no longer wants the run under way: src/lsp/wasm.rs asks while it runs. */
   let stale = () => false;
+  /** Whether a message waits for this one's end: idle work stops for it. */
+  let waited = () => false;
   function reset(args: string[] = [], cwd = '/work') { server = null; serverArgs = args; serverCwd = cwd; }
-  async function lsp(message: Rec, cancelled: () => boolean = () => false): Promise<Rec[]> {
+  async function lsp(message: Rec, cancelled: () => boolean = () => false, waits: () => boolean = () => false): Promise<Rec[]> {
     if (!server) {
       // What the engine is doing while a message runs (src/lsp/wasm.rs).
       const onStatus = (json: string) => status(JSON.parse(json));
@@ -278,17 +280,17 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     }
     const running = server, text = running.stringToNewUTF8(JSON.stringify(message));
     let out: Rec[];
-    stale = cancelled;
+    [stale, waited] = [cancelled, waits];
     try {
       if (chaosArmed) throw chaosAbort(serverLines);
       out = JSON.parse(running.UTF8ToString(running._satex_lsp(text)));
     } catch (e) {
       // an abort: what the server said last, its panic among it
-      (e as Error).message += serverLines.filter((l) => l[0] === 'err').slice(-8).map((l) => `\n${l[1]}`).join('');
+      (e as Error).message += serverLines.filter((l) => l[0] === 'err').slice(-12).map((l) => `\n${l[1]}`).join('');
       server = null;
       throw e;
     } finally {
-      stale = () => false;
+      stale = waited = () => false;
       try { running._free(text); } catch {} // an aborted module takes no more calls
     }
     // what the server said on stderr goes to the page (`satex/log`, its console with ?debug); the last ones stay for a panic's message
@@ -569,6 +571,9 @@ if (typeof cjs === 'object' && cjs.exports) {
   let local = false;
   /** Texts the page sent, and files it showed: each message knows how many came before it. */
   let texts = 0, shown: unknown = null;
+  /** Of the messages the page counted as it sent them, those begun, a download once it is in: more sent is one that waits. */
+  let took = 0;
+  const waits = () => !!cancelFlag && Atomics.load(cancelFlag, 1) > took;
   self.onmessage = ({ data }: { data: Rec }) => {
     const m = data.type === 'lsp' ? data.message : {};
     if (/^textDocument\/did(Open|Change)$/.test(m.method) || (m.method === 'satex/analyze' && m.params?.first !== shown)) texts++;
@@ -589,6 +594,8 @@ if (typeof cjs === 'object' && cjs.exports) {
   const handle = async (data: Rec): Promise<void> => {
     /** Ends the page's request `data`: its one answer carries its id (`satexCalls`, site.ts). */
     const answer = (m: Rec) => self.postMessage({ ...m, req: data.req });
+    const download = /^(bundles?|ahead)$/.test(data.type);
+    if (!download && !/^(mail|chaos)$/.test(data.type)) took++;
     try {
       if (data.type === 'init') {
         const given = data.given ?? {};
@@ -654,13 +661,13 @@ if (typeof cjs === 'object' && cjs.exports) {
         // the page's shared counter of texts sent: a run of fewer stops once a newer one came
         const flag = cancelFlag, sent = data.sent;
         const newer = () => !!flag && sent != null && Atomics.load(flag, 0) > sent;
-        const out = await engine!.lsp(data.message, newer);
+        const out = await engine!.lsp(data.message, newer, waits);
         // a question cut short for a newer text is one the page asks again
         if (readOnly(data.message) && newer()) for (const m of out) if (m.id === data.message.id && m.result === null) m.dropped = true;
         answer({ type: 'lsp', out });
       }
     } catch (e) {
       answer({ type: 'error', of: data.type, message: e instanceof Error ? `${e.message}\n${e.stack}` : String(e) });
-    }
+    } finally { if (download) took++; }
   };
 }

@@ -292,6 +292,11 @@ impl Num {
         (lo <= hi).then_some(Num { lo, hi, nz: nz && lo < 0 && hi > 0 })
     }
 
+    /// How far its ends stand apart: of an interval no bound was found for, more than an `i64` holds.
+    pub fn width(&self) -> u64 {
+        self.hi.abs_diff(self.lo)
+    }
+
     /// Whether 0 is not among its values.
     pub fn excludes_zero(&self) -> bool {
         self.nz || self.lo > 0 || self.hi < 0

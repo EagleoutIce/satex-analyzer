@@ -1778,7 +1778,7 @@ impl Machine<'_> {
     /// tex.web § 460: some value of the dimension `num`, or a multiple of it, is too large. Said only of one
     /// the run bounds: an unknown dimension, of either sign or not negative, spans `\maxdimen` or more.
     fn dimen_may_pass(&mut self, num: &Num) {
-        if num.hi - num.lo < MAX_DIMEN {
+        if num.width() < MAX_DIMEN.unsigned_abs() {
             self.possible_tex_error("Dimension too large", self.read_at);
         }
     }
@@ -2409,9 +2409,10 @@ fn prefix_digits(prefix: &[Tok]) -> Option<String> {
         .collect()
 }
 
-/// Symmetric, so an endpoint negates and takes `abs` without overflow.
-fn unbounded() -> (i64, i64) {
-    (-i64::MAX, i64::MAX)
+/// What a quotient of `num` lies in: no divisor makes it larger.
+fn within(num: &Num) -> (i64, i64) {
+    let most = num.lo.abs().max(num.hi.abs());
+    (-most, most)
 }
 
 /// One abstract step of `scan_expr`: the exact result over all combinations of bounded
@@ -2644,10 +2645,10 @@ impl Machine<'_> {
                         &[&fa],
                         &[fa_x.as_deref()],
                         members,
-                        unbounded(),
+                        (-limit, limit),
                         false,
                         |v| (v[0].abs() <= limit).then_some(v[0]),
-                        |v| (v[0].abs() <= limit).then_some(v[0]),
+                        |v| Some(v[0]),
                         &mut err,
                     );
                     let mut num_error = |v: Option<i64>| {
@@ -2711,7 +2712,7 @@ impl Machine<'_> {
                                 &[&ta, &fa],
                                 &[ta_x.as_deref(), fa_x.as_deref()],
                                 members,
-                                unbounded(),
+                                within(&ta),
                                 false,
                                 |v| quotient(v[0], v[1]),
                                 |v| quotient(v[0], v[1]),
@@ -2960,7 +2961,7 @@ mod tests {
                 if [a, b].iter().all(|x| x.0.lo > WORD_MIN) {
                     lift2((WORD_MIN, WORD_MAX), true, &|v| x_over_n(v[0], v[1]), &|v| (v[1] != 0).then(|| v[0] / v[1]));
                 }
-                lift2(unbounded(), false, &|v| quotient(v[0], v[1]), &|v| quotient(v[0], v[1]));
+                lift2(within(&a.0), false, &|v| quotient(v[0], v[1]), &|v| quotient(v[0], v[1]));
             }
         }
         // fract, on fewer boxes: three arguments.

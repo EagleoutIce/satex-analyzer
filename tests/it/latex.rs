@@ -7513,6 +7513,32 @@ fn a_possible_overflow_is_said_for_the_document_code_only() {
     }
 }
 
+/// A length divided by a number the run cannot tell is no longer than the length, so it is never too large
+/// for a dimension (etex.ch `quotient`; pdflatex raises nothing for a divisor that is not 0). Bug pinned: a
+/// divisor that may be 0 widened the quotient to every 64-bit number. The width of that interval overflowed, so
+/// a build that checks arithmetic (the playground's) ended the server, and any other said a possible
+/// "Dimension too large" of `\dimexpr\linewidth/\count1`.
+#[test]
+fn a_quotient_by_an_unknown_number_is_no_longer_than_what_is_divided() {
+    if !installed() {
+        return;
+    }
+    for (length, bound) in [(r"\dimexpr 5pt/\count1\relax", 5), (r"2\dimexpr 5pt/\count1\relax", 10)] {
+        let compared = |most: i32| {
+            format!(
+                "\\documentclass{{article}}\n\\begin{{document}}\n\\count1=\\pdfelapsedtime \\dimen0={length}\n\
+                 \\ifdim\\dimen0>{most}pt \\undefinedhere\\fi\n\\end{{document}}\n"
+            )
+        };
+        let said = |source: String, text: &str| {
+            satex::linter::lint(&analyze(&source)).iter().any(|f| f["message"].to_string().contains(text))
+        };
+        assert!(!said(compared(bound), "Dimension too large"), "{length}");
+        assert!(!said(compared(bound), "undefinedhere"), "{length} is at most {bound}pt");
+        assert!(said(compared(bound - 1), "undefinedhere"), "{length} may be over {}pt", bound - 1);
+    }
+}
+
 /// Arithmetic on an interval errs on every run when every value of it does:
 /// `\multiply` and `\numexpr` of 2..3 by 2^30, a `\dimexpr` past `\maxdimen`
 /// for every 0..2pt (pdflatex: "Arithmetic overflow" for each seed). Where

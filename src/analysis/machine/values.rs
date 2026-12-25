@@ -78,7 +78,7 @@ impl<'a> Machine<'a> {
                 return self.digits_in(crate::engine::value::Num::range(lo, hi), t.span).pop().unwrap_or(t);
             }
             // Its digits of other categories (an active `1`) spell as they read now, while few, else unknown text.
-            (None, Some((lo, hi))) if hi - lo < i64::from(self.cfg.limits.meaning_set) => {
+            (None, Some((lo, hi))) if hi.abs_diff(lo) < u64::from(self.cfg.limits.meaning_set) => {
                 let texts = (lo..=hi)
                     .map(|n| {
                         self.tokenize(&n.to_string())

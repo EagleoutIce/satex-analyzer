@@ -114,7 +114,7 @@ impl Machine<'_> {
                         Some(num)
                             if num.lo >= value::WORD_MIN
                                 && num.hi <= value::WORD_MAX
-                                && num.hi - num.lo < i64::from(self.limits.meaning_set) =>
+                                && num.width() < u64::from(self.limits.meaning_set) =>
                         {
                             let texts =
                                 (num.lo..=num.hi).map(|v| Rc::from(self.text_tokens(&roman(v), span))).collect();
@@ -1171,10 +1171,10 @@ impl Machine<'_> {
         // tex.web § 372: the name is spelled from the number's digits. A small interval is a path per value, so each path
         // builds the one name TeX builds. A test spells them all and parts only where they answer differently.
         if let Some(num) = self.typed_digits_of(sym)
-            && num.hi.saturating_sub(num.lo) < i64::from(self.limits.meaning_set)
+            && num.width() < u64::from(self.limits.meaning_set)
         {
             let n = self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan");
-            let count = usize::try_from(num.hi - num.lo + 1).unwrap_or(0);
+            let count = num.width() as usize + 1;
             if n.keep_spelled && n.names.len() * count <= usize::from(self.limits.meaning_set) {
                 n.spell_number(sym, num.lo..=num.hi);
                 return false;

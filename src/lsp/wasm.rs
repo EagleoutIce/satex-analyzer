@@ -54,6 +54,11 @@ pub(super) fn notify(note: &lsp_server::Notification) {
 
 /// Whether the page asked to stop the run under way (src/lsp/wasm-status.js).
 pub(super) fn cancelled() -> bool {
+    unsafe { satex_cancelled() == 1 }
+}
+
+/// Whether anything the page sent waits, a newer text or a message such as a package's files: idle work ends for it.
+pub(super) fn waits() -> bool {
     unsafe { satex_cancelled() != 0 }
 }
 

@@ -12,7 +12,7 @@ export const soon = (p, ms = 15000) => Promise.race([Promise.resolve(p).catch(()
 /** Throws when the page `p` has recorded a stop of the analyzer. */
 async function analyzerUp(p) {
   const at = await p.eval(`(() => { const c = self.satexCrashes?.().at(-1); return c ? { why: c.why, detail: c.detail, file: c.file, n: self.satexCrashes().length, status: document.querySelector('#play-status')?.textContent.slice(0, 120) } : null; })()`).catch(() => null);
-  if (at) throw new Error(`the analyzer stopped ${at.n}x (${at.why}) on ${at.file}, status "${at.status}"${at.detail ? `: ${at.detail.slice(0, 200)}` : ''}`);
+  if (at) throw new Error(`the analyzer stopped ${at.n}x (${at.why}) on ${at.file}, status "${at.status}"${at.detail ? `: ${at.detail.slice(0, 400)}` : ''}`);
 }
 
 /** `play(watch)`'s result; `watch(p)` names a page it opened. Rejects about a second after the analyzer stops on one of them
