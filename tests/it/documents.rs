@@ -751,14 +751,12 @@ fn group_around_summarized_loop_closes_before_include() {
 /// A recursion cut while its levels stand in groups opened and
 /// closed through macros: the cut closes exactly the groups its dropped
 /// levels opened, by identity, so the code after it runs at its own depth.
+/// pdfTeX holds 255 group levels, so the recursion stays below them and the bound is lowered.
 #[test]
 fn cut_recursion_closes_macro_groups() {
-    if !installed() {
-        return;
-    }
-    let path = dir("loop_macro_groups").join("mwe.tex");
-    let source = std::fs::read_to_string(&path).expect("fixture source");
-    let a = Machine::analyze(&source, Some(&path), &crate::support::discover(&dir("loop_macro_groups")));
+    let edit = |cfg: &mut satex::project::config::Config| cfg.limits.expansion_depth = 64;
+    let Some((a, ..)) = analyzed("loop_macro_groups", "mwe.tex", edit) else { return };
+    assert!(a.facts.diagnostics.iter().any(|d| d.code == "limit-reached"), "the recursion is cut");
     assert!(defined(&a, "SatexReachedEnd") && undefined(&a, "Leaked"));
 }
 

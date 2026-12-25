@@ -7,7 +7,7 @@
 \def\open{\begingroup}
 \def\close{\endgroup}
 \def\rec{\open\setlength\len{(\len+1pt)*1}%
-  \global\advance\count255 1 \ifnum\count255<1000 \rec\fi\close}
+  \global\advance\count255 1 \ifnum\count255<200 \rec\fi\close}
 \begingroup
 \global\count255=0 \rec
 \ifnum\currentgrouplevel=1 \else\gdef\Leaked{}\fi
