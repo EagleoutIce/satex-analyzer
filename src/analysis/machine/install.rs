@@ -62,7 +62,8 @@ impl<'a> Machine<'a> {
 
     /// LuaTeX's INITEX knows TeX's primitives and `\directlua`; the files of a format enable the rest (LuaTeX manual,
     /// "tex.enableprimitives"). Known from the start, latex.ltx enabled none, and the names luatexconfig.tex takes away
-    /// after its use of them, `\outputmode` one, stayed away. Values stay with the names.
+    /// after its use of them, `\outputmode` one, stayed away. Values stay with the names. With `lua.run`
+    /// off nothing would enable them.
     fn hide_luatex_primitives(&mut self) {
         use crate::engine::builtins::{luatex_set, primitive_names};
         let names = primitive_names(self.out.plugins.engine).keys();
@@ -499,7 +500,7 @@ impl<'a> Machine<'a> {
                 let bytes = crate::project::overlay::read_bytes(&path).ok()?;
                 Some((path.display().to_string(), crate::engine::source::decode(&bytes)))
             });
-        if driver.is_some() && self.out.plugins.engine.has_luatex() {
+        if driver.is_some() && self.cfg.lua.run && self.out.plugins.engine.has_luatex() {
             self.hide_luatex_primitives();
         }
         let below = self.input.len();
@@ -546,7 +547,8 @@ impl<'a> Machine<'a> {
         self.started = std::time::Instant::now();
         self.format_progress = None;
 
-        let truncated = self.halted || self.out.exhausted;
+        // Paths that end the job halt too (`end_with_the_job`): a dumped format is whole.
+        let truncated = self.out.exhausted || self.halted && !dumped;
         // Stopped by anything but its own step budget (a newer text, time, memory): no job without
         // a loaded format (tex.web § 1337 `final_end`), else the document finds kernel names undefined.
         let stopped = truncated && kernel_steps < self.cfg.limits.format_steps;
@@ -609,12 +611,12 @@ impl<'a> Machine<'a> {
             catcodes: kernel.clone(),
         };
         if truncated {
-            self.diagnose(
-                Severity::Unsupported,
-                "format-truncated",
-                Span::default(),
-                format!("{} was not read to the end", source.display()),
-            );
+            let mut message = format!("{} was not read to the end", source.display());
+            if stopped {
+                message += ": the document itself is not analyzed";
+                crate::project::config::warn(format!("satex: warning: {message}"));
+            }
+            self.diagnose(Severity::Unsupported, "format-truncated", Span::default(), message);
         } else if !format.complete() {
             self.diagnose(
                 Severity::Unsupported,

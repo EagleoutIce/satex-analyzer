@@ -245,7 +245,7 @@ fn a_luatex_space_is_as_wide_as_the_fonts_space() {
     );
     let (known, wide) = out.rsplit_once(',').unwrap_or_default();
     assert_eq!(known, "13.89pt,13.89pt,16.39pt,12.56pt");
-    assert!(wide.contains("\\unknown"), "17.78pt at lualatex, the extra space is one of a few: {out}");
+    assert!(wide.contains("unknown digits"), "17.78pt at lualatex, the extra space is one of a few: {out}");
 }
 
 /// `\pdfextension` (pgf's `\pgfsys@invoke`) adds a whatsit or nothing, so a box
@@ -528,7 +528,7 @@ fn node_types_and_boundaries_follow_the_font() {
 #[test]
 fn a_font_without_metrics_leaves_the_node_type_unknown() {
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\font\\r=ecrm1000 \\r\\setbox0\\hbox{fi\\ifnum\\lastnodetype=7 \\gdef\\L{lig}\\else\\gdef\\L{char}\\fi}";
-    for (engine, sure) in [(Engine::LuaTeX, &[false, false][..]), (Engine::PdfTeX, &[true])] {
+    for (engine, sure) in [(Engine::LuaTeX, &[false, false][..]), (Engine::PdfTeX, &[true][..])] {
         let cfg = Config {
             engine: Some(engine),
             load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },

@@ -2509,7 +2509,10 @@ fn a_kernel_line_past_its_budget_ends_the_kernel() {
     let a = Machine::analyze("\\documentclass{article}\\begin{document}x\\end{document}\n", None, &cfg);
     let hit: Vec<&str> = a.limits.iter().map(|l| l.key).collect();
     assert_eq!(hit, ["format_line_steps"]);
-    assert!(a.exhausted && a.facts.diagnostics.iter().any(|d| d.code == "format-truncated"), "a silent cut");
+    let said = a.facts.diagnostics.iter().find(|d| d.code == "format-truncated").map(|d| d.message.as_str());
+    assert!(a.exhausted && said.is_some_and(|said| said.contains("the document itself is not analyzed")), "{said:?}");
+    let verdict = satex::cli::render::lint_end(&a, &[]);
+    assert!(verdict.contains("nor the document analyzed"), "{verdict}");
     assert_eq!(stored_kernels(&dir), 0, "a kernel cut short was kept");
 }
 

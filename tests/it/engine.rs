@@ -709,7 +709,8 @@ fn every_evaluated_conditional_is_a_fact() {
 /// Intuition: a format is read once and kept, so an engine whose `latex.ltx` is cut short pays for it in every run and
 /// knows half of the kernel. Pins LuaLaTeX, twice: `\newinsert` past e-TeX's register range weakened every register, and
 /// `tex.cprint(13, …)`, which gives an active character, ended the Lua behind expl3's `\char_generate:nn`. Its unknown
-/// text went into a constant of l3tl-analysis and forked until `limits.format_line_steps`.
+/// text went into a constant of l3tl-analysis and forked until `limits.format_line_steps`. Read whole, it was still thrown
+/// away with the document's body when two paths ended it at `\dump`, so the body's words have to be on the page.
 #[test]
 fn every_engine_reads_its_latex_format_to_the_end_and_keeps_it() {
     use satex::analysis::facts::Severity;
@@ -718,7 +719,7 @@ fn every_engine_reads_its_latex_format_to_the_end_and_keeps_it() {
     }
     let source = "\\documentclass{article}\n\\ExplSyntaxOn\n\
 \\str_if_eq:nnTF {a} {a} { \\def\\same{} } { \\def\\different{} }\n\\ExplSyntaxOff\n\
-\\begin{document}\nText.\n\\end{document}\n";
+\\begin{document}\nWords.\n\\end{document}\n";
     for engine in [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX] {
         let dir =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("target/scratch/it-format-{engine:?}"));
@@ -734,6 +735,9 @@ fn every_engine_reads_its_latex_format_to_the_end_and_keeps_it() {
             assert!(format.complete(), "{engine:?}: read to line {} of {}", format.reached, format.lines);
             assert_eq!(format.cached, kept, "{engine:?}: the first run reads the kernel, the second finds it");
             assert!(crate::support::defined(&a, "same") && crate::support::undefined(&a, "different"), "{engine:?}");
+            let mut page = String::new();
+            satex::queries::query::typeset_each(&a, &mut |r| page += r["detail"].as_str().unwrap_or(""));
+            assert!(page.replace('·', "").contains("Words"), "{engine:?}: the body is not on the page: {page}");
             let broken: Vec<String> = (a.facts.diagnostics.iter())
                 .filter(|d| d.severity == Severity::Unsupported || d.code == "missing-number")
                 .map(|d| format!("{} {}:{} {}", d.code, a.file_name(d.span.file), d.span.line, d.message))

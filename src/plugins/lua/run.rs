@@ -20,7 +20,7 @@ use mlua::{
 
 use crate::analysis::machine::{Machine, Unk};
 use crate::engine::builtins::{LoadKind, OccKind, Primitive};
-use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Tok, Token};
+use crate::engine::tex::{Catcode, LineState, Meaning, RegKind, Span, Tok, Token};
 use crate::engine::value::Value;
 use crate::util::digest::Digest;
 use mlua::chunk::ChunkMode;
@@ -1203,11 +1203,13 @@ fn enter(
         return None;
     }
     let mut unknown = false;
-    let mut spell = |m: &mut Machine, out: Vec<Pending>| {
-        let mut tokens = Vec::new();
-        for pending in out {
+    let mut spell = |m: &mut Machine, out: Vec<Pending>, ends: bool| {
+        let (mut tokens, mut state, n) = (Vec::new(), LineState::New, out.len());
+        for (i, pending) in out.into_iter().enumerate() {
             match pending {
-                Pending::Print(print) => tokens.extend(super::print_tokens(m, &print, span)),
+                Pending::Print(print) => {
+                    tokens.extend(super::print_tokens(m, &print, ends && i + 1 == n, &mut state, span))
+                }
                 Pending::Tokens(t) => tokens.extend(t),
                 Pending::Unknown => {
                     unknown = true;
@@ -1217,12 +1219,12 @@ fn enter(
         }
         tokens
     };
-    let mut tokens = spell(m, out);
+    let mut tokens = spell(m, out, texts.is_empty());
     if !texts.is_empty() {
         let texts: Vec<Rc<[Token]>> = texts
             .into_iter()
             .map(|(out, put)| {
-                let mut text = spell(m, out);
+                let mut text = spell(m, out, true);
                 text.extend(put);
                 Rc::from(text)
             })
@@ -1986,7 +1988,7 @@ fn set_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     let mut run = run.borrow_mut();
     let span = run.span;
     let print = Print { lines: false, table, strings: vec![body] };
-    let body = super::print_tokens(run.m, &print, span);
+    let body = super::print_tokens(run.m, &print, true, &mut LineState::New, span);
     let def = crate::engine::tex::MacroDef {
         parameter_text: Default::default(),
         arg_spec: None,

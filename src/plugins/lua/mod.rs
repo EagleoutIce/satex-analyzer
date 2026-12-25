@@ -18,7 +18,7 @@ use std::rc::Rc;
 use crate::analysis::facts::{Load, LoadStatus};
 use crate::analysis::machine::{LateLua, Machine, Unk, Whatsit};
 use crate::engine::builtins::{LoadKind, LuaOp, OccKind, Primitive};
-use crate::engine::tex::{Catcode, CatcodeTable, Meaning, Span, Sym, Tok, Token};
+use crate::engine::tex::{Catcode, CatcodeTable, LineState, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::Value;
 
 /// The Lua files a run has read and its Lua state. The catcode tables live in
@@ -318,26 +318,46 @@ fn string_tokens(text: &str, span: Span) -> Vec<Token> {
         .collect()
 }
 
-/// What one `tex.print` puts into the input: `print` makes each string a line
-/// of its own, `sprint` continues the current one, and a leading number picks
-/// the catcode table (-1: the one in force, -2: only other and space).
-pub(super) fn print_tokens(m: &mut Machine, print: &Print, span: Span) -> Vec<Token> {
-    let text = match print.lines {
-        true => print.strings.iter().map(|s| format!("{s}\n")).collect::<String>(),
-        false => print.strings.concat(),
+/// What one `tex.print` puts into the input: `print` makes each string a line of its own, `sprint` continues the one
+/// in `state`, and a leading number picks the catcode table (-1: the one in force, -2: only other and space, and no line
+/// end). `last`: the chunk prints nothing after it.
+pub(super) fn print_tokens(
+    m: &mut Machine,
+    print: &Print,
+    last: bool,
+    state: &mut LineState,
+    span: Span,
+) -> Vec<Token> {
+    let plain = print.table == Some(-2);
+    let table = match plain {
+        true => Some(CatcodeTable::strings()),
+        false => print.table.filter(|&n| n >= 0).and_then(|n| stored(m, n)),
     };
-    if print.table == Some(-2) {
-        return string_tokens(&text, span);
-    }
-    match print.table.filter(|&n| n >= 0).and_then(|n| stored(m, n)) {
-        Some(table) => {
-            let saved = std::mem::replace(&mut *m.catcodes, table);
-            let tokens = m.tokenize_at(&text, span);
-            *m.catcodes = saved;
-            tokens
+    let saved = table.map(|table| std::mem::replace(&mut *m.catcodes, table));
+    let mut tokens = Vec::new();
+    for (i, text) in print.strings.iter().enumerate() {
+        let last = last && i + 1 == print.strings.len();
+        // There a line feed inside a string is a character as any.
+        let feed = |c: &char| plain && matches!(c, '\n' | '\r');
+        for part in text.split_inclusive(|c| feed(&c)) {
+            let end = part.chars().last().filter(feed);
+            let part = &part[..part.len() - end.map_or(0, char::len_utf8)];
+            tokens.extend(m.tokenize_printed(part, print.lines && end.is_none(), last || plain, state));
+            if let Some(c) = end {
+                *state = LineState::Middle;
+                tokens.push(Token::new(Tok::Chr(c, Catcode::Other), span));
+            }
         }
-        None => m.tokenize_at(&text, span),
+        // An empty line has no part.
+        if text.is_empty() && print.lines {
+            tokens.extend(m.tokenize_printed(text, true, last || plain, state));
+        }
     }
+    if let Some(saved) = saved {
+        *m.catcodes = saved;
+    }
+    tokens.iter_mut().for_each(|t| t.span = span);
+    tokens
 }
 
 /// Records a module a chunk loads and, when satex finds its file, the

@@ -1030,6 +1030,10 @@ fn wording(analysis: &crate::analysis::machine::Analysis, unchecked: usize, term
             format!("{}{more}", shown.join(", "))
         }
     };
+    let unread_format = |d: &crate::analysis::facts::Diagnostic| d.code == "format-truncated" && analysis.exhausted;
+    if stop.is_none() && analysis.facts.diagnostics.iter().any(unread_format) {
+        return (WARNING, "incomplete: the format was not read to the end, nor the document analyzed".to_string());
+    }
     // what a rule left unchecked, when the run itself is whole
     let whole = stop.is_none() && !analysis.exhausted && unread == 0 && gaps.is_empty();
     if whole && unchecked > 0 {
@@ -1169,7 +1173,7 @@ pub fn summary(
         ]
         .into_iter()
         .filter(|(_, names)| !names.is_empty())
-        .map(|(what, names)| format!("{what}: {}", names.join(", ")))
+        .map(|(what, names)| format!("{what}: {}", crate::linter::shared::readable(&names.join(", "))))
         .collect();
         let _ = writeln!(out, "  {} {}", label("package caches"), parts.join(", "));
     }

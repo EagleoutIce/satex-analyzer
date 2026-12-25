@@ -44,6 +44,17 @@ fn document(preamble: &str, body: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")
 }
 
+/// Intuition: `\nullfont` lacks every character, but what satex does not know is no character the document has. Pins
+/// 675 findings over LuaLaTeX documents that lacked satex's own mark for unknown text.
+#[test]
+fn an_unknown_character_is_never_a_missing_one() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = document("", "{\\nullfont\\number\\pdfuniformdeviate 9 }\n\n{\\nullfont a}");
+    assert_eq!(typeset_and_lint("unknown-lost", &source).1, [(5, 12)]);
+}
+
 /// Intuition: a symbol command whose character is ASCII has no `\u8:` macro (inputenc declares none
 /// for U+0000..U+007F), so a decoder that learns "command to character" from those macros alone knows
 /// nothing about `\textbraceleft`, `\textbar` or `\textbackslash`. OT1 takes them from the OMS font,

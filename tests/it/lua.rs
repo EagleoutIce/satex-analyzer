@@ -801,6 +801,31 @@ if t.csname == nil then token.set_macro('nameless', '') end}",
     assert!(defined(&analysis, "seven") && defined(&analysis, "nameless"));
 }
 
+/// Intuition: Lua's text goes into the input as lines a file would have, but the last one a chunk prints has no line end,
+/// and `tex.sprint` goes on inside a line. Expected: `luatex -ini` on the same input (TeX Live 2026). Pins: a last
+/// `tex.print` ended its line, so expl3 named the engine `luahb tex`, and a name could go on in the next string.
+#[test]
+fn printed_strings_are_lines_and_the_last_has_no_end() {
+    let printed = [
+        (r#"tex.print("a")"#, "a"),
+        (r#"tex.print("a", "b")"#, "a b"),
+        (r#"tex.print("a", "")"#, "a "),
+        (r#"tex.print("a ") tex.print("  b ")"#, "a b"),
+        (r#"tex.print("") tex.print("b")"#, r"\par b"),
+        (r#"tex.sprint({"\string\\b", "a"})"#, "Ba"),
+        (r#"tex.sprint("\string\\b ", " a")"#, "Ba"),
+        (r#"tex.sprint("a", " b")"#, "a b"),
+        (r#"tex.sprint(" a")"#, " a"),
+        (r#"tex.print("a") tex.sprint(" b")"#, "a  b"),
+        (r#"tex.print(-2, "a ") tex.print(-2, " b ")"#, "ab"),
+        (r#"tex.sprint(-2, "a  ") tex.sprint(-2, "  b ")"#, "a b "),
+    ];
+    for (lua, text) in printed {
+        let analysis = primitives(&format!(r"\def\b{{B}}\def\ba{{BA}}\edef\x{{\directlua{{{lua}}}}}"));
+        assert_eq!(crate::support::body(&analysis, "x"), text, "{lua}");
+    }
+}
+
 /// Intuition: LuaHBTeX has HarfBuzz built in and LuaTeX does not, and `fmtutil.cnf` tells which makes the format. Pins
 /// `pcall(require, 'luaharfbuzz')`, which stopped the kernel's chunk that names the engine.
 #[test]
@@ -813,6 +838,22 @@ fn the_format_tells_whether_harfbuzz_is_there() {
 \\ExplSyntaxOff\n\\begin{document}\n\\directlua{if pcall(require, 'luaharfbuzz') then tex.print('\\string\\\\gdef\\string\\\\module{}') end}\\end{document}\n",
     );
     assert!(defined(&analysis, "hb") && defined(&analysis, "module"));
+}
+
+/// Intuition: a document starts after `\everyjob`, so a chunk of it that stops takes the whole body along. LuaLaTeX has
+/// `nodes.nuts` and no pool in it. Pins: `nodes` was unknown, so `require 'expl3'` stopped at each job's start, expl3's
+/// string test meant anything and no word of any LuaLaTeX document was read. `input_level_string` counted as luaotfload's
+/// callback too, where only latex.ltx's own is in it (`callback_descriptions`, TeX Live 2026), and adding that stopped.
+#[test]
+fn a_lualatex_job_starts_with_all_its_lua_run() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = analyze_latex(
+        "% !TeX program = lualatex\n\\documentclass{article}\n\\begin{document}\n\\def\\body{}\n\
+         \\directlua{if nodes.nuts and not nodes.nuts.pool and luatexbase.in_callback('input_level_string', 'tracingstacklevels') and luaotfload.set_transparent_colorstack and not luaotfload.letterspace.no_such_field then tex.print('\\string\\\\gdef\\string\\\\pool{}') end}\\end{document}\n",
+    );
+    assert!(defined(&analysis, "body") && defined(&analysis, "pool"), "{:?}", crate::support::codes(&analysis));
 }
 
 /// More tests of unknown values than `lua.outcomes` runs can follow: the result is unknown,

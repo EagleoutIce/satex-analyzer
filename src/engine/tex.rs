@@ -1568,6 +1568,13 @@ impl CatcodeTable {
         }
     }
 
+    /// What a string conversion yields (tex.web § 464): all characters other, the space a space.
+    pub fn strings() -> Self {
+        let mut table = Self { ascii: [Catcode::Other; 256], ..Self::initex() };
+        table.set(' ', Catcode::Space);
+        table
+    }
+
     /// INITEX defaults plus the assignments `latex.ltx` makes. An engine that reads Unicode has its letters.
     pub fn latex() -> Self {
         let mut table = Self::initex();
@@ -2317,7 +2324,7 @@ pub fn comma_split(s: &str) -> Vec<String> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-enum LineState {
+pub(crate) enum LineState {
     New,
     Skipping,
     Middle,
@@ -2530,6 +2537,15 @@ impl Default for EndLineChar {
 impl Mouth {
     pub fn new(src: &str, file: FileId) -> Self {
         Self::shared(src.chars().collect::<Vec<_>>().into(), 0, file)
+    }
+
+    /// A mouth reading `src` inside a line, in `state`: no line starts here (tex.web § 360).
+    pub(crate) fn within_line(src: &str, state: LineState) -> Self {
+        Self { state, col: 2, ..Self::new(src, 0) }
+    }
+
+    pub(crate) fn state(&self) -> LineState {
+        self.state
     }
 
     /// A mouth reading `src` from `pos` as if it began there: line 1, state N.

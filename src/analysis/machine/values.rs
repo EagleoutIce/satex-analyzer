@@ -1,6 +1,7 @@
 //! Tokenizing, reading values, skipping conditional text.
 
 use super::*;
+use crate::engine::tex::LineState;
 
 /// Deep enough for the `\@currname`-style indirections packages use.
 const MAX_VALUE_DEPTH: u16 = 16;
@@ -32,6 +33,23 @@ impl<'a> Machine<'a> {
     /// One line as the engine reads it from a file: `\endlinechar` appended, the line starting in state N.
     pub fn tokenize_line_at(&mut self, text: &str, at: Span) -> Vec<Token> {
         self.tokenize_line(text, at, false)
+    }
+
+    /// One string Lua printed, read as LuaTeX's `textoken.w` reads it. `tex.print` (`line`) makes it a line of its own,
+    /// without `\endlinechar` where it is the `last` the chunk prints (LuaTeX manual, "print"). `tex.sprint` goes on in
+    /// `state`, the line's so far, and starts none.
+    pub(crate) fn tokenize_printed(&mut self, text: &str, line: bool, last: bool, state: &mut LineState) -> Vec<Token> {
+        let mut mouth = match (line, last) {
+            (true, false) => Mouth::new(&format!("{text}\n"), 0),
+            (true, true) => Mouth::new(text.trim_end_matches(' '), 0),
+            (false, _) => Mouth::within_line(text, if *state == LineState::New { LineState::Middle } else { *state }),
+        };
+        let mut out = Vec::new();
+        while let Some(t) = mouth.next_with(&self.catcodes, &mut self.out.interner, self.end_line) {
+            out.push(self.read_back(t, mouth.written.take(), (mouth.digit.take(), mouth.number.take())));
+        }
+        *state = mouth.state();
+        out
     }
 
     /// [`Machine::tokenize_line_at`]; `columns`: `at` is the line's start in a file, each token stands at its column.

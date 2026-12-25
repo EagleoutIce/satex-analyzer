@@ -79,7 +79,8 @@ impl<'a> Machine<'a> {
     /// Character `c` of the current font set at `span`. A space in the text is glue, so slot 32 of an 8-bit font, where one
     /// shows something, is the visible space.
     pub(crate) fn note_char(&mut self, c: u32, span: Span) {
-        if self.char_lacking(c) {
+        // One of unknown text is a hole: the text may have none there.
+        if self.char_lacking(c) && !char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char) {
             return self.note_lost(c, span);
         }
         match char::from_u32(c) {
