@@ -261,7 +261,10 @@ impl Machine<'_> {
     pub(super) fn assign_catcode(&mut self, span: Span) {
         self.clear_abs();
         let id = self.scan_begin();
-        let code = self.scan_named(Names::Char, span);
+        let read = self.scan_number();
+        // A number too wide to list pins no character down, however few the engine has.
+        let wide = read.is_none() && Self::interval_chars(self.abs).is_none();
+        let code = self.named_open(Names::Char, read, span);
         let parts = self.take_index();
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
@@ -299,7 +302,7 @@ impl Machine<'_> {
             };
             let lone = parts.len() == 1;
             for part in parts {
-                match chars.clone().or_else(|| Self::interval_chars(part)) {
+                match chars.clone().or_else(|| Self::interval_chars(part).filter(|_| !wide)) {
                     // One character takes one of `cats`, each of several keeps
                     // its own or takes one.
                     Some(chars) => {

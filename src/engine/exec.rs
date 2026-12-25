@@ -247,7 +247,13 @@ impl Machine<'_> {
     /// The number of a `what`, read as a ⟨number⟩. `None` leaves its interval as any number does, with what TeX takes
     /// of it ([`Machine::limit_open`]).
     pub(crate) fn scan_named(&mut self, what: Names, span: Span) -> Option<i64> {
-        if let Some(n) = self.scan_number() {
+        let read = self.scan_number();
+        self.named_open(what, read, span)
+    }
+
+    /// [`Machine::scan_named`] of the number just `read`.
+    pub(super) fn named_open(&mut self, what: Names, read: Option<i64>, span: Span) -> Option<i64> {
+        if let Some(n) = read {
             return Some(self.named(what, n, span));
         }
         let (most, word) = what.last(self.out.plugins.engine)?;
