@@ -433,7 +433,9 @@ fn a_model_asked_again_runs_no_package_and_an_edit_runs_it() {
     };
     let asked = || {
         let mut cfg = satex::project::config::Config { record_arguments: true, ..crate::support::discover(&dir) };
-        cfg.cache.dir = Some(dir.join("cache"));
+        // tests keep no whole run by default, and a cache inside the project would change the folder the run read
+        cfg.cache.document = true;
+        cfg.cache.dir = Some(crate::support::tmp_root().join("fmodel-kept-cache"));
         crate::support::seed_kernel(&cfg);
         let source = "\\documentclass{article}\n\\usepackage{fmkept}\n\\begin{document}\n\\end{document}\n";
         let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
