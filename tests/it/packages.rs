@@ -753,3 +753,21 @@ fn a_lone_underscore_catcode_is_no_expl_syntax() {
     assert!(run("\\ExplSyntaxOn").contains(&"expl-syntax-left-on".to_string()));
     assert!(!run("\\ExplSyntaxOn\\ExplSyntaxOff").contains(&"expl-syntax-left-on".to_string()));
 }
+
+/// Intuition: a `\span` puts nothing on its cell's list, so a rule row (`\multispan…\unskip\leaders\hrule`) is as
+/// wide as its glue, and longtable reads its column widths off the chunk's last row.
+///
+/// Bug: an item of unknown kind stood for the `\span`, the `\unskip` made the cell's width unknown, and longtable's
+/// saved row ran as unknown text: "floats and marginpars not allowed in a longtable" on a correct table.
+#[test]
+fn a_rule_row_leaves_the_widths_of_a_longtable_known() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{booktabs,longtable}\n\\begin{document}\n\
+                  \\begin{longtable}{lrr} G & N & S \\\\ \\endhead \\midrule \\endfoot \\bottomrule \\endlastfoot \
+                  S & 98 & 0 \\\\ \\end{longtable}\n\\end{document}\n";
+    let analysis = analyze(source);
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "raised-error").collect();
+    assert!(raised.is_empty(), "{raised:?}");
+}

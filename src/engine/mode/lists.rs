@@ -728,6 +728,8 @@ impl Machine<'_> {
             if span {
                 self.align_cell(true);
                 self.template_next_cell(true, at);
+                // § 791: the cell goes on, and nothing came onto its list.
+                return;
             }
             // tex.web §§ 1126, 1129: an `\omit` the cell start did not take (§ 788) is misplaced.
             // satex ran the template instead.

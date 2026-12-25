@@ -297,6 +297,8 @@ pin! {
     p_crcr: r#"\count1=0 \halign{\global\advance\count1 1 #\cr a\crcr\crcr b\crcr}\edef\R{\the\count1}"# => "2";
     /// `\span` (tex.web § 789): merges two columns, so the second template is used inside the first cell.
     p_span: r#"\catcode`\&=4 \count1=0 \halign{\global\advance\count1 1 #&\global\advance\count1 10 #\cr a\span b\cr}\edef\R{\the\count1}"# => "11";
+    /// `\span` (tex.web § 791): puts nothing on the cell's list, so an `\unskip` after it leaves the width known.
+    p_span_unskip: r#"\catcode`\&=4 \setbox0\vbox{\halign{#&#\cr\omit\span\omit\unskip\kern50pt\cr\omit\kern5pt&\omit\kern6pt\cr}\setbox1\lastbox\xdef\R{\the\wd1}}"# => "50.0pt";
     /// `\omit` (tex.web § 789): the cell skips its template.
     p_omit: r#"\count1=0 \halign{\global\advance\count1 1 #\cr\omit a\cr b\cr}\edef\R{\the\count1}"# => "1";
     /// `\everycr` (tex.web § 785): inserted after the preamble and after every `\cr`.
