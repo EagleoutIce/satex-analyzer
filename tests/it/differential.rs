@@ -1494,6 +1494,20 @@ fn a_contents_line_keeps_its_boxes_and_leaders() {
     );
 }
 
+/// Intuition: a leaders box is how the glue after it looks, repeated to fill it. The view draws the whole
+/// leader from its mark, so none of the box is text, also where it is set in a box of its own (`\@dottedtocline`)
+/// or is one (`\dotfill`). Pins the box's glyph standing apart between the dots and the page number.
+#[test]
+fn the_box_of_leaders_is_no_text_of_the_line() {
+    let body = "\\makeatletter\\@dottedtocline{1}{1.5em}{2.3em}{Intro}{7}\\makeatother\nA\\dotfill B\\par";
+    let shown: String = typeset_rows("typeset-leader-box", "", body)
+        .iter()
+        .filter(|r| r["kind"] == "paragraph")
+        .filter_map(|r| r["detail"].as_str())
+        .collect();
+    assert!(shown.contains("Intro") && shown.contains('7') && !shown.contains('.'), "{shown:?}");
+}
+
 /// A forced line break (`\\`) stands in the paragraph where it is set: the
 /// record marks it between the two lines' characters.
 #[test]

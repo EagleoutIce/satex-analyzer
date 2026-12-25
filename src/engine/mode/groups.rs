@@ -703,6 +703,11 @@ impl Machine<'_> {
                 *self.natural = None;
             }
         } else if nest.part == LEADERS {
+            // tex.web § 1078: the box goes on no list. It is how the glue after it looks, not text of the line:
+            // the leaders mark stands for all of it, the last glyph too.
+            let own = self.gather_chars(&nest, now);
+            self.set_aside(nest.from, now);
+            self.drop_chars(own);
             self.leader_glue(dims.map(Some));
         } else if kind == BoxState::Unknown {
             *self.natural = None;
