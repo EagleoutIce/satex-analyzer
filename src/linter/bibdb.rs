@@ -196,7 +196,7 @@ fn calls(analysis: &Analysis, sources: &Sources) -> Vec<Call> {
     for x in &analysis.facts.expansions {
         let name = analysis.interner.name(x.name);
         let package = |k: LoadKind| matches!(k, LoadKind::Package | LoadKind::Class);
-        if !LOADERS.contains(&name)
+        if crate::linter::shared::means(analysis, x.name, &LOADERS).is_none()
             || analysis.files.get(usize::from(x.span.file)).is_none_or(|f| package(f.kind))
             || !seen.insert(x.span)
         {

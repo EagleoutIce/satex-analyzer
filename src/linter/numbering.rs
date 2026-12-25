@@ -628,6 +628,8 @@ fn own_ref_commands(analysis: &Analysis, cleveref: bool, kinds: &[&str]) -> Vec<
     names.sort_unstable_by_key(|n| n.0);
     names.dedup();
     let mut out = Vec::new();
+    // the reference commands this rule is about, a copy of one too
+    let reference = |c| crate::linter::shared::means(analysis, c, &["ref", "cref", "Cref", "autoref"]);
     for sym in names {
         let Meaning::Macro(m) = analysis.env.meaning(sym) else { continue };
         let toks = &m.replacement_text;
@@ -638,12 +640,12 @@ fn own_ref_commands(analysis: &Analysis, cleveref: bool, kinds: &[&str]) -> Vec<
             matches!(w[1].tok, Tok::Chr(_, Catcode::Begin))
                 && matches!(w[2].tok, Tok::Param(1))
                 && matches!(w[3].tok, Tok::Chr(_, Catcode::End))
-                && matches!(w[0].tok, Tok::Cs(c) if matches!(analysis.interner.name(c), "ref" | "cref" | "Cref" | "autoref"))
+                && matches!(w[0].tok, Tok::Cs(c) if reference(c).is_some())
         });
         let Some(k) = call else { continue };
         let Tok::Cs(c) = toks[k].tok else { continue };
-        let kind = match analysis.interner.name(c) {
-            "ref" => {
+        let kind = match reference(c) {
+            Some("ref") => {
                 let before = text_of(&toks[..k], &analysis.interner);
                 let word = before.trim_end_matches([' ', '~', '\u{a0}']).rsplit([' ', '~']).next().unwrap_or_default();
                 match kinds.iter().find(|c| names_counter(analysis, cleveref, c, word)) {

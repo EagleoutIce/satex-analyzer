@@ -679,12 +679,9 @@ cache:  # the interpreted kernel and packages kept between runs
     packages: []  # the packages satex cache build prepares. Empty: the ones runs found slow
       #! affects: speed
       #! example: `packages: [tikz, pgfplots]`
-    common: [microtype, cleveref, zref-clever, savetrees, tabularray, xurl, glossaries,
-      enumitem, nowidow, silence, adjustbox, pdfpages, pgfplotstable, memoize,
-      classicthesis]
-      # prepared first while packages is empty, where installed
+    common: []  # packages of yours prepared first while packages is empty, where installed
       #! affects: speed
-      #! example: a first run with cleveref starts from its prepared cache
+      #! example: `common: [cleveref]`: a first run with cleveref starts from its prepared cache
     engines: []  # engines to prepare for. Empty: the engine in use
       #! affects: speed
       #! option: tex: the original TeX engine, 8-bit input

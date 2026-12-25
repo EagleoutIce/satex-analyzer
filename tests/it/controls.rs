@@ -233,3 +233,17 @@ fn the_empty_name_governs_nothing() {
     let analysis = opened(&article("", "\\iffoo \\relax\\fi"), &["iffoo"]);
     assert!(query::controls(&analysis, "", true).is_empty());
 }
+
+/// A `\newif`-style setter written with copies of `\let` and `\iftrue` is still its switch's. Bug pinned: the setter
+/// was known only when its body spelled `\let`.
+#[test]
+fn a_switch_setter_may_use_copies() {
+    if !crate::support::installed() {
+        return;
+    }
+    let preamble =
+        "\\let\\mylet\\let\\let\\yes\\iftrue\n\\mylet\\ifdraft\\iffalse\n\\def\\drafttrue{\\mylet\\ifdraft\\yes}";
+    let analysis = opened(&article(preamble, ""), &[]);
+    let setter = analysis.facts.defs.iter().find(|d| analysis.interner.name(d.name) == "drafttrue");
+    assert_eq!(setter.map(|d| d.tag), Some("switch"));
+}

@@ -142,7 +142,8 @@ fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> Record {
     record
 }
 
-fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
+/// The magic comments of `text`, those left out whose place `verbatim` says the run read as text.
+fn scan(path: &str, text: &str, verbatim: impl Fn(u32, u32) -> bool) -> (FileSuppressions, Vec<Record>) {
     let mut sup = FileSuppressions { empty: true, ..FileSuppressions::default() };
     let mut warnings = Vec::new();
     // every keyword starts so: the common file has none, and its comments are not looked for
@@ -151,6 +152,9 @@ fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
     }
     for (ln, at, line) in crate::engine::tex::real_comments(text) {
         let ln = ln as u32;
+        if verbatim(ln, crate::engine::source::col_of_byte(line, at)) {
+            continue;
+        }
         let Some(mut dir) = parse_directive(&line[at + 1..]) else { continue };
         for code in dir.codes.iter_mut().flatten() {
             match crate::linter::explanation(code) {
@@ -185,6 +189,8 @@ fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
 pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
     let mut by_file: HashMap<String, FileSuppressions> = HashMap::default();
     let mut extra = Vec::new();
+    // an environment of the document's own that reads verbatim hides its `%` lines, as the kernel's do
+    let bodies = std::cell::LazyCell::new(|| super::verbatim::map(analysis, &Default::default()));
     for id in 0..analysis.files.len() as crate::engine::tex::FileId {
         if !analysis.project_file(id) {
             continue;
@@ -194,7 +200,7 @@ pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
             continue;
         }
         let Ok(text) = crate::project::overlay::read_to_string(Path::new(&path)) else { continue };
-        let (sup, warnings) = scan(&path, &text);
+        let (sup, warnings) = scan(&path, &text, |line, col| bodies.holds(id, line, col));
         extra.extend(warnings);
         by_file.insert(path, sup);
     }

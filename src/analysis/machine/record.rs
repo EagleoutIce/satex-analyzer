@@ -813,12 +813,15 @@ impl<'a> Machine<'a> {
             Meaning::Macro(m) if m.parameter_text.items.is_empty() => {
                 let [a, b, c] = &m.replacement_text[..] else { return None };
                 let (Tok::Cs(a), Tok::Cs(b), Tok::Cs(c)) = (a.tok, b.tok, c.tok) else { return None };
+                // `\let` and the value by meaning, so copies of them count
+                let value = match self.env.meaning(c).prim() {
+                    Some(Primitive::If(Cond::True)) => "true",
+                    Some(Primitive::If(Cond::False)) => "false",
+                    _ => return None,
+                };
                 let target = self.name(b).strip_prefix("if")?.to_string();
-                let value = self.name(c);
-                let ok = self.name(a) == "let"
-                    && matches!(value, "iftrue" | "iffalse")
-                    && spelled == format!("{target}{}", &value[2..]);
-                ok.then_some(target)?
+                let lets = matches!(self.env.meaning(a).prim(), Some(Primitive::Let { future: false, .. }));
+                (lets && spelled == format!("{target}{value}")).then_some(target)?
             }
             _ => return None,
         };

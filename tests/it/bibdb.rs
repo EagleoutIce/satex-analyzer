@@ -856,3 +856,24 @@ fn a_language_is_no_key_and_a_key_may_equal_an_option() {
     let found = folder("option-key", &source, &[("refs.bib", OAK)]);
     assert!(matches!(&at(&found, "undefined-citation")[..], [(4, m)] if m.contains("`draft`")), "{found:#?}");
 }
+
+/// Intuition: a `\let` copy of `\bibliography` names the database like the original. Bug pinned: only the spelled names
+/// loaded one, so the rules on its entries never saw a database named through a copy.
+#[test]
+fn a_copy_of_bibliography_loads_the_database() {
+    for load in ["bibliography", "usedatabase"] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\let\\usedatabase\\bibliography\n\\begin{{document}}\n{}\n\
+             \\bibliographystyle{{plain}}\n\\{load}{{refs}}\n\\end{{document}}\n",
+            cite(&["noyear"])
+        );
+        let found = folder(
+            &format!("copy-{load}"),
+            &source,
+            &[("refs.bib", "@article{noyear, author={A}, title={T}, journal={J}}\n")],
+        );
+        if crate::support::installed() {
+            assert!(!keys(&found, MISSING).is_empty(), "{load}: {found:?}");
+        }
+    }
+}

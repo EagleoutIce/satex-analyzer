@@ -294,6 +294,20 @@ pub fn document_start(analysis: &Analysis) -> Option<Span> {
         .map(|o| o.span)
 }
 
+/// The command among `names` that `sym` is or, as a `\let` copy, means.
+pub(crate) fn means(analysis: &Analysis, sym: Sym, names: &[&'static str]) -> Option<&'static str> {
+    let meaning = analysis.env.meaning(sym);
+    let own = analysis.interner.name(sym);
+    names.iter().copied().find(|&n| n == own).or_else(|| {
+        let same = |n: &&&str| analysis.interner.lookup(n).is_some_and(|s| analysis.env.meaning(s) == meaning);
+        names
+            .iter()
+            .filter(|_| meaning != crate::engine::tex::Meaning::Undefined && !meaning.is_relax())
+            .find(same)
+            .copied()
+    })
+}
+
 /// The tables and figures the run entered and left, outermost first.
 pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, &'static str)> {
     let kind = |key: &str| match key.trim_end_matches('*') {
@@ -925,8 +939,13 @@ fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) 
 /// process for that text and the settings it runs under. Its step limits decide; one the clock
 /// (`limits.probe_seconds`) stopped is [`Probed::timed`], kept by nobody.
 fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
+    probe_beside(analysis, with, package, "", call)
+}
+
+/// [`probe`] with `own` in the preamble after the loads: definitions of the document's.
+fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, call: &str) -> Probed {
     let loads = loads(with, package);
-    let text = trial(class_of(analysis), &loads, call);
+    let text = trial(class_of(analysis), &loads, own, call);
     let settings = crate::caches::document::probing(&analysis.settings);
     let roots = &analysis.distribution.roots;
     match OPEN.with_borrow(Clone::clone) {
@@ -940,7 +959,10 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
         Plan::Open(_) => return Probed::open(),
         Plan::Ahead => {
             return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
-                OPEN.set(Plan::Open(Trial { loads, call: call.into() }));
+                // one beside definitions of the document's is no other ask's: left to this one
+                if own.is_empty() {
+                    OPEN.set(Plan::Open(Trial { loads, call: call.into() }));
+                }
                 Probed::open()
             });
         }
@@ -949,6 +971,7 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
     let probed = crate::caches::document::once(&text, roots, &settings, run, |run| judge(run, &loads));
     if let Some(why) = &probed.cut {
         let what = match call {
+            _ if !own.is_empty() => format!("whether `{package}` leaves the document's own names"),
             "" => format!("whether `{package}` defines the names asked for"),
             call => format!("whether `{package}` takes `{call}`"),
         };
@@ -975,9 +998,9 @@ fn loads(with: &[String], package: &str) -> Vec<String> {
 }
 
 /// The document of one trial ([`probe`]).
-fn trial(class: &str, loads: &[String], call: &str) -> String {
+fn trial(class: &str, loads: &[String], own: &str, call: &str) -> String {
     let loads: String = loads.iter().map(|p| format!("\\usepackage{{{p}}}\n")).collect();
-    format!("\\documentclass{{{class}}}\n{loads}\\begin{{document}}\n{call}\n\\end{{document}}\n")
+    format!("\\documentclass{{{class}}}\n{loads}{own}\\begin{{document}}\n{call}\n\\end{{document}}\n")
 }
 
 /// What the run of a [`trial`] of `loads` says, and whether another may take its word. The names are the last load's.
@@ -1147,7 +1170,7 @@ fn trials(
 ) {
     let mut states = (calls.len() > 1).then(|| crate::analysis::machine::Checkpoints::new(settings));
     for call in calls {
-        let text = trial(class, loads, call);
+        let text = trial(class, loads, "", call);
         let run = || match &mut states {
             Some(states) => states.analyze_text(&text),
             None => crate::analyze(&text, None, settings),
@@ -1236,7 +1259,8 @@ pub fn fits(analysis: &Analysis, package: &str, call: &str, math: bool) -> bool 
 }
 
 /// Whether the document cannot load `package` as it is: it makes a name new that the package has (siunitx' `\\unit`),
-/// which LaTeX refuses or the package loses.
+/// which LaTeX refuses or the package loses. A trial with the names made in the preamble says so: a package may give a
+/// name only where it is free (siunitx' `\\ms`, at `\\begin{document}`).
 pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
     let facts = &analysis.facts;
     let made = |d: &&crate::analysis::facts::Definition| {
@@ -1246,7 +1270,13 @@ pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
     let mut names = names.peekable();
     names.peek().is_some() && {
         let run = probe(analysis, &[], package, "");
-        names.any(|n| run.own.contains(n))
+        let both: std::collections::BTreeSet<&str> = names.filter(|n| run.own.contains(*n)).collect();
+        !both.is_empty() && {
+            let made: String = both.iter().map(|n| format!("\\newcommand*\\{n}{{}}")).collect();
+            // siunitx sets `\ms` within its groups, and leaves the document's: what counts is the meaning in the text
+            let kept = both.iter().map(|n| format!("\\ifx\\{n}\\empty\\else\\errmessage{{\\string\\{n}}}\\fi"));
+            !probe_beside(analysis, &[], package, &format!("{made}\n"), &kept.collect::<String>()).clean
+        }
     }
 }
 
@@ -1434,8 +1464,8 @@ pub fn export_arguments(analysis: &Analysis, name: &str, package: &str) -> Optio
 pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
     let class = !installed_package(analysis, package);
     let text = match class {
-        true => trial(package, &[], ""),
-        false => trial(class_of(analysis), &[package.to_string()], ""),
+        true => trial(package, &[], "", ""),
+        false => trial(class_of(analysis), &[package.to_string()], "", ""),
     };
     let run = crate::analyze(&text, None, &crate::caches::document::probing(&analysis.settings));
     (!run.stopped()).then_some(run)

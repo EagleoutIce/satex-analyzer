@@ -233,7 +233,9 @@ pub fn prepare(
             // `cache.index.common`, as far as it is installed, comes first.
             let common: Vec<String> =
                 cfg.cache.index.common.iter().filter(|n| trees.get(&format!("{n}.sty")).is_some()).cloned().collect();
-            progress(&format!("cache.index.common, installed: {}", common.join(", ")));
+            if !common.is_empty() {
+                progress(&format!("cache.index.common, installed: {}", common.join(", ")));
+            }
             let mut seen: crate::fixed::HashSet<String> = Default::default();
             discovered = common.into_iter().chain(measured).filter(|n| seen.insert(n.clone())).collect();
             &discovered[..]

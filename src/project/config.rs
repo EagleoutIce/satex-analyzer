@@ -1506,27 +1506,9 @@ area! {
         /// interpret in the cache directory, or with nothing measured yet, the
         /// packages installed packages load most.
         pub packages: Vec<String> = Vec::new(),
-        /// Packages it prepares first when `packages` is empty, as far as they
-        /// are installed.
-        pub common: Vec<String> = [
-                    "microtype",
-                    "cleveref",
-                    "zref-clever",
-                    "savetrees",
-                    "tabularray",
-                    "xurl",
-                    "glossaries",
-                    "enumitem",
-                    "nowidow",
-                    "silence",
-                    "adjustbox",
-                    "pdfpages",
-                    "pgfplotstable",
-                    "memoize",
-                    "classicthesis",
-                ]
-                .map(String::from)
-                .to_vec(),
+        /// Packages of yours it prepares first while `packages` is empty, as far
+        /// as they are installed. None by default: what is prepared is measured.
+        pub common: Vec<String> = Vec::new(),
         /// The engines it prepares them for. Empty means the one in effect.
         pub engines: Vec<Engine> = Vec::new(),
         /// The class the prepared packages are loaded after.
@@ -3039,22 +3021,14 @@ impl Default for LinkRules {
     }
 }
 
-/// `lints.quiet-arguments:` in `satex.yaml`: commands whose arguments the
-/// typographic rules skip, as they do verbatim text. A note to oneself
-/// (`\todo`) or a listing's title and options are no prose to polish.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// `lints.quiet-arguments:` in `satex.yaml`: commands of yours whose arguments the
+/// typographic rules skip, as they do verbatim text, such as a note to yourself. None by
+/// default: what the run reads verbatim is skipped without being named.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QuietArguments {
     /// Command names without the backslash.
     pub commands: Vec<String>,
-}
-
-impl Default for QuietArguments {
-    fn default() -> QuietArguments {
-        // `href`: its text names what the link points to, such as lines of an online file.
-        let names = ["todo", "missingfigure", "href", "lstinputlisting", "lstinline", "inputminted", "mintinline"];
-        QuietArguments { commands: names.map(String::from).to_vec() }
-    }
 }
 
 /// `lints.foreign-read:` in `satex.yaml`: what a document may read outside its project unreported.

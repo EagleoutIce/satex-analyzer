@@ -397,6 +397,16 @@ fn on_disk(name: &str, source: &str, kernel: bool) -> Option<OnDisk> {
     Some(OnDisk { dir, analysis })
 }
 
+/// Intuition: a directive inside text TeX reads verbatim is that text. Bug pinned: only the kernel's and a few packages'
+/// environment names were skipped, so one of the document's own switched the file's findings off.
+#[test]
+fn a_directive_in_an_own_verbatim_environment_is_text() {
+    let source = "\\documentclass{article}\n\\usepackage{verbatim}\n\\newenvironment{code}{\\verbatim}{\\endverbatim}\n\\begin{document}\n\
+                  \\begin{code}\n% satex-disable-file\n\\end{code}\nSee the text (here.\n\\end{document}\n";
+    let Some(doc) = on_disk("own-verbatim-directive", source, true) else { return };
+    assert!(!findings(&doc.analysis, "unbalanced-brackets").is_empty());
+}
+
 #[test]
 fn a_file_with_more_openers_than_closers_is_reported() {
     let doc = on_disk("open", "\\begin{document}\nThis (is a test. And [this too.\n\\end{document}\n", false)
@@ -967,6 +977,23 @@ fn a_bare_reference_after_non_ascii_letters_is_quoted_whole() {
     let Some(doc) = on_disk("bare-ref-bytes", source, true) else { return };
     let found = findings(&doc.analysis, "bare-reference");
     assert!(found.iter().any(|m| m.contains("`\\ref{q}` sets")), "{found:?}");
+}
+
+/// Intuition: a wrapper around `\ref` is one, also through a `\let` copy of `\ref`. Bug pinned: the wrapper was known by
+/// the spelling of the command in its body, so the copy's references were judged as bare ones.
+#[test]
+fn a_wrapper_around_a_copy_of_ref_is_a_wrapper() {
+    for copy in ["ref", "myref"] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\let\\myref\\ref\n\\newcommand{{\\secref}}[1]{{Section~\\{copy}{{#1}}}}\n\
+             \\begin{{document}}\n\\section{{A}}\\label{{q}}\nAs in \\ref{{q}} we go on.\n\\end{{document}}\n"
+        );
+        let Some(doc) = on_disk(&format!("wrap-{copy}"), &source, true) else { return };
+        let records = satex::linter::lint(&doc.analysis);
+        let found: Vec<String> =
+            records.iter().filter(|r| r["code"] == "bare-reference").map(|r| format!("{:?}", r["fix"])).collect();
+        assert!(found.iter().any(|fix| fix.contains("secref")), "{copy}: {found:?}");
+    }
 }
 
 /// `\Cref` and `\autoref` typeset the name themselves, so the space is right.
@@ -1662,7 +1689,7 @@ fn a_bracket_after_a_macro_argument_is_counted() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A quiet command (`lints.quiet-arguments`: `\todo`, `\href`) hides its arguments from the prose rules, not the rest
+/// A quiet command (`lints.quiet-arguments`, here `\todo` and `\href`) hides its arguments from the prose rules, not the rest
 /// of its line. Pins the `)` after `\todo{…}` and `\href{…}{…}` going uncounted, so a balanced line read as one `(` too
 /// many.
 #[test]
@@ -1672,15 +1699,33 @@ fn a_bracket_after_a_quiet_command_is_counted() {
         "{head}A graph (in its first stage\\todo{{ref}}), it goes on.\n\
          Two bugs (\\href{{https://example.org/v1}}{{v1}}) were found.\n\\end{{document}}\n"
     );
-    let Some(doc) = on_disk("bracket-quiet", &balanced, true) else { return };
+    let quiet = |name: &str, source: &str| {
+        let mut doc = on_disk(name, source, true)?;
+        doc.analysis.settings.lints.quiet_arguments.commands = vec!["todo".into(), "href".into()];
+        Some(doc)
+    };
+    let Some(doc) = quiet("bracket-quiet", &balanced) else { return };
     let found = findings(&doc.analysis, "unbalanced-brackets");
     assert!(found.is_empty(), "{found:?}");
     // A bracket inside the argument stays hidden, one left open outside is still found.
     let open =
         format!("{head}A note\\todo{{see (1}} and a graph (in its first stage\\todo{{ref}}.\n\\end{{document}}\n");
-    let Some(doc) = on_disk("bracket-quiet-open", &open, true) else { return };
+    let Some(doc) = quiet("bracket-quiet-open", &open) else { return };
     let found = findings(&doc.analysis, "unbalanced-brackets");
     assert!(found.iter().any(|m| m.contains("1 `(` and 0 `)`")), "{found:?}");
+}
+
+/// Intuition: no command's arguments are hidden unless you name it. Bug pinned: a default list skipped the prose of
+/// `\todo` and six other names, and the same command spelled otherwise was read.
+#[test]
+fn no_command_is_quiet_by_name() {
+    for name in ["todo", "remark"] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\newcommand{{\\{name}}}[1]{{#1}}\n\\begin{{document}}\n\\{name}{{Wait...}}\n\\end{{document}}\n"
+        );
+        let Some(doc) = on_disk(&format!("quiet-{name}"), &source, true) else { return };
+        assert!(!findings(&doc.analysis, "ellipsis-dots").is_empty(), "{name}");
+    }
 }
 
 /// `\citeauthor{key}'s`: the name it sets may not be in the text (no `.bbl` yet), so the character before the
