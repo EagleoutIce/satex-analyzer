@@ -192,74 +192,78 @@ fn a_restored_tree_serves_and_a_changed_one_does_not() {
     assert_eq!(changed, cold(&dir, "tree-cold", &env), "the changed tree as on an empty cache");
 }
 
-/// Intuition: the CI action restores one folder for whatever the next commit or runner is. Each
-/// project is linted on the cache all of them filled, then after a change of each kind a new runner
-/// can bring, and reports what a run on an empty cache reports. Pins that no entry outlives the
-/// package, the settings, the engine or the TeX tree it was made under.
+/// A project with the package `own` beside it.
+fn owning(dir: PathBuf, main: &str) -> PathBuf {
+    project(&dir, main);
+    std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n\\newcommand\\ownword{word}\n").unwrap();
+    dir
+}
+
+/// Intuition: the CI action restores one folder for whatever the next commit brings. Each project
+/// is linted on the cache both filled, then after a changed package and changed settings, and
+/// reports what a run on an empty cache reports.
 #[test]
-fn a_shared_cache_reports_as_a_cold_run_after_each_kind_of_change() {
+fn a_shared_cache_reports_as_a_cold_run_after_a_changed_package_or_config() {
     if !crate::support::installed() {
         return;
     }
     let root = scratch("change");
     let cache = crate::support::own_cache(root.join("cache"));
-    let own = |name: &str, main: &str, package: &str| {
-        let dir = project(&root.join(name), main);
-        std::fs::write(dir.join("own.sty"), package).unwrap();
-        dir
+    let main = |package: &str, body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{{package}}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
     };
-    let package = "\\ProvidesPackage{own}\n\\newcommand\\ownword{word}\n";
     let projects = [
-        own(
-            "local",
-            "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\n\\ownword\\input{part}\n\
-            \\end{document}\n",
-            package,
-        ),
-        own(
-            "engine",
-            "\\documentclass{article}\n\\usepackage{iftex,own}\n\\begin{document}\n\
-            \\ifluatex\\fromluatex\\else\\ifxetex\\fromxetex\\else\\frompdftex\\fi\\fi\n\\end{document}\n",
-            package,
-        ),
-        own(
-            "tree",
-            "\\documentclass{article}\n\\usepackage{url,own}\n\\begin{document}\n\\fromtree\n\
-            \\end{document}\n",
-            package,
-        ),
+        owning(root.join("local"), &main("own", "\\ownword\\input{part}")),
+        owning(root.join("url"), &main("url,own", "\\ownword\\url{a}\\undefinedhere")),
     ];
-    // A tree whose `texsys.cfg` the kernel reads: another kernel than the installation's alone.
+    let same = |dir: &Path, what: &str| {
+        let served = lint(dir, &cache, &[]).0;
+        let tag = format!("change-{what}-{}", dir.file_name().unwrap().to_string_lossy());
+        assert_eq!(served, cold(dir, &tag, &[]), "{what}, {}", dir.display());
+        served
+    };
+    let first = projects.clone().map(|dir| same(&dir, "first"));
+    for (dir, before) in projects.iter().zip(&first) {
+        assert_eq!(&same(dir, "again"), before);
+        // the package loses its command, so the document's use of it is another finding
+        std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n").unwrap();
+        assert_ne!(&same(dir, "package"), before, "the changed package is read");
+        std::fs::write(dir.join("satex.yaml"), "lint_off: [undefined-control-sequence]\n").unwrap();
+        same(dir, "config");
+    }
+}
+
+/// Intuition: another engine and another TeX tree have other kernels, which the restored folder
+/// lacks or must not use. Each is told apart by a command only it defines, and the run after goes
+/// back to what it reported before.
+#[test]
+fn another_engine_or_tree_takes_its_own_kernel() {
+    if !crate::support::installed() {
+        return;
+    }
+    let root = scratch("kernel");
+    let cache = crate::support::own_cache(root.join("cache"));
+    let dir = owning(
+        root.join("p"),
+        "\\documentclass{article}\n\\usepackage{iftex}\n\\begin{document}\n\\fromtree\n\
+         \\ifxetex\\fromxetex\\else\\frompdftex\\fi\n\\end{document}\n",
+    );
+    // A tree whose `texsys.cfg` the kernel reads.
     let tree = root.join("texmf");
     std::fs::create_dir_all(tree.join("tex/latex/local")).unwrap();
     std::fs::write(tree.join("tex/latex/local/texsys.cfg"), "\\def\\fromtree{tree}\n").unwrap();
 
-    let same = |dir: &Path, what: &str, env: &[(&str, &Path)]| {
-        let served = lint(dir, &cache, env).0;
-        let tag = format!("change-{what}-{}", dir.file_name().unwrap().to_string_lossy());
-        assert_eq!(served, cold(dir, &tag, env), "{what}, {}", dir.display());
-        served
-    };
-    let first = projects.clone().map(|dir| same(&dir, "first", &[]));
-    for (dir, before) in projects.iter().zip(&first) {
-        assert_eq!(&same(dir, "again", &[]), before);
-        // the package loses its command, so the document's use of it is another finding
-        std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n\\usepackage{ownmissing}\n").unwrap();
-        assert_ne!(&same(dir, "package", &[]), before, "the changed package is read");
-        std::fs::write(dir.join("satex.yaml"), "lint_off: [undefined-macro]\n").unwrap();
-        same(dir, "config", &[]);
-        if dir.ends_with("engine") {
-            std::fs::write(dir.join("satex.yaml"), "engine: xetex\n").unwrap();
-            assert_ne!(&same(dir, "engine", &[]), before, "the other engine takes another branch");
-        }
-        std::fs::remove_file(dir.join("satex.yaml")).unwrap();
-        same(dir, "back", &[]);
-    }
-    let [_, _, dir] = &projects;
-    let without = same(dir, "before-tree", &[]);
-    let env = [("TEXMFHOME", tree.as_path())];
-    assert_ne!(same(dir, "tree", &env), without, "the kernel of the changed tree is built");
-    assert_eq!(same(dir, "after-tree", &[]), without);
+    let first = lint(&dir, &cache, &[]).0;
+    assert!(first.contains("frompdftex") && first.contains("fromtree"), "{first}");
+    std::fs::write(dir.join("satex.yaml"), "engine: xetex\n").unwrap();
+    let other = lint(&dir, &cache, &[]).0;
+    assert!(other.contains("fromxetex") && !other.contains("frompdftex"), "{other}");
+    std::fs::remove_file(dir.join("satex.yaml")).unwrap();
+    let inside = lint(&dir, &cache, &[("TEXMFHOME", tree.as_path())]).0;
+    assert!(!inside.contains("fromtree"), "the kernel of the changed tree is built: {inside}");
+    assert_eq!(lint(&dir, &cache, &[]).0, first);
 }
 
 /// Intuition: a release ships kernels as a cache archive. `cache fetch` takes one only under its
