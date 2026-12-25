@@ -595,12 +595,8 @@ pub fn record_scalar(file: &Path, path: &[&str], key: &str, value: &str) -> Resu
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         read => read.map_err(at(file))?,
     };
-    let crlf = text.contains("\r\n");
-    let mut text = with_scalar(&text.replace("\r\n", "\n"), path, key, value)
-        .ok_or_else(|| format!("{}: cannot set `{key}` there", file.display()))?;
-    if crlf {
-        text = text.replace('\n', "\r\n");
-    }
+    let text =
+        with_scalar(&text, path, key, value).ok_or_else(|| format!("{}: cannot set `{key}` there", file.display()))?;
     crate::util::write_atomic(file, text.as_bytes()).map_err(at(file))
 }
 
@@ -668,6 +664,12 @@ fn block(text: &str, path: &[&str]) -> Option<(Vec<String>, usize, usize, String
     Some((lines, from, end, indent))
 }
 
+/// `lines` as one text, with the line endings of `like`.
+fn joined(lines: &[String], like: &str) -> String {
+    let end = if like.contains("\r\n") { "\r\n" } else { "\n" };
+    lines.iter().flat_map(|line| [line.as_str(), end]).collect()
+}
+
 /// The first line of `within` that sets one of `keys` at `indent`.
 fn key_line(lines: &[String], mut within: std::ops::Range<usize>, indent: &str, keys: &[&str]) -> Option<usize> {
     let sets = |rest: &str| keys.iter().any(|k| rest.strip_prefix(k).is_some_and(|r| r.starts_with(':')));
@@ -686,7 +688,7 @@ fn with_scalar(text: &str, path: &[&str], key: &str, value: &str) -> Option<Stri
         Some(i) => lines[i] = line,
         None => lines.insert(end, line),
     }
-    Some(lines.join("\n") + "\n")
+    Some(joined(&lines, text))
 }
 
 /// `text` with `item` in the flow list of `key` (or `key+`) under the mappings `path`. A missing
@@ -698,7 +700,9 @@ fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<Strin
     match found {
         Some(i) => {
             let line = &lines[i];
-            let (open, close) = (line.find('[')?, line.find(']')?);
+            // not one in the comment beside a block list
+            let open = line.find('[').filter(|open| line[..*open].trim_end().ends_with(':'))?;
+            let close = line.find(']')?;
             let listed = line[open + 1..close].split(',').map(str::trim).any(|c| c == item);
             if !listed {
                 let sep = if line[open + 1..close].trim().is_empty() { "" } else { ", " };
@@ -707,7 +711,7 @@ fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<Strin
         }
         None => lines.insert(end, format!("{indent}{key}+: [{item}]")),
     }
-    Some(lines.join("\n") + "\n")
+    Some(joined(&lines, text))
 }
 
 area! {
@@ -1367,12 +1371,12 @@ impl Clock {
     /// `YYYY-MM-DD`, then an optional `THH:MM[:SS]`, then an optional `Z`
     /// or `±HH:MM`. The run's own zone otherwise.
     fn parse(text: &str) -> Option<time::OffsetDateTime> {
-        let (date, rest) = text.split_at(text.len().min(10));
+        fn digits<T: std::str::FromStr>(text: &str, width: usize) -> Option<T> {
+            (text.len() == width && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse().ok()).flatten()
+        }
+        let (date, rest) = text.split_at_checked(10)?;
         let mut fields = date.split('-');
-        let mut int = |width: usize| -> Option<i32> {
-            let f = fields.next()?;
-            (f.len() == width && f.bytes().all(|b| b.is_ascii_digit())).then(|| f.parse().ok()).flatten()
-        };
+        let mut int = |width: usize| -> Option<i32> { digits(fields.next()?, width) };
         let (year, month, day) = (int(4)?, int(2)?, int(2)?);
         if fields.next().is_some() {
             return None;
@@ -1384,7 +1388,7 @@ impl Clock {
         if let Some(clock) = rest.strip_prefix('T').or_else(|| rest.strip_prefix(' ')) {
             let end = clock.find(['Z', '+', '-']).unwrap_or(clock.len());
             let mut parts = clock[..end].split(':');
-            let mut part = || parts.next().and_then(|p| (p.len() == 2).then(|| p.parse::<u8>().ok()).flatten());
+            let mut part = || parts.next().and_then(|p| digits(p, 2));
             hour = part()?;
             minute = part()?;
             second = part().unwrap_or(0);
@@ -1395,9 +1399,10 @@ impl Clock {
             "" => time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC),
             "Z" => time::UtcOffset::UTC,
             zone => {
-                let sign = if zone.starts_with('-') { -1 } else { 1 };
-                let (h, m) = zone[1..].split_once(':')?;
-                time::UtcOffset::from_hms(sign * h.parse::<i8>().ok()?, sign * m.parse::<i8>().ok()?, 0).ok()?
+                let behind = zone.strip_prefix('-');
+                let (h, m) = behind.or_else(|| zone.strip_prefix('+'))?.split_once(':')?;
+                let sign = if behind.is_some() { -1 } else { 1 };
+                time::UtcOffset::from_hms(sign * digits::<i8>(h, 2)?, sign * digits::<i8>(m, 2)?, 0).ok()?
             }
         };
         Some(date.with_time(time).assume_offset(offset))
@@ -1413,14 +1418,15 @@ impl std::fmt::Display for Clock {
                 let (h, m, _) = at.offset().as_hms();
                 write!(
                     f,
-                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{:+03}:{:02}",
+                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}:{:02}",
                     at.year(),
                     u8::from(at.month()),
                     at.day(),
                     at.hour(),
                     at.minute(),
                     at.second(),
-                    h,
+                    if at.offset().is_negative() { '-' } else { '+' },
+                    h.abs(),
                     m.abs()
                 )
             }
@@ -4198,7 +4204,7 @@ impl Config {
         let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
         merge_value(&mut value, &overlay);
         let (source, user) = (self.source.take(), self.user.take());
-        *self = serde_yaml_ng::from_value(value).map_err(|e| format!("profiles.{}: {e}", profile.as_str()))?;
+        *self = read_checked(value).map_err(|e| format!("profiles.{}: {e}", profile.as_str()))?;
         (self.source, self.user) = (source, user);
         self.profile = Some(profile);
         Ok(())
@@ -4265,11 +4271,17 @@ pub(crate) fn global_config_file() -> Option<PathBuf> {
     crate::project::paths::config_dir().map(|dir| dir.join("satex").join(FILE_NAME))
 }
 
-/// Makes the `project.frozen` globs of the file at `path` absolute
+/// Makes the `project.frozen` globs of the file at `path`, also those of its `profiles`, absolute
 /// against its directory.
 fn anchor_frozen(value: &mut serde_yaml_ng::Value, path: &Path) {
     use serde_yaml_ng::Value;
-    let dir = path.parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf())).unwrap_or_default();
+    if let Some(Value::Mapping(profiles)) = value.get_mut("profiles") {
+        profiles.iter_mut().for_each(|(_, block)| anchor_frozen(block, path));
+    }
+    let dir = crate::project::paths::dir_of(path);
+    let dir = dir.canonicalize().unwrap_or(dir);
+    // the folder's own name is no pattern
+    let dir = PathBuf::from(globset::escape(&dir.to_string_lossy()));
     let Some(Value::Mapping(map)) = value.get_mut("project") else { return };
     for key in ["frozen", "frozen+"] {
         if let Some(Value::Sequence(globs)) = map.get_mut(Value::String(key.to_string())) {
@@ -4494,10 +4506,21 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
             incoming = without;
             continue;
         }
-        // a value of the wrong type: the setting whose removal changes the error is the one
-        let culprit = leaf_paths(&incoming).into_iter().find_map(|at| {
-            let (name, parent) = at.split_last()?;
-            without(parent, name)
+        // a value of the wrong type: the setting whose removal changes the error is the one, or, where several
+        // are wrong in the same way, one that is wrong alone
+        let leaves = leaf_paths(&incoming);
+        let culprit = leaves.iter().find_map(|at| without(at.split_last()?.1, at.last()?)).or_else(|| {
+            leaves.iter().find_map(|at| {
+                let value = at.iter().try_fold(&incoming, |v, key| v.get(key.as_str()))?;
+                let alone = at.iter().rfold(value.clone(), |v, key| {
+                    serde_yaml_ng::Value::Mapping([(key.as_str().into(), v)].into_iter().collect())
+                });
+                fits(&alone).err()?;
+                let mut rest = incoming.clone();
+                let (name, parent) = at.split_last()?;
+                remove_key(&mut rest, parent, name);
+                Some((rest, at.join(".")))
+            })
         });
         let Some((without, key)) = culprit else { return warn(format!("satex: {}: ignored: {e}", shown.display())) };
         warn(format!("satex: {}: warning: `{key}` ignored: {e}, the rest of the file applies", shown.display()));
@@ -4550,13 +4573,16 @@ fn remove_key(value: &mut serde_yaml_ng::Value, at: &[String], name: &str) {
     }
 }
 
-/// Merges `incoming` onto `base`: a mapping merges key by key, recursively, anything else
-/// replaces `base`. A mapping key with a trailing `+` appends its sequence to the same-named
-/// sequence in `base`. On anything but two sequences the `+` means nothing.
+/// Merges `incoming` onto `base`: a mapping merges key by key, recursively, anything else replaces
+/// `base`, but null (a section whose entries are all commented out) leaves a mapping as it is.
+/// A mapping key with a trailing `+` appends its sequence to the same-named sequence in `base`.
+/// On anything but two sequences the `+` means nothing.
 fn merge_value(base: &mut serde_yaml_ng::Value, incoming: &serde_yaml_ng::Value) {
     use serde_yaml_ng::Value;
     let (Value::Mapping(base_map), Value::Mapping(incoming_map)) = (&mut *base, incoming) else {
-        *base = incoming.clone();
+        if !(base.is_mapping() && incoming.is_null()) {
+            *base = incoming.clone();
+        }
         return;
     };
     for (key, value) in incoming_map {
@@ -5133,6 +5159,10 @@ mod tests {
             assert!(e.starts_with(key) && (e.contains("outside") || e.contains("none of")), "{e}");
             Config::default().set(key, good).unwrap();
         }
+        // what a profile sets, once it is in force
+        let mut cfg = Config::default();
+        cfg.set("profiles.package", "{conventions: {quotes: {ligature: 11}}}").unwrap();
+        assert!(cfg.apply_profile(Profile::Package).is_err());
         // in a file the one setting is left out, the rest applies
         let dir = std::env::temp_dir().join("satex-config-range-test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -5302,5 +5332,70 @@ mod tests {
         let (internal, said) = warned(|| conventions.is_internal("x"));
         assert!(!internal);
         assert!(said.iter().any(|w| w.contains("conventions.internal `[unclosed` ignored")), "{said:?}");
+    }
+
+    /// Pins a crash on a `clock` cut inside a character, `x05:00` read as a zone, and `-00:30` written as `+00:30`.
+    #[test]
+    fn a_clock_is_an_iso_date_time_or_an_error() {
+        for text in ["2026-09-2é", "2026-09-29é", "2026-09-29T10:00€", "2026-09-29x05:00", "2026-09-2905:00", "2026"]
+        {
+            assert!(text.parse::<Clock>().is_err(), "{text}: {:?}", text.parse::<Clock>());
+        }
+        for text in ["2026-09-29T12:00:00-00:30", "2026-09-29T12:00:00+05:45", "2026-09-29T12:00:00-11:00"] {
+            assert_eq!(text.parse::<Clock>().unwrap().to_string(), text);
+        }
+    }
+
+    /// `project.frozen` names files below the config file's folder: one given without a folder, one whose name
+    /// reads as a pattern, and in a profile block.
+    #[test]
+    fn frozen_globs_are_anchored() {
+        let globs = |text: &str, path: &Path| -> Config {
+            let mut value = serde_yaml_ng::from_str(text).unwrap();
+            anchor_frozen(&mut value, path);
+            let mut cfg = serde_yaml_ng::to_value(Config::default()).unwrap();
+            merge_value(&mut cfg, &value);
+            serde_yaml_ng::from_value(cfg).unwrap()
+        };
+        let bare = globs("project: {frozen: ['v/**']}", Path::new("ci.yaml"));
+        assert!(Path::new(&bare.project.frozen[0]).is_absolute(), "{:?}", bare.project.frozen);
+
+        let dir = fresh(&format!("satex-config-frozen [final]-{}", std::process::id()));
+        write(&dir.join("project"), "a.tex", "");
+        let held = |cfg: &Config| {
+            let project = Project { freeze_other_repositories: false, ..cfg.project.clone() };
+            crate::linter::Frozen::new(&project, &[]).holds(&dir.join("project/a.tex"))
+        };
+        let top = globs("project: {frozen: ['project/**']}", &dir.join(FILE_NAME));
+        let mut block = globs("profiles: {package: {project: {frozen: ['project/**']}}}", &dir.join(FILE_NAME));
+        let before = held(&block);
+        block.apply_profile(Profile::Package).unwrap();
+        assert_eq!((held(&top), before, held(&block)), (true, false, true), "{:?}", top.project.frozen);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same mistake twice costs those two settings, and a section whose entries are all commented out nothing.
+    /// Pins the whole file ignored for either.
+    #[test]
+    fn a_mistake_costs_its_own_setting() {
+        let dir = fresh(&format!("satex-config-twice-{}", std::process::id()));
+        let read = |text: &str| {
+            write(&dir, FILE_NAME, text);
+            let ((cfg, _), said) = warned(|| Config::discover_layers(&dir));
+            (cfg.at_letter, cfg.load.packages, said.len())
+        };
+        let packages = Config::default().load.packages;
+        assert_eq!(read("load: {packages: yes, classes: yes}\nat_letter: true\n"), (true, packages, 2));
+        assert_eq!(read("load:\n  # packages: false\nat_letter: true\n"), (true, packages, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A style answer goes into the list or is refused, and the file keeps its line endings.
+    #[test]
+    fn a_style_choice_edits_the_list() {
+        let off = |text: &str| with_listed(text, &[], "lint_off", "b");
+        assert_eq!(off("# mine\r\nfast: true\r\n").unwrap(), "# mine\r\nfast: true\r\nlint_off+: [b]\r\n");
+        assert_eq!(off("lint_off: [a]  # see [docs]\n").unwrap(), "lint_off: [a, b]  # see [docs]\n");
+        assert_eq!(off("lint_off:  # see [docs]\n  - a\n"), None);
     }
 }

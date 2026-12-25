@@ -76,6 +76,13 @@ pub fn open(path: impl AsRef<std::path::Path>) -> std::io::Result<std::fs::File>
 #[cfg(unix)]
 const WRITER: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Whether `path` names an open file or a device (`/dev/stdout`, `/proc/self/fd/1`), and not a file in a memory folder
+/// (`/dev/shm`).
+fn of_the_system(path: &std::path::Path) -> bool {
+    let folder = path.parent().and_then(|dir| dir.canonicalize().ok()).unwrap_or_default();
+    folder.starts_with("/proc") || ["/dev", "/dev/fd"].iter().any(|dir| folder == std::path::Path::new(dir))
+}
+
 /// What the user names as the input, also a pipe. One in a folder that nothing writes to is an error after
 /// [`WRITER`], never a wait for ever: the folder may have brought it.
 pub fn open_given(path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Read>> {
@@ -83,8 +90,7 @@ pub fn open_given(path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Re
     {
         use std::os::{fd::AsRawFd, unix::fs::FileTypeExt, unix::fs::OpenOptionsExt};
         // `<(…)` and stdin have had their writer
-        let system = path.starts_with("/dev") || path.starts_with("/proc");
-        if !system && std::fs::metadata(path)?.file_type().is_fifo() {
+        if std::fs::metadata(path)?.file_type().is_fifo() && !of_the_system(path) {
             let mut file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
             let (began, mut first) = (std::time::Instant::now(), [0]);
             let read = loop {
@@ -157,6 +163,8 @@ pub(crate) fn temporary_for(target: &std::path::Path) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = target.file_name().unwrap_or_default().to_string_lossy();
+    // a file system takes 255 bytes, some fewer
+    let name = &name[..name.floor_char_boundary(100)];
     target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
 }
 
@@ -191,8 +199,7 @@ pub(crate) fn fresh_dir(target: &std::path::Path) -> std::io::Result<std::path::
 /// permissions stay, and a failure leaves no temporary. What is no regular file (a pipe, `/dev/stdout`) is written in place.
 pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     // `/dev/stdout` is a link of the system's, to the terminal, a pipe or the file the shell opened
-    let device = target.starts_with("/dev") || target.starts_with("/proc");
-    if std::fs::metadata(target).is_ok_and(|m| device || !m.is_file()) {
+    if std::fs::metadata(target).is_ok_and(|m| !m.is_file() || of_the_system(target)) {
         return std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(target)?, bytes);
     }
     replace(target, bytes)
@@ -368,13 +375,19 @@ pub(crate) fn spread<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync)
     let cells: Vec<Mutex<Option<T>>> = items.into_iter().map(|t| Mutex::new(Some(t))).collect();
     let f = &f;
     let take = |cell: &Mutex<Option<T>>| lock(cell).take();
+    let guarded = guard::guarded();
     std::thread::scope(|scope| {
         let handles: Vec<_> = (cells.iter())
-            .map(|cell| std::thread::Builder::new().spawn_scoped(scope, || take(cell).map(f)).ok())
+            .map(|cell| {
+                std::thread::Builder::new().spawn_scoped(scope, || guard::run(guarded, || take(cell).map(f))).ok()
+            })
             .collect();
         (handles.into_iter().zip(&cells))
             .map(|(handle, cell)| match handle {
-                Some(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                Some(h) => match h.join().unwrap_or_else(|e| (Err(e), None)) {
+                    (Ok(r), _) => r,
+                    (Err(payload), at) => guard::resume(payload, at),
+                },
                 // no thread started: the item is still in its cell
                 None => take(cell).map(f),
             })
@@ -438,6 +451,24 @@ mod tests {
             let seen = seen.into_inner().unwrap();
             assert!(seen.len() <= workers, "{} threads for {workers}", seen.len());
             assert_eq!(workers == 1, seen.contains(&std::thread::current().id()), "one worker is the caller");
+        }
+    }
+
+    /// A file is replaced whatever its name's length, and in a memory folder, where the text was appended to the old.
+    #[test]
+    fn a_file_is_replaced() {
+        for (root, name) in [(std::env::temp_dir(), "é".repeat(120)), ("/dev/shm".into(), "main.tex".into())] {
+            let dir = root.join(format!("satex-replaced-{}", std::process::id()));
+            if std::fs::create_dir_all(&dir).is_err() {
+                continue;
+            }
+            let target = dir.join(name);
+            std::fs::write(&target, "old\n").unwrap();
+            let wrote = super::write_atomic(&target, b"new\n");
+            let got = std::fs::read_to_string(&target);
+            let _ = std::fs::remove_dir_all(&dir);
+            wrote.unwrap();
+            assert_eq!(got.unwrap(), "new\n", "{}", target.display());
         }
     }
 }

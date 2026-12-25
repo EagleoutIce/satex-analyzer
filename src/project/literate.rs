@@ -205,7 +205,8 @@ pub fn assumed(dtx: &Path, source: &str) -> (String, String) {
     let options: Vec<&str> = options.into_iter().collect();
     let file = dtx.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     let stem = dtx.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
-    let extension = if source.contains("\\ProvidesClass") { "cls" } else { "sty" };
+    let class = ["\\ProvidesClass", "\\ProvidesExplClass"].iter().any(|declares| source.contains(declares));
+    let extension = if class { "cls" } else { "sty" };
     let name = format!("{stem}.{extension}");
     let batch = format!(
         "\\input docstrip\n\\keepsilent\n\\askforoverwritefalse\n\\nopreamble\\nopostamble\n\
@@ -296,6 +297,8 @@ mod tests {
         let (name, batch) = assumed(Path::new("dir/my.dtx"), source);
         assert_eq!(name, "my.sty");
         assert!(batch.contains("\\file{my.sty}{\\from{my.dtx}{a,b,extra,package}}"), "{batch}");
-        assert_eq!(assumed(Path::new("my.dtx"), "\\ProvidesClass{my}").0, "my.cls");
+        for class in ["\\ProvidesClass{my}", "\\ProvidesExplClass{my}{2026-01-01}{1}{x}"] {
+            assert_eq!(assumed(Path::new("my.dtx"), class).0, "my.cls");
+        }
     }
 }

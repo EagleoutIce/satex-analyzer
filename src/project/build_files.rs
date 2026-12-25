@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use crate::project::config::Engine;
 
+/// In the order each tool looks for its own: it reads the first that is there.
 pub const BUILD_FILES: [(&str, &str); 7] = [
-    ("latexmkrc", "latexmk"),
     (".latexmkrc", "latexmk"),
+    ("latexmkrc", "latexmk"),
     ("GNUmakefile", "make"),
     ("makefile", "make"),
     ("Makefile", "make"),
@@ -50,14 +51,14 @@ impl Project {
 
     /// [`Self::discover`] under the run's own `l3build` settings.
     pub fn discover_with(root: &Path, l3build: &crate::project::config::L3buildConfig) -> Project {
-        let mut files = Vec::new();
+        let mut files: Vec<BuildFile> = Vec::new();
         for (name, tool) in BUILD_FILES {
             let path = root.join(name);
-            if !path.is_file() {
+            if !path.is_file() || files.iter().any(|file| file.tool == tool) {
                 continue;
             }
             let mut settings = match tool {
-                "latexmk" => latexmk_settings(&path),
+                "latexmk" => latexmk_settings(&path, root),
                 _ => Vec::new(),
             };
             if matches!(tool, "latexmk" | "make")
@@ -134,14 +135,17 @@ impl Project {
         self.directory(&["out_dir", OUTPUT_FLAG]).map(|(dir, _)| dir)
     }
 
-    /// The first of the settings `keys` that names a directory, and where it was read.
+    /// The first of the settings `keys` that is set, and where it was read. A folder built from a variable
+    /// (`$ENV{'OUT'}`) or a call needs the build run.
     fn directory(&self, keys: &[&str]) -> Option<(String, crate::project::paths::Source)> {
-        keys.iter().find_map(|key| {
-            self.files.iter().find_map(|file| {
-                let (_, value) = file.settings.iter().find(|(name, _)| name == key)?;
-                (!value.is_empty()).then(|| (value.clone(), source_of(file.tool)))
+        keys.iter()
+            .find_map(|key| {
+                self.files.iter().find_map(|file| {
+                    let (_, value) = file.settings.iter().find(|(name, _)| name == key)?;
+                    (!value.is_empty()).then(|| (value.clone(), source_of(file.tool)))
+                })
             })
-        })
+            .filter(|(value, _)| !value.contains(['$', '(']))
     }
 
     /// Where a build finds files the project provides beyond the document's directory: l3build's, then each git submodule's (`.gitmodules`).
@@ -204,8 +208,22 @@ impl Project {
 /// the programs it names (latexmk manual, "List of configuration variables").
 const LATEXMK_KEYS: [&str; 8] = ["biber", "pdf_mode", "pdflatex", "lualatex", "xelatex", "latex", "out_dir", "aux_dir"];
 
-/// latexmk rc is Perl; only plain `$key = value;` can be read without running it.
-fn latexmk_settings(path: &Path) -> Vec<(String, String)> {
+/// Sets `name` in `out`, in place of an earlier value.
+fn set(out: &mut Vec<(String, String)>, name: &str, value: String) {
+    match out.iter_mut().find(|(known, _)| known == name) {
+        Some((_, old)) => *old = value,
+        None => out.push((name.to_string(), value)),
+    }
+}
+
+/// The value `name` has in `set`, empty for none.
+fn value_of<'a>(set: &'a [(String, String)], name: &str) -> &'a str {
+    set.iter().find(|(known, _)| known == name).map_or("", |(_, value)| value)
+}
+
+/// latexmk rc is Perl; only plain `$key = value;` can be read without running it. A value that is no string of
+/// literals ([`perl_string`]) stays as it is written.
+fn latexmk_settings(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out = Vec::new();
     for line in text.lines() {
@@ -216,9 +234,9 @@ fn latexmk_settings(path: &Path) -> Vec<(String, String)> {
         if !LATEXMK_KEYS.contains(&key) {
             continue;
         }
-        // a literal ends at its quote, a bare value at the statement's `;` or a `#` comment
+        // a bare value ends at the statement's `;` or a `#` comment
         let bare = || value.split([';', '#']).next().unwrap_or_default().trim().to_string();
-        out.push((key.to_string(), quoted_literal(value).unwrap_or_else(bare)));
+        set(&mut out, key, perl_string(value, cwd, ("", "")).unwrap_or_else(bare));
     }
     out
 }
@@ -226,10 +244,15 @@ fn latexmk_settings(path: &Path) -> Vec<(String, String)> {
 /// Settings key for an output-directory flag found in a build file's text.
 const OUTPUT_FLAG: &str = "output_directory";
 
+/// `line` without its comment, which `#` opens in a Makefile (GNU make manual, "Makefile Contents") as in Perl.
+fn uncommented(line: &str) -> &str {
+    line.split('#').next().unwrap_or(line)
+}
+
 /// The value of an `-output-directory=dir`, `--output-directory dir`, `-outdir=dir` or `-auxdir=dir` flag
 /// in `text`, quotes stripped. A value built from a variable (`$(OUT)`) needs the build run.
 fn output_directory_flag(text: &str) -> Option<String> {
-    let mut words = text.split_whitespace();
+    let mut words = text.lines().flat_map(|line| uncommented(line).split_whitespace());
     while let Some(word) = words.next() {
         let Some(flag) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')) else { continue };
         let (name, inline) = match flag.split_once('=') {
@@ -248,18 +271,10 @@ fn output_directory_flag(text: &str) -> Option<String> {
     None
 }
 
-/// A `'…'`/`"…"` literal's contents, unquoted; `None` when `text` does not start with a quote.
-/// Concatenation (`'a' . $ENV{…}`) is not evaluated: only the leading literal is read, as in [`latexmk_settings`].
-fn quoted_literal(text: &str) -> Option<String> {
-    let text = text.trim();
-    let quote = text.chars().next().filter(|c| *c == '\'' || *c == '"')?;
-    let rest = &text[1..];
-    let end = rest.find(quote)?;
-    Some(rest[..end].to_string())
-}
-
-/// A Perl string of literals and `getcwd()`/`cwd()` joined by `.`, as a latexmkrc spells a path.
-fn perl_string(text: &str, cwd: &Path) -> Option<String> {
+/// A Perl string of literals, `getcwd()`/`cwd()` and `$ENV{variable}`, which is `old` so far, joined by `.`, as a
+/// latexmkrc spells a path. `None` for any other.
+fn perl_string(text: &str, cwd: &Path, (variable, old): (&str, &str)) -> Option<String> {
+    let own = ["", "'", "\""].map(|quote| format!("$ENV{{{quote}{variable}{quote}}}"));
     let mut out = String::new();
     let mut rest = text.trim();
     loop {
@@ -268,10 +283,14 @@ fn perl_string(text: &str, cwd: &Path) -> Option<String> {
         {
             out.push_str(&cwd.display().to_string());
             rest = after;
+        } else if let Some(after) = own.iter().find_map(|own| rest.strip_prefix(own.as_str())) {
+            out.push_str(old);
+            rest = after;
         } else {
             let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
             let end = rest[1..].find(quote)? + 1;
-            out.push_str(&rest[1..end]);
+            let interpolated = own.iter().filter(|_| quote == '"');
+            out.push_str(&interpolated.fold(rest[1..end].to_string(), |text, own| text.replace(own.as_str(), old)));
             rest = &rest[end + 1..];
         }
         match rest.trim_start().strip_prefix('.') {
@@ -281,35 +300,30 @@ fn perl_string(text: &str, cwd: &Path) -> Option<String> {
     }
 }
 
-fn add_kpse_path(out: &mut Vec<(String, String)>, variable: &str, value: String) {
-    if !crate::project::paths::VARIABLES.contains(&variable) || value.is_empty() {
-        return;
-    }
-    match out.iter_mut().find(|(name, _)| name == variable) {
-        Some((_, existing)) => {
-            if !existing.ends_with(crate::project::paths::SEPARATOR) {
-                existing.push(crate::project::paths::SEPARATOR);
-            }
-            existing.push_str(&value);
-        }
-        None => out.push((variable.to_string(), value)),
-    }
+/// Whether `variable` is a kpathsea path satex follows.
+fn tracked(variable: &str) -> bool {
+    crate::project::paths::VARIABLES.contains(&variable)
+}
+
+fn unquoted(text: &str) -> &str {
+    text.trim().trim_matches(['\'', '"'])
 }
 
 /// The kpathsea path variables a `latexmkrc` sets: `ensure_path('VAR', dir, …)` adds directories,
 /// and `$ENV{'VAR'} = '…'` sets it outright. Only a call or assignment on one line is read, as in [`latexmk_settings`].
 /// Values are literals joined by Perl's `.`; `getcwd()` and `cwd()` name the project directory latexmk runs in.
 fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
-    let quoted_literal = |text: &str| perl_string(text, cwd);
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in text.lines() {
         let line = raw.trim();
         if let Some(rest) = line.strip_prefix("$ENV{") {
             let Some((name, tail)) = rest.split_once('}') else { continue };
-            let variable = quoted_literal(name).unwrap_or_else(|| name.trim().to_string());
-            if let Some(value) = tail.trim_start().strip_prefix('=').and_then(quoted_literal) {
-                add_kpse_path(&mut out, &variable, value);
+            let variable = unquoted(name);
+            let value = tail.trim_start().strip_prefix('=');
+            let value = value.and_then(|value| perl_string(value, cwd, (variable, value_of(&out, variable))));
+            if let Some(value) = value.filter(|value| tracked(variable) && !value.is_empty()) {
+                set(&mut out, variable, value);
             }
         } else if let Some(rest) = line.strip_prefix("ensure_path") {
             let Some(inner) = rest.trim_start().strip_prefix('(').and_then(|s| s.rsplit_once(')')).map(|(s, _)| s)
@@ -317,45 +331,58 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
                 continue;
             };
             let mut arguments = inner.split(',').map(str::trim);
-            let Some(variable) = arguments.next().and_then(quoted_literal) else { continue };
+            let variable = arguments.next().map_or("", unquoted);
             // each before what is there, as latexmk joins them: TeX's own folders stay in the path
             let dirs: String = arguments
-                .filter_map(quoted_literal)
+                .filter_map(|dir| perl_string(dir, cwd, ("", "")))
                 .map(|dir| dir + &crate::project::paths::SEPARATOR.to_string())
                 .collect();
-            add_kpse_path(&mut out, &variable, dirs);
+            if tracked(variable) && !dirs.is_empty() {
+                let old = value_of(&out, variable);
+                let between = !old.is_empty() && !old.ends_with(crate::project::paths::SEPARATOR);
+                let between = if between { crate::project::paths::SEPARATOR.to_string() } else { String::new() };
+                let value = format!("{old}{between}{dirs}");
+                set(&mut out, variable, value);
+            }
         }
     }
     out
 }
 
-/// The kpathsea path variables a Makefile sets: `export VAR=value`, or the inline `VAR=value pdflatex …`
-/// a recipe line passes to its shell. A `$VAR`/`$(VAR)` reference to the variable's own previous value
-/// is already in the real environment, so only the literal part before it is read.
+/// The kpathsea path variables a Makefile sets: `export VAR=value`, the last one, or the inline
+/// `VAR=value pdflatex …` a recipe line passes to its shell, which comes first and of which the first recipe's
+/// counts. A `$VAR`/`$(VAR)` reference to the variable's own previous value is already in the real environment, so
+/// only the literal part before it is read.
 fn makefile_paths(path: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
-    let mut out = Vec::new();
+    let literal = |value: &str| {
+        let value = value.split('$').next().unwrap_or(value);
+        value.trim_matches(['"', '\'', ';']).trim_end_matches(crate::project::paths::SEPARATOR).to_string()
+    };
+    let (mut inline, mut assigned) = (Vec::new(), Vec::new());
     for raw in text.lines() {
-        // A recipe line starts with a tab; its value ends at the command that follows it,
-        // while an assignment's runs to the end of the line and may hold spaces.
-        let recipe = raw.starts_with('\t');
-        let line = raw.trim();
-        let assignment = line.strip_prefix("export ").unwrap_or(line);
-        let Some((variable, rest)) = assignment.split_once('=') else { continue };
-        let variable = variable.trim();
-        if !crate::project::paths::VARIABLES.contains(&variable) {
+        let line = uncommented(raw).trim();
+        if raw.starts_with('\t') {
+            for (variable, value) in line.split_whitespace().filter_map(|word| word.split_once('=')) {
+                // make takes `@`, `-` and `+` before a command for itself
+                let (variable, value) = (variable.trim_start_matches(['@', '-', '+']), literal(value));
+                if tracked(variable) && !value.is_empty() && value_of(&inline, variable).is_empty() {
+                    set(&mut inline, variable, value);
+                }
+            }
             continue;
         }
-        // `#` opens a comment anywhere on a line (GNU make manual, "Makefile Contents").
-        let rest = rest.split('#').next().unwrap_or(rest);
-        let value = if recipe { rest.split_whitespace().next().unwrap_or_default() } else { rest.trim() };
-        let value =
-            value.split('$').next().unwrap_or(value).trim_end_matches(crate::project::paths::SEPARATOR).to_string();
-        if !value.is_empty() {
-            out.push((variable.to_string(), value));
+        let Some((name, value)) = line.strip_prefix("export ").unwrap_or(line).split_once('=') else { continue };
+        let variable = name.trim_end_matches([':', '?', '+']).trim();
+        let (value, old) = (literal(value.trim()), value_of(&assigned, variable));
+        if !tracked(variable) || value.is_empty() || (name.ends_with('?') && !old.is_empty()) {
+            continue;
         }
+        let value = if name.ends_with('+') && !old.is_empty() { format!("{old} {value}") } else { value };
+        set(&mut assigned, variable, value);
     }
-    out
+    inline.extend(assigned);
+    inline
 }
 
 #[cfg(test)]
@@ -383,7 +410,7 @@ mod tests {
         let rc = dir.join(".latexmkrc");
         std::fs::write(&rc, "$out_dir = 'build'; # where the PDF goes\n$pdf_mode = 1; # pdflatex\n").unwrap();
         let pairs = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
-        assert_eq!(latexmk_settings(&rc), pairs(&[("out_dir", "build"), ("pdf_mode", "1")]));
+        assert_eq!(latexmk_settings(&rc, &dir), pairs(&[("out_dir", "build"), ("pdf_mode", "1")]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -419,10 +446,85 @@ mod tests {
         assert_eq!(
             paths,
             vec![
-                ("TEXINPUTS".to_string(), "C:/Program Files/tex".to_string()),
                 ("BIBINPUTS".to_string(), "./bib".to_string()),
+                ("TEXINPUTS".to_string(), "C:/Program Files/tex".to_string()),
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The project found in a fresh folder holding `files`, without the user's own `~/.latexmkrc`.
+    fn found(tag: &str, files: &[(&str, &str)]) -> Project {
+        let dir = std::env::temp_dir().join(format!("satex-build-files-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let mut project = Project::discover_with(&dir, &crate::project::config::L3buildConfig::default());
+        project.files.retain(|f| f.path.starts_with(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        project
+    }
+
+    /// Pins the first of two assignments taken for the one in force, and a file latexmk passes over read.
+    #[test]
+    fn the_settings_are_those_latexmk_runs_with() {
+        let p = found("later", &[("latexmkrc", "$pdf_mode = 1;\n$pdf_mode = 4;\n")]);
+        assert_eq!(p.engine(), Some(Engine::LuaTeX));
+        let p = found("hidden", &[(".latexmkrc", "$pdf_mode = 4;\n"), ("latexmkrc", "$pdf_mode = 5;\n")]);
+        assert_eq!(p.engine(), Some(Engine::LuaTeX));
+    }
+
+    /// Pins a folder named `$ENV{'OUT'} || 'build'`, and one from a flag in a comment.
+    #[test]
+    fn an_output_folder_is_one_the_file_names() {
+        for (i, (name, text, folder)) in [
+            ("latexmkrc", "$out_dir = $ENV{'OUT'} || 'build';\n", None),
+            ("latexmkrc", "$out_dir = 'out' . $x;\n", None),
+            ("latexmkrc", "$out_dir = 'out';\n", Some("out")),
+            ("Makefile", "# was: pdflatex -output-directory=old m.tex\nall:\n\tpdflatex m.tex\n", None),
+            ("Makefile", "all:\n\tpdflatex -output-directory=out m.tex\n", Some("out")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let got = found(&format!("out{i}"), &[(name, text)]).output_dir().map(|d| d.0);
+            assert_eq!(got.as_deref(), folder, "{text}");
+        }
+    }
+
+    /// A path variable is read as Perl, make and the shell assign it. Pins `'./sty//:' . $ENV{'TEXINPUTS'}`, `:=`,
+    /// a quoted value and `export …;` in a recipe, whose packages were reported as not installed.
+    #[test]
+    fn a_path_variable_is_read_as_the_tool_reads_it() {
+        let sep = crate::project::paths::SEPARATOR.to_string();
+        for (i, (name, text, folders)) in [
+            ("latexmkrc", "$ENV{'TEXINPUTS'} = './sty//:' . $ENV{'TEXINPUTS'};\n", "./sty//"),
+            ("latexmkrc", "$ENV{TEXINPUTS} = \"./sty:$ENV{TEXINPUTS}\";\n", "./sty"),
+            ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} = './b:' . $ENV{TEXINPUTS};\n", "./b ./a"),
+            ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} = './b:';\n", "./b"),
+            ("Makefile", "export TEXINPUTS := ./sty\n", "./sty"),
+            ("Makefile", "export TEXINPUTS ::= ./sty\n", "./sty"),
+            ("Makefile", "TEXINPUTS += ./sty\n", "./sty"),
+            ("Makefile", "export TEXINPUTS = ./old\nexport TEXINPUTS = ./new\n", "./new"),
+            ("Makefile", "export TEXINPUTS = ./old\nexport TEXINPUTS ?= ./new\n", "./old"),
+            ("Makefile", "all:\n\tTEXINPUTS=\"./sty\" pdflatex m\n", "./sty"),
+            ("Makefile", "all:\n\texport TEXINPUTS=./sty; pdflatex m\n", "./sty"),
+            ("Makefile", "all:\n\t@BIBINPUTS=./b TEXINPUTS=./sty: pdflatex m\n", "./sty"),
+            (
+                "Makefile",
+                "export TEXINPUTS = ./old\nall:\n\tTEXINPUTS=./sty pdflatex m\nx:\n\tTEXINPUTS=./x tex x\n",
+                "./sty",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p = found(&format!("path{i}"), &[(name, &text.replace(":'", &format!("{sep}'")))]);
+            let read = p.kpse_paths("TEXINPUTS").map(|(values, _)| values.join(&sep)).unwrap_or_default();
+            let read: Vec<&str> = read.split([':', ';']).filter(|e| !e.is_empty()).collect();
+            assert_eq!(read, folders.split(' ').collect::<Vec<_>>(), "{text}");
+        }
     }
 }
