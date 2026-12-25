@@ -352,9 +352,7 @@ impl<'a> Machine<'a> {
         let kernel = self.out.plugins.kernel;
         let Some(kernel_file) = kernel.source() else {
             if kernel == crate::plugins::Kernel::Context {
-                // As for a kernel that is not cached ([`Machine::without_kernel`]): every name may be
-                // the unread kernel's, so none is undefined, and the document starts under its table.
-                self.wild = Wild::any();
+                self.unread_kernel();
                 *self.catcodes = crate::engine::tex::CatcodeTable::context();
                 self.diagnose(
                     Severity::Unsupported,
@@ -931,11 +929,17 @@ will look undefined",
         table
     }
 
+    /// A kernel satex does not read may define any name, so none is undefined, and choose any font.
+    fn unread_kernel(&mut self) {
+        self.wild = Wild::any();
+        self.set_engine("font", crate::engine::value::Value::Unknown, true);
+    }
+
     /// A kernel neither cached nor built (`cache.kernel_build` off): the run starts from the engine's
     /// primitives under the table a format hands on, and every other name may have any meaning, as
     /// the kernel may have defined it. No name is then undefined, so none is reported so.
     fn without_kernel(&mut self, source: &Path, why: String) {
-        self.wild = Wild::any();
+        self.unread_kernel();
         *self.catcodes = self.format_catcodes(&[]);
         let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let message =

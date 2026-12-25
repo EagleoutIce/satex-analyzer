@@ -103,8 +103,9 @@ impl<'a> Machine<'a> {
         let state = self.observed_font_state();
         let text = &mut self.out.facts.text;
         let here = text.at.len() as u32;
-        if text.lost.len() < self.cfg.limits.facts && !text.lost.iter().rev().take(4).any(|l| l.1 == site && l.2 == c) {
-            text.lost.push((here, site, c, state));
+        let row = (here, site, c, state);
+        if text.lost.len() < self.cfg.limits.facts && text.lost.last() != Some(&row) {
+            text.lost.push(row);
         }
     }
 

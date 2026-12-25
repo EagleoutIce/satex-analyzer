@@ -5,7 +5,15 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load, Texmf};
 
 fn analyze(source: &str) -> Analysis {
-    Machine::analyze(source, None, &crate::support::bare())
+    Machine::analyze(source, None, &bare())
+}
+
+/// [`crate::support::bare`] with a font chosen, as a document's class does. INITEX starts in `\nullfont`, which sets no
+/// character (tex.web § 552), so the rules about text would see none. The font has all 256 characters (T1), and is
+/// loaded under a name no rule about `\font` knows.
+fn bare() -> Config {
+    let pretex = r"\let\loadfont\font \loadfont\bodyfont=ecrm1000 \bodyfont ".into();
+    Config { pretex, ..crate::support::bare() }
 }
 
 fn findings(analysis: &Analysis, code: &str) -> Vec<String> {
@@ -387,11 +395,7 @@ fn on_disk(name: &str, source: &str, kernel: bool) -> Option<OnDisk> {
     std::fs::write(&path, source).ok()?;
     let cfg = match kernel {
         true => Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() },
-        false => Config {
-            load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },
-            texmf: Texmf { kpsewhich: false, ..Default::default() },
-            ..crate::support::config()
-        },
+        false => bare(),
     };
     let analysis = Machine::analyze(source, Some(&path), &cfg);
     Some(OnDisk { dir, analysis })
@@ -723,7 +727,7 @@ fn math_open_where_a_limit_stopped_the_run_is_not_reported() {
     let source = "\\catcode`\\$=3 \\catcode`\\{=1 \\catcode`\\}=2 \\count1=0\n\
                   \\def\\b{\\advance\\count1 by 1 \\ifnum\\count1<100000000 \\expandafter\\b\\fi}\n\
                   Text $x \\b y$ here.\n";
-    let mut cfg = crate::support::bare();
+    let mut cfg = bare();
     cfg.limits.steps = 100_000;
     let analysis = Machine::analyze(source, None, &cfg);
     assert!(findings(&analysis, "math-still-open").is_empty());
@@ -1275,7 +1279,7 @@ fn a_listed_abbreviation_before_a_capital_is_reported() {
     assert!(titled.len() == 1 && titled[0].contains("`Dr.`"), "{titled:?}");
     let source = r"\begin{document}Ask Dept. Smith here.\end{document}";
     assert!(findings(&analyze(source), "sentence-spacing").is_empty());
-    let mut cfg = crate::support::bare();
+    let mut cfg = bare();
     cfg.conventions.ties.abbreviations = vec!["Dept.".into()];
     let found = findings(&Machine::analyze(source, None, &cfg), "sentence-spacing");
     assert!(found.len() == 1 && found[0].contains("`Dept.`"), "{found:?}");

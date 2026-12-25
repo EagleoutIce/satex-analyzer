@@ -118,13 +118,59 @@ fn an_empty_document_typesets_nothing() {
 /// node), where satex widened the line and set the character as if it were there. Plain TeX reads the
 /// UTF-8 bytes of `Grüße` as 8-bit characters, and cmr10 has only 128 of them. pdftex with
 /// `\tracinglostchars=1` logs four `Missing character: There is no ^^c3 in font cmr10!` (the bytes
-/// C3 BC C3 9F) and the PDF text is `Gre ok`; satex printed `GrÃ¼Ãe ok` and said nothing. The finding
-/// stands at each of the four bytes.
+/// C3 BC C3 9F) and the PDF text is `Gre ok`; satex printed `GrÃ¼Ãe ok` and said nothing. One finding
+/// stands at the first of the four bytes and counts them.
 #[test]
 fn a_character_the_font_lacks_is_not_set_and_is_reported() {
-    let (text, lost) = typeset_and_lint("lost", "Gr\u{fc}\u{df}e ok\n\\bye\n");
+    let (text, lost) = typeset_under("lost", "Gr\u{fc}\u{df}e ok\n\\bye\n", None);
     assert_eq!(text, ["Gre ok"]);
-    assert_eq!(lost, [(1, 3), (1, 4), (1, 5), (1, 6)]);
+    let [(1, 3, message)] = &lost[..] else { panic!("{lost:?}") };
+    assert!(message.contains("4 characters") && message.contains("doc.tex:1:6"), "{message}");
+}
+
+/// Intuition: a chapter pasted above `\documentclass` is one mistake, not one per letter. The kernel leaves
+/// `\nullfont` in force until a class chooses a font, and that font has no character (tex.web § 552), so TeX logs
+/// `There is no H in font nullfont!` for each of them. Bug pinned: satex repeated that log, about 70 warnings on
+/// three lines, and never said that no font was chosen.
+#[test]
+fn text_before_any_font_is_one_finding_that_says_so() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = format!("He said so.\n\nAnd left.\n{}", document("", "Set."));
+    let (_, lost) = typeset_under("lost-no-font", &source, None);
+    let [(1, 1, message)] = &lost[..] else { panic!("{lost:?}") };
+    let letters = "Hesaidso.Andleft.".len();
+    assert!(message.contains("no font is chosen yet"), "{message}");
+    assert!(message.contains(&format!("{letters} characters")) && message.contains("doc.tex:3:9"), "{message}");
+}
+
+/// Intuition: what is set between two gaps parts them, a space does not. cmr10 drops the bytes of `é è` (one
+/// stretch over a space), sets `x`, and drops `à`. A macro that drops a character counts for the place that wrote
+/// it, however often it runs. Bug pinned: a place was told apart from the last four lost characters alone, so a
+/// macro of five came again with each call.
+#[test]
+fn a_stretch_ends_where_a_character_is_set() {
+    let source = "\\def\\five{\\char200\\char201\\char202\\char203\\char204 }\n\u{e9} \u{e8} x\u{e0} z\n\n\\five y\\five\n\\bye\n";
+    let (_, lost) = typeset_under("lost-stretch", source, None);
+    let counted = |n: usize, at: (i64, i64)| {
+        lost.iter().any(|(line, col, m)| (*line, *col) == at && m.contains(&format!("{n} characters")))
+    };
+    assert_eq!(lost.len(), 3, "{lost:?}");
+    // two bytes each
+    assert!(counted(4, (2, 1)) && counted(2, (2, 8)) && counted(5, (1, 11)), "{lost:?}");
+}
+
+/// Intuition: stray text in a picture is dropped on purpose, pgf sets `\nullfont` there. A font was chosen before,
+/// so the finding names `\nullfont` and does not send the author to `\documentclass`.
+#[test]
+fn text_under_an_explicit_nullfont_names_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (_, lost) = typeset_under("lost-nullfont", &document("", "Set. {\\nullfont gone}"), None);
+    let [(.., message)] = &lost[..] else { panic!("{lost:?}") };
+    assert!(message.contains("`\\nullfont`") && !message.contains("chosen"), "{message}");
 }
 
 /// Intuition: the same decision for `\char`. pdftex on `\char"C3 x\char"41` in cmr10 gives `xA` (one

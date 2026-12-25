@@ -4,7 +4,7 @@ use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
 use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::shared::{Unsure, arms, own_runaway};
-use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::linter::{Category, Place, Ref, Report, Rule, Severity, Source};
 use crate::plugins::Provider;
 use crate::util::nearest::closest;
 use crate::util::plural;
@@ -279,9 +279,13 @@ The same holds for the OpenType fonts of XeTeX and LuaTeX: Latin Modern, their
 default, has no Greek, Hebrew or Chinese letters, and `μέθοδος` leaves a gap.
 
 The rule reads the font's TFM metrics or the character map in the font file.  It
-reports a character only where the font is known and really lacks it, once for
-each place the document wrote it, and a whole word in one finding.  Math fonts,
-variable fonts and fonts satex cannot find are not checked.
+reports a character only where the font is known and really lacks it.  Characters
+missing one after another in one font, with only spaces between them, are one
+finding: it names the first and the last place and how many the document wrote.
+Math fonts, variable fonts and fonts satex cannot find are not checked.
+
+`\\nullfont` has no character at all.  It is the font in force until one is chosen,
+so text above `\\documentclass` is lost as a whole.
 
 Fix by choosing a font encoding or an input encoding that has the character
 (`\\usepackage[T1]{fontenc}`, `\\usepackage[utf8]{inputenc}`), or a font that has it
@@ -1166,38 +1170,98 @@ fn at_outside_makeatletter(report: &mut Report) {
     }
 }
 
+/// Characters one font lacks with nothing but spaces set between them.
+struct Lost {
+    first: Span,
+    last: Span,
+    font: Option<u16>,
+    state: u16,
+    /// The characters the run had set when the last of them was dropped.
+    here: u32,
+    codes: Vec<u32>,
+    /// `codes` as a message shows them, a space where one was set.
+    shown: String,
+}
+
 fn missing_character(report: &mut Report) {
+    /// Characters a message spells out before it breaks off.
+    const SHOWN: usize = 24;
     let analysis = report.analysis();
-    // The letters of one word a font lacks are one finding.
-    let mut words: Vec<(Span, u16, Vec<u32>)> = Vec::new();
-    for &(_, span, code, state) in analysis.facts.text.lost.iter().filter(|l| analysis.project_file(l.1.file)) {
-        let goes_on = |(at, s, word): &&mut (Span, u16, Vec<u32>)| {
-            let next = (at.file, at.line, u64::from(at.col) + word.len() as u64);
-            code > 0xff && *s == state && word[0] > 0xff && next == (span.file, span.line, u64::from(span.col))
+    let (text, states) = (&analysis.facts.text, &analysis.font_states);
+    let mut stretches: Vec<Lost> = Vec::new();
+    // A macro called again or a heading set twice drops the same characters: a place counts once per font.
+    let mut seen = crate::fixed::HashSet::default();
+    for &(here, span, code, state) in text.lost.iter().filter(|l| analysis.project_file(l.1.file)) {
+        // Row 0 is the state before the first selection, unless the rows ran out.
+        let known = state != 0 || states.len() < usize::from(u16::MAX);
+        let font = states.get(usize::from(state)).filter(|_| known).map(|s| s.font);
+        let between = |l: &Lost| (l.here..here).map(|i| text.chars.get(i as usize));
+        let goes_on = |l: &&mut Lost| {
+            l.font == font && l.first.file == span.file && between(l).all(|c| c.is_some_and(char::is_whitespace))
         };
-        match words.last_mut().filter(goes_on) {
-            Some((.., word)) => word.push(code),
-            None => words.push((span, state, vec![code])),
+        let new = seen.insert((span, code, font));
+        let stretch = match stretches.last_mut().filter(goes_on) {
+            Some(l) => l,
+            None if new => {
+                let (codes, shown) = Default::default();
+                stretches.push(Lost { first: span, last: span, font, state, here, codes, shown });
+                stretches.last_mut().expect("just pushed")
+            }
+            None => continue,
+        };
+        if new {
+            if stretch.here != here && !stretch.shown.is_empty() {
+                stretch.shown.push(' ');
+            }
+            match char::from_u32(code).filter(|c| code > 0xff || c.is_ascii_graphic()) {
+                _ if stretch.codes.len() == SHOWN => stretch.shown.push('…'),
+                _ if stretch.codes.len() > SHOWN => {}
+                Some(c) => stretch.shown.push(c),
+                None => stretch.shown.push_str(&format!("^^{code:02x}")),
+            }
+            stretch.codes.push(code);
+            // a character of a macro's body stands where the body does, maybe above
+            stretch.last = stretch.last.max(span);
         }
+        stretch.here = here;
     }
-    for (span, state, word) in words {
-        let state = analysis.font_states.get(usize::from(state)).filter(|_| state != 0);
-        let font = state.and_then(|s| analysis.fonts.get(&u32::from(s.font))).map_or("in force", |f| &f.name);
-        // `[lmroman10-regular]:mapping=tex-text;`
-        let font = font.strip_prefix('[').and_then(|f| f.split(']').next()).unwrap_or(font);
-        if word.len() > 1 {
-            let word: String = word.iter().filter_map(|&c| char::from_u32(c)).collect();
-            report.add(span, "", format!("the font {font} has no characters `{word}`: the page lacks them"), None);
+    for Lost { first, last, font, state, codes, shown, .. } in stretches {
+        let count = codes.len();
+        let which = match count {
+            1 => "the character here is".to_string(),
+            _ => format!("the {count} characters from here to {} are", report.place(last)),
+        };
+        if count > 1 {
+            report.about(vec![Place { note: Some("the last of them".into()), ..report.at(last) }]);
+        }
+        if font == Some(0) {
+            // `\cf@encoding` is empty until the first `\selectfont`, which a class runs
+            let chosen = !states[usize::from(state)].encoding.is_empty();
+            let (why, help) = match analysis.plugins.kernel {
+                kernel if chosen || kernel.is_plain_family() => {
+                    ("`\\nullfont`, the font here, has no characters", None)
+                }
+                crate::plugins::Kernel::Latex => {
+                    ("no font is chosen yet", Some("`\\documentclass` chooses one: text goes behind it, into the body"))
+                }
+                _ => ("no font is chosen yet", Some("load one with `\\font` and select it")),
+            };
+            report.add(first, "", format!("{why}: {which} not set"), help.map(str::to_string));
             continue;
         }
-        let code = word[0];
-        let shown = char::from_u32(code).filter(|c| !c.is_control());
-        let name = match code {
-            0..=255 => format!("^^{code:02x}"),
-            _ => format!("U+{code:04X}"),
+        let name = font.and_then(|f| analysis.fonts.get(&u32::from(f))).map_or("in force", |f| &f.name);
+        // `[lmroman10-regular]:mapping=tex-text;`
+        let name = name.strip_prefix('[').and_then(|f| f.split(']').next()).unwrap_or(name);
+        let message = match codes[..] {
+            [code] => {
+                let seen =
+                    char::from_u32(code).filter(|c| !c.is_control()).map_or(String::new(), |c| format!(" ({c})"));
+                let code = if code > 0xff { format!("U+{code:04X}") } else { format!("^^{code:02x}") };
+                format!("the font {name} has no character {code}{seen}: nothing is set")
+            }
+            _ => format!("the font {name} has no characters `{shown}`: {which} not set"),
         };
-        let seen = shown.map_or(String::new(), |c| format!(" ({c})"));
-        report.add(span, "", format!("the font {font} has no character {name}{seen}: nothing is set"), None);
+        report.add(first, "", message, None);
     }
 }
 
