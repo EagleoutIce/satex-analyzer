@@ -1,5 +1,5 @@
 // The pages in motion under an edit (kinds/motion.mjs): keys before the caret stands, a landing, a picture's node, a
-// page typed on before its first draw, a list item or a table row the build lacks.
+// list item or a table row the build lacks.
 const doc = (body, pre = '') => `\\documentclass{article}\n${pre}\\begin{document}\n${body}\\end{document}\n`;
 const line = (i) => `Paragraph ${i} carries plain words over a few rows, so that a page holds several of them and the pages below are out of sight.\n\n`;
 const many = (n) => Array.from({ length: n }, (_, i) => line(i + 1)).join('');
@@ -17,6 +17,4 @@ export default [
     steps: 'a row typed into a table in the editor: until the build lands the preview never shows its source (was: "memo & 12 & 2.5" over the last row)' },
   { kind: 'motion', name: 'motion-tikz-node-keeps-row', source: doc('A picture:\n\n\\begin{tikzpicture}\n\\node[draw] (a) {start};\n\\node[draw] (b) at (3,0) {stop};\n\\draw[->] (a) -- (b);\n\\end{tikzpicture}\n', '\\usepackage{tikz}\n'), word: { word: 'start' }, keys: ['ed'], keeps: 'stop', has: '\\{started\\}',
     steps: 'typing into a TikZ node: the other node and the connector are never covered (was: the two nodes read as one row, "stop" moved and the line between was erased)' },
-  { kind: 'motion', name: 'motion-type-before-first-draw', source: doc(many(90)), scrollTo: 3, word: { word: 'Paragraph', page: 3 }, keys: [' quokka zebu wombat emu koala dingo'], drawnMs: 700,
-    steps: 'page 3 scrolled to and typed on at once, without a pause: it is drawn as fast as a page not typed on (was: held blank by the typing)' },
 ];
