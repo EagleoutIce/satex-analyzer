@@ -1010,14 +1010,13 @@ fn a_token_parameter_is_copied_without_braces() {
     assert_eq!(bodies(&analysis, "R").pop().expect("a text").0, "A|B||");
 }
 
-/// tex.web § 403: a text without its `{` is an error, and TeX takes tokens up to an unmatched `}`.
-/// SaTeX reports it and does not claim the text is empty; pdfTeX gives `-y`.
+/// tex.web § 403: a text without its `{` is an error, and TeX takes the tokens up to an unmatched `}`.
+/// Bug pinned: SaTeX dropped the text.
 #[test]
 fn a_text_without_its_brace_is_an_error_and_not_empty() {
     let analysis = analyze(r"\edef\R{\detokenize -y}}");
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "missing-left-brace"));
-    let text = bodies(&analysis, "R").pop().expect("a text").0;
-    assert!(text.contains("unknown") || text.contains('\u{2}'), "{text:?}");
+    assert_eq!(bodies(&analysis, "R").pop().expect("a text").0, "-y");
 }
 
 /// tex.web §§ 342, 357, 394: `align_state` counts each brace once, so an `&` ends a

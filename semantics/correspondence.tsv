@@ -59,6 +59,7 @@ GlueNum	AVal.glues
 OneOf	AVal.ints,AVal.glues,AVal.toks	the lists of these constructors
 List	-	box material: the model keeps a box's size only
 Facts	AVal.box
+Breaks	-	the forced breaks of box material: the model keeps a box's size only
 Chars	-	hyphenation patterns, which no TeX code reads
 enum	src/engine/value.rs	Quantity
 Int	RegKind.count	a value's kind is its location's in the model
@@ -163,3 +164,7 @@ Coffin	VarK.coffin
 Flag	VarK.flag
 Intarray	VarK.intarray
 Cctab	VarK.cctab
+Int	-	a register, which TeX types itself: `Meaning.reg`
+Dim	-	a register, which TeX types itself: `Meaning.reg`
+Skip	-	a register, which TeX types itself: `Meaning.reg`
+Muskip	-	a register, which TeX types itself: `Meaning.reg`
