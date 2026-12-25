@@ -115,8 +115,12 @@ fn a_piped_document_is_judged_as_its_file() {
         return;
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-piped"));
-    let text = "\\documentclass{article}\n\\begin{document}\nHi \\textbf{never closed\n\nMore.\n\\end{document}\n";
-    std::fs::write(dir.join("r.tex"), text).unwrap();
+    // a rule that reads the source (`table-rules`) reads the piped one too
+    let table = "\\begin{tabular}{|l|}\\hline\na\\\\\\hline\nb\\\\\\hline\nc\\\\\\hline\n\\end{tabular}\n";
+    let text = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n{table}Hi \\textbf{{never closed\n\nMore.\n\\end{{document}}\n"
+    );
+    std::fs::write(dir.join("r.tex"), &text).unwrap();
     let of = |name: &str, stdin: Stdio| {
         let out = crate::support::satex()
             .args(["lint", "--format", "json", "--fail-on", "never", "-f", name])
@@ -134,7 +138,7 @@ fn a_piped_document_is_judged_as_its_file() {
     };
     let file = of("r.tex", Stdio::null());
     assert_eq!(of("-", std::fs::File::open(dir.join("r.tex")).unwrap().into()), file);
-    assert!(file.to_string().contains("raised-error"), "{file}");
+    assert!(["raised-error", "table-rules"].iter().all(|code| file.to_string().contains(code)), "{file}");
 }
 
 /// Without `-f` a folder's root documents are the input and stdin is not read: an open pipe must not hold the run.

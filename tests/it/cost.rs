@@ -145,7 +145,11 @@ fn what_rules_share_is_read_once_per_lint() {
     let body =
         format!("\\section{{A}}\\label{{sec:a}}\nSee section \\ref{{sec:a}} and \\ref{{sec:a}}.\n{table}{table}");
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
-    let analysis: Analysis = Machine::analyze(&source, None, &crate::support::config());
+    // on disk: the rules on tables read their file
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-cost-shared"));
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &source).expect("main.tex");
+    let analysis: Analysis = Machine::analyze(&source, Some(&main), &crate::support::discover(&dir));
     let found = lint_products(&analysis, &source, &Filter::Always);
     // several rules on tables and on references ran
     let codes: Vec<String> = found.iter().map(|r| r["code"].to_string()).collect();

@@ -426,7 +426,7 @@ pub struct Edits<'a> {
 }
 
 impl<'a> Edits<'a> {
-    /// A file's path and text, when a fix may change it.
+    /// A file's path and text, when a fix may change it or it is the piped document.
     pub fn text(&self, file: FileId) -> Option<(String, Rc<Text>)> {
         let path = self.analysis.file_name(file).to_string();
         self.path(&path)
@@ -459,7 +459,8 @@ impl<'a> Edits<'a> {
     }
 
     pub fn path(&self, path: &str) -> Option<(String, Rc<Text>)> {
-        if !self.sources.editable(self.analysis, path) {
+        // A piped document is read like a file, though no fix lands in it ([`Sources::changeable`]).
+        if path != crate::project::overlay::NO_FILE && !self.sources.editable(self.analysis, path) {
             return None;
         }
         Some((path.to_string(), self.sources.get(path)?))
