@@ -3,7 +3,7 @@
 //! and `scan_keyword`. A value satex cannot know is `None`, but its tokens
 //! are still consumed, keeping the input in step with the engine's.
 
-use crate::analysis::machine::Machine;
+use crate::analysis::machine::{Machine, Unk};
 use crate::engine::builtins::{Primitive, Special};
 use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
@@ -357,6 +357,7 @@ impl Machine<'_> {
 
     /// A value scan met what it cannot decide. Outside a scan the flag would outlive it ([`Machine::scanning_value`]).
     fn undecided_scan(&mut self) {
+        self.scratch.scan_doubt = true;
         self.scan_undecided |= self.scanning > 0;
     }
 
@@ -1186,12 +1187,16 @@ impl Machine<'_> {
                         }
                         self.abs_exact = None;
                         // `attach_sign` clamps before the sign, so the interval is clamped too.
-                        // The clamped value is not the register's own: no test may narrow by it.
+                        // The clamped value is not the register's own, which a test narrows by what
+                        // reads as it ([`Machine::narrowed`]).
                         if let Some(num) = self.abs.take() {
-                            let clamped = clamp_dimen(&num);
+                            let mut clamped = clamp_dimen(&num);
                             if clamped != num {
                                 self.dimen_may_pass(&num);
-                                (self.abs_from, self.abs_lin) = (None, None);
+                                self.abs_lin = None;
+                                let held = self.abs_from.and_then(|(sym, ..)| self.env.slot(sym)?.value.member_nums());
+                                let parts = held.into_iter().flatten().map(|part| clamp_dimen(&part));
+                                clamped = parts.reduce(|a, b| a.join(&b)).unwrap_or(clamped);
                             }
                             self.abs = Some(clamped);
                         }
@@ -1272,6 +1277,12 @@ impl Machine<'_> {
             self.negate_lin();
         }
         (value.map(|v| self.attach_sign(v, negative)), order)
+    }
+
+    /// Whether a scan of the dimension `sym` takes just what it holds, nothing of it past `\maxdimen` (tex.web § 460).
+    fn reads_own(&self, sym: Sym) -> bool {
+        let num = self.env.slot(sym).and_then(|b| b.value.num());
+        self.is_unknown_marker(sym) || num.is_some_and(|(_, num)| clamp_dimen(&num) == num)
     }
 
     /// The characters `pt` where they come next, else nothing.
@@ -2191,21 +2202,24 @@ impl Machine<'_> {
                 || spelled(letter.to_ascii_uppercase())
                 || class.cs.as_ref().is_none_or(|cs| cs.iter().any(|&sym| m.expandable(sym) || m.may_expand(sym)))
         };
-        // Known text, or a name built from unknown text whose meaning is known all the same.
-        let known = match t.tok {
-            Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
-            Tok::Cs(sym) if self.out.interner.own(sym) => {
-                self.is_unknown_name(sym) && !matches!(self.env.meaning(sym), Meaning::Unknown)
-            }
-            _ => true,
-        };
-        if known {
+        if self.known_text(t) {
             return false;
         }
         let class = self.token_class(t, true);
         goes_on(self, &class)
             || class.empty
                 && self.peek().is_some_and(|next| self.is_spacer(next) || goes_on(self, &self.token_class(next, true)))
+    }
+
+    /// Known text, or a name built from unknown text whose meaning is known all the same.
+    fn known_text(&self, t: Token) -> bool {
+        match t.tok {
+            Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+            Tok::Cs(sym) if self.out.interner.own(sym) => {
+                self.is_unknown_name(sym) && !matches!(self.env.meaning(sym), Meaning::Unknown)
+            }
+            _ => true,
+        }
     }
 
     /// No keyword is read in `t`, which may hold one: a value scan then answers unknown, any other says what it assumed.
@@ -2215,9 +2229,17 @@ impl Machine<'_> {
         self.undecided_scan();
         if self.scanning == 0 {
             let message = format!("unknown text may hold the keyword `{keyword}` here, and is read as if it did not");
-            let gap = crate::analysis::facts::Severity::Assumption;
-            self.note_gap_with("undecided-keyword", t.cs().unwrap_or(self.unknown), t.span, gap, message);
+            self.in_doubt(t, &message);
         }
+    }
+
+    /// The scan read unknown text `t` one way of several, as `message` says.
+    #[cold]
+    fn in_doubt(&mut self, t: Token, message: &str) {
+        self.approximated = true;
+        self.undecided_scan();
+        let gap = crate::analysis::facts::Severity::Assumption;
+        self.note_gap_with("undecided-keyword", t.cs().unwrap_or(self.unknown), t.span, gap, message.into());
     }
 }
 
@@ -2410,6 +2432,67 @@ fn step(
 }
 
 impl Machine<'_> {
+    /// The token an expression (`nested`: in parentheses) goes on or ends with (etex.ch `scan_expr`), and whether
+    /// unknown text before it may have held operators. Such text parts the run: it stays, for it is no part of the
+    /// expression, or it is empty, or it is all part of it, and what follows is read on, so a `\relax` there goes too.
+    fn next_in_expr(&mut self, nested: bool) -> (Option<Token>, bool) {
+        let (mut ran, mut open) = (None, false);
+        let token = loop {
+            let Some(t) = self.next_non_blank_x_token() else { break None };
+            let named = self.name_of(t).is_some_and(|sym| matches!(self.env.meaning(sym), Meaning::Unknown));
+            if self.plain_token(t) || self.read_noexpanded(t) || self.known_text(t) && !named {
+                break Some(t);
+            }
+            if self.one_of_members(t).is_some() && self.split_one_of(t) {
+                continue;
+            }
+            let class = self.token_class(t, true);
+            let operator = |c: char| (nested || c != ')') && class.may_be(Tok::Chr(c, Catcode::Other));
+            let names = |&sym: &Sym| self.may_expand(sym) || self.expandable(sym) || self.env.meaning(sym).is_relax();
+            let goes_on =
+                "+-*/)".chars().any(operator) || class.cs.as_ref().is_none_or(|cs| cs.iter().any(|sym| names(sym)));
+            let sym = t.cs().or_else(|| self.active_cs(t)).unwrap_or(self.unknown);
+            let mut arms = vec![(true, goes_on)];
+            arms.extend(class.empty.then_some((false, false)));
+            arms.extend(goes_on.then_some((false, true)));
+            // What stays is some text, unless a `\relax` in it ended the expression.
+            let full = self.typed_text_of(t).filter(|_| class.empty);
+            let rest =
+                full.map_or(t, |(class, _)| self.unknown_text(Unk::Class(class, true, self.text_len(t), &[]), t.span));
+            let mut taken = None;
+            let parted = arms.len() == 1
+                || self.split(sym, t.span, arms.len(), |m, arm| {
+                    taken = arms.get(arm).copied();
+                    match taken {
+                        Some((true, _)) if rest.tok != t.tok => m.narrow_pending(t, &[rest], false),
+                        Some((false, false)) => m.narrow_pending(t, &[], false),
+                        _ => {}
+                    }
+                    true
+                });
+            if !parted {
+                self.in_doubt(t, "unknown text may go on an expression here, and is read as if it ended it");
+            }
+            match taken.unwrap_or(arms[0]) {
+                (true, more) => {
+                    open |= more;
+                    break Some(rest);
+                }
+                (false, more) => {
+                    open |= more;
+                    ran = more.then_some(t);
+                }
+            }
+        };
+        // An operand may begin in the text and go on behind it: not followed.
+        let ends =
+            |t: Token| matches!(t.tok, Tok::Chr('+' | '-' | '*' | '/' | ')', Catcode::Other)) || self.is_relax(t);
+        if let (Some(t), false) = (ran, token.is_none_or(ends)) {
+            self.in_doubt(t, "unknown text may end inside an expression here, and is read as if no operand went on");
+        }
+        (token, open)
+    }
+
     /// e-TeX's `scan_expr` (`\numexpr`, `\dimexpr`, `\glueexpr`, `\muexpr`). Overflow
     /// zeroes the whole expression, with "Arithmetic overflow". Count and dimen levels are
     /// also evaluated on intervals ([`Num::lift`]), joined with 0 when some may overflow.
@@ -2445,6 +2528,8 @@ impl Machine<'_> {
         let mut arith = false;
         let mut err = (false, false);
         let mut unknown = false;
+        // Unknown text may have held operators.
+        let mut open = false;
         let zero = Glue::default();
         let (e, ea, ea_x, ef, el) = 'restart: loop {
             let (mut r, mut e, mut s, mut t, mut n) = (ExprOp::None, zero, ExprOp::None, zero, 0i64);
@@ -2495,7 +2580,9 @@ impl Machine<'_> {
                     Some((sym, q, c))
                         if f.is_none()
                             && (o_level == RegKind::Count
-                                || (o_level == RegKind::Dimen && q == crate::engine::value::Quantity::Dimen)) =>
+                                || (o_level == RegKind::Dimen
+                                    && q == crate::engine::value::Quantity::Dimen
+                                    && self.reads_own(sym))) =>
                     {
                         Form::Lin(sym, c)
                     }
@@ -2507,7 +2594,8 @@ impl Machine<'_> {
                     zero
                 });
                 'found: loop {
-                    let token = self.next_non_blank_x_token();
+                    let (token, more) = self.next_in_expr(!stack.is_empty());
+                    open |= more;
                     let mut o = match token {
                         Some(t) if t.is_char('+') && t.is_cat(Catcode::Other) => ExprOp::Add,
                         Some(t) if t.is_char('-') && t.is_cat(Catcode::Other) => ExprOp::Sub,
@@ -2720,6 +2808,16 @@ impl Machine<'_> {
                 }
             }
         };
+        if open {
+            use crate::engine::value::{GlueHull, Quantity};
+            self.approximated = true;
+            self.abs_from = None;
+            return match kind {
+                RegKind::Count => Value::interval(Quantity::Int, Num::range(-INFINITY, INFINITY)),
+                RegKind::Dimen => Value::interval(Quantity::Dimen, Num::full(true)),
+                _ => GlueHull { width: Num::full(true), ..GlueHull::full() }.value(kind == RegKind::MuSkip),
+            };
+        }
         // One unknown plus a constant: a test of the whole narrows that unknown.
         self.abs_from = match ef {
             Form::Lin(x, c) if kind == RegKind::Count => Some((x, crate::engine::value::Quantity::Int, c)),

@@ -217,18 +217,23 @@ fn scale_glue(g: Glue, n: i64, op: Arith) -> Option<Glue> {
     })
 }
 
-/// What a count or dimension register may hold. A count holds any 32-bit word, since `\advance` wraps
-/// (tex.web § 1238). A dimension is within `\maxdimen` (`attach_sign`, tex.web § 460) unless `\advance` leaves its interval.
 fn hull(parts: &[Num]) -> Option<Num> {
     parts.iter().copied().reduce(|a, b| a.join(&b))
 }
 
+/// What a count or dimension register may hold: any 32-bit word, since `\advance` checks nothing (tex.web § 1238).
+/// Only a scan keeps a dimension within `\maxdimen` (§ 460).
 fn register_top(kind: RegKind) -> Option<Num> {
-    match kind {
-        RegKind::Count | RegKind::Attribute => Some(Num::range(value::WORD_MIN, value::WORD_MAX)),
-        RegKind::Dimen => Some(Num::full(true)),
-        _ => None,
-    }
+    matches!(kind, RegKind::Count | RegKind::Attribute | RegKind::Dimen).then(|| Num::full(false))
+}
+
+/// What of a dimension in one of `held` a scan reads as one in `read`: it takes `\maxdimen` for all past it, of either
+/// sign (tex.web § 460).
+fn read_as(held: &[Num], read: Num) -> Vec<Num> {
+    let past = read.hi >= value::MAX_DIMEN;
+    let up = Num { hi: if past { value::WORD_MAX } else { read.hi }, ..read };
+    let down = past.then(|| Num::range(value::WORD_MIN, -value::MAX_DIMEN - 1));
+    down.into_iter().chain([up]).flat_map(|part| held.iter().filter_map(move |h| h.meet(&part))).collect()
 }
 
 impl Machine<'_> {

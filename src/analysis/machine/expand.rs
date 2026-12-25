@@ -1521,8 +1521,8 @@ impl<'a> Machine<'a> {
     /// One bound: a length register's current end, or a dimension in `pt`, `bp`, `in`, `cm`, `mm` or `sp`
     /// (a bare number is `pt`).
     pub(super) fn stub_bound(&mut self, text: &str, low: bool) -> i64 {
-        let max = crate::engine::value::MAX_DIMEN;
-        let unbounded = if low { -max } else { max };
+        let any = crate::engine::mode::Dim::ANY;
+        let unbounded = if low { any.lo } else { any.hi };
         let text = text.trim();
         if let Some(name) = text.strip_prefix('\\') {
             let sym = self.intern(name);

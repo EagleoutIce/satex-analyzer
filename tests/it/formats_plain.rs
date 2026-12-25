@@ -155,6 +155,52 @@ const MODE_ERRORS: &[(&str, Option<&str>)] = &[
     (r"\parskip=0pt minus 1fil y", None),
     (r"x\par\baselineskip=9pt minus 1fil\hbox{y}", Some("Infinite glue shrinkage found on current page")),
     (r"x\par\baselineskip=9pt minus 1fil\nointerlineskip\hbox{y}", None),
+    // What the page gets from inside a paragraph, an alignment or a box: `\vadjust` material (§ 889), interline glue
+    // (§§ 799, 888) and lists satex records only the size of. They were silent.
+    (r"x\vadjust{\vss}\par", Some("Infinite glue shrinkage found on current page")),
+    (r"x\vadjust{\vss\unskip}\par", None),
+    (r"\hbox{x\vadjust{\vss}}", Some("Infinite glue shrinkage found on current page")),
+    (r"\halign{#\cr x\vadjust{\vss}\cr}", Some("Infinite glue shrinkage found on current page")),
+    (r"\setbox1\hbox{\vadjust{\vss}}x\unhbox1\par", Some("Infinite glue shrinkage found on current page")),
+    (r"\setbox1\vbox{x\vadjust{\vss}\par}y\par\unvbox1 ", Some("Infinite glue shrinkage found on current page")),
+    (
+        r"\noindent a\hfil\break b\baselineskip=9pt minus 1fil\par",
+        Some("Infinite glue shrinkage found on current page"),
+    ),
+    (r"\noindent{\baselineskip=9pt minus 1fil a\hfil\break b}\par", None),
+    (r"x\par\baselineskip=9pt minus 1fil\noindent a\par", Some("Infinite glue shrinkage found on current page")),
+    (r"\baselineskip=9pt minus 1fil\halign{#\cr a\cr b\cr}", Some("Infinite glue shrinkage found on current page")),
+    (r"\baselineskip=9pt minus 1fil\halign{#\cr a\cr}", None),
+    (
+        r"x\par\lineskiplimit=99pt\lineskip=0pt minus 1fil\halign{#\cr a\cr b\cr}",
+        Some("Infinite glue shrinkage found on current page"),
+    ),
+    (r"\halign{#\cr a\cr\noalign{\vss}b\cr}", Some("Infinite glue shrinkage found on current page")),
+    (r"\halign{#\cr\noalign{\vss}a\cr}", None),
+    (
+        r"\setbox1\vbox{\halign{#\cr a\cr b\cr}\vss}x\par\unvbox1 ",
+        Some("Infinite glue shrinkage found on current page"),
+    ),
+    (
+        r"\setbox1\vbox{\baselineskip=9pt minus 1fil\halign{#\cr a\cr b\cr}}x\par\unvbox1 ",
+        Some("Infinite glue shrinkage found on current page"),
+    ),
+    (
+        r"\setbox1\vbox{\baselineskip=9pt minus 1fil\noindent a\hfil\break b\par}x\par\unvbox1 ",
+        Some("Infinite glue shrinkage found on current page"),
+    ),
+    (r"x\par\setbox1\vbox{a\par\vss\unskip}\unvbox1 ", None),
+    (r"\setbox1\hbox{a\hss}\setbox2\copy1 x\unhbox2 y", Some("Infinite glue shrinkage found in a paragraph")),
+    (r"\setbox1\hbox{a\hss}x\box1 y", None),
+    (
+        r"x\belowdisplayskip=0pt minus 1fil\belowdisplayshortskip=0pt minus 1fil$$y$$",
+        Some("Infinite glue shrinkage found on current page"),
+    ),
+    (r"x\insert\footins{\vss}\par", None),
+    (
+        r"x\insert\footins{\vss\hrule height 9in\vss\hrule height 9in}\par",
+        Some("Infinite glue shrinkage found in box being split"),
+    ),
     (r"x\hss\par", None),
     // TeX--XeT is off unless asked for
     (r"x\beginL", Some("Improper \\beginL")),

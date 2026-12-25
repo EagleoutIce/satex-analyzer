@@ -768,6 +768,10 @@ pub struct Natural {
     pub line: Option<Line>,
     /// The forced breaks (penalties of -10000 or less) on it or carried by its `\vadjust` material, in order, each with whether a box came before it. They follow the lines onto the main list (tex.web § 889) and fire the output routine (§ 1005). A LaTeX float brings two, a `\pagebreak` in the same line one more.
     pub forced: Breaks,
+    /// The glue of infinite shrink on it: that of its vertical list, on a horizontal list what `\vadjust` material
+    /// takes out of it, and that of its own horizontal list in a box.
+    #[serde(default)]
+    pub shrinks: [Shrinks; 2],
     /// In inline math: the last math character (family, font, char), whose
     /// italic correction and kern wait for the next (tex.web §§ 752, 755).
     /// `Some(None)`: not known.
@@ -1078,6 +1082,7 @@ impl Natural {
             solid: 0,
             line: None,
             forced: Default::default(),
+            shrinks: Default::default(),
             space_factor: None,
             prev_depth: None,
             para: Para::default(),
@@ -1404,6 +1409,7 @@ impl Natural {
             solid: self.solid.max(other.solid),
             line: if self.line == other.line { self.line } else { None },
             forced: self.forced.join(other.forced),
+            shrinks: std::array::from_fn(|k| self.shrinks[k].join(other.shrinks[k])),
             para: self.para.join(other.para),
             prev_depth: join_prev(self.prev_depth, other.prev_depth),
             undo: if self.undo == other.undo { self.undo } else { [None; TAIL] },
@@ -1431,6 +1437,68 @@ fn join_prev(a: Option<Dim>, b: Option<Dim>) -> Option<Dim> {
         (None, None) => None,
         (Some(a), Some(b)) => Some(a.join(b)),
         _ => Some(Dim::ANY),
+    }
+}
+
+/// How many glues of infinite shrink there are, at least and at most. TeX meets each but once: an error in a paragraph
+/// (tex.web § 826), on the page (§ 1004) and in a box being split (§ 976).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Shrinks {
+    lo: u8,
+    hi: u8,
+}
+
+impl Shrinks {
+    const ONE: Shrinks = Shrinks { lo: 1, hi: 1 };
+
+    fn of(glue: Option<crate::engine::value::Glue>) -> Shrinks {
+        Self::count(usize::from(glue.is_some_and(|g| lists::infinite_shrink(&GlueHull::exact(&g)))))
+    }
+
+    fn count(n: usize) -> Shrinks {
+        let n = u8::try_from(n).unwrap_or(u8::MAX);
+        Shrinks { lo: n, hi: n }
+    }
+
+    /// Those of a recorded list.
+    fn on(items: &[crate::engine::linebreak::Kp]) -> Shrinks {
+        use crate::engine::linebreak::Kp;
+        Self::count(items.iter().filter(|k| matches!(k, Kp::Glue { sh, sho, .. } if *sho > 0 && *sh != 0)).count())
+    }
+
+    /// Any of them may not be there.
+    fn perhaps(self) -> Shrinks {
+        Shrinks { lo: 0, ..self }
+    }
+
+    fn join(self, other: Shrinks) -> Shrinks {
+        Shrinks { lo: self.lo.min(other.lo), hi: self.hi.max(other.hi) }
+    }
+
+    fn and(self, other: Shrinks) -> Shrinks {
+        Shrinks { lo: self.lo.saturating_add(other.lo), hi: self.hi.saturating_add(other.hi) }
+    }
+
+    /// Without the item `last`, which left the list.
+    fn without(self, last: Last) -> Shrinks {
+        let gone = match last {
+            Last::Glue(_, Some(g), _) => Shrinks::count(usize::from(lists::infinite_shrink(&g))),
+            Last::Unknown(_) => Shrinks::ONE.perhaps(),
+            _ => Shrinks::default(),
+        };
+        Shrinks { lo: self.lo.saturating_sub(gone.hi), hi: self.hi.saturating_sub(gone.lo) }
+    }
+
+    fn value(self) -> Value {
+        use crate::engine::value::{Num, Quantity};
+        Value::from_num(Quantity::Int, Num::range(self.lo.into(), self.hi.into()))
+    }
+
+    /// What [`Self::value`] stored, joined values too.
+    fn stored(value: &Value) -> Option<Shrinks> {
+        let (_, n) = value.num()?;
+        let byte = |v: i64| v.clamp(0, u8::MAX.into()) as u8;
+        Some(Shrinks { lo: byte(n.lo), hi: byte(n.hi) })
     }
 }
 
@@ -1742,9 +1810,9 @@ pub(crate) const BREAKS: u8 = 4;
 
 /// What a box register records beside its state and size: one record value per register, so
 /// a box is one write and one read, not one per fact. Each field is reset when the register changes.
-const FACTS: [&str; 26] = [
+const FACTS: [&str; 28] = [
     "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh", "nd", "node", "vl",
-    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr", "brk", "boxes",
+    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr", "brk", "boxes", "vshrink", "hshrink",
 ];
 /// Where fact `which` lies in the record: by the text's address first, as callers name facts by literals.
 fn fact_index(which: &str) -> usize {
@@ -2156,7 +2224,7 @@ impl Breaks {
 }
 
 /// What a box set from another register's keeps of its list ([`Machine::box_kept`]).
-type Kept = ([Last; TAIL], bool, [u8; 2], Breaks);
+type Kept = ([Last; TAIL], bool, [u8; 2], Breaks, [Shrinks; 2]);
 
 /// tex.web § 463 `default_rule`: 0.4pt.
 const DEFAULT_RULE: Scaled = 2 * crate::engine::value::UNIT / 5;
@@ -2750,6 +2818,7 @@ impl Machine<'_> {
         self.set_box_breaks(register, &breaks);
         let boxes = items.iter().filter(|k| matches!(k, crate::engine::linebreak::Kp::Box { .. })).count();
         self.set_box_held(register, [0, boxes.min(u8::MAX.into()) as u8]);
+        self.set_box_shrinks(register, [Shrinks::on(items), Shrinks::default()]);
     }
 
     fn set_box_calm(&mut self, register: Option<i64>) {
@@ -2759,7 +2828,30 @@ impl Machine<'_> {
     /// What a box set from register `n`'s keeps of its list: its last
     /// item, whether it holds no forced break, how many items, and its forced breaks.
     fn box_kept(&mut self, n: Option<i64>) -> Kept {
-        (self.box_window(n), self.box_calm(n), self.box_held(n), self.box_breaks(n))
+        (self.box_window(n), self.box_calm(n), self.box_held(n), self.box_breaks(n), self.box_shrinks(n))
+    }
+
+    /// The glue of infinite shrink register `n`'s list holds ([`Natural::shrinks`]): as its list was packed, else as it
+    /// is recorded. The page builder made that of the page finite (tex.web § 1004).
+    fn box_shrinks(&mut self, n: Option<i64>) -> [Shrinks; 2] {
+        let Some(n) = n else { return Default::default() };
+        let packed = ["vshrink", "hshrink"].map(|which| Shrinks::stored(&self.box_fact_raw(n, which)));
+        if let [Some(v), Some(h)] = packed {
+            return [v, h];
+        }
+        let list = crate::engine::linebreak::vlist(self.box_fact_slot(n, "vl")).filter(|_| n != OUTPUT_BOX);
+        let on = list.map_or(Shrinks::default(), |(items, _)| Shrinks::on(&items));
+        match self.box_state(n) {
+            BoxState::VBox => [on, Shrinks::default()],
+            BoxState::HBox => [Shrinks::default(), on],
+            _ => Default::default(),
+        }
+    }
+
+    fn set_box_shrinks(&mut self, register: Option<i64>, shrinks: [Shrinks; 2]) {
+        for (which, n) in ["vshrink", "hshrink"].into_iter().zip(shrinks) {
+            self.set_box_slot(register, which, n.value());
+        }
     }
 
     /// The glue, kerns and penalties right under the list's last item, which `\unskip` and
@@ -2785,7 +2877,7 @@ impl Machine<'_> {
         tail
     }
 
-    fn carry_last(&mut self, context: BoxContext, (tail, calm, held, breaks): Kept) {
+    fn carry_last(&mut self, context: BoxContext, (tail, calm, held, breaks, shrinks): Kept) {
         let last = tail[0];
         if let BoxContext::Set { register, .. } = context {
             self.set_box_last(register, last);
@@ -2795,6 +2887,7 @@ impl Machine<'_> {
             }
             self.set_box_held(register, held);
             self.set_box_breaks(register, &breaks);
+            self.set_box_shrinks(register, shrinks);
         }
     }
 
@@ -3021,6 +3114,5 @@ mod boxes;
 mod chars;
 mod groups;
 mod lists;
-pub(crate) use lists::infinite_shrink;
 mod math;
 mod paragraph;

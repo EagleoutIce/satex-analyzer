@@ -1093,9 +1093,10 @@ impl Machine<'_> {
             Special::BoxDimen => {
                 let n = self.scan_named(Names::Register, self.read_at);
                 let which = self.box_dimen_name(by);
-                use crate::engine::value::{MAX_DIMEN, Num, Quantity};
-                // The box's own length, some dimension: a test that reads it narrows it on each arm.
-                let any = Value::interval(Quantity::Dimen, Num::range(-MAX_DIMEN, MAX_DIMEN));
+                use crate::engine::value::{Num, Quantity};
+                // The box's own length, which adds up unchecked (tex.web §§ 651, 656): a test that reads it narrows it
+                // on each arm.
+                let any = Value::interval(Quantity::Dimen, Num::full(false));
                 let value = self.box_dimen(which, n).or(n.map(|_| any));
                 let slot = n.map(|n| self.box_key(which, n));
                 self.abs_from = slot.map(|slot| (slot, Quantity::Dimen, 0));
@@ -2828,8 +2829,9 @@ impl Machine<'_> {
             Syntax::Hyphenation { patterns } => {
                 // tex.web §§ 935, 960: no `scanner_status`, so a file may end within the text.
                 let text = self.read_general_text_absorbing();
-                // tex.web § 1252: only INITEX loads patterns.
-                if patterns && !self.reading_format() && !self.out.plugins.engine.has_luatex() {
+                // tex.web § 1252: only INITEX loads patterns, as a run without a format is one.
+                let initex = self.reading_format() || self.out.plugins.kernel == crate::plugins::Kernel::None;
+                if patterns && !initex && !self.out.plugins.engine.has_luatex() {
                     self.mode_error(span, "Patterns can be loaded only by INITEX".into());
                 } else {
                     self.store_hyphenation(patterns, text);
@@ -3113,29 +3115,29 @@ impl Machine<'_> {
                 self.scan_action(span);
             }
             Syntax::PdfDest => {
-                if self.scan_keyword("struct") {
-                    self.scan_int();
+                if self.scan_keyword("struct") && self.scan_positive("struct identifier", span).is_none() {
+                    return;
                 }
-                if let Some(name) = self.scan_id() {
+                let Some(name) = self.scan_id(span) else { return };
+                if let Some(name) = name {
                     crate::analysis::observe::record_pdf(self, &name, "dest", span);
                 }
-                if self.scan_keyword("xyz") {
-                    if self.scan_keyword("zoom") {
-                        self.scan_int();
-                    }
-                } else if self.scan_keyword("fitr") {
-                    self.scan_rule_spec();
-                } else {
-                    for kind in ["fitbh", "fitbv", "fitb", "fith", "fitv", "fit"] {
-                        if self.scan_keyword(kind) {
-                            break;
+                match self.scan_which(&["xyz", "fitbh", "fitbv", "fitb", "fith", "fitv", "fitr", "fit"]) {
+                    (Some(0), _) => {
+                        if self.scan_keyword("zoom") {
+                            self.scan_int();
                         }
                     }
+                    (Some(6), _) => _ = self.scan_rule_spec(),
+                    (Some(_), _) => {}
+                    (None, sure) => _ = self.pdf_refuses(sure, "destination type missing", span),
                 }
             }
             Syntax::PdfOutline => {
                 self.scan_attr();
-                self.scan_action(span);
+                if self.scan_action(span).is_none() {
+                    return;
+                }
                 if self.scan_keyword("count") {
                     self.scan_int();
                 }
@@ -3145,7 +3147,7 @@ impl Machine<'_> {
                 self.pdf_nesting(by, span);
                 self.scan_rule_spec();
                 self.scan_attr();
-                self.scan_id();
+                self.scan_id(span);
             }
             Syntax::PdfXForm => {
                 self.scan_attr();
@@ -3318,49 +3320,100 @@ impl Machine<'_> {
         }
     }
 
-    /// The pdfTeX manual's `num ⟨integer⟩` or `name ⟨general text⟩`, if either. The name.
-    fn scan_id(&mut self) -> Option<Vec<Token>> {
-        if self.scan_keyword("num") {
-            self.scan_int();
-        } else if self.scan_keyword("name") {
-            return Some(self.read_general_text());
+    /// pdfTeX ends the run at a fault in what a PDF command reads (pdftex.web `pdf_error`), as LuaTeX does.
+    /// Where unknown text may have held what is missing (`sure` is not), the run may end.
+    fn pdf_refuses(&mut self, sure: bool, fault: &str, span: Span) -> Option<()> {
+        let text = match self.out.plugins.engine.has_luatex() {
+            true => format!("error: (pdf backend): {fault}"),
+            false => format!("pdfTeX error (ext1): {fault}"),
+        };
+        if sure {
+            self.fatal_error("misused-command", text, span);
+            return None;
         }
-        None
+        self.possible_tex_error(&text, span);
+        Some(())
+    }
+
+    /// Which of `keywords` comes next, `None` where none does, and whether that is known.
+    fn scan_which(&mut self, keywords: &[&str]) -> (Option<usize>, bool) {
+        let outer = std::mem::take(&mut self.scratch.scan_doubt);
+        let found = keywords.iter().position(|k| self.scan_keyword(k));
+        let doubt = std::mem::replace(&mut self.scratch.scan_doubt, outer);
+        self.scratch.scan_doubt |= doubt;
+        (found, !doubt)
+    }
+
+    /// A number that must be above 0.
+    fn scan_positive(&mut self, what: &str, span: Span) -> Option<()> {
+        let read = self.scan_number().map(crate::engine::value::Num::exact).or_else(|| self.abs.take());
+        match read {
+            Some(n) if n.hi <= 0 => self.pdf_refuses(true, &format!("{what} must be positive"), span),
+            Some(n) if n.lo <= 0 && n.is_bounded() => {
+                self.pdf_refuses(false, &format!("{what} must be positive"), span)
+            }
+            _ => Some(()),
+        }
+    }
+
+    /// The pdfTeX manual's `num ⟨integer⟩` or `name ⟨general text⟩`, the name in the latter. `None`: the run ended.
+    fn scan_id(&mut self, span: Span) -> Option<Option<Vec<Token>>> {
+        match self.scan_which(&["name", "num"]) {
+            (Some(0), _) => return Some(Some(self.read_general_text())),
+            (Some(_), _) => self.scan_positive("num identifier", span)?,
+            (None, sure) => self.pdf_refuses(sure, "identifier type missing", span)?,
+        }
+        Some(None)
     }
 
     /// The pdfTeX manual's ⟨action spec⟩ (pdftex.web `scan_action`). A tagged PDF's `goto` names its structure
-    /// destination first: `struct` and an identifier, or a text with `file`.
-    fn scan_action(&mut self, span: Span) {
-        if self.scan_keyword("user") {
-            let action = self.read_general_text();
-            crate::analysis::observe::pdf_action(self, &action, span);
-        } else if self.scan_keyword("goto") {
-            let file = self.scan_keyword("file");
+    /// destination first: `struct` and an identifier, or a text with `file`. `None`: the run ended.
+    fn scan_action(&mut self, span: Span) -> Option<()> {
+        let goto = match self.scan_which(&["user", "goto", "thread"]) {
+            (Some(0), _) => {
+                let action = self.read_general_text();
+                crate::analysis::observe::pdf_action(self, &action, span);
+                return Some(());
+            }
+            (Some(kind), _) => kind == 1,
+            (None, sure) => return self.pdf_refuses(sure, "action type missing", span),
+        };
+        let file = self.scan_keyword("file");
+        if file {
+            self.read_general_text();
+        }
+        if self.scan_keyword("struct") {
+            if !goto {
+                self.pdf_refuses(true, "only GoTo action can be used with `struct'", span)?;
+            }
             if file {
                 self.read_general_text();
-            }
-            if self.scan_keyword("struct") {
-                if file {
-                    self.read_general_text();
-                } else {
-                    self.scan_id();
-                }
-            }
-            if self.scan_keyword("page") {
-                self.scan_int();
-                self.read_general_text();
             } else {
-                self.scan_id();
+                self.scan_id(span)?;
             }
-            if !self.scan_keyword("newwindow") {
-                self.scan_keyword("nonewwindow");
-            }
-        } else if self.scan_keyword("thread") {
-            if self.scan_keyword("file") {
+        }
+        match self.scan_which(&["page", "name", "num"]) {
+            (Some(0), _) => {
+                if !goto {
+                    self.pdf_refuses(true, "only GoTo action can be used with `page'", span)?;
+                }
+                self.scan_positive("page number", span)?;
                 self.read_general_text();
             }
-            self.scan_id();
+            (Some(1), _) => _ = self.read_general_text(),
+            (Some(_), _) => {
+                if goto && file {
+                    self.pdf_refuses(true, "`goto' option cannot be used with both `file' and `num'", span)?;
+                }
+                self.scan_positive("num identifier", span)?;
+            }
+            (None, sure) => self.pdf_refuses(sure, "identifier type missing", span)?,
         }
+        if self.scan_which(&["newwindow", "nonewwindow"]).0.is_some() && !(goto && file) {
+            let fault = "`newwindow'/`nonewwindow' must be used with `goto' and `file' option";
+            self.pdf_refuses(true, fault, span)?;
+        }
+        Some(())
     }
 
     /// A new font, never shared, numbered by the font it copies.

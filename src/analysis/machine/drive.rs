@@ -1105,9 +1105,13 @@ impl<'a> Machine<'a> {
     /// may be TeX's or the cut code's, so each such level may be closed or
     /// still open, and stands for any number (`many`).
     pub(super) fn loosen_lost_closers(&mut self, arguments: &[Vec<Token>], delimiters: &[Tok], at: Span) {
-        let (mut depth, mut lost) = (0usize, 0usize);
+        let (mut depth, mut lost, mut open) = (0usize, 0usize, None);
         for &tok in arguments.iter().flatten().map(|t| &t.tok).chain(delimiters) {
-            match CondDepth::role(self.cond_prim(Token::new(tok, at))) {
+            let t = Token::new(tok, at);
+            if self.sure_prim(t).is_none() {
+                open = open.or_else(|| self.name_of(t));
+            }
+            match CondDepth::role(self.cond_prim(t)) {
                 1 => depth += 1,
                 2 if depth > 0 => depth -= 1,
                 2 => lost += 1,
@@ -1115,6 +1119,9 @@ impl<'a> Machine<'a> {
             }
         }
         let n = self.conds.len();
+        if let Some(sym) = open.filter(|_| n > 0) {
+            self.assume_no_conditional(sym, at);
+        }
         if lost > 0 {
             self.note_conds(false);
         }

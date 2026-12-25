@@ -377,10 +377,16 @@ impl Machine<'_> {
     }
 
     pub(crate) fn remove_item(&mut self, removed: Removed) {
-        if let (Removed::Glue, Some(Last::Glue(_, Some(g), _))) = (removed, self.natural.map(|n| n.tail[0]))
-            && super::lists::infinite_shrink(&g)
+        if removed == Removed::Glue
+            && let Some(last) = self.natural.map(|n| n.tail[0])
         {
-            self.count_shrink(-1);
+            if self.shrinks_break() {
+                self.uncount_shrink("par.shrink", last);
+            }
+            let list = usize::from(self.list_kind() == Some(true));
+            if let Some(n) = &mut *self.natural {
+                n.shrinks[list] = n.shrinks[list].without(last);
+            }
         }
         if removed == Removed::Glue {
             let own = self.open_spaces.len() > self.spaces_wait();

@@ -40,30 +40,86 @@ pub(crate) fn infinite_shrink(g: &GlueHull) -> bool {
 }
 
 impl Machine<'_> {
-    /// tex.web § 1004: `by` more glues of infinite shrink wait for the page builder.
-    pub(super) fn page_shrinks(&mut self, by: usize) {
-        if by > 0 {
-            let waiting = self.fixed_engine_int("page.shrink").unwrap_or(0);
-            self.set_engine("page.shrink", Value::Int(waiting + by as i64), true);
+    /// `by` more glues of infinite shrink wait for the page builder (tex.web § 1004, `page.shrink`) or `line_break`
+    /// (§ 826, `par.shrink`).
+    fn shrinks_wait(&mut self, key: &'static str, by: Shrinks) {
+        if by != Shrinks::default() {
+            let waiting = self.shrinks_waiting(key).and(by);
+            self.set_engine(key, waiting.value(), true);
         }
+    }
+
+    /// How many wait there.
+    pub(super) fn shrinks_waiting(&mut self, key: &'static str) -> Shrinks {
+        let sym = self.engine_sym(key);
+        (self.env.get(sym)).map_or(Shrinks::default(), |b| Shrinks::stored(&b.value).unwrap_or(Shrinks::ONE.perhaps()))
+    }
+
+    /// Glue of infinite shrink comes onto the vertical list, on the main one before the page builder.
+    pub(super) fn take_shrinks(&mut self, by: Shrinks) {
+        if self.mode == Modes::VERTICAL {
+            self.shrinks_wait("page.shrink", by);
+        } else if let Some(n) = self.natural.as_mut().filter(|_| by != Shrinks::default()) {
+            n.shrinks[0] = n.shrinks[0].and(by);
+        }
+    }
+
+    /// What the list of the page got while it stood for another list, a paragraph's or an alignment's.
+    pub(super) fn shrinks_reach_page(&mut self) {
+        if self.mode == Modes::VERTICAL
+            && let Some(n) = self.natural.as_mut().filter(|n| n.shrinks[0] != Shrinks::default())
+        {
+            let by = std::mem::take(&mut n.shrinks[0]);
+            self.shrinks_wait("page.shrink", by);
+        }
+    }
+
+    /// tex.web § 679: the interline glue between depth `above` and a box of height `h`, if of infinite shrink.
+    pub(super) fn interline_shrinks(&mut self, above: Option<Dim>, h: Dim) -> Shrinks {
+        let Some(d) = above else { return Shrinks::default() };
+        let kinds = ["baselineskip", "lineskip"].map(|g| Shrinks::of(self.glue_parameter(g)));
+        if kinds == [Shrinks::default(); 2] {
+            return Shrinks::default();
+        }
+        let glue = match self.interline_spec(d, h) {
+            Some(g) => Shrinks::of(Some(g)),
+            None => kinds[0].join(kinds[1]),
+        };
+        if d.lo > crate::engine::builtins::IGNORE_DEPTH { glue } else { glue.perhaps() }
     }
 
     /// The glue parameter `name` goes onto the page (tex.web §§ 1001, 1091).
     pub(super) fn page_takes_glue(&mut self, name: &str) {
-        if self.glue_parameter(name).is_some_and(|g| infinite_shrink(&GlueHull::exact(&g))) {
-            self.page_shrinks(1);
-        }
+        let by = Shrinks::of(self.glue_parameter(name));
+        self.shrinks_wait("page.shrink", by);
     }
 
     /// tex.web § 826: glue of infinite shrink in the paragraph's own list, or at the top of a formula in it, which
-    /// `line_break` meets (`par.shrink` counts them).
-    pub(super) fn count_shrink(&mut self, by: i64) {
-        let top = self.mode == Modes::HORIZONTAL
-            || self.mode == Modes::MATH
-                && self.env.nest().is_some_and(|n| n.code == Some(group::MATH_SHIFT) && n.mode == Modes::HORIZONTAL);
-        if top && let Some(n) = self.fixed_engine_int("par.shrink") {
-            self.set_engine("par.shrink", Value::Int((n + by).max(0)), true);
+    /// `line_break` meets (`par.shrink` counts them). A box keeps its own for where it is opened.
+    pub(super) fn count_shrink(&mut self, by: Shrinks) {
+        if self.mode == Modes::RESTRICTED_HORIZONTAL
+            && let Some(n) = &mut *self.natural
+        {
+            n.shrinks[1] = n.shrinks[1].and(by);
         }
+        if self.shrinks_break() {
+            self.shrinks_wait("par.shrink", by);
+        }
+    }
+
+    /// `\unskip` took `last` off the list whose glue waits under `key` (§ 1105).
+    pub(crate) fn uncount_shrink(&mut self, key: &'static str, last: Last) {
+        let waiting = self.shrinks_waiting(key);
+        if waiting.without(last) != waiting {
+            self.set_engine(key, waiting.without(last).value(), true);
+        }
+    }
+
+    /// Whether glue goes into the paragraph's own list.
+    pub(super) fn shrinks_break(&self) -> bool {
+        self.mode == Modes::HORIZONTAL
+            || self.mode == Modes::MATH
+                && self.env.nest().is_some_and(|n| n.code == Some(group::MATH_SHIFT) && n.mode == Modes::HORIZONTAL)
     }
 
     /// tex.web §§ 655, 796, 889: `what` leaves the line or the cell it is in and follows it on the outer list.
@@ -93,7 +149,14 @@ impl Machine<'_> {
         }
         let fresh = self.page_empty();
         if matches!(item, Item::Glue(_, Some(g)) if infinite_shrink(&g)) {
-            self.count_shrink(1);
+            self.count_shrink(Shrinks::ONE);
+            // § 1000: an empty page drops it, that above an alignment's first row too.
+            let led = self.env.list_code() == Some(group::NO_ALIGN)
+                && self.page_empty()
+                && self.natural.is_some_and(|n| !n.first.is_held());
+            if self.mode.within(Modes::ANY_VERTICAL) && !(self.mode == Modes::VERTICAL && fresh) {
+                self.take_shrinks(if led { Shrinks::ONE.perhaps() } else { Shrinks::ONE });
+            }
         }
         // Glue or a kern after a paragraph on the page's list: marks and writes may come between.
         if self.mode.meets(Modes::ANY_VERTICAL) && matches!(item, Item::Glue(..) | Item::Kern(_)) {
@@ -116,10 +179,6 @@ impl Machine<'_> {
         if self.mode.meets(Modes::VERTICAL) {
             self.page_so_far_moved(false);
             self.contribute(&item);
-            // § 1004: waits for the page builder, which drops it on an empty page.
-            if matches!(item, Item::Glue(_, Some(g)) if infinite_shrink(&g)) && self.mode == Modes::VERTICAL && !fresh {
-                self.page_shrinks(1);
-            }
             *self.main_tail = match (self.mode == Modes::VERTICAL, &item) {
                 (false, _) | (_, Item::Unknown | Item::Glue(_, None)) => Last::UNKNOWN,
                 (_, Item::Glue(w, spec)) => Last::Glue(*w, *spec, false),
@@ -383,12 +442,11 @@ impl Machine<'_> {
                 // unless `\prevdepth` is `ignore_depth` or less.
                 if let (false, Some(d)) = (horizontal, n.above()) {
                     let spec = self.interline_spec(d, dims[1]);
-                    if self.mode == Modes::VERTICAL
-                        && !fresh
-                        && d.lo > crate::engine::builtins::IGNORE_DEPTH
-                        && spec.is_some_and(|g| infinite_shrink(&GlueHull::exact(&g)))
-                    {
-                        self.page_shrinks(1);
+                    let shrinks = self.interline_shrinks(Some(d), dims[1]);
+                    if self.mode != Modes::VERTICAL {
+                        n.shrinks[0] = n.shrinks[0].and(shrinks);
+                    } else if !fresh {
+                        self.take_shrinks(shrinks);
                     }
                     n.push_interline(dims[1], spec, skips);
                 }
@@ -465,6 +523,37 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web § 1110: the glue of infinite shrink in an opened box, `shrinks` of its list, goes onto the list its own
+    /// does. An empty page drops what stands above the first box (§ 1000).
+    pub(super) fn unpackage_shrinks(
+        &mut self,
+        state: BoxState,
+        shrinks: [Shrinks; 2],
+        list: Option<&crate::engine::linebreak::VList>,
+    ) {
+        use crate::engine::linebreak::Kp;
+        match state {
+            BoxState::HBox if self.list_kind() == Some(true) => {
+                self.count_shrink(shrinks[1]);
+                if let Some(n) = &mut *self.natural {
+                    n.shrinks[0] = n.shrinks[0].and(shrinks[0]);
+                }
+            }
+            BoxState::VBox if self.mode.within(Modes::ANY_VERTICAL) => {
+                let kept = match list.filter(|_| shrinks[0] != Shrinks::default()) {
+                    _ if self.mode != Modes::VERTICAL || !self.page_empty() => shrinks[0],
+                    Some((items, _)) => {
+                        let first = items.iter().position(|k| matches!(k, Kp::Box { .. })).unwrap_or(items.len());
+                        Shrinks::on(&items[first..])
+                    }
+                    None => shrinks[0].perhaps(),
+                };
+                self.take_shrinks(kept);
+            }
+            _ => {}
+        }
+    }
+
     /// tex.web § 1110 `unpackage`: the box's list goes onto the current one. `hpack` (§ 649)
     /// takes the largest height and depth, `vpack` (§ 668) the largest width. The sum along is
     /// followed only for a naturally packed hbox of boxes and rules, recorded as its `first`
@@ -495,14 +584,6 @@ impl Machine<'_> {
         list: Option<crate::engine::linebreak::VList>,
     ) {
         crate::analysis::observe::box_break(self);
-        // tex.web §§ 1000, 1004: a vbox's glue waits for the page builder, which drops it above the page's first box.
-        if let (BoxState::VBox, true, Some((list, _))) = (state, self.mode == Modes::VERTICAL, &list) {
-            use crate::engine::linebreak::Kp;
-            let top = self.page_empty().then(|| list.iter().position(|k| matches!(k, Kp::Box { .. })));
-            let kept = &list[top.map_or(0, |first| first.unwrap_or(list.len()))..];
-            let shrinks = |k: &&Kp| matches!(k, Kp::Glue { sh, sho, .. } if *sho > 0 && *sh != 0);
-            self.page_shrinks(kept.iter().filter(shrinks).count());
-        }
         match (state, self.list_kind()) {
             (BoxState::HBox, Some(true)) if let Some((along, k)) = first.zip(solid) => {
                 if k == 0 {

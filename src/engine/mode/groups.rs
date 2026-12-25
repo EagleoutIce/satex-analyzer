@@ -456,6 +456,7 @@ impl Machine<'_> {
             if kind == BoxState::VBox {
                 self.set_box_breaks(register, &n.list_breaks(false));
             }
+            self.set_box_shrinks(register, n.shrinks);
             // What `\vsplit` splits (§ 977): the recorded list, where it
             // sums to the list's natural size.
             if kind == BoxState::VBox
@@ -527,6 +528,9 @@ impl Machine<'_> {
             {
                 outer.tail[0] = outer.tail[0].followed_by(n.para.moved);
             }
+            if nest.code == Some(group::ADJUSTED_HBOX) {
+                self.take_shrinks(n.shrinks[0]);
+            }
             // § 1076: `\vadjust` material in it follows it on the list.
             if nest.code == Some(group::ADJUSTED_HBOX) && n.para.lost && self.list_kind() != Some(true) {
                 self.append_item(Item::Unknown);
@@ -571,6 +575,7 @@ impl Machine<'_> {
                 && let Some(n) = &mut *self.natural
             {
                 n.wide = n.wide.max(natural.map_or(Dim::ANY, |m| m.wide.at_least_zero()));
+                n.shrinks[0] = n.shrinks[0].and(natural.map_or(Shrinks::default(), |m| m.shrinks[0]));
                 // § 889: after its line, with no interline glue, the line's depth is kept for the next; the
                 // paragraph grows by the material's size, and its depth may be the list's.
                 if self.mode == Modes::HORIZONTAL {
@@ -678,6 +683,7 @@ impl Machine<'_> {
             if nest.code == Some(group::ALIGN) {
                 self.place_chars(vec![(nest.from, now)], inside);
                 self.rows_appended(material & BOXED != 0);
+                self.shrinks_reach_page();
                 if nest.mode.meets(Modes::ANY_VERTICAL) {
                     self.block_ended();
                 }

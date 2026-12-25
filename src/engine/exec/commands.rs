@@ -17,14 +17,8 @@ impl Machine<'_> {
         let unlist = matches!(p, Primitive::Typeset(crate::engine::builtins::Typeset::Plain));
         let taken = unlist && self.page_took_all();
         // § 1105: `\unskip` takes waiting glue back before the page builder sees it (§ 1004).
-        if unlist
-            && let crate::engine::mode::Last::Glue(_, Some(g), _) = *self.main_tail
-            && self.mode == crate::engine::mode::Modes::VERTICAL
-            && crate::engine::mode::infinite_shrink(&g)
-            && self.name(self.env.identity(by)) == "unskip"
-            && let Some(n @ 1..) = self.fixed_engine_int("page.shrink")
-        {
-            self.set_engine("page.shrink", Value::Int(n - 1), true);
+        if unlist && self.mode == crate::engine::mode::Modes::VERTICAL && self.name(self.env.identity(by)) == "unskip" {
+            self.uncount_shrink("page.shrink", *self.main_tail);
         }
         self.forget_main_tail(p);
         self.align_peek(p, by);

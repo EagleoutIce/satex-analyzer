@@ -976,11 +976,96 @@ fn a_skipped_name_of_any_meaning_is_a_row() {
     let said = rows(r"\iffalse\x a\fi\iffalse\x b\fi");
     assert!(said.len() == 1 && said[0].contains(r"\x"), "{said:?}");
     assert_eq!(rows(r"\iffalse\y\relax a\fi"), Vec::<String>::new(), "known names");
+    // The name stands in one of two texts: with `\iftrue` in the first the last `\fi` ends the skip.
+    let held = rows(
+        r"\def\a{\x a}\def\b{b}\ifnum\n=0 \let\q\a\else\let\q\b\fi\def\s#1{\iffalse#1\fi}\expandafter\s\expandafter{\q}\fi",
+    );
+    assert!(held.iter().any(|m| m.contains(r"\x")), "a text of several: {held:?}");
     let text = crate::support::diagnosed(
         &analyze_plain(&format!(r"{ASKED}\def\skip#1{{\iffalse#1\fi}}\expandafter\skip\expandafter{{\u}}")),
         "unknown-kind",
     );
     assert_eq!(text.len(), 1, "unknown text: {text:?}");
+}
+
+/// Intuition: an ε-TeX expression takes a `\relax` behind it (etex.ch `scan_expr`). Behind text that may be empty or go
+/// on the expression, that `\relax` goes or stays with the text.
+/// Fault pinned: the expression ended at the text, and the `\relax` stayed on every path. ε-TeX, pdfTeX, LuaTeX and
+/// XeTeX print these for `\u` empty, `+2` (`+2sp`) and `z`.
+#[test]
+fn an_expression_takes_the_relax_behind_text_that_may_be_empty() {
+    let rows: [(&str, String, &[&str]); 5] = [
+        ("integer", r"\edef\R{\number\numexpr1\u\relax}".into(), &["1", "3", r"1z\relax"]),
+        ("dimension", r"\edef\R{\number\dimexpr1sp\u\relax}".into(), &["1", "3", r"1z\relax"]),
+        ("glue", r"\edef\R{\number\glueexpr1sp\u\relax}".into(), &["1", "3", r"1z\relax"]),
+        ("in parentheses", r"\edef\R{\number\numexpr(1\u)*2\relax}".into(), &["2", "6"]),
+        ("a digit behind", r"\edef\R{\number\numexpr1\u2\relax}".into(), &["12", "23"]),
+    ];
+    texts_stay_possible(ASKED, &rows);
+}
+
+/// Intuition: `\advance` does not check a sum of dimensions (tex.web § 1238), so a register holds up to twice `\maxdimen`
+/// and more. Reading it as a dimension gives `\maxdimen` for each such sum, a negative one too (§ 460).
+/// Fault pinned: an unknown dimension was held to `\maxdimen` everywhere, so what only a larger one does was ruled out.
+/// `\u` is 1pt, 16383pt or -16383pt in pdfTeX and LuaTeX.
+#[test]
+fn an_unknown_dimension_may_be_past_maxdimen() {
+    let sum = |rest: &str| format!(r"\dimen0=\u\relax\advance\dimen0 by\dimen0 \edef\R{{{rest}}}");
+    let rows: [(&str, String, &[&str]); 5] = [
+        ("read as a number", sum(r"\ifnum\dimen0>1073741823 p\else w\fi"), &["p", "w"]),
+        ("against itself", sum(r"\ifnum\dimen0=\dimexpr\dimen0\relax e\else n\fi"), &["e", "n"]),
+        ("below zero and read as the largest", sum(r"\ifdim\dimen0=\maxdimen\ifnum\dimen0<0 m\fi\fi"), &["m", ""]),
+        ("its sign", sum(r"\ifdim\dimen0>0pt +\else -\fi"), &["+", "-"]),
+        ("a register not pinned", r"\count1=\pdfuniformdeviate 2 \dimen0=\maxdimen\dimen1=\maxdimen\advance\dimen\count1 by\maxdimen\edef\R{\ifnum\dimen0>1073741823 p\else w\fi}".into(), &["p", "w"]),
+    ];
+    texts_stay_possible(ASKED, &rows);
+    assert!(!may_be(ASKED, &sum(r"\ifdim\dimen0>0pt \ifdim\dimen0<0pt b\fi\fi"), "b"), "above and below zero");
+}
+
+/// Intuition: an action or destination without its type ends pdfTeX's run (pdftex.web `scan_action`), and the document
+/// has no PDF. Fault pinned: satex read on without a word. The texts are pdfTeX's.
+#[test]
+fn a_pdf_command_without_its_type_ends_the_run() {
+    let rows = [
+        (r"\pdfoutline{X}", "action type missing"),
+        (r"\pdfoutline goto {X}{T}", "identifier type missing"),
+        (r"\pdfoutline goto num 0{T}", "num identifier must be positive"),
+        (r"\pdfoutline goto page 0{/Fit}{T}", "page number must be positive"),
+        (r"\pdfoutline goto file{f} num 3{T}", "`goto' option cannot be used with both `file' and `num'"),
+        (r"\pdfoutline goto name{a} newwindow{T}", "must be used with `goto' and `file' option"),
+        (r"\pdfoutline goto file{f} name{a} newwindow{T}", ""),
+        (r"\pdfoutline goto struct {s} name{a}{T}", "identifier type missing"),
+        (r"\pdfoutline goto file{f} struct{s} name{a}{T}", ""),
+        (r"\pdfoutline thread {T}", "identifier type missing"),
+        (r"\pdfoutline thread page 1{/Fit}{T}", "only GoTo action can be used with `page'"),
+        (r"\pdfoutline thread struct name{a} name{a}{T}", "only GoTo action can be used with `struct'"),
+        (r"\pdfoutline thread name{a}{T}", ""),
+        (r"\pdfoutline attr{/C} GoTo NAME{a} count 0{T}", ""),
+        (r"\pdfoutline user{/S /URI}{T}", ""),
+        (r"\hbox{\pdfstartlink attr{x} {T}}", "action type missing"),
+        (r"\pdfdest {X}", "identifier type missing"),
+        (r"\pdfdest name{a}{T}", "destination type missing"),
+        (r"\pdfdest struct 0 name{a} fit", "struct identifier must be positive"),
+        (r"\pdfdest name{a} fitr", ""),
+        (r"\vbox{\pdfthread {T}}", "identifier type missing"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(source, fault)| {
+            let analysis = analyze_plain(&format!(r"\pdfoutput=1 {source}\def\On{{}}"));
+            let said: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.message.contains("(ext1)")).collect();
+            let right = match fault.is_empty() {
+                true => said.is_empty(),
+                false => said.len() == 1 && said[0].message.contains(fault),
+            };
+            let on = crate::support::maybe_defined(&analysis, "On");
+            (!right || on != fault.is_empty()).then(|| format!("goes on: {on}, says {said:?}"))
+        },
+    );
+    // Text that may hold the type leaves both open.
+    let asked = analyze_plain(&format!(r"{ASKED}\pdfoutput=1 \pdfoutline \u{{T}}\def\On{{}}"));
+    assert!(crate::support::maybe_defined(&asked, "On"), "an unknown action may be one");
 }
 
 /// Intuition: in an `\edef` a name of several meanings may take what stands behind it: arguments, or the token after
@@ -2126,17 +2211,22 @@ const OPEN_RULES: &[Rule] = &[
 /// once. Each row is a corner satex had wrong, stated as sure, beside the plain case it must keep.
 #[test]
 fn single_engine_rules() {
-    let bodies = |s: &str| s.split_whitespace().collect::<String>();
     crate::support::table(
         RULES,
         |r| r.0,
         |rule| {
             let analysis = run_rule(rule, "")?;
+            let bodies = |s: &str| s.split_whitespace().collect::<String>();
             let (got, expected) = (bodies(&crate::support::last_body(&analysis, "R")), bodies(rule.3));
             let certain = crate::support::last_definition(&analysis, "R").is_some_and(|d| d.certain);
             (got != expected || !certain).then(|| format!("{:?}: {got:?}, expected {expected:?}", rule.1))
         },
     );
+}
+
+/// [`single_engine_rules`] where satex may leave the value open: the engine's is among what it holds possible.
+#[test]
+fn single_engine_rules_left_open() {
     crate::support::table(
         OPEN_RULES,
         |r| r.0,

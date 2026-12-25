@@ -720,7 +720,7 @@ impl<'a> Machine<'a> {
                 at += 1;
                 None
             }
-            _ => digits(&mut at).and_then(|n| crate::engine::tex::char_of(n.into())),
+            _ => digits(&mut at).and_then(|n| crate::engine::tex::char_of(n)),
         };
         spaces(&mut at);
         if matches!(toks.get(at), Some(Tok::Chr('=', Catcode::Other))) {
@@ -741,11 +741,11 @@ impl<'a> Machine<'a> {
             || m.replacement_text.iter().any(calls)
     }
 
-    /// How many tokens of `text` stand before the `\fi` of the conditional it stands in.
+    /// How many tokens of `text` stand before the `\fi` of the conditional it stands in, `None` where that is open.
     fn arm_end(&self, text: &[Token]) -> Option<usize> {
         let mut depth = 0usize;
         for (n, &t) in text.iter().enumerate() {
-            match self.cond_prim(t) {
+            match self.sure_prim(t)? {
                 Some(Primitive::If(_)) => depth += 1,
                 Some(Primitive::Fi) if depth == 0 => return Some(n),
                 Some(Primitive::Fi) => depth -= 1,

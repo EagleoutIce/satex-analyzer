@@ -165,6 +165,12 @@ impl Machine<'_> {
                 (skip, parskip.map_or(Last::UNKNOWN, glue))
             }
         };
+        let skipped = match below {
+            Last::Empty => Shrinks::default(),
+            _ if on_page => Shrinks::default(),
+            Last::Unknown(_) => Shrinks::of(parskip).perhaps(),
+            _ => Shrinks::of(parskip),
+        };
         // § 1000: an empty page discards the glue above its first line,
         // which takes `\topskip` (§ 1001).
         let top = (on_page && self.page_empty()).then(|| self.topskip());
@@ -203,6 +209,7 @@ impl Machine<'_> {
             solid: 0,
             line: None,
             forced: outer.forced,
+            shrinks: [outer.shrinks[0].and(skipped), Shrinks::default()],
             math_prev: None,
             math_class: None,
             math_pending: None,
@@ -428,6 +435,32 @@ impl Machine<'_> {
         (!skips.baseline.is_any() && !skips.line.is_any() && !skips.limit.is_any()).then_some(skips)
     }
 
+    /// tex.web § 888: the interline glue of infinite shrink above the lines `n` holds past those of `before`. It is read
+    /// where the paragraph ends: that above lines a forced break set earlier may have been another.
+    pub(super) fn line_shrinks(&mut self, before: &Natural, n: &Natural) -> Shrinks {
+        let kinds = ["baselineskip", "lineskip"].map(|g| Shrinks::of(self.glue_parameter(g)));
+        if kinds == [Shrinks::default(); 2] {
+            return Shrinks::default();
+        }
+        let (had, has) = (before.para.lines, n.para.lines);
+        let added = (has.0.saturating_sub(had.0), has.1.saturating_sub(had.1));
+        let set = &self.scratch.lines;
+        let lines: Option<Vec<[Dim; 2]>> = if !set.is_empty() && added == (set.len() as u32, set.len() as u32) {
+            Some(set.iter().map(|l| [Dim::exact(l.0), Dim::exact(l.1)]).collect())
+        } else {
+            let one = [before.height.at_least_zero(), before.depth.at_least_zero()];
+            (added == (1, 1)).then(|| vec![one])
+        };
+        let mut found = Shrinks::count(had.1 as usize).perhaps();
+        let Some(lines) = lines else { return found.and(Shrinks::count(added.1 as usize).perhaps()) };
+        let mut above = before.above();
+        for [h, d] in lines {
+            found = found.and(self.interline_shrinks(above, h));
+            above = Some(d);
+        }
+        found
+    }
+
     /// § 679: the interline glue above a box of height `h` after depth `d`.
     pub(super) fn interline_spec(&mut self, d: Dim, h: Dim) -> Option<crate::engine::value::Glue> {
         let (d, h, limit) = (d.known()?, h.known()?, self.dimen_parameter("lineskiplimit").known()?);
@@ -471,11 +504,7 @@ impl Machine<'_> {
         use std::hash::{Hash, Hasher};
         // § 826, once per paragraph, after § 816 dropped a last glue.
         if last {
-            let dropped = match n.tail[0] {
-                Last::Glue(_, Some(g), _) => i64::from(super::lists::infinite_shrink(&g)),
-                last => i64::from(matches!(last, Last::Unknown(_))),
-            };
-            self.found_shrink("par.shrink", dropped, "in a paragraph");
+            self.found_shrink("par.shrink", n.tail[0], "in a paragraph");
         }
         let width = self.line_width();
         let left = self.glue_natural("leftskip");
@@ -930,6 +959,8 @@ impl Machine<'_> {
         let before = n;
         if n.tail[0] != Last::Empty {
             self.set_line(&mut n, true);
+            let lines = self.line_shrinks(&before, &n);
+            n.shrinks[0] = n.shrinks[0].and(if prior { lines.perhaps() } else { lines });
             self.block_ended();
             self.par_kept = true;
         }
@@ -999,6 +1030,7 @@ impl Machine<'_> {
             capped: n.capped,
             tail,
             boxes: n.boxes,
+            shrinks: [n.shrinks[0], Shrinks::default()],
             prev_depth: n.prev_depth,
             ..Natural::default()
         };
@@ -1022,6 +1054,7 @@ impl Machine<'_> {
         if only && to == Modes::VERTICAL {
             *self.main_depth = after.depth;
         }
+        self.shrinks_reach_page();
         // tex.web § 889: `\vadjust` material follows the lines on the
         // vertical list, so its forced breaks (a float's) reach the page
         // builder there: read as the commands that put them.

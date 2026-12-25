@@ -299,6 +299,8 @@ impl Machine<'_> {
                 _ => Value::OneOf(members.into_iter().map(|n| Value::from_num(quantity, Num::exact(n))).collect()),
             },
             (Some(num), _) => Value::with_form(quantity, num, form),
+            // The scan kept it within `\maxdimen` (tex.web § 460).
+            (None, _) if dimen => Value::interval(quantity, Num::full(true)),
             (None, _) => Value::Unknown,
         }
     }

@@ -102,6 +102,8 @@ impl Machine<'_> {
         let before = n;
         if n.tail[0] != Last::Empty {
             self.set_line(&mut n, true);
+            let lines = self.line_shrinks(&before, &n);
+            n.shrinks[0] = n.shrinks[0].and(if n.prior { lines.perhaps() } else { lines });
             let lined = self.line_shape()[1];
             n.wide = if n.prior { n.wide.join(lined) } else { n.wide.max(lined) };
             // A list that may hold nothing may make no line.
@@ -135,6 +137,7 @@ impl Machine<'_> {
             tail: [Last::Empty; TAIL],
             space_factor: Some(1000),
             forced: n.forced,
+            shrinks: [n.shrinks[0], Shrinks::default()],
             para,
             prev_depth: n.prev_depth,
             ..Natural::default()
@@ -192,15 +195,24 @@ impl Machine<'_> {
             return n;
         };
         n.first.take(Dim::exact(0));
+        // The glue of infinite shrink around it (§ 1203); that above an equation number on the left is the long one.
+        let [long, short, long_below, short_below] =
+            ["abovedisplayskip", "abovedisplayshortskip", "belowdisplayskip", "belowdisplayshortskip"]
+                .map(|g| Shrinks::of(self.glue_parameter(g)));
+        let shrinks = if left { [long, long_below] } else { [long.join(short), long_below.join(short_below)] };
         let mut joined: Option<Natural> = None;
         for way in ways {
             let mut m = n;
             let last = way.len() - 1;
             for (k, item) in way.into_iter().enumerate() {
                 match item {
-                    Some([h, d]) => m.stack_lines((0, 0), h, d, skips),
+                    Some([h, d]) => {
+                        m.shrinks[0] = m.shrinks[0].and(self.interline_shrinks(m.above(), h));
+                        m.stack_lines((0, 0), h, d, skips)
+                    }
                     None => {
                         let g = if k == 0 { g1 } else { g2 };
+                        m.shrinks[0] = m.shrinks[0].and(shrinks[usize::from(k > 0)]);
                         m.para.along = m.para.along.extended_by(m.para.depth).extended_by(g);
                         m.para.depth = Dim::exact(0);
                     }

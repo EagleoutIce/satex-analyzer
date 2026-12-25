@@ -436,7 +436,7 @@ impl Machine<'_> {
                 if matches!(level, Some(RegKind::Dimen | RegKind::Skip | RegKind::MuSkip)) =>
             {
                 let unit = if level == Some(RegKind::MuSkip) { "mu" } else { "pt" };
-                let num = if level == Some(RegKind::Dimen) { self.abs.take() } else { width };
+                let num = if level == Some(RegKind::Dimen) { self.dimen_part(sym, span) } else { width };
                 let mut tokens = self.printed_dimen(num, span);
                 tokens.extend(self.text_tokens(unit, span));
                 if level != Some(RegKind::Dimen) && parts != (false, false) {
@@ -491,7 +491,7 @@ impl Machine<'_> {
     /// straddling zero reaches below `-1` ([`Machine::digit_arms`]' `-` arm spells `-0`).
     /// tex.web § 1045: the next non-blank token after expansion is read as a command.
     pub(crate) fn ignore_spaces(&mut self) {
-        while let Some(token) = self.next_x_token() {
+        while let Some(token) = self.next_x_command() {
             if !matches!(self.category_of(token), Some(Catcode::Space)) {
                 // tex.web § 1045 reads on with the token as read: a `\\noexpand`ed one stays `\\relax`.
                 if self.read_noexpanded(token) {
@@ -504,9 +504,24 @@ impl Machine<'_> {
         }
     }
 
+    /// The interval of the dimension just read. One of several apart, as a sign test leaves an unknown one (a sum past
+    /// `-\maxdimen` reads as `\maxdimen`, tex.web § 460), is printed on a path of its own: a later test then narrows it.
+    fn dimen_part(&mut self, by: Sym, span: Span) -> Option<Num> {
+        let (num, from) = (self.abs.take(), self.abs_from);
+        let parts = from.filter(|f| f.2 == 0).and_then(|(sym, ..)| self.env.slot(sym)?.value.member_nums());
+        let Some(parts) = parts.filter(|parts| parts.iter().any(|p| p.lo < p.hi)) else { return num };
+        let mut part = num;
+        self.split(by, span, parts.len(), |m, arm| {
+            part = Some(parts[arm]);
+            m.refine_from(from, parts[arm]);
+            true
+        });
+        part
+    }
+
     pub(crate) fn printed_dimen(&mut self, num: Option<Num>, span: Span) -> Vec<Token> {
         let unit = crate::engine::value::UNIT;
-        let n = num.unwrap_or(Num::range(-crate::engine::value::MAX_DIMEN, crate::engine::value::MAX_DIMEN));
+        let n = num.unwrap_or(Num::full(false));
         let mut tokens = match n.hi < 0 {
             true => {
                 let mut t = self.text_tokens("-", span);

@@ -767,7 +767,8 @@ impl<'a> Machine<'a> {
         let Some(at) = at else { return out };
         let tail = out.split_off(at.min(out.len()));
         // A group or conditional the text between the ends opens or closes is open on TeX's path or not from here on.
-        self.read_outside |= !self.whole(&[&tail[..], after].concat());
+        let between = [&tail[..], after].concat();
+        self.read_outside |= !self.whole(&between) || between.iter().any(|&t| self.sure_prim(t).is_none());
         self.may_run_rest(&tail, after, span);
         if !tail.is_empty() {
             out.push(self.unknown_text(Unk::Of(&[&tail, &[]]), span));

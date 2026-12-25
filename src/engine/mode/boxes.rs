@@ -324,10 +324,16 @@ impl Machine<'_> {
             // § 1010: what TeX's own break of the list leaves waits for the next page. Less room leaves no less.
             let list = natural.and_then(|n| n.para.items).map(|id| self.kp_list(id));
             let parts = (list.zip(room.known()).zip(self.dimen_parameter("splitmaxdepth").known()))
-                .map(|((l, h), d)| crate::engine::linebreak::vsplit_list(&l, h, d, Default::default()).0);
-            if let (Some(n @ 0..), true) =
-                (self.fixed_engine_int("page.insert.class"), sum == size && size.lo > room.hi)
-                && parts.is_some_and(|[_, rest, _]| !rest.is_empty())
+                .map(|((l, h), d)| crate::engine::linebreak::vsplit_list(&l, h, d, Default::default()));
+            // § 976, of the split that may be.
+            let met = match &parts {
+                Some((_, met)) => Shrinks::count(*met),
+                None => natural.map_or(Shrinks::default(), |n| n.shrinks[0].perhaps()),
+            };
+            let sure = sum == size && size.lo > room.hi;
+            self.shrinks_error(if sure { met } else { met.perhaps() }, "in box being split");
+            if let (Some(n @ 0..), true) = (self.fixed_engine_int("page.insert.class"), sure)
+                && parts.is_some_and(|([_, rest, _], _)| !rest.is_empty())
             {
                 self.set_engine(&format!("page.insert.{n}"), Value::Int(3), true);
             }
@@ -603,18 +609,24 @@ impl Machine<'_> {
         }
     }
 
-    /// TeX meets the glue of infinite shrink that `key` counts, all but `dropped` of it: an error, only a possible one
-    /// where a join left the count open.
-    pub(super) fn found_shrink(&mut self, key: &'static str, dropped: i64, place: &str) {
-        let severity = match self.fixed_engine_int(key) {
-            Some(0) => return,
-            Some(n) if n > dropped => Severity::Warning,
-            Some(_) => return self.set_engine(key, Value::Int(0), true),
-            None => Severity::Imprecision,
+    /// TeX meets the glue of infinite shrink that waits under `key`, all but `dropped` if that is one: an error, only a
+    /// possible one where the count is open.
+    pub(super) fn found_shrink(&mut self, key: &'static str, dropped: Last, place: &str) {
+        let waiting = self.shrinks_waiting(key);
+        if waiting != Shrinks::default() {
+            self.set_engine(key, Value::Int(0), true);
+            self.shrinks_error(waiting.without(dropped), place);
+        }
+    }
+
+    pub(super) fn shrinks_error(&mut self, met: Shrinks, place: &str) {
+        let severity = match met {
+            Shrinks { hi: 0, .. } => return,
+            Shrinks { lo: 0, .. } => Severity::Imprecision,
+            _ => Severity::Warning,
         };
         let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
         self.diagnose(severity, "infinite-shrinkage", at, format!("Infinite glue shrinkage found {place}"));
-        self.set_engine(key, Value::Int(0), true);
     }
 
     /// tex.web §§ 994, 1056: a rule on the main vertical list waits on the
@@ -623,7 +635,7 @@ impl Machine<'_> {
     /// page frozen.
     pub(crate) fn take_contributions(&mut self) {
         // § 1004
-        self.found_shrink("page.shrink", 0, "on current page");
+        self.found_shrink("page.shrink", Last::Empty, "on current page");
         let rule = self.fixed_engine_int("page.rule");
         if rule != Some(0) {
             self.touch_page(rule.is_some());

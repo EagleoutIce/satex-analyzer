@@ -211,23 +211,31 @@ impl Machine<'_> {
         // each arm keeps each member's part that still satisfies the
         // test, not just the hull's (the set lift narrows too).
         let members = self.members_of(sym, exact.as_deref(), num);
+        let within = |n: &Num| Num::full(true).meet(n) == Some(*n);
+        // A scan read a dimension that may lie past `\maxdimen`: what it holds is more than what was read.
+        let held = (quantity == Quantity::Dimen && within(&num))
+            .then(|| self.env.slot(sym))
+            .flatten()
+            .map(|b| b.value.member_nums().unwrap_or_else(|| vec![b.value.num().map_or(Num::full(false), |(_, n)| n)]))
+            .filter(|held| !held.iter().all(within));
+        let one_of = |parts: Vec<Num>| match parts.len() {
+            0 | 1 => parts.first().map(|n| Value::from_num(quantity, *n)),
+            _ => Some(Value::OneOf(parts.into_iter().map(|n| Value::from_num(quantity, n)).collect())),
+        };
         let arm = |holds: bool| {
             let holds = holds != negate;
             let bound = if holds { bound.0 } else { bound.1 };
             if let Some(members) = &members {
-                let kept: Vec<Value> = members
-                    .iter()
-                    .filter_map(|m| m.narrow(relation, bound, holds))
-                    .map(|n| Value::from_num(quantity, n))
-                    .collect();
+                let kept: Vec<Num> = members.iter().filter_map(|m| m.narrow(relation, bound, holds)).collect();
                 if !kept.is_empty() {
-                    return match kept.len() {
-                        1 => kept.into_iter().next(),
-                        _ => Some(Value::OneOf(kept.into())),
-                    };
+                    return one_of(kept);
                 }
             }
-            num.narrow(relation, bound, holds).map(|n| Value::from_num(quantity, n))
+            let left = num.narrow(relation, bound, holds)?;
+            match &held {
+                Some(held) => one_of(super::read_as(held, left)),
+                None => Some(Value::from_num(quantity, left)),
+            }
         };
         (sym, arm(true), arm(false))
     }
@@ -667,7 +675,7 @@ impl Machine<'_> {
     /// How many `\or`s the `\ifcase` about to be read has at its own level
     /// (tex.web § 509), read without expansion and given back: a file's text as text, since an arm
     /// may change how it reads. The selector's test may have left conditionals open above `base`.
-    /// `None` when a name of unknown meaning may be a conditional, or no `\fi` is found.
+    /// `None` when a name may be a conditional or none ([`Machine::sure_prim`]), or no `\fi` is found.
     pub(super) fn case_arms(&mut self, base: usize) -> Option<usize> {
         let (mut read, mut mark) = (Vec::new(), None);
         let (mut nesting, mut ors) = (crate::analysis::machine::CondDepth(self.conds.len().saturating_sub(base)), 0);
@@ -678,14 +686,11 @@ impl Machine<'_> {
             mark = mark.or_else(|| self.source_mark(read.len()));
             let Some(t) = self.next_token() else { break false };
             read.push(t);
-            let Some(sym) = t.cs().or_else(|| self.active_cs(t)) else { continue };
-            match self.env.meaning(sym) {
-                Meaning::Unknown => break false,
-                m => match nesting.feed(m.prim()) {
-                    Some(Primitive::Fi) => break true,
-                    Some(Primitive::Or) => ors += 1,
-                    _ => {}
-                },
+            match self.sure_prim(t).map(|prim| nesting.feed(prim)) {
+                None => break false,
+                Some(Some(Primitive::Fi)) => break true,
+                Some(Some(Primitive::Or)) => ors += 1,
+                Some(_) => {}
             }
         };
         self.give_back(&mut read, 0, mark.as_ref());
@@ -713,21 +718,14 @@ impl Machine<'_> {
             let Some(t) = self.next_token() else { break false };
             read.push(t);
             let arm = arms.last_mut().expect("one arm");
-            let sym = match t.tok {
-                Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space) => {
-                    if let Some(text) = arm {
-                        text.push(t);
-                    }
-                    continue;
+            if let Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space) = t.tok {
+                if let Some(text) = arm {
+                    text.push(t);
                 }
-                Tok::Cs(sym) => Some(sym),
-                _ => self.active_cs(t),
-            };
-            let meaning = sym.map_or(Meaning::Unknown, |sym| self.env.meaning(sym));
-            if sym.is_some() && matches!(meaning, Meaning::Unknown) {
-                break false;
+                continue;
             }
-            match nesting.feed(meaning.prim()) {
+            let Some(prim) = self.sure_prim(t) else { break false };
+            match nesting.feed(prim) {
                 Some(Primitive::Fi) => break true,
                 Some(Primitive::Or) if other.is_none() => arms.push(Some(Vec::new())),
                 Some(Primitive::Else) if other.is_none() => {
@@ -1028,7 +1026,7 @@ impl Machine<'_> {
             return Some(read);
         }
         let next = get(read)?;
-        (self.cond_prim(next) == Some(Primitive::Fi)).then_some(read)
+        (self.sure_prim(next) == Some(Some(Primitive::Fi))).then_some(read)
     }
 
     pub(super) fn is_expandafter(&self, t: Token) -> bool {
@@ -1044,11 +1042,12 @@ impl Machine<'_> {
         let (mut conds, mut braces) = (crate::analysis::machine::CondDepth::default(), 0i64);
         for &t in text {
             let whole = match self.one_of_nested(t) {
-                Nested::No | Nested::Again => true,
+                Nested::Again => true,
                 Nested::Deep => false,
                 Nested::Open(inner) => inner.texts.iter().all(|m| self.balanced(m)),
+                Nested::No => self.sure_prim(t).is_some_and(|prim| conds.feed(prim).is_none()),
             };
-            if !whole || conds.feed(self.cond_prim(t)).is_some() {
+            if !whole {
                 return false;
             }
             braces += i64::from(t.is_cat(Catcode::Begin)) - i64::from(t.is_cat(Catcode::End));

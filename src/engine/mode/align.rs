@@ -62,8 +62,9 @@ impl Machine<'_> {
                 let row = n
                     .and_then(|k| Row::of(&self.box_fact(k, "row")))
                     .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
-                let forced = self.box_breaks(n);
+                let (forced, shrinks) = (self.box_breaks(n), self.box_shrinks(n));
                 let state = self.fetch_box(n, take);
+                self.unpackage_shrinks(state, shrinks, list.as_ref());
                 // A vbox's forced breaks come along onto a vertical list.
                 if state != BoxState::Void && !calm && self.list_kind() != Some(true) {
                     *self.material |= BREAKS;
@@ -361,7 +362,9 @@ impl Machine<'_> {
 
     /// tex.web § 645 `scan_spec`: `to` or `spread` and a dimension, or neither.
     pub(super) fn scan_spec(&mut self) -> Packing {
-        let dimen = |m: &mut Self| m.scan_dimen().map_or(Dim::ANY, Dim::exact);
+        // § 460
+        let most = crate::engine::value::MAX_DIMEN;
+        let dimen = |m: &mut Self| m.scan_dimen().map_or(Dim::range(-most, most), Dim::exact);
         if self.scan_keyword("to") {
             Packing::To(dimen(self))
         } else if self.scan_keyword("spread") {
@@ -1142,7 +1145,12 @@ impl Machine<'_> {
                     (moved, _) => Last::Other.followed_by(Last::of_moved(moved)),
                 };
                 let spec = nest.natural.and_then(|n| n.above()).and_then(|above| self.interline_spec(above, h));
+                let above = nest.natural.and_then(|n| n.above());
+                let shrinks = self.interline_shrinks(above, h);
                 if let Some(n) = &mut nest.natural {
+                    // § 796
+                    let cells = self.natural.map_or(Shrinks::default(), |n| n.shrinks[0]);
+                    n.shrinks[0] = n.shrinks[0].and(shrinks).and(cells);
                     n.push_interline(h, spec, skips);
                     n.boxed(false, [None, Some(h), Some(d)], skips);
                     // A later row may widen the columns of those before.
@@ -1413,7 +1421,13 @@ impl Machine<'_> {
                                     }
                                     None => {
                                         let (held, boxes) = (n.held.saturating_sub(1), n.boxes.saturating_sub(1));
-                                        *n = Natural { held, boxes, forced: n.forced, ..Natural::any() }
+                                        *n = Natural {
+                                            held,
+                                            boxes,
+                                            forced: n.forced,
+                                            shrinks: n.shrinks,
+                                            ..Natural::any()
+                                        }
                                     }
                                 }
                                 n.para.items = kept;
@@ -1455,6 +1469,7 @@ impl Machine<'_> {
                 let line = self.box_line(n);
                 let dims = self.box_dims(n);
                 let real = n.map(|k| self.box_state(k));
+                let [shrinks, _] = self.box_shrinks(n);
                 let state = match self.fetch_box(n, false) {
                     // § 977 (etex.ch): the split marks and discards are emptied; a void register or
                     // an hbox splits off nothing and is left as it was.
@@ -1525,7 +1540,10 @@ impl Machine<'_> {
                     let [w, x, d] = crate::engine::linebreak::vpack(&head, m);
                     self.set_badness(Some(self.pack_badness(&head, x, h)));
                     self.box_end(context, BoxState::VBox, [w, h, d].map(Dim::exact));
-                    self.carry_last(context, ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default()));
+                    self.carry_last(
+                        context,
+                        ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default()),
+                    );
                     if let BoxContext::Set { register, .. } = context {
                         let [_, x, d] = crate::engine::linebreak::vpack(&head, crate::engine::value::MAX_DIMEN);
                         self.set_box_natural(register, first(&head), [x, d].map(Dim::exact));
@@ -1619,9 +1637,12 @@ impl Machine<'_> {
                 let ht = to.map_or(Dim::ANY, Dim::exact);
                 let dp = max.map_or(Dim::ANY, |m| Dim::range(Dim::ANY.lo, m));
                 let state = if real == Some(BoxState::VBox) { BoxState::VBox } else { state };
+                // § 976, of the items before the break.
+                self.shrinks_error(shrinks.perhaps(), "in box being split");
                 self.box_end(context, state, [Dim::ANY, ht, dp]);
                 // § 973: `vert_break` stops at the first forced break.
-                return self.carry_last(context, ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default()));
+                return self
+                    .carry_last(context, ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default()));
             }
             BoxCmd::HBox => {
                 // A box appended to a vertical list may take `\vadjust`

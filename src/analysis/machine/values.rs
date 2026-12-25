@@ -421,7 +421,8 @@ impl<'a> Machine<'a> {
                     self.env.peek(sym.0).is_some_and(|b| b.may.is_none() && matches!(b.meaning, Meaning::Unknown))
                 }
                 super::explore::Nested::No => {
-                    let open = |&s: &Sym| self.env.peek(s.0).is_some_and(|b| role(&b.meaning) || b.may.is_some());
+                    let kind = |m: &Meaning| role(m) || matches!(m, Meaning::Unknown);
+                    let open = |&s: &Sym| self.env.peek(s.0).is_some_and(|b| kind(&b.meaning) || b.may.is_some());
                     self.token_class(t, false).cs.is_none_or(|cs| cs.iter().any(open))
                 }
             };
@@ -440,7 +441,7 @@ impl<'a> Machine<'a> {
     /// Skipped text holds a name of any meaning (one row per name, as every later skip rests on the same), or unknown text
     /// or a name such text may have defined (one row for all).
     #[cold]
-    fn assume_no_conditional(&mut self, sym: Sym, span: Span) {
+    pub(super) fn assume_no_conditional(&mut self, sym: Sym, span: Span) {
         self.approximated = true;
         let named = !self.is_unknown_marker(sym) && self.env.peek(sym.0).is_some();
         let (sym, what) = match named {
@@ -455,6 +456,18 @@ impl<'a> Machine<'a> {
     /// What skipped text sees of `t` (tex.web § 494): only what names a meaning, by [`Env::skip_prim`].
     pub(crate) fn cond_prim(&self, t: Token) -> Option<Primitive> {
         self.env.skip_prim(self.name_of(t)?)
+    }
+
+    /// [`Machine::cond_prim`] where every meaning `t` may have agrees on it, `None` where one may open or close a
+    /// conditional and another not. What looks ahead or takes a shortcut asks this.
+    pub(crate) fn sure_prim(&self, t: Token) -> Option<Option<Primitive>> {
+        let Some(sym) = self.name_of(t) else { return Some(None) };
+        let prim = self.env.skip_prim(sym);
+        let open = match CondDepth::role(prim) {
+            0 => prim.is_none() && self.kind_open(t, sym),
+            _ => self.env.apart(sym, crate::engine::env::skip_role),
+        };
+        (!open).then_some(prim)
     }
 
     /// Skipping expands nothing, so it reads only the input stack or a file, and no token budget cuts it short.

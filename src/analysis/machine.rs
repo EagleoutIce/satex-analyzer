@@ -2613,6 +2613,8 @@ pub(crate) struct Scratch {
     pub(crate) line_prints: Option<(usize, Vec<(u32, u32)>)>,
     /// A widened conditional's code may leave text past the value being scanned.
     pub(crate) scan_left: bool,
+    /// A scan met what it cannot decide ([`Machine::scan_which`]).
+    pub(crate) scan_doubt: bool,
     /// Undecided conditionals the outermost value scan in flight read past, both arms skipped.
     pub(crate) scan_skipped: u32,
     /// The call whose arguments are being read, and the typed rests each call site put back after
@@ -5045,7 +5047,7 @@ impl Wild {
     }
 }
 
-/// What a delimited scan makes of one of several texts ([`Machine::scan_one_of`]).
+/// What a delimited scan makes of one of several texts ([`Machine::scan_which`]).
 enum OneOfScan {
     /// The argument ends inside the text: the whole argument.
     Argument(Vec<Token>),
