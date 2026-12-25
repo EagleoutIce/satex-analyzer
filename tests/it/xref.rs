@@ -531,6 +531,21 @@ fn a_label_that_records_the_number_of_another_thing() {
     }
 }
 
+/// Intuition: a macro that puts its `\label` before its `\caption` is wrong once, in its body, however often it is
+/// called and whatever key each call gives. Bug pinned: the key's text took the place of the body's `\label`, so each
+/// call was a finding.
+#[test]
+fn a_label_before_the_caption_in_a_macro_is_said_in_the_macro() {
+    let body = "\\newcommand\\fig[2]{\\begin{figure}\\label{#2}\\caption{#1}\\end{figure}}\n\\begin{document}\n\
+                \\fig{A}{x}\n\\fig{B}{y}\nFigure~\\ref{x} and Figure~\\ref{y}.\n\\end{document}\n";
+    let found = records("label-in-macro", body, "", "unnumbered-label");
+    if crate::support::installed() {
+        let calls = found.first().and_then(|f| f["related"].as_array()).map_or(0, Vec::len);
+        assert_eq!((found.len(), calls), (1, 2), "{found:#?}");
+        assert_eq!(found[0]["line"], 2, "{found:#?}");
+    }
+}
+
 /// Intuition: beamer reads a frame as an argument, so what its figure steps stands at the frame's `\begin`, right
 /// before the frame's own label. Doubt pinned: that label is no label "after the figure".
 #[test]

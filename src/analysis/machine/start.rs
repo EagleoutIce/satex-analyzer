@@ -1498,6 +1498,16 @@ impl<'a> Machine<'a> {
             && !plain.facts.expansions.iter().any(|e| e.meaning.undefined() && plain.project_file(e.span.file))
     }
 
+    /// Whether `source`, which names no class, is a document by way of a file it reads: a run with nothing around it
+    /// opens one.
+    pub(super) fn reads_document(source: &str, path: Option<&Path>, cfg: &Config) -> bool {
+        let mut by_itself = cfg.clone();
+        by_itself.load.alone.clear();
+        let (mut m, _) = Machine::begin(source, path, &by_itself);
+        m.run_guarded();
+        m.inputs_document()
+    }
+
     /// Whether a run of `source` would start from the format the run `out` did, where the commands decide it.
     pub(super) fn keeps_format(out: &Analysis, cfg: &Config, source: &str) -> bool {
         out.plugins.source(crate::plugins::Kind::Kernel) != crate::plugins::BY_COMMANDS
@@ -1644,7 +1654,7 @@ impl<'a> Machine<'a> {
             Some((_, made)) if around.is_none() => Mouth::file(text, file).from_origins(m.origins_of(made)),
             _ => Mouth::file(text, file),
         };
-        let body = around.is_none().then(|| m.body_around(code, path, kind)).flatten();
+        let body = around.is_none().then(|| m.body_around(source, code, path, kind)).flatten();
         let made = if body.is_some() { m.register_file(ALONE.to_string(), LoadKind::Input) } else { id };
         let (before, after) = body.unwrap_or_default();
         // The main file lies between the two halves, as one the document reads.

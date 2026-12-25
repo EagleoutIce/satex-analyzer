@@ -121,15 +121,24 @@ impl Kernel {
     /// in turn, each once. LaTeX's `\documentclass` may stand in an input of a wrapper, plain TeX's `\bye` in
     /// a macro file the document inputs.
     pub fn detect_job(source: &str, base: &std::path::Path) -> Option<Kernel> {
+        Self::look_up_job(source, base).0
+    }
+
+    /// [`Kernel::detect_job`], and whether the job may read a file the text does not name: `\input\chapter`, a
+    /// command built by `\csname`.
+    pub(crate) fn look_up_job(source: &str, base: &std::path::Path) -> (Option<Kernel>, bool) {
         // bounds the reads: past it no kernel is named
         const FILES: usize = 32;
         let mut seen = std::collections::HashSet::new();
         let mut todo = vec![source.to_string()];
+        let mut built = false;
         while let Some(text) = todo.pop() {
             if let Some(kernel) = Self::detect(&text) {
-                return Some(kernel);
+                return (Some(kernel), built);
             }
-            let named = code_words(&text).into_iter().filter(|(w, _)| *w == "input").map(|(_, rest)| input_name(rest));
+            let words = code_words(&text);
+            built |= words.iter().any(|&(w, rest)| w == "csname" || w == "input" && input_name(rest).is_empty());
+            let named = words.into_iter().filter(|(w, _)| *w == "input").map(|(_, rest)| input_name(rest));
             for name in named.filter(|n| !n.is_empty()).collect::<Vec<_>>().into_iter().rev() {
                 let path = base.join(name);
                 let there = crate::project::overlay::is_file;
@@ -139,7 +148,7 @@ impl Kernel {
                 }
             }
         }
-        None
+        (None, built)
     }
 
     /// The first command opening a line that only ConTeXt or LaTeX uses to open a file.

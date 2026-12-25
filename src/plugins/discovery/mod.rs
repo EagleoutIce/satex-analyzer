@@ -89,7 +89,7 @@ fn head_of(path: &Path) -> String {
 /// ([`crate::plugins::Kernel::detect`]), or is a ConTeXt text or product.
 pub fn is_document(text: &str) -> bool {
     crate::plugins::code_words(text).iter().any(|(name, after)| match *name {
-        "documentclass" => true,
+        "documentclass" | "document" => true,
         "begin" => after.trim_start().starts_with("{document}"),
         _ => false,
     }) || crate::plugins::Kernel::detect(text).is_some_and(crate::plugins::Kernel::is_plain_family)
@@ -512,7 +512,9 @@ mod tests {
     /// errors, and `\byenote` ended a file as `\bye`.
     #[test]
     fn a_document_is_known_by_its_commands_only() {
-        for document in ["\\documentclass{article}", "x\n  \\begin {document}", "\\bye", "Ü \\documentclass[a]{b}"] {
+        for document in
+            ["\\documentclass{article}", "x\n  \\begin {document}", "\\document", "\\bye", "Ü \\documentclass[a]{b}"]
+        {
             assert!(is_document(document), "{document}");
         }
         for chapter in [

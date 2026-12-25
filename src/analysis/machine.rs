@@ -2671,6 +2671,9 @@ pub(crate) struct Scratch {
     /// the line, and how long ([`calls::WriteText::lines`]).
     #[serde(skip)]
     pub(crate) line_prints: Option<(usize, Vec<(u32, u32)>)>,
+    /// Where the document wrote the text a shipout writes now ([`Machine::run_whatsit`]).
+    #[serde(skip)]
+    pub(crate) shipping: Option<Span>,
     /// A widened conditional's code may leave text past the value being scanned.
     pub(crate) scan_left: bool,
     /// A scan met what it cannot decide ([`Machine::scan_which`]).

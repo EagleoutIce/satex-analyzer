@@ -857,8 +857,15 @@ will look undefined",
     /// The document around `code` where that is no document of its own (a chapter): what stands before it and after it,
     /// under the class `load.alone`. LaTeX says which commands belong above `\begin{document}` (`\@preamblecmds`): a file
     /// that uses one is a part of the preamble. `None` for a document, a file of plain TeX or another format, and one
-    /// that is not named as TeX's text files are.
-    pub(super) fn body_around(&mut self, code: &str, path: Option<&Path>, kind: LoadKind) -> Option<(String, String)> {
+    /// that is not named as TeX's text files are. Where the text does not say which files it reads, a run without that
+    /// document does ([`Machine::reads_document`]).
+    pub(super) fn body_around(
+        &mut self,
+        source: &str,
+        code: &str,
+        path: Option<&Path>,
+        kind: LoadKind,
+    ) -> Option<(String, String)> {
         use crate::plugins::{Kernel, code_words, discovery};
         let plugins = &self.out.plugins;
         let class = self.cfg.load.alone.clone();
@@ -873,8 +880,11 @@ will look undefined",
             || class.is_empty()
             || code.trim().is_empty()
             || discovery::is_document(code)
-            || Kernel::detect_job(code, &self.base).is_some()
         {
+            return None;
+        }
+        let (named, built) = Kernel::look_up_job(code, &self.base);
+        if named.is_some() || built && Self::reads_document(source, path, self.base_cfg) {
             return None;
         }
         self.resolver.resolve(&class, LoadKind::Class, &self.base.clone())?;

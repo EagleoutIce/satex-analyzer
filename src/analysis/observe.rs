@@ -545,7 +545,10 @@ impl WrittenLine {
             return (self.span, self.context.clone());
         };
         let mut context = self.context.clone();
-        context.expanded = Some(self.span);
+        // a key that stands at the call itself keeps the place of the macro body's command that wrote it
+        if span != self.span {
+            context.expanded = Some(self.span);
+        }
         (span, context)
     }
 }

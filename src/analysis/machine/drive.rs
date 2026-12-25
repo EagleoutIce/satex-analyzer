@@ -374,7 +374,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Whether a project file the main file read is a document's: one that only inputs its body.
-    fn inputs_document(&self) -> bool {
+    pub(super) fn inputs_document(&self) -> bool {
         let read = self.out.facts.loads.iter().filter(|l| l.status == LoadStatus::Read && !l.kind.is_package());
         read.filter_map(|l| l.file.filter(|&f| self.project_file(f)))
             .filter_map(|f| crate::project::overlay::peek_bytes(self.out.file_path(f)?).ok())
@@ -990,13 +990,20 @@ impl<'a> Machine<'a> {
 
     /// That place, if the document has one yet: the erring token `span` if the file call's own text holds it (a
     /// frame's body), else the command of that text it came from or the text set since, else the call. Text
-    /// before the document's first command is its own.
+    /// before the document's first command is its own. TeX reads on, never back: past an error of the call, a later one
+    /// of its code stands no earlier. Where a page breaks is assumed, not followed, so an error in a text a shipout
+    /// writes stands at that text, not where the page went out.
     pub(super) fn raised(&self, span: Span) -> Option<Span> {
+        if self.scratch.shipping.is_some() {
+            return self.scratch.shipping;
+        }
         let Some((_, call)) = self.file_call else { return self.typed_at };
         let text = |s: &Span| self.after_file_call(*s);
         Some(span).filter(text).or_else(|| {
             let last = [self.text_command(span), self.typed_at].into_iter().flatten().filter(text);
-            last.max_by_key(|s| (s.line, s.col)).or(Some(call))
+            let same = self.out.facts.occurrences.iter().rev().take_while(|o| o.call == self.file_call);
+            let erred = || same.filter(|o| o.kind == OccKind::Message).map(|o| o.span).find(text);
+            last.max_by_key(|s| (s.line, s.col)).or_else(erred).or(Some(call))
         })
     }
 

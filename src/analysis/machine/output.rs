@@ -279,7 +279,9 @@ impl<'a> Machine<'a> {
                 // The written file grows, a state no slot holds. Two equal writes in a row are no loop.
                 self.env.effective += 1;
                 let running = !self.halted;
+                self.scratch.shipping = text.iter().map(|t| t.span).find(|s| self.own_file(s.file));
                 let text = crate::analysis::observe::shipped(self, text);
+                self.scratch.shipping = None;
                 // A fatal stop leaves the text it was expanding unwritten.
                 if !(running && self.halted) {
                     self.write_text(*stream, text, None, *span);

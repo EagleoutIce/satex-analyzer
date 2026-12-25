@@ -213,3 +213,49 @@ fn a_misplaced_hrule_says_tex_words() {
     assert!(found.iter().any(|f| f.contains("You can't use `\\hrule' here except with leaders")), "{found:#?}");
     assert!(found.iter().all(|f| !f.contains("in a box is dropped")), "{found:#?}");
 }
+
+/// Intuition: a listing that never ends reads the rest of the file as text, `\end{document}` too, and TeX stops with no
+/// word of the reason: the finding names the `\begin` and the `\end` spelled another way.
+/// Bug pinned: it said the ending is missing and pointed at nothing, with `\end{document}` in the last line.
+#[test]
+fn a_listing_left_open_to_the_end_is_named() {
+    if !crate::support::installed_file_has("listings.sty", "\\lstnewenvironment") {
+        return;
+    }
+    let source = |end: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{listings}}\n\\lstnewenvironment{{py}}{{}}{{}}\n\\begin{{document}}\n\
+             \\begin{{py}}\nx\n\\end{{py}}\n\\begin{{py}}\ny\n\\end{{{end}}}\nz\n\\end{{document}}\n"
+        )
+    };
+    let ends = |tag: &str, end: &str| {
+        let found = lint(tag, &source(end));
+        found.into_iter().filter(|f| f.contains("missing-end")).collect::<Vec<_>>()
+    };
+    let wrong = ends("listing-open", "Py");
+    assert!(wrong.len() == 1 && wrong[0].ends_with(" <8> <10>"), "{wrong:#?}");
+    assert!(ends("listing-closed", "py").is_empty());
+}
+
+/// Intuition: a caption's text is written to the `.lof` as its page goes out, and where that is satex assumes. What the
+/// text raises there stands at the text. A `\\` whose argument begins on the next line is TeX's to misread there: what
+/// follows the first error of a call stands no earlier than it.
+/// Bugs pinned: the caption's errors stood at `\end{figure}`, where TeX says nothing, and `Missing number` also in the
+/// row above the `[ms]` pdfTeX names.
+#[test]
+fn an_error_stands_at_the_text_that_raises_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let raised = |tag: &str, body: &str| -> Vec<u32> {
+        let found = lint(tag, &format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n"));
+        let rows = found.iter().filter(|f| f.contains("raised-error"));
+        let mut lines: Vec<u32> = rows.filter_map(|f| f.split(' ').next()?.parse().ok()).collect();
+        lines.dedup();
+        lines
+    };
+    let float = "\\begin{figure}\n\\caption{The log \\verb|run_all.sh|.}\n\\end{figure}\nText.\n";
+    assert_eq!(raised("shipped", float), [4]);
+    let table = "\\begin{tabular}{lr}\na & b \\\\\n[ms] & 12 \\\\\n\\end{tabular}\n";
+    assert_eq!(raised("next-line", table), [5]);
+}

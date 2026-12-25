@@ -152,6 +152,28 @@ fn a_package_a_class_and_plain_tex_are_no_fragments() {
     }
 }
 
+/// Intuition: a file whose `\input` names its file by a macro is a document if that file is one, which only a run tells.
+/// Bug pinned: a second class was put around it, and pdfTeX's clean document raised `Can be used only in preamble`.
+#[test]
+fn a_file_that_reads_a_whole_document_is_no_fragment() {
+    if !installed() {
+        return;
+    }
+    let dir = scratch_dir(tmp_root().join("fragment-wrapper"));
+    std::fs::write(dir.join("whole.tex"), "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n").unwrap();
+    std::fs::write(dir.join("chapter.tex"), "A chapter.\n").unwrap();
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    for (file, fragment) in [("whole", false), ("chapter", true)] {
+        let main = format!("\\def\\job{{{file}}}\n\\input\\job\n");
+        let path = dir.join("main.tex");
+        std::fs::write(&path, &main).unwrap();
+        let analysis = Machine::analyze(&main, Some(&path), &cfg);
+        assert_eq!(analysis.preamble_unknown().is_some(), fragment, "{file}");
+        let found = satex::linter::lint(&analysis);
+        assert!(!codes(&found).contains(&"raised-error"), "{file}: {found:?}");
+    }
+}
+
 /// Intuition: the last line of the terminal says what the findings rest on, so nobody takes a chapter for checked whole.
 #[test]
 fn the_footer_names_the_assumption() {

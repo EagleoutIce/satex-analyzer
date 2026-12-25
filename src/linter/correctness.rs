@@ -1301,6 +1301,33 @@ fn text_after_end(report: &mut Report) {
     }
 }
 
+/// The innermost environment the document opened and never closed, which read on to the end of the file: where it
+/// opens, and the first `\end` behind it whose name is nearly its own.
+fn left_open(report: &Report) -> Option<Vec<super::Place>> {
+    let analysis = report.analysis();
+    let mut open: Vec<&crate::analysis::facts::Occurrence> = Vec::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.span.file == analysis.main_file) {
+        match o.kind {
+            OccKind::BeginEnvironment => open.push(o),
+            OccKind::EndEnvironment => open.truncate(open.iter().rposition(|b| b.key == o.key).unwrap_or(open.len())),
+            _ => {}
+        }
+    }
+    let last = open.pop().filter(|o| o.key != "document")?;
+    let mut places = vec![report.at(last.span).noted("this environment is never closed")];
+    let (_, text) = report.edits().text(last.span.file)?;
+    let ends = text.body().lines().zip(1..).skip(last.span.line as usize);
+    let near = ends.flat_map(|(line, n)| line.match_indices("\\end{").map(move |(at, m)| (line, n, at, at + m.len())));
+    let found = near
+        .filter_map(|(line, n, at, name)| Some((line[name..].split_once('}')?.0, n, line[..at].chars().count())))
+        .find(|(name, ..)| closest(name, std::slice::from_ref(&last.key)).is_some());
+    if let Some((_, line, col)) = found {
+        let at = Span { line, col: col as u32 + 1, ..last.span };
+        places.push(report.at(at).noted("this `\\end` has another name"));
+    }
+    Some(places)
+}
+
 fn missing_end(report: &mut Report) {
     let analysis = report.analysis();
     // A row the run gave on a path it approximated (not a warning) is no
@@ -1357,6 +1384,9 @@ fn missing_end(report: &mut Report) {
             Some(Span { line: i as u32 + 1, col: crate::engine::source::columns(line.trim_end()) as u32 + 1, ..span })
         });
         let span = code.filter(|c| c.line < span.line).unwrap_or(span);
+        if exact && let Some(places) = left_open(report) {
+            report.about(places);
+        }
         match exact {
             true => report.add_fix(span, ending, message, fix(END_FIX)),
             false => report.add_fix_as(
