@@ -1518,6 +1518,8 @@ const ADJUST: i8 = 6;
 const DISC: i8 = 8;
 const WHATSIT: i8 = 9;
 const MATH_NODE: i8 = 10;
+/// A boundary of LuaTeX, over which a word goes on (`\lastnodetype` is -1).
+const BOUNDARY: i8 = -2;
 /// A box register's last item when no node type tells it: a character,
 /// another item, an hbox, a vbox; a positive number is an alignment row of that many columns.
 const ITEM_CHAR: i64 = -1;

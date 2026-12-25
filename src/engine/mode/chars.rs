@@ -313,7 +313,13 @@ impl Machine<'_> {
                 | S::PdfOutline
                 | S::TwoTexts
                 | S::UMathCharDef { .. }
-                | S::SetFontId,
+                | S::SetFontId
+                | S::ClearMarks
+                | S::CombineToks(_)
+                | S::LetCharCode
+                | S::Hyphenation { .. }
+                | S::Show
+                | S::NoEffect,
             ) => true,
             _ => false,
         }

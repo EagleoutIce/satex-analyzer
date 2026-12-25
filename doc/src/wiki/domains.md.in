@@ -237,7 +237,7 @@ A formula is set with about 50 lengths per style. `math_param` ([`src/engine/uma
 - **Directions** ([`src/engine/direction.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/direction.rs)) are integers 0 to 3. A vertical one turns boxes: no list has a known size from there on.
 - **Saved boxes and images** share one counter. Each keeps its width, height and depth. A box placed at another size is an interval of one scaled point to each side, as the engine's rounding is not followed.
 - **`\U…` atoms** with a TeX82 counterpart are that atom. The others (`\Uroot`, `\Uskewed`, `\Uhextensible`, delimiters with a given size) are scanned exactly and have an unknown size.
-- **`\hjcode` and `\hyphenationmin`** read back exactly per language. Where words break is unknown after either.
+- **`\hjcode`, `\hyphenationmin`, `\prehyphenchar` and its relatives** read back exactly per language. Where words break is unknown after any of them.
 
 ### Marks
 

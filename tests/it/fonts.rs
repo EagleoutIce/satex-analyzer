@@ -142,6 +142,21 @@ fn an_installed_font_has_unknown_metrics() {
     assert!(out.ends_with("pt"), "{out}");
 }
 
+/// Intuition: XeTeX asks an OpenType font nothing of AAT, so it answers before it reads the operands, which stay in the
+/// text (xetex: `Cannot use \XeTeXfeaturecode with ...; not an AAT font`). Pins: they were read as numbers and a name,
+/// and the name took the `}` behind it along.
+#[test]
+fn an_aat_query_of_an_opentype_font_reads_no_operand() {
+    if !installed() {
+        return;
+    }
+    let out = out_in(
+        Engine::XeTeX,
+        r"\font\x=[lmroman10-regular] \edef\out{\the\XeTeXfindfeaturebyname\x 11,\the\XeTeXselectorcode\x 2 3,\XeTeXfeaturename\x 4,\the\XeTeXcountvariations\x}",
+    );
+    assert_eq!(out, "-111,-12 3,4,0");
+}
+
 /// Parameters, advances and cmap come from the OpenType tables
 /// (xetex.web `load_native_font`), as in satex. `\meaning` needs the design
 /// size, which satex does not read.
@@ -231,7 +246,7 @@ fn luatex_measures_a_native_word_from_its_glyphs() {
 /// Intuition: a space below a space factor of 2000 is as wide as the font's space, whatever its stretch and shrink
 /// (tex.web § 1044), and luaotfload's space is exact where its stretch is one of a few. Bug pinned: a box with a
 /// space had no width under LuaTeX, so a TikZ node of two words made pgf's number parser part and cut, at 30 times
-/// the steps of pdftex. Past 2000 the font's extra space, an interval, is added. Values: `lualatex` (TeX Live 2026).
+/// the steps of pdftex. Past 2000 the font's extra space is added. Values: `lualatex` (TeX Live 2026).
 #[test]
 fn a_luatex_space_is_as_wide_as_the_fonts_space() {
     if !installed() {
@@ -243,9 +258,7 @@ fn a_luatex_space_is_as_wide_as_the_fonts_space() {
         \sfcode`.=3000 \def\m#1#2{\setbox0\hbox{#2}\edef#1{\the\wd0}}
         \m\a{a b}\m\b{a\ b}\m\c{A b}\m\d{\spaceskip2pt plus 1pt a b}\m\e{a. b}\edef\out{\a,\b,\c,\d,\e}"#,
     );
-    let (known, wide) = out.rsplit_once(',').unwrap_or_default();
-    assert_eq!(known, "13.89pt,13.89pt,16.39pt,12.56pt");
-    assert!(wide.contains("unknown digits"), "17.78pt at lualatex, the extra space is one of a few: {out}");
+    assert_eq!(out, "13.89pt,13.89pt,16.39pt,12.56pt,17.78pt");
 }
 
 /// Intuition: a name one font file answers to is that file, so it has its size and its tables. Pins: LuaLaTeX's

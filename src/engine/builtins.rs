@@ -219,6 +219,27 @@ impl XeQuery {
         }
     }
 
+    /// Whether only an AAT or Graphite font knows: any other answers as a TFM font does, its operands unread.
+    pub fn asks_aat(self) -> bool {
+        use XeQuery as Q;
+        matches!(
+            self,
+            Q::CountVariations
+                | Q::CountFeatures
+                | Q::FeatureCode
+                | Q::CountSelectors
+                | Q::SelectorCode
+                | Q::IsExclusiveFeature
+                | Q::IsDefaultSelector
+                | Q::FindVariationByName
+                | Q::FindFeatureByName
+                | Q::FindSelectorByName
+                | Q::VariationName
+                | Q::FeatureName
+                | Q::SelectorName
+        )
+    }
+
     pub fn is_text(self) -> bool {
         matches!(self, XeQuery::VariationName | XeQuery::FeatureName | XeQuery::GlyphName | XeQuery::SelectorName)
     }
@@ -250,8 +271,29 @@ pub enum Special {
     BoxDirection { named: bool },
     /// LuaTeX's `\hjcode⟨char⟩`, what a character counts as in a pattern, by language.
     HjCode,
-    /// LuaTeX's `\hyphenationmin`, the shortest word hyphenated, by language.
-    HyphenationMin,
+    /// LuaTeX's numbers by language, global and read by `\the` alone: `\hyphenationmin`, the shortest word
+    /// hyphenated, and the characters a break sets (`\prehyphenchar`).
+    LanguageNumber(LanguageNumber),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub enum LanguageNumber {
+    WordMin,
+    PreHyphen,
+    PostHyphen,
+    PreExHyphen,
+    PostExHyphen,
+}
+
+impl LanguageNumber {
+    /// What a language given none has (texlang.c `new_language`).
+    pub fn initial(self) -> i64 {
+        match self {
+            Self::WordMin => -1,
+            Self::PreHyphen => i64::from(b'-'),
+            Self::PostHyphen | Self::PreExHyphen | Self::PostExHyphen => 0,
+        }
+    }
 }
 
 const MATH_STYLES: [&str; 4] = ["displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"];
@@ -308,6 +350,8 @@ pub struct Combine {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Syntax {
     Nothing,
+    /// Obeyed for nothing the document sees, and nothing goes onto the list (`\pdfresettimer`).
+    NoEffect,
     /// LuaTeX's `\U…` commands that stand for a math list's own characters or build an atom
     /// ([`crate::engine::ucommands`]).
     UMath(UMath),
@@ -484,7 +528,8 @@ pub enum Convert {
     /// LuaTeX's `\Umathcharclass`, `\Umathcharfam` and `\Umathcharslot`:
     /// that part of a character's math code.
     MathCodePart(u8),
-    /// LuaTeX's `\dvifeedback` and `\dvivariable`, an error in a PDF run.
+    /// LuaTeX's `\dvifeedback` and `\dvivariable`: an error in a PDF run, nothing in a DVI run, whose backend
+    /// knows no name (LuaTeX manual, "Backend").
     NoBackend,
     /// LuaTeX's `\immediateassignment`, and `\immediateassigned{…}` for `many`: run in expansion.
     Assign {
@@ -1755,7 +1800,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "creationdate", P::Convert(Convert::CreationDate));
         put(it, "elapsedtime", P::LastItem(LastItem::ElapsedTime));
         put(it, "shellescape", P::LastItem(LastItem::ShellEscape));
-        put(it, "resettimer", P::Command(Syntax::Nothing));
+        put(it, "resettimer", P::Command(Syntax::NoEffect));
         put(it, "XeTeXversion", P::LastItem(LastItem::XetexVersion));
         // XeTeX's older spellings of the `\U…` math primitives: the same
         // primitive, `\meaning\XeTeXmathcode` is `\Umathcode`.
@@ -1900,8 +1945,9 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
             ("clearmarks", Syntax::ClearMarks),
             ("deferred", Syntax::Deferred),
             ("mathoption", Syntax::Obsolete),
-            // Outside `tex.runtoks` nothing ends; DVI extensions do nothing in a PDF.
-            ("endlocalcontrol", Syntax::Nothing),
+            // Outside `tex.runtoks` nothing ends.
+            ("endlocalcontrol", Syntax::NoEffect),
+            // DVI extensions do nothing in a PDF.
             ("dviextension", Syntax::Nothing),
             ("saveboxresource", Syntax::PdfXForm),
             ("useboxresource", Syntax::UseResource),
@@ -1915,7 +1961,15 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "immediateassigned", P::Convert(Convert::Assign { many: true }));
         put(it, "ifcondition", P::If(Cond::Condition));
         put(it, "hjcode", P::Special(Special::HjCode));
-        put(it, "hyphenationmin", P::Special(Special::HyphenationMin));
+        for (n, number) in [
+            ("hyphenationmin", LanguageNumber::WordMin),
+            ("prehyphenchar", LanguageNumber::PreHyphen),
+            ("posthyphenchar", LanguageNumber::PostHyphen),
+            ("preexhyphenchar", LanguageNumber::PreExHyphen),
+            ("postexhyphenchar", LanguageNumber::PostExHyphen),
+        ] {
+            put(it, n, P::Special(Special::LanguageNumber(number)));
+        }
         put(it, "leftghost", P::Mode(ModeCmd::Horizontal(Material::Ghost)));
         put(it, "rightghost", P::Mode(ModeCmd::Horizontal(Material::Ghost)));
         put(it, "localleftbox", P::Mode(ModeCmd::LocalBox));
@@ -1969,8 +2023,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
             matheqnogapstep mathflattenmode mathitalicsmode mathnolimitsmode mathpenaltiesmode
             mathrulesfam mathrulesmode mathrulethicknessmode mathscriptboxmode
             mathscriptcharmode mathscriptsmode mathsurroundmode matheqdirmode nokerns noligs
-            nospaces outputbox predisplaygapfactor prebinoppenalty prerelpenalty prehyphenchar
-            posthyphenchar preexhyphenchar postexhyphenchar exhyphenchar shapemode
+            nospaces outputbox predisplaygapfactor prebinoppenalty prerelpenalty exhyphenchar shapemode
             suppressifcsnameerror suppresslongerror suppressmathparerror suppressoutererror
             suppressprimitiveerror variablefam tracingfonts luacopyinputnodes"
             .split_whitespace()
@@ -2224,8 +2277,8 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         }
         put(it, "pdfsave", P::Command(Syntax::Whatsit));
         put(it, "pdfrestore", P::Command(Syntax::Whatsit));
-        for n in "pdfresettimer pdfrunninglinkoff pdfrunninglinkon pdfinterwordspaceoff
-            pdfinterwordspaceon pdffakespace"
+        put(it, "pdfresettimer", P::Command(Syntax::NoEffect));
+        for n in "pdfrunninglinkoff pdfrunninglinkon pdfinterwordspaceoff pdfinterwordspaceon pdffakespace"
             .split_whitespace()
         {
             put(it, n, P::Command(Syntax::Nothing));
@@ -2605,7 +2658,7 @@ pub fn initial(name: &str, engine: Engine) -> Option<i64> {
         "pagetopoffset" | "pagebottomoffset" | "pageleftoffset" | "pagerightoffset" if engine.has_luatex() => INCH,
         "pxdimen" if engine.has_luatex() => 65_781,
         "compoundhyphenmode" | "mathflattenmode" if engine.has_luatex() => 1,
-        "exhyphenchar" | "prehyphenchar" if engine.has_luatex() => i64::from(b'-'),
+        "exhyphenchar" if engine.has_luatex() => i64::from(b'-'),
         "matheqnogapstep" if engine.has_luatex() => 1000,
         "predisplaygapfactor" if engine.has_luatex() => 2000,
         "prebinoppenalty" | "prerelpenalty" if engine.has_luatex() => 10_000,
@@ -3043,7 +3096,7 @@ fn special_verdict(s: Special) -> Judgment {
             V::Approximated,
             "directions.c `scan_direction`: stored and read back exactly. A vertical direction turns boxes, whose sizes are unknown from there on",
         ),
-        S::HjCode | S::HyphenationMin => {
+        S::HjCode | S::LanguageNumber(_) => {
             at!(V::Approximated, "stored by language and read back exactly. Where words then break is unknown",)
         }
         S::BoxDirection { .. } => at!(
@@ -3061,6 +3114,7 @@ fn syntax_verdict(s: Syntax) -> Judgment {
     use Syntax as S;
     use Verdict as V;
     match s {
+        S::NoEffect => at!(V::Exact, "no operand, no effect"),
         S::Nothing => at!(
             V::Approximated,
             "no operand. The size of what `\\span` or `\\overline`/`\\underline` builds is widened, not computed",

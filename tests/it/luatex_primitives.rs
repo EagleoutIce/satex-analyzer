@@ -37,6 +37,49 @@ fn token_lists_grow_at_both_ends() {
     ]);
 }
 
+/// What `\toksapp0` takes is a text, a token parameter, or a register: LuaTeX drops the token where the register's
+/// number should begin, and reads the number behind it. Fault pinned: `\toksapp7\toks8` ended satex's reading of the line.
+#[test]
+fn a_token_list_joined_from_a_register_drops_the_token_before_its_number() {
+    let set = r"\toks0{q}\toks2{U}\toks7{a}\toks8{b}\toks12{T}\everypar{p}";
+    let sources = [(r"\toks8 ", "ab"), (r"\everypar ", "ap"), ("12 ", "aU"), (r"\relax{Y}", "aq"), ("X", "aq")];
+    for (source, want) in sources {
+        assert_eq!(read(&format!("{set}\\toksapp7 {source}"), r"\the\toks7"), want, "{source}");
+    }
+}
+
+/// `\boxdir` leaves `\afterassignment`'s token to the next assignment. Fault pinned: the token ran behind it.
+#[test]
+fn afterassignment_outlasts_boxdir() {
+    reads(&[(
+        r"\def\r{0}\def\a{\edef\r{\the\count1}}\count1=5 \setbox7=\hbox{}\afterassignment\a\boxdir7=TRT \count1=6 ",
+        r"\r",
+        "6",
+    )]);
+}
+
+/// The order of infinity is the last one read, also inside an expression (tex.web § 447, `cur_order`). Fault pinned:
+/// `plus\glueexpr7pt plus2fil\relax` stretched by 7pt.
+#[test]
+fn an_expression_leaves_its_order_of_infinity() {
+    reads(&[
+        (r"\skip8=1pt plus-\glueexpr7pt plus2fil*3/2\relax", r"\the\skip8", "1.0pt plus -10.5fil"),
+        (r"\skip8=1pt plus\glueexpr7pt plus2fill+0pt plus 1fil\relax", r"\the\skip8", "1.0pt plus 7.0fil"),
+        (r"\skip8=1pt plus\glueexpr7pt plus2fill minus 3pt\relax", r"\the\skip8", "1.0pt plus 7.0pt"),
+        (r"\skip7=7pt plus 2fil\skip8=1pt plus\skip7", r"\the\skip8", "1.0pt plus 7.0pt"),
+    ]);
+}
+
+/// LuaTeX reads `\Umathcode` as a number. Fault pinned: XeTeX's "Can't use \Umathcode as a number", and 0.
+#[test]
+fn a_math_code_is_a_number() {
+    reads(&[
+        (r"\Umathcode`\B=1 2 7 ", r"\the\Umathcode`\B", "35651591"),
+        (r"\Udelcode`\B=1 2 ", r"\the\Udelcode`\B", "1056768"),
+        (r"\Udelcode`\B=20 1114111 ", r"\the\Udelcode`\B", "289402880"),
+    ]);
+}
+
 /// `\toksapp` is no assignment: `\afterassignment` waits for the next one.
 #[test]
 fn afterassignment_outlasts_toksapp() {
@@ -68,13 +111,16 @@ fn directions_have_names_and_numbers() {
     ]);
 }
 
-/// A code by language is global, and `\hyphenationmin` is -1 where it was never set.
+/// A code by language is global, and `\hyphenationmin` is -1 where it was never set. Fault pinned: `\prehyphenchar`
+/// was a parameter a group's end took back, the same for every language.
 #[test]
 fn hyphenation_codes_belong_to_a_language() {
     reads(&[
         (r"{\hjcode`a=`b }", r"\the\hjcode`a", "98"),
         (r"\hyphenationmin=4 ", r"\the\hyphenationmin", "4"),
         (r"\hyphenationmin=4 \language3 ", r"\the\hyphenationmin", "-1"),
+        (r"{\prehyphenchar=7 \posthyphenchar=8 }", r"\the\prehyphenchar,\the\posthyphenchar", "7,8"),
+        (r"\prehyphenchar=7 \language3 ", r"\the\prehyphenchar", "45"),
     ]);
 }
 
@@ -219,6 +265,30 @@ fn boxes_and_text() {
             (r"\novrule height 9pt width 2pt", "2.0pt/9.0pt/0.0pt"),
         ],
     );
+}
+
+/// LuaTeX kerns and ligates when a list is packed, so whatever puts no node there leaves the word whole, a boundary
+/// stops its ligatures alone, and a kern goes over `\-`. Fault pinned: `\clearmarks` and a boundary behind a command
+/// cut the word off, and `\explicitdiscretionary` made the width unknown.
+#[test]
+fn a_word_goes_on_over_what_is_no_node() {
+    if !installed() {
+        return;
+    }
+    let av = ["A\\clearmarks3 V", "A\\endlocalcontrol V", "A\\toksapp0{x}V", "A\\-V", "A\\relax\\boundary1 V"];
+    let mut cases = av.map(|text| (text, "13.8889pt/6.83331pt/0.0pt")).to_vec();
+    cases.push((r"f\relax\boundary1 i", "5.83336pt/6.94444pt/0.0pt"));
+    sizes(Engine::LuaTeX, &cases);
+}
+
+/// LuaTeX sets a math character in text without an error, in its family's font. Fault pinned: "Missing $ inserted".
+#[test]
+fn a_math_character_in_text_is_a_character() {
+    if !installed() {
+        return;
+    }
+    sizes(Engine::LuaTeX, &[(r"\mathchardef\zq=65 \zq V", "13.8889pt/6.83331pt/0.0pt")]);
+    reads(&[(r"\mathchardef\zq=65 \setbox0\vbox{\zq\xdef\r{\ifhmode H\else M\fi}}", r"\r", "H")]);
 }
 
 /// The characters of math by name build what the characters build, and `\Uleft` with no

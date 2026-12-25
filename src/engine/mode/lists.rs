@@ -837,6 +837,11 @@ impl Machine<'_> {
     /// [`Machine::append_char`] `count` times; more than once only for an
     /// unknown number character `c` (typed digits).
     pub(crate) fn append_chars(&mut self, c: u32, count: (u32, u32)) {
+        self.append_chars_in(None, c, count);
+    }
+
+    /// [`Machine::append_chars`] in font `of`, the current one for `None`.
+    pub(crate) fn append_chars_in(&mut self, of: Option<u32>, c: u32, count: (u32, u32)) {
         self.spaces_followed();
         *self.material |= MATERIAL | BOXED;
         // Lines a paragraph breaks into are boxes: a character outside a box reaches the page.
@@ -855,7 +860,7 @@ impl Machine<'_> {
         if self.mode.meets(Modes::HORIZONTAL) && self.natural.peek().as_ref().is_some_and(|n| n.pending.is_none()) {
             self.word_language();
         }
-        let font = self.current_font();
+        let font = of.or_else(|| self.current_font());
         // tex.web § 1036: `\nullfont` lacks every character. Without a format it is current until one is chosen.
         if font == Some(0) && self.out.plugins.kernel == crate::engine::Kernel::None {
             return self.missing_char(c);
@@ -888,13 +893,22 @@ impl Machine<'_> {
                 self.end_word();
                 let open = self.open_word(font);
                 let Some(n) = self.natural.as_mut() else { return };
-                let apart = std::mem::take(&mut n.no_boundary);
+                // A boundary stops a ligature, not a kern.
+                let bounds = n.tail.iter().take_while(|l| matches!(l, Last::Node(BOUNDARY | DISC)));
+                let apart =
+                    std::mem::take(&mut n.no_boundary) | bounds.into_iter().any(|l| matches!(l, Last::Node(BOUNDARY)));
                 match open {
-                    Some((left, whole)) => metrics.lig_kern(left, c, size).map(|step| match step {
-                        LigKern::Kern(k) if whole => LigKern::Kern(k),
+                    Some((left, whole)) => metrics.lig_kern(left, c, size).and_then(|step| match step {
+                        LigKern::Kern(k) => {
+                            // The kern joins the discretionary's texts: the line is as wide, a break is not followed.
+                            if !whole {
+                                n.para.items = None;
+                            }
+                            Some(LigKern::Kern(k))
+                        }
+                        LigKern::Lig { .. } if apart => None,
                         // Not followed: `u8::MAX` is none of § 545's operations.
-                        LigKern::Kern(_) => LigKern::Lig { op: u8::MAX, char: c },
-                        LigKern::Lig { char, .. } => LigKern::Lig { op: u8::MAX, char },
+                        LigKern::Lig { char, .. } => Some(LigKern::Lig { op: u8::MAX, char }),
                     }),
                     None if apart => None,
                     None => metrics.left_boundary(c, size),
@@ -971,15 +985,13 @@ impl Machine<'_> {
     }
 
     /// LuaTeX kerns and ligates when the list is packed (manual, "Ligatures and kerning"), so a word a command or group
-    /// ended goes on until a node comes (`A{}V`, `f\relax i`), and through a discretionary (`false`).
+    /// ended goes on until a node comes (`A{}V`, `f\relax i`), over boundaries, and through a discretionary (`false`).
     fn open_word(&self, font: u32) -> Option<(u32, bool)> {
         let n = self.natural.peek().as_ref().filter(|_| self.out.plugins.engine.has_luatex())?;
-        let (last, whole) = match n.tail {
-            [Last::Node(DISC), last, ..] => (last, false),
-            [last, ..] => (last, true),
-        };
-        match last {
-            Last::Char(Some((f, left))) if f == font => Some((left, whole)),
+        let mut nodes = n.tail.iter().filter(|l| !matches!(l, Last::Node(BOUNDARY))).peekable();
+        let whole = nodes.next_if(|l| matches!(l, Last::Node(DISC))).is_none();
+        match nodes.next() {
+            Some(Last::Char(Some((f, left)))) if *f == font => Some((*left, whole)),
             _ => None,
         }
     }

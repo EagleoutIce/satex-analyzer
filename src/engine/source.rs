@@ -12,10 +12,21 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 
-use crate::project::config::Encoding;
+use crate::engine::tex::Shows;
+use crate::project::config::{Encoding, Engine};
 
 thread_local! {
     static ENCODING: Cell<Encoding> = const { Cell::new(Encoding::Utf8) };
+}
+
+/// What `engine` prints of a character as it is, started with a format or without one.
+pub fn shown_by(engine: Engine, format: bool) -> Shows {
+    match engine {
+        Engine::LuaTeX => Shows::All,
+        Engine::XeTeX => Shows::Unicode,
+        _ if format => Shows::Bytes,
+        _ => Shows::Ascii,
+    }
 }
 
 /// The encoding in force on this thread.

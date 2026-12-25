@@ -41,6 +41,12 @@ const XETEX_VERSION: i64 = 0;
 /// XeTeX's math code packing: family from bit 24, class in bits 21-23, slot below (probed, XeTeX 0.999998).
 const UMATH_FAMILY_SHIFT: i64 = 24;
 const UMATH_CLASS_SHIFT: i64 = 21;
+
+/// Class, family and slot of a packed `\Umathchar` code.
+pub(crate) fn umath_parts(code: i64) -> (i64, i64, i64) {
+    let family = code >> UMATH_FAMILY_SHIFT & 0xff;
+    (code >> UMATH_CLASS_SHIFT & 7, family, code & ((1 << UMATH_CLASS_SHIFT) - 1))
+}
 /// A delimiter code: family from bit 21, flagged by bit 30.
 pub(crate) const UDEL_FLAG: i64 = 1 << 30;
 const UDEL_FAMILY_SHIFT: i64 = 21;
@@ -787,10 +793,6 @@ impl Machine<'_> {
             // penalty, read off the tail of the list.
             L::NodeType => {
                 let n = (*self.natural.end())?;
-                // LuaTeX's `\noboundary` and `\boundary` are nodes.
-                if n.no_boundary && n.pending.is_some() {
-                    return int(-1);
-                }
                 // A word being set ends in its character (tex.web § 1034).
                 let (tail, ligature) = match n.pending {
                     Some(_) => (crate::engine::mode::Last::Char(None), None),
@@ -810,7 +812,8 @@ impl Machine<'_> {
                     crate::engine::mode::Last::VBox => int(2),
                     // A row: unset (14) while its alignment is open.
                     crate::engine::mode::Last::HBox(Some(_)) => Some(Value::int_range(1, 14)),
-                    crate::engine::mode::Last::Node(t) => int(t.into()),
+                    // LuaTeX's boundary nodes have a type ε-TeX does not number.
+                    crate::engine::mode::Last::Node(t) => int(t.max(-1).into()),
                     // A box, rule, insertion, mark, adjust, discretionary or
                     // math node, and in math a noad (etex.ch: 15).
                     crate::engine::mode::Last::Other => {
@@ -985,6 +988,12 @@ impl Machine<'_> {
         // What the font's character map answers.
         if let Some(map) = self.native_charmap(font) {
             match query {
+                _ if query.asks_aat() && !map.graphite => {
+                    return Some(match query.is_text() {
+                        true => Value::Toks(Rc::from(Vec::new())),
+                        false => Value::Int(query.tfm_answer()),
+                    });
+                }
                 Q::CharGlyph => {
                     let c = self.scan_int().and_then(|c| u32::try_from(c).ok());
                     return Some(Value::Int(c.and_then(|c| map.glyphs.get(&c)).map_or(0, |&g| g.into())));
@@ -1115,14 +1124,23 @@ impl Machine<'_> {
             Special::UCode { math, num } => {
                 let c = self.scan_named(Names::Char, self.read_at)?;
                 let c = crate::engine::tex::char_of(c)?;
-                if !num {
+                // LuaTeX reads either form as the packed code (probed).
+                if !num && !self.out.plugins.engine.has_luatex() {
                     let name = if math { "Umathcode" } else { "Udelcode" };
                     let text = format!("Can't use \\{name} as a number (try \\{name}num)");
                     self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", self.read_at, text);
                     return Some(Value::Int(0));
                 }
                 let table = if math { CodeTable::Math } else { CodeTable::Delimiter };
-                Some(self.char_code_known(table, c).map_or(Value::Unknown, Value::Int))
+                let code = self.char_code_known(table, c).map(|code| match code & UDEL_FLAG {
+                    // LuaTeX packs family and character as the small ones of a `\delcode` (probed).
+                    flag if !math && flag != 0 && code > 0 && self.out.plugins.engine.has_luatex() => {
+                        let family = (code - UDEL_FLAG) >> 21;
+                        crate::engine::value::wrap(((family << 8) + (code & 0x1f_ffff)) << 12)
+                    }
+                    _ => code,
+                });
+                Some(code.map_or(Value::Unknown, Value::Int))
             }
             Special::CharClass => {
                 let c = self.scan_named(Names::Char, self.read_at)?;
@@ -1141,14 +1159,14 @@ impl Machine<'_> {
                     value => Some(value),
                 }
             }
-            Special::HjCode | Special::HyphenationMin => {
+            Special::HjCode | Special::LanguageNumber(_) => {
                 let (of, c) = self.language_code(special, self.read_at)?;
                 let key = format!("{of}.{c}");
-                Some(match c {
+                Some(match (special, c) {
                     _ if self.engine_value_set(&key) => self.engine_value(&key),
-                    -1 => Value::Int(-1),
+                    (Special::LanguageNumber(number), _) => Value::Int(number.initial()),
                     // texlang.c: a language given none reads `\lccode`.
-                    c if !self.engine_value_set(&format!("{of}.set")) => {
+                    (_, c) if !self.engine_value_set(&format!("{of}.set")) => {
                         let c = crate::engine::tex::char_of(c).unwrap_or('\0');
                         self.char_code_known(CodeTable::Lower, c).map_or(Value::Unknown, Value::Int)
                     }
@@ -1194,7 +1212,8 @@ impl Machine<'_> {
     fn language_code(&mut self, special: Special, span: Span) -> Option<(String, i64)> {
         let c = match special {
             Special::HjCode => self.scan_named(Names::Char, span)?,
-            _ => -1,
+            Special::LanguageNumber(number) => -1 - number as i64,
+            _ => return None,
         };
         let language = self.intern("language");
         Some((format!("hj.{}", self.env.value(language).as_int()?), c))
@@ -1243,12 +1262,23 @@ impl Machine<'_> {
                 self.set_box_dimen(which, n, value);
             }
             // texlang.c: global, and for the language in force. What it does to words is not followed.
-            Special::HjCode | Special::HyphenationMin => {
+            Special::HjCode | Special::LanguageNumber(_) => {
                 let key = self.language_code(special, span);
                 self.scan_optional_equals();
                 let value = self.scan_int().map_or(Value::Unknown, Value::Int);
                 self.prefixes = Default::default();
-                self.set_engine("hyph.lost", Value::Unknown, true);
+                // A number the language has already changes no break.
+                let same = match (&key, special) {
+                    (Some((of, c)), Special::LanguageNumber(number)) => {
+                        let key = format!("{of}.{c}");
+                        let set = self.engine_value_set(&key);
+                        value == if set { self.engine_value(&key) } else { Value::Int(number.initial()) }
+                    }
+                    _ => false,
+                };
+                if !same {
+                    self.set_engine("hyph.lost", Value::Unknown, true);
+                }
                 match key {
                     Some((of, c)) => {
                         self.set_engine(&format!("{of}.{c}"), value, true);
@@ -2729,16 +2759,31 @@ impl Machine<'_> {
             Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfendlink" | "pdfendthread") => {
                 self.pdf_nesting(by, span);
             }
-            Syntax::Nothing | Syntax::Whatsit | Syntax::NonScript | Syntax::Show | Syntax::ItalicCorrection => {}
+            Syntax::Nothing
+            | Syntax::NoEffect
+            | Syntax::Whatsit
+            | Syntax::NonScript
+            | Syntax::Show
+            | Syntax::ItalicCorrection => {}
             Syntax::CombineToks(how) => self.combine_toks(how, span),
             Syntax::UMath(command) => self.umath_command(command, by, span),
             Syntax::LetCharCode => {
-                let c = self.scan_int().map(crate::engine::tex::char_of);
-                match c {
+                let n = self.scan_int();
+                match n.map(crate::engine::tex::char_of) {
                     Some(Some(c)) if c != '\0' => {
                         self.unread(Token::new(Tok::Chr(c, Catcode::Active), span));
                         let global = self.prefixes.global;
                         self.primitive_let(by, span, global, false);
+                    }
+                    // No character has the number, and none gets the meaning read.
+                    Some(None) if n.is_some_and(|n| n > 0) => {
+                        let mut token = self.next_non_space();
+                        if token.is_some_and(|t| t.is_char('=') && t.is_cat(Catcode::Other)) {
+                            token = self.next_token();
+                            if token.is_some_and(|t| t.is_space()) {
+                                self.next_token();
+                            }
+                        }
                     }
                     Some(_) => {
                         let text = "invalid number for \\letcharcode".into();
@@ -3035,6 +3080,7 @@ impl Machine<'_> {
             }
             Syntax::UMathCharDef { num } => {
                 let Some(name) = self.read_r_token() else { return };
+                self.relax_while_scanned(name);
                 self.scan_optional_equals();
                 let code = if num { self.scan_int() } else { self.scan_umath_char() };
                 // `\Umathcharnumdef` range-checks its packed code the way
@@ -3059,14 +3105,15 @@ impl Machine<'_> {
             }
             Syntax::SetFontId => {
                 let font = self.scan_int();
-                let global = self.take_global();
+                // LuaTeX sets the font in its group, whatever the prefix or `\globaldefs` (probed).
+                self.take_global();
                 // The how-manyth font loaded, as `\fontid` counts.
                 let count = self.font_count().map(i64::from);
                 let known = font.and_then(|k| match k {
                     0 => Some(0),
                     k => (1..=count?).contains(&k).then(|| self.engine_int(&format!("fontat.{k}")))?,
                 });
-                self.set_engine("font", known.map_or(Value::Unknown, Value::Int), global);
+                self.set_engine("font", known.map_or(Value::Unknown, Value::Int), false);
             }
             Syntax::Numbers(n) => {
                 for _ in 0..n {
@@ -3517,10 +3564,7 @@ impl Machine<'_> {
             },
             C::LuatexBanner => Some(crate::plugins::lua::banner()),
             C::LuatexRevision => Some(crate::plugins::lua::revision()),
-            C::NoBackend if self.writes_pdf() == Some(false) => {
-                self.skip_letters();
-                return vec![self.unknown_text(Unk::Any, span)];
-            }
+            C::NoBackend if self.writes_pdf() == Some(false) => Some(String::new()),
             C::NoBackend => {
                 let text = "this reads a DVI backend, and the run writes a PDF".into();
                 self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);

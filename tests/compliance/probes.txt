@@ -100,7 +100,7 @@ Special(Direction *) :: \cs1 \edef\zR{\the\cs}
 Special(BoxDirection { named: true }) :: \setbox%I%=\hbox{}\cs%I%=TRT \edef\zR{\the\cs%I%}
 Special(BoxDirection *) :: \setbox%I%=\hbox{}\cs%I%=1 \edef\zR{\the\cs%I%}
 Special(HjCode) :: \cs%C%=%N% \edef\zR{\the\cs%C%}
-Special(HyphenationMin) :: \cs=%N% \edef\zR{\the\cs}
+Special(LanguageNumber(*)) :: \cs=%N% \edef\zR{\the\cs}
 \Umathradicaldegreeraise :: \cs\textstyle=%N% \edef\zR{\the\cs\textstyle,\the\cs\crampedtextstyle,\the\cs\scriptstyle}
 \Umath*spacing :: \cs\textstyle=3mu plus 1fil \edef\zR{\the\cs\textstyle,\the\cs\crampedtextstyle,\the\cs\scriptstyle}
 Special(MathParam(*)) :: \cs\textstyle=%D% \edef\zR{\the\cs\textstyle,\the\cs\crampedtextstyle,\the\cs\scriptstyle}
@@ -327,6 +327,10 @@ Mode(Shift *) :: v:\cs%D%\hbox{A}
 \saveboxresource :: \outputmode=1 \setbox%I%=\hbox{\vrule}\immediate\cs%I% \edef\zR{\ifvoid%I% V\else N\fi}
 \useboxresource :: h:\outputmode=1 \setbox3=\hbox{\vrule height3pt width2pt}\immediate\saveboxresource3 A\cs\lastsavedboxresourceindex
 \saveimageresource :: \outputmode=1 \immediate\cs{zimage.png}\edef\zR{\ifnum\lastsavedimageresourceindex>0 T\else F\fi}
+% What the run saved so far counts: each saves one itself.
+\lastsavedboxresourceindex :: \outputmode=1 \setbox3=\hbox{\vrule}\immediate\saveboxresource3 \edef\zR{\ifnum\cs>0 T\else F\fi}
+\lastsavedimageresourceindex :: \outputmode=1 \immediate\saveimageresource{zimage.png}\edef\zR{\ifnum\cs>0 T\else F\fi}
+\lastsavedimageresourcepages :: \outputmode=1 \immediate\saveimageresource{zimage.png}\edef\zR{[\the\cs]}
 \useimageresource :: h:\outputmode=1 \immediate\saveimageresource width%D%{zimage.png}A\cs\lastsavedimageresourceindex
 \dviextension :: h:A\cs{x}
 \deferred :: h:A\cs\openout5=zw 

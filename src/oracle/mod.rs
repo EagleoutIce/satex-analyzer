@@ -180,6 +180,12 @@ pub fn covers_text(text: &[Token], analysis: &Analysis, body: &str) -> bool {
     ends(text, analysis, &want, BTreeSet::from([0]), 0).contains(&want.len())
 }
 
+/// `text` as the engine without a format writes it to a file.
+pub fn written(text: &[Token], analysis: &Analysis) -> String {
+    let shows = crate::engine::source::shown_by(analysis.plugins.engine, false);
+    crate::engine::tex::detokenize_shown(text, &analysis.interner, shows)
+}
+
 fn squeeze(text: &str) -> String {
     text.replace("##", "#").split_whitespace().collect()
 }
@@ -196,8 +202,7 @@ fn ends(text: &[Token], a: &Analysis, want: &[char], mut at: BTreeSet<usize>, de
     while !rest.is_empty() && !at.is_empty() {
         let run = rest.iter().take_while(|t| known(t)).count();
         if run > 0 {
-            let printed: Vec<char> =
-                squeeze(&crate::engine::tex::detokenize(&rest[..run], &a.interner)).chars().collect();
+            let printed: Vec<char> = squeeze(&written(&rest[..run], a)).chars().collect();
             at = at.into_iter().filter(|p| want[*p..].starts_with(&printed)).map(|p| p + printed.len()).collect();
             rest = &rest[run..];
         } else {

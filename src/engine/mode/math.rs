@@ -387,21 +387,48 @@ impl Machine<'_> {
             return;
         };
         let (class, fam, ch) = (code >> 12, (code >> 8) & 0xf, (code & 0xff) as u32);
-        let fam = match class {
-            7 => {
-                let sym = self.intern("fam");
-                match self.env.value(sym) {
-                    Value::Int(f) if (0..16).contains(&f) => f,
-                    Value::Int(_) => fam,
-                    _ => {
-                        *self.natural = None;
-                        return;
-                    }
-                }
-            }
-            _ => fam,
+        let Some(fam) = self.family_of(class, fam) else {
+            *self.natural = None;
+            return;
         };
         self.math_atom(class, fam, ch);
+    }
+
+    /// The family a math character of class `class` is set in: `\fam`'s for class 7 (tex.web § 1151), where known.
+    fn family_of(&mut self, class: i64, family: i64) -> Option<i64> {
+        if class != 7 {
+            return Some(family);
+        }
+        let sym = self.intern("fam");
+        match self.env.value(sym) {
+            Value::Int(f) if (0..16).contains(&f) => Some(f),
+            Value::Int(_) => Some(family),
+            _ => None,
+        }
+    }
+
+    /// A `\mathchardef` constant in LuaTeX's text ([`Machine::insert_dollar`]): the character in its family's text font.
+    pub(crate) fn text_math_char(&mut self, sym: Sym, kind: crate::engine::tex::RegKind, span: Span) {
+        if !self.out.plugins.engine.has_luatex() || !self.mode.within(Modes::ANY_HORIZONTAL) {
+            return;
+        }
+        let code = self.env.value(sym).as_int();
+        let parts = code.map(|c| match kind {
+            crate::engine::tex::RegKind::UMathChar => crate::engine::commands::umath_parts(c),
+            _ => (c >> 12 & 7, c >> 8 & 0xf, c & 0xff),
+        });
+        let font = parts.and_then(|(class, family, _)| {
+            let family = self.family_of(class, family)?;
+            let by = self.intern("textfont");
+            self.family_font(by, family)
+        });
+        match parts.and_then(|p| u32::try_from(p.2).ok()).zip(font) {
+            Some((c, font)) => {
+                self.note_char(c, span);
+                self.append_chars_in(Some(font), c, (1, 1));
+            }
+            None => self.append_item(Item::Unknown),
+        }
     }
 
     /// tex.web §§ 764, 766: the muskip between atoms of types `left` and `right` (0 ord …

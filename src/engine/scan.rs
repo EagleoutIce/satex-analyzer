@@ -504,7 +504,7 @@ impl Machine<'_> {
                 self.internal_quantity(sym, token.span);
                 return Some((RegKind::Count, Some(Value::Int(0))));
             }
-            Some(Primitive::Special(Special::HjCode | Special::HyphenationMin)) => {
+            Some(Primitive::Special(Special::HjCode | Special::LanguageNumber(_))) => {
                 self.unread(token);
                 self.missing_number(Some(token));
                 return Some((RegKind::Dimen, Some(Value::Dimen(0))));
@@ -1126,6 +1126,7 @@ impl Machine<'_> {
     }
 
     fn scan_dimen_parts(&mut self, mu: bool, inf: bool, shortcut: Option<Option<i64>>) -> (Option<Scaled>, u8) {
+        self.scratch.fil_order = 0;
         let mut negative = false;
         let mut fraction = 0;
         // The integer part's interval where its digits are typed, and
@@ -1216,7 +1217,9 @@ impl Machine<'_> {
                             self.negate_lin();
                         }
                         self.abs_whole = self.abs.is_some();
-                        return (value.map(|v| self.attach_sign(v, negative)), 0);
+                        // tex.web § 447: `cur_order` is global, so an expression leaves its last dimension's.
+                        let order = if inf { self.scratch.fil_order } else { 0 };
+                        return (value.map(|v| self.attach_sign(v, negative)), order);
                     }
                     None if matches!(token.tok, Tok::Chr('.' | ',', Catcode::Other)) => {
                         fractions = self.scan_fraction().0;
@@ -1831,6 +1834,7 @@ impl Machine<'_> {
             }
             let value = integer.map(|n| attach_fraction(n, fraction));
             self.scan_optional_x_space();
+            self.scratch.fil_order = order;
             return (value, order);
         }
         // tex.web § 455: a unit may be an internal quantity, `em` or `ex`.

@@ -944,6 +944,9 @@ fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<&'static str>>
 const GAP: &str = "unread-document";
 /// The rule that lists TeX's errors.
 const RAISED: &str = "raised-error";
+/// The rules that pass on what TeX says: two messages at one place are two findings (`Missing { inserted`, then
+/// `Missing } inserted`; a line from node to node whose two ends fail).
+const TOLD: [&str; 2] = [RAISED, "ignored-request"];
 /// One fact, one finding: where a finding of the first rule stands at a related place,
 /// the second rule's finding there is part of it.
 const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
@@ -1374,13 +1377,11 @@ fn lint_kept(
             }
         };
         // One finding per source site: a rule met again there (a macro body used several times) adds nothing.
-        // TeX's errors are a separate list: two messages at one place are two errors (`Missing { inserted`, then
-        // `Missing } inserted`).
         let mut sites = crate::fixed::HashSet::default();
-        let raised_rule = rule.code == RAISED;
+        let told = TOLD.contains(&rule.code);
         report.out.retain(|r| match (r.get("path"), r.get("line").and_then(|v| v.as_u64())) {
             (Some(path), Some(line)) => {
-                let message = r.get("message").filter(|_| raised_rule).cloned();
+                let message = r.get("message").filter(|_| told).cloned();
                 sites.insert((path.clone(), line, r.get("col").and_then(|v| v.as_u64()), message))
             }
             _ => true,

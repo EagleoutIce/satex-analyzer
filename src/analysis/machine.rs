@@ -2639,6 +2639,9 @@ impl Numbered {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
+    /// tex.web § 447 `cur_order`: the order of infinity of the last dimension read.
+    #[serde(skip)]
+    pub(crate) fil_order: u8,
     /// The calls a learned cut ended while they read their arguments ([`Machine::may_run_call`]).
     #[serde(skip)]
     pub(crate) cut_calls: Vec<Token>,

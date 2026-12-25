@@ -191,9 +191,9 @@ fn undefined_color(report: &mut Report) {
         })
     };
     for use_ in &analysis.facts.color_uses {
-        // A `\ifx`/`\@ifundefinedcolor`-style test asks whether the color exists. Only reading or
-        // aliasing it assumes that it does.
-        if use_.defined || matches!(use_.role, CsnameRole::Test) {
+        // A test (`\@ifundefinedcolor`) may be all a package makes of the name before it raises the error, so the
+        // error decides whether the color was needed.
+        if use_.defined {
             continue;
         }
         let Some(error) = failed(use_) else { continue };

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// A cell's `vdone` once its `v` part is read to the end, 1 while it is being read.
+const V_READ: i64 = 2;
+
 impl Machine<'_> {
     /// What a horizontal or vertical command scans once the mode is right.
     pub(super) fn scan_material(&mut self, material: Material, span: Span) {
@@ -257,11 +260,14 @@ impl Machine<'_> {
                 if material == (Material::Boundary { number: true }) {
                     self.scan_int();
                 }
+                // The word ends without its font's right boundary, and the node stands behind its last character
+                // whatever comes next.
                 if let Some(n) = &mut *self.natural {
-                    match n.pending {
-                        Some(_) => n.no_boundary = true,
-                        None => n.pushed(Last::Node(crate::engine::direction::OTHER_NODE)),
-                    }
+                    n.no_boundary |= n.pending.is_some();
+                }
+                self.end_word();
+                if let Some(n) = &mut *self.natural {
+                    n.pushed(Last::Node(BOUNDARY));
                 }
             }
             Material::Boundary { .. } => {}
@@ -642,7 +648,12 @@ impl Machine<'_> {
             return true;
         }
         let j = self.tpl_int("col");
-        let back = self.tpl_int("vdone") == 1 || self.tpl_int("omit") == 1;
+        // § 791: `align_state` is 1000000 in the `v` part, so what its expansion brings ends no cell (§ 1128).
+        if self.tpl_int("vdone") == 1 && self.tpl_int("omit") == 0 {
+            self.misplaced(token);
+            return true;
+        }
+        let back = self.tpl_int("vdone") == V_READ || self.tpl_int("omit") == 1;
         if back && self.env.depth() as i64 != self.tpl_int("cdepth") {
             return self.close_in_cell(token);
         }
@@ -864,6 +875,13 @@ impl Machine<'_> {
         }
         let spans = self.align_primitive(token) == Some("span");
         self.template_cell_end(token, spans)
+    }
+
+    /// The `v` part is over: the token behind it ends the cell.
+    pub(crate) fn v_part_read(&mut self) {
+        if self.templated() && self.tpl_int("vdone") == 1 {
+            self.tpl_set("vdone", Value::Int(V_READ));
+        }
     }
 
     /// tex.web § 780: the `v` part [`Self::template_end_read`] put back ends

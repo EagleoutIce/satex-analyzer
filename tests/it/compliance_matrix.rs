@@ -36,7 +36,10 @@ const LUA_PRELUDE: &str = r#"\directlua{tex.enableprimitives("",tex.extraprimiti
 const FONTS: &str = r#"\font\zrm=cmr10 \font\zrms=cmr7 \font\zrmss=cmr5 \font\zmi=cmmi10 \font\zmis=cmmi7 \font\zmiss=cmmi5 \font\zsy=cmsy10 \font\zsys=cmsy7 \font\zsyss=cmsy5 \font\zex=cmex10 \font\zss=cmss10 \textfont0=\zrm \scriptfont0=\zrms \scriptscriptfont0=\zrmss \textfont1=\zmi \scriptfont1=\zmis \scriptscriptfont1=\zmiss \textfont2=\zsy \scriptfont2=\zsys \scriptscriptfont2=\zsyss \textfont3=\zex \scriptfont3=\zex \scriptscriptfont3=\zex \delcode`(="028300 \delcode`)="029301 \delcode`/="02F30E \def\zempty{}\def\gobble#1{}"#;
 
 /// The state each case starts from, so one that leaks cannot make the next pass by accident.
-const RESET: &str = r"\global\let\zR\relax \global\let\zT\relax \global\let\zX\relax \global\let\zY\relax \global\let\zZ\relax \global\let\zc\relax \count255=1 \dimen255=1pt \skip255=1pt plus 1pt \muskip255=1mu \toks255={q}\count0=1 \dimen0=1pt \skip0=1pt \toks0={q}\everyhbox={}\everyvbox={}\setbox255=\hbox{}\setbox0=\hbox{}\def\victim{v}\chardef\cvictim=7 \lccode`\A=`\a \uccode`\a=`\A \sfcode`\A=1000 \catcode`\@=12 \escapechar=92 \closein0 \closein3 ";
+const RESET: &str = r"\global\let\zR\relax \global\let\zT\relax \global\let\zX\relax \global\let\zY\relax \global\let\zZ\relax \global\let\zc\relax \count255=1 \dimen255=1pt \skip255=1pt plus 1pt \muskip255=1mu \toks255={q}\count0=1 \dimen0=1pt \skip0=1pt \toks0={q}\everyhbox={}\everyvbox={}\setbox255=\hbox{}\setbox0=\hbox{}\def\victim{v}\chardef\cvictim=7 \lccode`\A=`\a \uccode`\a=`\A \sfcode`\A=1000 \catcode`\@=12 \escapechar=92 \closein0 \closein3 \hsize=0pt \tolerance=10000 \nullfont ";
+
+/// A hook a case set globally runs when the next case's box opens, before its reset.
+const HOOKS: &str = r"\global\everyvbox={}\global\everyhbox={}\global\everypar={}\global\everymath={}";
 
 /// The state a construct could have touched, whatever its own value: a widening has to cover all of it.
 const WITNESSES: &str = r"\edef\zX{\the\count255;\the\dimen255;\the\skip255;\the\muskip255;\the\toks255;\the\wd255;\the\ht255;\the\dp255;\the\count0;\the\dimen0;\the\skip0;\the\toks0;\the\wd0}\edef\zY{\the\catcode`\@;\the\lccode`\A;\the\uccode`\a;\the\sfcode`\A;\the\mathcode`\A;\the\escapechar;\the\endlinechar;\meaning\victim;\meaning\cvictim;\meaning\zabsent;\meaning\zc}\edef\zZ{\the\currentgrouplevel;\the\currentiflevel;\ifvmode V\else\ifhmode H\else\ifmmode M\else X\fi\fi\fi;\ifinner I\else O\fi;\ifeof0 E\else N\fi;\ifeof3 E\else N\fi;\the\hsize;\the\tolerance;\the\everypar;\fontname\font}\newlinechar=-1 \escapechar=92 ";
@@ -433,7 +436,7 @@ fn cases(engine: Engine) -> Vec<Case> {
 fn hash(cases: &[Case]) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let parts = cases.iter().flat_map(|c| [&c.group, &c.tag, &c.line, c.file.as_ref().unwrap_or(&c.tag)]);
-    for part in [PRELUDE, LUA_PRELUDE, FONTS, RESET, WITNESSES].into_iter().chain(parts.map(String::as_str)) {
+    for part in [PRELUDE, LUA_PRELUDE, FONTS, HOOKS, RESET, WITNESSES].into_iter().chain(parts.map(String::as_str)) {
         for byte in part.bytes().chain([0]) {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
         }
@@ -456,15 +459,14 @@ fn line(case: &Case, i: usize, written: bool) -> String {
     let body = if body.contains("%W%") { body.replace("%W%", &payload) } else { body + &payload };
     let guard = if written { guard(i) } else { String::new() };
     match case.own {
-        true => format!("{guard}{RESET}{body}%\n"),
-        false => format!("{guard}\\setbox254=\\vbox{{{RESET}{body}}}%\n"),
+        true => format!("{HOOKS}{guard}{RESET}{body}%\n"),
+        false => format!("{HOOKS}{guard}\\setbox254=\\vbox{{{RESET}{body}}}%\n"),
     }
 }
 
 /// `\noindent\par` sets TeX's error count back (tex.web § 1096), or a hundred errors end the run (§ 82).
 fn guard(i: usize) -> String {
-    // A hook a case set globally runs when the next case's box opens, before its reset.
-    let count = r"\global\everyvbox={}\global\everyhbox={}\global\everypar={}\global\everymath={}\setbox254=\vbox{\noindent\par}\edef\zc{\ifvmode V\else H\fi}";
+    let count = r"\setbox254=\vbox{\noindent\par}\edef\zc{\ifvmode V\else H\fi}";
     format!(r"{count}\immediate\write9{{Q{i}g:\the\currentgrouplevel,\the\currentiflevel,\zc}}")
 }
 
@@ -551,7 +553,8 @@ fn run_engine(
     // Ended by a signal (pdfTeX divides by zero on some input): not an answer of the engine.
     let crashed = ran.is_ok_and(|o| std::os::unix::process::ExitStatusExt::signal(&o.status).is_some());
     let out = std::fs::read(dir.join("zout.tex")).unwrap_or_default();
-    let text: String = out.iter().map(|b| char::from(*b)).collect();
+    // pdfTeX without a format writes ASCII, the others UTF-8.
+    let text = String::from_utf8_lossy(&out);
     let answers = text.lines().filter_map(|l| l.strip_prefix('Q')?.split_once(':'));
     let mut answers: BTreeMap<String, String> = answers.map(|(k, v)| (k.into(), v.into())).collect();
     if crashed {
@@ -816,7 +819,7 @@ fn given(analysis: &Analysis, main: &Path) -> BTreeMap<(u32, &'static str), Vec<
             continue;
         }
         let tokens = mac.replacement_text.to_vec();
-        let text = satex::engine::tex::detokenize(&tokens, &analysis.interner);
+        let text = satex::oracle::written(&tokens, analysis);
         let known = def.certain && !text.chars().any(|c| c == '\u{2}' || satex::engine::tex::is_unknown_char(c));
         out.entry((line, slot)).or_default().push((text, known, tokens));
     }

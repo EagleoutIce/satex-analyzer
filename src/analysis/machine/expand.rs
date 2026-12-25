@@ -123,10 +123,10 @@ impl<'a> Machine<'a> {
                     if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
                         self.math_code_char(code);
                     }
-                } else if !matches!(
-                    kind,
-                    crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar
-                ) {
+                } else if matches!(kind, crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar)
+                {
+                    self.text_math_char(sym, kind, span);
+                } else {
                     self.end_word();
                     let scope = self.apply_global_defs();
                     let mark = self.env.assignments;

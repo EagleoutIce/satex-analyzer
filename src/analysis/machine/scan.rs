@@ -1311,6 +1311,18 @@ impl<'a> Machine<'a> {
         if !insert {
             return false;
         }
+        // LuaTeX sets a math character in text as a character of its family's font (probed: `\mathchar"0141` in an
+        // `\hbox`), and starts a paragraph for it.
+        let character = || match (token.tok, meaning) {
+            (_, Some(Meaning::Register(..))) => true,
+            (Tok::Cs(sym), _) => {
+                matches!(self.name(self.env.identity(sym)), "mathchar" | "Umathchar" | "Umathcharnum")
+            }
+            _ => false,
+        };
+        if math && self.out.plugins.engine.has_luatex() && character() {
+            return self.horizontal_material(token);
+        }
         if math && self.env.list_code() == Some(crate::engine::mode::group::ALIGN) && self.templates_lost() {
             let text = "the alignment's templates are not followed here: whether its cells are formulas is not known";
             let by = token.cs().unwrap_or(self.unknown);

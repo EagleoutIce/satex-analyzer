@@ -2,8 +2,6 @@
 
 use super::*;
 use crate::analysis::machine::WriteText;
-use crate::engine::tex::Shows;
-use crate::project::config::Engine;
 
 /// The `\write` stream that goes to the shell (TeX Live, "Shell escape").
 const SHELL_ESCAPE_STREAM: i64 = 18;
@@ -204,12 +202,8 @@ impl Machine<'_> {
     /// (tex.web §§ 59, 1370).
     fn file_selector(&mut self) -> crate::engine::tex::Selector {
         let newline = self.newline_char();
-        let shows = match self.out.plugins.engine {
-            Engine::LuaTeX => Shows::All,
-            Engine::XeTeX => Shows::Unicode,
-            _ if self.building_kernel || self.out.format.is_some() => Shows::Bytes,
-            _ => Shows::Ascii,
-        };
+        let shows =
+            crate::engine::source::shown_by(self.out.plugins.engine, self.building_kernel || self.out.format.is_some());
         crate::engine::tex::Selector::File { newline, shows }
     }
 

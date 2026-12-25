@@ -103,6 +103,7 @@ impl<'a> Machine<'a> {
         // tex.web § 780: outside a scan `\endtemplate` only says the cell's
         // `v` part is over; the `&` or `\cr` behind it ends the cell.
         if token.tok == Tok::Cs(self.end_template) {
+            self.v_part_read();
             return self.read(across_files);
         }
         if token.tok != Tok::Cs(self.dont_expand) {
@@ -311,7 +312,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The token after blanks, as [`Machine::skip_spaces`] then [`Machine::next_token`] read it.
-    pub(super) fn next_non_space(&mut self) -> Option<Token> {
+    pub(crate) fn next_non_space(&mut self) -> Option<Token> {
         let t = loop {
             match self.next_token() {
                 None => return self.next_token(),

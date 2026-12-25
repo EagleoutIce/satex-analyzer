@@ -232,6 +232,10 @@ fn a_cr_out_of_place_is_an_error() {
         (r"\vbox{\halign{#&#\cr {a}&\hbox{b}\cr}}", &[][..], "10.55559pt"),
         // The cell's first token is its brace: read before the count began, it hid the `\cr`.
         (r"\vbox{\halign{#\cr {a}\cr {b}\cr}}", &[][..], "5.55557pt"),
+        // in the `v` part the count is far off (§ 791), so what its macros bring ends no cell: it ended this one again
+        // and again, up to the hundredth error
+        (r"\vbox{\def\|{\cr}\halign{#\|[]\cr A\cr}}", &inserted[1..2], "13.05559pt"),
+        (r"\vbox{\def\|{\span}\halign{#\|[]\cr A\cr}}", &["Misplaced \\span"][..], "13.05559pt"),
         // a name `\let` to a space is a space before a cell (§ 785), so `\omit` still opens it
         (r"\vbox{\def\|{\let\sp= }\| \halign{#\cr \sp\omit b\cr}}", &[][..], "5.55557pt"),
     ] {

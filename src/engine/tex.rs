@@ -1995,13 +1995,12 @@ impl Token {
 
 /// A token list as satex shows it: on the terminal (tex.web § 59).
 pub fn detokenize(toks: &[Token], it: &Interner) -> String {
-    detokenize_by(
-        toks,
-        it,
-        Some('\\'),
-        &|c: char| c.is_alphabetic(),
-        Selector::File { newline: None, shows: Shows::Ascii },
-    )
+    detokenize_shown(toks, it, Shows::Ascii)
+}
+
+/// [`detokenize`] as an engine that shows `shows` writes it.
+pub fn detokenize_shown(toks: &[Token], it: &Interner, shows: Shows) -> String {
+    detokenize_by(toks, it, Some('\\'), &|c: char| c.is_alphabetic(), Selector::File { newline: None, shows })
 }
 
 /// The prefix of a frozen primitive copy: the `\\relax` an `\\else` waits behind (tex.web § 510).

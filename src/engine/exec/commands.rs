@@ -132,8 +132,14 @@ impl Machine<'_> {
             }
         }
         // tex.web § 1269: the `\afterassignment` token returns after the assignment.
+        // LuaTeX's `\toksapp` and `\boxdir` end without it.
+        let waits = matches!(
+            p,
+            Primitive::Command(crate::engine::builtins::Syntax::CombineToks(_))
+                | Primitive::Special(crate::engine::builtins::Special::BoxDirection { .. })
+        );
         if crate::engine::builtins::assignment(p)
-            && !matches!(p, Primitive::Command(crate::engine::builtins::Syntax::CombineToks(_)))
+            && !waits
             && let Some(token) = self.after_assignment.take()
         {
             self.unread(token);

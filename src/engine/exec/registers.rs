@@ -476,17 +476,21 @@ impl Machine<'_> {
         self.share_number(name, true, global);
     }
 
-    pub(super) fn register_def(&mut self, by: Sym, span: Span, kind: RegKind) {
-        // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`, placed where the file wrote the name.
-        let span = self.definition_site(span);
-        let Some(name) = self.read_r_token() else { return };
-        // tex.web § 1224: the name means \relax while the number is scanned. Only a macro or an undefined name
-        // reads differently, and an unknown meaning already covers \relax.
+    /// tex.web § 1224: `name` means \relax while the number it is defined as is scanned. Only a macro or an undefined
+    /// name reads differently, and an unknown meaning already covers \relax.
+    pub(crate) fn relax_while_scanned(&mut self, name: Sym) {
         self.redefines_hint = Some((name, self.redefines(name)));
         if matches!(self.env.observed_meaning(name), Meaning::Macro(_) | Meaning::Undefined) {
             let relax = crate::engine::env::Binding::builtin(Meaning::Primitive(Primitive::Relax));
             self.env.set(name, relax, self.prefixes.global);
         }
+    }
+
+    pub(super) fn register_def(&mut self, by: Sym, span: Span, kind: RegKind) {
+        // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`, placed where the file wrote the name.
+        let span = self.definition_site(span);
+        let Some(name) = self.read_r_token() else { return };
+        self.relax_while_scanned(name);
         self.read_equals();
         self.abs_from = None;
         // An unknown number names a register satex cannot reach by number: it gets its own storage, as an
@@ -784,9 +788,16 @@ impl Machine<'_> {
         let spread = target.is_none().then(|| self.take_index()).flatten();
         let Some(next) = self.next_non_blank_x_token() else { return };
         let braced = self.category_of(next) == Some(Catcode::Begin);
-        let register = matches!(next.cs().map(|s| self.env.meaning(s)), Some(Meaning::Register(RegKind::Toks, _)));
-        self.unread(next);
-        let mut more = match braced || register {
+        let list = matches!(
+            next.cs().map(|s| self.env.meaning(s)),
+            Some(Meaning::Register(RegKind::Toks, _) | Meaning::Primitive(Primitive::TokensParameter))
+        );
+        // Any other token is dropped, and a register number read behind it (probed): `\toksapp0\toks9` takes
+        // register 9, `\toksapp0 12` register 2.
+        if braced || list {
+            self.unread(next);
+        }
+        let mut more = match braced || list {
             true => self.read_toks_value(),
             false => match self.scan_named(Names::Register, next.span) {
                 Some(n) => {

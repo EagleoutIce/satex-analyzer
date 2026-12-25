@@ -671,14 +671,17 @@ impl Machine<'_> {
                         self.mode_error(span, "Illegal math \\discretionary".into());
                     }
                     (Some(inner), Some(outer)) => {
-                        let dims = [inner.along, inner.height.max(Dim::exact(0)), inner.depth.max(Dim::exact(0))];
+                        // LuaTeX kerns the replacement with the word around it as it packs the line.
+                        let loose = self.out.plugins.engine.has_luatex() && inner.tail[0] != Last::Empty;
+                        let along = if loose { Dim::ANY } else { inner.along };
+                        let dims = [along, inner.height.max(Dim::exact(0)), inner.depth.max(Dim::exact(0))];
                         self.append_item(Item::Box(dims));
                         if let Some(n) = &mut *self.natural {
                             (n.space_factor, n.solid) = (outer.space_factor, outer.solid);
                             // §§ 1120-1121: the replacement's items follow the node in the list.
                             match inner.tail[0] {
                                 Last::Empty => n.tail = outer.tail,
-                                last => n.tail[0] = last,
+                                last => (n.tail[0], n.ligature) = (last, inner.ligature),
                             }
                         }
                     }
