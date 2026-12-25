@@ -71,6 +71,13 @@ struct Effects {
 }
 
 impl Effects {
+    /// The groups open after `body`, read before with no more than `grouped` open, and no `\let` since of a name it may
+    /// call.
+    fn met(&self, body: &Body, grouped: i64) -> Option<i64> {
+        let &(rebound, before, after) = self.seen.get(body)?;
+        (rebound == self.rebound && before <= grouped).then(|| after + (grouped - before))
+    }
+
     /// A write of register `n` of `kind`, `None` where the number is not known.
     fn register(&mut self, m: &mut Machine, kind: RegKind, n: Option<i64>) {
         match (kind, n) {
@@ -257,29 +264,63 @@ impl<'a> Machine<'a> {
         fx: &mut Effects,
         span: Span,
     ) -> i64 {
-        let was = fx.expanded;
-        let mut texts: Vec<(Rc<[Token]>, bool)> = Vec::new();
+        let mut left = grouped;
         if self.may_be_code(cs) {
-            // Its text was cut while TeX expanded it.
-            texts.extend(self.cut_texts().into_iter().map(|text| (Rc::from(text), true)));
+            left = self.cut_text_effects((level, grouped), dropped, fx, span);
         }
         let may = self.env.slot(cs).and_then(|b| b.may.clone());
         for m in may.iter().flat_map(|may| may.iter()).filter_map(Meaning::as_macro) {
             let filled = arguments_in(m, rest).and_then(|(args, _)| substitute(m, &args, fx.left));
-            texts.push((filled.unwrap_or_else(|| m.replacement_text.rc()), was));
+            left = left.min(self.text_effects(
+                filled.unwrap_or_else(|| m.replacement_text.rc()),
+                (level, grouped),
+                dropped,
+                fx,
+                span,
+            ));
         }
+        left
+    }
+
+    /// [`Machine::unknown_effects`] of the cut texts. All unknown text shares them, so they are read as one macro, by the
+    /// name of their slot: once, not at each unknown token of a text that is itself one of them.
+    fn cut_text_effects(&mut self, (level, grouped): (u8, i64), dropped: bool, fx: &mut Effects, span: Span) -> i64 {
+        let slot: Body = (Some(self.cut_texts), Vec::new());
+        if let Some(after) = fx.met(&slot, grouped) {
+            return after;
+        }
+        if level >= self.limits.may_run_depth {
+            fx.deeper |= !fx.seen.contains_key(&slot) && !self.cut_texts().is_empty();
+            return grouped;
+        }
+        let rebound = fx.rebound;
+        fx.seen.insert(slot.clone(), (rebound, grouped, grouped));
+        // Its text was cut while TeX expanded it.
+        let was = std::mem::replace(&mut fx.expanded, true);
         let mut left = grouped;
-        for (text, expanded) in texts {
-            let body = (None, text.iter().map(|t| t.tok).collect());
-            if level >= self.limits.may_run_depth {
-                fx.deeper |= !fx.seen.contains_key(&body);
-                continue;
-            }
-            fx.expanded = expanded;
-            left = left.min(self.follow(body, text, (level + 1, grouped), dropped, fx, span));
+        for text in self.cut_texts() {
+            left = left.min(self.text_effects(Rc::from(text), (level, grouped), dropped, fx, span));
         }
         fx.expanded = was;
+        fx.seen.insert(slot, (rebound, grouped, left));
         left
+    }
+
+    /// [`Machine::follow`] of a text unknown text may be, met at `level`.
+    fn text_effects(
+        &mut self,
+        text: Rc<[Token]>,
+        (level, grouped): (u8, i64),
+        dropped: bool,
+        fx: &mut Effects,
+        span: Span,
+    ) -> i64 {
+        let body = (None, text.iter().map(|t| t.tok).collect());
+        if level >= self.limits.may_run_depth {
+            fx.deeper |= !fx.seen.contains_key(&body);
+            return grouped;
+        }
+        self.follow(body, text, (level + 1, grouped), dropped, fx, span)
     }
 
     /// Lua that did not run to its end may have set these: each holds any value of its kind from here on.
@@ -420,11 +461,8 @@ impl<'a> Machine<'a> {
         span: Span,
     ) -> i64 {
         let rebound = fx.rebound;
-        if let Some(&(met, before, after)) = fx.seen.get(&body)
-            && met == rebound
-            && before <= grouped
-        {
-            return after + (grouped - before);
+        if let Some(after) = fx.met(&body, grouped) {
+            return after;
         }
         fx.seen.insert(body.clone(), (rebound, grouped, grouped));
         let after = self.code_effects(Code { text, level, grouped, begins: true }, dropped, fx, span).min(grouped);

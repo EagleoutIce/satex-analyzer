@@ -275,7 +275,7 @@ fn undefined_citation(report: &mut Report) {
         let notes = case.unwrap_or_default() + &via.unwrap_or_default();
         let message = format!("no bibliography entry declares {named}{notes}");
         if let Some(note) = &gap {
-            report.add_imprecision(span, &keys.join(","), format!("{message}{note}"));
+            report.add_held(span, &keys.join(","), message, note);
             continue;
         }
         let advice = match keys.iter().find_map(other) {

@@ -3733,7 +3733,7 @@ impl Machine<'_> {
                         && Some(o.span) == raised
                         && (o.call, o.package, &o.section, o.certain) == (call, package, section, start.stand.certain.0)
                         && o.expanded == expanded.filter(|e| *e != o.span)
-                        && o.site == site.filter(|s| s.1 != o.span)
+                        && o.site == site
             })
     }
 

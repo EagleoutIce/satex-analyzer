@@ -635,13 +635,10 @@ impl Machine<'_> {
         let mut at = self.raised_at(span);
         // Tokens stored earlier and run later raise errors at the later place: the text says where it was written.
         let mut written = self.written_runs(&expanded).into_vec();
-        // Text the message quotes from a later line, past the last text set or command run there: TeX was at it (a
-        // verbatim line, the `\end` a frame runs from its own code).
+        // Text the message quotes from a later line: TeX had read on to it (a verbatim line, the `\end` a frame runs
+        // from its own code).
         let error = matches!(self.env.meaning(by).prim(), Some(Primitive::Message { error: true }));
-        if error
-            && (self.typed_at == Some(at) || self.after_file_call(at))
-            && let Some(read) = written.iter().find(|w| w.file == at.file && w.line > at.line)
-        {
+        if error && let Some(read) = written.iter().find(|w| w.file == at.file && w.line > at.line) {
             at = *read;
         }
         if error {

@@ -685,6 +685,9 @@ impl<'a> Report<'a> {
         // An error holds in every run. Where the facts there are unsure ([`Index::unsure`]), it is a possible
         // error and says why.
         let held = self.absent.and_then(|later| self.unread(later));
+        if held.is_some() && !self.analysis.stopped.is_empty() {
+            return; // as `Report::add_held`
+        }
         let held = held.or_else(|| unsure.filter(|cause| self.echoes(cause)).map(shared::Unsure::note));
         let unsure = unsure.filter(|_| held.is_none());
         let (severity, message) = match (&held, unsure) {
@@ -784,6 +787,14 @@ impl<'a> Report<'a> {
         }
     }
 
+    /// A finding that the unread part may refute, with the `note` naming that part ([`Report::unread`]). Past TeX's
+    /// fatal stop there is none: no run sets a document it could be about.
+    pub fn add_held(&mut self, span: Span, name: &str, message: String, note: &str) {
+        if self.analysis.stopped.is_empty() {
+            self.add_imprecision(span, name, format!("{message}{note}"));
+        }
+    }
+
     /// The rule's findings from here on say that something is absent from the whole document. When a part of it was
     /// not read, which may hold it (`later`: "cited"), each is a `precision` note naming that part, with no fix.
     pub fn absent(&mut self, later: &'static str) {
@@ -843,7 +854,7 @@ impl<'a> Report<'a> {
     /// A finding about where the run ended: a `precision` note if the run stopped early ([`Report::unended`]).
     pub fn add_at_end(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
         match self.unended(later) {
-            Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
+            Some(note) => self.add_held(span, name, message, &note),
             None => self.add(span, name, message, fix),
         }
     }

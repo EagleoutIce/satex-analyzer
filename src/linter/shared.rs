@@ -560,7 +560,7 @@ impl<'a> Index<'a> {
         // The innermost command of the call's own text (`\begin{nb}` inside
         // `\sbox{…}{…}`) is closer than the call, for an occurrence at it too.
         let outer = o.call.is_some_and(|(_, at)| at == o.span);
-        let inner = o.site.filter(|(_, at)| (foreign || outer) && self.own(at.file));
+        let inner = o.site.filter(|(_, at)| (foreign || outer) && *at != o.span && self.own(at.file));
         inner.or(o.call.filter(|(_, at)| foreign && *at != o.span && self.own(at.file)))
     }
 

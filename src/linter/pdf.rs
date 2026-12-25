@@ -393,7 +393,7 @@ fn unbalanced_pdf_content(report: &mut Report) {
             leaks(&operator)
         );
         if let Some(note) = &unread {
-            report.add_imprecision(span, operator.name(), format!("{message}{note}"));
+            report.add_held(span, operator.name(), message, note);
             continue;
         }
         findings.push((

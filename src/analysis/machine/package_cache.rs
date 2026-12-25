@@ -3874,9 +3874,11 @@ impl Machine<'_> {
             let sym = self.register_sym(RegKind::Count, i64::from(*counter));
             let mut binding = self.env.get(sym).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
             binding.value = Value::Int(after + shift.get(counter).copied().unwrap_or(0));
+            // Counted on by this load, also at a place that counted before it.
             let mut resolved = crate::engine::env::Defs::new();
             for d in defs {
-                resolved.extend(self.resolve_defs(&st, &mut ids, &reached, before, site, *d));
+                let at = self.resolve_vertex(&st, &mut ids, &reached, before, site, *d, 0);
+                resolved.extend(at.into_iter().map(|id| self.made(id)));
             }
             binding.defs = resolved;
             ambs.remove(&sym);

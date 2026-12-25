@@ -664,7 +664,7 @@ impl<'a> Machine<'a> {
             span,
             expanded: context.expanded.filter(|e| *e != span),
             call: context.call,
-            site: context.site.filter(|s| s.1 != span),
+            site: context.site,
             package: context.package,
             node,
             section: context.section.clone(),

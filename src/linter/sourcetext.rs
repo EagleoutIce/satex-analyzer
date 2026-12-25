@@ -697,10 +697,13 @@ fn ignored_verbatim_tail(report: &mut Report) {
         if lines.get(&(v.file, v.to)).is_some_and(|cols| cols.iter().any(|(col, _)| *col >= v.after)) {
             continue;
         }
-        // So did a command that sets no text (`\label`): the run read the tail.
+        // So did a command that sets no text (`\label`): the run read the tail. An error that quotes it did not.
         let after = |at: Span| at.file == v.file && at.line == v.to && at.col >= v.after;
         let facts = &report.analysis.facts;
-        if facts.expansions.iter().any(|e| after(e.span)) || facts.occurrences.iter().any(|o| after(o.span)) {
+        let ran = |o: &crate::analysis::facts::Occurrence| {
+            after(o.span) && !crate::linter::shared::is_error(report.analysis, o)
+        };
+        if facts.expansions.iter().any(|e| after(e.span)) || facts.occurrences.iter().any(ran) {
             continue;
         }
         findings.push((Span { file: v.file, line: v.to, col: v.after }, v.name.clone(), tail.to_string()));

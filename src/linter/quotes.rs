@@ -540,7 +540,7 @@ fn csquotes_available(report: &mut Report) {
         format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation {marks} by hand{follows}");
     // a limit that cut a paragraph hides no load, an end the run missed may
     if let Some(note) = report.unloaded("loaded") {
-        return report.add_imprecision(span, "csquotes", format!("{message}{note}"));
+        return report.add_held(span, "csquotes", message, &note);
     }
     let edits = report.edits().ensure_package("csquotes");
     report.add_fix(span, "csquotes", message, Fix::new("load `\\usepackage{csquotes}`", Applicability::Unsafe, edits));

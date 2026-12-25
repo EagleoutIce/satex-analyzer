@@ -206,7 +206,7 @@ fn microtype_available(report: &mut Report) {
     );
     // What a stopped run did not read may switch either on, and sets more text.
     if let Some(note) = report.unloaded("switched on") {
-        return report.add_imprecision(span, "microtype", format!("{message}{note}"));
+        return report.add_held(span, "microtype", message, &note);
     }
     let edits = report.edits().ensure_package("microtype");
     report.add_fix(
