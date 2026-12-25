@@ -49,7 +49,7 @@ use crate::engine::value::Value;
 /// The file number that stands for "the site of this load" in a cached span.
 const LOAD_SITE: FileId = FileId::MAX;
 
-/// A stored place for where the main file stood ([`Machine::stands`]): each document has its own.
+/// A stored place for where the main file stood ([`Machine::main_place`]): each document has its own.
 const STANDS: Span = Span { file: LOAD_SITE, line: 1, col: 0 };
 /// A file number no run hands out: a file a segment names that this run has
 /// not read.
@@ -2180,7 +2180,7 @@ impl Machine<'_> {
             return None;
         }
         let out = |span: Span| span_out(span, site);
-        let stands = self.stands();
+        let stands = self.main_place();
         let fonts = |rows: Vec<u16>| rows.iter().map(|&r| self.out.font_states[usize::from(r)].clone()).collect();
         Some(FactsAdded {
             absent: f.absent.difference(&before.absent).cloned().collect(),
@@ -2225,7 +2225,7 @@ impl Machine<'_> {
     }
 
     /// Where the main file is read now: the place [`Machine::note_letter`] gives what package code does.
-    fn stands(&self) -> Option<Span> {
+    fn main_place(&self) -> Option<Span> {
         self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth.here()).filter(|at| at.file == self.out.main_file),
             _ => None,
@@ -2235,7 +2235,7 @@ impl Machine<'_> {
     /// `from`: the first occurrence of the replay.
     fn replay_facts_added(&mut self, added: &FactsAdded, from: usize, site: Span) {
         let at = |span: Span| span_in(span, site);
-        let stands = self.stands().unwrap_or(site);
+        let stands = self.main_place().unwrap_or(site);
         let exact = self.exact();
         if added.drawn {
             self.text_fill = Some(crate::analysis::observe::Fill::Drawn);
