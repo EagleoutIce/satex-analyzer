@@ -245,7 +245,7 @@ fn a_luatex_space_is_as_wide_as_the_fonts_space() {
     );
     let (known, wide) = out.rsplit_once(',').unwrap_or_default();
     assert_eq!(known, "13.89pt,13.89pt,16.39pt,12.56pt");
-    assert!(wide.contains('⟨'), "17.78pt at lualatex, the extra space is one of a few: {out}");
+    assert!(wide.contains("\\unknown"), "17.78pt at lualatex, the extra space is one of a few: {out}");
 }
 
 /// `\pdfextension` (pgf's `\pgfsys@invoke`) adds a whatsit or nothing, so a box
