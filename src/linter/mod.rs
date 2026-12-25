@@ -1331,7 +1331,7 @@ fn lint_kept(
     let sources = fix::Sources::default();
     sources.noting.set(kept.noting);
     crate::util::seen::noting(kept.noting);
-    crate::util::progress::bar(crate::util::progress::Stage::Rules, 0.0, "the text as set", 0, None, None);
+    crate::util::progress::bar(crate::util::progress::Stage::Rules, 0.0, "the text as set", 0, &[], None);
     let text = text::View::of(analysis, &sources);
     laps.lap("text view");
     crate::util::progress::phase("what the run defined and used");
@@ -1365,7 +1365,7 @@ fn lint_kept(
         }
         let label = format!("lint {}", rule.code);
         let share = i as f64 / rules.len() as f64;
-        crate::util::progress::bar(crate::util::progress::Stage::Rules, share, rule.code, 0, None, None);
+        crate::util::progress::bar(crate::util::progress::Stage::Rules, share, rule.code, 0, &[], None);
         crate::util::progress::tell(crate::util::progress::Status {
             text: label,
             phase: "lint".into(),

@@ -624,15 +624,6 @@ impl<'a> Machine<'a> {
                 + self.stream_lines.values().sum::<u64>()
                 + self.cached_lines;
             let lines = (lines, self.cached_lines);
-            // The innermost file, when it is another than the job's own.
-            let inner = self.input.iter().rposition(|f| matches!(f, Frame::File { .. }));
-            let path = match inner.and_then(|i| self.input.get(i)) {
-                Some(Frame::File { mouth, .. }) => {
-                    self.out.files.get(mouth.here().file as usize).map(|f| f.path.clone())
-                }
-                _ => None,
-            }
-            .unwrap_or_default();
             // A data file read line by line with `\read`, while it is being read.
             let data = self
                 .carried
@@ -659,9 +650,21 @@ impl<'a> Machine<'a> {
                 return;
             }
             use crate::util::progress::{Stage, bar, run};
-            let (path, line) = data.unwrap_or((path, line));
-            let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let at = (!name.is_empty()).then_some((name.as_str(), path.as_str(), line));
+            // Every open file, the document first and the one read now last.
+            let open = self.input.iter().filter_map(|f| match f {
+                Frame::File { mouth, .. } => {
+                    let here = mouth.here();
+                    Some((self.out.files.get(here.file as usize)?.path.clone(), here.line))
+                }
+                _ => None,
+            });
+            let mut open: Vec<_> = (open.chain(data))
+                .filter_map(|(path, line)| {
+                    let name = Path::new(&path).file_name()?.to_string_lossy().into_owned();
+                    Some((name, path, line))
+                })
+                .collect();
+            open.dedup_by(|a, b| a.1 == b.1);
             let (stage, share) = match self.format_progress {
                 Some(_) => (Stage::Kernel, read as f64 / all.max(1) as f64),
                 None => {
@@ -675,7 +678,7 @@ impl<'a> Machine<'a> {
                 _ if caching => label.as_str(),
                 _ => "",
             };
-            bar(stage, share, what, self.out.steps, at, clock);
+            bar(stage, share, what, self.out.steps, &open, clock);
         }
         let every = match self.cfg.verbose {
             0 | 1 => return,

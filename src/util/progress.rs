@@ -26,6 +26,8 @@ struct Bars {
     total: Total,
     /// The file that keeps the stages' times for the next run on the same document.
     keep: Option<PathBuf>,
+    /// What was loaded so far ([`packages_said`]).
+    packages: String,
     /// The rows as last drawn, cut to the width.
     shown: Vec<String>,
     /// Whether the ticker may draw: from the first phase or bar to [`finish`].
@@ -40,12 +42,14 @@ static BARS: Mutex<Bars> = Mutex::new(Bars {
     title: String::new(),
     total: Total::NEW,
     keep: None,
+    packages: String::new(),
     shown: Vec::new(),
     live: false,
     held: None,
 });
 
-/// A thread's row: the text on screen since when (ms), and the text to follow it.
+/// A thread's row: the text on screen since when (ms), and the text to follow it. Its further lines are the files
+/// read inside the first line's file, from the outside in.
 #[derive(Default)]
 struct Detail {
     text: String,
@@ -197,13 +201,16 @@ impl Total {
 struct Glyphs {
     spin: &'static [&'static str],
     ok: &'static str,
+    /// Before a file read inside the one above.
+    sub: &'static str,
     /// A full cell, a half one and an empty one.
     cells: (&'static str, &'static str, &'static str),
 }
 
 fn glyphs() -> &'static Glyphs {
-    static UTF8: Glyphs = Glyphs { spin: &["◐", "◓", "◑", "◒"], ok: "✓", cells: ("━", "╸", "─") };
-    static ASCII: Glyphs = Glyphs { spin: &["|", "/", "-", "\\"], ok: "+", cells: ("=", "-", "-") };
+    static UTF8: Glyphs =
+        Glyphs { spin: &["◐", "◓", "◑", "◒"], ok: "✓", sub: "└", cells: ("━", "╸", "─") };
+    static ASCII: Glyphs = Glyphs { spin: &["|", "/", "-", "\\"], ok: "+", sub: "`-", cells: ("=", "-", "-") };
     static UNICODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // The wasm build has no terminal to ask.
     #[cfg(not(target_os = "emscripten"))]
@@ -218,6 +225,8 @@ fn glyphs() -> &'static Glyphs {
     }
 }
 const THROTTLE_MS: u64 = 100;
+/// The most files shown below the one that reads them.
+const NESTED: usize = 5;
 /// How long a row of what is done now stays at least.
 const DWELL_MS: u64 = 400;
 /// A command done sooner draws nothing: rows that flash by say nothing.
@@ -312,7 +321,14 @@ impl Bars {
             span(now)
         ));
         let mut doing = self.now.iter().map(|(_, d)| d.text.as_str());
-        let first = doing.next().unwrap_or_default();
+        let mut nested = doing.next().unwrap_or_default().split('\n');
+        let first = nested.next().unwrap_or_default();
+        // of a deep nest the innermost files
+        let mut nested: Vec<&str> = nested.collect();
+        nested.drain(..nested.len().saturating_sub((height / 4).min(NESTED)));
+        let nested = nested.iter().enumerate().map(|(depth, file)| {
+            paint(&format!("      {dim}{:depth$}{} {file}{dim:#}", "", glyphs().sub, depth = 2 * depth))
+        });
         let steps = self.total.steps.iter().map(|s| {
             let (mark, color) = if s.end.is_some() { (glyphs().ok, good) } else { (spin, cyan) };
             let mut said = vec![s.why.as_str(), if s.end.is_some() { "" } else { first }];
@@ -330,11 +346,15 @@ impl Bars {
         };
         // where the screen is low the bar and the last stages stay
         let head: Vec<String> = self.head.iter().flat_map(|h| h.lines()).take(height / 2).map(String::from).collect();
-        let room = height.max(1).saturating_sub(1 + head.len());
+        let loaded = (!self.packages.is_empty())
+            .then(|| paint(&format!("    {good}{}{good:#} {:<7} {}", glyphs().ok, "loaded", self.packages)));
+        let room = height.max(1).saturating_sub(1 + head.len() + nested.len() + usize::from(loaded.is_some()));
         let from = steps.len().saturating_sub(room);
-        let threads = doing.map(|t| paint(&format!("      {dim}{t}{dim:#}")));
+        let threads = doing.map(|t| paint(&format!("      {dim}{}{dim:#}", t.replace('\n', " › "))));
         std::iter::once(bar)
             .chain(steps.into_iter().skip(from))
+            .chain(nested)
+            .chain(loaded)
             .chain(head)
             .chain(threads)
             .take(height.max(1))
@@ -375,7 +395,11 @@ impl Bars {
             said.push(format!("{} passes: {}", each.len(), each.join(", ")));
         }
         let each = said.iter().map(|t| paint(&format!("{dim} · {t}{dim:#}"))).collect::<String>();
-        format!("{}{each}\n", ok(&format!("analyzed {}", self.title), now))
+        let loaded = match self.packages.as_str() {
+            "" => String::new(),
+            packages => format!("    {packages}\n"),
+        };
+        format!("{}{each}\n{loaded}", ok(&format!("analyzed {}", self.title), now))
     }
 
     /// Prints `above` (kept lines), then the rows over the old ones, leaving the cursor after the last row.
@@ -564,31 +588,56 @@ impl Bars {
 static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
-/// Packages loaded by this process, per cache file: true if read and stored, false if only found stored.
-/// A package asked for again, or read in parts, stays one.
-static PACKAGES: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+/// A package this process loaded: its place in the order of the loads, its name, and how long (ms) it was read where
+/// no cache held it.
+#[derive(Clone)]
+struct Package {
+    order: usize,
+    name: String,
+    read: Option<u64>,
+}
 
-/// The package of this cache file was served, with `read` also read and stored: the bar counts it.
-pub fn package(cache: &Path, read: bool) {
-    *lock(&PACKAGES).entry(cache.into()).or_default() |= read;
+/// Per cache file, so a package asked for again, or read in parts, stays one.
+static PACKAGES: Mutex<BTreeMap<PathBuf, Package>> = Mutex::new(BTreeMap::new());
+
+/// The package `name` of this cache file was served, or `read` in that time and stored.
+pub fn package(cache: &Path, name: &str, read: Option<std::time::Duration>) {
+    let mut packages = lock(&PACKAGES);
+    let order = packages.len();
+    let entry = packages.entry(cache.into()).or_insert_with(|| Package { order, name: name.into(), read: None });
+    if let Some(read) = read {
+        *entry.read.get_or_insert(0) += read.as_millis() as u64;
+    }
 }
 
 /// The packages whose cache files are in `dir`: (only served, read and stored).
 pub fn packages(dir: &Path) -> (usize, usize) {
     let packages = lock(&PACKAGES);
-    let here = packages.iter().filter(|(cache, _)| cache.starts_with(dir));
-    here.fold((0, 0), |(served, read), (_, new)| if *new { (served, read + 1) } else { (served + 1, read) })
+    let here: Vec<_> = packages.iter().filter(|(cache, _)| cache.starts_with(dir)).collect();
+    let read = here.iter().filter(|(_, p)| p.read.is_some()).count();
+    (here.len() - read, read)
 }
 
-/// What the row says of [`packages`].
-fn packages_said((served, read): (usize, usize)) -> String {
-    let all = served + read;
-    let packages = crate::util::plural(all, "package");
-    match (all, read) {
-        (0, _) => String::new(),
-        (_, 0) => packages,
-        _ => format!("{packages}, {read} new"),
-    }
+/// `12 cached: amsmath, tikz, …  3 new: siunitx 1.4s, …`: the first ones served, and those that took longest to read.
+fn packages_said(mut packages: Vec<Package>) -> String {
+    /// Names of each kind: more is a list nobody reads while it grows.
+    const NAMED: usize = 4;
+    let [good, cyan] = [AnsiColor::Green, AnsiColor::Cyan].map(|c| Style::new().fg_color(Some(c.into())));
+    let dim = Style::new().dimmed();
+    packages.sort_by_key(|p| (std::cmp::Reverse(p.read), p.order));
+    let of = |style: Style, kind: &str, some: Vec<&Package>| {
+        let named = some.iter().take(NAMED).map(|p| {
+            let name = crate::util::one_line(p.name.trim_end_matches(".sty"));
+            p.read.map_or(name.to_string(), |ms| format!("{name} {}", span(ms)))
+        });
+        let more = (some.len() > NAMED).then(|| "…".to_string());
+        let named: Vec<String> = named.chain(more).collect();
+        let count = some.len();
+        (count > 0).then(|| paint(&format!("{style}{count} {kind}{style:#}{dim}: {}{dim:#}", named.join(", "))))
+    };
+    let (new, served) = packages.iter().partition(|p| p.read.is_some());
+    let said = [of(cyan, "new", new), of(good, "cached", served)];
+    said.into_iter().flatten().collect::<Vec<_>>().join("  ")
 }
 
 pub fn set_run(run: u32, runs: u32) {
@@ -601,36 +650,36 @@ pub fn run() -> u32 {
     RUN.load(Ordering::Relaxed)
 }
 
-/// Where the command stands: `share` of `stage` done, `text` now. `steps` are tokens read, `file` the
-/// file read (name, path, line). `clock` is the time spent of `limits.seconds`, shown once half is gone.
+/// Where the command stands: `share` of `stage` done, `text` now. `steps` are tokens read, `files` the open
+/// files (name, path, line), each read by the one before it. `clock` is the time spent of `limits.seconds`, shown once half is gone.
 pub fn bar(
     stage: Stage,
     share: f64,
     text: &str,
     steps: u64,
-    file: Option<(&str, &str, u32)>,
+    files: &[(String, String, u32)],
     clock: Option<(u64, u64)>,
 ) {
     if !active() {
         return;
     }
     let mut said = vec![text.to_string()];
-    said.extend(file.map(|(name, path, line)| {
+    let mut files = files.iter().map(|(name, path, line)| {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
         format!(
             "\x1b]8;;{}\x1b\\{}:{line}\x1b]8;;\x1b\\",
             crate::util::url::file_url(&path),
             crate::util::one_line(name)
         )
-    }));
-    if stage == Stage::Pass(1) {
-        said.push(packages_said(packages(Path::new(""))));
-    }
+    });
+    said.extend(files.next());
     said.extend(clock.filter(|&(s, limit)| s * 2 > limit).map(|(s, limit)| format!("{s}s of {limit}s limit")));
     said.retain(|s| !s.is_empty());
+    let packages = packages_said(lock(&PACKAGES).values().cloned().collect());
     let mut bars = lock(&BARS);
+    bars.packages = packages;
     bars.total.reach(stage, share, steps, now_ms());
-    bars.say(said.join(" · "));
+    bars.say(std::iter::once(said.join(" · ")).chain(files).collect::<Vec<_>>().join("\n"));
 }
 
 /// What a cache build met on this thread: per file path (size, share read); a closed file counts whole. Also the last share, raw and shown.
@@ -1125,7 +1174,17 @@ mod tests {
         let me = std::thread::current().id();
         let now = rows.iter().map(|r| (me, Detail { text: r.to_string(), ..Detail::default() })).collect();
         let title = "main.tex".to_string();
-        Bars { now, head: None, title, total: Total::NEW, keep: None, shown: Vec::new(), live: true, held: None }
+        Bars {
+            now,
+            head: None,
+            title,
+            total: Total::NEW,
+            keep: None,
+            packages: String::new(),
+            shown: Vec::new(),
+            live: true,
+            held: None,
+        }
     }
 
     /// The bar of a command as its stages go on: (stage, share, tokens) at each second.
@@ -1224,6 +1283,23 @@ mod tests {
         let said = bars.verdict(4000);
         assert!(said.contains("analyzed main.tex") && said.contains("2 passes: 2.5s, 1.5s"), "{said:?}");
         assert_eq!(bars.verdict(900), "", "a quick run says nothing");
+    }
+
+    /// Below the last stage stand the files read inside its file, each further in than the one that reads it. On a low
+    /// screen the innermost stay.
+    #[test]
+    fn nested_files_stand_below_the_file_that_reads_them() {
+        let mut bars = bars(&["main.tex:9\none.tex:4\nplot.tex:2"]);
+        bars.total.reach(Stage::Pass(1), 0.5, 10, 0);
+        let at = |rows: &[String], name: &str| {
+            let row = rows.iter().position(|r| r.contains(name))?;
+            Some((row, rows[row].find(name)?))
+        };
+        let rows = bars.rows(super::SIZE, 4000);
+        let [main, one, plot] = ["main.tex:9", "one.tex:4", "plot.tex:2"].map(|f| at(&rows, f).expect(f));
+        assert!((main.0 + 1, one.0 + 1) == (one.0, plot.0) && one.1 < plot.1, "{rows:?}");
+        let low = bars.rows((super::SIZE.0, 4), 4000);
+        assert!(low.len() <= 4 && at(&low, "plot.tex:2").is_some() && at(&low, "one.tex:4").is_none(), "{low:?}");
     }
 
     /// A thread's text changes on screen at most every [`super::DWELL_MS`]; the last text is never lost
@@ -1375,14 +1451,18 @@ mod tests {
         assert_eq!(super::fit(line, 6), "\x1b[1mabc\x1b[0m \x1b]8;;file:///x\x1b\\de\x1b[0m\x1b]8;;\x1b\\");
     }
 
-    /// The bar counts each package once: "144 from caches, 167 cached" counted one package read, stored and
-    /// served again as both.
+    /// The row of loaded packages counts and names both kinds, the slowest read first, and stays short with many.
     #[test]
-    fn a_package_is_said_once() {
-        assert_eq!(super::packages_said((0, 0)), "");
-        assert_eq!(super::packages_said((1, 0)), "1 package");
-        assert_eq!(super::packages_said((0, 2)), "2 packages, 2 new");
-        assert_eq!(super::packages_said((3, 2)), "5 packages, 2 new");
+    fn loaded_packages_are_counted_and_named() {
+        let load = |order: usize, name: &str, read| super::Package { order, name: name.into(), read };
+        assert_eq!(super::packages_said(Vec::new()), "");
+        let few = vec![load(0, "one.sty", None), load(1, "quick", Some(200)), load(2, "slow.sty", Some(1400))];
+        let said = super::packages_said(few);
+        let at = |t: &str| said.find(t).unwrap_or_else(|| panic!("no {t} in {said}"));
+        assert!(at("2 new") < at("slow 1.4s") && at("slow") < at("quick") && at("quick") < at("1 cached"), "{said}");
+        assert!(said.contains("one") && !said.contains(".sty"), "{said}");
+        let many = super::packages_said((0..99).map(|n| load(n, &format!("p{n}"), None)).collect());
+        assert!(many.contains("99 cached") && many.contains("p0") && !many.contains("p50"), "{many}");
     }
 
     /// A cache build's share counts every file met, data files read by `\read` too: the kernel's first file

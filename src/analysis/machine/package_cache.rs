@@ -3302,7 +3302,7 @@ impl Machine<'_> {
             if !stale {
                 self.out.package_caches.push((name.to_string(), cache_text, "cached".into()));
             }
-            crate::util::progress::package(&cache, false);
+            crate::util::progress::package(&cache, name, None);
             return end;
         }
         // Not served whole: a load still recorded around it stops here, as before a read.
@@ -5122,7 +5122,7 @@ impl Machine<'_> {
         crate::caches::format::touch(&rec.cache);
         // Request lines alone are no read of the package.
         if !again {
-            crate::util::progress::package(&rec.cache, true);
+            crate::util::progress::package(&rec.cache, &rec.name, Some(rec.started.elapsed()));
         }
         if !suspend && self.cfg.verbose >= 1 {
             crate::util::progress::done(&format!("cached {}", rec.label), rec.started.elapsed());
