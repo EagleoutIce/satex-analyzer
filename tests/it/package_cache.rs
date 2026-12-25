@@ -942,13 +942,15 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
         assert_eq!(served(&run(&dir, &document("", "")), "passer"), Some(false), "{name}: the first run stores");
         let other = document(before, after);
         let (warm, cold) = (run(&dir, &other), run_cold(&dir, &other));
-        assert_eq!(served(&warm, "passer"), Some(serves), "{name}: {:?}", warm.package_caches);
+        // Read, the rest after a served start may have no text to stamp or no line at rest: nothing is stored then.
+        assert_eq!(served(&warm, "passer") == Some(true), serves, "{name}: {:?}", warm.package_caches);
         same_facts(&cold, &warm);
         let found = crate::support::last_body(&warm, sym).replace(' ', "");
         assert_eq!(found, crate::support::last_body(&cold, sym).replace(' ', ""), "{name}");
         assert!(body == "*" || found == body, "{name}: \\{sym} is {found}");
-        // Kept for both: neither document's state takes the other's place.
-        for source in [document("", ""), other] {
+        // Kept for both: neither document's state takes the other's place. A file the run wrote itself has no text a
+        // cache could be stamped with, so what reads it is read every time.
+        for source in [document("", "")].into_iter().chain((name != "asks").then_some(other)) {
             assert_eq!(served(&run(&dir, &source), "passer"), Some(true), "{name}: kept for both documents");
         }
     }
@@ -986,7 +988,7 @@ fn a_page_gone_and_a_register_made_do_not_key_the_packages_after() {
         assert_eq!(served(&first, "passer"), Some(false), "{name}: the first run stores");
         let other = document("minimal", before);
         let (warm, cold) = (run(&dir, &other), run_cold(&dir, &other));
-        assert_eq!(served(&warm, "passer"), Some(serves), "{name}: {:?}", warm.package_caches);
+        assert_eq!(served(&warm, "passer") == Some(true), serves, "{name}: {:?}", warm.package_caches);
         same_facts(&cold, &warm);
         let [was, found, right] = [&first, &warm, &cold].map(|a| crate::support::last_body(a, "M"));
         assert_eq!(found, right, "{name}");
@@ -1033,20 +1035,28 @@ fn the_shell_escape_keys_only_a_package_that_asks_for_it() {
     assert!(undefined(&again, "mayrun"));
 }
 
-/// Intuition: building a package's cache is one-time work, so `limits.seconds` does not count it:
-/// the next run is served and has the whole limit for the document. Bug: only a finished build was
-/// left out, so a limit that fell inside a build cut it, nothing was stored, and every later run
-/// repeated the same cut.
+/// Intuition: building a package's cache is one-time work, so `limits.seconds` leaves it out for as long as the limit
+/// itself (a load that never ends stops at twice the limit): a build a little past the limit is finished and stored,
+/// and the next run is served. Bug: only a finished build was left out, so a limit that fell inside a build cut it,
+/// nothing was stored, and every later run repeated the same cut.
 #[test]
 fn the_time_limit_does_not_cut_a_cache_being_built() {
-    let dir = project("slow-build");
     let slow = "\\ProvidesPackage{slow}\n\\newcount\\slown\n\\loop\\advance\\slown 1 \\ifnum\\slown<4000000 \\repeat\n";
-    std::fs::write(dir.join("slow.sty"), slow).expect("slow.sty");
-    let mut cfg = latex(&dir);
-    cfg.limits.seconds = 1;
-    let built = std::time::Instant::now();
-    let cold = analyze(&dir, &preamble("\\usepackage{slow}"), &cfg);
-    assert!(built.elapsed().as_secs() >= 1, "the build outlasts the limit, or this tests nothing");
+    // the build's time on this machine, under its load: the limit is put inside it
+    let build = |name: &str, seconds: u64| {
+        let dir = project(name);
+        std::fs::write(dir.join("slow.sty"), slow).expect("slow.sty");
+        let mut cfg = latex(&dir);
+        cfg.limits.seconds = seconds;
+        let started = std::time::Instant::now();
+        let cold = analyze(&dir, &preamble("\\usepackage{slow}"), &cfg);
+        (dir, cfg, cold, started.elapsed())
+    };
+    let alone = build("slow-alone", 0).3;
+    // three quarters: the build is past it by a third, and may run half as long again before twice the limit
+    let seconds = ((alone.as_secs_f64() * 0.75).round() as u64).max(1);
+    let (dir, cfg, cold, took) = build("slow-build", seconds);
+    assert!(took.as_secs() >= seconds, "the build outlasts the limit, or this tests nothing: {took:?}");
     assert!(!cold.stopped(), "{:?}", cold.limits);
     let warm = analyze(&dir, &preamble("\\usepackage{slow}"), &cfg);
     assert_eq!(served(&warm, "slow"), Some(true), "{:?}", warm.package_caches);
