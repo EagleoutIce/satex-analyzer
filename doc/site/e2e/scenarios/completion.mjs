@@ -61,7 +61,8 @@ export default [
   { name: 'tc-type-enter-whole', source: MARKUP, example: 'hello.tex', word: is('second'), src: /a second/, keys: [' \\noindent', 'Enter', 'Quokka'], speed: 'human', settle: true, expect: () => null, contains: [/a second \\noindent\n+Quokka/],
     steps: 'MARKUP, Type mode; click the end of "second"; " \\noindent", Enter, "Quokka": a new paragraph after \\noindent (was: Enter took the item, no line)' },
   // the pages write a command as the editor does (kinds/braces.mjs): the same commands, a document without packages
-  ...[...LOADED.filter((c) => /subsectio|textb|labe|noinden/.test(c.type)), ...INDEXED].map((c) => ({
+  // (a set: INDEXED takes some of LOADED along)
+  ...[...new Set([...LOADED.filter((c) => /subsectio|textb|labe|noinden/.test(c.type)), ...INDEXED])].map((c) => ({
     name: `tc-type-braces-${c.name.slice(1)}`, source: MARKUP, example: 'hello.tex', word: is('second'), src: /a second/, keys: [` ${c.type}`, 'Tab', c.args ? 'Q' : ' Q'], speed: 'human', settle: true, expect: () => null,
     contains: [new RegExp(`a second \\${c.name}${c.args ? `\\{Q\\}${'\\{\\}'.repeat(c.args - 1)}` : ' Q'}`), ...(c.load ? [new RegExp(`\\\\usepackage\\{${/\{(.*)\}/.exec(c.load)[1]}\\}`)] : [])],
     steps: `MARKUP, Type mode; click the end of "second"; " ${c.type}", Tab, "Q": ${c.args ? 'Q in the first braces' : 'the bare name, then Q'}${c.load ? ', the load in the preamble' : ''} (was: a name whose arguments no run had said yet was written bare)`,
