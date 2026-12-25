@@ -201,7 +201,7 @@ pub struct Nest {
     /// How the box is packed (tex.web § 644).
     pub to: Packing,
     /// What may have been put on the enclosing list ([`MATERIAL`], [`BOXED`]).
-    pub material: u8,
+    pub material: u16,
     /// The enclosing list's natural size, and whether the box joins it at its end (tex.web § 1076 `box_end`).
     pub natural: Option<Natural>,
     pub placed: bool,
@@ -1801,12 +1801,24 @@ impl Reads {
 pub type Line = (Scaled, Dim, Dim, Option<Scaled>, Option<Scaled>);
 
 /// A list holds an item.
-pub(crate) const MATERIAL: u8 = 1;
+pub(crate) const MATERIAL: u16 = 1;
 /// A list may hold a box or a rule, which the page builder counts (§ 1000).
-pub(crate) const BOXED: u8 = 2;
+pub(crate) const BOXED: u16 = 2;
 /// A list may hold a forced break, a penalty of -10000 or less, where
 /// `\vsplit` stops (tex.web § 970).
-pub(crate) const BREAKS: u8 = 4;
+pub(crate) const BREAKS: u16 = 4;
+/// The tail of a math list, whatever is known of its size: whether it may have a superscript and may have none, the same
+/// for a subscript, and whether it may be an operator and may be none (tex.web §§ 1159, 1176). Paths join by union as
+/// above, and one way alone is sure.
+const SUP: u16 = 8;
+const NO_SUP: u16 = 16;
+const SUB: u16 = 32;
+const NO_SUB: u16 = 64;
+const OP: u16 = 128;
+const NO_OP: u16 = 256;
+const NOAD_BITS: u16 = SUP | NO_SUP | SUB | NO_SUB | OP | NO_OP;
+/// A list with nothing on it yet, or an item without scripts that is no operator.
+const BARE: u16 = NO_SUP | NO_SUB | NO_OP;
 
 /// What a box register records beside its state and size: one record value per register, so
 /// a box is one write and one read, not one per fact. Each field is reset when the register changes.

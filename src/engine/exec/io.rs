@@ -640,7 +640,7 @@ impl Machine<'_> {
         // The message belongs to the command the file called, wherever the raising code is.
         let mut at = self.raised_at(span);
         // Tokens stored earlier and run later raise errors at the later place: the text says where it was written.
-        let written = self.written_runs(&expanded);
+        let mut written = self.written_runs(&expanded).into_vec();
         // Text the message quotes from a later line, past the last text set or command run there: TeX was at it (a
         // verbatim line, the `\end` a frame runs from its own code).
         let error = matches!(self.env.meaning(by).prim(), Some(Primitive::Message { error: true }));
@@ -649,6 +649,9 @@ impl Machine<'_> {
             && let Some(read) = written.iter().find(|w| w.file == at.file && w.line > at.line)
         {
             at = *read;
+        }
+        if error {
+            written.extend(self.lasting_paragraph().or_else(|| self.stored_text()));
         }
         crate::analysis::observe::warned(self, &text, at);
         if let Some(watch) = self.probe.as_mut().filter(|_| error) {
@@ -664,9 +667,18 @@ impl Machine<'_> {
         if self.probe.is_none() {
             self.note_missing_file_error(&text, at);
         }
-        if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written) {
+        if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written.into()) {
             self.reads_value(node, &raw);
         }
+    }
+
+    /// Where the page's open paragraph began, if the `\par` TeX puts before a vertical command (tex.web § 1094) does not end
+    /// it: the text that left vertical mode is the cause of what that `\par` says (LaTeX's "missing \item").
+    fn lasting_paragraph(&self) -> Option<Span> {
+        use crate::engine::mode::Modes;
+        let lasts = self.par_inserted.is_some_and(|(_, again)| again > 0);
+        let on_page = self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL;
+        self.out.facts.text.par_starts.last().filter(|_| lasts && on_page).map(|p| p.1)
     }
 
     /// Where each run of `text`'s tokens read from a project file starts, one place per line.

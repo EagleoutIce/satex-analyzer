@@ -690,6 +690,52 @@ fn an_error_quoting_stored_text_names_where_it_was_written() {
     assert!(lines.contains(&3) && !lines.contains(&5), "{found}");
 }
 
+/// Intuition: TeX may stop far below the line to mend: where a list's text left vertical mode, where a key's text was
+/// given, where a stored text stands that runs at the end. Such a line is related to the error.
+/// Bug pinned: the errors named only the place TeX stops at.
+#[test]
+fn an_error_names_the_line_that_led_to_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let rows = [
+        (
+            "item",
+            "",
+            "\\begin{itemize}\n  Text before\n  the first.\n  \\item a\n\\end{itemize}\n",
+            "missing \\item",
+            6,
+            4,
+        ),
+        (
+            "key",
+            "\\usepackage{tikz}\n\\tikzset{\n  step/.style={draw},\n}\n",
+            "\\begin{tikzpicture}\n\\node[step] {a};\n\\end{tikzpicture}\n",
+            "requires a value",
+            8,
+            4,
+        ),
+        (
+            "later",
+            "\\usepackage{pgfplots}\n",
+            "\\begin{tikzpicture}\n\\begin{axis}\n\\addplot {x}\n\\addlegendentry{a}\n\\addplot {2};\n\\end{axis}\n\\end{tikzpicture}\n",
+            "Giving up on this path",
+            9,
+            6,
+        ),
+    ];
+    for (name, preamble, body, says, line, cause) in rows {
+        let main = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\\end{{document}}\n");
+        let json: Vec<serde_json::Value> =
+            serde_json::from_str(&lint_in(&format!("led-{name}"), &[("main.tex", &main)], "json")).unwrap();
+        let found = json.iter().find(|r| r["message"].as_str().is_some_and(|m| m.contains(says)));
+        let found = found.unwrap_or_else(|| panic!("{name}: {json:?}"));
+        assert_eq!(found["line"], line, "{name}: TeX stops there: {found}");
+        let related = found["related"].as_array().unwrap();
+        assert!(related.iter().any(|r| r["line"] == cause), "{name}: {found}");
+    }
+}
+
 /// Every command places a token at the column the editor shows, also where its text output is not the
 /// generic table. `explain`'s header, `tokens` and `query typeset` printed the engine's byte column after
 /// non-ASCII letters (pdfTeX reads bytes), while their JSON and `query definitions` gave code points: one

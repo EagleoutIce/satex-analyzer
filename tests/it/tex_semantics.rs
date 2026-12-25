@@ -946,13 +946,14 @@ fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
 /// Bug pinned: one meaning or none stood for all. A set past its limit was surely defined.
 #[test]
 fn a_kind_read_sees_every_meaning_of_a_name() {
-    let rows: [(&str, String, &[&str]); 7] = [
+    let rows: [(&str, String, &[&str]); 8] = [
         ("ten texts or none", r"\n=\pdfuniformdeviate 11 \relax \ifcase\n\def\q{\relax}\or\def\q{a\relax}\or\def\q{b\relax}\or\def\q{c\relax}\or\def\q{d\relax}\or\def\q{e\relax}\or\def\q{f\relax}\or\def\q{g\relax}\or\def\q{h\relax}\or\def\q{i\relax}\fi\edef\R{\ifdefined\q d\else u\fi}".into(), &["d", "u"]),
         ("the same by its name", r"\n=\pdfuniformdeviate 11 \relax \ifcase\n\def\q{\relax}\or\def\q{a\relax}\or\def\q{b\relax}\or\def\q{c\relax}\or\def\q{d\relax}\or\def\q{e\relax}\or\def\q{f\relax}\or\def\q{g\relax}\or\def\q{h\relax}\or\def\q{i\relax}\fi\edef\R{\ifcsname q\endcsname d\else u\fi}".into(), &["d", "u"]),
         ("skipped text ends at a name that may be \\fi", r"\def\R{e}\def\m{\let\q\fi}\let\q\relax\ifnum\n=0 \m\fi\iffalse\q\def\R{c}\fi".into(), &["c", "e"]),
         ("or at one that may be \\else", r"\def\R{e}\def\m{\let\q\else}\let\q\relax\ifnum\n=0 \m\fi\iffalse\q\def\R{c}\fi".into(), &["c", "e"]),
         ("or at one that may be \\or", r"\def\m{\let\q\or}\let\q\relax\ifnum\n=0 \m\fi\ifcase1 \q\def\R{b}\or\def\R{c}\fi".into(), &["b", "c"]),
         ("an argument with a name that may be \\outer", r"\ifnum\n=0 \def\o{\outer}\else\def\o{}\fi\o\def\l{}\def\R{f}\def\g#1{\def\R{g}}\g{\l}".into(), &["f", "g"]),
+        ("a text of two that holds the \\or", LISTED.into(), &["b", "c"]),
         ("a name that may be a parameter character", r"\ifnum\n=0 \let\h=#\else\let\h=x\fi\def\R{u}\def\j\h1{\def\R{[\h1]}}\j x1".into(), &["[x]", "u"]),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
@@ -960,6 +961,9 @@ fn a_kind_read_sees_every_meaning_of_a_name() {
 
 /// `\u`: a line from the terminal, any text (a read in nonstop mode ends the run, tex.web § 484).
 const ASKED: &str = r"\errorstopmode\endlinechar=-1 \read16 to\u \endlinechar=13 ";
+
+/// The arms of an `\ifcase` in a macro, of two texts.
+const LISTED: &str = r"\chardef\k=2 \edef\l{\ifnum\n=0 \noexpand\or a\noexpand\or b\else\noexpand\or d\noexpand\or c\fi}\edef\R{\ifcase\expandafter\k\l\fi}";
 
 /// Intuition: a skip counts `\if…` and `\fi` by the meanings of the names in it (tex.web § 494). A name of any meaning may
 /// be one, so what satex read as skipped or not rests on an assumption, and a row says so once per name.
@@ -981,6 +985,8 @@ fn a_skipped_name_of_any_meaning_is_a_row() {
         r"\def\a{\x a}\def\b{b}\ifnum\n=0 \let\q\a\else\let\q\b\fi\def\s#1{\iffalse#1\fi}\expandafter\s\expandafter{\q}\fi",
     );
     assert!(held.iter().any(|m| m.contains(r"\x")), "a text of several: {held:?}");
+    // Bug pinned: the texts of a list a loop built were known, yet the skip to an arm took them for unknown text
+    assert_eq!(rows(LISTED), Vec::<String>::new(), "known texts");
     let text = crate::support::diagnosed(
         &analyze_plain(&format!(r"{ASKED}\def\skip#1{{\iffalse#1\fi}}\expandafter\skip\expandafter{{\u}}")),
         "unknown-kind",

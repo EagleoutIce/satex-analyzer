@@ -378,6 +378,7 @@ impl Machine<'_> {
     /// tex.web § 1155: `\mathchar` and a `\mathchardef` constant, in inline
     /// math: the atom of math code `code`, its family from `\fam` for class 7.
     pub(crate) fn math_code_char(&mut self, code: Option<i64>) {
+        self.tail_class(code.map(|c| c >> 12 & 7));
         if self.natural.is_none() {
             return;
         }
@@ -1183,9 +1184,112 @@ impl Machine<'_> {
         Some(n)
     }
 
+    /// What the tail of the math list is now, the list itself as it was.
+    pub(super) fn set_noad(&mut self, tail: u16) {
+        *self.material = *self.material & !NOAD_BITS | tail;
+    }
+
+    /// The atom just set is one of math class `class`, `None` where that is not known. An operand's class counts for
+    /// nothing (tex.web § 1151): its atom is no operator already, or has the script it is.
+    fn tail_class(&mut self, class: Option<i64>) {
+        if *self.material & NOAD_BITS == BARE && class.is_none_or(|c| c == 1) {
+            self.set_noad(if class.is_some() { BARE & !NO_OP | OP } else { BARE | OP });
+        }
+    }
+
+    /// tex.web §§ 1151-1193: the tail the command `token` leaves on the math list, also where the list's size is not
+    /// followed. What appends nothing leaves it, an atom takes its place, and so does any other node.
+    pub(crate) fn tail_moves(&mut self, token: Token) {
+        use crate::engine::builtins::{CodeTable, Primitive as P, Syntax as S, Typeset, UMath, math_code_is_active};
+        use crate::engine::tex::RegKind;
+        let engine = self.out.plugins.engine;
+        let char_class = |m: &mut Self, c: Option<char>| match c.and_then(|c| m.char_code_known(CodeTable::Math, c)) {
+            // its active character is read next
+            Some(code) if math_code_is_active(code, engine) => {}
+            code => {
+                m.set_noad(BARE);
+                m.tail_class(code.map(|c| match engine.has_unicode_math() {
+                    true => crate::engine::builtins::split_math_code(c, engine).0,
+                    false => c >> 12 & 7,
+                }));
+            }
+        };
+        match self.category_of(token) {
+            Some(Catcode::Letter | Catcode::Other) => {
+                let c = self.typeset_code(token).and_then(char::from_u32);
+                return char_class(self, c);
+            }
+            Some(Catcode::Begin) => return self.set_noad(BARE),
+            Some(Catcode::Active) | None => {}
+            Some(_) => return,
+        }
+        let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else { return };
+        match self.env.meaning(sym) {
+            Meaning::Undefined if !self.may_be_defined(sym) => {}
+            meaning if self.expandable_meaning(&meaning) => {}
+            Meaning::Primitive(p)
+                if crate::engine::builtins::assignment(p)
+                    || self.appends_nothing(p)
+                    || matches!(
+                        p,
+                        P::Prefix(_)
+                            | P::BeginGroup
+                            | P::EndGroup
+                            | P::Relax
+                            | P::Message { .. }
+                            | P::Defer(_)
+                            | P::IgnoreSpaces
+                            | P::OpenIn
+                            | P::CloseIn
+                            | P::CaseShift(_)
+                            | P::Command(S::Limits | S::Deferred | S::Show | S::UMath(UMath::Script { .. }))
+                            // § 1105: an atom is no glue, kern or penalty, and stays.
+                            | P::Typeset(Typeset::Plain)
+                            // § 1110: in math nothing is unboxed.
+                            | P::Mode(ModeCmd::Horizontal(Material::Unpackage { .. }))
+                    ) => {}
+            Meaning::Primitive(P::Command(S::MathComp(1))) => self.set_noad(BARE & !NO_OP | OP),
+            Meaning::Register(RegKind::Char, _) => {
+                let c = self.env.value(sym).as_int().and_then(|c| char::from_u32(c as u32));
+                char_class(self, c);
+            }
+            Meaning::Register(RegKind::UMathChar, _) => {
+                self.set_noad(BARE);
+                let code = self.env.value(sym).as_int();
+                self.tail_class(code.map(|c| crate::engine::builtins::split_math_code(c, engine).0));
+            }
+            // [`Machine::math_code_char`] adds its class
+            Meaning::Register(RegKind::MathChar, _) => self.set_noad(BARE),
+            Meaning::Register(..) => {}
+            Meaning::Unknown | Meaning::Undefined => *self.material |= BARE | OP,
+            _ => self.set_noad(BARE),
+        }
+    }
+
+    /// Whether the noad a script comes to has one of its kind already: surely, perhaps (`None`) or not (tex.web
+    /// §§ 1176-1177). It has one now, or the new noad does that TeX starts after its error.
+    pub(crate) fn tail_scripted(&mut self, sup: bool) -> Option<bool> {
+        let (has, lacks) = if sup { (SUP, NO_SUP) } else { (SUB, NO_SUB) };
+        let tail = *self.material & NOAD_BITS;
+        let double = match (tail & has != 0, tail & lacks != 0) {
+            (true, false) => Some(true),
+            (true, true) => None,
+            _ => Some(false),
+        };
+        let on = if double == Some(true) || tail == 0 { BARE } else { tail };
+        self.set_noad(on & !lacks | has);
+        double
+    }
+
     /// tex.web § 1159: `\limits`, `\nolimits` or `\displaylimits` (`None`) on the operator
     /// just set; on anything else an error, whose size satex does not follow.
-    pub(crate) fn math_limits(&mut self, limits: Option<bool>) {
+    pub(crate) fn math_limits(&mut self, limits: Option<bool>, span: Span) {
+        let text = "Limit controls must follow a math operator";
+        match *self.material & (OP | NO_OP) {
+            OP => {}
+            tail if tail & OP == 0 => self.diagnose(Severity::Warning, "misplaced-limits", span, text.into()),
+            _ => self.possible_tex_error(text, span),
+        }
         let Some(mut n) = *self.natural else { return };
         match n.math_box.as_mut().and_then(|b| b.op.as_mut()) {
             Some(op) if n.script.is_none() && n.scripted.is_none() => {
@@ -1219,20 +1323,14 @@ impl Machine<'_> {
     }
 
     /// tex.web § 1176: `^` or `_` after a character in inline math. Its
-    /// script is the next character; anything else loses the size.  True
-    /// for a second script of the same kind on the noad just scripted, TeX's
-    /// `Double superscript` (§ 1177), which then starts a new empty noad.
-    pub(crate) fn math_script(&mut self, sup: bool) -> bool {
-        let double = self.natural.is_some_and(|n| {
-            n.tail[0] == Last::Node(NOAD)
-                && (n.math_prev, n.math_box, n.script) == (None, None, None)
-                && n.scripted.is_some_and(|r| r.after == n.along && r.sup == sup)
-        });
+    /// script is the next character; anything else loses the size. `double`: the noad has one of
+    /// this kind ([`Machine::tail_scripted`]), and a new empty noad starts (§ 1177).
+    pub(crate) fn math_script(&mut self, sup: bool, double: bool) {
         if let Some(mut n) = self.natural.filter(|_| double) {
             self.next_atom(&mut n);
             (n.math_box, n.script, n.scripted) = (Some(Nucleus::plain(0, 0)), Some(sup), None);
             *self.natural = Some(n);
-            return true;
+            return;
         }
         match *self.natural {
             Some(mut n)
@@ -1261,7 +1359,6 @@ impl Machine<'_> {
             }
             _ => *self.natural = None,
         }
-        false
     }
 
     /// A `^` or `_` in math, any style: where its script begins, for a view.

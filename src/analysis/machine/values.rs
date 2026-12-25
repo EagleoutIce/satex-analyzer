@@ -391,7 +391,7 @@ impl<'a> Machine<'a> {
         // The reads are taken at once where the run stops.
         let (mut n, mut found) = (0, None);
         for &t in toks[at..].iter().take(room) {
-            if !self.plain_read(t) {
+            if !self.plain_read(t) || self.conditional_texts(t) {
                 break;
             }
             n += 1;
@@ -420,7 +420,7 @@ impl<'a> Machine<'a> {
                 return self.env.skip_prim(sym);
             }
         } else if prim.is_none() && self.kind_open(t, sym) {
-            self.assume_no_conditional(sym, t.span);
+            self.assume_no_conditional(self.open_name(t, sym), t.span);
         }
         prim
     }
@@ -454,6 +454,25 @@ impl<'a> Machine<'a> {
                 family.is_none_or(|ms| ms.iter().any(role))
             }
         }
+    }
+
+    /// The name whose kind is open in the texts `t` stands for, `sym` where none is named.
+    fn open_name(&self, t: Token, sym: Sym) -> Sym {
+        let super::explore::Nested::Open(inner) = self.one_of_nested(t) else { return sym };
+        let mut held = inner.texts.iter().flat_map(|text| text.iter()).filter_map(|&x| Some((x, self.name_of(x)?)));
+        held.find(|&(x, name)| self.kind_open(x, name)).map_or(sym, |(x, name)| self.open_name(x, name))
+    }
+
+    /// Whether `t` stands for one of several texts, a part of a conditional in one and the kind of every name in them known.
+    /// Not a repetition: its texts have no end.
+    fn conditional_texts(&self, t: Token) -> bool {
+        let open = |x: Token| self.name_of(x).is_some_and(|sym| self.kind_open(x, sym));
+        if !t.cs().is_some_and(|sym| self.out.interner.own(sym) && self.is_unknown_marker(sym)) || !open(t) {
+            return false;
+        }
+        let super::explore::Nested::Open(inner) = self.one_of_nested(t) else { return false };
+        let known = |x: Token| x.tok != t.tok && (!open(x) || self.conditional_texts(x));
+        inner.texts.iter().all(|text| text.iter().all(|&x| known(x)))
     }
 
     /// Skipped text holds a name of any meaning (one row per name, as every later skip rests on the same), or unknown text
@@ -524,6 +543,10 @@ impl<'a> Machine<'a> {
                 self.end_input_frame();
                 continue;
             };
+            // TeX skips one of the texts, whose `\or`, `\else` and `\fi` count (tex.web § 494): a path per text.
+            if self.conditional_texts(t) && self.needed(true, |m| m.split_one_of(t)) {
+                continue;
+            }
             if let Some(log) = &mut self.skip_log {
                 log.push(t);
             }

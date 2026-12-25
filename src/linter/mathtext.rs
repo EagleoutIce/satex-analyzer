@@ -105,7 +105,7 @@ report `Missing $ inserted` and close the formula itself (tex.web § 1047
 The rule reports what the interpreter already saw: the `missing-dollar`
 diagnostic it raised, or, where no `\\par` followed, a last character still
 carrying a math mode (unless a limit stopped the run before the text's end).
-It reports one finding, never both.
+It reports one finding per paragraph, never both.
 
 Fix by closing the formula.",
         references: &[Ref { source: Source::Chktex, at: "16" }, Ref { source: Source::TeXWeb, at: "1047" }],
@@ -656,14 +656,25 @@ fn math_still_open(report: &mut Report) {
     use crate::analysis::facts::Severity as Seen;
     let analysis = report.analysis();
     let fix = Some("close the formula".to_string());
-    // The `\par` that turned math mode on. On an approximated path it may not be TeX's.
-    let raised = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-dollar");
-    if let Some(d) = raised.min_by_key(|d| d.severity != Seen::Warning) {
+    // The `\par` that turned math mode on. On an approximated path it may not be TeX's: the first of those, if no other.
+    let raised = || analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-dollar");
+    let mut raised: Vec<_> = match raised().any(|d| d.severity == Seen::Warning) {
+        true => raised().filter(|d| d.severity == Seen::Warning).collect(),
+        false => raised().take(1).collect(),
+    };
+    let found = !raised.is_empty();
+    // Each paragraph starts out of math, so it has a fault of its own; within one, the first `$` TeX puts in turns the rest.
+    let mut paragraphs = crate::fixed::HashSet::default();
+    raised.retain(|d| {
+        let at = d.opened.or(d.origin).unwrap_or(d.span);
+        paragraphs.insert((at.file, paragraph_start(report, at)))
+    });
+    for d in raised {
         let end = d.origin.unwrap_or(d.span);
         // The `$` TeX itself inserted for an earlier error has no character to blame: that error is reported.
         let opened = d.opened;
         if inserted_dollar_before(report, opened.unwrap_or(end), end) {
-            return;
+            continue;
         }
         let on = opened.map(|_| format!(" on line {}", end.line)).unwrap_or_default();
         let mut message = format!("math mode was still on where the paragraph ended{on}: {}", d.message);
@@ -674,7 +685,9 @@ fn math_still_open(report: &mut Report) {
                 Severity::Warning
             }
         };
-        report.add_as(severity, opened.unwrap_or(end), "unclosed", message, fix);
+        report.add_as(severity, opened.unwrap_or(end), "unclosed", message, fix.clone());
+    }
+    if found {
         return;
     }
     // A run stopped by a limit did not reach the end of the text.
@@ -701,12 +714,16 @@ fn math_still_open(report: &mut Report) {
     }
 }
 
+/// The blank line before `at`, 0 for none. `None` where the text is not at hand.
+fn paragraph_start(report: &Report, at: Span) -> Option<u32> {
+    let (_, text) = report.edits().text(at.file)?;
+    Some((1..at.line).rev().find(|&line| text.line(line).trim().is_empty()).unwrap_or(0))
+}
+
 /// Whether TeX inserted a `$` (`Missing $ inserted`) in the paragraph of `at`, where the formula opened, up to it or
 /// before `end`, where the paragraph ended. That may be in a package file, or at a line before `at` (a body set again).
 fn inserted_dollar_before(report: &Report, at: Span, end: Span) -> bool {
-    let Some((_, text)) = report.edits().text(at.file) else { return false };
-    let blank = |line: &u32| text.line(*line).trim().is_empty();
-    let from = (1..at.line).rev().find(blank).unwrap_or(0);
+    let Some(from) = paragraph_start(report, at) else { return false };
     let to = if end.file == at.file { at.line.max(end.line.saturating_sub(1)) } else { at.line };
     let analysis = report.analysis;
     analysis.facts.occurrences.iter().any(|o| {

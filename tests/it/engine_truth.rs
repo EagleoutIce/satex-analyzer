@@ -1015,6 +1015,60 @@ fn a_refused_assignment_raises_what_pdftex_raises() {
     assert_eq!(sure, real);
 }
 
+/// Intuition: whether an atom has a script already, and whether it is an operator, is a fact of the list, not of its size.
+/// Bug pinned: both were read off the followed size, so after `\mathclose{)}`, a box or a style, or in a display behind a
+/// line of unknown width, `^2^3` was no error and `\limits` was never one (tex.web §§ 1159, 1176-1177).
+#[test]
+fn a_formulas_errors_do_not_wait_for_its_size() {
+    let fonts: String = (0..4)
+        .flat_map(|f| {
+            ["textfont", "scriptfont", "scriptscriptfont"].map(|s| format!("\\{s}{f}=\\{}", ["r", "r", "s", "e"][f]))
+        })
+        .collect();
+    let set_up = format!(
+        "\\catcode`\\$=3 \\catcode`\\_=8 \\font\\r=cmr10 \\font\\s=cmsy10 \\font\\e=cmex10 {fonts} \\mathchardef\\sum=\"1350 \\mathchardef\\plus=\"202B \
+         \\chardef\\c=65 \\mathcode`\\!=\"8000 {{\\catcode`\\!=13 \\global\\def!{{^2}}}} \\let\\bgroup={{"
+    );
+    let lines = [
+        r"$\mathclose{)}^2^3$",
+        r"$\mathclose{)}_2_3$",
+        r"$\mathopen(a^2!$",
+        r"$\left(a\right)^2^3$",
+        r"$\hbox{a}^2\hbox{b}^3{}^4$",
+        r"$\hbox{a}^2\mkern1mu^3$",
+        r"$\hbox{a}^2\begingroup^3\endgroup$",
+        r"$\radical1 {a}^2_1^2$",
+        r"$\overline{a}^\bgroup1}^3$",
+        r"$\mathchoice{a}{b}{c}{d}^2^3$",
+        r"$\vcenter{\hbox{a}}^2\nonscript\relax^3$",
+        r"$\mathaccent19 a^2^3$",
+        r"$\hbox{a}^2\count1=1\relax\unskip^3$",
+        r"$\hbox{a}^2\c^3$",
+        r"$\hbox{a}^{b^2^3}^2$",
+        r"$\hbox{a}\mathclose{b^2^3}^2$",
+        r"$\mathclose\relax a^2^3$",
+        r"$\hskip\pdfelapsedtime sp a^2^3$",
+        r"\hskip\pdfelapsedtime sp $$a^2^3$$",
+        r"$a\limits$",
+        r"$\limits$",
+        r"$\sum\limits_a\nolimits^b$",
+        r"$\sum\displaylimits\plus\displaylimits$",
+        r"$\mathop{a}\limits^b\limits$",
+        r"$\mathop{a\limits}\limits$",
+        r"$\sum a\nolimits$",
+        r"$\sum\hskip1pt\limits$",
+        r"$\sum^2^3\limits$",
+    ];
+    let source = format!("{PRELUDE}{set_up}\n{}\n", lines.join("\n"));
+    let [sure, may] = satex_errors(&source);
+    let Some(mut real) = pdftex_errors("noads", &source) else { return };
+    real.retain(|(_, message)| !message.contains("not loadable"));
+    real.sort();
+    assert!(real.len() >= 20, "{real:?}");
+    assert_eq!(sure, real);
+    assert!(may.is_empty(), "{may:?}");
+}
+
 /// Intuition: a random number that may be out of range may stop the build, as one that surely is does.
 /// Bug pinned: only a known number was checked, and the run said the document was clean.
 #[test]

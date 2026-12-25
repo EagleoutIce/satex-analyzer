@@ -37,7 +37,7 @@ pub(crate) struct CallRec {
     /// The list being built: a run that adds to it typesets, which a summary cannot replay.
     /// Shared, as it is kilobytes and every call begins a record ([`crate::engine::mode::Looked::shared`]).
     natural: Rc<Option<crate::engine::mode::Natural>>,
-    material: u8,
+    material: u16,
     /// [`Machine::file_writes`] at the start: a run that wrote a file cannot be replayed.
     side: u64,
     leaky: bool,
@@ -67,7 +67,7 @@ pub(crate) struct CallRec {
 /// them, so a replay changes none.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Stand {
-    mode: (crate::engine::mode::Modes, crate::engine::mode::Modes, u8),
+    mode: (crate::engine::mode::Modes, crate::engine::mode::Modes, u16),
     page: (bool, bool),
     /// The list being built, `None` in a kept effect whose run never looked at it ([`crate::engine::mode::Looked`]).
     natural: Option<Rc<Option<crate::engine::mode::Natural>>>,
@@ -1476,7 +1476,7 @@ struct Run {
     peeks: bool,
     /// List bits a soft run may have added (the unknown text after a cut is
     /// typeset): a learned effect adds them and forgets the list's size.
-    typeset: Option<u8>,
+    typeset: Option<u16>,
     /// It forked or a summary cut code inside it: an approximation may have
     /// written more names, so a lesson takes the union and widens what disagrees.
     loose: bool,
@@ -2163,7 +2163,7 @@ impl Machine<'_> {
     /// A run of `rec`'s definition ended. Records it as a lesson about the
     /// definition unless it forked. A run that did more than a learned effect
     /// can express, or runs that disagree, stop learning for the definition.
-    fn learn_run(&mut self, rec: &CallRec, whole: bool, closes: bool, peeks: bool, typeset: Option<u8>) {
+    fn learn_run(&mut self, rec: &CallRec, whole: bool, closes: bool, peeks: bool, typeset: Option<u16>) {
         let key = learned_key(&rec.code, &self.out.files);
         if !self.learns() {
             return;

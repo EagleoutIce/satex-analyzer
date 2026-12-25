@@ -2758,7 +2758,7 @@ impl Machine<'_> {
                     crate::analysis::observe::align(self, crate::analysis::facts::Align::Limits(limits));
                 }
                 if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
-                    self.math_limits(limits);
+                    self.math_limits(limits, span);
                 }
             }
             Syntax::MathComp(t) => {

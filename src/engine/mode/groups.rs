@@ -20,6 +20,9 @@ impl Machine<'_> {
         *self.material |= MATERIAL | BOXED | if breaks { BREAKS } else { 0 };
         self.set_badness(None);
         *self.natural = None;
+        if self.mode.meets(Modes::ANY_MATH) {
+            *self.material |= BARE | OP;
+        }
         let mut mode = self.mode;
         if mode.meets(Modes::ANY_VERTICAL) {
             mode = mode.union(Modes::HORIZONTAL);
@@ -170,6 +173,7 @@ impl Machine<'_> {
             (n.height, n.depth, n.tail) = (Dim::exact(0), Dim::exact(0), [Last::Empty; TAIL]);
         }
         self.mode = self.mode.map(|m| if m.meets(Modes::ANY_MATH) { Modes::MATH } else { m });
+        self.set_noad(BARE);
     }
 
     /// A group ended: the modes it saved come back (tex.web § 1085 `package`, § 1186, § 1100), and a
@@ -210,6 +214,8 @@ impl Machine<'_> {
         }
         if !nest.level {
             self.mode = self.mode.without(Modes::ANY_MATH).union(nest.mode.and(Modes::ANY_MATH));
+            // The noad of the group, or the one it is a script of, is the tail again.
+            self.set_noad(nest.material & NOAD_BITS);
             // The group's list, boxed (tex.web §§ 720, 755): its last character's italic correction, then the atom.
             if nest.code == Some(group::MATH) && nest.part == SCRIPT_GROUP {
                 let outer = nest.natural.unwrap_or_else(Natural::any);
@@ -884,6 +890,7 @@ impl Machine<'_> {
         let part = if display { DISPLAY } else { 0 };
         self.env.set_nest(Nest { natural: outer, from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
         self.formula_opens();
+        self.set_noad(BARE);
         let inner = if display { Modes::DISPLAY_MATH } else { Modes::MATH };
         self.mode = inner;
         self.list = inner;
@@ -1109,6 +1116,7 @@ impl Machine<'_> {
                     let part = if left { LEQNO } else { EQNO };
                     self.env.set_nest(Nest { from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
                     self.formula_opens();
+                    self.set_noad(BARE);
                     // its own formula, in text style (tex.web § 1194)
                     *self.natural = self.natural.map(|_| Natural { tail: [Last::Empty; TAIL], ..Natural::default() });
                     self.record_item(None);
@@ -1178,6 +1186,7 @@ impl Machine<'_> {
                     *self.natural = inner;
                     self.open_group(GroupKind::MathLeft, span);
                     self.env.set_nest(self.nest_here(Some(group::MATH_LEFT), false, 0));
+                    self.set_noad(BARE);
                     self.mode = Modes::MATH;
                     *self.natural = inner.filter(|_| !closes).map(|n| Natural {
                         along: Dim::exact(0),

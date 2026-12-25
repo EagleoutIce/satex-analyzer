@@ -83,8 +83,9 @@ impl<'a> Machine<'a> {
             },
         };
         let Some(fits) = fits else { return false };
-        self.math_operand = None;
         let math = self.mode.within(crate::engine::mode::Modes::ANY_MATH);
+        // The `{` put in is the operand, read next.
+        self.math_operand = self.math_operand.filter(|_| fits == Some(false) && math);
         match fits {
             Some(true) => false,
             Some(false) if math => {

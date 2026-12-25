@@ -57,12 +57,33 @@ impl<'a> Machine<'a> {
         if self.last_file == Some(token.span.file) && token.cs().is_none() && self.own_file(token.span.file) {
             self.typed_at = Some(token.span);
         }
-        if self.math_operand.is_some() && self.math_operand(token) {
+        let awaited = self.math_operand.is_some();
+        if awaited && self.math_operand(token) {
             return true;
+        }
+        let math = self.mode.meets(crate::engine::mode::Modes::ANY_MATH);
+        let script = match self.category_of(token) {
+            Some(c @ (Catcode::Sup | Catcode::Sub)) if math => Some(c == Catcode::Sup),
+            _ => None,
+        };
+        let mut double = false;
+        if let Some(sup) = script {
+            let text = if sup { "Double superscript" } else { "Double subscript" };
+            let sure = self.mode.within(crate::engine::mode::Modes::ANY_MATH);
+            match self.tail_scripted(sup) {
+                Some(true) if sure => {
+                    double = true;
+                    self.diagnose(Severity::Warning, "double-script", token.span, text.into());
+                }
+                Some(false) => {}
+                _ => self.possible_tex_error(text, token.span),
+            }
+        } else if math && (!awaited || self.math_operand.is_some()) {
+            self.tail_moves(token);
         }
         // Inline math whose size is followed holds only characters: any
         // other command may add atoms of unknown size.
-        if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && self.natural.is_some() {
+        if math && self.natural.is_some() {
             let plain = match token.cs().or_else(|| self.active_cs(token)) {
                 // said and ignored: a `#` anywhere, an `&` with no alignment open (tex.web §§ 1045, 1128)
                 _ if self.category_of(token) == Some(Catcode::Param) => true,
@@ -83,7 +104,7 @@ impl<'a> Machine<'a> {
             // A script is one character here: expansion, spaces and
             // `\relax` may come before it (tex.web §§ 404, 1151). A math
             // character given by name is that character (§ 1151).
-            let script = self.natural.is_some_and(|n| n.script.is_some() || n.accent.is_some())
+            let not_one = self.natural.is_some_and(|n| n.script.is_some() || n.accent.is_some())
                 && match token.tok {
                     // an implicit `{` opens a script group as `{` does (§ 1153)
                     Tok::Cs(sym) if self.category_of(token) != Some(Catcode::Begin) => {
@@ -98,21 +119,14 @@ impl<'a> Machine<'a> {
                         Some(Catcode::Letter | Catcode::Other | Catcode::Space | Catcode::Begin)
                     ),
                 };
-            match self.category_of(token) {
-                Some(c @ (Catcode::Sup | Catcode::Sub)) => {
-                    if self.math_script(c == Catcode::Sup) {
-                        let kind = if c == Catcode::Sup { "superscript" } else { "subscript" };
-                        self.diagnose(Severity::Warning, "double-script", token.span, format!("Double {kind}"));
-                    }
-                }
-                _ if !plain || script => *self.natural = None,
-                _ => {}
+            match script {
+                Some(sup) => self.math_script(sup, double),
+                None if !plain || not_one => *self.natural = None,
+                None => {}
             }
         }
-        if self.mode.meets(crate::engine::mode::Modes::ANY_MATH)
-            && let Some(c @ (Catcode::Sup | Catcode::Sub)) = self.category_of(token)
-        {
-            self.note_script(c == Catcode::Sup);
+        if let Some(sup) = script {
+            self.note_script(sup);
             self.await_math_operand(token.span);
         }
         match token.tok {
@@ -370,7 +384,7 @@ impl<'a> Machine<'a> {
 
     /// The code of a character token, or of the character a control
     /// sequence is `\let` to.
-    pub(super) fn typeset_code(&self, token: Token) -> Option<u32> {
+    pub(crate) fn typeset_code(&self, token: Token) -> Option<u32> {
         match token.tok {
             Tok::Chr(c, _) => Some(u32::from(c)),
             Tok::Cs(sym) => match self.env.meaning(sym) {

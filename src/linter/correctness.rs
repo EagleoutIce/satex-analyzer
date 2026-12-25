@@ -1458,7 +1458,12 @@ fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &st
         true => "the open group or formula began here",
         false => "the text was written here",
     };
-    let mut places: Vec<(Span, &str)> = o.written.iter().map(|w| (*w, written(w))).collect();
+    let paragraphs = &analysis.facts.text.par_starts;
+    let note = |at: &Span| match paragraphs.iter().any(|p| p.1 == *at) {
+        true => "the paragraph began here",
+        false => written(at),
+    };
+    let mut places: Vec<(Span, &str)> = o.written.iter().map(|w| (*w, note(w))).collect();
     places.extend(index.in_body(o).map(|s| (s, "the command stands here")));
     // `Use of \x doesn't match its definition.`
     let names =
@@ -1468,6 +1473,19 @@ fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &st
         defs.filter(|d| d.name == sym && d.mac.is_some()).map(|d| d.span).find(|s| index.own(s.file))
     });
     places.extend(defined.map(|s| (s, "it is defined here")));
+    // A quoted name of its own kind (a key, a shape) is stored in a control sequence built around it.
+    let around = |name: &str, q: &str| {
+        name.rsplit_once(q).is_some_and(|(before, after)| {
+            !before.is_empty()
+                && !before.ends_with(char::is_alphanumeric)
+                && (after.is_empty() || after.starts_with('/'))
+        })
+    };
+    let kept = single_quoted(headline).and_then(|q| {
+        let mut defs = analysis.facts.defs.iter().rev().filter(|d| d.mac.is_some() && index.own(d.span.file));
+        defs.find(|d| around(analysis.interner.name(d.name), q)).map(|d| d.span)
+    });
+    places.extend(kept.map(|s| (s, "it is defined here")));
     let loads = || analysis.facts.loads.iter().filter(|l| l.kind.is_package() && index.own(l.span.file));
     if index.document_start() == Some(at) || loads().any(|l| l.span == at) {
         let words: Vec<&str> = headline.split(|c: char| !c.is_alphanumeric() && !"-_".contains(c)).collect();

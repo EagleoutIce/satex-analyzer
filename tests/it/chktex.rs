@@ -712,6 +712,18 @@ fn an_unclosed_formula_is_shown_at_its_dollar() {
     }
 }
 
+/// Intuition: TeX closes a formula at the paragraph's end, so each paragraph that forgets its `$` stops the build again,
+/// while more than one error in one paragraph follows from its first. Bug pinned: only the first in the document was said.
+#[test]
+fn each_paragraph_left_in_math_is_reported() {
+    let body = "Costs $x + y\n\nand $a$ then\n\nmore $z +\n1\n\n$\\hrule x$\n\nThe $end$.";
+    let Some(doc) = on_disk("left-open-each", &math_document(body), true) else { return };
+    let found = satex::linter::lint(&doc.analysis);
+    let at: Vec<_> = found.iter().filter(|r| r["code"] == "math-still-open").map(|r| r["line"].as_u64()).collect();
+    // pdflatex: Missing $ inserted at lines 4, 9, 10 and 11
+    assert_eq!(at, [3, 7, 10].map(Some), "{found:?}");
+}
+
 // A display that closed before `\end{document}` leaves no math mode on.
 math_none! {
     a_last_display_is_not_left_open("lastdisplay", r"\begin{equation} x \end{equation}", "math-still-open");

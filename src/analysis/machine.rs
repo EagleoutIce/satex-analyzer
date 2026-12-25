@@ -841,7 +841,7 @@ const SHAPE_TOKENS: usize = 64;
 /// main vertical list's tail. A cached load leaves out the last two where it never looked at them.
 type ListsState = (ModesState, Option<ListState>, Option<(crate::engine::mode::Last, crate::engine::mode::Dim)>);
 type ModesState = (crate::engine::mode::Modes, Option<(Span, u32)>, crate::engine::mode::Modes, bool, bool);
-type ListState = (u8, Option<crate::engine::mode::Natural>);
+type ListState = (u16, Option<crate::engine::mode::Natural>);
 
 /// Bytes a `\csname`'s name gets up front ([`NameAccum`], the fast tier): most names of expl3 fit.
 const NAME_ROOM: usize = 48;
@@ -1597,7 +1597,7 @@ pub(crate) fn diag_key(
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     message.hash(&mut hasher);
-    if TEX_ERRORS.iter().any(|(c, _)| *c == code) {
+    if TEX_ERRORS.iter().any(|(c, _)| *c == code) || code == "missing-dollar" {
         origin.hash(&mut hasher);
     }
     (code, span, hasher.finish())
@@ -3507,7 +3507,7 @@ pub struct Machine<'a> {
     pub(crate) list: crate::engine::mode::Modes,
     /// Whether anything may have been put on a list: until then e-TeX's
     /// `\lastnodetype` of the empty main vertical list is -1.
-    pub(crate) material: crate::engine::mode::Looked<u8>,
+    pub(crate) material: crate::engine::mode::Looked<u16>,
     /// Whether a box or a rule may have reached the main vertical list, so the page builder has
     /// frozen the page dimensions (tex.web §§ 987, 1000). Until then `\pagegoal` reads
     /// `\maxdimen` and the other seven page dimensions read zero.
@@ -4003,7 +4003,7 @@ struct PathState {
     loaded: Rc<Vec<String>>,
     mode: crate::engine::mode::Modes,
     list: crate::engine::mode::Modes,
-    material: crate::engine::mode::Looked<u8>,
+    material: crate::engine::mode::Looked<u16>,
     page_touched: bool,
     page_grew: bool,
     natural: crate::engine::mode::Looked<Option<crate::engine::mode::Natural>>,
@@ -4442,7 +4442,7 @@ type FileCall = (FileId, Option<(Sym, Span)>, usize);
 /// is one (tex.web § 372: `\endcsname` is inserted), so the assembled text matches the engine's.
 /// A scan that gave up, a file ending inside a group or a widened loop is not: satex does not
 /// know what the engine would have read, so unknown text goes back instead.
-pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 20] = [
+pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 21] = [
     ("missing-endcsname", Some("Missing \\endcsname inserted")),
     ("missing-sharp", Some("Missing # inserted in alignment preamble")),
     ("extra-sharp", Some("Only one # is allowed per tab")),
@@ -4458,6 +4458,8 @@ pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 20] = [
     ("display-half-closed", Some("Display math should end with $$")),
     // tex.web § 1177: the message names the kind of script
     ("double-script", None),
+    // tex.web § 1159
+    ("misplaced-limits", Some("Limit controls must follow a math operator")),
     ("illegal-unit", None),
     ("missing-number", Some("Missing number, treated as zero")),
     // Named after the macro in the message itself.

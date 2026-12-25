@@ -977,6 +977,25 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Where the document wrote the text the innermost unfinished token list holds, if a library kept that text and runs it
+    /// now, after its call: what TeX shows of the list below its message. The body of the document's own macro is no such text.
+    pub(crate) fn stored_text(&self) -> Option<Span> {
+        let lists = self.input.iter().rev().take_while(|f| !matches!(f, Frame::File { .. } | Frame::Pseudo { .. }));
+        lists
+            .filter_map(|f| match f {
+                Frame::Tokens { toks, pos, expanding, .. } if *pos < toks.len() => Some((toks, *expanding)),
+                _ => None,
+            })
+            .filter(|(_, sym)| {
+                let made = sym.and_then(|s| self.out.facts.defs.iter().rev().find(|d| d.name == s));
+                made.is_none_or(|d| !d.spelled)
+            })
+            .find_map(|(toks, _)| {
+                let own = |s: &Span| self.project_file(s.file) && !self.after_file_call(*s);
+                toks.iter().map(|t| t.span).find(own)
+            })
+    }
+
     /// Where the document stands as code at `span` runs: there if the file call's own text holds it, else at the
     /// command of that text read last, else at the call.
     pub(crate) fn stood_at(&self, span: Span) -> Span {
