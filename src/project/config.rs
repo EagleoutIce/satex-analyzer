@@ -4018,6 +4018,8 @@ impl Config {
             opaque_conditionals: d.opaque_conditionals,
             at_letter: d.at_letter,
             call_rows: d.call_rows,
+            // no document wrote what the kernel's own calls are given
+            record_arguments: d.record_arguments,
             plugins: PluginSwitches { augment: d.plugins.augment, ..self.plugins },
             bib: crate::plugins::bib::BibConfig { early: d.bib.early, ..self.bib },
             limits: self.limits.of_kernel(),
@@ -4881,6 +4883,14 @@ mod tests {
 
     /// Intuition: a configuration copied through text must prune to the bound it was given. Bug pinned: sizes were written as
     /// "45.4 MiB", so a probe run's copy of `limits.cache_size` was off by up to 52 kB and left the directory over the bound (CI).
+    /// The editor and the command line build and read one kernel: what a report keeps of the calls is no part of it.
+    #[test]
+    fn a_report_s_settings_make_no_other_kernel() {
+        let editor = Config { record_arguments: true, call_rows: false, ..Config::default() };
+        let of = |cfg: Config| serde_json::to_value(cfg.kernel(true)).unwrap();
+        assert_eq!(of(editor), of(Config::default()));
+    }
+
     #[test]
     fn a_size_survives_a_copy_through_text() {
         for bytes in [47_629_207u64, 57_101_996, 1, 2 << 30, 0] {
