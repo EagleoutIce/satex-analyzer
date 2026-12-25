@@ -41,8 +41,8 @@ export function displaySpace(h: number, d: number, em: number) {
 /** `disp`: display math, centered on a row of its own, that much more space above it (bp), `below` after it; `dshort`
  * and `bshort` instead where the row before ends `pad` left of it (displaySpace). */
 /** `pen`: a break after it costs that penalty (a formula's relation or binary operator); `mg`: its gap is a formula's
- * own space, no break (TeX breaks math only at penalties). */
-type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean; tie?: boolean };
+ * own space, no break (TeX breaks math only at penalties). `held`: its gap stays at the end (an \hbox drops no last space). */
+type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean; tie?: boolean; held?: boolean };
 /** The lines a paragraph may take: its right edge, its left margin, the indent and gap of a new paragraph, the rows the
  * page set after the first (each its left edge and its own words, gaps set), whether a row may take words up (`pull`). */
 type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; passes?: Passes | null; first?: number };
@@ -1572,7 +1572,7 @@ declare global {
     // prefix sums of widths, stretch and shrink, the glue before piece j counted from j on
     const W = [0], S = [0], H = [0];
     // (the space at the paragraph's end goes, § 816: what stands after the last ink is the caret's empty word)
-    const text = pieces.findLastIndex((q) => q.n > 0);
+    const text = lastSet(pieces);
     pieces.forEach((q, j) => { if (j > text) { W.push(W[j]!); S.push(S[j]!); H.push(H[j]!); return; } W.push(W[j]! + q.n + (j ? q.gap : 0)); S.push(S[j]! + (j ? st(q) : 0)); H.push(H[j]! + (j ? sh(q) : 0)); });
     const can = (j: number) => { const q = pieces[j]!, p = pieces[j - 1]!; return q.gap > 0 && !q.mg && !q.tie && j <= text || !!p.hy && (cuts || !p.hw) || p.pen != null; };
     // [node][tightness class of the line ending there]: least demerits, the node and class before, the ratio
@@ -1640,12 +1640,14 @@ declare global {
     // (a gap a tenth of a space short of what such glue is here is none: a label's, set in a box of its own)
     return g.map((q, i) => { const own = at[i]! - r * (r > 0 ? q.st : q.sh); return !i ? q : own < q.gap - space / 10 ? { gap: at[i]!, st: 0, sh: 0 } : { ...q, gap: own }; });
   }
+  /** The last of `pieces` that takes room: the space after it goes at the paragraph's end (§ 816), kept in an `\hbox`. */
+  const lastSet = (pieces: Piece[]) => pieces.findLastIndex((q) => q.n > 0 || q.held);
   /** Pieces `a..b` set as a line `L` wide (the hyphen after a `hy` end, `last` the paragraph's last) between `skips`
    * (tex.web §§ 657-664): `x` how far right of the line's left edge they start, `r` the ratio their spaces take. */
   function setLine(all: Piece[], a: number, b: number, L: number, last: boolean, skips: Skips = PLAIN): { x: number; r: number } {
     const ends = [skips.left, skips.right, ...(last ? [skips.fill] : [])];
     let free = L - ends.reduce((m, g) => m + g[0], 0), str = 0, shr = 0;
-    for (let j = a, e = last ? all.findLastIndex((q) => q.n > 0) + 1 || b : b; j < Math.min(b, e); j++) {
+    for (let j = a, e = last ? lastSet(all) + 1 || b : b; j < Math.min(b, e); j++) {
       const q = all[j]!;
       if (j > a) { free -= q.gap; str += q.st ?? q.gap / 2; shr += q.sh ?? q.gap / 3; }
       free -= q.n;

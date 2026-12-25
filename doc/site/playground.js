@@ -13766,9 +13766,11 @@
     const last = on.find((q) => q.kind === '(' && q.y >= t && q.y <= d + 0.5 && row(q) && on.some((v) => v.kind === '[' && row(v) && Math.abs(v.y + v.d - q.y - q.d) < 0.05));
     if (!last) return 0;
     const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
-    ctx.font = `${f.size}px ${f.family}`;
-    // (a round letter's overshoot is no depth)
-    const ink = ctx.measureText(now).actualBoundingBoxDescent, sag = (ink > f.size / 20 ? ink : 0) - last.d;
+    // (measured large: a small font's ink is told in whole pixels; a round letter's overshoot is no depth)
+    ctx.font = `${100 * f.size}px ${f.family}`;
+    const deep = (t) => { const d = ctx.measureText(t).actualBoundingBoxDescent / 100; return d > f.size / 20 ? d : 0; };
+    // (a line deeper than its letters holds a strut, which stays)
+    const strut = last.d > deep(ws.map((v) => v[5]).join(' ')) + f.size / 20 ? last.d : 0, sag = Math.max(strut, deep(now)) - last.d;
     return Math.abs(sag) > f.size / 20 ? sag : 0;
   }
   /** Whether row `ws` stands centered in line box `box`, also without the raised marks at its end: a \\thanks or footnote
@@ -14300,6 +14302,9 @@
       // (several lines: as the run set this text, or one it broke)
       if (ran && (ran.linebreaks?.length > 1 || !one && tsText[1] === g.text)) ways.many = ran.shape;
       const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape, bp = (q) => q.map((x, i) => (i % 2 || !i ? x * 72 / 72.27 : x));
+      // (centred though the run's paragraph is not: an \hbox between two \hfil, which keeps the space at its end)
+      const boxed = one && shape === PDF_MID && !((ways.many ?? ran?.shape)?.left[1] ?? 1);
+      if (boxed) for (const q of /** @type {any[]} */ (tagged)) if (!q.n) q.held = true;
       const passes = shape?.passes && { pretolerance: shape.passes[0], tolerance: shape.passes[1], emergency: shape.passes[2] * 72 / 72.27 };
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
       // (rows of the paragraph the page ends short of the edge: set ragged, whatever the run made of it)
@@ -14397,7 +14402,7 @@
       const r0 = rows[0];
       if (D) r0.x = Math.min(r0.x, D.l);
       else if (rows.length === 1 && !fits && !all && hb && line.length && !verb) {
-        const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), ink = r0.out.filter((q) => q.n > 0).map((q) => q.x + q.n), c = pdfCentered(hb, line) ? ((ink.length ? Math.max(...ink) : w[3]) - end0) / 2 : 0;
+        const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), ink = r0.out.filter((q) => q.n > 0 || q.held).map((q) => q.x + q.n), c = pdfCentered(hb, line) ? ((ink.length ? Math.max(...ink) : w[3]) - end0) / 2 : 0;
         if (c) {
           for (const q of r0.out) q.x -= c;
           r0.out.unshift(...line.filter((v) => v[3] <= w[3] + 0.5).map((v) => ({ w: v, x: v[1] - c, n: v[3] - v[1] })));
@@ -15346,7 +15351,8 @@
     lines.forEach((ln, i) => {
       const base = bases[0] + i * skip, q = ln.find((q) => q.caret);
       if (q) [cx, cy] = [q.x + width(q.t.slice(0, Math.max(0, into - last))), base - w[4]];
-      pdfEchoPaint({ img, w: null, row: i ? [] : own.map((u) => ({ w: u })), x: cell.x - 0.5, f: { ...f, base }, k: kk, out: ln, n: [pg, cell.x, base - (w[4] - w[2]), cell.x + cell.w, base, ''] });
+      // (`base` is the words' bottom: letters stand on their baseline, a descender above it)
+      pdfEchoPaint({ img, w: null, row: i ? [] : own.map((u) => ({ w: u })), x: cell.x - 0.5, f: { ...f, base: f.base + base - w[4] }, k: kk, out: ln, n: [pg, cell.x, base - (w[4] - w[2]), cell.x + cell.w, base, ''] });
     });
     return [cx, cy];
   }

@@ -201,6 +201,8 @@ test('lines: no line of its own for the caret\'s empty word', () => {
   // nor any width: a centred row does not move by half a space, a full one does not break
   const none = [0, 0, 0, 0, 0], fil = [0, 1, 1, 0, 0], at = (ps) => E.reflow(ps, 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips: { left: fil, right: fil, fill: none } }).rows[0].out[0].x;
   assert.equal(at([w(20, 0), w(17, 3), w(0, 3, '')]), at([w(20, 0), w(17, 3)]));
+  // (a caption of one line is an \hbox: its last space stays, the words half a space further left)
+  assert.equal(at([w(20, 0), w(17, 3), { ...w(0, 3, ''), held: true }]), at([w(20, 0), w(17, 3)]) - 1.5);
   assert.deepEqual(E.lines([w(60, 0), w(37, 3), w(0, 3, '')], 100, 100).breaks, []);
 });
 // Intuition: a frame's body is set where it ends, so its paragraphs are looked for there: innermost body first.
