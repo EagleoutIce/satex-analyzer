@@ -246,8 +246,6 @@ impl<'a> Taking<'a> {
     /// Taking checkpoints from where `m` stands, with none yet and no edit.
     fn new(m: &Machine<'a>, every: u64, least: u64, source: Rc<str>) -> Self {
         let facts = &m.out.facts;
-        // What the run before read of the build's files is not this run's.
-        crate::project::overlay::own_read(true);
         Taking {
             list: Vec::new(),
             log: Vec::new(),
@@ -298,6 +296,8 @@ pub(super) struct Prior<'a> {
     stale: Vec<Checkpoint<'a>>,
     /// Its machine at its end, before concluding.
     pub(super) end: Option<Rc<Machine<'a>>>,
+    /// What it took of the runs before it ([`Machine::state_after`]).
+    passed: Option<Passed<'a>>,
     /// Every file it read, in order.
     log: Vec<crate::project::overlay::Read>,
     steps: u64,
@@ -415,6 +415,12 @@ struct Change {
     hi: (u32, u32),
 }
 
+impl Passed<'_> {
+    fn copy(&self) -> Self {
+        Passed { states: self.states.clone(), runs: self.runs.clone(), ..*self }
+    }
+}
+
 /// A cloned machine does not take checkpoints.
 impl Clone for Taker<'_> {
     fn clone(&self) -> Self {
@@ -466,7 +472,7 @@ impl Taker<'_> {
     }
 }
 
-impl Machine<'_> {
+impl<'a> Machine<'a> {
     /// Freezes the per-site tables' front parts, so a copy of the machine shares them whole.
     pub(super) fn settle_sites(&mut self) {
         self.expansion_sites.settle();
@@ -964,7 +970,64 @@ impl Machine<'_> {
             if self.cfg.verbose >= 2 {
                 crate::util::progress::note!("satex: no later state: {}", rejoined.err().unwrap_or("one gone on from"));
             }
+            // The last run took its rest from here on from the run before: a later state of that one tells its own.
+            if rejoined.is_err() && self.checkpoints.on.as_ref().is_some_and(|t| t.prior.stale.is_empty()) {
+                let next = self.state_after(&state);
+                if let Some(taking) = self.checkpoints.on.as_mut() {
+                    taking.prior.stale.extend(next);
+                }
+            }
         }
+    }
+
+    /// The last run's next state between paragraphs after `state`, where it kept none itself but took that stretch from
+    /// a run before it ([`Passed`]): `state` gone on from that run's, as [`Machine::rejoin`] does.
+    fn state_after(&self, state: &Checkpoint<'a>) -> Option<Checkpoint<'a>> {
+        let taking = self.checkpoints.on.as_ref()?;
+        let passed = taking.prior.passed.as_ref()?;
+        let met = passed.states.iter().find(|c| c.at == state.at)?;
+        let mut stale: Vec<Checkpoint> = Vec::new();
+        for c in passed.states.iter().filter(|c| c.run == met.run && c.at > met.at) {
+            stale.push(c.clone());
+            if c.machine.mode == crate::engine::mode::Modes::VERTICAL {
+                break;
+            }
+        }
+        // This run's text is read again: its own edit lies behind too.
+        let mut runs = passed.runs.clone();
+        runs.iter_mut().for_each(|(_, edits)| edits.extend(taking.prior.window.clone()));
+        let past = windows(&runs, met.run, &state.machine.out.files)?;
+        let mut m = Machine::clone(&state.machine);
+        m.env.touched.set_clock(state.clock, m.out.steps);
+        let now = m.env.touched.now();
+        m.env.touched.track(Vec::new(), now, m.out.steps);
+        m.env.kind_touched.track(Vec::new(), now, m.out.steps);
+        m.checkpoints.on = Some(Box::new(Taking {
+            prior: Prior { stale, runs, log: taking.prior.log.clone(), ..Prior::default() },
+            since: passed.since,
+            parted: passed.parted,
+            ..Taking::new(&m, 1, 0, taking.source.clone())
+        }));
+        let gone = m.rejoin(met);
+        if self.cfg.verbose >= 2 {
+            crate::util::progress::note!("satex: the last run's next state: {}", gone.err().unwrap_or("composed"));
+        }
+        let (mut next, drive, stretch) = *m.checkpoints.on.take()?.rejoined?;
+        // With the text the last run read.
+        let was: Vec<Rc<Mouth>> = open_mouths(&state.machine.input).cloned().collect();
+        for frame in next.input.0.iter_mut() {
+            let Frame::File { mouth, .. } = frame else { continue };
+            let Some(then) = was.iter().find(|m| m.file == mouth.file) else { continue };
+            let read = match past.iter().filter(|w| w.0 == mouth.file).map(|w| w.2).max() {
+                Some(hi) => mouth.retext_past(then, hi)?,
+                None => mouth.retext(then).ok()?,
+            };
+            *mouth = Rc::new(read);
+        }
+        let clock = next.env.touched.now();
+        let (reads, at) = (state.reads + stretch.len(), next.out.steps);
+        let machine = Rc::new(next);
+        Some(Checkpoint { machine, drive, reads, at, clock, used: None, ..state.clone() })
     }
 
     /// Whether both runs read the same places last, none on the edited lines: what the last run records there after
@@ -1545,6 +1608,11 @@ impl Machine<'_> {
         }
         (end.outputs, end.output_uses) = self.written_on(c, t).ok_or("a file written otherwise")?;
         end.align_state = t.align_state + self.align_state - c.align_state;
+        // The last run's answers to names asked for are its own: this one found an `.aux` it did not.
+        if t.resolver.unpacked_since(&c.resolver) {
+            return Err("files unpacked");
+        }
+        end.resolver = self.resolver.clone();
         // The kept effects of calls: this run's, which hold any it carried from the run before.
         (end.memos, end.memo_codes, end.memo_seen, end.memo_carry) =
             (self.memos.clone(), self.memo_codes.clone(), self.memo_seen.clone(), self.memo_carry.clone());
@@ -2520,6 +2588,7 @@ impl<'a> Checkpoints<'a> {
             .map(|end| (self.list.iter().chain(&old).cloned().collect(), log.clone(), end, was, self.every));
         // Uses are timed as the run resumed counts them ([`crate::engine::env::LastUse`]).
         let now = m.env.touched.now().max(m.out.steps);
+        crate::project::overlay::own_read(true);
         let taking = Taking {
             list: std::mem::take(&mut self.list),
             log: std::mem::take(&mut self.log),
@@ -2530,6 +2599,7 @@ impl<'a> Checkpoints<'a> {
                 // Lines that differ one for one, known with the old text.
                 window: change.as_ref().filter(|c| c.hi.0 == c.hi.1).map(|c| (at(c), c.lo, c.hi.0)),
                 stale: old,
+                passed: self.passed.as_ref().filter(|_| self.meet && self.cfg.cache.rejoin).map(Passed::copy),
                 end: self.end.take().filter(|_| self.meet),
                 log,
                 steps: self.steps,
@@ -2774,6 +2844,8 @@ impl<'a> Checkpoints<'a> {
         let own_log = crate::project::overlay::own_log();
         let from = m.out.steps;
         // The last run went on from states of the run before here: so does this one, up to the edit.
+        // What the run before read of the build's files is not this run's.
+        crate::project::overlay::own_read(true);
         let fresh = Taking::new(&m, self.every, self.least, Rc::from(source));
         let (prior, since, parted) = match &self.passed {
             Some(passed) => (passed.before(&at, change.lo, source, log), passed.since, passed.parted),

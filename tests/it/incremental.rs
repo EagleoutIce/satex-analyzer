@@ -3819,13 +3819,18 @@ fn a_build_that_rejoins_says_what_one_run_in_full_says() {
         let a = Machine::build(&mut checkpoints, text, &main, &cfg, false);
         satex::project::overlay::clear();
         let written: Vec<String> = a.written.iter().map(|w| format!("{w:?}")).collect();
-        (a.build_runs, said_but_steps(&a), graph_and_facts(&a), written, checkpoints.ran.0, checkpoints.skipped)
+        // an answer to a name looked up before the runs met is the last run's own
+        let looked: std::collections::BTreeSet<_> =
+            checkpoints.looked().into_iter().filter(|p| p.starts_with(&dir)).collect();
+        let said = (said_but_steps(&a), looked);
+        (a.build_runs, said, graph_and_facts(&a), written, checkpoints.ran.0, checkpoints.skipped)
     };
     for (name, runs, text) in fed_back() {
         let (rejoined, full) = (build(&text, true), build(&text, false));
         assert_eq!(full.5, 0, "{name}: a run in full skips nothing");
         assert_eq!((rejoined.0, full.0), (runs, runs), "{name}: build runs");
-        assert_eq!(first_difference(&rejoined.1, &full.1), None, "{name}: what the build says");
+        assert_eq!(first_difference(&rejoined.1.0, &full.1.0), None, "{name}: what the build says");
+        assert_eq!(rejoined.1.1, full.1.1, "{name}: files looked for");
         assert_eq!(rejoined.2, full.2, "{name}: graph and facts");
         assert_eq!(rejoined.3, full.3, "{name}: files written");
         assert!(rejoined.4 <= full.4, "{name}: the last run took {} steps itself, in full {}", rejoined.4, full.4);

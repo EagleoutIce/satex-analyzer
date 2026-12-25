@@ -168,6 +168,12 @@ impl Resolver {
         same
     }
 
+    /// Whether files a batch run made came to be known between `met` and this, a later state of its run.
+    pub(crate) fn unpacked_since(&self, met: &Self) -> bool {
+        let same = |(a, b): (&(PathBuf, _), &(PathBuf, _))| a.0 == b.0 && std::sync::Arc::ptr_eq(&a.1, &b.1);
+        !self.unpacked.keys().eq(met.unpacked.keys()) || !self.unpacked.values().zip(met.unpacked.values()).all(same)
+    }
+
     pub fn resolve(&mut self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
         self.asked.push((name.to_string(), kind));
         if let Some(hit) = self.cache.get(&(name.to_string(), kind)) {
