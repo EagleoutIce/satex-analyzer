@@ -765,20 +765,17 @@ fn argument_parts(text: &str, call: Span) -> Vec<Part> {
 /// The argument a name is made of, whole and bounded by what is not a
 /// letter or digit, and the shape around it: the one that leaves least.
 fn within<S: AsRef<str>>(name: &str, args: &[S]) -> Option<(String, String, String)> {
+    let starts = || {
+        let after = name.char_indices().filter(|(_, c)| !c.is_alphanumeric()).map(|(at, c)| at + c.len_utf8());
+        std::iter::once(0).chain(after)
+    };
+    let ends = |rest: &&str| !rest.starts_with(|c: char| c.is_alphanumeric());
     args.iter()
         .map(AsRef::as_ref)
         .filter(|a: &&str| !a.is_empty() && a.len() < name.len())
-        .filter_map(|a| {
-            name.match_indices(a)
-                .map(|(at, _)| at)
-                .find(|&at| {
-                    let (before, after) = (&name[..at], &name[at + a.len()..]);
-                    !before.ends_with(|c: char| c.is_alphanumeric())
-                        && !after.starts_with(|c: char| c.is_alphanumeric())
-                })
-                .map(|at| (a.to_string(), name[..at].to_string(), name[at + a.len()..].to_string()))
-        })
+        .filter_map(|a| starts().find_map(|at| Some((a, &name[..at], name[at..].strip_prefix(a).filter(ends)?))))
         .min_by_key(|(_, p, s)| p.len() + s.len())
+        .map(|(a, p, s)| (a.to_string(), p.to_string(), s.to_string()))
 }
 
 /// A hit of [`within`] with the blanks around the key as part of it: `\cite{k }` asks for `b@k `, which `k` does not
@@ -1382,7 +1379,7 @@ fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chun
     for read in reads {
         read_at.entry(read.span).or_default().push(read.name);
     }
-    for line in lines {
+    for line in lines.iter_mut().filter(|l| l.args.iter().any(|a| carried.contains_key(a))) {
         let read = read_at.get(&line.span).into_iter().flatten().map(|&name| m.name(name));
         let names: Vec<&str> = match line.defined.is_empty() {
             true => read.collect(),

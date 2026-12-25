@@ -984,6 +984,23 @@ impl Texts {
     }
 }
 
+impl Texts {
+    /// Keeps the first `n`.
+    fn truncate(&mut self, n: usize) {
+        self.ends.truncate(n);
+        self.text.truncate(self.ends.last().map_or(0, |&end| end as usize));
+    }
+
+    /// How many of the first texts both hold alike.
+    fn alike(&self, other: &Texts) -> usize {
+        let n = self.ends.len().min(other.ends.len());
+        let bytes = |t: &Texts| n.checked_sub(1).map_or(0, |last| t.ends[last] as usize);
+        let same = self.ends[..n] == other.ends[..n]
+            && self.text.as_bytes()[..bytes(self)] == other.text.as_bytes()[..bytes(other)];
+        if same { n } else { (0..n).find(|&i| self.get(i) != other.get(i)).unwrap_or(n) }
+    }
+}
+
 impl<N: AsRef<str>> FromIterator<N> for Texts {
     fn from_iter<I: IntoIterator<Item = N>>(texts: I) -> Self {
         let mut all = Texts::default();
@@ -1177,17 +1194,23 @@ impl Names {
     /// How many of the first names both number alike: a shared table all at once.
     pub fn alike(&self, other: &Names) -> usize {
         let n = self.len().min(other.len());
-        let shared = match Rc::ptr_eq(&self.base, &other.base) {
-            true if Rc::ptr_eq(&self.rest, &other.rest) => n,
-            true => self.base.len().min(n),
-            false => 0,
-        };
-        (shared..n).find(|&i| self.get(i) != other.get(i)).unwrap_or(n)
+        if !Rc::ptr_eq(&self.base, &other.base) {
+            return (0..n).find(|&i| self.get(i) != other.get(i)).unwrap_or(n);
+        }
+        match Rc::ptr_eq(&self.rest, &other.rest) {
+            true => n,
+            false => self.base.len() + self.rest.names.alike(&other.rest.names),
+        }
     }
-    /// The same names, the latest in a table of their own: kept while the interner goes on, it
-    /// makes that copy nothing.
-    pub fn apart(&self) -> Names {
-        Names { base: self.base.clone(), rest: Rc::new(NameTable::clone(&self.rest)) }
+    /// Becomes a list of `other`'s names, the first `known` of which are these: only the new ones are copied, so a list
+    /// kept of an interner that goes on costs what is new. Not for a search by name.
+    pub fn follow(&mut self, other: &Names, known: usize) {
+        if !Rc::ptr_eq(&self.base, &other.base) {
+            *self = Names { base: other.base.clone(), rest: Default::default() };
+        }
+        let rest = &mut Rc::make_mut(&mut self.rest).names;
+        rest.truncate(known.saturating_sub(self.base.len()));
+        (rest.len()..other.rest.len()).filter_map(|i| other.rest.get(i)).for_each(|name| rest.push(name));
     }
 }
 
@@ -4358,6 +4381,25 @@ mod interner_tests {
         assert_eq!(a.alike(&a.clone()), a.len());
         let c = Interner::from_names::<String>(vec!["x".into(), "z".into()]);
         assert_eq!(a.alike(&c), a.lookup("y").unwrap().0 as usize);
+    }
+
+    /// Intuition: a kept list of the names follows whichever run asks: the run it knows, one that went another way,
+    /// and one numbered anew.
+    #[test]
+    fn a_list_of_names_follows_the_run_that_asks() {
+        let mut a = Interner::from_names::<String>(vec!["x".into(), "y".into()]);
+        let mut b = a.clone();
+        a.intern("p");
+        a.intern("only in a");
+        b.intern("p");
+        b.intern("b");
+        let c = Interner::from_names::<String>(vec!["x".into(), "z".into()]);
+        let mut list = Names::default();
+        for run in [&a, &b, &a, &c, &b] {
+            let names = run.names();
+            list.follow(&names, list.alike(&names));
+            assert!(list.iter().eq(names.iter()));
+        }
     }
 }
 

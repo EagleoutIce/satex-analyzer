@@ -2816,8 +2816,7 @@ pub(crate) struct Scratch {
 
 /// The interned names sorted by their text and by their reversed text: a family of names
 /// (`prefix…suffix`) is found without a sweep over all. Names are only appended, so it catches
-/// up with the new ones. A rebuilt interner (one not beginning with the indexed ones) is
-/// indexed afresh.
+/// up with the new ones, and lets go of those another run numbered after the last common one.
 #[derive(Default)]
 pub(crate) struct NameIndex {
     /// The names it holds.
@@ -6042,17 +6041,19 @@ impl Machine<'_> {
         let names = self.out.interner.names();
         let mut index = self.name_index.borrow_mut();
         let ix = &mut *index;
-        let mut known = ix.covered.alike(&names);
-        if known < ix.covered.len() {
-            *ix = NameIndex::default();
-            known = 0;
+        let known = ix.covered.alike(&names);
+        let backward = |name: &str| name.bytes().rev().collect();
+        // Another run's own names go: the document's and the ones beside it share the index.
+        for (i, name) in (known..ix.covered.len()).filter_map(|i| Some((i as u32, ix.covered.get(i)?))) {
+            ix.forward.remove(&(name.into(), i));
+            ix.backward.remove(&(backward(name), i));
         }
-        for (i, name) in names.iter().enumerate().skip(known) {
-            ix.forward.insert((name.into(), i as u32));
-            ix.backward.insert((name.bytes().rev().collect(), i as u32));
+        for (i, name) in (known..names.len()).filter_map(|i| Some((i as u32, names.get(i)?))) {
+            ix.forward.insert((name.into(), i));
+            ix.backward.insert((backward(name), i));
         }
-        if known < names.len() {
-            ix.covered = names.apart();
+        if known < ix.covered.len().max(names.len()) {
+            ix.covered.follow(&names, known);
         }
         let rev: Box<[u8]> = suffix.bytes().rev().collect();
         let mut ahead = (ix.forward.range((Included((Rc::<str>::from(prefix), 0)), Unbounded)))
