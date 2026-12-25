@@ -574,13 +574,20 @@ impl<'a> Base<'a> {
         }
         if let Some(want) = &find.char {
             out.extend(self.set.iter().filter_map(|(&(f, at), &(_, i))| {
-                let text = &self.files[f].text.body()[at..];
+                let body = self.files[f].text.body();
+                // a ligature (`--`) sets one character, placed at any of those typed
+                let at = (0..want.len())
+                    .filter_map(|k| at.checked_sub(k))
+                    .find(|&a| {
+                        !["digit", "letter"].contains(&want.as_str())
+                            && body.get(a..).is_some_and(|t| t.starts_with(want.as_str()))
+                    })
+                    .unwrap_or(at);
+                let text = &body[at..];
                 let len = match want.as_str() {
                     "digit" => text.starts_with(|c: char| c.is_ascii_digit()).then_some(1)?,
                     "letter" => text.starts_with(|c: char| c.is_ascii_alphabetic()).then_some(1)?,
-                    these => (text.starts_with(these)
-                        && these.char_indices().all(|(k, _)| self.set.contains_key(&(f, at + k))))
-                    .then_some(these.len())?,
+                    these => text.starts_with(these).then_some(these.len())?,
                 };
                 let spot = facts.text.at.get(i)?;
                 // read from the file itself, not out of a macro's argument
@@ -835,9 +842,7 @@ impl<'a> Base<'a> {
             _ if keep.after.as_deref().is_some_and(|w| !near(w, &body[row.whole.end..], row.whole.end)) => {
                 "other neighbor"
             }
-            _ if keep.follows.is_some() && self.previous(row).map(|p| &p.key) != keep.follows.as_ref() => {
-                "other neighbor"
-            }
+            _ if keep.follows.is_some() && self.previous(row).map(|p| p.key) != keep.follows => "other neighbor",
             _ if keep.has.as_deref().is_some_and(|w| !held(w)) => "without it",
             _ if !allowed("in-definition") && self.bodies.iter().any(|(g, b)| *g == f && b.contains(&at)) => {
                 "in a definition"
@@ -851,9 +856,14 @@ impl<'a> Base<'a> {
     }
 
     /// The call that ends right before `row`, spaces aside.
-    fn previous(&self, row: &Row) -> Option<&Row> {
+    fn previous(&self, row: &Row) -> Option<Row> {
         let before = self.text(row.file, &(0..row.whole.start)).trim_end().len();
-        self.calls.iter().find(|c| c.file == row.file && c.whole.end == before && c.whole.start < row.whole.start)
+        let calls = self.calls.iter().filter(|c| c.file == row.file && c.whole.start < row.whole.start);
+        // the run does not see every argument a command reads (`\caption`): the groups behind it are its own
+        let ends = |c: &&Row| c.whole.end == before || self.arguments(c.file, c.whole.end, "[{").1 == before;
+        let mut call = calls.clone().find(|c| c.whole.end == before).or_else(|| calls.into_iter().find(ends))?.clone();
+        call.whole.end = before;
+        Some(call)
     }
 
     /// The lines of `whole` when nothing else stands on them, with their ends.
