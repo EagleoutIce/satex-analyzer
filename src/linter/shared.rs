@@ -1570,15 +1570,51 @@ pub(crate) use crate::engine::tex::uncommented_text as uncommented;
 
 type NameIndex = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::caches::exports::Exports>>>;
 
-/// The index [`exports`] builds: by what the trees hold, as a server outlives an installed package.
-fn index(analysis: &Analysis) -> NameIndex {
-    static INDEX: std::sync::Mutex<Option<(u64, NameIndex)>> = std::sync::Mutex::new(None);
+/// The index [`exports`] builds and the definers it is built with: by what the trees hold, as a server outlives an
+/// installed package. A run that knows a definer the index was built without has it built again with both, never
+/// with fewer: the first asker may be a run that loaded nothing (a server's blank one, without the
+/// `\newenvironment` a class calls), and its index would name amstex for `align` in every document after it.
+fn index(analysis: &Analysis) -> (NameIndex, std::sync::Arc<Vec<String>>) {
+    type Held = (u64, std::sync::Arc<Vec<String>>, NameIndex);
+    static INDEX: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
     let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
+    let mine = run_definers(analysis);
     let mut held = crate::util::lock(&INDEX);
-    if held.as_ref().is_none_or(|(of, _)| *of != id) {
-        *held = Some((id, NameIndex::default()));
+    let of = held.as_ref().filter(|(of, ..)| *of == id);
+    if of.is_none_or(|(_, has, _)| mine.iter().any(|d| has.binary_search(d).is_err())) {
+        let mut all: Vec<String> = of.map_or_else(Vec::new, |(_, has, _)| has.to_vec());
+        all.extend(mine.iter().cloned());
+        all.sort_unstable();
+        all.dedup();
+        *held = Some((id, all.into(), NameIndex::default()));
     }
-    held.as_ref().expect("set above").1.clone()
+    let (_, definers, index) = held.as_ref().expect("set above");
+    (index.clone(), definers.clone())
+}
+
+/// [`crate::caches::exports::definers`] of `analysis`, which reads the files its definitions stand in: kept for the
+/// runs that read the same ones. A bundle's index is shipped, whatever a run defines with.
+fn run_definers(analysis: &Analysis) -> std::sync::Arc<Vec<String>> {
+    type Of = (u64, std::sync::Arc<Vec<String>>);
+    static KEPT: std::sync::Mutex<Vec<Of>> = std::sync::Mutex::new(Vec::new());
+    /// A server's blank run and the runs of a few documents.
+    const RUNS: usize = 8;
+    if analysis.distribution.bundle.is_some() {
+        return Default::default();
+    }
+    let conventions = &analysis.settings.conventions.definers;
+    let format = analysis.format.as_ref().map_or(&[][..], |f| &f.definers);
+    let files: Vec<&str> = analysis.files.iter().map(|f| f.path.as_str()).collect();
+    let read = format!("{:?}", (files, format, conventions));
+    let key = crate::caches::format::digest(read.as_bytes()) as u64;
+    if let Some((_, known)) = crate::util::lock(&KEPT).iter().find(|(of, _)| *of == key) {
+        return known.clone();
+    }
+    let definers = std::sync::Arc::new(crate::caches::exports::definers(analysis, conventions));
+    let mut kept = crate::util::lock(&KEPT);
+    kept.truncate(RUNS - 1);
+    kept.insert(0, (key, definers.clone()));
+    definers
 }
 
 /// The installation's index of what each file defines, built once and cached. The playground's bundle holds few
@@ -1594,7 +1630,7 @@ pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::cache
             None => builder(analysis)(),
         })
     };
-    Some(index(analysis).get_or_init(build).clone())
+    Some(index(analysis).0.get_or_init(build).clone())
 }
 
 /// The index for what loads of `files` bring and which file `names` are of: the whole one where it is there, else the
@@ -1609,7 +1645,7 @@ fn exports_for(
     static PARTS: std::sync::Mutex<Vec<Part>> = std::sync::Mutex::new(Vec::new());
     /// One for a document's loads, one for the common names it lacks, for two documents.
     const KEPT: usize = 4;
-    let Some(bundle) = analysis.distribution.bundle.as_ref().filter(|_| index(analysis).get().is_none()) else {
+    let Some(bundle) = analysis.distribution.bundle.as_ref().filter(|_| index(analysis).0.get().is_none()) else {
         return exports(analysis);
     };
     let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
@@ -1630,16 +1666,15 @@ fn exports_for(
 
 /// Reads the trees `analysis` found; apart from it, so another thread can.
 fn builder(analysis: &Analysis) -> impl FnOnce() -> crate::caches::exports::Exports + Send + use<> {
-    let (roots, cfg) = (analysis.distribution.roots.clone(), &analysis.settings);
-    let cache = crate::caches::format::enabled_cache_dir(cfg);
-    let definers = crate::caches::exports::definers(analysis, &cfg.conventions.definers);
+    let (roots, definers) = (analysis.distribution.roots.clone(), index(analysis).1);
+    let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
     move || crate::caches::exports::Exports::of(&roots, cache.as_deref(), &definers)
 }
 
 /// Whether [`exports`] answers at once. If not, a thread builds the index, which takes seconds where none is cached:
 /// for what a user waits for.
 pub(crate) fn exports_ready(analysis: &Analysis) -> bool {
-    let index = index(analysis);
+    let (index, _) = index(analysis);
     if index.get().is_some() || analysis.distribution.bundle.is_some() {
         return true;
     }
