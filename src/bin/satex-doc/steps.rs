@@ -50,7 +50,9 @@ struct Record {
 /// A run's trace, once per file and kind, as [`Record`]s.
 fn trace(file: &str, what: &str) -> Result<Arc<Vec<Value>>, String> {
     static SEEN: OnceLock<Mutex<HashMap<String, Arc<Vec<Value>>>>> = OnceLock::new();
-    let command = format!("satex trace {what} --format json --set limits.seconds=60 -f {file}");
+    // a clock of its own: a picture that shows `\\time` was out of date a minute later
+    let set = "--set limits.seconds=60 --set clock=2026-01-01T12:00:00";
+    let command = format!("satex trace {what} --format json {set} -f {file}");
     if let Some(all) = SEEN.get_or_init(Mutex::default).lock().expect("traces").get(&command) {
         return Ok(all.clone());
     }

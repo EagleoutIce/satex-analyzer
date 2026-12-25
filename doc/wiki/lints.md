@@ -57,7 +57,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S060 | [`doubled-punctuation`](#doubled-punctuation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | doubled punctuation | 0.2.4 | — |
 | C023 | [`duplicate-bibliography-entry`](#duplicate-bibliography-entry) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | key declared twice | 0.1.0 | — |
 | C067 | [`duplicate-bibliography-field`](#duplicate-bibliography-field) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | field given twice in one entry | 0.2.6 | — |
-| C050 | [`duplicate-bibliography-load`](#duplicate-bibliography-load) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | database loaded twice | 0.2.0 | — |
+| C050 | [`duplicate-bibliography-load`](#duplicate-bibliography-load) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | database loaded twice | 0.2.0 | — |
 | C051 | [`duplicate-bibliography-work`](#duplicate-bibliography-work) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | one work under two keys | 0.2.0 | — |
 | S030 | [`duplicate-color-value`](#duplicate-color-value) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | two names for one color | 0.2.0 | — |
 | C024 | [`duplicate-label`](#duplicate-label) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | label defined twice | 0.1.0 | — |
@@ -891,7 +891,7 @@ The quick fix writes where it leads now. The new place may be a different page t
 
 A column of numbers is read by comparing them, which works when each digit stands under the digit of the same place: the units under the units, the decimal marks under each other. An `l` or `c` column sets numbers of different lengths ragged, and an `r` column lines up only numbers with as many decimals. [siunitx](https://ctan.org/pkg/siunitx)'s `S` column aligns them at the decimal mark ([siunitx § 4.13](https://ctan.org/pkg/siunitx)). Its header, not a number, goes in braces: `{Time}`.
 
-The rule reads the table's source: a column whose cells below the header are all numbers, three or more, set in a column that does not align them.
+The rule reads the table's source: a column whose cells below the header are all numbers, as many as `conventions.tables.numbers` says or more, set in a column that does not align them.
 
 See [siunitx § 4.13](https://ctan.org/pkg/siunitx).
 
@@ -1575,7 +1575,7 @@ See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
 
 **package error caused by the document**
 
-An engine error such as `Argument has an extra }` arises inside package code. The cause is the document's own call into that code. The finding sits at that call and names the package line where the error arose. A runaway over the document's own unclosed argument is not one: `raised-error` reports it. Each call and error code is one finding, with a count when it repeats.
+An engine error such as `Argument has an extra }` arises inside package code. The cause is the document's own call into that code. The finding sits at that call and names the package line where the error arose. An error a real run surely prints for that line (`Missing number`), and a runaway over the document's own unclosed argument, are `raised-error`'s instead: this rule shows the rest. Each call and error code is one finding, with a count when it repeats.
 
 When satex had to approximate on the way, the error may not be TeX's: it is a precision note, not a finding. An exact error after such a one may be its echo, as TeX's recovery left a state that may not be TeX's. The finding is then a warning that names the earlier error.
 
@@ -1653,11 +1653,11 @@ Fix by deleting one. The quick fix deletes the copy the chosen backend ignores, 
 
 ### duplicate-bibliography-load
 
-<p class="badges"><code class="num" title="rule number">C050</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.0</span></p>
+<p class="badges"><code class="num" title="rule number">C050</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
 
 **database loaded twice**
 
-A `.bib` file named twice (`\bibliography{a,a}`, `\addbibresource` twice, or `\bibliography` and `\addbibresource` both) is read twice. BibTeX reports every entry as a `Repeated entry`. biber warns about each duplicate key.
+A `.bib` file named twice (`\bibliography{a,a}`, `\addbibresource` twice, or `\bibliography` and `\addbibresource` both) is loaded twice. BibTeX stops at the second name (`This database file appears more than once`) or at the second call (`Illegal, another \bibdata command`). biber warns about each duplicate key.
 
 Fix by dropping the second load.
 
@@ -1667,7 +1667,7 @@ Fix by dropping the second load.
 
 **one work under two keys**
 
-Two entries with the same DOI, or the same title and year, are one work under two keys, in one database or in two. Citing both prints it twice in the bibliography.
+Two entries with the same DOI, or the same title and no different years, are one work under two keys, in one database or in two. Citing both prints it twice in the bibliography.
 
 Fix by merging them: the entry with more fields stays, gains the fields only the other has, and the citations of the other key cite the kept one.
 
@@ -1727,7 +1727,7 @@ See [source2e § ltfiles.dtx](https://ctan.org/pkg/source2e).
 
 **expl3 constant set again**
 
-A `\c_…` variable is a constant ([interface3](https://ctan.org/pkg/l3kernel)): it is made once, by `\…_const:N…` or `\…_new:N`, and never set. The run set this one again.
+A `\c_…` variable is a constant ([interface3](https://ctan.org/pkg/l3kernel)): it is made once, by `\…_const:N…` or `\…_new:N`, and never set. The run tried to set this one again: a small integer is no register then, and TeX stops at it.
 
 Fix by making it a variable (`\l_…` or `\g_…`) or by not changing it.
 
@@ -1821,7 +1821,7 @@ See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.3](https
 
 **unreadable satex directive**
 
-A directive is a comment, so TeX skips it: `%\satex@assert{cond}`, `%\satex@assume{cond}` or `%\satex@configure{key=value, ...}`. A condition compares two TeX numbers (`\thepage < 5`, `\value{section} >= 2`) or two dimensions when one has a unit (`\wd0 <= 3cm`), with `<`, `<=`, `=`, `!=`, `>=` or `>`. It may also be a TeX conditional such as `\ifdefined\foo`. `and`, `or` and `not` combine tests. `\the<counter>` is the counter's value, however `\pagenumbering` prints it.
+A directive is a comment, so TeX skips it: `%\satex@assert{cond}`, `%\satex@assume{cond}` or `%\satex@configure{key=value, ...}`. A condition compares two TeX numbers (`\thepage < 5`, `\value{section} >= 2`) or two dimensions when one has a unit (`\wd0 <= 3cm`), with `<`, `<=`, `=` or `==`, `!=`, `>=` or `>`. It may also be a TeX conditional such as `\ifdefined\foo`. `and`, `or` and `not` combine tests. In a macro's argument, which TeX reads before the code ahead of it runs, a condition is not decided. `\the<counter>` is the counter's value, however `\pagenumbering` prints it.
 
 See [Assertions](#assertions).
 
@@ -1874,7 +1874,7 @@ See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
 
 **URL that does not link where it reads**
 
-A link needs a scheme: hyperref makes `www.example.org` a link to a file of that name. It has no spaces, a host after `//`, and a `%` only before two hex digits. `\url` and a `url` field are verbatim: a `\_` stays in the link as a backslash. Inside another command's argument TeX has read the URL before `\url` sees it: there `%` starts a comment and `#` is a parameter, so they need `\%` and `\#`.
+A link needs a scheme: hyperref makes `www.example.org` a link to a file of that name. It has no spaces, a host after `//`, and a `%` only before two hex digits. A `url` field is verbatim, and so is `\url` without hyperref: a `\_` stays in it as a backslash. Inside another command's argument TeX has read the URL before `\url` sees it: there `%` starts a comment and `#` is a parameter, so they need `\%` and `\#`.
 
 Fix by correcting the URL.
 

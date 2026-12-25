@@ -220,7 +220,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.tables.unit_length` | `6` | longest unit after a number in a cell |
 | `conventions.ties.abbreviations` | `["Dr.", "Prof.", "Mr.", "Mrs.", "Ms."]` | abbreviations whose period ends no sentence, whatever follows, so they want \ after them |
 | `conventions.ties.bare` | `["\\ref"]` | references that set the number alone, asked only where the run kept no text to tell |
-| `conventions.ties.before` | `["\\ref", "\\pageref", "\\eqref", "\\cite"]` | commands a tie belongs in front of |
+| `conventions.ties.before` | `["\\ref", "\\pageref", "\\eqref", "\\cite", "\\…` | commands a tie belongs in front of |
 | `conventions.ties.footnote` | `["\\footnote", "\\footnotemark"]` | footnote commands, which no space may stand in front of either |
 | `conventions.ties.hard` | `["~", "\\nobreakspace"]` | what sets a hard space, so two in a row are reported |
 | `conventions.ties.learned` | `2` | references by number one word must stand before to count as the document's name for their kind |
