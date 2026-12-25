@@ -1848,9 +1848,6 @@ p.ts.ts-foot::before { content: ""; position: absolute; top: 0; left: 0; width: 
 /* a page out of sight is not laid out or painted: its box keeps the page's shape (`aspect-ratio`, set per page) */
 .pdf .pdf-page[style*="aspect-ratio"] { content-visibility: auto; }
 .pdf .pdf-page.pdf-current { box-shadow: var(--shadow), 0 0 0 2px var(--accent, #7aa2f7); }
-/* the last build's image of the page typed on, fading over the new one (playground.js pdfDrawNext) */
-.pdf .pdf-page img.pdf-fade { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; animation: pdf-fade .12s ease-out forwards; }
-@keyframes pdf-fade { to { opacity: 0; } }
 .pdf .pdf-page img { display: block; width: 100%; height: auto; cursor: crosshair; background: #fff; }
 /* overlays (tints, chips, layers, caret, echo) only over a drawn page image, never over a blank page */
 .pdf .pdf-page:not(:has(> img.pdf-drawn)) > :not(img) { visibility: hidden; }

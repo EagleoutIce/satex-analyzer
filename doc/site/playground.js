@@ -8007,7 +8007,8 @@
     // the pages an echo stands on (its rows went on to the next page, a push moved its text) swap in one frame, held
     // together: one by one, the first swapped (the build now holds the text) ends the echo while the others still show
     // the old build, and the rows on them blink out until they are drawn
-    const held = hold ? new Set([...due.filter((e) => typed(e) < 0), ...echo]) : new Set();
+    // (only a page that shows something is held: one scrolled to and typed on before its first draw stayed blank)
+    const held = hold ? new Set([...due.filter((e) => typed(e) < 0), ...echo].filter((e) => e.querySelector(':scope > img.pdf-drawn'))) : new Set();
     const el = due.filter((e) => !held.has(e)).sort((a, b) => typed(a) - typed(b) || away(a) - away(b))[0];
     if (!el) {
       // words and links of a browser build come from pdf.js, after the pages in view
@@ -8032,7 +8033,7 @@
         if (!shown()) break;
       }
       if (!shown()) { for (const d of drawn) URL.revokeObjectURL(d.img.__url); return; }
-      for (const d of drawn) pdfPageSwap(d, typed(d.el) < 0, gen);
+      for (const d of drawn) pdfPageSwap(d, gen);
       // the page typed on swapped: a new hold may start
       if (drawn.some((d) => typed(d.el) < 0)) pdfHeldSince = 0;
       // tints held from the build these pages showed (pdfOverlayBuild) go with it, in the same frame
@@ -8056,18 +8057,15 @@
     img.__rasters = view.images?.(n) ?? [];
     return { el, img, old };
   }
-  /** A drawn page (pdfPageDraw) shown in place of its old image; `typed`: the page typed on. */
-  function pdfPageSwap({ el, img, old }, typed, gen) {
+  /** A drawn page (pdfPageDraw) shown in place of its old image. */
+  function pdfPageSwap({ el, img, old }, gen) {
     if (!el.isConnected) { URL.revokeObjectURL(img.__url); return; }
     // drawn: the page's overlays show (style.css hides them over a page with no drawn image)
     img.classList.add('pdf-drawn');
     img.__build = pdf;
     // a page with no image yet (a placeholder the overlay replaced) gets one
-    // the page typed on crossfades (120 ms): what the echo got slightly off settles, never jumps
-    // (not when the echo pushed the text below: the old page fading on top would show it unpushed, under the echo's rows;
-    // nor while an echo shows: the redraw below removes it, the old page fading on top would show the old words alone)
-    if (old && typed && pdfPushed?.page !== +el.dataset.page && !el.querySelector('.pdf-echo')) { old.replaceWith(img); old.classList.add('pdf-fade'); img.after(old); setTimeout(() => old.remove(), 130); }
-    else if (old) old.replaceWith(img); else el.prepend(img);
+    // swapped at once, never faded over: two builds' images at once show their text doubled wherever the layouts differ
+    if (old) old.replaceWith(img); else el.prepend(img);
     pdfRastersDraw(el, img, img.__rasters);
     pdfPaperMark(el);
     if (old?.__url) URL.revokeObjectURL(old.__url);
@@ -8253,7 +8251,7 @@
     const content = document.importNode(made.content, true);
     const fresh = content.querySelector('.pdf-pages'), kept = new Map();
     for (const el of fresh.querySelectorAll('.pdf-page')) {
-      const was = old.get(el.dataset.page), img = was?.querySelector(':scope > img:not(.pdf-fade)');
+      const was = old.get(el.dataset.page), img = was?.querySelector(':scope > img');
       if (!img?.classList.contains('pdf-drawn') || !pdfWant.has(was)) continue;
       for (const c of [...was.children]) if (c !== img && !c.classList.contains('pdf-ov')) c.remove();
       img.insertAdjacentHTML('afterend', pdfLinks(+el.dataset.page));
@@ -13004,11 +13002,23 @@
    * line or a neighbour spells it as plain text (the `nth(n)`-th there), else where the run read it (`read()`, readAt's
    * answer), a macro's definition after a note. `k`: the clicked character's index in the word. `read` first if `first`.
    * `miss()`: tried where the word is in no file of the project, true when it took the click. */
-  async function caretPut(c, file, line, word, k, nth, read, first = false, within = null, miss = null) {
+  async function caretPut(c, ...spot) {
+    // keys typed before the caret stands (the run not at the clicked row yet) wait in the hidden input: never lost,
+    // never the pages' own (Space scrolled the clicked page away)
+    const hold = () => { keysHeld = c; typeInHome(c.view); pdfTypeIn.focus({ preventScroll: true }); };
+    hold();
+    let placed;
+    try { placed = await caretPlace(hold, c, ...spot); } finally {
+      if (keysHeld === c) { keysHeld = null; if (placed) pdfTaken(); else pdfTypeIn.value = ''; }
+    }
+  }
+  let keysHeld = null;
+  async function caretPlace(hold, c, file, line, word, k, nth, read, first = false, within = null, miss = null) {
     // the click's caret may wait for the analysis (rows not read yet): a selection or caret made meanwhile (the
     // double click's word, typed over at once) is the user's newer act, never replaced by this one when it lands
     const sel0 = pdfSel, caret0 = pdfCaret, stale = () => pdfSel !== sel0 && pdfSel != null || pdfCaret !== caret0;
     if (!await showFile(file, { line: line - 1, character: 0 })) return;
+    hold();
     const find = () => caretFind(c, file, line, word, k, nth, read, first, within);
     let r = find();
     // rows of an older text or of the file shown before (a click right after an edit or a switch): this text's first
@@ -13034,6 +13044,7 @@
     // a caret ends a page selection: the keys go to the caret, never to words selected before (in another view)
     pdfSelOff();
     caretSet(c, r);
+    return true;
   }
   /** The caret of view `c` at the place `r` (caretFind's): the input in its view with the focus, the caret drawn. */
   function caretSet(c, r) {
@@ -14731,7 +14742,7 @@
     // the pages lag the text: the row is laid out again at once with the text as now written, until the build lands
     // an environment begun in the typed text (Insert ▸ Aligned) is a block of its own, no text of the word's row
     // nothing typed since the build (a click only placed the caret): the page as built, never redrawn
-    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(typed)), plain(g.text.slice(c.anchor, g.at)).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at)); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; pdfRelay(); }
+    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(typed)), plain(g.text.slice(c.anchor, g.at)).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; pdfRelay(); }
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${(w[2] + cy) / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     pdfCaretAnchor();
   }
@@ -14931,9 +14942,10 @@
     });
     return [cx, cy];
   }
-  function pdfEcho(img, w, now, into, verb = false, shift = null, centered = false) {
+  function pdfEcho(img, w, now, into, verb = false, shift = null, centered = false, drawn = false) {
     const [pw, ph] = pageSize(img), px = img.getBoundingClientRect().height / ph;
     // a TikZ node's text grows about the node's centre: its row is the node's words, never another node's beside it
+    // (`drawn`: the word stands in a picture, which has no rows: with the node not known, the word is its own row)
     const node = tikzPlaced().find((q) => q.page === w[0] && q.l - 1 <= w[1] && w[3] <= q.r + 1 && q.t - 1 <= w[2] && w[4] <= q.d + 1);
     // a table's cell: its row is the cell's words, the table laid out again around it (pdfTableDraw)
     const T = !node && !verb && pdfTableOf(img, w), shiftOf = (nw) => T && PE.tableShift(pdfImgWords(img), T.box, T.cols, T.aligns, w, nw, centered);
@@ -14942,7 +14954,7 @@
     // the row: words on w's baseline, and words half of whose height (or of w's) w's box spans: a logo with a lowered
     // letter (`sa\\TeX`), a formula's sub- and superscripts (`∑_i`, moved with it, never painted over)
     const rowMate = (x) => Math.abs(x[4] - w[4]) < 1 || Math.min(x[4], w[4]) - Math.max(x[2], w[2]) > 0.5 * Math.min(x[4] - x[2], w[4] - w[2]);
-    const line = (T0 ? T0.own : pdfImgWords(img).filter((x) => rowMate(x) && (!node || node.l - 1 <= x[1] && x[3] <= node.r + 1))).sort((a, b) => a[1] - b[1]);
+    const line = (T0 ? T0.own : pdfImgWords(img).filter((x) => rowMate(x) && (node ? node.l - 1 <= x[1] && x[3] <= node.r + 1 : !drawn || x[1] === w[1] && x[5] === w[5] && x[2] === w[2]))).sort((a, b) => a[1] - b[1]);
     const row = line.filter((x) => x[1] >= w[1] - 0.5);
     const k = row.findIndex((x) => x[1] === w[1] && x[5] === w[5]);
     if (k < 0) return null;
@@ -15253,6 +15265,7 @@
   });
   /** Typed text: once a composition (an input method) ends, never its steps. */
   const pdfTaken = () => {
+    if (keysHeld) return;
     const typed = pdfTypeIn.value;
     pdfTypeIn.value = '';
     if (!pdfCaret && !pdfSel || !typed) return;
