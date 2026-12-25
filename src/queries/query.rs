@@ -607,7 +607,11 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let mut next_key: std::collections::HashMap<FileId, usize> = Default::default();
     let (glyphs, joined) = glyphs(analysis);
     let (empty, set): (Vec<Drawn>, Vec<Drawn>) = drawn_boxes(analysis).into_iter().partition(|d| d.4);
-    let mut boxes = empty.into_iter().map(|(at, label, sketch, ..)| (at, label, sketch)).peekable();
+    let mut order = ReadingOrder::of(analysis);
+    let mut boxes: Vec<_> =
+        empty.into_iter().map(|(at, label, sketch, ..)| (order.of_span(at), label, sketch)).collect();
+    boxes.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut boxes = boxes.into_iter().peekable();
     let pictures: Vec<(Span, Span, Json)> =
         set.into_iter().map(|(from, _, sketch, to, _)| (from, to, sketch)).collect();
     let mut sketches: Vec<Json> = Vec::new();
@@ -1003,9 +1007,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         }
         env = here;
         // A picture or graphic the document set before this character, in the environment it enters.
-        while let Some((_, label, sketch)) =
-            boxes.next_if(|(at, ..)| (at.file, at.line, at.col) < (site.file, site.line, site.col))
-        {
+        while let Some((_, label, sketch)) = boxes.next_if(|(at, ..)| order.past(at, site)) {
             line.push_str(&note(&format!("▢ {label}")));
             sketches.push(sketch);
         }
@@ -1308,6 +1310,51 @@ enum Cause {
     Choice(crate::engine::env::NodeId, Span, Vec<String>),
     /// A character the run could not compute, set here, as shown.
     Unknown(Span, String),
+}
+
+/// Reading order of places in different files: a file's text stands where it was first read from, so a place is
+/// the places its files were read from, outermost first, then its own. File numbers are no order: the main file's
+/// text after an `\input` comes after the whole file read.
+struct ReadingOrder {
+    /// Where each file was first read from.
+    from: HashMap<FileId, Span>,
+    /// Per file asked: the places leading to it.
+    chains: HashMap<FileId, Vec<(u32, u32)>>,
+}
+
+impl ReadingOrder {
+    fn of(analysis: &Analysis) -> Self {
+        let mut from = HashMap::default();
+        for load in &analysis.facts.loads {
+            if let Some(file) = load.file.filter(|&f| f != analysis.main_file) {
+                from.entry(file).or_insert(load.span);
+            }
+        }
+        ReadingOrder { from, chains: HashMap::default() }
+    }
+
+    fn chain(&mut self, file: FileId) -> &[(u32, u32)] {
+        let from = &self.from;
+        self.chains.entry(file).or_insert_with(|| {
+            // no longer than the files there are, should two read each other
+            let up = std::iter::successors(from.get(&file), |s| from.get(&s.file)).take(from.len());
+            let mut chain: Vec<_> = up.map(|s| (s.line, s.col)).collect();
+            chain.reverse();
+            chain
+        })
+    }
+
+    fn of_span(&mut self, at: Span) -> Vec<(u32, u32)> {
+        let mut out = self.chain(at.file).to_vec();
+        out.push((at.line, at.col));
+        out
+    }
+
+    /// Whether `site` is read after the place `at`.
+    fn past(&mut self, at: &[(u32, u32)], site: Span) -> bool {
+        let chain = self.chain(site.file);
+        at.iter().copied().lt(chain.iter().copied().chain([(site.line, site.col)]))
+    }
 }
 
 /// A picture or graphic: where it begins, its label, its sketch (or `null`), where it ends, and

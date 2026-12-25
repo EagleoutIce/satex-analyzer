@@ -1494,6 +1494,30 @@ fn a_contents_line_keeps_its_boxes_and_leaders() {
     );
 }
 
+/// Intuition: a picture with no text of its own stands before the first text read after it, in whatever file.
+/// An image of the main file after an `\input` follows that file's text, one alone in a file stands where the
+/// file was read. Pins file numbers compared as places: the main file's images all before the chapter's heading.
+#[test]
+fn an_image_stands_where_it_was_read_across_files() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-image-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("part.tex"), "Part words\\par\n").unwrap();
+    std::fs::write(dir.join("pic.tex"), "\\includegraphics[width=1cm]{example-image-b}\n").unwrap();
+    let body =
+        "\\input{part}\nMiddle\\par\n\\includegraphics[width=1cm]{example-image-a}\n\\input{pic}\nLast words\\par";
+    let shown: String = typeset_rows("image-files", "\\usepackage{graphicx}", body)
+        .iter()
+        .filter_map(|r| r["detail"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let at = |text: &str| shown.find(text).unwrap_or_else(|| panic!("{text} in {shown:?}"));
+    let order = [at("Part words"), at("Middle"), at("example-image-a"), at("example-image-b"), at("Last words")];
+    assert!(order.is_sorted(), "{shown:?}");
+}
+
 /// Intuition: a leaders box is how the glue after it looks, repeated to fill it. The view draws the whole
 /// leader from its mark, so none of the box is text, also where it is set in a box of its own (`\@dottedtocline`)
 /// or is one (`\dotfill`). Pins the box's glyph standing apart between the dots and the page number.
