@@ -407,6 +407,11 @@ impl<'a> Machine<'a> {
                     self.unread(rest);
                     return vec![Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), t.span)];
                 }
+                // Spaces before an argument are skipped (tex.web § 393): its first token is none.
+                let head = class.without(TextClass::SPACE);
+                if head == TextClass::EMPTY {
+                    return self.read_undelimited();
+                }
                 // Empty, it would leave a library call the `}` around it (tex.web § 395): it is not.
                 if self.end_refutes_empty() {
                     let full = self.unknown_text(Unk::Class(class, true, self.text_len(t), &[]), t.span);
@@ -431,7 +436,7 @@ impl<'a> Machine<'a> {
                 let whole = class.meets(TextClass::new(TextClass::BRACE.0 | TextClass::CS.0));
                 let first = match whole {
                     true => self.unknown_text(Unk::Of(&[&[t]]), t.span),
-                    false => self.unknown_text(Unk::Class(class, true, Some(1), &[]), t.span),
+                    false => self.unknown_text(Unk::Class(head, true, Some(1), &[]), t.span),
                 };
                 let next = self.next_argument();
                 if let Some((_, text)) = &next {

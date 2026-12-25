@@ -906,7 +906,8 @@ impl Machine<'_> {
     /// Either a test compared known numbers it had not compared before (a counter), or less text is left than ever
     /// (amsmath reads a display as one line of the document and asks for the largest box in every cell). A walk over
     /// unknown text does neither: it spends its forks and is summarized. Text left runs out. Numbers may be new for
-    /// ever, which `limits.loop_steps` bounds.
+    /// ever, which `limits.loop_steps` bounds. Not in a value scan, whose arms join where it ends
+    /// (`limits.scan_site_factor`).
     fn paths_met(&mut self, paths: &mut Paths) {
         if self.passes_spent() {
             return;
@@ -928,7 +929,7 @@ impl Machine<'_> {
             }
             if self.goes_round(loop_) {
                 idle.push(id);
-            } else if counts || reads {
+            } else if (counts || reads) && self.scanning == 0 {
                 self.renew_forks((line, id.0));
             }
         }
@@ -2862,11 +2863,11 @@ impl Machine<'_> {
     /// `alike` (same stacks, texts may differ) with their input widened
     /// ([`widen_input`]), until the count is in bounds or no pair can be
     /// joined. Arms at different stages of reading a split number (a parser
-    /// reading it char by char) join only past the drive's path bound: joined,
-    /// the parser meets text no arm holds. Paths that are not alike keep
+    /// reading it char by char) never join here: joined, the parser meets
+    /// text no arm holds. Paths that are not alike keep
     /// waiting; this is reported once.
     fn crowd(&mut self, paths: &mut Paths, fork: &Fork) {
-        let (bound, hard) = (self.alike_bound(), self.path_bound());
+        let bound = self.alike_bound();
         let span = self.position_span();
         let (mut i, before) = (0, paths.parked.len());
         // Each pair tried is work, charged as a step: a crowd of many paths spends the line's budget.
@@ -2881,8 +2882,7 @@ impl Machine<'_> {
                 if !alike(a, b) || !self.reads_alike(a, b) {
                     return None;
                 }
-                if paths.parked.len() <= hard
-                    && !self.scratch.split_digits.is_empty()
+                if !self.scratch.split_digits.is_empty()
                     && self.split_digits_apart(a, b, &a.env.differing(&b.env, &self.env.walked))
                 {
                     return None;
