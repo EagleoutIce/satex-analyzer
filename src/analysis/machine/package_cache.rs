@@ -2600,7 +2600,6 @@ impl Machine<'_> {
             box_saves: _,
             box_inexact: _,
             fetched: _,
-            fetched_writes: _,
             carried_chars: _,
             aside: _,
             script_pending: _,

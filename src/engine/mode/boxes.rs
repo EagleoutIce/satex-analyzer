@@ -44,7 +44,7 @@ impl Machine<'_> {
                 if state != BoxState::Void {
                     self.ship_mag(state != BoxState::Unknown);
                 }
-                self.ship_pending(self.fetched_writes);
+                self.ship_pending();
             }
             BoxContext::Leaders => {
                 self.fetched.clear();
@@ -689,7 +689,7 @@ impl Machine<'_> {
                     let message = format!("Output loop---{most} consecutive dead cycles");
                     self.diagnose(Severity::Imprecision, "output-loop", span, message);
                 }
-                self.ship_pending(0);
+                self.ship_pending();
                 self.set_box(Some(OUTPUT_BOX), BoxState::Void, true, None);
                 self.set_list_slot("disc.page", None);
                 if self.page_touched {
@@ -697,7 +697,7 @@ impl Machine<'_> {
                 }
             }
             None => {
-                self.ship_pending(0);
+                self.ship_pending();
                 self.diagnose(
                     Severity::Assumption,
                     "unknown-token-list",

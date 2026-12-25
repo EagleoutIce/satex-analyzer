@@ -198,7 +198,6 @@ impl<'a> Machine<'a> {
             box_saves: Vec::new(),
             box_inexact: 0,
             fetched: Vec::new(),
-            fetched_writes: 0,
             carried_chars: Vec::new(),
             aside: Vec::new(),
             script_pending: None,
@@ -1646,8 +1645,7 @@ impl<'a> Machine<'a> {
         m.report_assumed_kernel(id);
         m.out.facts.job_ended = m.job_ended;
         // tex.web § 1054: `\end` ships out what is left, deferred writes too.
-        m.ship_pending(0);
-        m.ship_unused();
+        m.ship_pending();
         let mut written: Vec<(String, Option<String>)> = (m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT))
             .map(|(n, t)| {
                 (

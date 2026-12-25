@@ -1196,8 +1196,7 @@ impl Machine<'_> {
                     let last = self.box_kept(n);
                     let fetched = self.fetch_box(n, true);
                     self.box_end(context, fetched, dims);
-                    self.carry_last(context, last);
-                    return self.carry_writes(context);
+                    return self.carry_last(context, last);
                 }
                 // tex.web § 463: a `\vrule` 0.4pt wide, an `\hrule` 0.4pt
                 // high and nothing deep, the rest running.
@@ -1235,8 +1234,7 @@ impl Machine<'_> {
                 let last = self.box_kept(n);
                 let state = self.fetch_box(n, false);
                 self.box_end(context, state, dims);
-                self.carry_last(context, last);
-                return self.carry_writes(context);
+                return self.carry_last(context, last);
             }
             // tex.web § 1080: `\lastbox` is the box at the tail of the
             // current list, and void where the tail is no box. The list
@@ -1249,10 +1247,6 @@ impl Machine<'_> {
                 }
                 if self.mode.meets(Modes::VERTICAL) {
                     *self.main_tail = Last::UNKNOWN;
-                }
-                // The box takes its whatsits off the list, which ones is not followed.
-                if self.pending_count() > 0 {
-                    self.set_engine("writes.loose", Value::Int(1), true);
                 }
                 let tail = self.natural.map(|n| n.tail[0]);
                 let state = match tail {
@@ -1393,12 +1387,7 @@ impl Machine<'_> {
                 let line = self.box_line(n);
                 let dims = self.box_dims(n);
                 let real = n.map(|k| self.box_state(k));
-                let fetched = self.fetch_box(n, false);
-                // Which part the box's writes go with is not followed.
-                if self.pending_count() > self.fetched_writes {
-                    self.set_engine("writes.loose", Value::Int(1), true);
-                }
-                let state = match fetched {
+                let state = match self.fetch_box(n, false) {
                     // § 977 (etex.ch): the split marks and discards are emptied; a void register or
                     // an hbox splits off nothing and is left as it was.
                     s @ (BoxState::Void | BoxState::HBox) => {

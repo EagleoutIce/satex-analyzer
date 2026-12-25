@@ -2142,7 +2142,6 @@ impl Machine<'_> {
     /// register may hold what was set, and one never set is no longer
     /// known to be void (tex.web §§ 1077, 1079).
     pub(crate) fn weaken_boxes(&mut self, global: bool) {
-        self.release_writes(None);
         self.weaken_registers(crate::engine::tex::RegKind::Box, None, Value::Unknown, global);
         self.weaken_box_dimens(None, global);
     }
@@ -2151,7 +2150,6 @@ impl Machine<'_> {
     /// intervals
     /// (tex.web § 1241): only those registers and their sizes may change.
     pub(crate) fn weaken_boxes_within(&mut self, within: [(i64, i64); 2], global: bool) {
-        self.release_writes(None);
         let range = within.map(|(lo, hi)| crate::engine::value::Num::range(lo, hi));
         self.weaken_registers(crate::engine::tex::RegKind::Box, Some(&range), Value::Unknown, global);
         self.box_commit();
@@ -2188,11 +2186,9 @@ impl Machine<'_> {
     /// (tex.web § 1079 `box(cur_val):=null`).
     pub(crate) fn fetch_box(&mut self, n: Option<i64>, take: bool) -> BoxState {
         self.side_effects += 1;
-        self.fetched_writes = self.pending_count();
         let Some(n) = n else {
             // A number satex could not pin down names any register, and
             // taking its box leaves that one void.
-            self.release_writes(None);
             if take {
                 self.weaken_boxes(true);
             }
@@ -2202,19 +2198,8 @@ impl Machine<'_> {
         let state = self.box_state(n);
         if state != BoxState::Void {
             crate::analysis::observe::used(self, n, take);
-            // the `\write`s in it ship with each use ([`Machine::hold_writes`])
-            let writes = self.box_fact(n, "wr");
-            match &writes {
-                Value::Facts(w) if w.first() == Some(&Value::Int(1)) => {}
-                // Paths left different writes in it: which ones is not known.
-                Value::Facts(w) => {
-                    let known = w.len() % 2 == 1 && self.pending.len() < 2;
-                    self.release_writes(known.then_some(&w[..]));
-                }
-                _ if state == BoxState::Unknown => self.release_writes(None),
-                _ => {}
-            }
-            if let Value::Facts(writes) = writes
+            // the `\write`s in it ship with each use ([`Machine::box_writes`])
+            if let Value::Facts(writes) = self.box_fact(n, "wr")
                 && let Some(spent) = self.box_writes_again(&writes)
                 && !take
             {
@@ -2568,15 +2553,6 @@ impl Machine<'_> {
             }
         }
         tail
-    }
-
-    /// The whatsits of the register just used go into the one set from it.
-    fn carry_writes(&mut self, context: BoxContext) {
-        if let BoxContext::Set { register: Some(n), .. } = context
-            && let Some(writes) = self.hold_writes(self.fetched_writes)
-        {
-            self.set_box_slot(Some(n), "wr", writes);
-        }
     }
 
     fn carry_last(&mut self, context: BoxContext, (tail, calm, held, breaks): Kept) {

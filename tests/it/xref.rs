@@ -654,3 +654,55 @@ fn a_label_in_a_box_used_twice_is_defined_twice() {
     }
     assert_eq!(keys("box-label", body, "duplicate-label"), ["lorem"]);
 }
+
+/// Intuition: a float's page is shipped once, so its `\label` is written once, where it stands. Bug pinned: LaTeX looks
+/// for marks in a copy of each page (`\__mark_update_singlecol_structures:`). Where a box's writes went to whichever use
+/// came first, that copy took them, and the page itself wrote a second label at the `\end{document}`.
+#[test]
+fn a_label_in_a_float_is_defined_once() {
+    if !crate::support::installed() {
+        return;
+    }
+    let float = |env: &str, place: &str, key: &str| {
+        format!("\\begin{{{env}}}{place}\nX\\caption{{A {env}}}\\label{{{key}}}\n\\end{{{env}}}\n")
+    };
+    let mut rows: Vec<(String, String, Vec<String>)> = Vec::new();
+    for class in ["article", "report"] {
+        for place in ["", "[htbp]", "[p]"] {
+            for (env, key) in [("figure", "fig:a"), ("table", "tab:a")] {
+                rows.push((class.into(), format!("Lorem \\ref{{{key}}}.\n{}Ipsum.\n", float(env, place, key)), vec![]));
+            }
+        }
+        let two = float("figure", "[t]", "fig:a") + &float("table", "[b]", "tab:b");
+        rows.push((class.into(), format!("{two}Lorem \\ref{{fig:a}} and \\ref{{tab:b}}.\n"), vec![]));
+        let wide = float("figure*", "", "fig:a") + &float("figure", "", "fig:b");
+        rows.push((class.into(), format!("\\twocolumn {wide}Lorem \\ref{{fig:a}} and \\ref{{fig:b}}.\n"), vec![]));
+        let parts =
+            vec![float("figure", "", "fig:a") + "Lorem.\n", "Ipsum.\n".to_string() + &float("table", "", "tab:b")];
+        rows.push((class.into(), "\\include{p0}\\include{p1}\\ref{fig:a} and \\ref{tab:b}.\n".into(), parts));
+        rows.push((class.into(), "\\begin{figure}\nX\\label{fig:a}\n\\end{figure}\n\\pageref{fig:a}\n".into(), vec![]));
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-float-label-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.tex");
+    let mut failed = Vec::new();
+    for (class, body, parts) in &rows {
+        for (i, part) in parts.iter().enumerate() {
+            std::fs::write(dir.join(format!("p{i}.tex")), part).unwrap();
+        }
+        let source = format!("\\documentclass{{{class}}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+        std::fs::write(&path, &source).unwrap();
+        let analysis = Machine::analyze(&source, Some(&path), &crate::support::config());
+        let label = satex::analysis::facts::OccKind::Label;
+        let labels = analysis.facts.occurrences.iter().filter(|o| o.kind == label).count();
+        let wanted = (body.clone() + &parts.concat()).matches("\\label").count();
+        let wrong = ["duplicate-label", "reference-name-mismatch", "undefined-reference"];
+        let found: Vec<Record> =
+            satex::linter::lint(&analysis).into_iter().filter(|r| wrong.iter().any(|w| r["code"] == *w)).collect();
+        if labels != wanted || !found.is_empty() {
+            failed.push(format!("{class}: {labels} labels for {wanted}: {body}{found:?}"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failed.is_empty(), "{} of {}:\n{}", failed.len(), rows.len(), failed.join("\n"));
+}

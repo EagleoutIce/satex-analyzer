@@ -1472,48 +1472,6 @@ fn an_unknown_penalty_may_end_the_page() {
     );
 }
 
-/// Intuition: a deferred `\write` is an item of the list it was made on (tex.web § 1341), so it goes where its box goes
-/// and only a shipout of that box writes it (§ 1374). Each row: the run, and the file's lines.
-#[test]
-fn a_deferred_write_goes_with_its_box() {
-    let rows = [
-        (
-            "copied and used",
-            r"\setbox0\hbox{\write3{i}}\shipout\hbox{\write3{a}\copy0\write3{b}\hbox{\write3{c}\box0}\write3{d}}",
-            "aibcid",
-        ),
-        (
-            "used in another box",
-            r"\setbox0\hbox{\write3{i}}\setbox1\hbox{\write3{a}\box0\write3{b}}\shipout\box1 ",
-            "aib",
-        ),
-        ("moved to another box", r"\setbox0\hbox{\write3{i}}\setbox1\box0 \shipout\hbox{\write3{a}\box1 }", "ai"),
-        ("not used yet", r"\setbox0\hbox{\write3{i}}\shipout\hbox{\write3{a}}\shipout\box0 ", "ai"),
-        (
-            "set anew in a group",
-            r"\setbox0\hbox{\write3{i}}{\setbox0\hbox{}\shipout\box0 }\shipout\hbox{\write3{a}\box0 }",
-            "ai",
-        ),
-        ("of the page", r"\write3{p}\shipout\hbox{\write3{a}}", "a"),
-        (
-            "shipped by the routine",
-            r"\output={\shipout\box255 }\write3{p}\hbox{}\penalty-10000 \shipout\hbox{\write3{a}}",
-            "pa",
-        ),
-    ];
-    crate::support::table(
-        &rows,
-        |r| r.0,
-        |&(_, run, lines)| {
-            let source = format!(
-                r"\immediate\openout3=held.tex \relax {run}\immediate\closeout3 \openin4=held.tex \relax\endlinechar=-1 \def\R{{}}\def\z{{\ifeof4 \else\read4 to\A \edef\R{{\R\A}}\expandafter\z\fi}}\z"
-            );
-            let got = crate::support::last_body(&analyze_plain(&source), "R");
-            (got != lines).then(|| format!("{got}, pdfTeX {lines}"))
-        },
-    );
-}
-
 /// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
 /// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]

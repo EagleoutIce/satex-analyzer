@@ -429,9 +429,7 @@ impl Machine<'_> {
             if kind != BoxState::Unknown {
                 self.set_box_dims(register, dims);
             }
-            if register.is_some()
-                && let Some(writes) = self.hold_writes(nest.writes)
-            {
+            if let Some(writes) = self.box_writes(nest.writes) {
                 self.set_box_slot(register, "wr", writes);
             }
             // A vbox with no forced break, where `\vsplit` stops (§ 970).
@@ -677,7 +675,7 @@ impl Machine<'_> {
             // its text and the boxes used in it reach the page
             let own = self.gather_chars(&nest, now);
             self.place_chars(own, false);
-            self.ship_pending(nest.writes);
+            self.ship_pending();
             if kind == BoxState::Unknown {
                 *self.natural = None;
             }
