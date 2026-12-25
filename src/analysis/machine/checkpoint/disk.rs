@@ -22,8 +22,14 @@ const WINDOW_LOG: u32 = BLOCK.trailing_zeros();
 /// Bytes one thread packs: a state's lists repeat within a few of these.
 const BLOCK: usize = 32 << 20;
 
-/// zstd's fastest regular level: a run waits while its checkpoints are written.
-const LEVEL: i32 = 1;
+/// How hard zstd packs a file of states.
+#[derive(Clone, Copy)]
+pub enum Packing {
+    /// zstd's fastest regular level: a run waits while its checkpoints are written.
+    Fast = 1,
+    /// Half the size for many times the time: packed once, downloaded by many (`satex/keep`). Read as fast.
+    Small = 19,
+}
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
@@ -37,18 +43,20 @@ struct Packer {
     /// Bytes of a block, and blocks packed together.
     block: usize,
     batch: usize,
+    packing: Packing,
 }
 
 impl Packer {
     /// `batch` blocks at a time, a thread each.
-    fn new(block: usize, batch: usize) -> Self {
-        Packer { raw: vec![Vec::with_capacity(block)], sizes: Vec::new(), packed: Vec::new(), block, batch }
+    fn new(block: usize, batch: usize, packing: Packing) -> Self {
+        Packer { raw: vec![Vec::with_capacity(block)], sizes: Vec::new(), packed: Vec::new(), block, batch, packing }
     }
 
     /// Packs the waiting blocks.
     fn flush_blocks(&mut self) -> Result<(), Failure> {
+        let level = self.packing as i32;
         let one = |block: Vec<u8>| -> Result<(u64, Vec<u8>), Failure> {
-            let mut packed = zstd::Encoder::new(Vec::new(), LEVEL)?;
+            let mut packed = zstd::Encoder::new(Vec::new(), level)?;
             packed.long_distance_matching(true)?;
             packed.window_log(WINDOW_LOG)?;
             std::io::Write::write_all(&mut packed, &block)?;
@@ -406,7 +414,7 @@ impl<'a> Checkpoints<'a> {
     /// Writes these checkpoints for the next process, then keeps all such files within
     /// `limits.checkpoint_disk`. Left out are states holding what no file can (a Lua state, a
     /// package being recorded) and an end the run did not reach, which no run goes on from.
-    pub fn to_disk(&self, path: &Path) {
+    pub fn to_disk(&self, path: &Path, packing: Packing) {
         let Some(dir) = dir(self.cfg) else { return };
         crate::util::progress::phase("storing checkpoints");
         const HELD: &str = "a Lua state or a load being recorded";
@@ -431,7 +439,8 @@ impl<'a> Checkpoints<'a> {
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
         let written = crate::caches::store(&file, |out| {
             postcard::to_io(&label, &mut *out)?;
-            let mut packer = std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK, self.cfg.limits.workers(8)));
+            let mut packer =
+                std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK, self.cfg.limits.workers(8), packing));
             crate::fixed::shared::with_states(|| postcard::to_io(&stored, &mut packer))?;
             packer.into_inner().map_err(|e| e.into_error())?.finish(out)
         });
@@ -507,7 +516,7 @@ mod tests {
     #[test]
     fn a_streamed_encoding_reads_back_whole() {
         let data: Vec<u8> = (0..1000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let mut packer = super::Packer::new(64, 3);
+        let mut packer = super::Packer::new(64, 3, super::Packing::Fast);
         packer.batch = 3;
         for piece in data.chunks(37).chain([&[][..]]) {
             std::io::Write::write_all(&mut packer, piece).unwrap();

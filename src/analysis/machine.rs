@@ -40,7 +40,7 @@ mod checkpoint;
 pub mod directive;
 mod gullet;
 pub(crate) use checkpoint::setup_key;
-pub use checkpoint::{BetweenRuns, Checkpoints, Lax, Preview, RunHooks};
+pub use checkpoint::{BetweenRuns, Checkpoints, Lax, Packing, Preview, RunHooks};
 pub(crate) mod explore;
 mod inspect;
 mod package_cache;

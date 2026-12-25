@@ -444,14 +444,17 @@
   };
   // The status bar: one time, a pill per non-empty severity; the rest in a pop-up on the time.
   const shownTime = (text) => { $('t-time').hidden = false; $('t-time-text').textContent = text; };
-  /** The last run's cost (`satex/runInfo`): where it resumed and how many steps it took itself, against a full run. */
+  /** The last run's cost (`satex/runInfo`): where it resumed and how many steps it took itself, against a full run. None
+   * where nothing the last one read changed (the site's stored run of an example). */
   let runInfo = null;
+  /** The build runs and steps of every run so far (`satexHealth`). */
+  const ran = { runs: 0, steps: 0 };
   const kSteps = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
   function runInfoShow(r) {
     runInfo = r;
-    const full = r.resumedLine == null;
-    shownTime(full ? `${kSteps(r.ranSteps)} steps · ${secs(r.ms)}` : `from line ${r.resumedLine} · ${kSteps(r.ranSteps)} steps · ${secs(r.ms)}`);
-    $('t-time').title = full ? 'The last run read the document from its start.' : `The last run resumed at line ${r.resumedLine} from a checkpoint of the run before and took ${r.ranSteps} of the ${r.steps} steps a full run takes.`;
+    const full = r.resumedLine == null, stored = full && !r.ranSteps;
+    shownTime(stored ? `stored run · ${secs(r.ms)}` : full ? `${kSteps(r.ranSteps)} steps · ${secs(r.ms)}` : `from line ${r.resumedLine} · ${kSteps(r.ranSteps)} steps · ${secs(r.ms)}`);
+    $('t-time').title = stored ? 'Nothing the last run read changed: it stands.' : full ? 'The last run read the document from its start.' : `The last run resumed at line ${r.resumedLine} from a checkpoint of the run before and took ${r.ranSteps} of the ${r.steps} steps a full run takes.`;
     rpHead();
   }
   /** The pop-up's first row: where the last run started, its own steps, its share of a full run, its time. */
@@ -459,7 +462,7 @@
     const r = runInfo, el = $('t-head');
     if (!r) { el.textContent = ''; return; }
     const share = r.steps > 0 ? Math.max(1, Math.round(r.ranSteps / r.steps * 100)) : null;
-    el.textContent = r.resumedLine == null ? `full · ${secs(r.ms)}`
+    el.textContent = !r.ranSteps ? `stored · ${secs(r.ms)}` : r.resumedLine == null ? `full · ${secs(r.ms)}`
       : `from line ${r.resumedLine} · ${kSteps(r.ranSteps)} own${share != null && share < 100 ? ` (${share}\u00a0%)` : ''} · ${secs(r.ms)}`;
     el.title = $('t-time').title;
   }
@@ -7094,6 +7097,9 @@
   const compatAsked = () => packageRoot() || Object.keys(configSet).some((k) => k.startsWith('texlive.'));
   // the release data is a bundle of its own, fetched when a check first needs it
   if (manifest.compat) PACKAGES.set('compat', manifest.compat);
+  for (const k of manifest.kernels ?? []) if (k.caches) PACKAGES.set(k.caches.id, k.caches);
+  // an example's stored run (build.py `visits`)
+  for (const v of Object.values(manifest.visits ?? {})) PACKAGES.set(v.id, v);
   /** The oldest release to check, above the findings: the data's oldest until chosen (the build's package profile). */
   function compatBar() {
     const bar = $('compat-bar'), box = $('compat-min'), years = manifest.compat?.years;
@@ -7163,7 +7169,7 @@
    * analyzer's tree with their caches (hundreds of MiB): one named is then unpacked without a download. */
   const SMALL = (navigator.deviceMemory ?? (matchMedia('(pointer: coarse)').matches ? 4 : 8)) <= 4;
   async function preload() {
-    const todo = wanted_(manifest.preload ?? []);
+    const todo = [...kernelCaches().filter((id) => !fetchedPackages.has(id)), ...wanted_(manifest.preload ?? [])];
     while (todo.length) {
       while (act.phase || running > 0 || pending.size || !boot.started) await new Promise((r) => setTimeout(r, 500));
       const batch = [];
@@ -16530,7 +16536,14 @@
   const lackedKey = () => `lacked:${manifest.kernels[state.kernel].id}:${state.example ?? ''}:${state.root ?? state.file}`;
   /** With the bundles the site's build saw an example's run read (`seeds`): a first visit fetches them before its first run too. */
   const lackedBefore = () => [...self.satexStore.get(lackedKey(), []),
-    ...manifest.kernels[state.kernel].id === 'pdftex' && state.root === state.example ? manifest.seeds?.[state.example] ?? [] : []];
+    ...manifest.kernels[state.kernel].id === 'pdftex' && state.root === state.example ? manifest.seeds?.[state.example] ?? [] : [],
+    ...storedRun(), ...asShipped() && storedRun().length ? [] : kernelCaches()];
+  /** The caches of the packages many documents load, one bundle. The stored run of an example as shipped needs none: they follow it (`preload`). */
+  const kernelCaches = () => [manifest.kernels[state.kernel].caches?.id].filter(Boolean);
+  const asShipped = () => shippedList(state.example).every((n) => state.texts[n] === manifest.texts[n]);
+  /** The bundle with the run the site's build made of the example as shipped, if any: that text runs nothing then, and
+   * an edited one goes on from the state before the edit. The settings are part of its key, so others find nothing in it. */
+  const storedRun = () => [manifest.visits?.[state.example]].filter((v) => v && state.root === state.example && v.kernel === manifest.kernels[state.kernel].id && !configFlags().length).map((v) => v.id);
   const lackedKeep = (ids) => self.satexStore.set(lackedKey(), [...new Set([...self.satexStore.get(lackedKey(), []), ...ids])].slice(-40));
   async function absentBundles() {
     const request = { file: path(state.root ?? state.file), queries: [{ type: 'files' }] };
@@ -16953,10 +16966,10 @@
 
   /** What the page is doing, in one place: the status bar's text and bar, and a card with the details on hover. */
   const bar = $('play-progress'), loads = new Map(), actBox = $('act-detail');
-  const PHASE = { unpacking: ['Unpacking', 'Unpacking the TeX files…'], importing: ['Importing', 'Importing the kernel caches…'] };
+  const PHASE = { unpacking: ['Unpacking', 'Unpacking the TeX files…'] };
   /* The start, and an uploaded project, as one card over the page: the logo, the version, the stages in one bar.
    * Each stage holds its share of the bar; a stage's own progress (bytes, lines read) fills its share. */
-  const BOOT = /** @type {[string, string, number][]} */ ([['Fetching', 'downloads', 0.55], ['Unpacking', 'TeX files', 0.15], ['Importing', 'caches', 0.15], ['Starting', 'SaTeX starts', 0.15]]);
+  const BOOT = /** @type {[string, string, number][]} */ ([['Fetching', 'downloads', 0.65], ['Unpacking', 'TeX files', 0.15], ['Starting', 'SaTeX starts', 0.2]]);
   var boot = { el: /** @type {HTMLElement | null} */ (null), at: 0, stage: -1, open: false, started: false, queued: /** @type {HTMLElement | null} */ (null) }; // var: busy may run before this line
   function bootOpen(title) {
     if (!boot.el) {
@@ -17281,7 +17294,10 @@
     else if (m.method === 'satex/more') restSoon();
     else if (m.method === 'satex/names') namesSent(m.params);
     else if (m.method === 'satex/settled' && (m.params.run || m.params.partial) && m.params.uri.startsWith(`file://${state.dir}/`)) showProvisional(m.params);
-    else if (m.method === 'satex/runInfo' && m.params.uri === uri()) runInfoShow(m.params);
+    else if (m.method === 'satex/runInfo') {
+      ran.runs += m.params.runs ?? 0; ran.steps += m.params.ranSteps;
+      if (m.params.uri === uri()) runInfoShow(m.params);
+    }
     // `preview`: the edited paragraph's rows, run first; the run's own rows follow
     else if (m.method === 'satex/typesetRows') {
       // whole only once its last part is in; a preview's patch needs the final rows it names
@@ -17475,7 +17491,7 @@
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,
     list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
     shown: diagnosticVersions[uri()] ?? null, due: timer !== null || dirty, running, pending: pending.size, waiting: calls.owes(), queued: analysisQueued, recovering,
-    texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
+    texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, ran: { ...ran }, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
   });
   /** chaos.mjs: the worker crashes (an error event) or hangs (goes silent). */
   self.satexKill = (how) => { worker.terminate(); if (how === 'crash') onWorkerError({ message: 'the worker crashed' }); };

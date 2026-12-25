@@ -3,6 +3,7 @@
 //! result of a full run.
 
 pub(crate) mod disk;
+pub use disk::Packing;
 
 use super::explore::Drive;
 use super::provisional;

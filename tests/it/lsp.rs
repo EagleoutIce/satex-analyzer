@@ -7949,6 +7949,115 @@ fn a_second_session_builds_on_from_the_files_the_last_one_left() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a page that ships what a session kept opens as if the reader had been there before. The next session
+/// answers an unchanged document without a step, and an edit runs from the state before it. Both say what a session
+/// from nothing says. States of another text, of other settings or of a damaged file are a start at most, never an
+/// answer: the preamble's edit runs whole.
+#[test]
+fn a_session_goes_on_from_the_states_the_last_one_kept() {
+    if !crate::support::installed() {
+        return;
+    }
+    const FILLER: usize = 40;
+    let text = |class: &str, label: &str| {
+        let body = "Some words of a paragraph.\n\n".repeat(FILLER);
+        format!(
+            "\\documentclass{{{class}}}\n\\begin{{document}}\n\\section{{One}}\\label{{one}}\n{body}See~\\ref{{{label}}}.\n\\end{{document}}\n"
+        )
+    };
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-lsp-kept"));
+    let session = |cache: &std::path::Path, text: &str, set: &str| {
+        let uri = fixture_uri(&dir.join("main.tex"));
+        std::fs::write(dir.join("main.tex"), text).unwrap();
+        let document = json!({ "uri": uri, "languageId": "latex", "version": 1, "text": text });
+        let messages = [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "processId": null, "rootUri": null, "capabilities": {} } }),
+            json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": document } }),
+            json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }),
+            json!({ "jsonrpc": "2.0", "method": "satex/keep", "params": {} }),
+        ];
+        let mut child = crate::support::satex()
+            .args(["-v", "--set", "limits.seconds=0", "--set", "limits.checkpoint_disk_steps=0"])
+            .args(["--set", "limits.checkpoint_steps=2000", "--set", set, "lsp", "--lines"])
+            .current_dir(&dir)
+            .env("SATEX_CACHE", cache)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("satex lsp starts");
+        let mut stdin = child.stdin.take().unwrap();
+        // the reply to `satex/keep` ends the session: a closed stdin would stop the run under way
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut found = Value::Null;
+        for message in messages {
+            writeln!(stdin, "{message}").unwrap();
+            loop {
+                let mut line = String::new();
+                assert!(stdout.read_line(&mut line).unwrap() > 0, "the server ended");
+                let said: Value = serde_json::from_str(&line).unwrap();
+                let end = said.is_array();
+                for m in said.as_array().cloned().unwrap_or_else(|| vec![said]) {
+                    if m["method"] == "textDocument/publishDiagnostics" && !provisional(&m) {
+                        found = m["params"]["diagnostics"].clone();
+                    }
+                }
+                if end {
+                    break;
+                }
+            }
+        }
+        drop(stdin);
+        let mut said = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+        child.wait().unwrap();
+        let run = |l: &str| l.split_once(" of ")?.0.rsplit('(').next()?.parse::<u64>().ok();
+        let steps: Vec<u64> = said.lines().filter(|l| l.contains(" steps run, ")).filter_map(run).collect();
+        assert!(!steps.is_empty() && !found.is_null(), "{said}");
+        (found, steps)
+    };
+    let same = "limits.build_runs=5";
+    let [kept, fresh] = ["cache", "fresh"].map(|name| crate::support::own_cache(dir.join(name)));
+    // twice: the second is served the packages the first stored, as the shipped states are
+    for cache in [&kept, &fresh] {
+        session(cache, &text("article", "one"), "cache.document=false");
+        session(cache, &text("article", "one"), "cache.document=false");
+    }
+    let whole = |text: &str| session(&fresh, text, "cache.document=false");
+    let (first, ran) = session(&kept, &text("article", "one"), same);
+    assert!(ran.len() > 1, "a build from nothing settles its files: {ran:?}");
+    assert_eq!(
+        session(&kept, &text("article", "one"), same),
+        (first.clone(), vec![0]),
+        "nothing changed, nothing runs"
+    );
+    // a reference at the end: only what follows the last state before it runs
+    let edited = text("article", "two");
+    let (found, ran) = session(&kept, &edited, same);
+    let (expected, from_nothing) = whole(&edited);
+    assert_eq!(found, expected, "after an edit");
+    assert_ne!(found, first, "the edit breaks a reference");
+    assert!(ran[0] > 0 && ran[0] < from_nothing[0] / 2, "{ran:?} of {from_nothing:?}");
+    // the class is read first: no state stands before it
+    let other = text("report", "one");
+    let (found, ran) = session(&kept, &other, same);
+    let (expected, from_nothing) = whole(&other);
+    assert_eq!(found, expected, "another class");
+    assert!(ran[0] > from_nothing[0] / 2, "{ran:?} of {from_nothing:?}");
+    // a damaged file is no file
+    let states = || std::fs::read_dir(&kept).unwrap().flatten().map(|e| e.path());
+    let states: Vec<_> = states().filter(|p| p.to_string_lossy().contains("/checkpoints-")).collect();
+    assert_eq!(states.len(), 1, "one per document and settings: {states:?}");
+    let mut bytes = std::fs::read(&states[0]).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&states[0], bytes).unwrap();
+    let (found, ran) = session(&kept, &other, same);
+    assert_eq!(found, expected, "a damaged file");
+    assert!(ran[0] > from_nothing[0] / 2, "{ran:?} of {from_nothing:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Rules that need no run report on a sketch before the run starts, provisional on the settled channel. The run's
 /// `publishDiagnostics` then repeats them unmarked, so the editor swaps once. Bug pinned: nothing showed until the
 /// run ended, minutes on a thesis.

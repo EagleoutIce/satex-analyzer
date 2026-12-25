@@ -1,10 +1,12 @@
 // A first visit: a fresh browser context (no IndexedDB, no kept bundles) to the first findings of the default
 // example. The site ships the kernel's caches (build.py `kernel_caches`): a visit that builds the kernel itself
 // (minutes) is a failure, and while any cache builds the status line's share moves (src/util/progress.rs `share`).
-// The stored view (build.py `first_view`) shows before the engine is up: the source, the findings, the typeset text.
+// The stored view (build.py `visits`) shows before the engine is up: the source, the findings, the typeset text.
 // Scenario fields: `text`, `view` and `ms`, the bounds to the source, to the stored findings and typeset text, and to
 // the run of the text as it is (perf); `still`, the longest a kernel build's share may stand. `early`: typed as soon
 // as the source shows, before the editor and the engine are there: it must stay, and `ms` bounds its findings.
+// `runs` and `steps`: the most build runs and steps until those findings, whatever the machine's speed. The site ships
+// the example's run (build.py `visits`), so the text as shipped takes one run of no step.
 import { sleep } from '../lib.mjs';
 
 export async function cold(p, sc) {
@@ -38,7 +40,9 @@ export async function cold(p, sc) {
     if (h.shown !== null && h.shown >= h.version && !h.busy && !h.running && !h.due && !h.boot) break;
   }
   const ms = Date.now() - p.t0;
-  Object.assign(res.info, { text, view, ms, steps: [...seen], shares, still });
+  Object.assign(res.info, { text, view, ms, steps: [...seen], shares, still, ran: h?.ran });
+  if (h?.ran?.runs > sc.runs) res.fails.push(`${h.ran.runs} build runs to the final findings, not ${sc.runs}`);
+  if (h?.ran?.steps > sc.steps) res.fails.push(`${h.ran.steps} steps run to the final findings, not ${sc.steps}`);
   if (sc.early && !h?.text?.includes(sc.early)) res.fails.push(`what was typed before the editor was there is lost (${sc.early})`);
   if (text > sc.text) res.perf.push(`the source shows after ${text} ms > ${sc.text} ms`);
   if (view > sc.view) res.perf.push(`the stored findings and typeset text show after ${view} ms > ${sc.view} ms`);
@@ -49,7 +53,7 @@ export async function cold(p, sc) {
   return res;
 }
 
-/** `start`: what a visit shows at once is the start document's own (build.py `first_view`, `first_answer`), and an
+/** `start`: what a visit shows at once is the start document's own (build.py `visits`, `first_answer`), and an
  * edit of its picture is a build of one pass over the kept format. The compile server is blocked, as on the static site.
  * Fields: `file` and `edit` (`[from, to]`), the change; `ms` (perf), last key to new page. */
 export async function start(p, sc) {

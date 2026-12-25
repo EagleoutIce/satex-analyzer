@@ -125,6 +125,23 @@ console.log('worker.test.mjs: ok');
   assert.equal(asked, 1, 'a load takes it from the store');
   assert.deepEqual(small.read('/texmf.bundle/x.sty').data, body);
 
+  // a bundle's files of the engine's cache lie in place: no run imports them, the store keeps the bundle alone. One this
+  // browser's engine wrote meanwhile (the state after the visitor's edit) stays
+  const state = text('stored by the site'), own = text('stored by this browser'), packed = gzipSync(state), space = 'satex-1.wasm';
+  const run = { id: 'visit/a.tex', label: 'a', size: packed.length, bundle: `visit/a-${createHash('sha256').update(packed).digest('hex').slice(0, 12)}.bin.gz`, files: [['/cache/checkpoints-a.postcard', state.length]] };
+  const put = [], visitor = (had) => SatexEngine(createSatex, () => {}, { load: async () => had, put: async (_, entries) => { put.push(...entries); } });
+  const kernel = { id: 'pdftex', label: 'k', size: packed.length, bundle: run.bundle.replace('visit/a', 'k'), files: [['/cache/format-a.postcard', state.length]] };
+  const wasm = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+  for (const [had, wanted] of [[[], state], [[['/cache/checkpoints-a.postcard', own]], own]]) {
+    const visit = visitor(had), started = boots.length;
+    await visit.init('/', { wasm: space, kernels: [kernel], packages: [] }, { wasm, bundle: new Uint8Array(packed) });
+    await visit.bundles('/', [run], [new Uint8Array(packed)]);
+    assert.deepEqual(visit.read('/cache/checkpoints-a.postcard').data, wanted);
+    assert.deepEqual(visit.read('/cache/format-a.postcard').data, state);
+    assert.equal(boots.length, started, 'no analyzer runs to import them');
+  }
+  assert.deepEqual(put, [], 'nor are they stored twice');
+
   // the replay of a page's messages: a server is up, a package lands, the next analysis runs in the same instance and finds its files
   const lspBoots = [];
   const lspSatex = async (options) => {

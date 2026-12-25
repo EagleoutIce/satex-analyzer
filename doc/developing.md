@@ -268,7 +268,10 @@ Write the documentation in American English, in short sentences.
 - Its TeX files are what `satex query files` reports for each sample in `samples/`, once per kernel (pdfTeX, XeTeX, LuaTeX, plain TeX), copied into a `texmf.bundle`.
   The samples are then linted against that bundle alone with each kernel, and `satex cache export` packs the caches each one built.
   Built against the installation, the package caches would not serve the bundle: their key names the roots.
-- pdfTeX's files, its caches and the samples are one gzip file. Each other kernel is a gzip file of what it adds, fetched when it is chosen.
+- pdfTeX's files, its format and the samples are one gzip file, its package caches another. Each other kernel is a gzip file of what it adds, fetched when it is chosen.
+  The build unpacks the exported archives, so a bundle holds the cache files as the page's engine reads them.
+- The build opens each LaTeX example in the page's own engine (`doc/site/visit.mjs`, `visits` in `build.py`) and ships the states its run kept, a gzip file per example.
+  A first visit then runs no step, and an edit resumes from the last state before it. The start document's file loads with the page.
   Every asset name carries its content hash, so browsers cache it for good.
 - Further packages are a gzip file each: those `doc/site/packages.txt` names, then `cache.index.common` of satex.yaml.
   The build runs satex on a document loading each one, once per kernel, and keeps the files that kernel's download lacks.
@@ -279,7 +282,7 @@ Write the documentation in American English, in short sentences.
 - The page also carries data from satex itself: `satex query --list`, the rules with their explanations (`satex lint --rules`, `satex lint --explain`),
   and `satex completions json` (the command tree, the config keys and the rule codes) for the argument line's completion.
 
-In the browser, `doc/site/worker.ts` fetches the wasm and the bundle and imports the caches once.
+In the browser, `doc/site/worker.ts` fetches the wasm and the bundle and unpacks it, caches included.
 Every run is a fresh instance over an in-memory file system, as a process would be.
 The language server is one more instance that stays alive. Under Emscripten `satex lsp` has no threads and no stdio.
 It sets up the engine and returns, and `src/lsp/wasm.rs` exports `satex_lsp`, which takes one JSON-RPC message and returns the replies.

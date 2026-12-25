@@ -778,21 +778,31 @@ def kernel_caches(satex, work, project, kernel, flags):
     return archive
 
 
-def archive_key(data):
-    """The key a `satex cache export` archive was made under (src/cli/cache/archive.rs `Archive`, postcard:
-    each string a varint length, then the magic and the key)."""
-    def varint(at):
+def cache_files(data):
+    """The files of a `satex cache export` archive, by their path in the browser's cache directory: there they are in
+    place, no run of satex imports them. None of another build's archive, which the page would download for nothing.
+    src/cli/cache/archive.rs `Archive` in postcard: the magic, the key and a list of names with their bytes, each
+    behind its length as a varint."""
+    at = 0
+    def number():
+        nonlocal at
         n = shift = 0
         while True:
             n, at, shift = n | (data[at] & 0x7F) << shift, at + 1, shift + 7
             if not data[at - 1] & 0x80:
-                return n, at
-    try:
-        size, at = varint(0)
-        size, at = varint(at + size)
-        return data[at:at + size].decode()
-    except (IndexError, UnicodeDecodeError):
-        return None
+                return n
+    def piece():
+        nonlocal at
+        size = number()
+        at += size
+        return data[at - size:at]
+    _, key = piece(), piece().decode()
+    return {f"/cache/{piece().decode()}": piece() for _ in range(number())} if key == KEY else {}
+
+
+def in_place(files):
+    """`files` of a bundle with its cache archives unpacked ([`cache_files`])."""
+    return {p: d for path, data in files.items() for p, d in (cache_files(data) if path.endswith("/satex-cache.bin") else {path: data}).items()}
 
 
 def bundle(satex, work):
@@ -1838,54 +1848,42 @@ def first_answer(satex, out, work, project):
             "outputs": [[n, len(d)] for n, d in wrote.items()], "at": emit(out, "play/first.bin.gz", gz(b"".join(wrote.values())))}
 
 
-def first_view(satex, work, project):
-    """The start document's findings and typeset rows, which the page shows until its own first run ends: what the
-    language server answers of exactly the shipped texts, under the page's settings, with the caches the page starts
-    with."""
-    kernel, _, flags = KERNELS[0]
-    # the page's settings too (`satex.yaml`): without it the build stored findings the page's run turns off
-    files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE], "satex.yaml"]}
-    def asked():
-        at = work / "first-findings"
+def visits(out, work, manifest):
+    """What a first visit of each example leaves for the second one (`visit.mjs`: the page's own engine opens it here):
+    the states and files of its run, a bundle the page fetches with the example's packages, so its first run is a second
+    one. Its `seeds` with the bundles that run found absent at first. Of the start document also the findings and typeset
+    rows, which the page shows until that run ends. The engine
+    finds the files under keys of its own (text, settings, satex build): one edited or made by another build has none."""
+    listing = work / "visit-manifest.json"
+    listing.write_text(json.dumps({k: manifest[k] for k in ("js", "wasm", "wasmSize", "kernels", "packages", "seeds", "projects", "texts")}))
+    first = manifest["kernels"][0]
+    # the page opens a document of another engine with that engine
+    opened = [n for n in manifest["samples"] if re.search(r"\.tex$", n) and "\\documentclass" in manifest["texts"][n]
+              and not re.search(r"^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*(?!pdflatex|latex|pdftex)", manifest["texts"][n], re.M)]
+    def opens(name):
+        at = work / "visits" / name
         shutil.rmtree(at, ignore_errors=True)
-        at.mkdir(parents=True)
-        for name, text in files.items():
-            (at / name).write_text(text)
-        # only the finished run's findings are published
-        rest = [w for k in ("stream.enabled", "lsp.provisional", "lints.early.enabled") for w in ("--set", f"{k}=false")]
-        server = subprocess.Popen([str(satex), *ours(at), *flags, *rest, "lsp", "-f", SAMPLE], cwd=at, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, env=dict(os.environ, SATEX_CACHE=str(work / f"cache-{kernel}-sample")))
-        def send(method, params, **more):
-            body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params, **more}).encode()
-            server.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
-            server.stdin.flush()
-        def heard():
-            size = 0
-            while (line := server.stdout.readline().strip()):
-                size = int(line.split(b":")[1]) if line.lower().startswith(b"content-length") else size
-            return json.loads(server.stdout.read(size)) if size else None
-        found, rows = {}, None
-        try:
-            send("initialize", {"processId": None, "rootUri": at.as_uri(), "capabilities": {}}, id=1)
-            send("initialized", {})
-            sources = [n for n in files if n.endswith(".tex")]
-            for name in sources:
-                send("textDocument/didOpen", {"textDocument": {"uri": (at / name).as_uri(), "languageId": "latex", "version": 1, "text": files[name]}})
-            while set(found) != set(sources) and (m := heard()):
-                if m.get("method") == "textDocument/publishDiagnostics":
-                    found[m["params"]["uri"].removeprefix(f"{at.as_uri()}/")] = m["params"]["diagnostics"]
-            send("satex/typeset", {"textDocument": {"uri": (at / SAMPLE).as_uri()}}, id=2)
-            while (m := heard()) and (m.get("id") != 2 or "method" in m):
-                pass
-            rows = m and m.get("result")
-        finally:
-            server.kill()
-            server.wait()
-        shutil.rmtree(at, ignore_errors=True)
-        here = f"/work/ex/{Path(SAMPLE).stem}"
-        whole = set(found) == set(sources)
-        return json.loads(json.dumps({"findings": found if whole else {}, "rows": rows if whole else None}).replace(str(at), here))
-    return memo(work, "first-view", [files, inspect.getsource(first_view)], asked, key=BINARY)
+        with SLOTS:
+            done = subprocess.run(["node", str(SITE / "visit.mjs"), f"{out.resolve().as_uri()}/", str(listing), name, str(at)],
+                                  capture_output=True, text=True, errors="replace")
+        if done.returncode:
+            print(f"::warning::playground: {name} opens without a stored run: {done.stderr[-600:]}", file=sys.stderr)
+            return None
+        print(f"playground: visit of {done.stdout.strip()}", file=sys.stderr)
+        return {**json.loads((at / "view.json").read_text()), "data": (at / "files").read_bytes()}
+    parts = [manifest["js"], manifest["wasm"], digest((SITE / "worker.ts").read_bytes()), digest((SITE / "visit.mjs").read_bytes()), first["bundle"], first["args"]]
+    texts = lambda n: [manifest["texts"][f] for f in [n, *manifest["projects"].get(n, [])]]
+    seen = parallel("[4/4] a first visit of each example", opened, lambda n: memo(
+        work, f"visit-{n}", [*parts, texts(n), manifest["seeds"].get(n), [p["bundle"] for p in manifest["packages"]]], lambda: opens(n)))
+    entries = {}
+    for name, view in zip(opened, seen):
+        if view and view["files"]:
+            packed = gz(view["data"])
+            entries[name] = {"id": f"visit/{name}", "kernel": first["id"], "needs": [], "label": f"{name}'s stored run", "size": len(packed),
+                             "bundle": emit_local(out, f"play/visit/{Path(name).stem}.bin.gz", packed), "files": view["files"]}
+    start = dict(zip(opened, seen)).get(SAMPLE) or {}
+    beside = {**manifest["seeds"], **{n: view["seeds"] for n, view in zip(opened, seen) if view}}
+    return {"visits": entries, "seeds": {n: ids for n, ids in beside.items() if ids}, "findings": start.get("findings") or {}, "rows": start.get("rows")}
 
 
 def sample_texts(project, samples):
@@ -1999,8 +1997,9 @@ def playground(satex, wasm, work, out):
     # Each kernel's archive is this key's (kernel_caches), a package's of another key is no download.
     for (kernel, _, flags), files in zip(KERNELS, tables):
         files[f"/kernels/{kernel}/satex-cache.bin"] = kernel_caches(satex, work, project, kernel, flags).read_bytes()
-    packages = [(k, n, {p: d for p, d in files.items() if not p.endswith("/satex-cache.bin") or archive_key(d) == KEY}, needs)
-                for k, n, files, needs in packages]
+    tables, packages = [in_place(files) for files in tables], [(k, n, in_place(files), needs) for k, n, files, needs in packages]
+    # a run of a document's own reads these, the stored run of an example (`visits`) does not: a download of its own
+    caches = [{p: files.pop(p) for p in [*files] if p.startswith("/cache/package-")} for files in tables]
     PREVIEWS.update(json.loads(tables[0].get("/cache/previews.json") or b"{}"))
     documented = manuals(satex, work, tables, packages, offered, mining.result())
     side.shutdown()
@@ -2024,19 +2023,22 @@ def playground(satex, wasm, work, out):
                   "id": "compat", "files": [["/cache/tlver/db.tlv", len(data)]]}
     # zlib lets go of the GIL: the bundles a change touched are packed side by side
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        packs = list(pool.map(lambda files: gz(b"".join(files.values())), [*tables, *(f for _, _, f, _ in packages)]))
+        packs = list(pool.map(lambda files: gz(b"".join(files.values())), [*tables, *caches, *(f for _, _, f, _ in packages)]))
     kernels = []
-    for (kernel, label, flags), files, packed in zip(KERNELS, tables, packs):
+    for (kernel, label, flags), files, packed, cached, stored in zip(KERNELS, tables, packs, caches, packs[len(tables):]):
         kernels.append({"id": kernel, "label": label, "args": flags, "size": len(packed),
                         **({"badge": EXPERIMENTAL[kernel][0], "note": EXPERIMENTAL[kernel][1]} if kernel in EXPERIMENTAL else {}),
                         "bundle": emit_local(out, f"play/{kernel}.bin.gz", packed),
-                        "files": [[path, len(data)] for path, data in files.items()]})
+                        "files": [[path, len(data)] for path, data in files.items()],
+                        **({"caches": {"id": f"{kernel}/caches", "kernel": kernel, "needs": [], "label": "package caches", "size": len(stored),
+                                       "bundle": emit_local(out, f"play/{kernel}-caches.bin.gz", stored),
+                                       "files": [[path, len(data)] for path, data in cached.items()]}} if cached else {})})
     for engine, label, uses in ALIASES:
         base = next(k for k in kernels if k["id"] == uses)
         kernels.append({**base, "engine": engine, "label": label,
                         **({"badge": EXPERIMENTAL[engine][0], "note": EXPERIMENTAL[engine][1]} if engine in EXPERIMENTAL else {})})
     extra = []
-    for (kernel, name, files, needs), packed in zip(packages, packs[len(tables):]):
+    for (kernel, name, files, needs), packed in zip(packages, packs[2 * len(tables):]):
         extra.append({"id": f"{kernel}/{name}", "name": name.removesuffix(".cls"), "kernel": kernel, "needs": needs, "label": name,
                       "size": len(packed), "bundle": emit_local(out, f"play/pkg/{kernel}-{name}.bin.gz", packed),
                       "manual": name.removesuffix(".cls") in documented,
@@ -2074,7 +2076,7 @@ def playground(satex, wasm, work, out):
         "wasm": emit_local(out, "play/satex.wasm", wasm_bytes), "wasmSize": len(wasm_bytes),
         "kernels": kernels, "packages": extra, "seeds": seeds(satex, work, project, packages), "preload": first_download(), "unavailable": UNAVAILABLE, "queries": queries, "queryAbout": query_about, "filtered": filtered, "rules": rules,
         "compat": compat, "tex": browser_tex(satex, out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
-        "completion": completion, "samples": [s for s in samples if s not in carried()], "sample": SAMPLE, "texts": sample_texts(project, samples), **first_view(satex, work, project), "root": "../",
+        "completion": completion, "samples": [s for s in samples if s not in carried()], "sample": SAMPLE, "texts": sample_texts(project, samples), "root": "../",
         "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": {n: p for n, p in projects().items() if n not in carried()}, "plugins": plugins(), "typePlugins": tiles,
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
@@ -2087,7 +2089,11 @@ def playground(satex, wasm, work, out):
         "playground": {k: p["default"] if "default" in p else {n: q.get("default") for n, q in p.get("properties", {}).items()} if p.get("type") == "object" else None
                        for k, p in json.loads((ROOT / "satex.schema.json").read_text())["properties"]["playground"]["properties"].items()},
     }
-    sizes = {k["id"]: f"{k['size'] / 2**20:.1f} MiB gz, {len(k['files'])} files" for k in kernels}
+    manifest.update(visits(out, work, manifest))
+    kept = manifest["visits"]
+    print(f"playground: stored runs of {len(kept)} examples, {sum(v['size'] for v in kept.values()) / 2**20:.1f} MiB gz, "
+          f"{kept[SAMPLE]['size'] / 2**20 if SAMPLE in kept else 0:.1f} MiB of it with the page", file=sys.stderr)
+    sizes = {k["id"]: f"{k['size'] / 2**20:.1f} MiB gz, {len(k['files'])} files, caches {k.get('caches', {}).get('size', 0) / 2**20:.1f} MiB gz" for k in kernels}
     print(f"playground: wasm {len(wasm_bytes) / 2**20:.1f} MiB, {sizes}; {len(extra)} package bundles on demand, "
           f"{sum(p['size'] for p in extra) / 2**20:.1f} MiB gz in all", file=sys.stderr)
     return manifest, *examples(satex, work, project)
@@ -2902,10 +2908,11 @@ def offline(out):
     manifest = json.loads(re.search(r'id="satex-play" type="application/json">(.*?)</script>', page, re.S).group(1).replace("<\\/", "</"))
     symbols = json.loads((out / manifest["symbols"]).read_text())
     core = sorted({m for m in re.findall(r"(?:\.\./)+([\w./-]+-[0-9a-f]{12}\.[\w.]+)", page)} | {
-        manifest["js"], manifest["wasm"], manifest["schema"], manifest["symbols"], manifest["kernels"][0]["bundle"], *filter(None, [((manifest["tex"] or {}).get("shipped") or {}).get("at")]), symbols["glyphs"], *symbols["fonts"], "rules.json"})
+        manifest["js"], manifest["wasm"], manifest["schema"], manifest["symbols"], manifest["kernels"][0]["bundle"], *[v["bundle"] for n, v in manifest["visits"].items() if n == manifest["sample"]], *filter(None, [((manifest["tex"] or {}).get("shipped") or {}).get("at")]), symbols["glyphs"], *symbols["fonts"], "rules.json"})
     first = set(manifest.get("preload") or [])
     packages = sorted(manifest["packages"], key=lambda p: (p["id"] not in first, p["id"]))
-    more = [[e["bundle"], e["size"]] for e in [*manifest["kernels"][1:], *packages]]
+    kernels = manifest["kernels"]
+    more = [[e["bundle"], e["size"]] for e in [*(k["caches"] for k in kernels[:1] if "caches" in k), *kernels[1:], *(k["caches"] for k in kernels[1:] if "caches" in k), *packages, *(v for n, v in manifest["visits"].items() if n != manifest["sample"])]]
     listing = {"core": core, "more": more}
     version = digest(json.dumps(listing).encode() + page.encode() + script("sw.js"))
     (out / "play/offline.json").write_text(json.dumps({"version": version, **listing}))

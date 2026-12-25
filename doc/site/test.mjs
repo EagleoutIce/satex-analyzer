@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { needed as named } from './load.mjs';
 import { QUIET } from './quiet.mjs';
 import { chromium, scratchDir, slow } from './profile.mjs';
 
@@ -46,15 +47,15 @@ const store = {
 const engine = SatexEngine(createSatex, () => {}, store);
 let t = performance.now();
 const given = local ? { js: undefined, wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {};
-const { imported } = await engine.init(base, manifest, given), samples = manifest.texts;
-console.log(`init: ${Math.round(performance.now() - t)} ms, ${imported.lines.map((l) => l[1]).join(' ')}`);
+await engine.init(base, manifest, given);
+const samples = manifest.texts;
+console.log(`init: ${Math.round(performance.now() - t)} ms`);
 // The bundles a document's files name (a package or class), and those they need, not loaded into `have` yet:
 // what the page fetches before a project's first run.
 const offered = manifest.packages ?? [];
-const NAMED = /\\(?:documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g;
-const needed = (kernel, files, have) => {
-  const picked = new Set();
-  const pick = (id) => { const e = offered.find((p) => p.id === id); if (e && !picked.has(e)) { picked.add(e); e.needs.forEach((n) => pick(`${kernel.id}/${n}`)); } };
+const needed = (kernel, files, have) => named(manifest, kernel, files.map((f) => samples[f]),
+  // and what the build saw an example's run read on its way (`seeds`), as the page does
+  kernel.id === 'pdftex' ? files.flatMap((f) => manifest.seeds?.[f] ?? []) : []).filter((e) => !have.has(e.id));
   for (const f of files) for (const m of (samples[f] ?? '').matchAll(NAMED)) for (const n of m[1].split(',').map((x) => x.trim())) { pick(`${kernel.id}/${n}`); pick(`${kernel.id}/${n}.cls`); }
   // and what the build saw an example's run read on its way (`seeds`), as the page does
   if (kernel.id === 'pdftex') files.forEach((f) => (manifest.seeds?.[f] ?? []).forEach(pick));
@@ -85,13 +86,13 @@ for (const name of manifest.samples) {
   check(`${name} carries no command line`, !/^% satex /.test(samples[name]));
 }
 
-// A second visit reads the caches the first kept, without importing the kernel's again.
+// A second visit reads the caches the first kept.
 {
   const again = SatexEngine(createSatex, () => {}, store);
   const t = performance.now();
-  const { imported: second } = await again.init(base, manifest, given);
+  await again.init(base, manifest, given);
   const kept = again.caches();
-  check('a second visit reuses the kept caches', !second.lines.length && kept.length === engine.caches().length && kept.some((e) => /format-/.test(e.path)),
+  check('a second visit reuses the kept caches', kept.length === engine.caches().length && kept.some((e) => /format-/.test(e.path)),
     `${Math.round(performance.now() - t)} ms, ${kept.length} entries`);
   await again.uncache(kept.map((e) => e.path));
   check('dropped caches are gone', !again.caches().length && !(await store.load(manifest.wasm)).length);

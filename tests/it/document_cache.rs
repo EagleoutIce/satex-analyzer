@@ -764,7 +764,7 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     RUN_CUT.set(0);
     RUN_CUT_AFTER.set(0);
     assert!(cut.stopped(), "{:?}", cut.limits);
-    first.to_disk(&doc);
+    first.to_disk(&doc, satex::analysis::machine::Packing::Fast);
     assert_eq!(checkpoint_files(&dir).len(), 1, "a cut run's checkpoints");
     let mut next = Checkpoints::from_disk(&cfg, &doc);
     let end = Machine::build(&mut next, &source, &doc, &cfg, false);

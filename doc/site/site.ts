@@ -1657,9 +1657,9 @@ interface Stream {
     worker.onerror = (e) => { e.preventDefault?.(); drop(e.message || 'the worker stopped'); };
     worker.onmessage = ({ data }) => {
       calls.heard();
-      // a step with no size (unpacking, importing the kernel's caches) names itself; a download without a total says what came so far
+      // a step with no size (unpacking) names itself; a download without a total says what came so far
       if (data.type === 'progress') {
-        const step = ({ unpacking: 'Unpacking SaTeX…', importing: 'Preparing the kernel…' } as Record<string, string>)[data.label];
+        const step = ({ unpacking: 'Unpacking SaTeX…' } as Record<string, string>)[data.label];
         return say(`${self.satexProgress.html(data.total ? data.loaded / data.total : null, 'loading SaTeX')} ${step ?? `Loading SaTeX${data.loaded ? `: ${MiB(data.loaded)}${data.total ? ` of ${MiB(data.total)}` : ''} MiB` : '…'}`}`);
       }
       if (data.type === 'lsp' || data.type === 'note') for (const m of data.out) if (m.method === 'textDocument/publishDiagnostics') found.set(m.params.uri, m.params.diagnostics);

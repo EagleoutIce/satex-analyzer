@@ -28,8 +28,8 @@ try {
   globalThis.require = createRequire(import.meta.url); globalThis.__filename = glue; globalThis.__dirname = join(site, 'play');
   vm.runInThisContext(`${readFileSync(glue, 'utf8')}\nglobalThis.createSatex = createSatex;`, { filename: glue });
   const engine = loadModule('./worker.js')(globalThis.createSatex);
-  const up = await engine.init('', manifest, { wasm: new Uint8Array(read(manifest.wasm)), bundle: new Uint8Array(read(kernel.bundle)) });
-  if (up.imported.status !== 0) end(`the kernel's caches were not imported (${up.imported.status})`, up.imported.lines.slice(-8).map((l) => l[1]));
+  await engine.init('', manifest, { wasm: new Uint8Array(read(manifest.wasm)), bundle: new Uint8Array(read(kernel.bundle)) });
+  if (!engine.caches().some((c) => /\/format-/.test(c.path))) end("the site ships no kernel cache", engine.caches().map((c) => c.path));
   const lint = (file, extra = ['-vv']) => engine.run([...kernel.args, ...extra, '--format', 'json', 'lint', '-f', file]);
   const small = '\\documentclass{article}\n\\begin{document}\n\\newcommand{\\known}{fine}\\known\n\\satexsmokeundefined\n\\end{document}\n';
   const inProject = (files) => engine.project('/work', Object.fromEntries(Object.entries(files).map(([n, d]) => [n, typeof d === 'string' ? enc(d) : d])));

@@ -945,9 +945,10 @@ impl<'a> Machine<'a> {
                 let resident = stat.as_ref().map_or(0, |s| s.resident);
                 let stat = stat.zip(RunStat::now()).map(|(s, e)| e.since(&s)).unwrap_or_default();
                 crate::util::progress::note!(
-                    "satex: build run {run} took {:.1}s ({} steps run, {} served, replays saved {}, carried {}, \
+                    "satex: build run {run} took {:.1}s ({} of {} steps run, {} served, replays saved {}, carried {}, \
                      {} MiB resident at start, {:.1}s cpu, {} faults, report kept in {:.2}s), changed: {}",
                     took.as_secs_f64(),
+                    checkpoints.ran.0,
                     a.steps,
                     a.served_steps,
                     a.call_memo[2],
@@ -1963,7 +1964,7 @@ pub struct Deferred<'a> {
 impl Deferred<'_> {
     /// Writes them ([`checkpoint::Checkpoints::to_disk`]).
     pub fn store(self) {
-        self.checkpoints.to_disk(&self.path);
+        self.checkpoints.to_disk(&self.path, super::Packing::Fast);
     }
 }
 

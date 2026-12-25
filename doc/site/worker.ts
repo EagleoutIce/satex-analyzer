@@ -22,8 +22,8 @@ interface RunResult { lines: [string, string][]; status: number | string; ms: nu
 interface Engine {
   init(base?: string, manifest?: Rec, given?: Rec): Promise<Rec>; run(args: string[], edits?: Record<string, any>, cwd?: string): Promise<RunResult>;
   lsp(message: Rec, cancelled?: () => boolean): Promise<Rec[]>; reset(args?: string[], cwd?: string): unknown;
-  bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<RunResult>;
-  bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<RunResult>; ahead(base: string, entries: Entry[]): Promise<unknown>;
+  bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<unknown>;
+  bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<unknown>; ahead(base: string, entries: Entry[]): Promise<unknown>;
   /** Under `satex gui`: the files changed on disk meanwhile, not overwritten, with their text. */
   project(dir: string, given: Record<string, any>, replace?: boolean, removed?: string[]): unknown;
   read(path: string): Promise<{ path: string; data: Uint8Array | null }> | { path: string; data: Uint8Array | null };
@@ -70,9 +70,9 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
   let wasm: WebAssembly.Module | null = null;
   /** The cache directory outlives the page in `store` (the worker's is IndexedDB), under the
    * binary's name: what one satex build cached, another does not read. `kept` is what the
-   * store holds of `files`, `imported` the bundles whose caches it holds. */
+   * store holds of `files`, or a bundle in it. */
   let space = '';
-  const kept = new Map<string, Uint8Array>(), imported = new Set<string>();
+  const kept = new Map<string, Uint8Array>();
   let saving: Promise<unknown> = Promise.resolve();
   const cached = (path: string) => path.startsWith('/cache/') && !path.endsWith('.lock');
   async function keep() {
@@ -295,62 +295,44 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     if (serverLines.length > logged) note({ jsonrpc: '2.0', method: 'satex/log', params: serverLines.slice(logged).map(([, t]) => t) });
     if (serverLines.length > 64) serverLines.splice(0, serverLines.length - 8);
     logged = serverLines.length;
-    // an analysis may have cached a class or package
-    if (out.some((m) => m.method === 'textDocument/publishDiagnostics')) {
+    // an analysis may have cached a class or package, and `satex/keep` its states
+    if (message.method === 'satex/keep' || out.some((m) => m.method === 'textDocument/publishDiagnostics')) {
       walk(server!.FS, '/cache', files, server!.booted);
       await keep();
     }
     return out;
   }
 
-  /** A bundle, a kernel's or a package's: its files join the tree, a kernel's caches
-   * the cache directory. `fetching` is its download, when already under way. */
-  async function bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<RunResult> {
-    const archive = await unpack(entry, fetching ?? obtain(base, entry, given));
-    return archive ? cacheImport([archive]) : { lines: [], status: 0, ms: 0 };
-  }
-  async function unpack(entry: Entry, fetching: Promise<Uint8Array>): Promise<string | null> {
-    const blob = await fetching;
+  /** A bundle's files join the tree, those under `/cache` as the engine of this site's build left them. */
+  function unpack(entry: Entry, blob: Uint8Array) {
     progress('unpacking', 0, 0);
     let offset = 0;
     // a bundle's name holds its digest: its files' time, the same on every visit
     let t = 0;
     for (const c of entry.bundle) t = (t * 31 + c.charCodeAt(0)) % 1e9;
     for (const [path, size] of entry.files) {
-      files.set(path, blob.slice(offset, offset + size)); // a view would keep the caches' archive, the most of a bundle, for good
-      times.set(path, 1e11 + t); // before any `now()`
+      // what the engine stored here is newer than what the site's build stored under that name
+      if (!(cached(path) && files.has(path))) {
+        const data = blob.slice(offset, offset + size); // a view would keep the whole bundle for good
+        files.set(path, data);
+        times.set(path, 1e11 + t); // before any `now()`
+        // the store holds the bundle: its files are not kept twice
+        if (cached(path)) kept.set(path, data);
+      }
       offset += size;
     }
     live(entry.files.map(([path]) => path));
-    // a kernel's caches, imported once: the store keeps them for the next load
-    const archive = `/kernels/${entry.id}/satex-cache.bin`;
-    if (!files.has(archive)) return null;
-    if (imported.has(entry.id)) { files.delete(archive); return null; }
-    return entry.id;
   }
-  /** The caches of these bundles, imported in one run: each run boots an instance with the whole tree. */
-  async function cacheImport(ids: string[]): Promise<RunResult> {
-    progress('importing', 0, 0);
-    const before = new Map(files);
-    const done = await run(['cache', 'import', ...ids.map((id) => `/kernels/${id}`)], {}, '/work');
-    live([...files.keys()].filter((path) => before.get(path) !== files.get(path)));
-    for (const id of ids) { files.delete(`/kernels/${id}/satex-cache.bin`); imported.add(id); }
-    await store?.put(space, ids.map((id) => [`#imported/${id}`, new Uint8Array()])).catch(() => {});
-    return done;
-  }
+  /** One bundle, `fetching` its download when already under way. */
+  const bundle = async (base: string, entry: Entry, given?: Uint8Array | null, fetching = obtain(base, entry, given)) => unpack(entry, await fetching);
 
   /** Several bundles: all downloads start at once, and their files join the tree together once the last is in. A message
    * handled between two would analyze a package without what it loads (forest without tikz: minutes, then the stack or
    * the memory ran out). */
-  async function bundles(base: string, entries: Entry[], given: (Uint8Array | undefined)[] = []): Promise<RunResult> {
-    const downloads = entries.map((entry, i) => obtain(base, entry, given[i]));
-    await Promise.all([...downloads, up]); // one failing fails the call; from here on nothing waits for a message's turn
-    const ids: string[] = [];
-    for (const [i, entry] of entries.entries()) {
-      const id = await unpack(entry, downloads[i]);
-      if (id) ids.push(id);
-    }
-    return ids.length ? cacheImport(ids) : { lines: [], status: 0, ms: 0 };
+  async function bundles(base: string, entries: Entry[], given: (Uint8Array | undefined)[] = []) {
+    // one failing fails the call; from here on nothing waits for a message's turn
+    const [, ...blobs] = await Promise.all([up, ...entries.map((entry, i) => obtain(base, entry, given[i]))]);
+    entries.forEach((entry, i) => unpack(entry, blobs[i] as Uint8Array));
   }
 
   /** Bundles the store keeps for a later `bundles` (which checks them), none unpacked. */
@@ -397,16 +379,14 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
 
   /** The cache entries, by path and size. */
   const caches = () => [...files].filter(([path]) => cached(path)).map(([path, data]) => ({ path, size: data.length }));
-  /** Drops cache entries, everywhere they are kept; a bundle's are imported again on the next load. */
+  /** Drops cache entries, everywhere they are kept; a bundle's come back with it on the next load. */
   async function uncache(paths: string[]) {
     for (const path of paths) {
       files.delete(path);
       kept.delete(path);
       if (server) try { server.FS.unlink(path); } catch {}
     }
-    const markers = [...imported].map((id) => `#imported/${id}`);
-    imported.clear();
-    saving = saving.then(() => store?.remove(space, [...paths, ...markers])).catch(() => {});
+    saving = saving.then(() => store?.remove(space, paths)).catch(() => {});
   }
 
   /** The start, under way or done: a bundle asked for meanwhile downloads beside it and joins the tree after it. */
@@ -419,10 +399,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     const loading = store?.load(space).catch(() => null);
     const kept_ = await Promise.race([loading, new Promise<'late'>((r) => setTimeout(() => r('late'), 3000))]);
     if (kept_ === 'late') status({ text: 'the browser cache is busy (another tab?): starting without it' });
-    for (const [path, data] of (kept_ === 'late' ? null : kept_) ?? []) {
-      if (path.startsWith('#imported/')) imported.add(path.slice('#imported/'.length));
-      else { files.set(path, data); kept.set(path, data); times.set(path, now()); }
-    }
+    for (const [path, data] of (kept_ === 'late' ? null : kept_) ?? []) { files.set(path, data); kept.set(path, data); times.set(path, now()); }
     // Both downloads at once: the binary compiles while the TeX files arrive.
     const entry = manifest.kernels[0];
     const fetching = obtain(base, entry, given.bundle);
@@ -430,8 +407,8 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     // the bundles this site no longer ships leave the store
     store?.pruneBundles?.(new Set([...manifest.kernels, ...manifest.packages ?? []].map((e: Entry) => e.bundle))).catch(() => {});
     wasm = await compile(given.wasm ?? base + manifest.wasm, manifest.wasmSize);
-    const kernel = await bundle(base, entry, null, fetching);
-    return { imported: kernel };
+    await bundle(base, entry, null, fetching);
+    return {};
   }
 
   return { init, run, lsp, reset, bundle, bundles, ahead, project, read, caches, uncache };
@@ -455,7 +432,6 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     return r;
   }
   const post = (path: string, body: unknown, query: Record<string, string> = {}) => call(path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }, query);
-  const nothing = { lines: [], status: 0, ms: 0 };
   let dir = '', held: unknown = null;
   /** The message before the next one, done: the server answers one at a time. */
   let turn: Promise<unknown> = Promise.resolve();
@@ -463,7 +439,7 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     async init() {
       const local = await (await call('local')).json();
       dir = local.dir;
-      return { imported: nothing, local };
+      return { local };
     },
     async run(args: string[], edits: Record<string, any> = {}, cwd = dir) {
       for (const [path, text] of Object.entries(edits)) await call('file', { method: 'PUT', body: text }, { path }).catch(() => {});
@@ -499,8 +475,8 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
       } finally { clearInterval(watch); done(); }
     },
     reset: (args: string[] = [], cwd = dir) => post('lsp/reset', { args, cwd }, { s: session }),
-    bundle: async () => nothing,
-    bundles: async () => nothing,
+    bundle: async () => {},
+    bundles: async () => {},
     ahead: async () => {},
     /** Edits are saved to the project's files; nothing leaves it in bulk, only what `removed` names. A whole project
      * (`replace`) is the folder as the page read it: written back, it cost a request per file before the first run. */
@@ -644,9 +620,11 @@ if (typeof cjs === 'object' && cjs.exports) {
         const sent = cancelFlag && Atomics.load(cancelFlag, 0);
         self.postMessage({ type: 'mail', out: await engine.lsp(JSON.parse(mailTake()!), () => sent !== null && Atomics.load(cancelFlag!, 0) > sent) });
       } else if (data.type === 'bundle') {
-        answer({ type: 'bundle', id: data.entry.id, ...(await engine!.bundle(data.base, data.entry, data.given)) });
+        await engine!.bundle(data.base, data.entry, data.given);
+        answer({ type: 'bundle', id: data.entry.id });
       } else if (data.type === 'bundles') {
-        answer({ type: 'bundle', ids: data.entries.map((e: Entry) => e.id), ...(await engine!.bundles(data.base, data.entries, data.given)) });
+        await engine!.bundles(data.base, data.entries, data.given);
+        answer({ type: 'bundle', ids: data.entries.map((e: Entry) => e.id) });
       } else if (data.type === 'ahead') {
         await engine!.ahead(data.base, data.entries);
         answer({ type: 'bundle' });

@@ -1534,7 +1534,7 @@ impl Engine {
             let info = serde_json::json!({
                 "uri": uri, "version": version_of(&versions, uri), "ms": started.elapsed().as_millis() as u64,
                 "resumedLine": c.resumed.as_ref().map(|r| r.1), "ranSteps": c.ran.0, "steps": c.ran.1,
-                "placedSteps": c.placed,
+                "placedSteps": c.placed, "runs": analysis.build_runs,
             });
             self.notify_now(Notification::new("satex/runInfo".into(), info));
         }
@@ -2002,6 +2002,17 @@ impl Engine {
         self.checkpoints.values_mut().for_each(crate::analysis::machine::Checkpoints::rest);
     }
 
+    /// Keeps the states of each document's last run for the next session (`satex/keep`), as the command line does after
+    /// a run of `limits.checkpoint_disk_steps`. Asked for, never done between edits: writing them takes a run's time.
+    fn keep_states(&self) {
+        for (root, checkpoints) in &self.checkpoints {
+            let long = |a: &Analysis| !a.stopped() && a.tex_steps() >= checkpoints.cfg().limits.checkpoint_disk_steps;
+            if self.runs.get(root).is_some_and(|run| long(&run.analysis)) {
+                checkpoints.to_disk(root, crate::analysis::machine::Packing::Small);
+            }
+        }
+    }
+
     /// Whether a newer text, of any open file, came since the one taken last. It makes a run or a question about the
     /// older one stale.
     fn newer_text(&self) -> Box<dyn Fn() -> bool> {
@@ -2307,9 +2318,9 @@ impl Engine {
                 match discovery::is_document(&source) {
                     // The build's files (`.aux`, the `.bbl`) stay for the next run.
                     true => {
-                        // a root's first build starts from the files its last session's build left
+                        // a root's first build starts from the states and files its last session's build left
                         let checkpoints = engine.checkpoints.entry(key.clone()).or_insert_with(|| {
-                            let mut new = crate::analysis::machine::Checkpoints::new(cfg);
+                            let mut new = crate::analysis::machine::Checkpoints::from_disk(cfg, &key);
                             new.pending = crate::caches::document::left_build(cfg, root).map(|left| (None, left));
                             new
                         });
@@ -2829,7 +2840,10 @@ impl Engine {
             EngineMsg::Open(uri, path, text, version) => {
                 handlers::VIEW.with_borrow_mut(|view| view.add(&path));
                 if self.blank.is_none() {
-                    let blank = Rc::new(Machine::analyze("", None, self.cfg));
+                    // Not stored: the kernel's names written and packed take longer than this run.
+                    let mut cfg = self.cfg.clone();
+                    cfg.cache.document = false;
+                    let blank = Rc::new(Machine::analyze("", None, &cfg));
                     self.send_names(&blank, None);
                     self.keep_names(&blank, false);
                     self.blank = Some(blank);

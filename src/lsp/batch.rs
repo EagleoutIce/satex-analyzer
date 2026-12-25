@@ -88,7 +88,8 @@ impl Batch {
                     engine.settle();
                 }
                 let files = alone && !engine.dirty.is_empty();
-                if !quiet && !engine.cancelled && (files || engine.settle.is_some()) {
+                // idle work a message ended goes on once that is answered
+                if !engine.cancelled && (files || engine.settle.is_some()) {
                     let more = lsp_server::Notification::new("satex/more".into(), serde_json::Value::Null);
                     let _ = engine.outbox.send(more);
                 }
@@ -105,6 +106,10 @@ impl Batch {
             #[cfg(target_os = "emscripten")]
             Message::Notification(not) if not.method == "satex/mail" => {
                 engine.mail()();
+                vec![]
+            }
+            Message::Notification(not) if not.method == "satex/keep" => {
+                engine.keep_states();
                 vec![]
             }
             // Opened documents also wait for `satex/analyze`: the page opens a project's files together.

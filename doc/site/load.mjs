@@ -24,3 +24,14 @@ export const loadModule = (name) => {
 export const load = (name) => {
   return runInThisContext(source(name), { filename: name });
 };
+
+const NAMED = /\\(?:documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g;
+/** The bundles the page fetches before a project of these `texts` first runs (playground.js `wanted_`): of the packages
+ * and classes they name, of what those need, `also` (an example's `seeds`) and the kernel's package caches. */
+export const needed = (manifest, kernel, texts, also = []) => {
+  const offered = new Map((manifest.packages ?? []).map((p) => [p.id, p])), picked = new Set();
+  const pick = (id) => { const e = offered.get(id); if (e && !picked.has(e)) { picked.add(e); e.needs.forEach((n) => pick(`${kernel.id}/${n}`)); } };
+  for (const text of texts) for (const m of (text ?? '').matchAll(NAMED)) for (const n of m[1].split(',').map((x) => x.trim())) { pick(`${kernel.id}/${n}`); pick(`${kernel.id}/${n}.cls`); }
+  also.forEach(pick);
+  return [...kernel.caches ? [kernel.caches] : [], ...picked];
+};
