@@ -96,6 +96,7 @@ A typing scenario names the word to click, where the caret must land in the sour
 - Typing delays come from a seeded generator reset per scenario, so a scenario types the same keys at the same pace whatever ran before it.
 - `/__dev/events` is blocked: an edit to the sources by someone else never reloads a running scenario. The sources are still read live, so a run tests the working tree as it is at that moment.
 - A fresh browser context per scenario: no caret, cache, edited file or stopped server leaks into the next one.
+- Every typing scenario counts what each draw asks of the browser (`info.drawAsked`: layouts forced, places read, texts measured, page images drawn from) and fails when keys wait for a layout or a page image's decoding: counts hold on a loaded machine, milliseconds do not.
 - Bounds tolerate load: waits are long (a cold kernel cache takes minutes), timing bounds live in the perf tier.
 - Every frame of every scenario checks that no overlay shows over a page whose image is not drawn.
 - The `swap` scenarios sample every frame while builds land under typed keys (`kinds/swap.mjs` `judge`); `E2E_DUMPFRAMES=1` writes their frames and a screenshot every 100 ms.

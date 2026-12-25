@@ -42,7 +42,7 @@ export function displaySpace(h: number, d: number, em: number) {
  * and `bshort` instead where the row before ends `pad` left of it (displaySpace). */
 /** `pen`: a break after it costs that penalty (a formula's relation or binary operator); `mg`: its gap is a formula's
  * own space, no break (TeX breaks math only at penalties). */
-type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean };
+type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean; tie?: boolean };
 /** The lines a paragraph may take: its right edge, its left margin, the indent and gap of a new paragraph, the rows the
  * page set after the first (each its left edge and its own words, gaps set), whether a row may take words up (`pull`). */
 type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; first?: number };
@@ -53,7 +53,7 @@ type Skips = { left: Glue5; right: Glue5; fill: Glue5 };
 /** Rows laid out: each its left edge, its pieces placed (`x`), the page row it takes (`from`: -2 the first, -1 a new
  * one) and a new row's baseline shift from the row before (`dy`); `freed` the page rows whose words all went up. */
 /** A piece of prose as typed (pdfedit.ts `prose`). */
-type Prose = { t: string; gap: boolean; par: boolean; ctx: string; brk?: boolean; dim?: boolean; box?: unknown };
+type Prose = { t: string; gap: boolean; par: boolean; ctx: string; brk?: boolean; dim?: boolean; tie?: boolean; box?: unknown };
 /** What a control word sets in the echo: a glyph's text, or a box the run set (`box`, its letters `t`). */
 type Spelled = string | { t: string; box: unknown } | undefined;
 /** What a key command's call sets in the echo (pdfedit.ts `refSet`): its text, `sure` false for a guess. */
@@ -1491,7 +1491,7 @@ declare global {
     // prefix sums of widths, stretch and shrink, the glue before piece j counted from j on
     const W = [0], S = [0], H = [0];
     pieces.forEach((q, j) => { W.push(W[j]! + q.n + (j ? q.gap : 0)); S.push(S[j]! + (j ? st(q) : 0)); H.push(H[j]! + (j ? sh(q) : 0)); });
-    const can = (j: number) => j > 0 && (pieces[j]!.gap > 0 && !pieces[j]!.mg || !!pieces[j - 1]!.hy || pieces[j - 1]!.pen != null);
+    const can = (j: number) => j > 0 && (pieces[j]!.gap > 0 && !pieces[j]!.mg && !pieces[j]!.tie || !!pieces[j - 1]!.hy || pieces[j - 1]!.pen != null);
     // best[j]: least demerits of lines covering pieces 0..j-1 with a break before j (j = n: the end)
     const ends = [[skips.left, skips.right], [skips.left, skips.right, skips.fill]].map((gs) => ({
       w: gs.reduce((m, g) => m + g[0], 0), st: gs.reduce((m, g) => m + (g[2] ? 0 : g[1]), 0), sh: gs.reduce((m, g) => m + (g[4] ? 0 : g[3]), 0), fil: gs.some((g) => g[2] > 0 && g[1] > 0) }));
@@ -1606,8 +1606,8 @@ declare global {
           break;
         }
         const own = q.disp != null || after != null;
-        // (a formula breaks only after its relations and binary operators: never before a part its own space precedes)
-        const bound = !q.mg || queue[i - 1]?.pen != null;
+        // (a formula breaks only after its relations and binary operators: never before a part its own space precedes; no line at a `~`)
+        const bound = !q.tie && (!q.mg || queue[i - 1]?.pen != null);
         if (own || r.out.length && (q.par || q.brk || bound && q.n > 0 && x + q.gap + q.n - shrink * (gaps + q.gap) > line.right + 0.5)) {
           // a `\\\\` breaks here whatever room is left: a new row at the margin, no indent nor \\parskip, no page row taken
           sunk ||= own || !!q.brk;
@@ -1784,8 +1784,11 @@ declare global {
    * at the latest), and of their common end after it. */
   function changed(was: string, now: string, by = Infinity): [number, number] {
     let p = 0, q = 0;
-    const m = Math.min(was.length, now.length);
+    const m = Math.min(was.length, now.length), n = 1 << 12;
+    // (block by block first: letter by letter a book took 3 ms, two or three times a key)
+    while (p + n <= m && p + n <= by && was.slice(p, p + n) === now.slice(p, p + n)) p += n;
     while (p < m && p < by && was[p] === now[p]) p++;
+    while (q + n <= m - p && was.slice(was.length - q - n, was.length - q) === now.slice(now.length - q - n, now.length - q)) q += n;
     while (q < m - p && was[was.length - 1 - q] === now[now.length - 1 - q]) q++;
     return [p, q];
   }
@@ -2084,7 +2087,7 @@ declare global {
   /** An environment's arguments after its `\\begin{name}`: brackets and braces (two levels nested), none between. */
   const ENV_ARGS = /(?:\[[^\]]*\]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*/y;
   /** The pieces prose `raw` sets, as the echo lays them out: markup dropped, a word split where its context changes. Each
-   * piece its text, whether a space stands before it (`gap`), a blank line (`par`), a `\\\\` (`brk`), and its context `ctx`: the command
+   * piece its text, whether a space stands before it (`gap`, `tie` a `~`, where no line breaks), a blank line (`par`), a `\\\\` (`brk`), and its context `ctx`: the command
    * whose braced argument holds it (`textbf` of `\\textbf{…}`), else the last command before it in its group (`bfseries`
    * of `{\\bfseries …}`: whatever state that command left), else ''. Which font that is the run tells (the playground's `pdfCtxFont`), never a name table.
    * An environment's `\\begin{name}`/`\\end{name}` sets no word (the kernel reads `name` as a csname, ltmiscen.dtx).
@@ -2144,6 +2147,7 @@ declare global {
       else if (/^[\s~]/.test(x)) {
         if (cur.t || !out.length) next(true);
         else cur.gap = true;
+        if (x.includes('~')) cur.tie = true;
         if (/\n[ \t]*\n/.test(x)) cur.par = true;
       } else if (!/^[$^_]$/.test(x)) {
         if (cur.t && cur.ctx !== top().ctx) next(false);
@@ -2175,6 +2179,19 @@ declare global {
   function displayAt(text: string, at: number) {
     const q = text.indexOf('\n\n', at), r = mathRuns(text, Math.max(0, text.lastIndexOf('\n\n', at - 1)), q < 0 ? text.length : q).find((x) => x.kind === 'display' && x.b <= at && at <= x.be && x.be < x.e);
     return r && !/\\\\/.test(text.slice(r.b, r.be)) ? r : null;
+  }
+  /** Whether the change `[p, s]` (changed) that gave `text` reaches over a paragraph break from `at`'s paragraph. Read
+   * between the two only: every break of a book searched for took each key 2 ms. */
+  function crosses(text: string, [p, s]: [number, number], at: number): boolean {
+    const end = text.length - s, lo = Math.min(p, at);
+    let from = lo;
+    while (from > 0 && /[ \t\n]/.test(text[from - 1]!)) from--;
+    return [...text.slice(from, Math.max(at, end)).matchAll(/\n[ \t]*\n/g)].some((m) => { const e = from + m.index + m[0].length; return e <= at ? e > p : e < end; });
+  }
+  /** The formula in the text (`$…$`, `\\(…\\)`) offset `at` is in or right after, as mathRuns gives it; null where none is. */
+  function inlineAt(text: string, at: number) {
+    const [p, q] = paragraph(text, at);
+    return mathRuns(text, p, q).findLast((x) => x.kind === 'inline' && x.s < at && (at <= x.e || !/\S/.test(text.slice(x.e, at)))) ?? null;
   }
   // the footer typed in the PDF (playground `pdfFootAt`): the call that sets a cell, the page number in it
   /** The text of the last call that sets footer cell `letter` on odd pages (fancyhdr's `\fancyfoot[C]{…}`, `\cfoot{…}`
@@ -2554,7 +2571,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
+  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

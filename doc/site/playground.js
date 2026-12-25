@@ -7500,6 +7500,7 @@
     pdfZoom.value = clampZoom(Math.round(z * 100) / 100);
     self.satexStore.set('pdf-zoom', { value: pdfZoom.value, fit });
     pdfBody.style.setProperty('--pdf-zoom', String(pdfZoom.value));
+    pdfGeoOff();
     pdfViewKeep(at);
     $('pdf-zoom-level').textContent = `${Math.round(pdfZoom.value * 100)}%`;
     const f = $('pdf-zoom-fit');
@@ -7983,7 +7984,7 @@
     return pdfOpening.view;
   };
   /** A view closed: never handed out again for its PDF (a build from the cache has the same address), else its pages fail to draw. */
-  const pdfClose = (view) => { if (pdfOpening?.v === view) pdfOpening = null; view?.close(); };
+  const pdfClose = (view) => { if (pdfOpening?.v === view) pdfOpening = null; view?.close()?.then(pdfFacesKeep, () => {}); };
   /** A blank page of `w`×`h` pixels: the place of a page not drawn yet. */
   const pdfBlank = ([w, h]) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'/%3E`;
   /** Draws the wanted page nearest the middle of the view, one at a time, newest build only; then the text of a browser build. */
@@ -8040,7 +8041,7 @@
       // tints held from the build these pages showed (pdfOverlayBuild) go with it, in the same frame
       if (drawn.length && pdfTintsOf && pdfTintsOf.pdf !== pdf) pdfOverlay();
       else if (drawn.length && pdfCaret?.view === 'pdf') pdfCaretDraw();
-      if (drawn.length) { pdfFacesPrune(); pdfLoaded_(); }
+      if (drawn.length) pdfLoaded_();
     } finally { drew(); if (pdfTypedDraw === mine) pdfTypedDraw = null; if (pdfDrawing === view) pdfDrawing = null; pdfDrawNext(); }
   }
   /** Page `el`'s image of the build `view` shows, drawn and decoded, not yet shown: `{ el, img, old }`. */
@@ -8056,8 +8057,56 @@
     await img.decode().catch(() => {});
     if (!img.naturalWidth) { URL.revokeObjectURL(url); throw new Error('the page image did not decode'); }
     img.__rasters = view.images?.(n) ?? [];
+    await pdfPrepare(img, n);
     return { el, img, old };
   }
+  /** The row (its baseline) of each page image that pdfPrepare last read about. */
+  const pdfReady = new WeakMap();
+  /** A caret put where nothing was prepared (a click, an arrow key far down the page): prepared once its frame is shown. */
+  function pdfPrepareCaret() {
+    const c = pdfCaret, img = c?.view === 'pdf' && c.word && pdfImg(c.page);
+    if (!img?.naturalWidth || Math.abs((pdfReady.get(img) ?? Infinity) - c.word[4]) < PDF_NEAR / 2) return;
+    pdfReady.set(img, c.word[4]);
+    requestAnimationFrame(() => setTimeout(() => { if (pdfCaret === c && pdfImg(c.page) === img) pdfPrepare(img, c.page, img.__build ?? pdf); }));
+  }
+  /** What typing on page image `img` (page `n` of the build shown) will read of it, read before it is shown and in short
+   * stretches, a key's turn between any two: its pixels in memory, the characters each of its faces holds, and where the
+   * caret is on it the fonts, caret stops and inks of the words about the caret and the build's words of its paragraph.
+   * Each is kept where the draw looks for it, so the first key after a build lands costs what any other does. */
+  async function pdfPrepare(img, n, built = pdf) {
+    const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d'), newest = pdf;
+    let from = performance.now();
+    const turn = async () => { if (performance.now() - from > PDF_STRETCH) { await new Promise((ok) => setTimeout(ok, 0)); from = performance.now(); } return newest === pdf; };
+    pdfPixels(img);
+    for (const run of new Map((img.__runs ?? []).map((r) => [r.font, r])).values()) {
+      if (!pdfFaceUp(run)) continue;
+      for (const c of PDF_TYPED) { pdfHas(ctx, `'${run.font}'`, c); if (!await turn()) return; }
+    }
+    const c = pdfCaret?.view === 'pdf' && pdfCaret.word && pdfCaret;
+    if (!c || Math.abs(c.page - n) > 1) return;
+    ctx.font = pdfGhostFont();
+    ctx.measureText(`${PDF_TYPED.join('')}…`);
+    if (c.page === n && c.file === state.file && pdfBuiltText(built)) pdfParaWords(built, Math.min(c.at, PE.changed(pdfBuiltText(built), editor.text())[0]));
+    // (the page's rows by their distance from the caret's: the page after it is typed on where the caret's row runs over)
+    const near = c.page === n ? c.word[4] : 0, fonts = new Set();
+    pdfReady.set(img, near);
+    for (const w of pdfWordsOn(n, built).filter((w) => Math.abs(w[4] - near) < PDF_NEAR).sort((p, q) => Math.abs(p[4] - near) - Math.abs(q[4] - near))) {
+      pdfBounds(img, w); pdfWordInks(img, w);
+      if (!await turn()) return;
+      // each font of these rows at the size it is drawn in, its fallbacks, and the faces of the math typed in it
+      const f = pdfFontOf(img, w), k = img.naturalWidth / pageSize(img)[0], font = `${f.family} ${f.size}`;
+      if (fonts.has(font)) continue;
+      fonts.add(font);
+      const M = pdfMathOf(img, f);
+      for (const set of [(px) => pdfWordFont(ctx, f, 'a', px), (px) => `${f.fb ?? ''}${px}px ${PDF_ECHO_FONT}`, ...['it', 'sy', 'bf', 'rm'].map((face) => (px) => M.font(face, face === 'sy' ? '∑' : '\u00e6', px))]) {
+        for (const px of [f.size * k, 0.7 * f.size * k, 100]) { ctx.font = set(px); ctx.measureText(PDF_TYPED.join('') + 'αβγ−∑∫√'); if (!await turn()) return; }
+      }
+      for (const face of ['it', 'rm']) for (const t of PDF_TYPED) { M.metric(t, face); if (!await turn()) return; }
+    }
+  }
+  /** The longest stretch of script pdfPrepare takes at once (ms), how far from the caret's row it reads the words (bp),
+   * and the characters a key may type. */
+  const PDF_STRETCH = 4, PDF_NEAR = 80, PDF_TYPED = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i));
   /** A drawn page (pdfPageDraw) shown in place of its old image. */
   function pdfPageSwap({ el, img, old }, gen) {
     if (!el.isConnected) { URL.revokeObjectURL(img.__url); return; }
@@ -8276,6 +8325,7 @@
       list.after(...around.slice(at + 1));
       [list.scrollLeft, list.scrollTop] = scroll;
     } else pdfBody.replaceChildren(content);
+    pdfGeoList(JSON.stringify([pages, !!pdf.slice, pdfFrames(pages), !!pdfViewer]));
     pdfTagsPut();
     // the pages near the view stay the ones wanted: their layers are there at once
     for (const el of [...pdfWant]) if (!el.isConnected) pdfWant.delete(el);
@@ -12639,7 +12689,7 @@
     if (!img?.naturalWidth) return;
     const [pw, ph] = pageSize(img), g = pdfSeen(), arg = !c.blind && PE.footArg(g.text, f.pkg, f.letter);
     const all = arg ? PE.footShown(g.text.slice(...arg), f.num) : f.shown, upto = arg ? PE.footShown(g.text.slice(arg[0], Math.min(Math.max(g.at, arg[0]), arg[1])), f.num) : f.shown.slice(0, f.k);
-    const px = img.getBoundingClientRect().height / ph, ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d'), size = f.font.size;
+    const px = (pdfGeo(c.page)?.h ?? 0) / ph, ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d'), size = f.font.size;
     ctx.font = `${size}px ${f.font.family}`;
     // the cell as the page set it (nothing typed yet): the caret on the page's own glyphs, no echo over them (it drew a
     // second number beside the first: `23` for `2`)
@@ -13582,6 +13632,9 @@
   const pdfFaceName = (r) => (r.name ?? '').replace(/^[A-Z]{6}\+/, '');
   function pdfFontOf(img, w) {
     pdfLmLoad();
+    // once per word and image (and again when the fallback faces came in)
+    const memo = pdfFontsOf.get(img) ?? pdfFontsOf.set(img, new Map()).get(img), key = `${pdfLmGen} ${w.join(' ')}`, was = memo.get(key);
+    if (was && (!was.run || pdfFaceUp(was.run))) return was;
     const over = (r) => Math.min(r.x + r.w, w[3]) - Math.max(r.x, w[1]);
     const run = (img.__runs ?? []).filter((r) => r.y >= w[2] - 0.5 && r.y <= w[4] + 0.5 && over(r) > 0).sort((p, q) => over(q) - over(p))[0];
     const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d'), h = (w[4] - w[2]) * 0.8;
@@ -13591,23 +13644,32 @@
       const m = /^[\p{L}]{3,}$/u.test(w[5]) || !run ? ctx.measureText(w[5]).width : 0, r = m > 0 ? (w[3] - w[1]) / m : 1;
       return r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.05 ? size * r : size;
     };
-    if (run && pdfFaceUp(run)) {
-      // the fallback as bold or italic as the face (a heading's CMBX12, an \\emph's CMTI10)
-      const fb = `${/BX|Bold|CMB|bx/.test(pdfFaceName(run)) ? 'bold ' : ''}${/TI|Ital|SL|Obl/.test(pdfFaceName(run)) ? 'italic ' : ''}`;
-      // the face's own glyphs against the fallback's in that style: a character the subset lacks is that much wider (a bold face)
-      // (over the whole run's letters the face holds, not one word's: a few glyphs misjudge it)
-      const face = `'${run.font}'`, own = [...new Set(run.str ?? w[5])].filter((c) => /\p{L}/u.test(c) && pdfHas(ctx, face, c)).join(''), at = (font) => { ctx.font = font; return ctx.measureText(own).width; };
-      const r = own ? at(`${run.size}px ${face}`) / at(`${fb}${run.size}px ${PDF_ECHO_FONT}`) : 1;
-      // the fallback's size for the face's x-height (a letter of x-height the subset holds, else none)
-      const xc = [...'xzvwunmoaecrs'].find((c) => pdfHas(ctx, face, c)), xh = (font) => { ctx.font = font; return ctx.measureText(xc).actualBoundingBoxAscent; }, xs = xc ? xh(`1000px ${face}`) / xh(`${fb}1000px ${PDF_ECHO_FONT}`) : 1;
-      // a fixed-pitch face (\\texttt, \\ttfamily, a teletype listing: every glyph it holds one advance): its advance a px,
-      // and the fallback monospace, so a character the subset lacks keeps the column (pdfWordFont, pdfTextWidth)
-      ctx.font = `${run.size}px ${face}`;
-      const adv = [...new Set(run.str ?? w[5])].filter((c) => /\S/.test(c) && pdfHas(ctx, face, c)).map((c) => ctx.measureText(c).width);
-      const mono = adv.length >= 3 && Math.max(...adv) - Math.min(...adv) < 0.02 * Math.max(...adv) ? adv[0] / run.size : 0;
-      return { family: `${face}, ${PDF_ECHO_FONT}`, face, fb, r: r > 0.5 && r < 2 ? r : 1, xs: xs > 0.7 && xs < 1.4 ? xs : 1, size: fit(`${face}, ${PDF_ECHO_FONT}`, run.size), base: run.y, own: true, mono, run };
-    }
-    return { family: PDF_ECHO_FONT, size: fit(PDF_ECHO_FONT, run?.size ?? h), base: run?.y ?? w[2] + (w[4] - w[2]) * 0.78, own: false };
+    const own = run && pdfFaceUp(run);
+    const f = own ? { ...pdfRunFace(ctx, run, w[5]), size: fit(`'${run.font}', ${PDF_ECHO_FONT}`, run.size), base: run.y, own, run }
+      : { family: PDF_ECHO_FONT, size: fit(PDF_ECHO_FONT, run?.size ?? h), base: run?.y ?? w[2] + (w[4] - w[2]) * 0.78, own: false };
+    // (a run whose face is not loaded yet takes the fallback for now)
+    if (own || !run) memo.set(key, f);
+    return f;
+  }
+  const pdfFontsOf = new WeakMap();
+  /** The echo font of run `run`'s own face, measured once per run: its family, the fallback's style, and how the fallback is scaled to it. */
+  function pdfRunFace(ctx, run, word) {
+    if (run.set?.gen === pdfLmGen) return run.set.face;
+    // the fallback as bold or italic as the face (a heading's CMBX12, an \\emph's CMTI10)
+    const fb = `${/BX|Bold|CMB|bx/.test(pdfFaceName(run)) ? 'bold ' : ''}${/TI|Ital|SL|Obl/.test(pdfFaceName(run)) ? 'italic ' : ''}`;
+    // the face's own glyphs against the fallback's in that style: a character the subset lacks is that much wider (a bold face)
+    // (over the whole run's letters the face holds, not one word's: a few glyphs misjudge it)
+    const face = `'${run.font}'`, chars = [...new Set(run.str ?? word)], own = chars.filter((c) => /\p{L}/u.test(c) && pdfHas(ctx, face, c)).join(''), at = (font) => { ctx.font = font; return ctx.measureText(own).width; };
+    const r = own ? at(`${run.size}px ${face}`) / at(`${fb}${run.size}px ${PDF_ECHO_FONT}`) : 1;
+    // the fallback's size for the face's x-height (a letter of x-height the subset holds, else none)
+    const xc = [...'xzvwunmoaecrs'].find((c) => pdfHas(ctx, face, c)), xh = (font) => { ctx.font = font; return ctx.measureText(xc).actualBoundingBoxAscent; }, xs = xc ? xh(`1000px ${face}`) / xh(`${fb}1000px ${PDF_ECHO_FONT}`) : 1;
+    // a fixed-pitch face (\\texttt, \\ttfamily, a teletype listing: every glyph it holds one advance): its advance a px,
+    // and the fallback monospace, so a character the subset lacks keeps the column (pdfWordFont, pdfTextWidth)
+    ctx.font = `${run.size}px ${face}`;
+    const adv = chars.filter((c) => /\S/.test(c) && pdfHas(ctx, face, c)).map((c) => ctx.measureText(c).width);
+    const mono = adv.length >= 3 && Math.max(...adv) - Math.min(...adv) < 0.02 * Math.max(...adv) ? adv[0] / run.size : 0;
+    run.set = { gen: pdfLmGen, face: { family: `${face}, ${PDF_ECHO_FONT}`, face, fb, r: r > 0.5 && r < 2 ? r : 1, xs: xs > 0.7 && xs < 1.4 ? xs : 1, mono } };
+    return run.set.face;
   }
   /** Whether face `face` (pdf.js's embedded font, a subset of the page's glyphs) holds character `c`: measured over two
    * fallbacks, a glyph it lacks takes their different widths. */
@@ -13712,16 +13774,18 @@
   /** Latin Modern as the echo's fallback, loaded once on the first word the page's subset lacks a glyph of; the caret
    * drawn again when in: LM Roman's text faces (`manifest.lm`, each weight and style: a bold title measures bold), else
    * the symbols table's Latin Modern Math, whose ASCII letters are LM Roman's regular ones. */
-  let pdfLm = null;
+  let pdfLm = null, pdfLmGen = 0;
   self.satexLmLoad = () => pdfLmLoad();
   function pdfLmLoad() {
+    // (asked at every measure: a face object made anew each time cost a key 1 ms, and 50 where it woke the font loader)
+    if (pdfLm) return;
     const faces = (manifest.lm ?? []).map((f) => new FontFace('satex-lm', `url(${base}${f.url})`, { weight: f.weight, style: f.style }));
     const math = () => !manifest.symbols ? [] : fetch(`${base}${manifest.symbols}`).then((r) => r.json()).then((t) => {
       const url = t.fonts?.find((u) => /latinmodern-math/i.test(u));
       return url ? [new FontFace('satex-lm', `url(${base}${url})`)] : [];
     });
-    pdfLm ??= Promise.resolve(faces.length ? faces : math()).then((fs) => Promise.all(fs.map((f) => f.load())))
-      .then((fs) => { for (const f of fs) document.fonts.add(f); if (fs.length && pdfCaret) pdfCaretDraw(); }).catch(() => {});
+    pdfLm = Promise.resolve(faces.length ? faces : math()).then((fs) => Promise.all(fs.map((f) => f.load())))
+      .then((fs) => { for (const f of fs) document.fonts.add(f); if (fs.length) pdfLmGen++; if (fs.length && pdfCaret) pdfCaretDraw(); }).catch(() => {});
   }
   /** The faces of runs whose PDF closed, added back to the document while a shown page's runs use them. pdf.js names
    * each face per document (`g_d3_f1`), so one never stands for another build's. */
@@ -13733,9 +13797,12 @@
     run.face = f;
     return !!f;
   }
-  /** The faces added back that no shown page uses any more go. */
-  function pdfFacesPrune() {
+  /** A PDF closed took its faces out of the document: those the pages still show go back in the same step, those added
+   * back before and shown no more go. A face that comes or goes makes the browser drop what it holds of every font, so
+   * they change here, once a build, and not in a key's draw. */
+  function pdfFacesKeep() {
     const used = new Set([...pdfBody.querySelectorAll('.pdf-page img')].flatMap((i) => (i.__runs ?? []).map((r) => r.face)));
+    for (const f of used) if (f?.status === 'loaded' && !document.fonts.has(f)) { document.fonts.add(f); pdfFaces.add(f); }
     for (const f of pdfFaces) if (!used.has(f)) { document.fonts.delete(f); pdfFaces.delete(f); }
   }
   /** Where the text of the empty `\\item` before offset `p` of build `b`'s text `B` starts: `at`, a word of no width at
@@ -13776,6 +13843,16 @@
     const l = Math.min(...words.map((v) => v[1])), r = Math.max(...words.map((v) => v[3]));
     return { s: now.s, e: now.e, words, word, text, l, r, at: [word[0], l, word[2], l, word[4], ''] };
   }
+  /** Where the echo goes on at inline formula `f` (PE.inlineAt) of text `B`, `w` a glyph of it: `inside`, before its first
+   * glyph (the word before it where that stands on the row above), else after its last; as high as the text on that row. */
+  function pdfFormulaEnd(B, para, f, w, inside) {
+    const on = (v, r) => v[0] === r[0] && Math.min(v[4], r[4]) - Math.max(v[2], r[2]) > 0.5;
+    const before = para.findLast((t) => t.w && t.e <= f.s), next = para.find((t) => t.w && t.s >= f.e && on(t.w, w))?.w, prev = before && on(before.w, w) ? before.w : null;
+    if (inside && before && !prev) return { s: before.e, e: before.e, w: before.w };
+    const row = prev ?? next ?? w, own = pdfImgWords(pdfImg(w[0])).filter((v) => on(v, row) && (!prev || v[1] >= prev[3] - 0.5) && (!next || v[3] <= next[1] + 0.5));
+    const x = inside ? Math.min(w[1], ...own.map((v) => v[1])) : Math.max(w[3], ...own.map((v) => v[3])), at = inside ? f.s : f.e;
+    return { s: at, e: at, w: [w[0], x, row[2], x, row[4], ''] };
+  }
   /** One centred line: the glue at its ends (a run's `shape`). */
   const PDF_MID = { left: [0, 1, 1, 0, 0], right: [0, 1, 1, 0, 0], fill: [0, 0, 0, 0, 0] };
   function pdfTypeDraw(c, g) {
@@ -13788,10 +13865,10 @@
     // edits the build lacks in other paragraphs than the caret's: the build's text taken with them, its offsets from the
     // caret's paragraph on moved by what they add, so the change laid out is the caret paragraph's own (one change
     // from the first edit to the last spans paragraph breaks and sets all between as one paragraph)
-    {
-      const ends = (t) => [...t.matchAll(/\n[ \t]*\n/g)].map((m) => m.index + m[0].length), ge = ends(g.text), be = ends(B), n = ge.filter((e) => e <= g.at).length;
-      const [a, z] = [ge[n - 1] ?? 0, ge[n] ?? g.text.length], [p, s] = PE.changed(B, g.text);
-      if (ge.length === be.length && (p < a || g.text.length - s > z)) { qb = be[n - 1] ?? 0; d1 = a - qb; B = g.text.slice(0, a) + B.slice(qb, be[n]) + g.text.slice(z); }
+    const all = PE.changed(B, g.text);
+    if (PE.crosses(g.text, all, g.at)) {
+      const ends = (t) => [...t.matchAll(/\n[ \t]*\n/g)].map((m) => m.index + m[0].length), ge = ends(g.text), be = ends(B), n = ge.filter((e) => e <= g.at).length, [a, z] = [ge[n - 1] ?? 0, ge[n] ?? g.text.length];
+      if (ge.length === be.length) { qb = be[n - 1] ?? 0; d1 = a - qb; B = g.text.slice(0, a) + B.slice(qb, be[n]) + g.text.slice(z); }
     }
     const dl = g.text.length - B.length;
     let [P, S] = PE.changed(B, g.text);
@@ -13807,7 +13884,9 @@
     // a new paragraph the build sets no word of yet (Enter at a paragraph's end, built before the next key): the
     // paragraph before goes on with the break typed, as before that build landed, the change at the caret
     // (also one begun by commands that set no word yet: `\\textbf{|}` alone after the blank line)
-    const head = B.slice(0, p).search(/\n[ \t]*\n(?:[ \t]*\\[A-Za-z@]+\*?\{)*[ \t]*$/), back = head < 0 ? p : B.slice(0, head).trimEnd().length;
+    // (and one that starts with a display the build holds empty: `\\[\\]` built before the next key)
+    const p0 = (!para.length && PE.displayAt(B, p)?.s) || p;
+    const head = B.slice(0, p0).search(/\n[ \t]*\n(?:[ \t]*\\[A-Za-z@]+\*?\{)*[ \t]*$/), back = head < 0 ? p0 : B.slice(0, head).trimEnd().length;
     const open = !para.length && head >= 0;
     // the change starts at the caret at the latest, the text after it alike in both stays out of it (a build that
     // holds the text has no change: never the rest of the file, echoed as prose)
@@ -13890,7 +13969,11 @@
       // a call before the change whose output no source word spells (`m s⁻¹` of `\\qty{3.5}{\\metre\\per\\second}`): the
       // page's as it stands, the echo starts after it; one changed inside keeps what it set after the word typed into
       const D = set = pdfDisplayOf(b, B, g, P, edit, para);
-      const calls = A && !D ? pdfCallsOf(B, P) : [], done = calls.findLast(([s, e]) => s >= A.s && e <= P), within = calls.find(([s, e]) => s < P && P < e);
+      // a formula in the text is set again whole where the change is in it (its glyphs from the middle on, `}{b}$` of a
+      // fraction the build holds half of, are no formula), and stands as the page set it where the change comes after it:
+      // the echo starts at its left edge or its right one, on the text's baseline, never at a glyph inside it
+      const inl = A && !D ? PE.inlineAt(B, P) : null, inside = inl && P < inl.e;
+      const calls = A && !D && !inside ? pdfCallsOf(B, P) : [], done = calls.findLast(([s, e]) => s >= A.s && e <= P), within = calls.find(([s, e]) => s < P && P < e);
       if (done && done[1] > A.e - 1) {
         const last = pdfCallWords(b, para, done).filter((v) => !para.some((t) => t.w === v && t.s >= done[1])).at(-1);
         if (last && (A.s >= done[0] || last[1] > A.w[1] || last[4] > A.w[4] + 4)) {
@@ -13900,6 +13983,7 @@
         }
       }
       if (D) A = { s: D.s, e: D.s, w: D.at };
+      if (inl && A.e > inl.s && (inside || A.e < inl.e)) A = pdfFormulaEnd(B, para, inl, A.w, inside);
       const own0 = within && toks(P).find((t) => t.s <= within[0] && within[0] < t.e), out = within ? pdfCallWords(b, para, within) : [];
       if (own0 && !own0.w && out.length > 1) { const [v, x] = pdfCallCaret(b, para, within, B, g.at, page); w = v; cx = x; }
       else {
@@ -13907,7 +13991,7 @@
       if (!A || PE.cells(g.text, g.at)) return false;
       w = A.w;
       const img = page(w[0]), [pw, ph] = pageSize(img), k = img.naturalWidth / pw;
-      const row = D ? D.words.map((v) => ({ s: D.s, e: D.s, w: v })) : para.filter((t) => t.s >= A.e && t.w[0] === w[0] && Math.abs(t.w[4] - w[4]) < 1), kept = row.filter((t) => t.s >= edit);
+      const row = D ? D.words.map((v) => ({ s: D.s, e: D.s, w: v })) : para.filter((t) => t.s >= A.e && t.w[0] === w[0] && Math.abs(t.w[4] - w[4]) < 1), kept = row.filter((t) => t.s >= (inside ? Math.max(edit, inl.e) : edit));
       const rest = own0?.w && out.slice(out.indexOf(own0.w) + 1).filter((v) => pdfOnRow(v, w)), F = rest?.length && edit <= within[1] ? { s: within[1], w: rest[0] } : kept[0];
       // the rest of the word the change ends in (never into markup: `is \\end{document}` stays out)
       const end = (x) => x + /^[^\s~\\]*/.exec(g.text.slice(x))[0].length, last = row.at(-1);
@@ -13915,7 +13999,7 @@
       // blank line or `\\end{…}` matches either side of it (`about⏎|⏎\\end` against `about|⏎⏎\\end`)
       // (a caret past the change, moved there by an arrow key, leaves it as it is: the text after it is the page's)
       const e1 = g.at < edit + dl && B.endsWith(g.text.slice(g.at)) ? g.at : edit + dl;
-      const upto0 = D ? D.e : Math.max(A.e, F ? F.s + dl : last && last.e > edit ? last.e + dl : end(e1)), past = g.at > upto0;
+      const upto0 = D ? D.e : Math.max(A.e, inside ? inl.e + dl : 0, ...[P, g.at].map((x) => PE.displayAt(g.text, x)?.e ?? 0), F ? F.s + dl : last && last.e > edit ? last.e + dl : end(e1)), past = g.at > upto0;
       const upto = past ? upto0 : Math.max(g.at, upto0);
       // the command arguments A stands in (`\\textbf{world|}`): typed text inside them keeps their font, text after their
       // `}` (a paragraph Enter started after the command) takes the paragraph's own, from a word in no command's argument
@@ -13992,6 +14076,16 @@
         t = last && para.find((u) => u.s > last.s && (u.w[0] !== n[0] || u.w[4] > n[4] + 1));
         if (t && forced(prev.s, t.s)) break;
       }
+      // a word the build broke at a row's end (`Sec-` / `tion`) is one word again with a hyphenation point in it, no space:
+      // read as two words, the line was set with a space and a hyphen too many, the caret moved as the build landed
+      later.forEach((r, i) => {
+        const h = i ? later[i - 1].pieces.at(-1) : pieces.at(-1), q = r.pieces[0], t = h?.w?.[5]?.normalize('NFKC') ?? '';
+        if (!q?.w || !/\p{L}-$/u.test(t)) return;
+        const at = t.length - 1, word = t.slice(0, at) + q.w[5].normalize('NFKC'), xs = pdfBounds(page(h.w[0]), h.w);
+        if (!B.slice(A.e).includes(word)) return; // the source's own hyphen (`well-known`)
+        Object.assign(h, { n: xs[at] - xs[0], w: [h.w[0], xs[0], h.w[2], xs[at], h.w[4], t.slice(0, at)], hy: true, hw: xs[at + 1] - xs[at], of: { word, at: 0 } });
+        Object.assign(q, { gap: 0, of: { word, at } });
+      });
       // TeX's lines without hyphenation (PE.reflow): overflow runs on into the rows below, a deletion takes words up
       // TeX's total fit (PE.fit) with the font's interword glue: the natural space from the page's ragged rows (a
       // paragraph's last), stretch and shrink as Computer Modern's, scaled after punctuation (\\nonfrenchspacing); a
@@ -14000,11 +14094,14 @@
       // (a centred row's words leave room at both its sides)
       const mid = !!hb && pdfCentered(hb, line), stop = pieces.reduce((n, q) => n + q.gap + q.n, w[3]), over = mid ? stop - line[0][1] > right - left + 0.5 : stop > right;
       const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, right, f.size), wide = 2.5 * sp, seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
+      // (between two page words narrower than TeX shrinks a space, two thirds: a formula's glyphs, `x` `1` `+`, stand as
+      // set. Each given a word's space, the line was too wide once the build held the formula, and broke a word early)
+      // (a `~` after the word in the source: a space no line breaks at, `Section~\\ref{…}`)
+      const ties = fits ? para.filter((t) => B[t.e] === '~') : [], tied = (p) => !!p.w && ties.some((t) => t.w === p.w || !!p.of && p.of.word === B.slice(t.s, t.e));
+      const glueOf = (prev, q) => ({ ...(tied(prev) && { tie: true }), ...(q.gap > wide ? { st: 0, sh: 0 } : prev.w && q.w && q.gap < 0.6 * sp ? { st: 0, sh: 0, mg: true } : PE.glue(prev.t ?? prev.w?.[5] ?? '', sp)) });
       seq.forEach((q, j) => {
         // (a formula's own space keeps its math glue)
-        if (!j || !(q.gap > 0) || q.mg) return;
-        const prev = seq[j - 1], t = prev.t ?? prev.w?.[5] ?? '';
-        Object.assign(q, q.gap > wide ? { st: 0, sh: 0 } : PE.glue(t, sp));
+        if (j && q.gap > 0 && !q.mg) Object.assign(q, glueOf(seq[j - 1], q));
       });
       // words at TeX's hyphenation points (the run's, pdfHyphens): a line may break inside one, as TeX did; the page's
       // words split by their glyphs' places, typed ones by their measure (never the word the caret is in)
@@ -14041,7 +14138,7 @@
       const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape, bp = (q) => q.map((x, i) => (i % 2 || !i ? x * 72 / 72.27 : x));
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
       const lead = head.map((v, i) => ({ gap: i ? v[1] - head[i - 1][3] : 0, n: v[3] - v[1], w: v, ride: w[4] }));
-      lead.forEach((q, j) => { if (j) Object.assign(q, q.gap > wide ? { st: 0, sh: 0 } : PE.glue(lead[j - 1].w[5] ?? '', sp)); });
+      lead.forEach((q, j) => { if (j) Object.assign(q, glueOf(lead[j - 1], q)); });
       if (fits) {
         const H = pdfHyphens(), hw = width('-');
         // the word the caret is in has no points of its own while typed: those the run gave it as built that stand
@@ -14050,11 +14147,12 @@
         const typedWord = stem + g.text.slice(P, edit + dl) + /^\p{L}*/u.exec(g.text.slice(edit + dl))[0];
         const stemCuts = (t) => t === typedWord && asBuilt !== t ? (H.get(asBuilt) ?? pdfHyphenate(asBuilt))?.filter((c) => c <= stem.length) : null;
         const split = (q) => {
-          const t = q.t ?? q.w?.[5]?.normalize('NFKC'), cuts = t && (q.ix === into ? stemCuts(t) : H.get(t) ?? pdfHyphenate(t));
+          const t = q.t ?? q.w?.[5]?.normalize('NFKC'), of = q.of ?? { word: t, at: 0 };
+          const cuts = t && (q.ix === into ? stemCuts(t) : (H.get(of.word) ?? pdfHyphenate(of.word))?.map((c) => c - of.at).filter((c) => c > 0 && c < t.length));
           if (!cuts?.length) return [q];
           const xs = q.t == null ? pdfBounds(page(q.w[0]), q.w) : null, at = [0, ...cuts, t.length];
           return at.slice(0, -1).map((a, i) => {
-            const b = at[i + 1], part = { ...q, gap: i ? 0 : q.gap, st: i ? 0 : q.st, sh: i ? 0 : q.sh, hy: i < at.length - 2, hw, wc: (q.wc0 ?? 0) + a, cut: a, at: q.at != null ? q.at + a : undefined };
+            const b = at[i + 1], part = { ...q, gap: i ? 0 : q.gap, st: i ? 0 : q.st, sh: i ? 0 : q.sh, hy: i < at.length - 2 || !!q.hy, hw: i < at.length - 2 ? hw : q.hw ?? hw, wc: (q.wc0 ?? 0) + a, cut: a, at: q.at != null ? q.at + a : undefined };
             // a typed word's parts share its width as TeX sets it (a ligature spans a part's end)
             const whole = !xs && !q.ctx && pdfTexWidth.get(fkey + t), scale = whole ? whole / at.slice(0, -1).reduce((m, c, j) => m + width(t.slice(c, at[j + 1])), 0) : 1;
             return xs ? { ...part, n: xs[b] - xs[a], w: [q.w[0], xs[a], q.w[2], xs[b], q.w[4], t.slice(a, b)] } : { ...part, n: width(t.slice(a, b), q.ctx) * scale, t: t.slice(a, b), word: t, lead: a && width(t.slice(0, a), q.ctx) };
@@ -14241,7 +14339,7 @@
       g.fillStyle = pdfRgb(pdfColours(im, 0, from, pageSize(im)[0], Math.min(to, from + 40))?.paper);
       g.fillRect(0, 0, W, H);
       // `src` from y `a` to `b` (its page's bp) drawn at `y` of this band
-      paint((src, a, b, y) => { const kk = src.naturalWidth / pageSize(src)[0]; if (b > a) g.drawImage(src, 0, a * kk, src.naturalWidth, (b - a) * kk, 0, (y - from) * k, W, (b - a) * k); });
+      paint((src, a, b, y) => { const kk = src.naturalWidth / pageSize(src)[0]; if (b > a) g.drawImage(pdfPixels(src), 0, a * kk, src.naturalWidth, (b - a) * kk, 0, (y - from) * k, W, (b - a) * k); });
       cv.style.cssText = `left:0;top:${from / ph * 100}%;width:100%;height:${(to - from) / ph * 100}%`;
       pdfUnder(im.parentElement, cv);
       cvs.push([im === img ? 0 : 1, cv]);
@@ -14296,7 +14394,7 @@
       else {
         const src = pdfImg(q.w[0]) ?? img, base = (w ?? n ?? q.w)[4], sx = q.w[1] * k - 1, sw = (q.w[3] - q.w[1]) * k + 2, sy = q.w[2] - 1, sh = (q.w[4] - q.w[2] + 2.5) * k;
         // a raised mark (a \\thanks ∗, a footnote's number) keeps its height over the baseline of the row it rode
-        cg.drawImage(src, sx, sy * k, sw, sh, (q.x - x0) * k - 1, (sy + base - (q.ride ?? q.w[4]) - top) * k, sw, sh);
+        cg.drawImage(pdfPixels(src), sx, sy * k, sw, sh, (q.x - x0) * k - 1, (sy + base - (q.ride ?? q.w[4]) - top) * k, sw, sh);
         const move = { from: q.w, page: +img.parentElement.dataset.page, dx: q.x - q.w[1], dy: base - (q.ride ?? q.w[4]) };
         pdfMoved.push(move); moved.push(move);
       }
@@ -14308,6 +14406,20 @@
     pdfUnder(img.parentElement, cv);
     return hue;
   }
+  /** Page image `img`'s pixels, on a canvas in memory: what the echo reads its colours and ink from and copies the page's
+   * words from. The browser drops a decoded image when it likes, and the key that read it next waited for the whole
+   * page to decode again. Made as the page is prepared (pdfPrepare), else at the first use; an image with no pixels yet is itself. */
+  const pdfPixelsOf = new WeakMap();
+  function pdfPixels(img) {
+    let c = pdfPixelsOf.get(img);
+    if (c?.of === img.currentSrc) return c.canvas;
+    if (!img.complete || !img.naturalWidth) return img;
+    const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
+    pdfPixelsOf.set(img, { of: img.currentSrc, canvas });
+    return canvas;
+  }
+  const pdfPixelsAt = (img, x, y, w, h) => pdfPixels(img).getContext('2d').getImageData(x, y, w, h);
   /** Page image `img`'s colours over `l..r` x `t..d` (bp), each `[r, g, b]`: `paper` the commonest, `ink` the commonest
    * of those far from it (the text's own colour). Colours bin by 16 a channel, a bin's colour its pixels' mean; a
    * region larger than `max` px a side is scaled down first. Null where the page cannot be read. */
@@ -14317,10 +14429,9 @@
       const sw = Math.min(img.naturalWidth - sx, Math.ceil((r - l) * k)), sh = Math.min(img.naturalHeight - sy, Math.ceil((d - t) * k));
       if (sw <= 0 || sh <= 0) return null;
       const s = max && Math.max(sw, sh) > max ? max / Math.max(sw, sh) : 1, dw = Math.ceil(sw * s), dh = Math.ceil(sh * s);
-      const c = pdfInkCanvas ??= document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-      Object.assign(c, { width: dw, height: dh });
-      g.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-      const px = g.getImageData(0, 0, dw, dh).data, bins = new Map();
+      const c = s < 1 ? pdfInkCanvas ??= document.createElement('canvas') : null, g = c?.getContext('2d', { willReadFrequently: true });
+      if (c) { Object.assign(c, { width: dw, height: dh }); g.drawImage(pdfPixels(img), sx, sy, sw, sh, 0, 0, dw, dh); }
+      const px = (g ? g.getImageData(0, 0, dw, dh) : pdfPixelsAt(img, sx, sy, sw, sh)).data, bins = new Map();
       for (let p = 0; p < px.length; p += 4) {
         const key = (px[p] >> 4) << 8 | (px[p + 1] >> 4) << 4 | px[p + 2] >> 4, b = bins.get(key);
         if (b) { b[0]++; b[1] += px[p]; b[2] += px[p + 1]; b[3] += px[p + 2]; } else bins.set(key, [1, px[p], px[p + 1], px[p + 2]]);
@@ -14528,7 +14639,7 @@
       const spelled = (n) => self.satexMath?.sym?.(n)?.[0] ?? pdfCommandBox(n);
       for (const q of PE.prose(raw, pdfRefSet(text), outer, spelled)) {
         if (q.box) { out.push({ gap: q.gap ? gap : 0, n: q.box.w * M.em, math: q.box, M }); continue; }
-        out.push({ gap: q.gap ? gap : 0, n: width(cased(q.t), q.ctx), t: cased(q.t), par: q.par, ...(q.brk && { brk: true }), ...(q.ctx && { ctx: q.ctx }), ...(q.dim && { dim: true }) });
+        out.push({ gap: q.gap ? gap : 0, n: width(cased(q.t), q.ctx), t: cased(q.t), par: q.par, ...(q.brk && { brk: true }), ...(q.ctx && { ctx: q.ctx }), ...(q.dim && { dim: true }), ...(q.tie && { tie: true }) });
       }
     }
     return out.length ? out : [{ gap: 0, n: 0, t: '' }];
@@ -14587,7 +14698,8 @@
   let pdfMathCtx = null;
   function pdfMathOf(img, f) {
     const key = `${f.family} ${f.size}`;
-    if (pdfMathFor.get(img)?.key === key) return pdfMathFor.get(img);
+    const kept = pdfMathFor.get(img) ?? pdfMathFor.set(img, new Map()).get(img);
+    if (kept.has(key)) return kept.get(key);
     const ctx = pdfMathCtx ??= document.createElement('canvas').getContext('2d'), runs = [img, ...pdfBody.querySelectorAll('.pdf-page img')].flatMap((i) => i.__runs ?? []);
     const faceOf = (re) => { const r = runs.find((r) => re.test(pdfFaceName(r)) && pdfFaceUp(r)); return r ? `'${r.font}'` : null; };
     // no own extension face: CMEX holds each operator and delimiter in several sizes, and pdf.js gives the glyphs of one
@@ -14613,7 +14725,7 @@
       return run ? own[face] && [...t].every((c) => pdfHas(ctx, own[face], c)) ? [run[0], run[1], run[2]] : [run[0], ink[1], ink[2]] : ink;
     };
     const M = { key, own, font, metric, em: f.size };
-    pdfMathFor.set(img, M);
+    kept.set(key, M);
     return M;
   }
   /** Draws math piece `q` (pdfPieces') into canvas `cg` from `x` on baseline `y` (canvas px), `k` px a bp. */
@@ -14646,27 +14758,58 @@
     }
   }
   addEventListener('pointermove', (e) => { ovAt = [e.clientX, e.clientY]; ovNearSoon(); }, { passive: true });
-  /** The caret's place on screen at its last draw: a rebuilt page that moves its line scrolls the pages by as much. */
-  let pdfCaretWas = null;
-  function pdfCaretAnchor() {
-    const c = pdfCaret, el = pdfBody.querySelector('.pdf-caret');
-    // the same caret on the same row of the same build cannot have moved on screen: no layout read (one a key forced
-    // the page's layout mid-typing)
-    // a build moves it by swapping its page's image, told by the image shown: `pdfGen` is ahead while a newer answer's
-    // pages are still drawn, so a draw in between left the swap's move uncorrected and took an echo's move for a build's
-    const page = el?.parentElement?.dataset.page, img = el?.parentElement?.querySelector(':scope > img:not(.pdf-fade)');
-    const key = el && `${el.style.top}|${page}`;
-    if (c && pdfCaretWas?.c === c && pdfCaretWas.key === key && pdfCaretWas.img === img) return;
-    const top = el?.getBoundingClientRect().top, sc = pdfBody.querySelector('.pdf-pages');
-    // only a new build moves it so: the echo's own rows (a display formula typed, a wrap) move the caret, not the pages.
-    // Measured in the list's own coordinates: a scroll of the viewer's since the last draw is theirs, never the build's
-    const dy = top != null && sc && pdfCaretWas ? top + sc.scrollTop - pdfCaretWas.top - pdfCaretWas.scroll : 0;
-    // and only to keep a caret the viewer can see: pages scrolled away from it stay where they are
-    const seen = sc && pdfCaretWas && (y => y >= sc.getBoundingClientRect().top && y <= sc.getBoundingClientRect().bottom)(pdfCaretWas.top + pdfCaretWas.scroll - sc.scrollTop);
-    if (c && pdfCaretWas?.c === c && pdfCaretWas.page === page && pdfCaretWas.img !== img && Math.abs(dy) > 2 && seen) {
-      sc.scrollTop += dy; if (pdfKeep) pdfKeep[1] += dy;
+  /** Where page `page`'s image stands in the page list (px, from the list's top) and how large it is shown. All pages are
+   * read at once and kept until the list, its zoom or a page's size changes: a draw places what it writes by these
+   * and asks for no layout of its own writes. Null for a page not shown. */
+  var pdfGeoOf = null;
+  /** The places are read again once the next frame laid the pages out, never by the key that needs them: the ones known
+   * stand until then (`keep`: a page's own size changed), the caret drawn again where its page's scale is another. */
+  function pdfGeoOff(keep = false) {
+    if (!pdfGeoOf) return;
+    if (!keep) pdfGeoOf = null;
+    requestAnimationFrame(() => setTimeout(() => {
+      const was = pdfGeoOf, n = pdfCaret?.page;
+      if (keep) pdfGeoOf = null;
+      const now = pdfGeo(n), old = was?.get(n);
+      if (now && old && Math.abs(now.h - old.h) > 0.5) pdfCaretDraw();
+    }));
+  }
+  const pdfGeoSizes = new ResizeObserver((seen) => { if (seen.some(({ target, contentRect: r }) => { const g = pdfGeoOf?.get(+target.dataset.page); return g && Math.hypot(g.own[0] - r.width, g.own[1] - r.height) > 0.01; })) pdfGeoOff(true); });
+  function pdfGeo(page) {
+    if (!pdfGeoOf) {
+      const list = pdfBody.querySelector('.pdf-pages'), top = list ? list.getBoundingClientRect().top - list.scrollTop : 0;
+      pdfGeoOf = new Map();
+      for (const el of pdfBody.querySelectorAll('.pdf-page')) {
+        const own = el.getBoundingClientRect(), r = el.querySelector(':scope > img')?.getBoundingClientRect() ?? own;
+        pdfGeoOf.set(+el.dataset.page, { y: r.top - top, w: r.width, h: r.height, own: [own.width, own.height] });
+        pdfGeoSizes.observe(el);
+      }
     }
-    pdfCaretWas = c && el ? { c, top: el.getBoundingClientRect().top, scroll: sc?.scrollTop ?? 0, key, page, img } : null;
+    const g = pdfGeoOf.get(page);
+    return g?.w ? g : null;
+  }
+  /** The page list of a build: its places stay the last build's where it has the same pages (their count, sizes and frames). */
+  let pdfGeoShape = '';
+  function pdfGeoList(shape) {
+    if (shape !== pdfGeoShape) pdfGeoOff();
+    pdfGeoShape = shape;
+    pdfBody.querySelectorAll('.pdf-page').forEach((el) => pdfGeoSizes.observe(el));
+  }
+  /** The caret's place in the page list at its last draw: a rebuilt page that moves its line scrolls the pages by as much. */
+  let pdfCaretWas = null;
+  /** The caret drawn, in `root`: looked for on its own page first, not among every page's marks. */
+  function pdfCaretEl(root) { return (pdfCaret?.view === 'pdf' && pdfImg(pdfCaret.page)?.parentElement?.querySelector(':scope > .pdf-caret')) || root.querySelector('.pdf-caret'); }
+  function pdfCaretAnchor() {
+    const c = pdfCaret, el = pdfCaretEl(pdfBody), page = +el?.parentElement?.dataset.page, geo = el && pdfGeo(page), was = pdfCaretWas;
+    // a build moves it by swapping its page's image, told by the image shown: `pdfGen` is ahead while a newer answer's
+    // pages are still drawn. The echo's own rows (a display formula typed, a wrap) move the caret, not the pages
+    const img = geo && pdfImg(page), y = geo && geo.y + parseFloat(el.style.top) / 100 * geo.h;
+    if (c && geo && was?.c === c && was.page === page && was.img !== img && Math.abs(y - was.y) > 2) {
+      // only to keep a caret the viewer can see: pages scrolled away from it stay where they are
+      const sc = pdfBody.querySelector('.pdf-pages'), at = sc && was.y - sc.scrollTop;
+      if (sc && at >= 0 && at <= sc.clientHeight) { sc.scrollTop += y - was.y; if (pdfKeep) pdfKeep[1] += y - was.y; }
+    }
+    pdfCaretWas = c && geo ? { c, y, page, img } : null;
     ovNearSoon();
   }
   /** The caret over the pages: in its word as the last build set it, the word as now written beside it while the pages lag. */
@@ -14674,8 +14817,12 @@
   /** The commands around the caret, outermost first, shown above it as a gray ghost (`\\emph{\\textbf{…}}`): where typed
    * text goes. At most GHOST_DEPTH of them, the innermost. */
   const GHOST_DEPTH = 3;
+  /** The ghost's height and side padding (px, style.css), and its font once read. */
+  const GHOST_BOX = { h: 13, pad: 6 };
+  let ghostFont = '';
+  const pdfGhostFont = () => ghostFont ||= `500 10px ${getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, monospace'}`;
   function pdfCaretGhost() {
-    const c = pdfCaret, el = pdfBody.querySelector('.pdf-caret');
+    const c = pdfCaret, el = pdfCaretEl(pdfBody);
     if (!c || !el || state.file !== c.file) return;
     const g = pdfSeen(), names = [];
     for (let at = g.at, x; names.length < GHOST_DEPTH && (x = PE.callAround(g.text, at)); at = x.from) names.unshift(x.name);
@@ -14685,12 +14832,15 @@
     Object.assign(ghost.style, { left: el.style.left, top: el.style.top });
     el.after(ghost);
     // words in its way (the row above the caret's): in the margin beside the caret's row, never over the text
-    const img = pdfImg(c.page), r = ghost.getBoundingClientRect(), o = img?.getBoundingClientRect();
-    if (!o?.width || el.parentElement !== img.parentElement) return;
-    const k = pageSize(img)[0] / o.width, [l, t, b] = [(r.left - o.left) * k, (r.top - o.top) * k, (r.bottom - o.top) * k], words = pdfImgWords(img);
-    if (!words.some((v) => v[1] < l + r.width * k && v[3] > l && v[2] < b && v[4] > t)) return;
-    const row = (el.getBoundingClientRect().top - o.top) * k, right = Math.max(...words.filter((v) => v[2] < row + 12 && v[4] > row - 2).map((v) => v[3]), l);
-    Object.assign(ghost.style, { left: `${(right / k + 8) / o.width * 100}%`, transform: 'none' });
+    // (its box from its text's width and style.css's `.pdf-caret-ghost`, never read back from the page)
+    const img = pdfImg(c.page), geo = pdfGeo(c.page);
+    if (!geo || el.parentElement !== img.parentElement) return;
+    const [pw, ph] = pageSize(img), k = pw / geo.w, l = parseFloat(el.style.left) / 100 * pw, row = parseFloat(el.style.top) / 100 * ph, b = row - 2 * k, t = b - GHOST_BOX.h * k, words = pdfImgWords(img);
+    const ctx = pdfWidthCtx ??= document.createElement('canvas').getContext('2d');
+    ctx.font = pdfGhostFont();
+    if (!words.some((v) => v[1] < l + (ctx.measureText(ghost.textContent).width + GHOST_BOX.pad) * k && v[3] > l && v[2] < b && v[4] > t)) return;
+    const right = Math.max(...words.filter((v) => v[2] < row + 12 && v[4] > row - 2).map((v) => v[3]), l);
+    Object.assign(ghost.style, { left: `${(right / k + 8) / geo.w * 100}%`, transform: 'none' });
   }
   function pdfCaretDraw() {
     // a selection by keys goes with its two carets: redrawn with them, gone once the text or its end is another
@@ -14700,14 +14850,14 @@
   }
   function pdfCaretPaint() {
     const t0 = performance.now();
-    try { const r = pdfCaretDrawNow(); pdfCaretGhost(); pdfCaretSide(); return r; } finally {
+    try { const r = pdfCaretDrawNow(); pdfCaretGhost(); pdfCaretSide(); pdfPrepareCaret(); return r; } finally {
       performance.measure('pdf-echo', { start: t0 });
       if (performance.getEntriesByName('pdf-echo').length > 200) performance.clearMeasures('pdf-echo');
     }
   }
   /** Under the caret, the markup it touches (`\\textbf{‸}`, `}‸`): places the page draws at one point, told apart. */
   function pdfCaretSide() {
-    const c = pdfCaret, el = c && !c.foot && !c.mirror && c.file === state.file && document.querySelector('.pdf-caret'), g = el && pdfSeen();
+    const c = pdfCaret, el = c && !c.foot && !c.mirror && c.file === state.file && pdfCaretEl(document), g = el && pdfSeen();
     const tag = g ? PE.sideTag(g.text, g.at) : '';
     if (tag) el.dataset.side = tag;
   }
@@ -14875,7 +15025,7 @@
     cg.fillStyle = pdfRgb(pdfColours(img, L, t0, R, d0)?.paper);
     cg.fillRect(0, 0, cv.width, cv.height);
     // the page's x a..b, y t..d (bp) drawn at x `to`, `n` wide
-    const put = (a, b, t, d, to, n = b - a) => { if (b > a && d > t && n > 0) cg.drawImage(img, a * k, t * k, (b - a) * k, (d - t) * k, (to - x0) * k, (t - t0) * k, n * k, (d - t) * k); };
+    const put = (a, b, t, d, to, n = b - a) => { if (b > a && d > t && n > 0) cg.drawImage(pdfPixels(img), a * k, t * k, (b - a) * k, (d - t) * k, (to - x0) * k, (t - t0) * k, n * k, (d - t) * k); };
     const bands = [];
     let y = t0;
     for (const [t, d] of S.rows.map(([t, d]) => [t - 1, d + 1.5]).sort((p, q) => p[0] - q[0])) { if (t > y) bands.push([y, t, false]); if (d > y) bands.push([Math.max(y, t), d, true]); y = Math.max(y, d); }
@@ -14940,10 +15090,7 @@
     // the cut: the palest pixel row under the cell's last line (no glyph, no rule: the vertical rules only)
     let cut = Math.max(...own.map((x) => x[4])) + 1;
     try {
-      const g2 = (pdfInkCanvas ??= document.createElement('canvas')).getContext('2d', { willReadFrequently: true }), W = Math.ceil((R - L) * kk), H = Math.ceil(6 * kk);
-      Object.assign(pdfInkCanvas, { width: W, height: H });
-      g2.drawImage(img, L * kk, cut * kk, W, H, 0, 0, W, H);
-      const d = g2.getImageData(0, 0, W, H).data, row = (y) => { let n = 0; for (let i = y * W * 4; i < (y + 1) * W * 4; i += 4) n += d[i] + d[i + 1] + d[i + 2]; return n; };
+      const W = Math.ceil((R - L) * kk), H = Math.ceil(6 * kk), d = pdfPixelsAt(img, L * kk, cut * kk, W, H).data, row = (y) => { let n = 0; for (let i = y * W * 4; i < (y + 1) * W * 4; i += 4) n += d[i] + d[i + 1] + d[i + 2]; return n; };
       let best = 0;
       for (let y = 1; y < H; y++) if (row(y) > row(best)) best = y;
       cut += (best + 0.5) / kk;
@@ -14952,7 +15099,7 @@
       pdfEchoPush(img, cut, dy);
       // the table's rules and colours across the gap: its pixel row at the cut, stretched
       const cv = Object.assign(document.createElement('canvas'), { width: Math.ceil((R - L) * kk), height: Math.max(1, Math.ceil(Math.abs(dy) * kk)), className: 'pdf-echo' });
-      if (dy > 0 && cut < box.y + box.d) { cv.getContext('2d').drawImage(img, L * kk, (cut - 0.25) * kk, (R - L) * kk, 0.5, 0, 0, cv.width, cv.height); cv.style.cssText = `left:${L / pw * 100}%;top:${cut / ph * 100}%;width:${(R - L) / pw * 100}%;height:${dy / ph * 100}%`; pdfUnder(img.parentElement, cv); }
+      if (dy > 0 && cut < box.y + box.d) { cv.getContext('2d').drawImage(pdfPixels(img), L * kk, (cut - 0.25) * kk, (R - L) * kk, 0.5, 0, 0, cv.width, cv.height); cv.style.cssText = `left:${L / pw * 100}%;top:${cut / ph * 100}%;width:${(R - L) / pw * 100}%;height:${dy / ph * 100}%`; pdfUnder(img.parentElement, cv); }
       // the row's other cells: down by the column's share
       const lo = Math.min(...T.cols.map((c) => c.x)) - 20, hi = Math.max(...T.cols.map((c) => c.x + c.w)) + 20;
       if (v) for (const x of words.filter((x) => x[0] === w[0] && !own.includes(x) && x[4] >= bases[0] - 1 && x[4] <= cut && x[1] >= lo && x[3] <= hi)) {
@@ -14972,7 +15119,7 @@
     return [cx, cy];
   }
   function pdfEcho(img, w, now, into, verb = false, shift = null, centered = false, drawn = false) {
-    const [pw, ph] = pageSize(img), px = img.getBoundingClientRect().height / ph;
+    const [pw, ph] = pageSize(img), px = (pdfGeo(w[0])?.h ?? 0) / ph;
     // a TikZ node's text grows about the node's centre: its row is the node's words, never another node's beside it
     // (`drawn`: the word stands in a picture, which has no rows: with the node not known, the word is its own row)
     const node = tikzPlaced().find((q) => q.page === w[0] && q.l - 1 <= w[1] && w[3] <= q.r + 1 && q.t - 1 <= w[2] && w[4] <= q.d + 1);
@@ -15043,7 +15190,7 @@
     if (cv) {
       Object.assign(cv, { width: Math.ceil((r - l + 1) * kx), height: Math.ceil(hh * ky) });
       const g = cv.getContext('2d');
-      set.forEach(([a, b, t], j) => { const v = src(j); if (v && v !== row[k] && v[5] === t && Math.abs(v[3] - v[1] - (b - a)) < 0.01) g.drawImage(img, v[1] * kx, bt * ky, (b - a) * kx, hh * ky, (a - l) * kx, 0, (b - a) * kx, hh * ky); });
+      set.forEach(([a, b, t], j) => { const v = src(j); if (v && v !== row[k] && v[5] === t && Math.abs(v[3] - v[1] - (b - a)) < 0.01) g.drawImage(pdfPixels(img), v[1] * kx, bt * ky, (b - a) * kx, hh * ky, (a - l) * kx, 0, (b - a) * kx, hh * ky); });
     }
     const [a, b, t] = laid[k];
     return a - c + (b - a) * width(lead + now.slice(0, into)) / Math.max(0.1, width(t));
@@ -15068,10 +15215,7 @@
     try {
       // the word's pixels: each column's darkness, the inner boundaries snapped to its gaps (a third of a glyph's reach)
       const k = img.naturalWidth / pageSize(img)[0], sx = Math.floor(w[1] * k), sy = Math.floor(w[2] * k), sw = Math.ceil(w[3] * k) - sx, sh = Math.ceil(w[4] * k) - sy;
-      const c = pdfInkCanvas ??= document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-      Object.assign(c, { width: sw, height: sh });
-      g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      const d = g.getImageData(0, 0, sw, sh).data, ink = new Array(sw).fill(0);
+      const d = pdfPixelsAt(img, sx, sy, sw, sh).data, ink = new Array(sw).fill(0);
       for (let p = 0; p < d.length; p += 4) ink[(p >> 2) % sw] += (765 - d[p] - d[p + 1] - d[p + 2]) * d[p + 3] / 255;
       const reach = (w[3] - w[1]) / Math.max(1, text.length) * k / 3;
       for (let i = 1; i < text.length; i++) xs[i] = (sx + PE.inkSnap(xs[i] * k - sx, ink, reach)) / k;

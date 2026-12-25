@@ -64,10 +64,10 @@ async function connect(wsUrl) {
 const PRELUDE = `(() => {
   // dev reloads from other helpers' edits would restart a scenario: /__dev/events never fires here
   const ES = self.EventSource; self.EventSource = function (u, ...r) { return /__dev\\/events/.test(String(u)) ? { close() {}, set onmessage(_) {}, addEventListener() {} } : new ES(u, ...r); };
-  const fill = CanvasRenderingContext2D.prototype.fillText;
+  const fill = CanvasRenderingContext2D.prototype.fillText, wide = CanvasRenderingContext2D.prototype.measureText;
   CanvasRenderingContext2D.prototype.fillText = function (t, x, y, ...r) {
     // where the glyph lands on the canvas under the context's transform (a stretched delimiter, a scaled word), its height's scale
-    const c = this.canvas, m = this.getTransform(); (c.__texts ??= []).push({ t: String(t), font: this.font, n: this.measureText(String(t)).width * m.a, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, sy: m.d }); return fill.call(this, t, x, y, ...r);
+    const c = this.canvas, m = this.getTransform(); (c.__texts ??= []).push({ t: String(t), font: this.font, n: wide.call(this, String(t)).width * m.a, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, sy: m.d }); return fill.call(this, t, x, y, ...r);
   };
   const E = self.__e2e = { on: false, frames: [], keys: 0, keyLog: [] };
   // the language server's inputs, for a crash repro: each text sent (didOpen, didChange) and each request, timed
@@ -87,9 +87,45 @@ const PRELUDE = `(() => {
   // each key's latency to the next frame after it: what the person waits to see the key
   E.keyFrame = [];
   addEventListener('keydown', (e) => { if (E.on) { E.keys++; const t = performance.now(); E.keyLog.push([t, e.key]); requestAnimationFrame(() => requestAnimationFrame(() => E.keyFrame.push(performance.now() - t))); } }, true);
+  // what each caret and echo draw (playground.js \`pdf-echo\`) asked of the browser: counts, which no load changes.
+  // \`forced\` layout reads after a write (each lays the page out again), \`reads\` all of them, \`texts\` measured,
+  // \`images\` drawn from (one whose pixels the browser dropped is decoded again there and then)
+  E.draws = [];
+  let asked = [], dirty = false;
+  const wrote = new MutationObserver(() => { dirty = true; }), note = (kind) => { if (E.on) asked.push([performance.now(), kind]); };
+  const read = () => { if (wrote.takeRecords().length || dirty) note('forced'); dirty = false; note('reads'); };
+  const wrap = (proto, name, on) => { const f = proto[name]; proto[name] = function (...a) { on(); return f.apply(this, a); }; };
+  const getter = (proto, name) => { const d = Object.getOwnPropertyDescriptor(proto, name); Object.defineProperty(proto, name, { ...d, get() { read(); return d.get.call(this); } }); };
+  addEventListener('DOMContentLoaded', () => wrote.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'src'] }));
+  // (a frame shown laid the page out)
+  const clean = () => { requestAnimationFrame(clean); const c = new MessageChannel(); c.port1.onmessage = () => { dirty = false; }; c.port2.postMessage(0); };
+  requestAnimationFrame(clean);
+  wrap(Element.prototype, 'getBoundingClientRect', read);
+  for (const k of ['scrollTop', 'clientWidth', 'clientHeight']) getter(Element.prototype, k);
+  for (const k of ['offsetWidth', 'offsetHeight', 'offsetTop']) getter(HTMLElement.prototype, k);
+  wrap(CanvasRenderingContext2D.prototype, 'measureText', () => note('texts'));
+  const image = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (from, ...a) { if (from instanceof HTMLImageElement) note('images'); return image.call(this, from, ...a); };
+  const measure = performance.measure;
+  performance.measure = function (name, ...a) {
+    if (name === 'pdf-echo' && E.on) {
+      const ms = performance.now() - a[0].start, own = asked.filter(([t]) => t >= a[0].start), count = (k) => own.filter(([, q]) => q === k).length;
+      asked = [];
+      E.draws.push({ t: a[0].start, ms, key: E.keys, forced: count('forced'), reads: count('reads'), texts: count('texts'), images: count('images') });
+    }
+    return measure.call(this, name, ...a);
+  };
   const rect = (r) => r && [Math.round(r.left * 10) / 10, Math.round(r.top * 10) / 10, Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10];
+  // the glyphs the echo's canvases show, on screen and in their page, kept per draw that changed them (\`E.math\`, a math scenario's)
+  E.mathNow = () => {
+    const now = [...document.querySelectorAll('#play-pdf canvas.pdf-echo')].flatMap((c) => { const r = c.getBoundingClientRect(), k = r.width / Math.max(1, c.width);
+      const ir = c.closest('.pdf-page').querySelector('img').getBoundingClientRect(), page = +c.closest('.pdf-page').dataset.page;
+      return (c.__texts ?? []).map((q) => ({ t: q.t, font: q.font, px: parseFloat(/([\\d.]+)px/.exec(q.font)?.[1] ?? '0') * k * (q.sy ?? 1), x: r.left + q.x * k, y: r.top + q.y * k, page, px0: r.left + q.x * k - ir.left, py0: r.top + q.y * k - ir.top, k, rt: r.top, rb: r.bottom })); });
+    if (now.length && JSON.stringify(now) !== JSON.stringify(E.math.at(-1))) E.math.push(now);
+  };
   const tick = () => {
     if (E.on && !E.quiet) {
+      if (E.math) E.mathNow();
       const caret = document.querySelector('#play-pdf .pdf-caret, #play-typeset .pdf-caret'), sc = document.querySelector('#play-pdf .pdf-pages');
       const echoes = [...document.querySelectorAll('.pdf-echo:not(.pdf-push, .pdf-erased)')].map((e) => {
         const cs = getComputedStyle(e), r = e.getBoundingClientRect();

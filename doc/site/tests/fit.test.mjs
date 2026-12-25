@@ -142,3 +142,15 @@ test('lines stand where the end glue puts them', () => {
   const [one] = E.reflow([{ n: 40, gap: 0, st: 0 }, { n: 32, gap: 4, st: 4 }, { n: 90, gap: 4, st: 4 }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips: { left: none, right: [0, 20, 0, 0, 0], fill: fil }, first: 0 }).rows;
   assert.deepEqual(one.out.map((q) => q.x), [0, 48], 'a finite stretch takes its share');
 });
+
+// Intuition: TeX never ends a line at a `~`, so where `Section~1` does not fit it hyphenates `Sec-` instead. The echo
+// ended the line after `Section`, 6 px off at the caret until the build landed.
+test('no line ends at a tie', () => {
+  const E = self.satexPdfEdit, g = E.glue('a', 10 / 3), small = Array.from({ length: 5 }, (_, j) => ({ n: 8, ...(j ? g : { gap: 0 }) }));
+  const line = (tie) => [...small, { n: 20, ...g, hy: true, hw: 3 }, { n: 24, gap: 0, st: 0, sh: 0 }, { n: 8, ...g, tie }, { n: 60, ...g }];
+  assert.deepEqual([false, true].map((tie) => E.fit(line(tie), 100, 100, 10000).breaks), [[7], [6]]);
+  assert.deepEqual(E.prose('Section~1 and').map((q) => [q.t, q.gap, !!q.tie]), [['Section', false, false], ['1', true, true], ['and', true, false]]);
+  // greedy too: the word before the tie goes down with the one after it
+  const rows = E.reflow([{ n: 80, gap: 0 }, { n: 15, gap: 3 }, { n: 8, gap: 3, tie: true }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [] }).rows;
+  assert.ok(rows.length >= 1 && !rows.slice(1).some((r) => r.out[0].tie), 'no row starts after a tie');
+});

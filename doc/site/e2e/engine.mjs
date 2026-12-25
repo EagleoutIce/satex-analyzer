@@ -164,7 +164,7 @@ async function typeScenario(p, sc) {
   const insOk = ins.every((s) => s != null) ? ins : null;
   const caretFont = await p.eval(`(() => { const e = document.querySelector('#play-pdf .pdf-caret'); return e && e.getBoundingClientRect().height; })()`);
   if (!await p.eval(`!!self.__e2e`)) throw new Error(`the page lost its e2e hooks (a reload?): ${J(await p.eval(`[location.href, document.readyState, performance.getEntriesByType('navigation')[0]?.type]`))} errors ${J(p.errors.slice(-3))}`);
-  await p.eval(`(() => { const E = self.__e2e; E.frames = []; E.keys = 0; E.keyLog = []; E.marker = ${J(sc.marker ?? null)}; E.word = ${J(w[5])}; E.on = true; })()`);
+  await p.eval(`(() => { const E = self.__e2e; E.frames = []; E.draws = []; E.math = ${J(sc.math ? [] : null)}; E.keys = 0; E.keyLog = []; E.marker = ${J(sc.marker ?? null)}; E.word = ${J(w[5])}; E.on = true; })()`);
   // the text block's right edge: the most common left edge and width of the page's SyncTeX line boxes (a page of
   // short lines has no word there), else its words' right end
   sc.right = await p.eval(`(() => { const ws = satexPdfWords(), img = document.querySelector('#play-pdf .pdf-page[data-page="${w[4]}"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi);
@@ -196,22 +196,21 @@ async function typeScenario(p, sc) {
   }
   const typedAt = Date.now();
   // the live math preview, before the build lands: each glyph drawn into an echo canvas on screen, then the pairs
-  // `sc.math` asks for ([a, b, how]: b a subscript or superscript of a, a stacked over b, b on a row below a) and
+  // `sc.math` asks for ([a, b, how]: b a subscript or superscript of a, a stacked over b, b beside a or on a row below it) and
   // `sc.italic` (letters in a face other than the prose's: math italic)
   if (sc.math) {
     await sleep(120);
-    const gs = await p.eval(`[...document.querySelectorAll('#play-pdf canvas.pdf-echo')].flatMap((c) => { const r = c.getBoundingClientRect(), k = r.width / Math.max(1, c.width);
-      const ir = c.closest('.pdf-page').querySelector('img').getBoundingClientRect(), page = +c.closest('.pdf-page').dataset.page;
-      return (c.__texts ?? []).map((q) => ({ t: q.t, font: q.font, px: parseFloat(/([\\d.]+)px/.exec(q.font)?.[1] ?? '0') * k * (q.sy ?? 1), x: r.left + q.x * k, y: r.top + q.y * k, page, px0: r.left + q.x * k - ir.left, py0: r.top + q.y * k - ir.top })); })`);
-    res.mathGs = gs;
+    // each glyph where the preview last drew it: a build that lands between two keys takes the part it holds off the
+    // echo (`x_1` of a formula typed long before), which is no fault, and a pair is judged in one draw that has both
+    const sets = await p.eval(`(self.__e2e.mathNow(), self.__e2e.math)`), gs = sets.at(-1) ?? [], drawnIn = (...ts) => sets.findLast((q) => ts.every((t) => q.some((g) => g.t === t))) ?? [];
+    res.mathAt = (t) => drawnIn(t).filter((g) => g.t === t).at(-1);
     res.info.mathGlyphs = gs.filter((g) => g.t.length <= 2).map((g) => `${g.t}@${Math.round(g.x)},${Math.round(g.y)}/${g.px.toFixed(1)}`).join(' ');
-    const prose = gs.find((g) => /^[a-z]{3,}$/.test(g.t))?.font.replace(/^[\d.]+px /, '').replace(/^\S+px /, '');
-    const at = (t) => gs.filter((g) => g.t === t).at(-1);
+    const at = res.mathAt, prose = sets.flat().find((g) => /^[a-z]{3,}$/.test(g.t))?.font.replace(/^[\d.]+px /, '').replace(/^\S+px /, '');
     for (const [a, b, how] of sc.math) {
-      const A = at(a), B = at(b);
+      const both = drawnIn(a, b), A = both.filter((g) => g.t === a).at(-1), B = both.filter((g) => g.t === b).at(-1);
       if (!A || !B) { res.fails.push(`math preview: no ${!A ? a : b} drawn (${res.info.mathGlyphs.slice(0, 200)})`); continue; }
       const ok = how === 'sub' ? B.y > A.y + 0.1 * A.px && B.px < 0.8 * A.px : how === 'sup' ? B.y < A.y - 0.2 * A.px && B.px < 0.8 * A.px
-        : how === 'over' ? A.y < B.y - 0.4 * A.px && Math.abs(A.x - B.x) < A.px : B.y > A.y + A.px;
+        : how === 'over' ? A.y < B.y - 0.4 * A.px && Math.abs(A.x - B.x) < A.px : how === 'beside' ? B.x > A.x && Math.abs(A.y - B.y) < 0.1 * A.px : B.y > A.y + A.px;
       if (!ok) res.fails.push(`math preview: ${b} not ${how} ${a}: ${J([A, B].map((g) => [g.t, Math.round(g.x), Math.round(g.y), +g.px.toFixed(1), g.font.slice(0, 40)]))}`);
     }
     // `inked`: glyphs whose ink, as their font draws them, stands inside the echo's row and is as tall as a glyph
@@ -219,8 +218,7 @@ async function typeScenario(p, sc) {
     for (const t of sc.inked ?? []) {
       const g = at(t);
       const ink = g && await p.eval(`(() => { const c = document.createElement('canvas').getContext('2d'); c.font = ${J(g.font)}; const m = c.measureText(${J(g.t)}), px = parseFloat(/([\\d.]+)px/.exec(${J(g.font)})[1]);
-        const cv = [...document.querySelectorAll('#play-pdf canvas.pdf-echo')].find((e) => (e.__texts ?? []).some((q) => q.t === ${J(g.t)})), r = cv.getBoundingClientRect(), k = r.width / Math.max(1, cv.width);
-        return { h: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / px, top: ${g.y} - m.actualBoundingBoxAscent * k, bottom: ${g.y} + m.actualBoundingBoxDescent * k, rt: r.top, rb: r.bottom }; })()`);
+        return { h: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / px, top: ${g.y} - m.actualBoundingBoxAscent * ${g.k}, bottom: ${g.y} + m.actualBoundingBoxDescent * ${g.k}, rt: ${g.rt}, rb: ${g.rb} }; })()`);
       if (!ink) { res.fails.push(`math preview: no ${t} drawn`); continue; }
       if (ink.h < 0.6 || ink.top < ink.rt - 1 || ink.bottom > ink.rb + 1) res.fails.push(`math preview: ${t} inked ${ink.h.toFixed(2)} em at ${ink.top.toFixed(0)}..${ink.bottom.toFixed(0)}, its row ${ink.rt.toFixed(0)}..${ink.rb.toFixed(0)} (${g.font.slice(0, 40)})`);
     }
@@ -253,6 +251,13 @@ async function typeScenario(p, sc) {
     if (ft.past.length) res.fails.push(`echo below the text area: ${J(ft.past)}`);
     if (sc.foot.next && !Object.keys(ft.pages).some((k) => +k > sc.foot.from)) res.fails.push(`no echo row on the page after ${sc.foot.from}: ${J(res.info.echoPages)}`);
   }
+  // what the draws asked of the browser (lib.mjs PRELUDE): the median, the 95th percentile and the most of each
+  const draws = (await p.eval(`self.__e2e.draws`)).slice(1), worst = (k) => { const xs = draws.map((d) => d[k]).sort((a, b) => a - b); return xs.length ? [xs[xs.length >> 1], xs[Math.floor(xs.length * 0.95)], xs.at(-1)] : null; };
+  res.info.drawAsked = Object.fromEntries(['forced', 'reads', 'texts', 'images'].map((k) => [k, worst(k)]));
+  // a key's own draw lays nothing out again and decodes no page image, whatever the load (one may: the pages were just
+  // zoomed or listed anew)
+  const asking = draws.filter((d, i) => d.key !== draws[i - 1]?.key && (d.forced || d.images));
+  if (asking.length > 1) res.fails.push(`${asking.length} keys' draws waited for a layout or a page image's decoding: ${J(asking.slice(0, 3))}`);
   res.info.drawMs = perf.draw; res.info.firstDrawMs = perf.first; res.info.keyFrameMs = perf.frame;
   // builds started while the keys went on: a scenario typing through builds needs them to mean anything
   res.info.buildsWhileTyping = await p.eval(`(satexPdfCaret()?.builds ?? 0) - self.__e2eG`);
@@ -305,7 +310,7 @@ async function typeScenario(p, sc) {
   }
   // the build landed: the words `sc.land` stand where the preview drew them (left edge, baseline within a glyph's descent)
   for (const t of sc.land ?? []) {
-    const g = res.mathGs?.filter((q) => q.t === t).at(-1);
+    const g = res.mathAt?.(t);
     if (!g) continue;
     const at = await p.eval(`(() => { const ws = satexPdfWords(), img = document.querySelector('#play-pdf .pdf-page[data-page="${g.page}"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi);
       return ws.filter((w) => w[0] === ${g.page} && w[5].startsWith(${J(t)})).map((w) => [w[1] * k, w[4] * k, w[5]]).sort((p, q) => Math.hypot(p[0] - ${g.px0}, p[1] - ${g.py0}) - Math.hypot(q[0] - ${g.px0}, q[1] - ${g.py0}))[0] ?? null; })()`);

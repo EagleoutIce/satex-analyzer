@@ -1,7 +1,7 @@
 // Editing in the PDF (pdfedit.ts): fixtures. Moved from views.test.mjs; the runner is tests/run.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { test, load } from './harness.mjs';
+import { test, load, rng } from './harness.mjs';
 
 /** The site's directory: the fixtures' URLs are relative to it. */
 const SITE = new URL('../', import.meta.url);
@@ -424,6 +424,11 @@ test("Typing in the PDF", async () => {
     assert.deepEqual(D('$$|x$$ and $$y$$'), ['$$x$$', 'x']);
     assert.deepEqual(D('p\n\nso\n\\begin{equation}\n a|\n\\end{equation}\nq'), ['\\begin{equation}\n a\n\\end{equation}', '\n a\n']);
     assert.deepEqual(['so \\[ a|', '\\[ a|\\\\ b \\]', 'a $x|$ b', '\\[ a \\] an|d'].map(D), [null, null, null, null]);
+    // the formula in the text a change is in or comes right after: the echo sets it again whole or goes on after it (half
+    // a fraction the build held, `\\frac{a}{}`, was echoed as `b ok` in roman, 18 px off, until the next build)
+    const I = (t) => { const at = t.indexOf('|'), s = t.replace('|', ''), r = E.inlineAt(s, at); return r && s.slice(r.s, r.e); };
+    assert.deepEqual(['of $\\frac{a}{|}$ ok', 'of $\\frac{a}{b}$| ok', 'of \\(x\\) | ok'].map(I), ['$\\frac{a}{}$', '$\\frac{a}{b}$', '\\(x\\)']);
+    assert.deepEqual(['of |$x$', 'of $x$ ok|', '$x$\n\n|new', '\\[ a| \\]'].map(I), [null, null, null, null]);
   }
   // The echo's line breaking (PE.reflow), pure: pieces of width `n` after a space `gap`, rows of the page after.
   {
@@ -494,6 +499,19 @@ test("Typing in the PDF", async () => {
   const held = 'fast.\n\n\n\n\\begin{tikzpicture}\\end{tikzpicture}', caret = held.indexOf('\\begin') - 2;
   assert.deepEqual(E.changed(held, held, caret), [caret, held.length - caret]);
   assert.deepEqual(E.changed('abXcd', 'abYcd', 1), [1, 2], 'the change starts at `by` at the latest');
+  // a key in a book reads the text about its change, never all of it (8 ms a key in 900 kB): compared in blocks and
+  // searched for paragraph breaks between the change and the caret only, both say what letter by letter would
+  const next = rng(7).float, some = (n) => Array.from({ length: n }, () => 'ab \n\n'[Math.floor(next() * 5)]).join(''), long = some(9000);
+  for (let i = 0; i < 400; i++) {
+    const text = i % 2 ? some(30) : long, cut = Math.floor(next() * text.length), now = text.slice(0, cut) + some(Math.floor(next() * 4)) + text.slice(cut + Math.floor(next() * 4));
+    const m = Math.min(text.length, now.length), at = Math.min(now.length, Math.max(0, cut + Math.floor(next() * 12) - 6));
+    let p = 0, q = 0;
+    while (p < m && text[p] === now[p]) p++;
+    while (q < m - p && text.at(-1 - q) === now.at(-1 - q)) q++;
+    assert.deepEqual(E.changed(text, now), [p, q]);
+    const ends = [...now.matchAll(/\n[ \t]*\n/g)].map((x) => x.index + x[0].length);
+    assert.equal(E.crosses(now, [p, q], at), p < (ends.findLast((e) => e <= at) ?? 0) || now.length - q > (ends.find((e) => e > at) ?? now.length), JSON.stringify([now.slice(cut - 20, cut + 20), p, q, at]));
+  }
   const doc = 'one\n\ntwo three\nfour\n\nfive';
   assert.deepEqual(E.paragraph(doc, doc.indexOf('three')), [5, 19]);
   assert.deepEqual(E.paragraph(doc, 1), [0, 3]);
