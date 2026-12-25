@@ -1821,7 +1821,8 @@ def first_view(satex, work, project):
     language server answers of exactly the shipped texts, under the page's settings, with the caches the page starts
     with."""
     kernel, _, flags = KERNELS[0]
-    files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]}
+    # the page's settings too (`satex.yaml`): without it the build stored findings the page's run turns off
+    files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE], "satex.yaml"]}
     def asked():
         at = work / "first-findings"
         shutil.rmtree(at, ignore_errors=True)

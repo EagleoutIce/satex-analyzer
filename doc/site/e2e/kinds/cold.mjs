@@ -11,10 +11,13 @@ export async function cold(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const seen = new Set(), shares = [];
   let h = null, at = 0, still = 0;
-  // since the navigation, as the page counts it
-  // (asked while the navigation replaces the document, a question fails: asked again)
+  // times since the navigation, as the page counts them
+  // asked over and over, never awaited in the page: a promise of the document the navigation replaces never settles
   const when = async (e) => {
-    for (let k = 0; k < 100; k++, await sleep(20)) try { return await p.until(e, sc.limit ?? 600000) ? await p.eval('Math.round(performance.now())') : null; } catch {}
+    for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await sleep(20)) {
+      const t = await p.eval(`(${e}) ? Math.round(performance.now()) : 0`).catch(() => 0);
+      if (t) return t;
+    }
     return null;
   };
   const text = await when(`document.querySelector('#play-source')?.value || document.querySelector('.cm-line')?.textContent`);
@@ -22,7 +25,7 @@ export async function cold(p, sc) {
   if (sc.early) {
     await p.eval(`(document.querySelector('#play-source') ?? document.querySelector('.cm-content')).focus()`);
     await p.drv.type(sc.early, () => 0);
-  } else view = await when(`document.querySelector('#play-list li') && document.querySelector('#typeset-body p.ts')`);
+  } else view = await when(`document.querySelector('#lsp-diagnostics li') && document.querySelector('#typeset-body p.ts')`);
   for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await sleep(200)) {
     h = await p.eval('self.satexHealth?.() ?? null').catch(() => null);
     if (!h) continue;
@@ -52,13 +55,14 @@ export async function cold(p, sc) {
 export async function start(p, sc) {
   const res = { name: sc.name, kind: 'start', fails: [], perf: [], info: {} };
   const rest = `(() => { const h = satexHealth(); return h.shown != null && !h.busy && !h.running && !h.due && !h.pdfBusy; })()`;
-  const marks = () => p.eval(`[...document.querySelectorAll('#play-list li')].map((l) => l.querySelector('.rn').textContent + l.querySelector('.loc').textContent).sort().join()`);
+  const marks = () => p.eval(`[...document.querySelectorAll('#lsp-diagnostics li')].map((l) => l.querySelector('.rn').textContent + l.querySelector('.loc').textContent).sort().join()`);
   await p.block(['*/__satex/compile*']);
   await p.reload();
-  if (!await p.until(`document.querySelectorAll('#play-list li').length > 0`, 60000)) { res.fails.push('no findings'); return res; }
+  if (!await p.until(`document.querySelectorAll('#lsp-diagnostics li').length > 0`, 60000)) { res.fails.push('no findings'); return res; }
   const stored = await p.eval('satexHealth().shown == null'), first = await marks();
   if (!await p.until(rest, 180000)) { res.fails.push('the first run did not end'); return res; }
   Object.assign(res.info, { stored });
+  if (stored && !await p.eval(`!!document.querySelector('#typeset-body p.ts')`)) res.fails.push('the stored typeset text does not show');
   if (stored && first !== await marks()) res.fails.push(`the stored findings (${first}) are not the run's (${await marks()})`);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
   // the background's first build leaves the format and the references the edit's build reads
