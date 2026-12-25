@@ -1032,10 +1032,12 @@ impl<'a> Machine<'a> {
             let began = self.out.facts.occurrences.iter().find(begins).map(|o| o.span);
             self.guard.body = Some(began.map_or(key, |s| (s.file, s.line, 0, 0)));
         }
-        let limit = match (self.limits.line_steps, self.limits.text_line_steps) {
-            _ if self.building_kernel => self.limits.format_line_steps,
-            (line, text) if text > 0 && line > 0 && self.guard.body.is_some_and(|b| b != key) => line.min(text),
-            (line, _) => line,
+        let (name, limit) = match (self.limits.line_steps, self.limits.text_line_steps) {
+            _ if self.building_kernel => ("format_line_steps", self.limits.format_line_steps),
+            (line, text) if (1..line).contains(&text) && self.guard.body.is_some_and(|b| b != key) => {
+                ("text_line_steps", text)
+            }
+            (line, _) => ("line_steps", line),
         };
         let limit = if limit == 0 { 0 } else { (limit >> self.guard.cuts.min(LINE_HALVINGS)).max(1) };
         if limit == 0 || self.budget.is_some() && !self.building_kernel || self.halted {
@@ -1063,7 +1065,7 @@ impl<'a> Machine<'a> {
         }
         if self.building_kernel {
             self.end_kernel();
-            self.limit_reached("format_line_steps", at);
+            self.limit_reached(name, at);
             return true;
         }
         if !behind {
@@ -1075,7 +1077,7 @@ impl<'a> Machine<'a> {
         self.guard_seen.level = level;
         let file = self.out.short_name(at.file).to_string();
         if !behind {
-            self.limit_reached("line_steps", at);
+            self.limit_reached(name, at);
         }
         if level == 1 && !behind {
             self.diagnose(
@@ -1095,7 +1097,7 @@ impl<'a> Machine<'a> {
                 Severity::Unsupported,
                 "budget-exhausted",
                 at,
-                format!("analysis stopped: {file}:{} overran limits.line_steps after its rest was skipped", at.line),
+                format!("analysis stopped: {file}:{} overran limits.{name} after its rest was skipped", at.line),
             );
             return true;
         }

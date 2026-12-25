@@ -5112,10 +5112,13 @@ fn the_build_reruns_only_for_what_it_read() {
     }
     let dir = crate::support::tmp_root().join(format!("satex-build-runs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    // the lines as they are: a document made around them writes an `.aux` of its own
+    let mut cfg = crate::support::config();
+    cfg.load.alone.clear();
     let run = |name: &str, source: &str| {
         let path = dir.join(name);
         std::fs::write(&path, source).unwrap();
-        Machine::analyze(source, Some(&path), &crate::support::config())
+        Machine::analyze(source, Some(&path), &cfg)
     };
     let referenced = run(
         "ref.tex",
@@ -5145,7 +5148,7 @@ fn the_build_reruns_only_for_what_it_read() {
     // run reads the join of what the first two wrote and writes a number it
     // covers: one run fewer, and `\N` is no longer one exact number.
     let source = std::fs::read_to_string(dir.join("count.tex")).unwrap();
-    let mut early = crate::support::config();
+    let mut early = cfg.clone();
     early.limits.build_widen_after = 1;
     let sooner = Machine::analyze(&source, Some(&dir.join("count.tex")), &early);
     assert_eq!(sooner.build_runs, counting.build_runs - 1);
@@ -7351,7 +7354,8 @@ fn a_write_cut_by_a_fatal_stop_writes_nothing() {
 /// the stop TeX may make. The cut sits in a closed group, so the path after it is exact again.
 /// Bug pinned: a fancyqr test cut by `limits.line_steps` raised "Use of \\x doesn't match its
 /// definition" and "Missing number" a hundred times on the next run, and satex reported "TeX's
-/// fatal stop" where pdflatex compiles the file.
+/// fatal stop" where pdflatex compiles the file. The body's own budget cuts the line, and is the one satex names:
+/// it asked to raise `limits.line_steps`, which leaves such a line as it was.
 #[test]
 fn errors_after_a_gap_never_end_the_run_at_the_hundredth() {
     if !installed() {
@@ -7361,9 +7365,11 @@ fn errors_after_a_gap_never_end_the_run_at_the_hundredth() {
                   {\\count1=0 \\loop\\advance\\count1 1 \\ifnum\\count1<1000000 \\repeat}\n\n\
                   \\def\\a{\\undefinedcs\\a x}\\a\n\\undefinedafter\n\\end{document}\n";
     let mut cfg = crate::support::config();
-    cfg.limits.line_steps = 200_000;
+    // the body's budget: `\begin{document}` takes more, and cut there every category would be open
+    cfg.limits.text_line_steps = 200_000;
     let analysis = Machine::analyze(source, None, &cfg);
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "limit-reached"), "the loop line is cut");
+    let limits: Vec<&str> = analysis.limits.iter().map(|l| l.key).collect();
+    assert_eq!(limits, ["text_line_steps"], "the loop line is cut, by the limit to raise");
     let found: Vec<String> =
         satex::linter::lint(&analysis).into_iter().filter_map(|f| f["message"].as_str().map(str::to_string)).collect();
     assert!(found.iter().any(|e| e.contains("undefinedafter")), "the run reads on: {found:?}");
