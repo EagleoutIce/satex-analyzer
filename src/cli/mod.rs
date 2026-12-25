@@ -802,14 +802,14 @@ impl Command {
         matches!(self, Command::Lint { fix: true, .. } | Command::Lint { diff: true, .. })
     }
 
-    /// Whether the command's own output already lists the gaps. `query gaps` prints the records the footer would summarize, so the footer would repeat them and point at the command already running.
-    /// Whether standard output is one document in a language of its own (DOT), which a note
+    /// Whether standard output is one document in a language of its own (DOT, LaTeX), which a note
     /// after it would break: notes go to stderr.
     pub fn writes_document(&self) -> bool {
-        matches!(self, Command::Dependencies)
+        matches!(self, Command::Dependencies | Command::Slice { list: false, out: None, .. })
             || matches!(self, Command::Query { name: Some(n), .. } if n == "feature-model")
     }
 
+    /// Whether the command's own output already lists the gaps. `query gaps` prints the records the footer would summarize, so the footer would repeat them and point at the command already running.
     pub fn reports_gaps(&self) -> bool {
         matches!(self, Command::Query { name: Some(n), request: None, .. } if n == "gaps")
     }

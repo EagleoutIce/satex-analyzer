@@ -507,6 +507,24 @@ fn an_empty_slice_says_why_also_in_json() {
     assert_eq!(stdout.trim(), "[]", "{stdout}");
 }
 
+/// Intuition: a slice is a document, so `satex slice KEY > part.tex` must not hold a note. Bug pinned: the reason a
+/// slice is empty went to stdout in the text format.
+#[test]
+fn an_empty_slice_writes_nothing_to_stdout() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("empty-text");
+    let out = crate::support::satex()
+        .args(["slice", "tab:missing", "-f", "main.tex", "--no-config"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(stderr.contains("`tab:missing` names nothing the run reached"), "{stderr}");
+    assert_eq!(stdout, "");
+}
+
 /// Intuition: a findings file CI uploads must exist, or the run fails. Bug pinned: a missing folder exited 0.
 #[test]
 fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
