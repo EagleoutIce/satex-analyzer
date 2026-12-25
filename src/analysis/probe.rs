@@ -513,8 +513,9 @@ fn recalled(analysis: &Analysis, ask: Ask, sym: Sym, at: State) -> Option<(Said,
     let found = super::answers::find(analysis, ask, sym, at)?;
     let reads = Reads {
         syms: found.syms.iter().map(|s| s.0).collect(),
+        kinds: found.kinds.iter().map(|s| s.0).collect(),
         made: found.made.into_iter().collect(),
-        searched: false,
+        searched: found.searched,
     };
     Some((found.said, Kept { found: (), reads: Some(reads), files: found.files }))
 }
@@ -524,8 +525,10 @@ fn keep<T>(base: &Base, ask: Ask, (sym, at): (Sym, State), said: Said, kept: &Ke
     if let Some(reads) = kept.reads.as_ref().filter(|_| whole(base.cfg)) {
         let syms = reads.syms.iter().map(|s| Sym(*s)).collect();
         let made = reads.made.iter().cloned().collect();
-        let found = super::answers::Found { said, syms, made, files: kept.files.clone() };
-        super::answers::add(base.analysis, ask, (sym, at), found, reads.searched);
+        let kinds = reads.kinds.difference(&reads.syms).map(|s| Sym(*s)).collect();
+        let found =
+            super::answers::Found { said, syms, kinds, made, files: kept.files.clone(), searched: reads.searched };
+        super::answers::add(base.analysis, ask, (sym, at), found);
     }
 }
 
@@ -641,6 +644,9 @@ fn settled(base: &Config) -> &'static Config {
 pub struct Reads {
     /// Names the analysis has.
     syms: crate::fixed::HashSet<u32>,
+    /// Those read by their kind ([`crate::engine::env::Env::kind`]), as each token a definition takes is: whether it is
+    /// `\outer`.
+    kinds: crate::fixed::HashSet<u32>,
     /// Names the probe made up, undefined in the analysis (`\csname`).
     made: std::collections::BTreeSet<String>,
     /// Whether they looked a file up in the installation's index.
@@ -652,11 +658,13 @@ impl Reads {
     fn add(&mut self, analysis: &Analysis, machine: &Machine) {
         self.searched |= machine.searched();
         let known = analysis.interner.len();
-        for i in machine.env.used() {
-            if i < known {
-                self.syms.insert(i as u32);
-            } else if i < machine.out.interner.len() {
-                self.made.insert(machine.out.interner.name(Sym(i as u32)).to_string());
+        for (of, used) in [&mut self.syms, &mut self.kinds].into_iter().zip(machine.env.used()) {
+            for i in used {
+                if i < known {
+                    of.insert(i as u32);
+                } else if i < machine.out.interner.len() {
+                    self.made.insert(machine.out.interner.name(Sym(i as u32)).to_string());
+                }
             }
         }
     }
@@ -664,6 +672,7 @@ impl Reads {
     fn join(&mut self, other: &Reads) {
         self.searched |= other.searched;
         self.syms.extend(&other.syms);
+        self.kinds.extend(&other.kinds);
         self.made.extend(other.made.iter().cloned());
     }
 }
@@ -697,14 +706,22 @@ pub fn carry_ends(old: &Analysis, new: &Analysis) {
     let bindings = [State::End, State::Preamble, State::Start].map(|at| {
         let ((was, codes), (is, now)) = (at.bindings(old)?, at.bindings(new)?);
         let differs = || is.bound_otherwise(was).into_iter().collect::<crate::fixed::HashSet<u32>>();
-        (codes == now).then(|| (differs(), is))
+        (codes == now).then(|| {
+            let differs = differs();
+            let by_kind = |s: &&u32| is.kind(**s).is_none_or(|k| was.kind(**s) != Some(k));
+            let kinds = differs.iter().filter(by_kind).copied().collect::<crate::fixed::HashSet<u32>>();
+            (differs, kinds, is)
+        })
     });
     let rebound = std::cell::RefCell::new(std::collections::BTreeSet::new());
     standing.hand(old, new, |at, reads| {
         // which environments the document's text has tried is no name's to say
-        let Some((differs, env)) = bindings[at.starts()].as_ref().filter(|_| at != State::Inside) else { return false };
+        let Some((differs, kinds, env)) = bindings[at.starts()].as_ref().filter(|_| at != State::Inside) else {
+            return false;
+        };
         let undefined = |name: &String| new.interner.lookup(name).is_none_or(|s| env.peek(s.0).is_none());
-        let stands = reads.is_some_and(|r| differs.is_disjoint(&r.syms) && r.made.iter().all(undefined));
+        let alike = |r: &Reads| differs.is_disjoint(&r.syms) && kinds.is_disjoint(&r.kinds);
+        let stands = reads.is_some_and(|r| alike(r) && r.made.iter().all(undefined));
         if let Some(reads) = reads.filter(|_| !stands && new.settings.verbose >= 2) {
             rebound
                 .borrow_mut()
@@ -2056,5 +2073,25 @@ mod tests {
         assert_eq!(abandonable(Box::new(|| false), || 7), Some(7));
         // the context is the caller's again: an outer run is not abandoned
         assert!(!CONTEXT.with_borrow(|c| c.abandon));
+    }
+
+    /// Intuition: an answer that looked a file up in the installation's index stands while the index does, and so does
+    /// one made of it. Bug pinned: an answer taken from the store no longer said so, and one kept on it outlived the index.
+    #[test]
+    fn an_answer_taken_from_the_store_still_stands_on_the_index() {
+        let dir = std::env::temp_dir().join(format!("satex-recalled-{}", std::process::id()));
+        let mut cfg = Config::default();
+        (cfg.load.format, cfg.texmf.kpsewhich) = (false, false);
+        (cfg.cache.enabled, cfg.cache.answers, cfg.cache.dir) = (true, true, Some(dir.clone()));
+        let analysis = Machine::analyze("\\def\\looks{}\\def\\plain{}", None, &cfg);
+        for (name, searched) in [("looks", true), ("plain", false)] {
+            let sym = analysis.interner.lookup(name).expect("a name of the run");
+            let reads = Some(Reads { syms: [sym.0].into_iter().collect(), searched, ..Default::default() });
+            let kept = Kept { found: (), reads, files: Vec::new() };
+            keep(&Base::of(&analysis, State::End), Ask::Math, (sym, State::End), Said::Math(false), &kept);
+            let (_, back) = recalled(&analysis, Ask::Math, sym, State::End).expect("kept");
+            assert_eq!(back.reads.expect("its names").searched, searched, "\\{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

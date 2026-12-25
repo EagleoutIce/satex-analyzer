@@ -270,13 +270,18 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
     if !installed() {
         return;
     }
-    const NAMES: [&str; 7] = ["caption", "label", "section", "outer", "looks", "signs", "ownname"];
+    const NAMES: [&str; 11] =
+        ["caption", "label", "section", "outer", "looks", "signs", "ownname", "scratched", "restored", "skips", "asks"];
     let dir = crate::support::tmp_root().join("answers-kept");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (main, class, aside) = (dir.join("main.tex"), dir.join("own.cls"), dir.join("aside.tex"));
     let preamble = format!(
         "\\def\\inner#1{{}}\\def\\outer{{\\inner}}\\def\\sign{{\\beta}}\\def\\signs{{\\sign}}\n\\def\\one#1{{}}\\def\\two#1#2{{}}\n\
+         \\def\\scratch{{}}\\def\\scratched{{\\def\\scratch##1{{}}\\scratch}}\n\
+         \\def\\restored{{\\begingroup\\def\\outside##1##2{{}}\\endgroup\\outside}}\\def\\outside#1{{}}\n\
+         \\def\\asks{{\\ifdefined\\maybe\\expandafter\\two\\else\\expandafter\\one\\fi}}\n\
+         \\let\\cond\\relax\\def\\skips{{\\let\\pick\\two\\iftrue\\iffalse\\cond\\else\\let\\pick\\one\\fi\\fi\\pick}}\n\
          \\def\\looks{{\\openin1={} \\ifeof1 \\closein1 \\expandafter\\two\\else\\closein1 \\expandafter\\one\\fi}}\n",
         aside.display().to_string().replace('\\', "/")
     );
@@ -307,17 +312,28 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
     satex::analysis::answers::save(&old, true);
     satex::analysis::answers::forget();
     let other = run(&document("\\def\\unread{x}", "word"), own, false, &kept);
-    assert_eq!(
-        satex::util::work::during("probe", || ask(&other)),
-        (said.clone(), 0),
-        "a new process, another document"
-    );
+    // what each name asked costs, for the message
+    let calls = |on: &Analysis| -> Vec<(&str, u64)> {
+        let one = |n: &'static str| {
+            let ask = || (probe::takes(on, sym(on, n)), probe::needs_math(on, sym(on, n)));
+            (n, satex::util::work::during("probe", ask).1)
+        };
+        NAMES.into_iter().map(one).filter(|(_, n)| *n > 0).collect()
+    };
+    assert_eq!(calls(&other), [], "a new process, another document");
+    assert_eq!(ask(&other), said, "a new process, another document");
     let grown = format!("{own}\\renewcommand\\section[4]{{}}\n");
     // the preamble's change, the class, whether the file is there, and what it changes
-    let cases: [(&str, &str, bool, &[&str]); 6] = [
+    let cases: [(&str, &str, bool, &[&str]); 10] = [
         ("\\renewcommand\\caption[3]{}\n", own, false, &["caption"]),
         ("\\def\\inner#1#2{}\n", own, false, &["outer"]),
         ("\\def\\sign{b}\n", own, false, &["signs"]),
+        // what a call writes before it reads it is no matter of what it was, unless a group's end brings that back
+        ("\\def\\scratch#1#2#3{}\n", own, false, &[]),
+        ("\\def\\outside#1#2#3{}\n", own, false, &["restored"]),
+        // skipped text sees of a name only whether it opens a conditional
+        ("\\let\\cond\\iftrue\n", own, false, &["skips"]),
+        ("\\def\\maybe{}\n", own, false, &["asks"]),
         ("", own, true, &["looks"]),
         ("", &grown, false, &["section"]),
         ("", &own.replace("[1]", "[2]"), false, &["ownname"]),
@@ -327,7 +343,11 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
         let text = document(more, "word");
         let fresh = ask(&run(&text, of, there, &alone));
         satex::analysis::answers::forget();
-        let found = ask(&run(&text, of, there, &kept));
+        let again = run(&text, of, there, &kept);
+        if changed.is_empty() {
+            wrong.extend(calls(&again).iter().map(|c| format!("nothing a call reads changed: {c:?}")));
+        }
+        let found = ask(&again);
         if found != fresh {
             wrong.push(format!("{changed:?}: {found:?}, a run that knows nothing {fresh:?}"));
         }
@@ -379,4 +399,97 @@ fn stores_joined_keep_what_each_answer_read() {
     let said: Vec<_> = texts.iter().map(|t| ask(t, true).0).collect();
     let again: Vec<_> = texts.iter().map(|t| ask(t, false)).collect();
     assert_eq!(again, said.into_iter().map(|s| (s, 0)).collect::<Vec<_>>());
+}
+
+/// Intuition: an answer is one engine's, under the settings its call ran with. Bug it guards against: a store read under
+/// LuaTeX, or with the shell open, that says what a pdfTeX run without it found.
+#[test]
+fn answers_are_of_one_engine_and_its_settings() {
+    use satex::project::config::{Engine, ShellEscape};
+    if !installed() {
+        return;
+    }
+    const NAMES: [&str; 2] = ["ofengine", "ofshell"];
+    const TEXT: &str = "\\documentclass{article}\n\\ifx\\pdfshellescape\\nosuch\\chardef\\pdfshellescape=0 \\fi\n\
+        \\def\\one#1{}\\def\\two#1#2{}\n\
+        \\def\\ofengine{\\ifx\\directlua\\nosuch\\expandafter\\one\\else\\expandafter\\two\\fi}\n\
+        \\def\\ofshell{\\ifnum\\pdfshellescape=1 \\expandafter\\two\\else\\expandafter\\one\\fi}\n\
+        \\begin{document}\nword\n\\end{document}\n";
+    let ask = |engine: Engine, shell: ShellEscape, kept: bool| {
+        let mut cfg = crate::support::config();
+        (cfg.engine, cfg.shell_escape, cfg.cache.answers) = (Some(engine), Some(shell), kept);
+        satex::analysis::answers::forget();
+        let run = Machine::analyze(TEXT, None, &cfg);
+        let said = NAMES.map(|n| probe::takes(&run, sym(&run, n)).map(|p| p.spec.items.len()));
+        satex::analysis::answers::save(&run, true);
+        said
+    };
+    for (engine, shell, takes) in [
+        (Engine::PdfTeX, ShellEscape::None, [1, 1]),
+        (Engine::PdfTeX, ShellEscape::Full, [1, 2]),
+        (Engine::LuaTeX, ShellEscape::None, [2, 1]),
+    ] {
+        let takes = takes.map(Some);
+        assert_eq!(ask(engine, shell, false), takes, "{engine:?}, {shell:?}: a run that knows nothing");
+        // the first asks and keeps, the second finds what it kept
+        assert_eq!([(); 2].map(|()| ask(engine, shell, true)), [takes; 2], "{engine:?}, {shell:?}");
+    }
+}
+
+/// Intuition: a read of what the trial itself wrote says nothing of the state it began in, but a group's end, another path
+/// and a join bring that state back. Bug pinned: every write counted as a read, so an answer stood on each scratch macro
+/// its call set, and another document or the first formula asked nearly all anew.
+#[test]
+fn a_name_is_read_only_where_the_trial_did_not_write_it() {
+    use satex::engine::env::{Binding, Env, GroupKind};
+    use satex::engine::tex::Meaning;
+    let x = Sym(3);
+    let bind = || Binding::builtin(Meaning::Unknown);
+    let noted = |env: &mut Env| {
+        env.note_own();
+        env.touched.track(Vec::new(), 1, 0);
+        env.kind_touched.track(Vec::new(), 1, 0);
+    };
+    let began = || {
+        let mut env = Env::with_capacity(8);
+        env.set(x, bind(), true);
+        noted(&mut env);
+        env
+    };
+    let read = |env: &Env| {
+        env.get(x);
+        env.is_outer(x);
+        env.used().iter().any(|of| !of.is_empty())
+    };
+    let group = |env: &mut Env| env.push_group(GroupKind::SemiSimple, Default::default());
+    let end = |env: &mut Env| _ = env.pop_group(&mut Default::default());
+    assert!(read(&began()), "read as it was");
+    let mut env = began();
+    env.set(x, bind(), false);
+    assert!(env.used().iter().all(Vec::is_empty), "a write is no read");
+    let mut copy = env.clone();
+    noted(&mut copy);
+    assert!(!read(&copy), "its own, in a copy that goes on from it too");
+    group(&mut env);
+    env.set(x, bind(), false);
+    end(&mut env);
+    assert!(!read(&env), "the group's end brings its own back");
+    let mut env = began();
+    group(&mut env);
+    env.set(x, bind(), false);
+    end(&mut env);
+    assert!(read(&env), "the group's end brings back what was there before");
+    let mut env = began();
+    group(&mut env);
+    env.set(x, bind(), true);
+    end(&mut env);
+    assert!(!read(&env), "a global write outlasts the group");
+    let mut env = began();
+    let fork = env.fork();
+    env.set(x, bind(), true);
+    env.rewind(&fork);
+    assert!(read(&env), "the other path did not write it");
+    let mut env = began();
+    env.set_value(x, satex::engine::value::Value::Unknown, false);
+    assert!(read(&env), "a value's write keeps the meaning");
 }

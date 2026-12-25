@@ -1695,7 +1695,7 @@ impl super::Analysis {
 
     /// What each of `syms` is bound to in `env`, as [`crate::engine::env::same_slot`] compares it: names and files
     /// written out, a place in the project's text as a mark.
-    pub(crate) fn binding_prints(&self, env: &crate::engine::env::Env, syms: &[Sym]) -> Vec<u64> {
+    pub(crate) fn binding_prints(&self, env: &crate::engine::env::Env, syms: &[(Sym, bool)]) -> Vec<u64> {
         let named = || {
             let roots = self.answer_roots();
             let name = |(i, f): (usize, &super::FileInfo)| match i as FileId == self.main_file {
@@ -1707,15 +1707,20 @@ impl super::Analysis {
         let (files, own): &(Vec<Rc<str>>, Vec<bool>) = self.sandboxes.asks.files.get_or_init(named);
         let mode =
             Mode::Hash { names: self.interner.names(), files: files.clone(), own: own.clone(), seen: Vec::new() };
-        let print = |sym: &Sym| {
+        let print = |(sym, kind): &(Sym, bool)| {
             let alias = env.aliases.get(sym).map(|a| self.interner.name(*a));
-            Self::slot_print(env.peek(sym.0), alias)
+            Self::slot_print(env.peek(sym.0), alias, *kind)
         };
         codec::with(mode, || syms.iter().map(print).collect()).0
     }
 
-    fn slot_print(binding: Option<&Binding>, alias: Option<&str>) -> u64 {
+    /// With `kind`, of what a read of its kind alone sees, if that is one thing.
+    fn slot_print(binding: Option<&Binding>, alias: Option<&str>, kind: bool) -> u64 {
         let mut hash = Digest::new();
+        if let Some(kind) = crate::engine::env::kind_of(binding).filter(|_| kind) {
+            hash.put(&kind);
+            return hash.0;
+        }
         hash.word(binding_digest(binding, alias, MEANING | VALUE));
         hash.put(&binding.is_none_or(|b| b.certain));
         hash.put(&binding.and_then(|b| b.may.as_deref()));
@@ -1723,8 +1728,8 @@ impl super::Analysis {
     }
 
     /// What a name nothing bound says.
-    pub(crate) fn unbound_print(&self) -> u64 {
-        Self::slot_print(None, None)
+    pub(crate) fn unbound_print(&self, kind: bool) -> u64 {
+        Self::slot_print(None, None, kind)
     }
 
     /// Whose answers this run may take: a run's of the same engine and settings. `None` where nothing is cached.

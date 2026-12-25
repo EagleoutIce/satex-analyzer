@@ -1939,11 +1939,8 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
     let op = match op {
         PdfOp::Extension if m.scan_keyword("literal") => PdfOp::Literal,
         PdfOp::Extension if m.scan_keyword("obj") => PdfOp::Object,
-        // LuaTeX's "PDF variables": a name, then a value of its kind.
         // Others read what follows by their own syntax, which the run leaves in the input as before.
-        PdfOp::Variable => {
-            return m.assign_pdf_variable();
-        }
+        PdfOp::Variable => return m.expand_pdf_variable(span),
         PdfOp::Extension => {
             use crate::engine::builtins::Syntax as S;
             // `\pdfextension ⟨name⟩` is pdfTeX's `\pdf⟨name⟩`, syntax and all.
@@ -2012,7 +2009,11 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             }
             "object"
         }
-        PdfOp::Special | PdfOp::Extension | PdfOp::Variable => "special",
+        PdfOp::Special | PdfOp::Extension | PdfOp::Variable => {
+            // Every engine looks for the keyword, so the text may stand behind a file's end.
+            m.scan_keyword("shipout");
+            "special"
+        }
     };
     let payload = m.read_general_text();
     record_pdf(m, &payload, detail, span);

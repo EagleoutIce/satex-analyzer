@@ -46,6 +46,8 @@ struct Answer {
     said: Said,
 }
 
+type Bound = (u32, bool, u64);
+
 /// Answers of a question kept: one more, of names bound yet otherwise, puts the oldest out.
 const KEPT: usize = 4;
 
@@ -53,8 +55,8 @@ const KEPT: usize = 4;
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Store {
     names: Vec<String>,
-    /// A name, by its place, and the digest of what it was bound to.
-    bound: Vec<(u32, u64)>,
+    /// A name, by its place, whether only its kind was read, and the digest of what it was bound to, or of that kind.
+    bound: Vec<Bound>,
     /// The newest answer last.
     answers: Vec<(Key, Vec<Answer>)>,
     #[serde(skip)]
@@ -70,7 +72,7 @@ pub(crate) struct Store {
 #[derive(Default)]
 struct Places {
     names: HashMap<String, u32>,
-    bound: HashMap<(u32, u64), u32>,
+    bound: HashMap<Bound, u32>,
     answers: HashMap<Key, usize>,
 }
 
@@ -102,8 +104,8 @@ impl Store {
         }
     }
 
-    fn bound(&mut self, name: u32, print: u64) -> u32 {
-        place(&mut self.bound, &mut self.at.bound, (name, print))
+    fn bound(&mut self, bound: Bound) -> u32 {
+        place(&mut self.bound, &mut self.at.bound, bound)
     }
 
     /// Adds `answer`, whose reads are in order; the newest puts the oldest out where there are [`KEPT`].
@@ -133,11 +135,11 @@ impl Store {
             for answer in answers {
                 let mut answer = answer.clone();
                 for r in &mut answer.reads {
-                    let (name, print) = other.bound[*r as usize];
+                    let (name, kind, print) = other.bound[*r as usize];
                     let had = bound[*r as usize];
                     let here = had.unwrap_or_else(|| {
                         let name = name_at(self, name);
-                        self.bound(name, print)
+                        self.bound((name, kind, print))
                     });
                     // `r` is still its place there
                     bound[*r as usize] = Some(here);
@@ -164,7 +166,7 @@ static STORES: Mutex<Option<HashMap<u64, Store>>> = Mutex::new(None);
 
 /// Of one state of a run: its [`world`], the digests of what names are bound to, and which of [`Store::bound`] hold,
 /// each with its name here, if it has one.
-type Seen = (std::sync::OnceLock<u64>, Mutex<HashMap<Sym, u64>>, Mutex<HashMap<u32, Option<Option<Sym>>>>);
+type Seen = (std::sync::OnceLock<u64>, Mutex<HashMap<(Sym, bool), u64>>, Mutex<HashMap<u32, Option<Option<Sym>>>>);
 
 /// What a run asks its answers by, made once a run.
 #[derive(Default)]
@@ -179,10 +181,10 @@ pub(crate) struct Asks {
     missed: Mutex<HashMap<(Asked, Sym, State), usize>>,
 }
 
-/// The digests of what `syms` are bound to at `at`.
-fn prints(analysis: &Analysis, at: State, syms: &[Sym]) -> Option<Vec<u64>> {
+/// The digests of what `syms` are bound to at `at`, or of its kind alone.
+fn prints(analysis: &Analysis, at: State, syms: &[(Sym, bool)]) -> Option<Vec<u64>> {
     let mut known = crate::util::lock(&analysis.sandboxes.asks.states[at.starts()].1);
-    let new: Vec<Sym> = syms.iter().copied().filter(|s| !known.contains_key(s)).collect();
+    let new: Vec<(Sym, bool)> = syms.iter().copied().filter(|s| !known.contains_key(s)).collect();
     if !new.is_empty() {
         let found = analysis.binding_prints(at.bindings(analysis)?.0, &new);
         known.extend(new.into_iter().zip(found));
@@ -223,8 +225,12 @@ fn within(analysis: &Analysis, at: State) -> Option<&str> {
 pub(crate) struct Found {
     pub(crate) said: Said,
     pub(crate) syms: Vec<Sym>,
+    /// Those read by their kind alone.
+    pub(crate) kinds: Vec<Sym>,
     pub(crate) made: Vec<String>,
     pub(crate) files: Vec<Read>,
+    /// Whether its runs looked files up in the installation's index.
+    pub(crate) searched: bool,
 }
 
 /// The answer to `asked` of `sym` at `at` where all it read is as it was.
@@ -253,10 +259,14 @@ pub(crate) fn find(analysis: &Analysis, asked: Asked, sym: Sym, at: State) -> Op
             return None;
         };
         let held = crate::util::lock(&analysis.sandboxes.asks.states[at.starts()].2);
-        let syms = answer.reads.iter().filter_map(|r| held[r].flatten()).collect();
+        let (mut syms, mut kinds) = (Vec::new(), Vec::new());
+        for r in &answer.reads {
+            let of = if store.bound[*r as usize].1 { &mut kinds } else { &mut syms };
+            of.extend(held[r].flatten());
+        }
         let unnamed = answer.reads.iter().filter(|r| held[r] == Some(None));
         let made = unnamed.map(|r| store.names[store.bound[*r as usize].0 as usize].clone()).collect();
-        Some(Found { said: answer.said.clone(), syms, made, files })
+        Some(Found { said: answer.said.clone(), syms, kinds, made, files, searched: answer.index.is_some() })
     });
     found.flatten()
 }
@@ -269,41 +279,34 @@ fn hold(analysis: &Analysis, at: State, store: &Store, reads: &[u32]) -> bool {
         let of = |r: &u32| (*r, analysis.interner.lookup(&store.names[store.bound[*r as usize].0 as usize]));
         reads.iter().filter(|r| !held.contains_key(r)).map(of).collect()
     };
-    let syms: Vec<Sym> = new.iter().filter_map(|(_, sym)| *sym).collect();
+    let syms: Vec<(Sym, bool)> =
+        new.iter().filter_map(|(r, sym)| Some(((*sym)?, store.bound[*r as usize].1))).collect();
     let Some(prints) = prints(analysis, at, &syms) else { return false };
     let mut prints = prints.into_iter();
     let mut held = crate::util::lock(&state.2);
     for (r, sym) in new {
-        let is = if sym.is_some() { prints.next() } else { Some(analysis.unbound_print()) };
-        held.insert(r, (is == Some(store.bound[r as usize].1)).then_some(sym));
+        let is = if sym.is_some() { prints.next() } else { Some(analysis.unbound_print(store.bound[r as usize].1)) };
+        held.insert(r, (is == Some(store.bound[r as usize].2)).then_some(sym));
     }
     reads.iter().all(|r| held[r].is_some())
 }
 
-/// Keeps what was `said` of `sym`, asked at `at`, for the runs to come. `searched`: its runs looked files up in the
-/// installation's index.
-pub(crate) fn add(analysis: &Analysis, asked: Asked, (sym, at): (Sym, State), found: Found, searched: bool) {
-    use crate::engine::builtins::{Convert, Primitive, TextOf};
-    let Some((env, _)) = at.bindings(analysis) else { return };
-    // the document's name and the clock are no binding
-    let ambient = |sym: &Sym| {
-        matches!(
-            env.peek(sym.0).and_then(|b| b.meaning.prim()),
-            Some(Primitive::Text(TextOf::JobName) | Primitive::Convert(Convert::CreationDate))
-        )
-    };
-    if at == State::Inside || found.syms.iter().any(ambient) {
+/// Keeps what was `said` of `sym`, asked at `at`, for the runs to come.
+pub(crate) fn add(analysis: &Analysis, asked: Asked, (sym, at): (Sym, State), found: Found) {
+    if at == State::Inside {
         return;
     }
-    let (Some(said), Some(world)) = (prints(analysis, at, &found.syms), world(analysis, at)) else { return };
-    let names = found.syms.iter().map(|s| analysis.interner.name(*s)).zip(said);
-    let unbound = found.made.iter().map(|n| (n.as_str(), analysis.unbound_print()));
+    let whole = found.syms.iter().map(|s| (*s, false));
+    let syms: Vec<(Sym, bool)> = whole.chain(found.kinds.iter().map(|s| (*s, true))).collect();
+    let (Some(said), Some(world)) = (prints(analysis, at, &syms), world(analysis, at)) else { return };
+    let names = syms.iter().map(|(s, kind)| (analysis.interner.name(*s), *kind)).zip(said);
+    let unbound = found.made.iter().map(|n| ((n.as_str(), false), analysis.unbound_print(false)));
     let files = found.files.into_iter().map(|r| analysis.answers_file(r, true)).collect();
-    let index = searched.then(|| analysis.answers_index());
+    let index = found.searched.then(|| analysis.answers_index());
     let _ = with(analysis, |store| {
-        let bind = |(name, print)| {
+        let bind = |((name, kind), print)| {
             let name = store.name(name);
-            store.bound(name, print)
+            store.bound((name, kind, print))
         };
         let mut reads: Vec<u32> = names.chain(unbound).map(bind).collect();
         reads.sort_unstable();

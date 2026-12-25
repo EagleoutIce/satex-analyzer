@@ -1512,6 +1512,8 @@ pub(crate) enum Frame {
         #[serde(with = "crate::fixed::shared")]
         eof: Rc<[Token]>,
         pos: usize,
+        /// LuaTeX's `\scantextokens`: its end is no end of a file, and reads no `\everyeof`.
+        text: bool,
     },
     /// Tokens a lookahead read and gave back, newest last. It lives on the input stack so a file
     /// opened after the lookahead is still read before them, as TeX inserts it.
@@ -2672,9 +2674,6 @@ pub(crate) struct Scratch {
     /// The `\Uskewed` now run is its list's second fraction ("Ambiguous").
     #[serde(skip)]
     pub(crate) ambiguous: bool,
-    /// The variable [`Machine::read_level`] read behind `\pdfvariable`, for the read of its value.
-    #[serde(skip)]
-    pub(crate) pdf_variable: Option<(crate::engine::tex::RegKind, Sym)>,
     /// Each TFM font found this run, by name, with its path: a font is looked up per character
     /// set, and each lookup asks the file system.
     pub(crate) tfm: HashMap<String, Option<FoundFont>>,
@@ -4995,11 +4994,16 @@ impl Pattern {
             && (!self.digits || name[p.len()..name.len() - s.len()].chars().all(|c| c.is_ascii_digit()))
     }
 
+    /// Whether this fits every name `other` fits.
+    fn spells(&self, other: &Pattern) -> bool {
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        let rest = other.prefix.strip_prefix(self.prefix.as_str()).zip(other.suffix.strip_suffix(self.suffix.as_str()));
+        rest.is_some_and(|(p, s)| !self.digits || other.digits && digits(p) && digits(s))
+    }
+
     /// Every name `other` fits, this fits, with its meanings among these.
     fn covers(&self, other: &Pattern) -> bool {
-        other.prefix.starts_with(self.prefix.as_str())
-            && other.suffix.ends_with(self.suffix.as_str())
-            && (!self.digits || other.digits)
+        self.spells(other)
             && match (self.may(), other.may()) {
                 (None, _) => true,
                 (Some(_), None) => false,
@@ -5071,6 +5075,7 @@ impl Wild {
             // What every pattern shares still covers every one of them.
             let mut all = self.0[0].clone();
             for q in &self.0[1..] {
+                let old = all.clone();
                 let p = &mut all.prefix;
                 p.truncate(
                     p.chars().zip(q.prefix.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum(),
@@ -5084,7 +5089,8 @@ impl Wild {
                     .map(|(a, _)| a.len_utf8())
                     .sum();
                 all.suffix = s[s.len() - keep..].to_string();
-                all.digits &= q.digits;
+                all.digits = true;
+                all.digits = all.spells(&old) && all.spells(q);
                 all.meanings = join_may(all.may(), q.may(), limit);
                 all.real |= q.real;
             }
@@ -5095,13 +5101,7 @@ impl Wild {
     /// Whether `other` holds a family of names none of these spells: its
     /// meanings aside, which a join adds to the family's.
     pub(crate) fn lacks(&self, other: &Wild) -> bool {
-        other.0.iter().any(|p| {
-            !self.0.iter().any(|q| {
-                p.prefix.starts_with(q.prefix.as_str())
-                    && p.suffix.ends_with(q.suffix.as_str())
-                    && (!q.digits || p.digits)
-            })
-        })
+        other.0.iter().any(|p| !self.0.iter().any(|q| q.spells(p)))
     }
 
     pub(crate) fn union(&mut self, other: &Wild, limit: usize) {
@@ -7856,6 +7856,27 @@ mod wild_tests {
         let last = meanings[..LIMIT].iter().map(&mut add).last().flatten();
         assert_eq!(last.as_deref(), Some(&meanings[..LIMIT]));
         assert_eq!(add(&meanings[LIMIT]), None);
+    }
+
+    /// No family added is lost, whichever came first: `a⟨digits⟩` spells no `ab1`. Past the bound on families, one
+    /// covers them all.
+    #[test]
+    fn a_family_of_numbered_names_covers_only_numbers() {
+        let family = |names: &[(&str, &str, bool)]| {
+            let mut wild = Wild::default();
+            names.iter().for_each(|(p, s, digits)| wild.add(p.to_string(), s.to_string(), *digits, None, 8));
+            wild
+        };
+        for names in [[("a", "", true), ("ab", "", true)], [("", "a", true), ("", "ba", true)]] {
+            let both = family(&names);
+            assert!(names.iter().all(|(p, s, _)| both.matches(&format!("{p}1{s}"))), "{names:?}");
+            assert!(family(&names[..1]).lacks(&family(&names[1..])), "{names:?}");
+        }
+        // The rest is a number: covered.
+        assert!(!family(&[("a", "", true)]).lacks(&family(&[("a1", "2", true)])));
+        let many: Vec<String> = (0..=Wild::MAX).map(|i| format!("a{}@", "b".repeat(i))).collect();
+        let all = family(&many.iter().map(|p| (p.as_str(), "", true)).collect::<Vec<_>>());
+        assert!(many.iter().all(|p| all.matches(&format!("{p}1"))));
     }
 }
 

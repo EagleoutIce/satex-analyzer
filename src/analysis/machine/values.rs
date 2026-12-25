@@ -30,11 +30,6 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// One line as the engine reads it from a file: `\endlinechar` appended, the line starting in state N.
-    pub fn tokenize_line_at(&mut self, text: &str, at: Span) -> Vec<Token> {
-        self.tokenize_line(text, at, false)
-    }
-
     /// One string Lua printed, read as LuaTeX's `textoken.w` reads it. `tex.print` (`line`) makes it a line of its own,
     /// without `\endlinechar` where it is the `last` the chunk prints (LuaTeX manual, "print"). `tex.sprint` goes on in
     /// `state`, the line's so far, and starts none.
@@ -52,7 +47,8 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// [`Machine::tokenize_line_at`]; `columns`: `at` is the line's start in a file, each token stands at its column.
+    /// One line as the engine reads it from a file: `\endlinechar` appended, the line starting in state N.
+    /// `columns`: `at` is the line's start in a file, each token stands at its column.
     pub fn tokenize_line(&mut self, text: &str, at: Span, columns: bool) -> Vec<Token> {
         let text = format!("{text}\n");
         let mut mouth = Mouth::new(&text, 0);

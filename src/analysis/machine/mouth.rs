@@ -498,7 +498,8 @@ impl<'a> Machine<'a> {
                         return None;
                     }
                 }
-                Some(Frame::Pseudo { mouth, at, eof, pos }) => {
+                Some(Frame::Pseudo { mouth, at, eof, pos, text }) => {
+                    let text = *text;
                     let mut load = false;
                     let mouth = Rc::make_mut(mouth);
                     let next = match mouth.next_with(catcodes, &mut out.interner, *end_line) {
@@ -508,7 +509,7 @@ impl<'a> Machine<'a> {
                             (mouth.digit.take(), mouth.number.take()),
                         )),
                         None => {
-                            load = *pos == 0 && eof.is_empty() && !mouth.ending();
+                            load = !text && *pos == 0 && eof.is_empty() && !mouth.ending();
                             eof.get(*pos).copied().inspect(|_| *pos += 1).map(|t| (t, None, (None, None)))
                         }
                     };
@@ -532,7 +533,7 @@ impl<'a> Machine<'a> {
                         }
                     }
                     // A pseudo file ends like a file.
-                    if !across_files && self.scanner != Scanner::Normal {
+                    if !text && !across_files && self.scanner != Scanner::Normal {
                         if self.file_ended_while_scanning(None) {
                             continue;
                         }
@@ -1323,14 +1324,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    pub(crate) fn push_pseudo(&mut self, mut mouth: Box<Mouth>, at: Span, eof: Rc<[Token]>) {
+    pub(crate) fn push_pseudo(&mut self, mut mouth: Box<Mouth>, at: Span, eof: Rc<[Token]>, text: bool) {
         self.end_used_up_lists();
         // A pseudo file reads its first line right away, so a pending
         // `\endinput` removes that line and the pseudo file is empty (etex.ch § 362).
         if self.take_pending_eof() {
             mouth.inherit_eof(true);
         }
-        self.input.push(Frame::Pseudo { mouth: Rc::from(mouth), at, eof, pos: 0 });
+        self.input.push(Frame::Pseudo { mouth: Rc::from(mouth), at, eof, pos: 0, text });
     }
 
     pub(crate) fn bump_expanding(&mut self, sym: Sym, delta: i32) {

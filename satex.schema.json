@@ -254,7 +254,7 @@
           "x-affects": [
             "speed"
           ],
-          "x-example": "off: each run calls the commands on trial again before completion knows their arguments"
+          "x-example": "on: completion knows the arguments of a command an earlier run called on trial without calling it again"
         },
         "background": {
           "default": "ask",

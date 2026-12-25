@@ -53,6 +53,7 @@ impl<'a> Machine<'a> {
     /// those it noted before.
     pub(crate) fn note_reads(&mut self) {
         let read = self.env.use_times();
+        self.env.note_own();
         self.env.touched.track(read, 1, self.out.steps);
         self.env.kind_touched.track(Vec::new(), 1, self.out.steps);
     }

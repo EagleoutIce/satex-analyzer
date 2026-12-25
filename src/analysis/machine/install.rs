@@ -583,7 +583,10 @@ impl<'a> Machine<'a> {
                 seen.insert(def.name, def.span);
             }
             self.out.kernel_sites = seen.clone().into();
-            seen.into_iter().map(|(sym, span)| (sym.0, span.file, span.line, span.col)).collect()
+            // By name: a map's order follows the order of the definitions, which is no part of the kernel.
+            let mut sites: Vec<_> = seen.into_iter().map(|(sym, at)| (sym.0, at.file, at.line, at.col)).collect();
+            sites.sort_unstable();
+            sites
         };
         let definers = {
             let files = &self.out.files;

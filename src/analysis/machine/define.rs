@@ -163,9 +163,9 @@ impl<'a> Machine<'a> {
                     p.is_parameter() || p == Primitive::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)
                 })
             };
-            if let Some(old) = self.env.slot_kind(name)
+            if home(self)
+                && let Some(old) = self.env.slot(name)
                 && !matches!(old.value, crate::engine::value::Value::Unknown)
-                && home(self)
             {
                 binding.value = old.value.clone();
             }
