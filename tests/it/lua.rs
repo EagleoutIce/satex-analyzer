@@ -1026,3 +1026,31 @@ fn a_package_with_blank_lines_in_its_lua_leaves_the_run_whole() {
     let errors: Vec<_> = lints.iter().filter(|r| r["severity"] == "error").map(|r| &r["code"]).collect();
     assert_eq!(errors, ["undefined-control-sequence"], "{lints:?}");
 }
+
+/// Intuition: a package's command around `\\directlua` hands the document's own Lua on, so its errors are the document's
+/// (`lualatex`: `[\\directlua]:1: unexpected symbol near '='.`, `[\\directlua]:1: boom`). Bug class pinned: whose Lua it
+/// is was read off the file `\\directlua` stands in, so errors in `luacode*` and `\\luaexec` were silent.
+#[test]
+fn an_error_in_the_documents_lua_is_reported_through_a_packages_command() {
+    if !crate::support::installed() {
+        return;
+    }
+    let errors = |body: &str| -> Vec<(u32, String)> {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{luacode}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
+        let found = satex::linter::lint(&satex::analysis::machine::Machine::analyze(&source, None, &cfg));
+        let raised = found.iter().filter(|r| r["code"] == "raised-error");
+        raised.map(|r| (r["line"].as_u64().unwrap() as u32, r["message"].as_str().unwrap().to_string())).collect()
+    };
+    for (body, line, want) in [
+        ("\\luaexec{x = = 1}", 4, "unexpected symbol near '='"),
+        ("\\begin{luacode*}\nerror(\"boom\")\n\\end{luacode*}", 5, "boom"),
+    ] {
+        let got = errors(body);
+        assert!(got.len() == 1 && got[0].1.contains(want), "{body}: {got:?}");
+        assert!((line..=line + 1).contains(&got[0].0), "{body}: {got:?}");
+    }
+    assert_eq!(errors("\\luaexec{x = 1}"), []);
+}

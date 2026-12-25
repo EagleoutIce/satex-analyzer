@@ -919,6 +919,7 @@ fn enter(
     work: impl Fn(&State) -> R<()>,
 ) -> Option<Printed> {
     let starts = m.lua.depth < m.cfg.lua.depth && m.cfg.lua.run;
+    let written = m.lua.written.take();
     let lua = state(m)?;
     let outer = m.lua.depth == 0;
     let (failed_before, failed_writes_before) = {
@@ -1143,15 +1144,21 @@ fn enter(
         if failed && m.cfg.verbose >= 3 {
             crate::util::progress::note!("satex: Lua at {}:{} stopped: {trace}", m.out.file_name(span.file), span.line);
         }
-        // Lua's own error in a chunk the document wrote: LuaTeX stops with the same text.
+        // Lua's own error in a chunk the document wrote, or a package around its text (`\luaexec`): LuaTeX stops
+        // with the same text. A library's own Lua is assumed to run, so an error of a mixed chunk counts where it
+        // is one of syntax.
         if cut.is_none()
             && !spoiled
-            && m.own_file(span.file)
+            && let Some(at) = match written {
+                _ if m.own_file(span.file) => Some(span),
+                Some((at, whole)) if whole || trace.starts_with("syntax error: ") => Some(at),
+                _ => None,
+            }
             && let What::Chunk(code) = &what
             && !code.chars().any(crate::engine::tex::is_unknown_char)
             && let Some(error) = own_error(&trace)
         {
-            m.tex_error(&error, span);
+            m.tex_error(&error, at);
         }
         // A chunk Lua cannot parse ran nothing.
         if cut.is_none()

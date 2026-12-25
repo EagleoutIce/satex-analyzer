@@ -32,6 +32,9 @@ pub struct Lua {
     pub(super) state: Option<mlua::Lua>,
     /// The runs in progress.
     pub(super) depth: usize,
+    /// Where the document wrote text of the chunk about to run, and whether it wrote all of it.
+    #[serde(skip)]
+    pub(super) written: Option<(Span, bool)>,
     /// The `lua.bytecode` registers of the format the job started from ([`run::dump`]).
     pub dumped: Rc<Vec<(i64, Vec<u8>)>>,
 }
@@ -77,6 +80,10 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 m.unread_uncounted(Token::new(Tok::Chr('{', Catcode::Begin), span));
             }
             let code = run::general_text(m, true);
+            let text: Vec<Span> =
+                code.iter().filter(|t| !matches!(t.tok, Tok::Chr(c, _) if c.is_whitespace())).map(|t| t.span).collect();
+            let of_document = text.iter().copied().find(|s| m.own_file(s.file));
+            let whole = text.iter().all(|s| m.own_file(s.file));
             let code = crate::engine::tex::lua_string(&without_par(m, &code), &m.out.interner);
             let late = op == LuaOp::Late;
             m.occurrence(OccKind::Lua, code.trim().to_string(), late.then(|| "latelua".to_string()), span);
@@ -91,6 +98,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 m.defer(Whatsit::Lua { code: LateLua::Chunk(code.into()), by, span });
                 return;
             }
+            m.lua.written = of_document.map(|at| (at, whole));
             match run::chunk(m, &code, span) {
                 Some((tokens, unknown)) => {
                     if unknown {
