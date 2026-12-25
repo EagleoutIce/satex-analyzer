@@ -738,7 +738,7 @@ pub(crate) fn probed(
 }
 
 /// [`probed`] of an answer that also hangs on the files `settings` names, there or not.
-fn probed_under(
+pub(crate) fn probed_under(
     program: &str,
     topic: &str,
     cache: Option<&Path>,

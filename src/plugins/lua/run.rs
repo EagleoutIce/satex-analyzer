@@ -604,6 +604,8 @@ const OPS: &[(&str, Op)] = &[
     ("tex.enableprimitives", enable_primitives),
     ("tex.extraprimitives", extra_primitives),
     ("kpse.find_file", find_file),
+    ("satex.loader_field", loader_field),
+    ("satex.loader_callbacks", loader_callbacks),
     ("os.date", os_date),
     ("pdf.getcreationdate", creation_date),
     ("status.luatex_engine", luatex_engine),
@@ -2050,7 +2052,10 @@ fn printed(lua: &State, v: &LV, room: &mut usize, nesting: u32, out: &mut Vec<LV
                 printed(lua, &v, room, nesting - 1, out)?;
             }
         }
-        LV::UserData(_) => _ = known(lua, token_of(v)).map(|_| out.push(v.clone()))?,
+        LV::UserData(_) => {
+            known(lua, token_of(v))?;
+            out.push(v.clone());
+        }
         v if is_unknown(v) => out.push(v.clone()),
         v => out.push(LV::String(lua.create_string(text(lua, v)?)?)),
     }
@@ -2538,6 +2543,40 @@ pub(super) fn late(m: &mut Machine, code: &str, span: Span) {
         }
         result
     });
+}
+
+/// The luaotfload a job of this installation loads.
+fn installed_loader(m: &mut Machine) -> std::sync::Arc<super::loader::Loader> {
+    let base = m.base().to_path_buf();
+    let path = m.resolver_mut().resolve("luaotfload", LoadKind::Lua, &base);
+    let cache = crate::caches::format::enabled_cache_dir(&m.cfg);
+    path.as_deref()
+        .and_then(std::path::Path::parent)
+        .map(|dir| super::loader::Loader::installed(dir, cache.as_deref()))
+        .unwrap_or_default()
+}
+
+/// `satex.loader_field(table, name)`: `nil`, `true`, `false` or the type of a field luaotfload sets, "maybe" where it may.
+fn loader_field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    use super::loader::Field;
+    let (table, name) = (text(lua, &arg(&args, 0))?, text(lua, &arg(&args, 1))?);
+    match installed_loader(run.borrow_mut().m).field(&table, &name) {
+        Field::Absent => ret(lua, ()),
+        Field::Maybe => ret(lua, "maybe"),
+        Field::Set(kind) => match kind.as_str() {
+            "true" | "false" => ret(lua, kind == "true"),
+            kind => ret(lua, kind),
+        },
+    }
+}
+
+/// `satex.loader_callbacks()`: the callbacks luaotfload creates, each name by its type.
+fn loader_callbacks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let table = lua.create_table()?;
+    for (name, kind) in &installed_loader(run.borrow_mut().m).callbacks {
+        table.set(name.as_str(), kind.as_str())?;
+    }
+    ret(lua, table)
 }
 
 /// `kpse.find_file(name, format)`: the path satex's resolver finds, as the run names it. The

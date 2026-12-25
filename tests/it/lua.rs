@@ -885,7 +885,7 @@ fn a_lualatex_job_starts_with_all_its_lua_run() {
     }
     let analysis = analyze_latex(
         "% !TeX program = lualatex\n\\documentclass{article}\n\\begin{document}\n\\def\\body{}\n\
-         \\directlua{if nodes.nuts and not nodes.nuts.pool and luatexbase.in_callback('input_level_string', 'tracingstacklevels') and luaotfload.set_transparent_colorstack and not luaotfload.letterspace.no_such_field then tex.print('\\string\\\\gdef\\string\\\\pool{}') end}\\end{document}\n",
+         \\directlua{if nodes.nuts and not nodes.nuts.pool and luatexbase.in_callback('input_level_string', 'tracingstacklevels') and luaotfload.set_transparent_colorstack and not luaotfload.letterspace.no_such_field and luaotfload.letterspace.keepligature == true then tex.print('\\string\\\\gdef\\string\\\\pool{}') end}\\end{document}\n",
     );
     assert!(defined(&analysis, "body") && defined(&analysis, "pool"), "{:?}", crate::support::codes(&analysis));
 }

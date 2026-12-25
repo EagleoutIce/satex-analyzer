@@ -339,7 +339,16 @@ end
 
 -- `luaotfload.main`, which LuaLaTeX's `\everyjob` calls, starts the font loader: fonts and shaping are satex's own
 -- (native.rs). What Lua and TeX see of it, from TeX Live 2026: the attributes it takes, its callbacks, what a package asks
--- it of a font, and which fields it has (luatex-fields.txt). The rest is unknown.
+-- it of a font, and which fields the installed files set (loader.rs). The rest is unknown.
+local function loader_table(t, name)
+  return setmetatable(t, { __pairs = function() unknown() end, __index = function(self, k)
+    local kind = type(k) ~= "string" and "maybe" or satex.loader_field(name, k)
+    if kind == "table" then rawset(self, k, loader_table({}, k)) return rawget(self, k) end
+    if kind == "function" then return unknown_function end
+    if type(kind) == "string" then return marker end
+    return kind
+  end })
+end
 function starts.luaotfload()
   local loader = rawget(_G, "luaotfload")
   if type(loader) ~= "table" then return end
@@ -348,7 +357,7 @@ function starts.luaotfload()
     for _, name in ipairs { "luaotfload@noligature", "luaotfload_color_attribute", "luaotfload.letterspace_done" } do
       luatexbase.new_attribute(name)
     end
-    for name, ty in pairs(fields["luatexbase.callbacktypes"]) do
+    for name, ty in pairs(satex.loader_callbacks()) do
       if not luatexbase.callbacktypes[name] then luatexbase.create_callback(name, ty, unknown_function) end
     end
     for _, name in ipairs {
@@ -363,21 +372,19 @@ function starts.luaotfload()
         if lists[name] == nil then lists[name] = { { func = marker, description = marker } } end
       end
     end
-    if rawget(_G, "fonts") == nil then rawset(_G, "fonts", partly({}, "fonts")) end
-    if rawget(_G, "nodes") == nil then rawset(_G, "nodes", partly({ nuts = partly({}, "nodes.nuts") }, "nodes")) end
+    if rawget(_G, "fonts") == nil then rawset(_G, "fonts", loader_table({}, "fonts")) end
+    if rawget(_G, "nodes") == nil then rawset(_G, "nodes", loader_table({ nuts = loader_table({}, "nuts") }, "nodes")) end
     local provides = satex.font_provides
     -- Whose color stack a font's transparency goes on: no analysis asks.
-    loader.set_transparent_colorstack = function() end
-    loader.aux = partly({
+    if loader_table({}, "luaotfload").set_transparent_colorstack == unknown_function then
+      loader.set_transparent_colorstack = function() end
+    end
+    loader.aux = loader_table({
       provides_script = function(id, script) return provides(id, script) end,
       provides_language = function(id, script, language) return provides(id, script, language) end,
       provides_feature = function(id, script, language, feature) return provides(id, script, language, feature) end,
-    }, "luaotfload.aux")
-    for name in pairs(fields) do
-      local field = name:match("^luaotfload%.(.+)")
-      if field and rawget(loader, field) == nil then loader[field] = partly({}, name) end
-    end
-    partly(loader, "luaotfload")
+    }, "aux")
+    loader_table(loader, "luaotfload")
   end
 end
 

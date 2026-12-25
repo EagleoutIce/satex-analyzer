@@ -8,6 +8,7 @@
 //! What a chunk or function that does not run to its end may have done to TeX is
 //! unknown, as far as the code it reaches tells ([`reach`]).
 
+mod loader;
 mod reach;
 pub mod run;
 
@@ -442,7 +443,7 @@ fn stands_for(m: &mut Machine, reached: &reach::Reached, span: Span) {
     for text in &reached.texts {
         // Read with the catcodes in force, or with LaTeX's, as packages print.
         texts.push(m.tokenize_at(text, span));
-        let saved = std::mem::replace(&mut *m.catcodes, CatcodeTable::latex());
+        let saved = std::mem::take(&mut *m.catcodes);
         texts.push(m.tokenize_at(text, span));
         *m.catcodes = saved;
     }
