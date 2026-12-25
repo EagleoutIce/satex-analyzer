@@ -108,6 +108,7 @@ fn packages_l2tabu_calls_obsolete_name_their_successor() {
         ("utopia", "fourier", "x", "T1", Some("fourier")),
         ("subfigure", "subfig", figure, "\\subfloat", Some("[config=altsf]{subfig}")),
         ("subfigure", "subfig", "\\renewcommand\\subcapsize{\\tiny}\\subcapsize x", "\\captionsetup", None),
+        ("subfigure", "subfig", "\\renewcommand\\subcapsize{\\tiny}", "\\captionsetup", None),
         ("euler", "eulervm", "$x$", "\\mathfrak", Some("eulervm")),
         ("euler", "eulervm", "$\\mathfrak{x}$", "eufrak", None),
         ("SIunits", "siunitx", "\\unit{1}{\\metre}", "\\SI{1}{\\metre}", None),

@@ -155,9 +155,15 @@ fn package_successors(report: &mut Report) {
         if own.any(|l| by_package(&l)) || loaded(to, from) || !installed(to) {
             continue;
         }
-        let lost =
-            |e: &crate::analysis::facts::Expansion| entry.lost.iter().any(|l| l == analysis.interner.name(e.name));
-        let keeps = (!entry.by_hand && entry.lost.is_empty() || !analysis.facts.expansions.iter().any(lost))
+        // the old package runs its own commands too
+        let lost = |(name, span): (crate::engine::tex::Sym, crate::engine::tex::Span)| {
+            entry.lost.iter().any(|l| l == analysis.interner.name(name)) && analysis.project_file(span.file)
+        };
+        let facts = &analysis.facts;
+        let mut names =
+            (facts.expansions.iter().map(|e| (e.name, e.span))).chain(facts.defs.iter().map(|d| (d.name, d.span)));
+        let keeps = !entry.by_hand
+            && !names.any(lost)
             // what its options add no trial of the bare package shows
             && (!entry.options.is_empty() || !crate::linter::shared::loses(report, from, to));
         let edits = keeps.then(|| rename_load(report, load.span, from, to, &entry.options)).flatten();
