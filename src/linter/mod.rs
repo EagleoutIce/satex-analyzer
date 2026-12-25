@@ -955,6 +955,8 @@ fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<&'static str>>
 const GAP: &str = "unread-document";
 /// The rule that lists TeX's errors.
 const RAISED: &str = "raised-error";
+/// The rule of TeX's own "Undefined control sequence", which the run records as a use, not as a raised error.
+const UNDEFINED: &str = "undefined-control-sequence";
 /// The rules that pass on what TeX says: two messages at one place are two findings (`Missing { inserted`, then
 /// `Missing } inserted`; a line from node to node whose two ends fail).
 const TOLD: [&str; 2] = [RAISED, "ignored-request"];
@@ -1471,7 +1473,8 @@ fn lint_kept(
     // A raised error another rule explains at the same place is its: that rule's error, or a correctness note
     // it follows from. Never a warning or style note (`\count` is plain TeX), which would hide TeX's error.
     // Such a finding hides one raised error there (the one its message quotes, else the only one), never a
-    // surer one. The line alone sieves out most places before any is built.
+    // surer one. An undefined use is TeX's error itself, which no raised error repeats: it hides only one that
+    // names it. The line alone sieves out most places before any is built.
     if !raised.is_empty() {
         fn place(r: &Record) -> (Option<&str>, Option<u64>, Option<u64>) {
             (
@@ -1535,6 +1538,7 @@ fn lint_kept(
                 let quoted = order.iter().copied().filter(open).find(|j| said.contains(text(&out[*j]).as_str()));
                 let found = match sure {
                     true => quoted.or_else(|| order.iter().copied().filter(from).find(names).filter(weaker)),
+                    false if record.get("code").and_then(|v| v.as_str()) == Some(UNDEFINED) => None,
                     false => {
                         let mut there = order.iter().copied().filter(open);
                         there.next().filter(|_| there.next().is_none()).filter(weaker)

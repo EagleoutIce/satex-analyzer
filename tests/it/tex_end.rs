@@ -299,3 +299,18 @@ fn a_missing_file_excuses_only_what_is_used_behind_it() {
     // nor does the use before it follow from the gap the file leaves
     assert!(found.iter().all(|f| !(f.contains("\\before") && f.contains("may follow from"))), "{found:#?}");
 }
+
+/// Intuition: TeX logs two errors where an undefined command stands in text before `\begin{document}`, and each is told.
+/// Bug class pinned: a finding hid the one raised error at its place, whatever that error was about.
+#[test]
+fn an_undefined_command_hides_no_other_error_at_its_place() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source =
+        "\\documentclass{article}\n\\def\\a#1{#1}\n\\a{\\undefinedthing abc}\n\\begin{document}\n\\end{document}\n";
+    let found = lint("both", source);
+    for told in ["undefined-control-sequence", "Missing \\begin{document}"] {
+        assert!(found.iter().any(|f| f.starts_with("3 ") && f.contains(told)), "{told}: {found:#?}");
+    }
+}
