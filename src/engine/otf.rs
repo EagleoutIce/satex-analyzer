@@ -47,6 +47,27 @@ pub struct Script {
 /// `GSUB`. Languages and features merge `GSUB` then `GPOS` at the same script
 /// index, by tag. Language 0 is the default.
 impl CharMap {
+    /// The design size in tenths of a PostScript point: that of `GPOS`'s `size` feature, valid as
+    /// HarfBuzz takes it (`hb_ot_layout_get_size_params`), else none.
+    pub fn design_size(&self) -> Option<u16> {
+        let face = ttf_parser::RawFace::parse(&self.data, 0).ok()?;
+        let gpos = face.table(ttf_parser::Tag::from_bytes(b"GPOS"))?;
+        let u16_at = |at: usize| Some(u16::from_be_bytes(gpos.get(at..at + 2)?.try_into().ok()?));
+        let list = usize::from(u16_at(6)?);
+        // Its parameters count from the feature; old Adobe fonts count them from the feature list.
+        (0..usize::from(u16_at(list)?)).map(|i| list + 2 + 6 * i).find_map(|record| {
+            (gpos.get(record..record + 4)? == b"size").then_some(())?;
+            let feature = list + usize::from(u16_at(record + 4)?);
+            let params = usize::from(u16_at(feature)?);
+            [feature, list].into_iter().filter(|_| params != 0).find_map(|from| {
+                let p = |k: usize| u16_at(from + params + 2 * k);
+                let (size, subfamily, name, start, end) = (p(0)?, p(1)?, p(2)?, p(3)?, p(4)?);
+                let alone = (subfamily, name, start, end) == (0, 0, 0, 0);
+                (size != 0 && (alone || (start..=end).contains(&size) && (256..=32767).contains(&name))).then_some(size)
+            })
+        })
+    }
+
     /// `\XeTeXOTcountscripts`, `\XeTeXOTscripttag`.
     pub fn scripts(&self) -> impl Iterator<Item = u32> + '_ {
         self.layout[0].iter().map(|s| s.tag)

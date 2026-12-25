@@ -2100,6 +2100,12 @@ impl Machine<'_> {
         crate::engine::tfm::installed_font(family)
     }
 
+    /// XeTeX's design size of the font file `name` names: 10pt where the font gives none.
+    fn native_design(&mut self, name: &str) -> Option<Scaled> {
+        let tenths = self.native_file(name)?.design_size();
+        Some(tenths.map_or(10 * UNIT, |t| (f64::from(t) / 10.0 * 72.27 / 72.0 * UNIT as f64 + 0.5) as Scaled))
+    }
+
     /// LuaTeX with luaotfload's `define_font` callback, which LaTeX's format installs (and
     /// then defines `\ver@luaotfload.sty`).
     fn luaotfload(&mut self) -> bool {
@@ -2638,6 +2644,16 @@ impl Machine<'_> {
             }
             Some(true) if self.font_field(font, "request") == Value::Dimen(-SCALE_UNITY) => {
                 return Some(format!("\"{name}\""));
+            }
+            // XeTeX: a `[file]` keeps the name asked, and its size where that is not the font's own.
+            Some(true) if name.starts_with('[') => {
+                let design = self.native_design(&name)?;
+                let size = match self.font_field(font, "request").as_dimen()? {
+                    at if at > 0 => at,
+                    factor => crate::engine::scan::xn_over_d(design, -factor, SCALE_UNITY).0,
+                };
+                let at = crate::engine::value::render_dimen(size);
+                return Some(if size == design { format!("\"{name}\"") } else { format!("\"{name}\" at {at}") });
             }
             _ => return None,
         }

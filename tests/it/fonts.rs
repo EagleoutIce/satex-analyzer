@@ -174,7 +174,7 @@ fn a_native_font_is_measured_from_its_tables() {
         "0.25pt,4.296pt,2.148pt,1.43199pt,5.172pt,12.0pt,1.43199pt,8.196pt|11.988pt,3.36pt|YN|821,2,32,64260"
     );
     let meaning = out_in(Engine::XeTeX, r#"\font\x="[lmroman10-italic]" at 12pt \edef\out{\meaning\x}"#);
-    assert!(meaning.starts_with("select font ") && meaning.contains("unknown"), "{meaning}");
+    assert_eq!(meaning, r#"select font "[lmroman10-italic]" at 12.0pt"#);
 }
 
 /// A native word measures as HarfBuzz shapes it: advances, `GPOS` kerns (`AV`, `Te`),
@@ -778,5 +778,26 @@ fn xetex_reads_the_lists_between_character_classes() {
         // What the installed XeTeX leaves in `\out`; skipped without it.
         let Some(truth) = crate::support::engine_out("xetex", &source) else { return };
         assert_eq!(out_in(Engine::XeTeX, &source), truth, "{body}");
+    }
+}
+
+/// Intuition: XeTeX names a font loaded by file as it was asked for, in quotes, with its size where that is not the
+/// design size, which stands in the font's `GPOS` table (12 PostScript points: 12.045pt). Values: xetex (TeX Live 2026).
+/// Bug class pinned: only a font asked for without a size had a known name, so expl3's regular expressions ran over
+/// unknown text and raised errors no run has (polyglossia).
+#[test]
+fn xetex_names_a_font_of_a_file_with_its_size() {
+    if !installed() || !crate::support::installed_file_has("lmroman12-regular.otf", "") {
+        return;
+    }
+    let named = |font: &str| out_in(Engine::XeTeX, &format!(r"\font\x={font} \edef\out{{\fontname\x}}"));
+    let (ten, twelve) = ("[lmroman10-regular.otf]", "[lmroman12-regular.otf]");
+    for (font, want) in [
+        (format!(r#""{ten}" at 10pt"#), format!(r#""{ten}" at 10.0pt"#)),
+        (format!(r#""{ten}:mapping=tex-text;" scaled 1200"#), format!(r#""{ten}:mapping=tex-text;" at 12.045pt"#)),
+        (format!(r#""{twelve}" at 12.045pt"#), format!(r#""{twelve}""#)),
+        (format!(r#""{twelve}" at 12pt"#), format!(r#""{twelve}" at 12.0pt"#)),
+    ] {
+        assert_eq!(named(&font), want, "{font}");
     }
 }
