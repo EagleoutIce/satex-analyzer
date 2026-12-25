@@ -808,15 +808,6 @@ fn expl_syntax_suppresses_the_end_of_line() {
 }
 
 #[test]
-fn etex_expressions_respect_precedence() {
-    use satex::engine::value::eval_expr;
-    assert_eq!(eval_expr("1+2*3", false), Some(7));
-    assert_eq!(eval_expr("(1+2)*3", false), Some(9));
-    assert_eq!(eval_expr("-5", false), Some(-5));
-    assert_eq!(eval_expr("7/2", false), Some(4), "ties away from zero");
-}
-
-#[test]
 fn document_commands_take_the_full_argument_specification() {
     if !crate::support::kernel_has("\\NewDocumentCommand") {
         return;

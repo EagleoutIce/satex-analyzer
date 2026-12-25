@@ -384,6 +384,10 @@ pub struct Env {
     /// meets them): two bindings that agree on that read alike.
     #[serde(skip)]
     pub kind_touched: LastUse,
+    /// While a trial's reads are noted ([`Env::note_own`]): the groups open, plus one, when a slot last took a whole new
+    /// binding on every path. 0 where it may still hold, or a group's end may bring back, what it held before the noting.
+    #[serde(skip)]
+    own: Option<crate::fixed::Chunked<u32>>,
     #[serde(skip)]
     distinct: Distinct,
 }
@@ -608,6 +612,9 @@ impl Distinct {
         self.of(names.iter(), |n| n, |_, _| true)
     }
 }
+
+/// A write of all of a binding.
+const WHOLE_WRITE: u8 = ReadKind::Meaning.bit() | ReadKind::Value.bit();
 
 /// When each entry (a slot, a list node) was last used, as the step count at its top-level command:
 /// the run from any point on depended on every entry with a later time. After an edit the last run's
@@ -1883,7 +1890,11 @@ impl Env {
 
     /// The slot, for a reader of its [`Env::kind`] alone.
     pub fn slot_kind(&self, sym: Sym) -> Option<&Binding> {
-        self.touch(sym.0);
+        // a kept state is compared by less than the kind ([`Env::kind_alike`]), a trial's answer by all of it
+        match self.own {
+            None => self.touch(sym.0),
+            Some(_) => self.touch_kind(sym.0),
+        }
         self.memo_log_kind(sym.0)
     }
 
@@ -1901,7 +1912,37 @@ impl Env {
     /// every write through [`Env::log`], a group end's restores too.
     #[inline]
     fn touch(&self, sym: u32) {
-        self.touched.note(sym as usize);
+        if self.touched.on() && self.own_since(sym as usize) == 0 {
+            self.touched.note(sym as usize);
+        }
+    }
+
+    /// Notes `sym` as read by its kind alone ([`Env::kind_touched`]).
+    #[inline]
+    fn touch_kind(&self, sym: u32) {
+        if self.kind_touched.on() && self.own_since(sym as usize) == 0 {
+            self.kind_touched.note(sym as usize);
+        }
+    }
+
+    /// From now on a write is no use, and nor is a read of what was written since ([`Env::own`]). A copy knows what was.
+    pub fn note_own(&mut self) {
+        self.own.get_or_insert_default();
+    }
+
+    /// [`Env::own`] of slot `i`.
+    #[inline]
+    fn own_since(&self, i: usize) -> u32 {
+        self.own.as_ref().and_then(|own| own.get(i)).map_or(0, |d| *d)
+    }
+
+    fn set_own(&mut self, i: usize, since: u32) {
+        if let Some(own) = self.own.as_mut().filter(|own| own.get(i).map_or(0, |d| *d) != since) {
+            if own.len() <= i {
+                own.resize(i + 1, 0);
+            }
+            own[i] = since;
+        }
     }
 
     /// Whether reads go to the read log of running records.
@@ -1930,7 +1971,7 @@ impl Env {
     /// A kept call effect is applied: the logs take the reads its run made, so records around it see the same.
     pub fn replay_reads(&self, memo: impl Iterator<Item = (u32, bool)> + Clone, kinds: &[u32], logged: &[Sym]) {
         for &sym in kinds {
-            self.kind_touched.note(sym as usize);
+            self.touch_kind(sym);
             self.memo_log_kind(sym);
         }
         if self.noting.get() {
@@ -2089,6 +2130,22 @@ impl Env {
     /// The highest group level a slot's binding may have been made at (0: global).
     pub fn level_of(&self, sym: u32) -> u32 {
         top_level(self.level.get(sym as usize).copied().unwrap_or(0))
+    }
+
+    /// Whether the innermost group itself set `sym`, `None` where that depends on the path.
+    pub(crate) fn own_level(&self, sym: Sym) -> Option<bool> {
+        let level = self.level.get(sym.0 as usize).copied().unwrap_or(0);
+        (level & LOWER == 0).then_some(level as usize == self.depth())
+    }
+
+    /// Whether another slot, or one a group saved, holds the very token list of `sym`.
+    pub(crate) fn shares_list(&self, sym: Sym) -> bool {
+        let Some(Value::Toks(list)) = self.peek(sym.0).map(|b| &b.value) else { return false };
+        let same = |b: &Binding| matches!(&b.value, Value::Toks(l) if std::rc::Rc::ptr_eq(l, list));
+        let mut journal = self.journal.clone();
+        let mut saved = std::iter::from_fn(|| journal.pop());
+        saved.any(|e| matches!(&e, Entry::Meaning { old: Some(old), .. } if same(old)))
+            || (0..self.slots.len() as u32).any(|i| i != sym.0 && self.peek(i).is_some_and(&same))
     }
 
     /// The global binding a local assignment in the innermost group saved for `sym`:
@@ -2345,14 +2402,14 @@ impl Env {
     /// Whether `sym` means an `\outer` macro (tex.web § 336, checked for every token read).
     /// Not a read of the meaning. One of several meanings is enough ([`Env::apart`]).
     pub fn is_outer(&self, sym: Sym) -> bool {
-        self.kind_touched.note(sym.0 as usize);
+        self.touch_kind(sym.0);
         self.memo_log_kind(sym.0).is_some_and(|b| b.any(outer_macro))
     }
 
     /// Whether `sym` is `\let` to a parameter character, which a definition's scan reads as `#` (tex.web § 476).
     /// Not a read of the meaning. One of several meanings is enough ([`Env::apart`]).
     pub fn is_param_char(&self, sym: Sym) -> bool {
-        self.kind_touched.note(sym.0 as usize);
+        self.touch_kind(sym.0);
         self.memo_log_kind(sym.0).is_some_and(|b| b.any(param_char))
     }
 
@@ -2362,7 +2419,7 @@ impl Env {
         if self.noting.get() {
             self.note_read(sym, ReadKind::Skip);
         }
-        self.kind_touched.note(sym.0 as usize);
+        self.touch_kind(sym.0);
         self.memo_log_kind(sym.0).and_then(|b| match &b.may {
             None => b.meaning.prim(),
             Some(may) => may.iter().find(|m| skip_role(m) != 0).and_then(Meaning::prim),
@@ -2383,18 +2440,19 @@ impl Env {
         all
     }
 
-    /// The slots used in any way since uses were noted, one used in two ways twice.
-    pub fn used(&self) -> Vec<usize> {
+    /// The slots used since uses were noted, and those used by their kind alone ([`Env::kind`]), one used both ways in
+    /// both. With [`Env::note_own`], only those read before they were written.
+    pub fn used(&self) -> [Vec<usize>; 2] {
         const BLOCK: usize = 64;
-        let mut all = Vec::new();
-        for of in [&self.touched, &self.kind_touched] {
+        [&self.touched, &self.kind_touched].map(|of| {
+            let mut all = Vec::new();
             let last = of.last.borrow();
             // most of a format's names are never used: a block of them is passed over at once
             for (block, times) in last.chunks(BLOCK).enumerate().filter(|(_, t)| t.iter().fold(0, |a, t| a | t) != 0) {
                 all.extend(times.iter().enumerate().filter(|&(_, &t)| t > 0).map(|(i, _)| block * BLOCK + i));
             }
-        }
-        all
+            all
+        })
     }
 
     /// Room in the tables a run grows by name for the names below `n`: a copy then takes them as they are, and grows none.
@@ -2673,12 +2731,22 @@ impl Env {
     /// Local or global assignment. A global one survives every enclosing group, as in TeX.
     pub fn set(&mut self, sym: Sym, binding: Binding, global: bool) {
         self.grow(sym);
-        self.set_tracked(sym, binding, global, ReadKind::Meaning.bit() | ReadKind::Value.bit());
+        self.set_tracked(sym, binding, global, WHOLE_WRITE);
     }
 
     fn set_tracked(&mut self, sym: Sym, mut binding: Binding, global: bool, writes: u8) {
         let i = sym.0 as usize;
+        let own = match self.own {
+            Some(_) if self.floors.is_empty() && !self.top_many() && writes & WHOLE_WRITE == WHOLE_WRITE => {
+                // a global one stands below every group
+                let since = if global { 1 } else { self.marks.len() as u32 + 1 };
+                Some(self.own_since(i)).filter(|had| *had > 0).map_or(since, |had| had.min(since))
+            }
+            Some(_) => self.own_since(i),
+            None => 0,
+        };
         self.log(i);
+        self.set_own(i, own);
         if self.memo_recording() {
             // An entry of a cleared log marks nothing: every open record began past it.
             let row = &mut self.rows.rows.get_mut()[i];
@@ -3139,7 +3207,10 @@ impl Env {
                     if self.tracking.get() && self.paths == 0 {
                         self.reads.borrow_mut().ambient.remove(&sym);
                     }
+                    // what it held in this group or one around it is the trial's too
+                    let own = Some(self.own_since(index)).filter(|own| *own <= self.marks.len() as u32 + 1);
                     self.log(index);
+                    self.set_own(index, own.unwrap_or(0));
                     self.level[index] = level;
                     self.stamp.set(index, stamp);
                     self.slots[index] = old;
@@ -3368,7 +3439,11 @@ impl Env {
     #[inline]
     fn log(&mut self, i: usize) {
         self.unpair(i);
-        self.touch(i as u32);
+        match self.own {
+            None => self.touch(i as u32),
+            // what it gets may be made of what it held: a later read is one
+            Some(_) => self.set_own(i, 0),
+        }
         let recording = self.memo_recording();
         let row = self.rows.write(i);
         if recording {
@@ -5528,7 +5603,14 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
             let switch = |m: &Meaning| matches!(m.prim(), Some(Primitive::If(Cond::True | Cond::False | Cond::Opaque)));
             let (meaning, may) = match (same, switch(&x.meaning) && switch(&y.meaning), set) {
                 (true, ..) => (x.meaning, x.may),
-                (false, true, _) => (Meaning::Primitive(Primitive::If(Cond::Opaque)), None),
+                (false, true, set) => {
+                    let set = set.unwrap_or_default();
+                    let mut known = set.iter().filter(|m| switch(m));
+                    let one = known.next().filter(|_| known.next().is_none()).cloned();
+                    let m = one.unwrap_or(Meaning::Primitive(Primitive::If(Cond::Opaque)));
+                    let may = set.contains(&Meaning::Undefined).then(|| vec![m.clone(), Meaning::Undefined].into());
+                    (m, may)
+                }
                 // One meaning or undefined: read with that meaning, as the one-sided join leaves it.
                 (false, false, Some(set)) if maybe_undefined(&set).is_some() => {
                     (maybe_undefined(&set).expect("checked").clone(), Some(set.into()))
@@ -5901,6 +5983,26 @@ mod tests {
         assert_eq!(keep_ends(0, 2, 4), (0, 2));
         // an empty text keeps nothing
         assert_eq!(keep_ends(0, 0, 0), (0, 0));
+    }
+
+    /// A switch that is not set on some path stays perhaps undefined however the paths join: `\\ifdefined` sees both.
+    #[test]
+    fn a_join_of_switches_keeps_the_undefined_path() {
+        use super::{Binding, SetLimits, join_slot};
+        use crate::engine::builtins::{Cond, Primitive};
+        use crate::engine::tex::Meaning;
+        let switch = |c| Meaning::Primitive(Primitive::If(c));
+        let set = |c| Some(Binding::builtin(switch(c)));
+        let sets = SetLimits::default();
+        let perhaps = join_slot(set(Cond::True), None, sets);
+        for (a, b) in [(perhaps.clone(), set(Cond::False)), (set(Cond::False), perhaps.clone())] {
+            let joined = join_slot(a, b, sets).expect("a binding");
+            assert_eq!(joined.meaning, switch(Cond::Opaque));
+            assert!(joined.may.is_some_and(|m| m.contains(&Meaning::Undefined)));
+        }
+        // The same switch or none on both sides: nothing is lost.
+        let same = join_slot(perhaps.clone(), set(Cond::True), sets).expect("a binding");
+        assert_eq!((same.meaning, same.may), perhaps.map(|b| (b.meaning, b.may)).expect("a binding"));
     }
 
     /// Intuition: comparing arms by class numbers forgets the same names and merges the same arms as

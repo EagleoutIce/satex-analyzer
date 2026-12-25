@@ -2018,6 +2018,9 @@ pub fn detokenize_shown(toks: &[Token], it: &Interner, shows: Shows) -> String {
 /// The prefix of a frozen primitive copy: the `\\relax` an `\\else` waits behind (tex.web § 510).
 pub const FROZEN: &str = "\u{4}primitive.";
 
+/// Starts the name of a parameter of LuaTeX's back end, `⟨kind⟩.⟨name⟩` behind it: a token without a name of its own.
+pub(crate) const BACKEND: &str = "\u{4}backend.";
+
 /// The name a control sequence prints with: a frozen copy prints its primitive's text (tex.web § 222 `text`).
 pub fn printed_name(name: &str) -> Cow<'_, str> {
     let name = name.strip_prefix(FROZEN).unwrap_or(name);
@@ -2112,6 +2115,14 @@ fn detokenize_by(
     };
     for t in toks {
         match t.tok {
+            Tok::Cs(sym) if it.name(sym).starts_with(BACKEND) => {
+                // Probed: an escape character in a file, none in a string.
+                if let Selector::File { .. } = to {
+                    escape.into_iter().for_each(|c| put(&mut out, c));
+                }
+                let kind = it.name(sym)[BACKEND.len()..].split('.').next().unwrap_or_default();
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("[internal backend {kind}]"));
+            }
             Tok::Cs(sym) => {
                 let name = &*printed_name(it.name(sym));
                 // tex.web § 63 `print_esc`.
@@ -2858,7 +2869,7 @@ impl Mouth {
             }
             let cat = cats.cat(c).filter(|_| c != '^')?;
             match cat {
-                Catcode::Ignored | Catcode::Invalid => at += 1,
+                Catcode::Ignored => at += 1,
                 _ if c == ' ' && self.line_ends_at(at) => at += 1,
                 Catcode::Comment => {
                     let text: String = self.src[at + 1..].iter().take(DIRECTIVE.len()).collect();
@@ -4292,6 +4303,9 @@ mod quiet_marks {
         assert_eq!(mark_after("\\x{}a\n\\y\n", true, 32), None);
         assert_eq!(mark_after("\\x{}%\\satex@x\n\\y\n", false, 13), None);
         assert_eq!(mark_after("\\x{}^^20\n\\y\n", true, 32), None);
+        // An invalid character makes no token, but the error of one who reads it (tex.web § 346).
+        assert_eq!(mark_after("\\x{}%\n\\y\n", true, 32), Some((2, 1)));
+        assert_eq!(mark_after("\\x{}\u{7f}\n\\y\n", true, 32), None);
     }
 
     #[test]

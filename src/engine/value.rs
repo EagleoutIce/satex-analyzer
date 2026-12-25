@@ -217,7 +217,7 @@ impl Lin {
 
     /// `self / d` where every factor divides: then TeX's truncating or rounding division is exact.
     pub fn divide(&self, d: i64) -> Option<Lin> {
-        let divides = |n: i64| d != 0 && n % d == 0;
+        let divides = |n: i64| n.checked_rem(d) == Some(0);
         (divides(self.c) && self.terms().all(|t| divides(t.1))).then(|| {
             let mut out = *self;
             out.terms.iter_mut().for_each(|t| t.1 /= d);
@@ -267,7 +267,7 @@ impl Num {
             (lo, hi) if lo == hi => one(lo),
             (lo, hi) if hi >= all.hi => format!("⟨{} or more⟩", one(lo)),
             (lo, hi) if lo <= all.lo => format!("⟨{} or less⟩", one(hi)),
-            (lo, hi) if hi == lo + 1 => format!("⟨{} or {}⟩", one(lo), one(hi)),
+            (lo, hi) if lo.checked_add(1) == Some(hi) => format!("⟨{} or {}⟩", one(lo), one(hi)),
             (lo, hi) => format!("⟨{} to {}⟩", one(lo), one(hi)),
         }
     }
@@ -1188,26 +1188,6 @@ fn clamp(sp: i128) -> Scaled {
     sp.clamp(-(MAX_DIMEN as i128), MAX_DIMEN as i128) as Scaled
 }
 
-/// `⟨optional signs⟩⟨digits⟩` with TeX's `` ` ``, `"` and `'` prefixes.
-pub fn parse_int(s: &str) -> Option<i64> {
-    let (sign, rest) = signs(s.trim());
-    let rest = rest.trim();
-    let mut chars = rest.chars();
-    let n = match chars.next()? {
-        '"' => i64::from_str_radix(chars.as_str().trim(), 16).ok()?,
-        '\'' => i64::from_str_radix(chars.as_str().trim(), 8).ok()?,
-        '`' => chars.next().map(|c| c as i64)?,
-        _ => {
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            if digits.is_empty() {
-                return None;
-            }
-            digits.parse().unwrap_or(MAX_INT)
-        }
-    };
-    Some(sign * n.min(MAX_INT))
-}
-
 fn signs(s: &str) -> (i64, &str) {
     let mut sign = 1;
     let mut rest = s;
@@ -1263,143 +1243,6 @@ pub fn scale_by(unit: Scaled, factor: &str) -> Option<Scaled> {
     Some(clamp(sign as i128 * sp))
 }
 
-/// `⟨dimen⟩ [plus ⟨dimen⟩] [minus ⟨dimen⟩]` with orders of infinity.
-pub fn parse_glue(s: &str) -> Option<Glue> {
-    let lower = s.to_ascii_lowercase();
-    let cut = |key: &str| lower.find(key);
-    let (base, rest) = match cut(" plus").or_else(|| cut(" minus")) {
-        Some(i) => (&s[..i], &s[i..]),
-        None => (s, ""),
-    };
-    let mut glue = Glue { width: parse_dimen(base)?, ..Default::default() };
-    let lower = rest.to_ascii_lowercase();
-    for (key, slot) in [("plus", 0), ("minus", 1)] {
-        let Some(i) = lower.find(key) else { continue };
-        let tail = &rest[i + key.len()..];
-        let end = lower[i + key.len()..].find(if key == "plus" { "minus" } else { "plus" }).unwrap_or(tail.len());
-        let part = parse_stretch(&tail[..end])?;
-        if slot == 0 {
-            glue.stretch = part;
-        } else {
-            glue.shrink = part;
-        }
-    }
-    Some(glue)
-}
-
-pub fn parse_stretch(s: &str) -> Option<Stretch> {
-    let lower = s.to_ascii_lowercase();
-    if let Some(i) = lower.find("fi") {
-        let order = lower[i + 2..].chars().take_while(|c| *c == 'l').count().max(1);
-        let (sign, digits) = signs(&s[..i]);
-        let (num, den) = decimal(digits.trim()).unwrap_or((1, 1));
-        return Some(Stretch {
-            amount: clamp(sign as i128 * num as i128 * UNIT as i128 / den as i128),
-            order: (order as u8).min(MAX_FIL_ORDER),
-        });
-    }
-    Some(Stretch { amount: parse_dimen(s)?, order: 0 })
-}
-
-/// `\numexpr` / `\dimexpr` (ε-TeX): `+ - * /` with left-to-right evaluation
-/// and TeX's rounding division.
-pub fn eval_expr(s: &str, dimen: bool) -> Option<i64> {
-    let mut lexer = ExprLexer { s: s.as_bytes(), i: 0 };
-    let v = expr(&mut lexer, dimen)?;
-    Some(if dimen { clamp(v as i128) } else { v })
-}
-
-struct ExprLexer<'a> {
-    s: &'a [u8],
-    i: usize,
-}
-
-impl ExprLexer<'_> {
-    fn skip(&mut self) {
-        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
-            self.i += 1;
-        }
-    }
-    fn eat(&mut self, c: u8) -> bool {
-        self.skip();
-        if self.i < self.s.len() && self.s[self.i] == c {
-            self.i += 1;
-            return true;
-        }
-        false
-    }
-    fn peek(&mut self) -> Option<u8> {
-        self.skip();
-        self.s.get(self.i).copied()
-    }
-}
-
-/// ε-TeX stops with "Arithmetic overflow" and yields nothing when a step
-/// of an expression leaves the range of its kind (etex manual, `\numexpr`).
-fn in_range(v: i64, dimen: bool) -> Option<i64> {
-    let max = if dimen { MAX_DIMEN } else { MAX_INT };
-    (-max..=max).contains(&v).then_some(v)
-}
-
-fn expr(l: &mut ExprLexer, dimen: bool) -> Option<i64> {
-    let mut acc = term(l, dimen)?;
-    loop {
-        match l.peek() {
-            Some(op @ (b'+' | b'-')) => {
-                l.i += 1;
-                let t = term(l, dimen)?;
-                acc = in_range(if op == b'+' { acc.checked_add(t) } else { acc.checked_sub(t) }?, dimen)?;
-            }
-            _ => return Some(acc),
-        }
-    }
-}
-
-fn term(l: &mut ExprLexer, dimen: bool) -> Option<i64> {
-    let mut acc = factor(l, dimen)?;
-    loop {
-        match l.peek() {
-            Some(b'*') => {
-                l.i += 1;
-                acc = in_range(acc.checked_mul(factor(l, false)?)?, dimen)?;
-            }
-            Some(b'/') => {
-                l.i += 1;
-                let d = factor(l, false)?;
-                if d == 0 {
-                    return None;
-                }
-                // ε-TeX rounds to nearest, ties away from zero.
-                let sign = if (acc < 0) != (d < 0) { -1 } else { 1 };
-                acc = sign * ((acc.abs() * 2 + d.abs()) / (d.abs() * 2));
-            }
-            _ => return Some(acc),
-        }
-    }
-}
-
-fn factor(l: &mut ExprLexer, dimen: bool) -> Option<i64> {
-    if l.eat(b'(') {
-        let v = expr(l, dimen)?;
-        l.eat(b')');
-        return Some(v);
-    }
-    l.skip();
-    let start = l.i;
-    // A sign may open a factor. Only a later one separates terms.
-    if matches!(l.s.get(l.i), Some(b'+' | b'-')) {
-        l.i += 1;
-    }
-    while l.i < l.s.len() && !matches!(l.s[l.i], b'+' | b'-' | b'*' | b'/' | b')') {
-        l.i += 1;
-    }
-    let text = std::str::from_utf8(&l.s[start..l.i]).ok()?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if dimen { parse_dimen(text).or_else(|| parse_int(text).map(|n| n * UNIT)) } else { parse_int(text) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1414,27 +1257,13 @@ mod tests {
         assert_eq!(parse_dimen("1em"), None);
     }
 
+    /// The ends of an `i64`, which a family nothing reached yet holds, are no overflow.
     #[test]
-    fn numbers() {
-        assert_eq!(parse_int("`a"), Some(97));
-        assert_eq!(parse_int("\"FF"), Some(255));
-        assert_eq!(parse_int("'10"), Some(8));
-        assert_eq!(parse_int("--3"), Some(3));
-    }
-
-    #[test]
-    fn glue() {
-        let g = parse_glue("10pt plus 2pt minus 1fil").unwrap();
-        assert_eq!(g.width, 10 * UNIT);
-        assert_eq!(g.stretch, Stretch { amount: 2 * UNIT, order: 0 });
-        assert_eq!(g.shrink, Stretch { amount: UNIT, order: 1 });
-    }
-
-    #[test]
-    fn expressions() {
-        assert_eq!(eval_expr("2*3+4", false), Some(10));
-        assert_eq!(eval_expr("7/2", false), Some(4));
-        assert_eq!(eval_expr("1pt*2", true), Some(2 * UNIT));
+    fn the_ends_of_a_word_do_not_overflow() {
+        let least = Lin::constant(i64::MIN);
+        assert_eq!((least.divide(-1), least.divide(0)), (None, None));
+        assert_eq!(least.divide(1), Some(least));
+        assert!(!Num { lo: i64::MAX, hi: i64::MIN, nz: false }.shown(false).is_empty());
     }
 
     /// Abstract numbers at TeX's edges, each with the concrete values it stands for.

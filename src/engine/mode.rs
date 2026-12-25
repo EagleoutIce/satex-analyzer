@@ -509,7 +509,8 @@ impl Para {
             lines: (self.lines.0.min(other.lines.0), self.lines.1.max(other.lines.1)),
             along: self.along.join(other.along),
             depth: self.depth.join(other.depth),
-            shape: self.shape,
+            // That of the lines made.
+            shape: if self.lines.1 == 0 && other.lines.1 > 0 { other.shape } else { self.shape },
             lost: self.lost || other.lost || (self.shape != other.shape && self.lines.1.min(other.lines.1) > 0),
             rough: self.rough || other.rough || self.lines != other.lines,
             breakpoints: self.breakpoints.max(other.breakpoints),
@@ -1485,7 +1486,7 @@ impl Shrinks {
     fn without(self, last: Last) -> Shrinks {
         let gone = match last {
             Last::Glue(_, Some(g), _) => Shrinks::count(usize::from(lists::infinite_shrink(&g))),
-            Last::Unknown(_) => Shrinks::ONE.perhaps(),
+            Last::Glue(_, None, _) | Last::Unknown(_) => Shrinks::ONE.perhaps(),
             _ => Shrinks::default(),
         };
         Shrinks { lo: self.lo.saturating_sub(gone.hi), hi: self.hi.saturating_sub(gone.lo) }
@@ -1726,7 +1727,7 @@ impl Last {
     /// box register's slot keeps it.
     fn discardable(self) -> Option<Value> {
         match self {
-            Last::Glue(_, Some(g), mu) => Some(g.value(mu)).filter(|v| *v != Value::Unknown),
+            Last::Glue(_, Some(g), mu) => Some(g.value(mu)).filter(|v| !matches!(v, Value::Unknown)),
             Last::Kern(k) => Some(Value::Dimen(k)),
             Last::Penalty(p) => Some(Value::Int(p)),
             _ => None,
@@ -3122,7 +3123,7 @@ pub(crate) fn interword(
 
 #[cfg(test)]
 mod tests {
-    use super::Dim;
+    use super::*;
 
     /// TeX keeps a length in a 32-bit word (tex.web § 461 checks only a scan); satex holds an i64 interval. A sum past the word is "any length", never a panic: an unknown glue width can reach the i64 ends, and adding two once crashed `hpack` on the newest TeX Live.
     #[test]
@@ -3132,6 +3133,25 @@ mod tests {
         assert!(Dim { lo: i64::MAX, hi: i64::MAX }.extended_by(Dim { lo: i64::MAX, hi: i64::MAX }).is_any());
         assert!(Dim { lo: i64::MIN, hi: i64::MIN }.reduced_by(Dim { lo: i64::MAX, hi: i64::MAX }).is_any());
         assert_eq!(Dim::exact(3).extended_by(Dim::exact(4)), Dim::exact(7));
+    }
+
+    /// Taking glue of unknown specification off a list may take its infinite shrink off or not.
+    #[test]
+    fn unknown_glue_may_take_an_infinite_shrink_along() {
+        let one = Shrinks::ONE;
+        assert_eq!(one.without(Last::Glue(Dim::ANY, None, false)), one.perhaps());
+        assert_eq!(one.without(Last::Kern(0)), one);
+    }
+
+    /// The paragraph shape kept in a join is that of the lines made: with the shape of the side without lines, a later
+    /// change of shape would go unseen.
+    #[test]
+    fn a_join_keeps_the_shape_the_lines_were_made_with() {
+        let shape = |shape: u64| Para { shape, ..Para::default() };
+        let (bare, made) = (shape(1), Para { lines: (2, 2), ..shape(2) });
+        assert_ne!(bare.shape, made.shape);
+        assert_eq!(bare.join(made).shape, made.shape);
+        assert_eq!(made.join(bare).shape, made.shape);
     }
 }
 

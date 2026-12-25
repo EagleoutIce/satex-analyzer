@@ -387,7 +387,9 @@ impl Machine<'_> {
         if p.lost || p.rough && p.lines.1 > 0 {
             return None;
         }
-        let width = self.line_width().known()?;
+        let first = p.lines == (0, 0);
+        let even = self.line_width().known();
+        let width = even.or_else(|| self.first_line_width().known().filter(|_| first))?;
         let emergency = self.dimen_parameter("emergencystretch").known();
         let mut params = Params::read(width, emergency, self, |m, n| m.int_parameter(n), |m, n| m.glue_parameter(n))?;
         let skips = [&mut params.left, &mut params.right, &mut params.fill].map(|g| {
@@ -397,7 +399,7 @@ impl Machine<'_> {
         });
         let at = self.out.facts.text.at.len() as u32;
         let breaks = &mut self.out.facts.text.breaks;
-        if breaks.last() != Some(&(at, params)) {
+        if even.is_some() && breaks.last() != Some(&(at, params)) {
             breaks.push((at, params));
         }
         p.items?;
@@ -410,14 +412,23 @@ impl Machine<'_> {
             self.diagnose(crate::analysis::facts::Severity::Warning, "infinite-shrinkage", at, message.into());
         }
         let (mut items, start) = self.segment(n)?;
-        let first = p.lines == (0, 0);
         items.iter_mut().for_each(|k| _ = finite_shrink(k));
         if p.fit == UNFIT && params.dem[1] != 0 {
             return None;
         }
         let fit0 = if p.fit == UNFIT { DECENT } else { p.fit };
+        if even.is_none() {
+            // Lines of several widths are not broken, but where no first line fits, a second pass is made.
+            if no_first_line(items, start, fit0, last, &params) {
+                self.build_trie(Value::Int(1));
+            }
+            return None;
+        }
         let chars = self.kp_chars(p.items?);
         let b = line_break(items.clone(), start, fit0, last, &params, &mut Set(self, p.language))?;
+        if b.second {
+            self.build_trie(Value::Int(1));
+        }
         let text = &self.out.facts.text;
         // The paragraph's own start: the count before its first item, wherever the paragraph stands (a node's).
         let lead = |k: &Kp| match *k {
@@ -545,18 +556,12 @@ pub(crate) struct Breaking {
     pub fit: u8,
     pub items: Vec<Kp>,
     pub points: Vec<(usize, usize, usize)>,
+    /// Whether the pass without hyphenation failed (§ 863).
+    pub second: bool,
 }
 
-/// tex.web §§ 813-890 `line_break` of `items` from `start` (past a forced break, with the line
-/// before at fitness `fit0`), at `\par` when `last`.
-pub(crate) fn line_break(
-    mut items: Vec<Kp>,
-    start: usize,
-    fit0: u8,
-    last: bool,
-    p: &Params,
-    tables: &mut impl Tables,
-) -> Option<Breaking> {
+/// `items` as `line_break` starts on them (§ 816), and the pass over them.
+fn first_pass(mut items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params) -> Option<(Vec<Kp>, Pass)> {
     if last {
         // § 816: a final glue becomes `\penalty10000`, then `\parfillskip`.
         if matches!(items.last(), Some(Kp::Glue { .. })) {
@@ -575,21 +580,41 @@ pub(crate) fn line_break(
         add(&mut bg, Kp::glue(g));
     }
     let pass = Pass { width: p.width, bg, dem: p.dem, start, fit0, end_hyphenated: last };
-    let done = |items, points, (lines, fit)| Breaking { lines, fit, items, points };
+    Some((items, pass))
+}
+
+/// Whether the pass without hyphenation finds no feasible first line (§ 863), whatever the widths of later ones.
+fn no_first_line(items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params) -> bool {
+    first_pass(items, start, fit0, last, p)
+        .is_some_and(|(items, pass)| p.pretolerance < 0 || matches!(pass.run(&items, p.pretolerance, false), Err(true)))
+}
+
+/// tex.web §§ 813-890 `line_break` of `items` from `start` (past a forced break, with the line
+/// before at fitness `fit0`), at `\par` when `last`.
+pub(crate) fn line_break(
+    items: Vec<Kp>,
+    start: usize,
+    fit0: u8,
+    last: bool,
+    p: &Params,
+    tables: &mut impl Tables,
+) -> Option<Breaking> {
+    let (items, pass) = first_pass(items, start, fit0, last, p)?;
+    let done = |items, points, (lines, fit), second| Breaking { lines, fit, items, points, second };
     // § 863: a pass without hyphenation, one with it, one with `\emergencystretch`.
     if p.pretolerance >= 0
-        && let Some(r) = pass.run(&items, p.pretolerance, false)
+        && let Ok(r) = pass.run(&items, p.pretolerance, false)
     {
-        return Some(done(items, Vec::new(), r));
+        return Some(done(items, Vec::new(), r, false));
     }
     let (hyphenated, points) = hyphenate(tables, &items, start, p.uchyph)?;
-    if let Some(r) = pass.run(&hyphenated, p.tolerance, p.emergency <= 0) {
-        return Some(done(hyphenated, points, r));
+    if let Ok(r) = pass.run(&hyphenated, p.tolerance, p.emergency <= 0) {
+        return Some(done(hyphenated, points, r, true));
     }
     let mut third = pass;
     third.bg[1] += p.emergency;
-    let r = (p.emergency > 0).then(|| third.run(&hyphenated, p.tolerance, true)).flatten()?;
-    Some(done(hyphenated, points, r))
+    let r = (p.emergency > 0).then(|| third.run(&hyphenated, p.tolerance, true).ok()).flatten()?;
+    Some(done(hyphenated, points, r, true))
 }
 
 /// Where a discretionary went: its item, its word's first letter, the letters before it.
@@ -1017,8 +1042,9 @@ struct Active {
 }
 
 impl Pass {
-    /// §§ 829-860, 863-875 with `\looseness`=0 and one line width. All active nodes are one class.
-    fn run(&self, items: &[Kp], threshold: i64, last_pass: bool) -> Option<(Vec<Broken>, u8)> {
+    /// §§ 829-860, 863-875 with `\looseness`=0 and one line width. All active nodes are one class. The error: whether no
+    /// first line was feasible.
+    fn run(&self, items: &[Kp], threshold: i64, last_pass: bool) -> Result<(Vec<Broken>, u8), bool> {
         let n = items.len();
         let mut pre = vec![[0i64; 6]; n + 1];
         for (i, k) in items.iter().enumerate() {
@@ -1152,7 +1178,7 @@ impl Pass {
                 }
             }
             if active.is_empty() {
-                return None;
+                return Err(passive.is_empty());
             }
             if e == n {
                 // § 874: the fewest demerits, first on ties, among nodes made at the end.
@@ -1160,7 +1186,7 @@ impl Pass {
                 // A forced break mid-paragraph keeps a node per fitness class (§ 836). With
                 // `\adjdemerits` the lines after it choose among them, which this segment cannot know.
                 if !self.end_hyphenated && adj != 0 && ends().any(|r| ends().any(|o| o.fit != r.fit)) {
-                    return None;
+                    return Err(false);
                 }
                 let mut bestr: Option<&Active> = None;
                 for r in ends() {
@@ -1168,7 +1194,7 @@ impl Pass {
                         bestr = Some(r);
                     }
                 }
-                let r = bestr?;
+                let r = bestr.ok_or(false)?;
                 let mut ends = Vec::new();
                 let mut q = r.passive;
                 while let Some(i) = q {
@@ -1216,10 +1242,10 @@ impl Pass {
                         Broken { height: h, natural, disc, depth: d, excess, at: to, set }
                     })
                     .collect();
-                return Some((lines, r.fit));
+                return Ok((lines, r.fit));
             }
         }
-        None
+        Err(false)
     }
 }
 

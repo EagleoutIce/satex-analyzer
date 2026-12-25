@@ -390,7 +390,7 @@ impl Machine<'_> {
 
     /// The width of a paragraph's first line (tex.web § 848): every line's, else `\parshape`'s first
     /// (listings' breaking lines set two).
-    fn first_line_width(&mut self) -> Dim {
+    pub(crate) fn first_line_width(&mut self) -> Dim {
         let width = self.line_width();
         match self.engine_slot_int("parshape", "parshape") {
             Some(1..) if width.known().is_none() => {
@@ -550,6 +550,7 @@ impl Machine<'_> {
         };
         let broken = self.break_lines(n, last);
         if broken.is_none() {
+            self.build_trie(Value::Unknown);
             self.note_line_ends(None);
         }
         // a paragraph broken whole at its end keeps its lines for its recorded list

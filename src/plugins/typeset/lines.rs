@@ -96,6 +96,7 @@ mod tests {
             fit: 2,
             items: broken,
             points: vec![(7, 6, 1)],
+            second: true,
         };
         assert_eq!(
             crate::engine::linebreak::line_ends(&items, &chars, &b, 0, 8),
