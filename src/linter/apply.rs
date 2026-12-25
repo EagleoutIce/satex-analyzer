@@ -177,8 +177,18 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
     applied
 }
 
-/// The findings of a run, and what its pages read: the characters set, a line per paragraph, one space for several.
-pub fn read(analysis: &Analysis) -> (Vec<Record>, String) {
+/// What a run says of the document's text.
+#[derive(Clone)]
+pub struct Reading {
+    pub found: Vec<Record>,
+    /// What its pages read: the characters set, a line per paragraph, one space for several.
+    pub page: String,
+    /// TeX reaches the document's end.
+    pub ends: bool,
+}
+
+/// The [`Reading`] of `analysis`.
+pub fn read(analysis: &Analysis) -> Reading {
     let text = &analysis.facts.text;
     let (taken, mut pars) = (text.taken(), text.pars.iter().peekable());
     let taken: crate::fixed::HashSet<u32> = taken.into_iter().collect();
@@ -193,11 +203,12 @@ pub fn read(analysis: &Analysis) -> (Vec<Record>, String) {
         }
     }
     page.truncate(page.trim_end().len());
-    (crate::linter::lint(analysis), page)
+    let ends = analysis.coverage().ended() && !analysis.facts.diagnostics.iter().any(|d| d.code == "missing-end");
+    Reading { found: crate::linter::lint(analysis), page, ends }
 }
 
 /// [`read`] of the document with `texts` in place of the files.
-fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>) -> Option<(Vec<Record>, String)> {
+fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>) -> Option<Reading> {
     for (path, text) in texts {
         crate::project::overlay::set(Path::new(path), text.clone());
     }
@@ -243,13 +254,29 @@ fn moved(
     new.pos(from)..=new.pos(to)
 }
 
-/// Which of `fixes` left their finding standing: after them one of its kind is where it stood.
+/// The errors of `after`, by rule and message, that stand where the finding of `fix`, the one fix made, stood, and
+/// that `before` lacks: what it put in place of its finding.
+fn swapped(before: &[Record], after: &[Record], fix: &Planned, texts: [&BTreeMap<String, String>; 2]) -> Vec<Site> {
+    let place = moved(std::slice::from_ref(fix), &fix.site.2, fix.site.3, texts);
+    let error = |r: &&Record| r.get("severity").and_then(Json::as_str) == Some("error");
+    let old: std::collections::BTreeSet<_> = before.iter().filter(error).map(site).map(|s| (s.0, s.1)).collect();
+    let here = |s: &Site| s.2 == fix.site.2 && place.contains(&s.3) && !old.contains(&(s.0.clone(), s.1.clone()));
+    after.iter().filter(error).map(site).filter(here).collect()
+}
+
+/// Which of `fixes` left their finding standing: after them one of its kind is where it stood, or one of its rule in
+/// what it wrote over other text (a name written over again and again).
 fn outlived(after: &[Record], fixes: &[Planned], texts: [&BTreeMap<String, String>; 2]) -> Vec<bool> {
     let after: Vec<Site> = after.iter().map(site).collect();
     let stands = |fix: &Planned| {
         let (code, message, path, at) = &fix.site;
         let place = moved(fixes, path, *at, texts);
-        after.iter().any(|s| (&s.0, &s.1, &s.2) == (code, message, path) && place.contains(&s.3))
+        let wrote = |s: &Site| {
+            let edits = fix.edits.iter().filter(|e| e.path == s.2 && e.start < e.end && !e.replacement.is_empty());
+            edits.map(|e| moved(fixes, &s.2, e.start, texts)).any(|r| r.contains(&s.3) && s.3 != *r.end())
+        };
+        let same = |s: &Site| &s.1 == message && &s.2 == path && place.contains(&s.3);
+        after.iter().any(|s| &s.0 == code && (same(s) || wrote(s)))
     };
     fixes.iter().map(stands).collect()
 }
@@ -285,50 +312,95 @@ struct State {
     found: Vec<Record>,
     /// What its pages read ([`read`]).
     page: String,
+    ends: bool,
     applied: usize,
     rounds: usize,
     skipped: Vec<Skipped>,
-    refused: std::collections::BTreeSet<Identity>,
+    /// The fixes left out, each with how many were applied before it and its place then.
+    refused: BTreeMap<Identity, (usize, String)>,
 }
 
 impl State {
-    /// Leave `fix` out from here on, for the errors it added, the page it changed or the finding it left.
-    fn refuse(&mut self, fix: Planned, more: usize, reads: bool) {
-        self.refused.insert(identity(&fix, &self.texts));
-        let why = match more {
-            0 if !reads => format!("was undone: {CHANGED}"),
-            0 => "was undone: its finding stays".to_string(),
-            n => format!("was undone: {} more", crate::util::plural(n, "error")),
+    /// Leave `fix` out from here on, for `harm`.
+    fn refuse(&mut self, fix: Planned, harm: &Harm) {
+        self.refused.insert(identity(&fix, &self.texts), (self.applied, fix.place.clone()));
+        let why = match harm {
+            Harm::End => "was undone: TeX would no longer reach the document's end".to_string(),
+            Harm::Errors(n) => format!("was undone: {} more", crate::util::plural(*n, "error")),
+            Harm::Swapped => "was undone: another error takes its finding's place".to_string(),
+            Harm::Page => format!("was undone: {CHANGED}"),
+            Harm::Stays => "was undone: its finding stays".to_string(),
         };
         self.skipped.push(Skipped { code: fix.code, place: fix.place, why });
     }
 
-    /// Go back to `before`, without the `fix` that was tried there. A file first edited since keeps its original.
-    fn roll_back(&mut self, (mut before, fix): (State, Planned), originals: &BTreeMap<String, String>) {
+    /// Take back in what was left out before the last fix was applied: it failed on another text (one of two equal loads
+    /// is unused, and deleting it left the other). Whether there was any.
+    fn reconsider(&mut self) -> bool {
+        let applied = self.applied;
+        let (old, kept) = std::mem::take(&mut self.refused).into_iter().partition(|(_, (at, _))| *at < applied);
+        self.refused = kept;
+        let old: BTreeMap<Identity, (usize, String)> = old;
+        self.skipped.retain(|s| !old.iter().any(|((code, _), (_, place))| (code, place) == (&s.code, &s.place)));
+        !old.is_empty()
+    }
+
+    /// Go back to where `trial` began, without its fix. A file first edited since keeps its original.
+    fn roll_back(&mut self, trial: Trial, originals: &BTreeMap<String, String>) {
+        let Trial { mut before, fix, .. } = trial;
         for (path, text) in originals {
             before.texts.entry(path.clone()).or_insert_with(|| text.clone());
         }
-        before.refuse(fix, errors(&self.found).saturating_sub(errors(&before.found)), true);
+        let harm = match errors(&self.found).saturating_sub(errors(&before.found)) {
+            0 => Harm::Swapped,
+            n => Harm::Errors(n),
+        };
+        before.refuse(fix, &harm);
         *self = before;
     }
 }
 
+/// Why a fix is undone, the gravest first.
+enum Harm {
+    End,
+    Errors(usize),
+    Swapped,
+    Page,
+    Stays,
+}
+
+/// An error's fix that brought others.
+struct Trial {
+    before: State,
+    fix: Planned,
+    /// Those that took its finding's place ([`swapped`]).
+    swapped: Vec<Site>,
+}
+
+impl Trial {
+    /// Whether `now` still has what the fix brought.
+    fn open(&self, now: &State) -> bool {
+        let left = || now.found.iter().map(site).any(|s| self.swapped.iter().any(|w| (&w.0, &w.1) == (&s.0, &s.1)));
+        errors(&now.found) > errors(&self.before.found) || !self.swapped.is_empty() && left()
+    }
+}
+
 /// Fix and re-analyze until no fix applies, none changes anything, or
-/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `found` what [`read`] gives of it.
+/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `read` what [`read`] gives of it.
 /// `select` keeps those to fix.
 ///
-/// A round stands only if each of its fixes removed its finding, the document has no more errors than before, and,
-/// with safe fixes alone, the pages read the same ([`read`]).
+/// A round stands only if each of its fixes removed its finding, the document has no more errors than before, still
+/// reaches its end, and, with safe fixes alone, the pages read the same ([`read`]).
 /// Else its text goes back and the fixes at fault are out, or, with none known, fewer of them go in together: each
 /// holds for the text before the round, not for the others' results (one deletes a `\label` another's `\ref` names).
 ///
 /// An error can hide others: the `$` TeX inserts before a `\sum` in text also covers a `\frac` after it. So an error's
-/// fix that removed it stands on trial with more errors, until later rounds bring them back down. If they do not,
-/// everything since goes back with it.
+/// fix that removed it stands on trial with more errors, or with another in its place, until later rounds remove them.
+/// If they do not, everything since goes back with it.
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
-    (found, page): (Vec<Record>, String),
+    Reading { found, page, ends }: Reading,
     select: &dyn Fn(&Record) -> bool,
     unsafe_fixes: bool,
 ) -> Outcome {
@@ -336,6 +408,7 @@ pub fn fixpoint(
         texts: BTreeMap::new(),
         found,
         page,
+        ends,
         applied: 0,
         rounds: 0,
         skipped: Vec::new(),
@@ -343,8 +416,7 @@ pub fn fixpoint(
     };
     let mut originals: BTreeMap<String, String> = BTreeMap::new();
     let mut undone = 0;
-    // The fix on trial, with the state before it.
-    let mut trial: Option<(State, Planned)> = None;
+    let mut trial: Option<Trial> = None;
     let open =
         |found: &[Record], all: bool| planned(&found.iter().filter(|r| select(r)).cloned().collect::<Vec<_>>(), all);
     'rounds: while now.rounds < MAX_ROUNDS && undone < MAX_UNDONE {
@@ -357,9 +429,14 @@ pub fn fixpoint(
                 now.texts.insert(edit.path.clone(), text);
             }
         }
-        fixes.retain(|fix| !now.refused.contains(&identity(fix, &now.texts)));
+        fixes.retain(|fix| !now.refused.contains_key(&identity(fix, &now.texts)));
         if fixes.is_empty() {
-            let Some(failed) = trial.take() else { break };
+            let Some(failed) = trial.take() else {
+                if now.reconsider() {
+                    continue;
+                }
+                break;
+            };
             now.roll_back(failed, &originals);
             undone += 1;
             continue;
@@ -372,23 +449,27 @@ pub fn fixpoint(
             if done.is_empty() || now.texts == before {
                 break 'rounds;
             }
-            let Some((next, page)) = analyze(main, cfg, &now.texts) else {
+            let Some(Reading { found: next, page, ends }) = analyze(main, cfg, &now.texts) else {
                 now.texts = before;
                 break 'rounds;
             };
             let stays = outlived(&next, &done, [&before, &now.texts]);
             let more = errors(&next).saturating_sub(errors(&now.found));
             let alone = done.len() == 1;
-            let uncovers = more > 0 && alone && done[0].rank == 0 && trial.is_none();
+            let swapped = if alone { swapped(&now.found, &next, &done[0], [&before, &now.texts]) } else { Vec::new() };
+            let uncovers = (more > 0 || !swapped.is_empty()) && alone && done[0].rank == 0 && trial.is_none();
             let reads = page == now.page || !done.iter().all(|fix| fix.safe);
-            if !stays.contains(&true) && reads && (uncovers || more == 0 && (alone || !new_errors(&now.found, &next))) {
+            let lost = now.ends && !ends;
+            let clean = more == 0 && swapped.is_empty() && (alone || !new_errors(&now.found, &next));
+            if !stays.contains(&true) && reads && !lost && (uncovers || clean) {
                 if uncovers {
-                    trial = Some((State { texts: before, ..now.clone() }, done[0].clone()));
+                    let start = State { texts: before, ..now.clone() };
+                    trial = Some(Trial { before: start, fix: done[0].clone(), swapped });
                 }
                 now.applied += done.len();
                 now.skipped.append(&mut put_off);
-                (now.found, now.page) = (next, page);
-                trial = trial.filter(|(start, _)| errors(&now.found) > errors(&start.found));
+                (now.found, now.page, now.ends) = (next, page, ends);
+                trial = trial.filter(|t| t.open(&now));
                 break;
             }
             now.texts = before.clone();
@@ -398,8 +479,16 @@ pub fn fixpoint(
             let (out, kept): (Vec<Planned>, Vec<Planned>) =
                 done.drain(..).partition(|_| stays.next() == Some(true) && more == 0 || alone);
             let refuse = !out.is_empty();
+            let harm = match more {
+                _ if !alone => Harm::Stays,
+                _ if lost => Harm::End,
+                0 if !swapped.is_empty() => Harm::Swapped,
+                0 if !reads => Harm::Page,
+                0 => Harm::Stays,
+                n => Harm::Errors(n),
+            };
             for fix in out {
-                now.refuse(fix, more, reads);
+                now.refuse(fix, &harm);
             }
             fixes = kept;
             if !refuse {
@@ -418,8 +507,8 @@ pub fn fixpoint(
     }
     crate::project::overlay::clear();
     let State { texts, found, applied, rounds, skipped, refused, .. } = now;
-    let open =
-        [false, true].map(|all| open(&found, all).iter().filter(|f| !refused.contains(&identity(f, &texts))).count());
+    let open = [false, true]
+        .map(|all| open(&found, all).iter().filter(|f| !refused.contains_key(&identity(f, &texts))).count());
     let changed = texts
         .into_iter()
         .filter_map(|(path, text)| {
@@ -619,6 +708,41 @@ mod tests {
     fn unified_diff_of_a_deleted_line() {
         let diff = unified("x.tex", "a\nb\n", "a\n");
         assert_eq!(diff, "--- a/x.tex\n+++ b/x.tex\n@@ -1,2 +1,1 @@\n a\n-b\n");
+    }
+
+    /// Intuition: a fix whose rule finds fault again with the very words it wrote has not settled its finding, whatever
+    /// the message says of them now. Pins a definer's new name written over the name it defines, eight rounds long.
+    #[test]
+    fn a_fix_its_rule_would_write_over_again_leaves_its_finding() {
+        let at = |col: u32| Pos::new(1, col);
+        let edit = |from: u32, to: u32, text: &str| Edit {
+            path: "virtual.tex".into(),
+            start: at(from),
+            end: at(to),
+            replacement: text.into(),
+        };
+        let record = |message: &str, col: u32| {
+            let r =
+                serde_json::json!({"code": "rule", "message": message, "path": "virtual.tex", "line": 1, "col": col});
+            r.as_object().unwrap().clone()
+        };
+        let text = |t: &str| BTreeMap::from([("virtual.tex".to_string(), t.to_string())]);
+        let found = record("`ab` is wrong", 1);
+        for (edit, new, after, stays) in [
+            (edit(1, 3, "xyz"), "xyz cd", record("`xyz` is wrong", 1), true),
+            (edit(1, 3, "xyz"), "xyz cd", record("`cd` is wrong", 5), false),
+            (edit(1, 1, "x"), "xab cd", record("`b` is wrong", 2), false),
+        ] {
+            let fix = Planned {
+                rank: 0,
+                code: "rule".into(),
+                place: "1".into(),
+                edits: vec![edit],
+                safe: false,
+                site: site(&found),
+            };
+            assert_eq!(outlived(&[after], &[fix], [&text("ab cd"), &text(new)]), [stays], "{new}");
+        }
     }
 
     #[test]

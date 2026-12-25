@@ -33,6 +33,8 @@ pub struct View<'a> {
     code: Vec<bool>,
     /// The source positions [`View::code_at`] holds for.
     code_at: crate::linter::verbatim::Bodies,
+    /// The source positions [`View::lost_at`] holds for.
+    lost_at: crate::linter::verbatim::Bodies,
     /// The source positions the run read verbatim.
     verbatim_at: crate::linter::verbatim::Bodies,
     /// One per file: whether the author wrote it.
@@ -74,7 +76,7 @@ impl<'a> View<'a> {
         let set: String = text.chars.chars().collect();
         let offsets = set.char_indices().map(|(at, _)| at as u32).collect();
         let document: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
-        let (verbatim_at, code_at) = crate::linter::verbatim::code(analysis, sources);
+        let [verbatim_at, code_at, lost_at] = crate::linter::verbatim::code(analysis, sources);
         View {
             text,
             states: &analysis.font_states,
@@ -82,6 +84,7 @@ impl<'a> View<'a> {
             offsets,
             code: code_of(text, &document, &code_at),
             code_at,
+            lost_at,
             verbatim_at,
             document,
             mono: crate::analysis::machine::macro_text(analysis, "ttdefault"),
@@ -159,6 +162,12 @@ impl<'a> View<'a> {
     /// [`View::code`] for a source position, which need not have set anything.
     pub fn code_at(&self, span: Span) -> bool {
         self.code_at.holds(span.file, span.line, span.col)
+    }
+
+    /// Whether an undefined command or environment was to read what stands at a source position: an error there may
+    /// follow from it.
+    pub fn lost_at(&self, span: Span) -> bool {
+        self.lost_at.holds(span.file, span.line, span.col)
     }
 
     pub fn modes(&self, index: usize) -> Modes {

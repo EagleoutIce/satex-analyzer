@@ -34,11 +34,9 @@ const REPAIRS: [(&str, Repair); 18] = [
 
 /// The fixes for the error `message` raised at `span`, the likeliest first.
 pub(crate) fn repairs(edits: &Edits, span: Span, message: &str) -> Vec<Fix> {
-    REPAIRS
-        .iter()
-        .filter(|(head, _)| message.starts_with(head))
-        .find_map(|(_, r)| r(edits, span, message))
-        .unwrap_or_default()
+    // the first headline decides: a longer one that says "none" stands before the shorter it starts with
+    let repair = REPAIRS.iter().find(|(head, _)| message.starts_with(head));
+    repair.and_then(|(_, r)| r(edits, span, message)).unwrap_or_default()
 }
 
 fn one(description: String, applicability: Applicability, edits: Vec<Edit>) -> Option<Vec<Fix>> {
@@ -61,12 +59,15 @@ struct Reach {
     end: Pos,
     depth: usize,
     line: Option<(Pos, usize)>,
+    /// The last token's end outside every group opened on the way.
+    flat: Pos,
     closed: bool,
     par: bool,
 }
 
 fn reach(edits: &Edits, scan: &mut Scan, mut last: Pos) -> Reach {
     let (mut depth, mut envs, mut line, mut closed, mut par) = (0usize, 0usize, None, false, false);
+    let mut flat = last;
     loop {
         let lexeme = scan.advance();
         if line.is_none() && lexeme.as_ref().is_none_or(|l| l.start.line > last.line) {
@@ -91,8 +92,11 @@ fn reach(edits: &Edits, scan: &mut Scan, mut last: Pos) -> Reach {
             _ => {}
         }
         last = l.end;
+        if depth == 0 {
+            flat = last;
+        }
     }
-    Reach { end: last, depth, line, closed, par }
+    Reach { end: last, depth, line, flat, closed, par }
 }
 
 /// A runaway argument (tex.web §§ 396, 338): the call's `{` never closes. It is closed, with every group
@@ -171,6 +175,12 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     }
     let depth = open.len();
     match depth {
+        // the `{` was a box's or a package's, and a pair of braces closes neither
+        0 if !(edits.analysis.facts.occurrences.iter())
+            .any(|o| o.span == span && o.key.starts_with("Missing { inserted")) =>
+        {
+            None
+        }
         0 => one(
             format!("write the group `{{}}` before `{what}`"),
             Applicability::Unsafe,
@@ -313,8 +323,18 @@ fn open_table<'a>(edits: &Edits<'a>, span: Span) -> Option<&'a crate::analysis::
 
 /// A `\noalign` (`\hline`, `\bottomrule`) or `\omit` in a table cell (tex.web § 1129): the row lacks its end before it.
 fn end_row(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
-    open_table(edits, span)?;
-    let (path, _) = edits.text(span.file)?;
+    let begin = open_table(edits, span)?;
+    let (path, text) = edits.text(span.file)?;
+    // `\\` stands there already: it is no row end here (`\centering` made it a line's)
+    if text.body()[..text.offset(Pos::of(span))?].trim_end().ends_with("\\\\") {
+        return None;
+    }
+    // the first one leaves its cell broken, and a later one may follow from that
+    let misplaced = |key: &str| ["Misplaced \\noalign", "Misplaced \\omit"].iter().any(|h| key.starts_with(h));
+    let mut errors = edits.analysis.facts.occurrences.iter().filter(|o| misplaced(&o.key)).map(|o| o.span);
+    if errors.any(|at| at.file == span.file && at > begin.span && at < span) {
+        return None;
+    }
     one("end the row before it".into(), Applicability::Unsafe, vec![insert(&path, Pos::of(span), "\\\\ ")])
 }
 
@@ -403,6 +423,11 @@ fn wrap_list(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let mut end = scan.advance()?.end;
     loop {
         let r = reach(edits, &mut scan, end);
+        // the paragraph ends inside a group (`{\large A line.\par}`), which the list leaves out
+        if r.depth > 0 {
+            end = r.flat;
+            break;
+        }
         end = r.end;
         // past a paragraph's end, the next lonely item goes on the list
         let next = loop {

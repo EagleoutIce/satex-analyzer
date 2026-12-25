@@ -1,7 +1,7 @@
 use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
 use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{LoadKind, OccKind};
-use crate::engine::tex::{CatcodeTable, Span, Sym};
+use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
 use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::shared::{Unsure, arms, own_runaway};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -834,7 +834,9 @@ fn undefined_control_sequences(report: &mut Report) {
                 // Suggest a spelling only for names of four letters or more, and where the document spells the name: shorter ones are one letter from too many others (`\ref` from `\def`).
                 let near = (severity == Severity::Error
                     && raw.chars().count() >= 4
-                    && report.index().own(expansion.span.file))
+                    && report.index().own(expansion.span.file)
+                    // a package's name is no typo, even where the package cannot be loaded here
+                    && super::shared::providing_package(report.analysis, raw).is_none())
                 .then(|| {
                     let known = known.get_or_insert_with(|| scope_names(report.analysis));
                     nearest.entry(expansion.name).or_insert_with(|| closest(raw, known).map(str::to_string)).clone()
@@ -842,7 +844,7 @@ fn undefined_control_sequences(report: &mut Report) {
                 let help = match near.flatten() {
                     _ if elsewhere.is_some() => format!("use `{name}` where it is defined"),
                     Some(other) => {
-                        let edits = report.edits().rename_command(expansion.span, |_| Some(other.clone()));
+                        let edits = report.edits().rename_command(expansion.span, raw, &other);
                         let fix = Fix::new(format!("did you mean `\\{other}`?"), LOAD_FIX, edits);
                         report.add_fix_as(severity, expansion.span, &name, message, fix);
                         continue;
@@ -871,9 +873,9 @@ fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Option<Vec<Fi
     names.into_iter().map(fixes).collect()
 }
 
-/// The call of `name` at `at` that only some packages take ([`call_with_option`]).
+/// The call of `name` at `at` that only some packages take ([`call_with_arguments`]).
 fn call_at(report: &Report, name: &str, at: Span) -> Option<String> {
-    call_with_option(&report.edits().text(at.file)?.1, at, name)
+    call_with_arguments(&report.edits().text(at.file)?.1, at, name).filter(|w| w.1).map(|w| w.0)
 }
 
 /// Loads the installed package that defines `name`. Offered, never applied alone. A package that defines all it does
@@ -881,7 +883,8 @@ fn call_at(report: &Report, name: &str, at: Span) -> Option<String> {
 /// as written (graphicx for `\includegraphics[width=…]`).
 fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
     let Some(mut package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
-    let call = call_at(report, name, at);
+    let written = report.edits().text(at.file).and_then(|(_, text)| call_with_arguments(&text, at, name));
+    let call = written.as_ref().filter(|w| w.1).map(|w| w.0.clone());
     // the index's own pick only: one a trial run found (url's `\path`) stays
     let indexed = super::shared::provider(report.analysis, name).as_ref() == Some(&package);
     if let Some(call) = call.as_ref().filter(|_| indexed) {
@@ -898,6 +901,13 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
             .filter(|p| call.as_ref().is_none_or(|call| super::shared::takes(report.analysis, p, call)));
         packages.push(whole.unwrap_or(package));
     }
+    // met in one mode only: a command of the other is no help there
+    let mode = report.analysis.facts.expansions.iter().find(|e| e.span == at && e.meaning.undefined()).map(|e| e.mode);
+    if let Some((call, _)) = written.as_ref().filter(|w| !w.0.ends_with(name))
+        && let Some(math) = mode.and_then(|m| m.test(crate::engine::mode::Modes::ANY_MATH))
+    {
+        packages.retain(|p| super::shared::fits(report.analysis, p, call, math));
+    }
     let fix = |p: String| {
         let edits = report.edits().ensure_package(&p)?;
         Some(Fix::new(format!("load `{p}`, which defines it"), LOAD_FIX, Some(edits)))
@@ -905,9 +915,9 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
     packages.into_iter().filter_map(fix).collect()
 }
 
-/// The call of `name` at `at` with the groups that follow it on its line, where one is an optional
+/// The call of `name` at `at` with the groups that follow it on its line, and whether one is an optional
 /// argument: what packages defining one name differ in.
-fn call_with_option(text: &crate::text::Text, at: crate::engine::tex::Span, name: &str) -> Option<String> {
+fn call_with_arguments(text: &crate::text::Text, at: crate::engine::tex::Span, name: &str) -> Option<(String, bool)> {
     let call = text.body().get(text.offset(crate::text::Pos::of(at))?..)?.lines().next()?;
     let mut rest = call.strip_prefix('\\')?.strip_prefix(name)?;
     rest = rest.strip_prefix('*').unwrap_or(rest);
@@ -927,7 +937,7 @@ fn call_with_option(text: &crate::text::Text, at: crate::engine::tex::Span, name
         option |= open == '[';
         rest = &rest[end.0 + 1..];
     }
-    option.then(|| call[..call.len() - rest.len()].to_string())
+    Some((call[..call.len() - rest.len()].to_string(), option))
 }
 
 /// Where the run defined a name it reads undefined elsewhere: inside an environment of the document
@@ -1353,7 +1363,11 @@ fn raised_errors(report: &mut Report) {
                 report.add_fix(span, "", format!("{message} `{load}` declares it"), fix);
             }
             (None, None) => {
-                let mut fixes = super::repair::repairs(&report.edits(), span, &message);
+                // what an undefined command or environment was to read says nothing of its own
+                let mut fixes = match view.lost_at(span) {
+                    true => Vec::new(),
+                    false => super::repair::repairs(&report.edits(), span, &message),
+                };
                 fixes.extend(super::packages::order_fix(report, headline));
                 report.add_fixes(span, "", message, fixes);
             }
@@ -1782,6 +1796,13 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
             .max_by_key(|d| d.node)
     });
     let Some(before) = before else {
+        // refused for the name itself (`\end…`, ltdefns.dtx `\@ifdefinable`): there is nothing to renew
+        if sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined)) {
+            return (
+                message,
+                Fix::new("pick another name, LaTeX does not let this one be defined", Applicability::Unsafe, None),
+            );
+        }
         let (command, edits) = renamed(report, span, "new", "renew");
         return (message, Fix::new(format!("use `{command}{{{name}}}` instead"), Applicability::Unsafe, edits));
     };
@@ -1838,7 +1859,10 @@ fn new_definition(report: &Report, span: Span) -> Option<(usize, String)> {
 /// counterpart, and the edit where it has one.
 fn renamed(report: &Report, span: Span, from: &str, to: &str) -> (String, Option<Vec<crate::linter::fix::Edit>>) {
     let edits = report.edits();
-    let edits = edits.rename_command(span, |name| edits.counterpart(name, from, to));
+    let edits = edits.command_name(span).and_then(|name| {
+        let renamed = edits.counterpart(&name, from, to)?;
+        edits.rename_command(span, &name, &renamed)
+    });
     let command = edits.as_ref().and_then(|e| e.first()).map(|e| e.replacement.clone());
     (command.unwrap_or_else(|| format!("\\{to}command")), edits)
 }
@@ -2316,6 +2340,19 @@ fn named_at(report: &Report, o: &crate::analysis::facts::Occurrence, command: &s
     })
 }
 
+/// Whether TeX still reads `outer` while it reads `file`: the same one, or one that led to it.
+fn reading(analysis: &crate::analysis::machine::Analysis, mut file: FileId, outer: FileId) -> bool {
+    // a chain with no cycle passes each load at most once
+    for _ in 0..=analysis.facts.loads.len() {
+        if file == outer {
+            return true;
+        }
+        let Some(load) = analysis.facts.loads.iter().find(|l| l.file == Some(file)) else { break };
+        file = load.span.file;
+    }
+    false
+}
+
 /// `\begin{a}` closed by `\end{b}`: chktex warnings 9 (mismatch), 10 (solo close), 15 (solo open), for environments.
 /// Occurrences are matched in source order with a stack, as chktex does for brackets. latex.ltx's `\@checkend` raises
 /// `\begin{x} on input line n ended by \end{y}`. The rule reports the errors the run raised.
@@ -2355,18 +2392,35 @@ fn environment_mismatch(report: &mut Report) {
         errors.iter().filter(|e| begin < **e && **e < end).min().copied()
     };
     // `\@currenvir` starts as `document`, so an `\end` in the preamble is "ended by" a document never begun: it closes nothing, and TeX says `Extra \endgroup`.
-    let begun = |name: &str, before: Span| {
-        let count = |kind: OccKind| {
-            report
-                .analysis
-                .facts
-                .occurrences
-                .iter()
-                .filter(|o| o.kind == kind && o.key == name && o.span.file == before.file)
-                .filter(|o| (o.span.line, o.span.col) < (before.line, before.col))
-                .count()
-        };
-        count(OccKind::BeginEnvironment) > count(OccKind::EndEnvironment)
+    // Asked in the run's order, for a file read before the `\end` may have begun it.
+    let begun = |name: &str, i: usize| {
+        let at = facts.occurrences[i].span;
+        let mut open = Vec::new();
+        for o in facts.occurrences.iter().take(i).filter(|o| o.key == name && o.span != at) {
+            match o.kind {
+                OccKind::BeginEnvironment => open.push(o.span),
+                OccKind::EndEnvironment => drop(open.pop()),
+                _ => {}
+            }
+        }
+        open.pop()
+    };
+    // The `\end{Y}` written for the `\begin{Y}` that `begin`'s environment made: it stands where `begin`'s own belongs.
+    let taken = |begin: Span, name: &str, i: usize| {
+        let mut open: Vec<&crate::analysis::facts::Occurrence> = Vec::new();
+        for o in facts.occurrences.iter().take(i) {
+            match o.kind {
+                OccKind::BeginEnvironment => open.push(o),
+                OccKind::EndEnvironment => {
+                    let of = open.iter().rposition(|b| b.key == o.key).map(|at| open.remove(at));
+                    if o.key != name && of.is_some_and(|b| b.span == begin) {
+                        return Some((o.span, o.key.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     };
     // An environment that takes its body whole (`align`) raises the error at its own `\begin`.
     let whole = |open: &str, at: Span| {
@@ -2396,7 +2450,10 @@ fn environment_mismatch(report: &mut Report) {
             report.add(span, &found, message, Some(help));
             continue;
         }
-        if !begun(&open, span) {
+        let (began, around) = (begun(&open, i), begun(&found, i));
+        // the document's own `\end` is no stray one: without it TeX finds no end
+        let last = found == "document";
+        if began.is_none() && !last {
             let edits = report.edits().delete_command(end, &found);
             report.add_fix(
                 span,
@@ -2409,11 +2466,26 @@ fn environment_mismatch(report: &mut Report) {
         // `\end{found}` of an environment still open around `open` (always so for
         // `document`): `open` lacks its end, so the fix closes it first; renaming
         // would leave `found` unclosed.
-        let (title, edits) = match begun(&found, span) {
-            true => (
-                format!("close `\\begin{{{open}}}` before this line"),
-                report.edits().insert_before(end, &format!("\\end{{{open}}}")),
-            ),
+        let closing = format!("\\end{{{open}}}");
+        if let Some((at, inner)) = began.and_then(|b| taken(b, &open, i))
+            && let Some(edits) = report.edits().replace_argument(at, &inner, &open)
+        {
+            let title = format!("write `\\end{{{open}}}` for the `\\end{{{inner}}}` at {}", report.place(at));
+            report.add_fix(span, &found, message, Fix::new(title, Applicability::Unsafe, Some(edits)));
+            continue;
+        }
+        let (title, edits) = match around.is_some() || last {
+            true => match began.filter(|b| !reading(report.analysis, span.file, b.file)) {
+                // begun in a file read to its end since: closed there, not in the one that read it
+                Some(b) => (
+                    format!("close `\\begin{{{open}}}` at the end of {}", report.analysis.short_name(b.file)),
+                    (report.edits().text(b.file))
+                        .map(|(path, t)| vec![super::fix::append(path, &t, &format!("{closing}\n"))]),
+                ),
+                None => {
+                    (format!("close `\\begin{{{open}}}` before this line"), report.edits().insert_before(end, &closing))
+                }
+            },
             false => {
                 let title = match closest(&found, std::slice::from_ref(&open)) {
                     Some(_) => format!("did you mean `\\end{{{open}}}`?"),

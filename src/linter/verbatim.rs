@@ -22,18 +22,25 @@ pub struct File {
     pub text: Rc<Text>,
 }
 
-/// Every file of the document the run read, each path once.
+/// Every file of the document the run read, each once, whatever the path it was read by
+/// (`\lstinputlisting{\jobname.tex}` finds the main file by its full one).
 pub fn files(analysis: &Analysis, sources: &Sources) -> Vec<File> {
-    let mut seen = HashSet::default();
+    let mut seen: HashSet<String> = HashSet::default();
     let mut out = Vec::new();
     for id in 0..analysis.files.len() as FileId {
         if !analysis.project_file(id) {
             continue;
         }
         let path = analysis.file_name(id).to_string();
-        if !seen.insert(path.clone()) {
+        let (at, name) = (std::path::Path::new(&path), std::path::Path::new(&path).file_name());
+        let again = |s: &String| {
+            let s = std::path::Path::new(s);
+            s.file_name() == name && crate::project::paths::same_file(s, at)
+        };
+        if seen.iter().any(again) {
             continue;
         }
+        seen.insert(path.clone());
         let Some(text) = sources.get(&path) else { continue };
         out.push(File { id, text });
     }
@@ -58,6 +65,17 @@ pub struct Verbatims {
     /// A `\verb` and kin: from this column to the closing delimiter (or the line's end) nothing was read as TeX.
     /// One entry per line: only a braced argument goes on past its first.
     pub inline: Vec<(FileId, u32, u32, u32)>,
+}
+
+impl Verbatims {
+    /// Adds the text from `at` to the line and column `reach`.
+    fn cover(&mut self, at: Span, reach: (u32, u32)) {
+        self.inline.push((at.file, at.line, at.col, if reach.0 == at.line { reach.1 } else { u32::MAX }));
+        if reach.0 > at.line {
+            let name = String::new();
+            self.bodies.push(Verbatim { file: at.file, name, from: at.line, to: reach.0, after: reach.1 });
+        }
+    }
 }
 
 pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
@@ -241,10 +259,12 @@ pub fn undefined_environment(message: &str) -> Option<&str> {
 }
 
 /// The verbatim bodies, and those plus what undefined commands and environments leave behind
-/// (unknown code, not prose: nobody knows what TeX makes of those characters).
-pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
+/// (unknown code, not prose: nobody knows what TeX makes of those characters). Third, what undefined ones alone were
+/// given to read: an error in there may follow from theirs.
+pub fn code(analysis: &Analysis, sources: &Sources) -> [Bodies; 3] {
     let mut out = verbatim_of(analysis, sources);
     let verbatim = Bodies::of(&out);
+    let mut lost = Verbatims::default();
     // Undefined commands and those `lints.quiet-arguments` names: their
     // arguments are read as code, not prose.
     let quiet = &analysis.settings.lints.quiet_arguments.commands;
@@ -254,8 +274,13 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
     let environments = (analysis.facts.occurrences.iter())
         .filter(|o| o.kind == OccKind::Message)
         .filter_map(|o| Some((o.span, Some(undefined_environment(&o.key)?), true)));
+    // A command LaTeX or a package refused (`\usepackage` in the body) leaves its arguments to be set as text.
+    let refused = (analysis.facts.occurrences.iter())
+        .filter(|o| ["LaTeX Error", "Package ", "Class "].iter().any(|by| o.key.starts_with(by)))
+        .filter(|o| crate::linter::shared::is_error(analysis, o))
+        .map(|o| (o.span, None, false));
     let mut seen = HashSet::default();
-    for (span, name, undefined) in commands.chain(environments) {
+    for (span, name, undefined) in commands.chain(environments).chain(refused) {
         if !seen.insert((span, name)) || !analysis.project_file(span.file) {
             continue;
         }
@@ -267,21 +292,17 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
             }
             false => arguments_end(&text, span),
         };
-        out.inline.push((span.file, span.line, span.col, if reach.0 == span.line { reach.1 } else { u32::MAX }));
-        if reach.0 > span.line {
-            out.bodies.push(Verbatim {
-                file: span.file,
-                name: String::new(),
-                from: span.line,
-                to: reach.0,
-                after: reach.1,
-            });
+        out.cover(span, reach);
+        if undefined {
+            let read = name.and_then(|name| environment_end(&text, name, span));
+            // the command itself is not in what it reads
+            lost.cover(Span { col: span.col + 1, ..span }, read.unwrap_or_else(|| arguments_end(&text, span)));
         }
     }
     // An argument TeX scanned a number or length from is data, whatever it left over (`\cline{1-1,2-2}` sets `,2-2`).
     let document = |file: FileId| analysis.project_file(file);
     out.inline.extend(crate::analysis::roles::scanned_arguments(analysis).iter().filter(|a| document(a.0)));
-    (verbatim, Bodies::of(&out))
+    [verbatim, Bodies::of(&out), Bodies::of(&lost)]
 }
 
 /// Each character of `text` from `at` on, with its line and byte offset in

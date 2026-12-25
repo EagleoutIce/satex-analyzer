@@ -2145,9 +2145,10 @@ fn fix_all(actions: &[Json]) -> Vec<Json> {
             for a in &mine {
                 for (file, edits) in a["edit"]["changes"].as_object().into_iter().flatten() {
                     let list = changes.entry(file.clone()).or_insert_with(|| Json::Array(Vec::new()));
-                    list.as_array_mut()
-                        .into_iter()
-                        .for_each(|l| l.extend(edits.as_array().into_iter().flatten().cloned()));
+                    let Some(list) = list.as_array_mut() else { continue };
+                    let new = edits.as_array().into_iter().flatten().filter(|e| !list.contains(e)).cloned();
+                    let new: Vec<Json> = new.collect();
+                    list.extend(new);
                 }
             }
             out.push(serde_json::json!({
@@ -2173,15 +2174,18 @@ fn applied(mut actions: Vec<&Json>) -> Vec<&Json> {
         let edits = files.flat_map(|(f, e)| e.as_array().into_iter().flatten().map(move |e| (f.clone(), e)));
         edits.map(|(f, e)| (f, at(&e["range"]["start"]), at(&e["range"]["end"]), e["newText"].to_string())).collect()
     };
-    // as `--fix` has it: two different insertions at one place both go in, the same one twice once
-    let overlaps = |a: &Range, b: &Range| a.0 == b.0 && ((a.1 < b.2 && b.1 < a.2) || (a.1 == a.2 && a == b));
+    // As `--fix` has it: two different insertions at one place both go in, the same one twice once. A line two fixes
+    // ask for, the load of a package both need, stands for both.
+    let line = |r: &Range| r.1 == r.2 && r.3.contains("\\n");
+    let overlaps =
+        |a: &Range, b: &Range| a.0 == b.0 && ((a.1 < b.2 && b.1 < a.2) || (a.1 == a.2 && a == b && !line(a)));
     actions.sort_by_cached_key(|a| ranges(a).into_iter().map(|r| (r.0, r.1)).min());
     // Those taken overlap nowhere, so they end in the order they start: only the last ones starting before a range's
     // end may reach into it.
     let mut taken: std::collections::BTreeSet<Range> = Default::default();
     let clashes = |taken: &std::collections::BTreeSet<Range>, r: &Range| {
         let before = taken.range(..(r.0.clone(), r.2, (0, 0), String::new())).rev();
-        taken.contains(r) || before.take_while(|o| o.0 == r.0 && o.2 > r.1).any(|o| overlaps(r, o))
+        taken.contains(r) && !line(r) || before.take_while(|o| o.0 == r.0 && o.2 > r.1).any(|o| overlaps(r, o))
     };
     actions.retain(|a| {
         let mine = ranges(a);

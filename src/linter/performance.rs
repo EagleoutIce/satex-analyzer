@@ -129,7 +129,8 @@ one skips all of it.  [mylatexformat](https://ctan.org/pkg/mylatexformat)
 dumps one from the document's own preamble, and TeX reads a `%&`(format) line
 before anything else (web2c manual, \"Format files\").
 
-Fix by dumping the preamble into a format and starting every build from it.",
+Fix by dumping the preamble into a format and building with it: with `-fmt=⟨name⟩`,
+or with `%&⟨name⟩` as the document's first line.  A changed preamble needs a new dump.",
         references: &[Ref { source: Source::TeXWeb, at: "1299" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
@@ -347,7 +348,7 @@ fn unused_package(report: &mut Report) {
         // the name the definition was made under: a register's value lives in its `\\dimen` slot,
         // its reads and uses name `\\textwidth`
         let Some((file, name)) =
-            binding.defs.last().and_then(|&n| analysis.graph.vertex(n)).map(|v| (v.span.file, v.name))
+            binding.defs.last().and_then(|d| analysis.graph.vertex(d.site)).map(|v| (v.span.file, v.name))
         else {
             continue;
         };
@@ -371,7 +372,7 @@ fn unused_package(report: &mut Report) {
     // (`\\renewcommand` asks for it)
     let mut replaced: BTreeMap<crate::engine::env::NodeId, &[Sym]> = BTreeMap::new();
     for d in analysis.facts.defs.iter().filter(|d| d.global || d.depth == 0) {
-        let now = analysis.env.slot(d.name).and_then(|b| b.defs.last()).and_then(|n| analysis.graph.vertex(*n));
+        let now = analysis.env.slot(d.name).and_then(|b| b.defs.last()).and_then(|m| analysis.graph.vertex(m.site));
         if let Some(packages) = readers.get(&d.span.file)
             && now.is_some_and(|v| analysis.project_file(v.span.file) && !readers.contains_key(&v.span.file))
         {
@@ -387,7 +388,7 @@ fn unused_package(report: &mut Report) {
         acts.extend(read.filter_map(|(to, _)| replaced.get(to)).copied().flatten());
     }
     for e in analysis.facts.expansions.iter().filter(|e| analysis.project_file(e.span.file)) {
-        let last = analysis.env.slot(e.name).and_then(|b| b.defs.last());
+        let last = analysis.env.slot(e.name).and_then(|b| b.defs.last()).map(|d| &d.site);
         for (def, _) in e.node.iter().flat_map(|n| analysis.graph.outgoing(*n)).filter(|(_, k)| k.intersects(reads)) {
             let made = analysis.graph.vertex(*def).filter(|v| v.name == e.name && last != Some(def));
             acts.extend(made.and_then(|v| readers.get(&v.span.file)).into_iter().flatten());
@@ -670,6 +671,7 @@ fn unused_dependency(report: &mut Report) {
 
 /// The command that dumps a format from this document's preamble, as mylatexformat's manual gives
 /// it: the `ini` engine, the LaTeX format it starts from, then `mylatexformat.ltx` and the document.
+/// A name with a space reaches TeX in quotes of its own, which it needs around a file's name.
 fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -> String {
     use crate::project::config::Engine;
     let (ini, format) = match engine {
@@ -678,7 +680,9 @@ fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -
         // LaTeX needs ε-TeX, so a dump is always pdfTeX's.
         Engine::Tex | Engine::PdfTeX => ("pdftex", "pdflatex"),
     };
-    format!("{ini} -ini -jobname={job} \"&{format}\" mylatexformat.ltx \"\"\"{file}\"\"\"")
+    let file = if file.contains(' ') { format!("\"{file}\"") } else { file.to_string() };
+    let [job, format, file] = [format!("-jobname={job}"), format!("&{format}"), file];
+    crate::plugins::packages::shell(&[ini.into(), "-ini".into(), job, format, "mylatexformat.ltx".into(), file])
 }
 
 fn preamble_cost(report: &mut Report) {
@@ -722,13 +726,17 @@ fn preamble_cost(report: &mut Report) {
     // TeX honors `%&` only as the very first line of the file, and the line names a format
     // that must exist: before the dump the fix is the advice alone.
     let dumped = crate::project::overlay::is_file(&name.with_extension("fmt"));
-    let edits = dumped.then(|| report.edits().insert_first(analysis.main_file, &format!("%&{job}"))).flatten();
+    // TeX ends the line's name at a space, whatever quotes stand around it
+    let line = (!job.contains(' ')).then(|| format!("%&{job}"));
+    let start = line.as_ref().map(|l| format!(" or with `{l}` as the document's first line")).unwrap_or_default();
+    let fmt = crate::plugins::packages::shell(&[format!("-fmt={job}")]);
+    let edits = dumped.then(|| report.edits().insert_first(analysis.main_file, line.as_deref()?)).flatten();
     report.add_fix(
         span,
         "",
         message,
         Fix::new(
-            format!("dump the preamble into a format with `{command}`, then every build starts from it"),
+            format!("dump the preamble into a format with `{command}`, then build with `{fmt}`{start}"),
             Applicability::Unsafe,
             edits,
         ),

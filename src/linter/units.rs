@@ -132,16 +132,16 @@ fn hand_set_quantity(report: &mut Report) {
         })
         .cloned()
         .collect();
-    // Only the first finding brings the package in.  The rest would overlap it.
-    let mut load = !loaded;
+    // Each fix brings the package in, as each may be the only one taken. Asked with the first: it may take a trial.
+    let mut load = None;
     for q in quantities {
         let Some(unit) = siunitx(&analysis.settings.conventions.units, &q.unit) else { continue };
         let call = call(analysis, &q.number, &unit);
         let via = q.via.map(|sym| report.cs(sym).trim_start_matches('\\').to_string());
         let mut edits = report.edits().quantity(&q, via.as_deref(), &call);
-        if let (Some(edits), true) = (edits.as_mut(), load) {
-            edits.extend(report.edits().ensure_package("siunitx").unwrap_or_default());
-            load = false;
+        if !loaded {
+            let load = load.get_or_insert_with(|| report.edits().ensure_package("siunitx"));
+            edits = edits.zip(load.clone()).map(|(edits, load)| [edits, load].concat());
         }
         let set = match (q.unit.chars().all(char::is_alphabetic), spaced(&q)) {
             (false, _) => "is set by hand",

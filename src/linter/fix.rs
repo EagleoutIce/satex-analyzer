@@ -637,9 +637,11 @@ impl<'a> Edits<'a> {
         Some(vec![insert(path, start, format!("{line}\n"))])
     }
 
-    /// Load `package` in the preamble ([`Edits::load`]).
+    /// Load `package` in the preamble ([`Edits::load`]). `None` where a definition of the document's stands against it
+    /// ([`crate::linter::shared::takes_a_name`]).
     pub fn ensure_package(&self, package: &str) -> Option<Vec<Edit>> {
-        self.load("usepackage", &[package], "")
+        let load = self.load("usepackage", &[package], "")?;
+        (load.is_empty() || !crate::linter::shared::takes_a_name(self.analysis, package)).then_some(load)
     }
 
     /// The one planner of package and library loads: the edits that make the run load `items` by `\\cmd`
@@ -798,12 +800,30 @@ impl<'a> Edits<'a> {
         Some(vec![insert(path, start, format!("{line}\n"))])
     }
 
-    /// Replace the name of the command at `span` by what `rename` makes of
-    /// it: `\newcommand` by `\renewcommand`, say.
-    pub fn rename_command(&self, span: Span, rename: impl Fn(&str) -> Option<String>) -> Option<Vec<Edit>> {
+    /// The name of the command written at `span`.
+    pub fn command_name(&self, span: Span) -> Option<String> {
+        let (_, _, scan, cs) = self.command(span)?;
+        scan.name(&cs).map(str::to_string)
+    }
+
+    /// Replace the command `\from` at `span` by `\to`: `\newcommand` by `\renewcommand`, say. `None` where another stands.
+    pub fn rename_command(&self, span: Span, from: &str, to: &str) -> Option<Vec<Edit>> {
         let (path, _, scan, cs) = self.command(span)?;
-        let renamed = rename(scan.name(&cs)?)?;
-        Some(vec![Edit { path, start: cs.start, end: cs.end, replacement: format!("\\{renamed}") }])
+        (scan.name(&cs)? == from).then(|| vec![replace(path, cs.start, cs.end, format!("\\{to}"))])
+    }
+
+    /// Replace the definer `\from` of the name defined at `span` by `\to`: it stands right before the name
+    /// (`\cs_new:Npn \x`), or at `span` itself.
+    pub fn rename_definer(&self, span: Span, from: &str, to: &str) -> Option<Vec<Edit>> {
+        self.rename_command(span, from, to).or_else(|| {
+            let (path, text) = self.text(span.file)?;
+            let line = text.line(span.line);
+            let before = &line[..crate::engine::source::byte_of_col(line, span.col)];
+            let kept = before.trim_end_matches([' ', '{']).strip_suffix(from)?.strip_suffix('\\')?;
+            let at = Pos::new(span.line, crate::engine::source::columns(kept) as u32 + 1);
+            let end = Pos::new(at.line, at.col + 1 + from.chars().count() as u32);
+            Some(vec![replace(path, at, end, format!("\\{to}"))])
+        })
     }
 
     /// The definition at `span` without `\long`: `*` after `\newcommand` and kin, whose definition stands at the new

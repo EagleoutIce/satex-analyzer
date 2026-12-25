@@ -1227,6 +1227,43 @@ pub fn takes(analysis: &Analysis, package: &str, call: &str) -> bool {
     run.clean || run.timed
 }
 
+/// Whether `call`, met in a formula (`math`) or in text, may run there under `package`: not when it fails there and runs
+/// clean in the other mode (amsfonts' `\bold{x}` in text).
+pub fn fits(analysis: &Analysis, package: &str, call: &str, math: bool) -> bool {
+    let run = |math| probe(analysis, &[], package, &if math { format!("${call}$") } else { call.to_string() });
+    let here = run(math);
+    here.clean || here.absent || !run(!math).clean
+}
+
+/// Whether the document cannot load `package` as it is: it makes a name new that the package has (siunitx' `\\unit`),
+/// which LaTeX refuses or the package loses.
+pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
+    let facts = &analysis.facts;
+    let made = |d: &&crate::analysis::facts::Definition| {
+        d.package.is_none() && d.spelled && !d.redefines && guard(analysis.interner.name(d.by)) != Guard::Keeps
+    };
+    let names = facts.defs.iter().filter(made).map(|d| analysis.interner.name(d.name)).filter(|n| writable(n));
+    let mut names = names.peekable();
+    names.peek().is_some() && {
+        let run = probe(analysis, &[], package, "");
+        names.any(|n| run.own.contains(n))
+    }
+}
+
+/// Whether the document writes a command that `from` defines and `to` does not (`\\verbatim` in a definition, which
+/// fancyvrb leaves to the kernel).
+pub fn loses(report: &crate::linter::Report, from: &str, to: &str) -> bool {
+    let analysis = report.analysis();
+    let (old, new) = (probe(analysis, &[], from, ""), probe(analysis, &[], to, ""));
+    let gone = |e: &&crate::analysis::facts::Expansion| {
+        let name = analysis.interner.name(e.name);
+        old.own.contains(name) && !new.own.contains(name) && analysis.project_file(e.span.file)
+    };
+    let edits = report.edits();
+    let mut used = analysis.facts.expansions.iter().filter(gone);
+    new.clean && used.any(|e| edits.command_name(e.span).is_some_and(|n| n == analysis.interner.name(e.name)))
+}
+
 /// Names the installed packages define that `keep` takes (`env`: environments only), the `n` best by `rank`
 /// (lowest first), among equals the most widely used ([`crate::caches::exports::Exports::fame`]) and shortest, each with the package to load for it ([`crate::caches::exports::Exports::package_for`]).
 pub fn offered<K: Ord>(

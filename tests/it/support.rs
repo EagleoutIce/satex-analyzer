@@ -18,7 +18,7 @@ pub fn fixpoint(analysis: &Analysis, cfg: &Config, keep: &dyn Fn(&Record) -> boo
         assert!(told.is_empty(), "safe fixes that change what the page reads: {told:?}");
         outcome
     };
-    if unsafe_fixes && read.0.iter().any(|r| keep(r) && apply::applicable(r, false)) {
+    if unsafe_fixes && read.found.iter().any(|r| keep(r) && apply::applicable(r, false)) {
         judged(apply::fixpoint(main, cfg, read.clone(), keep, false));
     }
     judged(apply::fixpoint(main, cfg, read, keep, unsafe_fixes))

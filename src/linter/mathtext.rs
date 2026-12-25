@@ -583,6 +583,25 @@ fn script_run(lexed: &Lexed, from: usize) -> std::ops::Range<usize> {
 
 // chktex warning 43: `'%s' is normally not followed by '%c'.`
 
+/// The brace that closes the group the one at `at` opens, or opens the one it closes.
+fn partner(lexed: &Lexed, at: usize) -> Option<usize> {
+    let step = |k: usize| match lexed.tokens[k].tok {
+        Tok::Chr(_, Catcode::Begin) => 1i32,
+        Tok::Chr(_, Catcode::End) => -1,
+        _ => 0,
+    };
+    let mut depth = 0;
+    let mut balanced = |k: &usize| {
+        depth += step(*k);
+        depth == 0
+    };
+    match step(at) {
+        1 => (at..lexed.tokens.len()).find(|k| balanced(k)),
+        -1 => (0..=at).rev().find(|k| balanced(k)),
+        _ => None,
+    }
+}
+
 fn delimiter_not_followed(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
@@ -602,11 +621,20 @@ fn delimiter_not_followed(report: &mut Report) {
             Tok::Chr(c, Catcode::Math) => (c, None),
             _ => continue,
         };
-        let edit = replacement
-            .clone()
-            .map(|replacement| vec![replace(lexed.path.clone(), lexeme.start, lexeme.end, replacement)]);
+        // One brace alone leaves the text unbalanced: both of a pair are written, or none.
+        let pair = partner(lexed, next).filter(|&other| {
+            let before = (0..other).rev().find(|&k| lexed.skip_spaces(k) == k);
+            let name = before.and_then(|k| lexed.name(k));
+            name.is_some_and(|n| scans_delimiter(&meaning_of(analysis, n)))
+        });
+        let edit = replacement.clone().zip(pair).map(|(replacement, other)| {
+            let (other, brace) = (&lexed.tokens[other], if found == '{' { "\\}" } else { "\\{" });
+            let write = |l: &Lexeme, text: &str| replace(lexed.path.clone(), l.start, l.end, text.to_string());
+            vec![write(lexeme, &replacement), write(other, brace)]
+        });
         let name = report.cs(expansion.name);
         let fix = match replacement {
+            Some(_) if pair.is_some() => "write `\\{` and `\\}`".to_string(),
             Some(_) => format!("write `\\{found}`"),
             None => format!("give `{name}` a delimiter, or `.` for none"),
         };

@@ -234,14 +234,15 @@ fn long_without_arguments(report: &mut Report) {
             "`{name}` takes no arguments but is `\\long`: `\\ifx` finds it unequal to the same text without it"
         );
         // expl3's definers say it in their names: `\cs_new_nopar:Npn` is the one that is not `\long`.
-        let nopar = report.analysis.interner.name(def.by).split_once(':').map(|(f, args)| format!("{f}_nopar:{args}"));
+        let by = report.analysis.interner.name(def.by);
+        let nopar = by.split_once(':').map(|(f, args)| format!("{f}_nopar:{args}"));
         // Whatever read the meaning may have seen the `\long`.
         let applicability = if index.looked_at(def) { Applicability::Unsafe } else { Applicability::Safe };
         let fix = match nopar.filter(|n| report.analysis.defined(n)) {
             Some(nopar) => Fix::new(
                 format!("write `\\{nopar}`"),
                 applicability,
-                report.edits().rename_command(def.span, |_| Some(nopar.clone())),
+                report.edits().rename_definer(def.span, by, &nopar),
             ),
             None => Fix::new(
                 "drop `\\long`, or write `*` after the command",

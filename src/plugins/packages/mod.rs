@@ -300,7 +300,8 @@ fn slug(name: &str) -> String {
 }
 
 /// `tlmgr search` prints `⟨package⟩:` and then the matching files, one per
-/// line and indented (TeX Live manual, `search`).
+/// line and indented (TeX Live manual, `search`). A copy in a tree's `doc` or `source` folder is one TeX never
+/// searches (TDS 1.1, § 3.1): the package that holds it does not provide the file.
 fn search_result(lines: &[String], file: &str) -> Option<String> {
     let wanted = format!("/{file}");
     let mut package: Option<&str> = None;
@@ -310,7 +311,9 @@ fn search_result(lines: &[String], file: &str) -> Option<String> {
                 package = Some(name.trim());
             }
             _ => {
+                let mut folders = line.trim().split('/').skip(1);
                 if line.trim_end().ends_with(&wanted)
+                    && !folders.next().is_some_and(|top| top == "doc" || top == "source")
                     && let Some(name) = package
                     && !name.is_empty()
                 {
@@ -345,13 +348,19 @@ fn main_tree(roots: &[PathBuf]) -> Option<&PathBuf> {
         .or_else(|| roots.iter().find(|root| root.is_dir()))
 }
 
-/// A command as a user would type it.
+/// A command as a user would type it: what a shell would read otherwise stands in double quotes, which `sh` and
+/// Windows' `cmd` both take, `\` before what `sh` still reads there.
 pub fn shell(command: &[String]) -> String {
-    command
-        .iter()
-        .map(|part| if part.contains(' ') { format!("\"{part}\"") } else { part.clone() })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let plain = |c: char| c.is_alphanumeric() || "-_./=:,+@%".contains(c);
+    let part = |part: &String| match part.chars().all(plain) && !part.is_empty() {
+        true => part.clone(),
+        false => {
+            let escaped: String =
+                part.chars().flat_map(|c| "\"\\$`".contains(c).then_some('\\').into_iter().chain([c])).collect();
+            format!("\"{escaped}\"")
+        }
+    };
+    command.iter().map(part).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -370,6 +379,27 @@ mod tests {
         .collect();
         assert_eq!(search_result(&lines, "subcaption.sty").as_deref(), Some("caption"));
         assert_eq!(search_result(&lines, "caption.sty"), None);
+    }
+
+    /// Intuition: a package that ships a file among its documentation does not provide it, so installing it helps
+    /// nobody. Pins texlive-cz offered for a misspelled csquotes, whose manual has an example of that name.
+    #[test]
+    fn a_file_in_the_documentation_is_not_provided() {
+        let lines = |found: &[&str]| found.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let doc = ["guide:", "\ttexmf-dist/doc/latex/guide/quote.sty", "\ttexmf-dist/source/latex/guide/quote.sty"];
+        assert_eq!(search_result(&lines(&doc), "quote.sty"), None);
+        let both = [&doc[..], &["quote:", "\ttexmf-dist/tex/latex/quote/quote.sty"]].concat();
+        assert_eq!(search_result(&lines(&both), "quote.sty").as_deref(), Some("quote"));
+    }
+
+    /// Intuition: a command shown to be typed must reach the program as it was meant. Pins a dump command whose job
+    /// name lost all behind its space (`-jobname=fig 1`).
+    #[test]
+    fn a_shown_command_reaches_the_program_as_meant() {
+        let shown = |parts: &[&str]| shell(&parts.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+        assert_eq!(shown(&["tlmgr", "install", "caption"]), "tlmgr install caption");
+        assert_eq!(shown(&["pdftex", "-jobname=fig 1", "&pdflatex"]), "pdftex \"-jobname=fig 1\" \"&pdflatex\"");
+        assert_eq!(shown(&["\"fig 1.tex\"", "a$b"]), "\"\\\"fig 1.tex\\\"\" \"a\\$b\"");
     }
 
     #[test]
