@@ -1537,6 +1537,18 @@ impl Default for CatcodeTable {
 }
 
 impl CatcodeTable {
+    /// A digest of all [`PartialEq`] compares, the same in every process.
+    pub(crate) fn print(&self) -> u64 {
+        let CatcodeTable { ascii, wide, letters, unknown, reach, reach_cats, known, global } = self;
+        let mut wide: Vec<_> = wide.iter().collect();
+        wide.sort_unstable_by_key(|(c, _)| **c);
+        let mut digest = crate::util::digest::Digest::new();
+        digest.write(&ascii.map(|c| c as u8));
+        digest.put(&(wide, letters, &**unknown, reach, reach_cats, &**known));
+        digest.put(&global.iter().collect::<Vec<_>>());
+        digest.0
+    }
+
     /// Becomes a copy of `live`, keeping the shared maps it already holds.
     pub fn refresh(&mut self, live: &CatcodeTable) {
         let CatcodeTable { ascii, wide, letters, unknown, reach, reach_cats, known, global } = self;

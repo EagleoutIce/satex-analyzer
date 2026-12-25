@@ -341,6 +341,7 @@ impl Machine<'_> {
             if self.probe.is_none() {
                 self.note_missing_file_error(&text, at);
             }
+            let text = crate::analysis::machine::without_serials(&text).into_owned();
             self.occurrence(OccKind::Message, text, Some(format!("stream {stream}")), at);
             return;
         }
@@ -660,6 +661,7 @@ impl Machine<'_> {
         if self.probe.is_none() {
             self.note_missing_file_error(&text, at);
         }
+        let text = crate::analysis::machine::without_serials(&text).into_owned();
         if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written.into()) {
             self.reads_value(node, &raw);
         }

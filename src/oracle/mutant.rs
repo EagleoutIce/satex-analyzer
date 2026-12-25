@@ -84,6 +84,8 @@ pub struct Work {
     pub resumed: Option<(String, u32)>,
     pub met: Option<(String, u32)>,
     pub stood: Vec<&'static str>,
+    /// How the run differs from the last one linted, in words ([`crate::linter::kept::Kept::apart`]).
+    pub apart: String,
     pub opened: Vec<String>,
 }
 

@@ -1512,6 +1512,19 @@ pub fn brought(
     exports_for(analysis, &files, &[]).map(|e| e.brought(&files, keep, env)).unwrap_or_default()
 }
 
+/// The names `keep` takes that `files`, which the text loads and no run has read, let a call read otherwise than the run
+/// says ([`crate::caches::exports::Exports::called`]).
+pub fn called(
+    analysis: &Analysis,
+    files: &[String],
+    keep: impl Fn(&str) -> bool,
+) -> Vec<crate::caches::exports::Brought> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    exports_for(analysis, files, &[]).map(|e| e.called(files, keep)).unwrap_or_default()
+}
+
 /// The arguments `name` reads as `package` defines it, as letters ([`crate::caches::exports::Exports::arguments`]).
 pub fn export_arguments(analysis: &Analysis, name: &str, package: &str) -> Option<String> {
     exports(analysis)?.arguments(name, package).map(str::to_string)

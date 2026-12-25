@@ -258,6 +258,7 @@ impl<'c> Session<'c> {
             resumed: c.resumed.as_ref().map(|(path, line)| place(path, *line)),
             met: c.converged.as_ref().map(|(path, line, _)| place(path, *line)),
             stood: kept.stood.clone(),
+            apart: kept.apart.clone(),
             opened: c.looked().iter().map(|p| p.to_string_lossy().into_owned()).collect(),
         };
         let made = Step { work: Some(work), line_steps: BTreeMap::new(), ..step(&self.dir, &analysis, &rows, c) };
@@ -430,8 +431,9 @@ impl<R: Runner> Checked<R> {
         if w.ran > w.all {
             wrong.push(format!("ran {} of {} steps", w.ran, w.all));
         }
-        if m.class == Class::Nothing && w.stood.is_empty() {
-            wrong.push("an edit TeX does not see, and every rule ran again".into());
+        // A name renamed where it is defined and used is another name of the run: every answer names names.
+        if m.class == Class::Nothing && m.edits.len() == 1 && w.stood.is_empty() {
+            wrong.push(format!("an edit TeX does not see, and every rule ran again: {}", w.apart));
         }
         if let (Some((edited, at)), Some((file, from))) = (&w.edited, &w.entered)
             && file == edited

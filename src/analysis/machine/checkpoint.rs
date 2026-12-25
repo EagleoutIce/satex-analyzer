@@ -1360,7 +1360,7 @@ impl Machine<'_> {
         let window = None;
         let moved = provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false, joined.is_some())?;
         if let Some((defs, expansions)) = joined {
-            (end.out.facts.defs, end.out.facts.expansions) = (defs, expansions.into());
+            (end.out.facts.defs, end.out.facts.expansions) = (defs.into(), expansions.into());
         }
         // When each definition was made again, as this run counts ([`crate::engine::env::LastUse`]).
         let (mine, then) = (self.out.facts.defs.len(), &last.scratch.defs_made);

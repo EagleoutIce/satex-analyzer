@@ -574,6 +574,11 @@ impl<'a> Machine<'a> {
         self.out.observed.clear(name);
     }
 
+    /// Whether it looked a file up in the installation's index.
+    pub(crate) fn searched(&self) -> bool {
+        self.resolver.lookups().next().is_some()
+    }
+
     /// A machine starting where `analysis` ended, or at `\begin{document}` with `preamble`, to run [`crate::analysis::probe`]s in.
     /// Its findings are recorded nowhere, and `cfg` bounds it.
     pub fn sandbox(cfg: &'a Config, analysis: &Analysis, at: crate::analysis::probe::State) -> Option<Self> {

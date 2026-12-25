@@ -628,6 +628,7 @@ fn answered(
         // Every name in force at the document's end, as `satex query scope` lists them.
         "scope" if flag("lean") && string("at").is_none() => {
             query::probe_offered(analysis, false);
+            crate::analysis::answers::save(analysis, true);
             query::scope_lean(analysis, flag("all"))
         }
         "scope" => query::scope_asked(analysis, source, string("at"), flag("all"))?,

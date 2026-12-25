@@ -964,8 +964,8 @@ impl Placed for Occurrence {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 /// The long record lists are [`crate::fixed::Chunked`]: a checkpoint shares them.
 pub struct Facts {
-    #[serde(with = "crate::fixed::flat")]
-    pub defs: crate::fixed::Chunked<Definition>,
+    #[serde(with = "crate::util::seen::flat")]
+    pub defs: Seen<crate::fixed::Chunked<Definition>, { seen::DEFINITIONS }>,
     /// What each package or class file read and wrote while it was loaded, in the order they ended
     /// ([`crate::analysis::footprint`]). A file loaded inside another has its own row, before it.
     #[serde(default)]
@@ -997,7 +997,7 @@ pub struct Facts {
     /// The conventions lints check names against it.
     pub vars: Vec<VarUse>,
     /// Where a non-letter became a letter or stopped being one (`\makeatletter`). Line 0 holds the letters a file opened with.
-    pub letters: Vec<(crate::engine::tex::Span, char, bool)>,
+    pub letters: Seen<Vec<(crate::engine::tex::Span, char, bool)>, { seen::GROUPS }>,
     #[serde(with = "crate::util::seen::flat")]
     pub expansions: Seen<crate::fixed::Chunked<Expansion>, { seen::EXPANSIONS }>,
     pub loads: Vec<Load>,
@@ -1006,22 +1006,22 @@ pub struct Facts {
     /// Every `\pdfliteral` the run wrote, in order: what a picture draws.
     #[serde(with = "crate::util::seen::flat")]
     pub literals: Seen<crate::fixed::Chunked<Literal>, { seen::LITERALS }>,
-    pub diagnostics: Vec<Diagnostic>,
+    pub diagnostics: Seen<Vec<Diagnostic>, { seen::DIAGNOSTICS }>,
     /// Where code was not followed ([`SKIPS`]), each time: the count of occurrences then, in
     /// order. A row says only its first time ([`Diagnostic::after`]); a site skipped again later
     /// skips code there too.
     #[serde(default)]
-    pub skips: Vec<usize>,
+    pub skips: Seen<Vec<usize>, { seen::DIAGNOSTICS }>,
     /// What each `\csname` site formed its control sequence for, at its first run.
     pub csnames: Seen<crate::fixed::HashMap<Span, CsnameRole>, { seen::CSNAMES }>,
     /// Per first character the user typed into a `\csname` name, the prefix the code put before it
     /// (`pgf@sh@ns@` for a node, `r@` for a label). Completion offers names with that prefix.
     pub slots: Seen<crate::fixed::HashMap<Span, String>, { seen::CSNAMES }>,
     /// `\begingroup … \endgroup` read from a user's file over several lines: where each opened and closed.
-    pub groups: Vec<(Span, Span)>,
+    pub groups: Seen<Vec<(Span, Span)>, { seen::GROUPS }>,
     /// Real `\errmessage`s the run reached, attributed to every name on the call stack (`explain` filters by name).
     /// Deduplicated by name, text and context.
-    pub raised: Vec<RaisedError>,
+    pub raised: Seen<Vec<RaisedError>, { seen::DIAGNOSTICS }>,
     /// The modes each space token was read in outside package code
     /// (tex.web § 1043: glue in horizontal mode, nothing otherwise).
     pub spaces: Seen<crate::fixed::HotMap<Span, crate::engine::mode::Modes>, { seen::SPACES }>,
@@ -1029,7 +1029,7 @@ pub struct Facts {
     pub kept_spaces: Seen<crate::fixed::HotMap<Span, ()>, { seen::SPACES }>,
     /// The document's commands whose code ran `\par` (tex.web § 1094), e.g. `\section` via `\@startsection`.
     #[serde(default)]
-    pub paragraph_enders: crate::fixed::HashSet<Sym>,
+    pub paragraph_enders: Seen<crate::fixed::HashSet<Sym>, { seen::GROUPS }>,
     /// Per document call (its name and place), each macro taking arguments it formed with `\csname` and read
     /// whose name holds a key the call's text gives: the keys a setter looked up (`\hypersetup{colorlinks}`
     /// reads `\KV@Hyp@colorlinks`). Made when the run ends.
@@ -1039,7 +1039,7 @@ pub struct Facts {
     #[serde(default)]
     pub overfull: Seen<crate::fixed::HashMap<(Span, Wide), Overfull>, { seen::OVERFULL }>,
     /// Every conditional the run evaluated outside package code.
-    pub conditionals: Vec<Conditional>,
+    pub conditionals: Seen<Vec<Conditional>, { seen::GROUPS }>,
     /// Numbers with letters set right after them, outside package code.
     pub quantities: Seen<Vec<Quantity>, { seen::QUANTITIES }>,
     /// The colors the run defined, in order.

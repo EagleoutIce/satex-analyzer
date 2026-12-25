@@ -2161,6 +2161,9 @@ area! {
         /// Keep each document's whole analysis: a rerun of a document whose
         /// text, settings and every file it read are unchanged executes nothing.
         pub document: bool = true,
+        /// Keep what calls on trial found (the arguments a command takes, whether it needs math) with a digest of every
+        /// name they read, for any later run that binds these alike ([`crate::analysis::answers`]).
+        pub answers: bool = true,
         /// A build's rerun goes on from a later state of the last run once its own state equals the
         /// last run's, apart from names and streams the stretch between neither read nor wrote. That
         /// is past a build file the preamble read (a note column's `.slnc`), or in the body up to the

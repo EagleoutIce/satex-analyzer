@@ -602,7 +602,7 @@ fn a_skip_met_again_counts_where_it_is_met() {
         after,
     };
     facts.diagnostics.push(row("site-forks-widened", 2));
-    facts.skips = vec![2, 9];
+    facts.skips = vec![2, 9].into();
     assert!(facts.skipped_between(5, 12), "the second skip lies after the opener");
     assert!(!facts.skipped_between(3, 8), "no skip between");
     assert!(facts.skipped_between(0, 2), "the first one counts as before");

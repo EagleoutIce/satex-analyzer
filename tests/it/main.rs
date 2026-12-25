@@ -150,6 +150,7 @@ mod reference_learned_names;
 mod rename;
 mod reports;
 mod roots;
+mod rule_cases;
 mod safe_fixes;
 mod sandbox;
 mod semantics;

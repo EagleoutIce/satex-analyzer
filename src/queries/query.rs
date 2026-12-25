@@ -6007,7 +6007,6 @@ fn completion_fields(analysis: &Analysis, sym: Sym, record: &mut Record) {
 /// `completion.pick`), with `all` every name [`scope_lean`] lists: so the list writes them as a hover does. A run of
 /// the engine each ([`crate::analysis::probe::work_out`]): for a listing or an idle server, never for an answer.
 pub fn probe_offered(analysis: &Analysis, all: bool) {
-    crate::analysis::probe::prepare(analysis);
     let cfg = &analysis.settings.conventions.completion;
     let first: Vec<Sym> = cfg.common.iter().chain(&cfg.pick).filter_map(|n| analysis.interner.lookup(n)).collect();
     let rest = match all {

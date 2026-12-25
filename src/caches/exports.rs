@@ -736,6 +736,34 @@ impl Exports {
         out
     }
 
+    /// The names `keep` takes that a load of `files` lets a call read otherwise than before it, each with the arguments
+    /// it reads then: `None` where they, or what they load, define it and no trial says what it takes. A name they
+    /// only may define (inside a group, on an option) is such a one. A class says the kernel's too (`~name`).
+    pub fn called(&self, files: &[String], keep: impl Fn(&str) -> bool) -> Vec<Brought> {
+        let at: Vec<(&str, u32)> =
+            files.iter().filter_map(|f| Some((f.rsplit_once('.')?.0, *self.position().get(f)?))).collect();
+        let reach: Vec<(&str, HashSet<u32>)> = at.iter().map(|(stem, f)| (*stem, self.brings(*f))).collect();
+        let mut out = self.brought(files, &keep, false);
+        let mut had: HashSet<String> = out.iter().map(|b| b.name.clone()).collect();
+        for (name, by) in [&self.inner, &self.alternatives].into_iter().flatten() {
+            let by = reach.iter().find(|(_, r)| by.iter().any(|f| r.contains(f)));
+            if let Some((stem, _)) = by.filter(|_| keep(name) && !had.contains(name)) {
+                had.insert(name.clone());
+                out.push(Brought { name: name.clone(), package: stem.to_string(), args: None });
+            }
+        }
+        for (name, says) in self.under.iter().filter(|(n, _)| keep(n) && !had.contains(*n)) {
+            let said = at.iter().find_map(|(stem, f)| Some((stem, &says.iter().find(|(g, _)| g == f)?.1)));
+            out.extend(said.map(|(stem, args)| Brought {
+                name: name.clone(),
+                package: stem.to_string(),
+                args: Some(args.clone()),
+            }));
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
     /// The arguments `file` itself says `name` reads.
     pub fn arguments_in(&self, name: &str, file: &str) -> Option<&str> {
         let file = self.position().get(file)?;
@@ -1129,6 +1157,17 @@ mod tests {
             [Some("om"), None, Some("som")]
         );
         assert!(!under.defined("caption"), "no definer of it");
+        // with a text's files: the class's trial, unless a package loaded beside it (may) define the name itself
+        let index =
+            "article.cls\t=section#som\t~caption#om\ncaption.sty\t=caption#som\nodd.sty\t=caption\nmay.sty\t+caption\n";
+        let index = super::Exports::of_names(index);
+        for (beside, args) in [("x", Some("om")), ("caption", Some("som")), ("odd", None), ("may", None)] {
+            let files = ["article.cls".to_string(), format!("{beside}.sty")];
+            let called = index.called(&files, |n| n == "caption");
+            let said: Vec<_> = called.iter().map(|b| b.args.as_deref()).collect();
+            assert_eq!(said, [args], "beside {beside}");
+        }
+        assert_eq!(index.called(&["book.cls".into()], |_| true), [], "another class says nothing of it");
         let e = super::Exports::of_names("x.sty\tone#om\ttwo\ny.sty\tthree#m\n");
         let got = [e.arguments("one", "x"), e.arguments("two", "x"), e.arguments("three", "y")];
         assert_eq!(got, [Some("om"), None, Some("m")]);

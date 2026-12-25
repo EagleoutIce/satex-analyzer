@@ -452,6 +452,53 @@ fn gui_names_a_chapter_by_its_root_before_a_run() {
     }
 }
 
+/// In the first moment of a page, no run made, a kernel command is offered and written with the arguments the shipped
+/// index says a call reads under the text's class (`~caption`), unless a package the text loads defines it itself. Bug
+/// pinned: the names sent for the text left the kernel's out and a taken one was tried without the class first, so
+/// `\\captio`, Tab, `Q` wrote `\\captionQ`. `mm` is what no trial of `\\label` says: the answer is the index's, no run's.
+#[test]
+fn gui_says_what_kernel_commands_take_before_a_run() {
+    if !crate::support::installed() {
+        return;
+    }
+    let index =
+        "article.cls#1\t=section#som\t~caption#om\t~label#mm\ncaption.sty#1\t=caption#som\nodd.sty#1\t=caption\n";
+    // the installation's trees beside it: the bundle holds no kernel
+    let installed = satex::analysis::machine::Machine::analyze("", None, &crate::support::config());
+    let roots = serde_json::json!(installed.distribution.roots);
+    for (loads, takes) in [("", Some("om")), ("\\usepackage{caption}\n", Some("som")), ("\\usepackage{odd}\n", None)] {
+        let text = format!("\\documentclass{{article}}\n{loads}\\begin{{document}}\nx\n\\end{{document}}\n");
+        let gui = Gui::start("kernel-first", &[("main.tex", &text), ("texmf.bundle/exports.tsv", index)]);
+        let bundle = format!("texmf.bundle={}", gui.dir.join("texmf.bundle").display());
+        let reset =
+            serde_json::json!({ "args": ["--set", format!("texmf.roots={roots}"), "--set", bundle], "cwd": gui.dir });
+        gui.page("POST", "/__satex/lsp/reset?s=t", &reset.to_string());
+        gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+        let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
+        let doc = serde_json::json!({ "uri": uri, "languageId": "latex", "version": 1, "text": text });
+        let sent = gui.lsp(
+            serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }),
+        );
+        let unread = |m: &&serde_json::Value| m["method"] == "satex/names" && m["params"]["unread"] == true;
+        let names = sent.iter().find(unread).expect("the names the text brings")["params"]["records"].clone();
+        let rows = |name: &str| names.as_array().unwrap().iter().filter(|r| r["name"] == name).collect::<Vec<_>>();
+        for (name, args) in [("\\caption", takes), ("\\label", Some("mm"))] {
+            let said: Vec<_> = rows(name).iter().map(|r| r["args"].as_str()).collect();
+            assert_eq!(said, [args], "{name} after {loads:?}");
+        }
+        let taken = |label: &str| {
+            let params = serde_json::json!({ "label": label, "data": { "fill": true, "uri": uri } });
+            let asked =
+                serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": "completionItem/resolve", "params": params });
+            gui.lsp(asked).iter().find(|m| m["id"] == 7).expect("an answer")["result"]["data"]["insert"].clone()
+        };
+        assert_eq!(taken("label"), "label{$1}{$2}$0", "after {loads:?}");
+        if takes.is_some() {
+            assert_eq!(taken("caption"), "caption{$1}$0", "after {loads:?}");
+        }
+    }
+}
+
 /// The arguments of the names offered first reach the page: not with the run's findings, whose names go out at once,
 /// but in the round `satex/more` asks for once the page is quiet. Bug pinned: the server of one thread never did its
 /// idle work, so `\\includegraphics` and `\\subsection` were written without braces in the browser alone.

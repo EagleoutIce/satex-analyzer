@@ -1686,6 +1686,97 @@ pub(super) fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>
     m.hash_files.borrow()
 }
 
+/// What the kept answers of trial calls ([`crate::analysis::answers`]) are told apart by, and where they are kept.
+impl super::Analysis {
+    fn answer_roots(&self) -> crate::caches::format::Roots {
+        let (d, dir) = (&self.distribution, self.main_dir());
+        crate::caches::format::Roots::new(&d.roots, d.bundle.as_deref(), Some(&dir))
+    }
+
+    /// What each of `syms` is bound to in `env`, as [`crate::engine::env::same_slot`] compares it: names and files
+    /// written out, a place in the project's text as a mark.
+    pub(crate) fn binding_prints(&self, env: &crate::engine::env::Env, syms: &[Sym]) -> Vec<u64> {
+        let named = || {
+            let roots = self.answer_roots();
+            let name = |(i, f): (usize, &super::FileInfo)| match i as FileId == self.main_file {
+                true => (Rc::from(MAIN), true),
+                false => (Rc::from(roots.canonical(&f.path)), self.project_file(i as FileId)),
+            };
+            self.files.iter().enumerate().map(name).unzip()
+        };
+        let (files, own): &(Vec<Rc<str>>, Vec<bool>) = self.sandboxes.asks.files.get_or_init(named);
+        let mode =
+            Mode::Hash { names: self.interner.names(), files: files.clone(), own: own.clone(), seen: Vec::new() };
+        let print = |sym: &Sym| {
+            let alias = env.aliases.get(sym).map(|a| self.interner.name(*a));
+            Self::slot_print(env.peek(sym.0), alias)
+        };
+        codec::with(mode, || syms.iter().map(print).collect()).0
+    }
+
+    fn slot_print(binding: Option<&Binding>, alias: Option<&str>) -> u64 {
+        let mut hash = Digest::new();
+        hash.word(binding_digest(binding, alias, MEANING | VALUE));
+        hash.put(&binding.is_none_or(|b| b.certain));
+        hash.put(&binding.and_then(|b| b.may.as_deref()));
+        hash.0
+    }
+
+    /// What a name nothing bound says.
+    pub(crate) fn unbound_print(&self) -> u64 {
+        Self::slot_print(None, None)
+    }
+
+    /// Whose answers this run may take: a run's of the same engine and settings. `None` where nothing is cached.
+    pub(crate) fn answers_key(&self) -> Option<u64> {
+        crate::caches::format::enabled_cache_dir(&self.settings).filter(|_| self.settings.cache.answers)?;
+        let (roots, cfg) = (self.answer_roots(), crate::analysis::probe::sandbox_config(&self.settings));
+        let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
+        let limits = &self.settings.limits;
+        let mut hash = Digest::new();
+        hash.put(&(self.plugins.engine.as_str(), self.distribution.year, limits.probe_steps, limits.probe_contexts));
+        let settings = cfg.interpretation(&local, self.plugins.shell_escape());
+        hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
+        Some(hash.0)
+    }
+
+    fn answers_at(&self, key: u64) -> Option<PathBuf> {
+        let name = format!(
+            "answers-{}-{}-{key:016x}.postcard",
+            self.plugins.engine.as_str(),
+            crate::caches::format::cache_key()
+        );
+        Some(crate::caches::format::enabled_cache_dir(&self.settings)?.join(name))
+    }
+
+    pub(crate) fn answers_kept(&self, key: u64) -> Option<crate::analysis::answers::Store> {
+        crate::caches::kept(&self.answers_at(key)?)
+    }
+
+    pub(crate) fn keep_answers(&self, key: u64, answers: &crate::analysis::answers::Store) {
+        self.answers_at(key).into_iter().for_each(|file| _ = crate::caches::keep(&file, answers));
+    }
+
+    /// `read` with its path under its root's tag (`out`), or back at its place here.
+    pub(crate) fn answers_file(
+        &self,
+        mut read: crate::project::overlay::Read,
+        out: bool,
+    ) -> crate::project::overlay::Read {
+        use crate::project::overlay::Asked;
+        if !matches!(read.asked, Asked::Variable | Asked::Zone) {
+            let (roots, path) = (self.answer_roots(), read.path.display().to_string());
+            read.path = if out { roots.encode(&path) } else { roots.decode(&path) }.into();
+        }
+        read
+    }
+
+    /// The installation's index a name is looked up in.
+    pub(crate) fn answers_index(&self) -> u64 {
+        crate::caches::distribution::index_id(&self.distribution.roots)
+    }
+}
+
 /// How a digest names the kernel's `n` files, which come after the document: the digests a
 /// format keeps hold under ([`crate::caches::format::Format::with_digests`]). `None` where
 /// the project holds one, as its texts may move.
@@ -2138,7 +2229,7 @@ impl Machine<'_> {
                 lines: (*self.out.facts.lines).clone(),
                 spaces: (*self.out.facts.spaces).clone(),
                 kept_spaces: (*self.out.facts.kept_spaces).clone(),
-                paragraph_enders: self.out.facts.paragraph_enders.clone(),
+                paragraph_enders: (*self.out.facts.paragraph_enders).clone(),
                 overfull: (*self.out.facts.overfull).clone(),
             },
         }
@@ -3874,11 +3965,11 @@ impl Machine<'_> {
             let sym = self.register_sym(RegKind::Count, i64::from(*counter));
             let mut binding = self.env.get(sym).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
             binding.value = Value::Int(after + shift.get(counter).copied().unwrap_or(0));
-            // Counted on by this load, also at a place that counted before it.
+            // Counted on by the load, also at a place that counted before it: by the call its log of edges named last.
             let mut resolved = crate::engine::env::Defs::new();
             for d in defs {
                 let at = self.resolve_vertex(&st, &mut ids, &reached, before, site, *d, 0);
-                resolved.extend(at.into_iter().map(|id| self.made(id)));
+                resolved.extend(at.into_iter().map(|id| Made::new(id, self.out.graph.maker(id))));
             }
             binding.defs = resolved;
             ambs.remove(&sym);

@@ -673,7 +673,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         }, "graph"),
         (match (calls.spliced(&new.calls, &at.calls), observed.spliced(&new.observed, &at.observed)) {
             (Some(c), Some(o)) => {
-                (*calls, *observed) = (c, o);
+                (*calls, *observed) = (c.into(), o.into());
                 true
             }
             _ => false,
@@ -728,8 +728,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let rest = typeset.get(at.typeset.len()..).filter(|_| typeset.starts_with(&at.typeset)).map(str::to_string);
     *typeset = format!("{}{}", new.typeset, rest.ok_or("typeset")?);
     let checks = [
-        (joined || rows(&n.defs, &a.defs, defs, |r| span(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
-        (rows(&n.letters, &a.letters, letters, |r| span(&r.0)), "letters"),
+        (joined || rows(&*n.defs, &*a.defs, &mut **defs, |r| span(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
+        (rows(&*n.letters, &*a.letters, &mut **letters, |r| span(&r.0)), "letters"),
         (joined || rows(&*n.expansions, &*a.expansions, &mut **expansions, |r| span(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| span(&r.span)), "loads"),
         (rows(&*n.reads, &*a.reads, &mut **reads, |r| span(&r.1)), "names read"),
@@ -739,11 +739,11 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         }), "occurrences"),
         (rows(&*n.literals, &at_literals, &mut **literals, |r| span(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.
-        (n.diagnostics.len() == a.diagnostics.len() && rows(&n.diagnostics, &a.diagnostics, diagnostics, |r| span(&r.span)), "diagnostics"),
+        (n.diagnostics.len() == a.diagnostics.len() && rows(&*n.diagnostics, &*a.diagnostics, &mut **diagnostics, |r| span(&r.span)), "diagnostics"),
         // Skips stand at occurrence counts: alike, so the end's stand.
         (n.skips == a.skips, "skips"), (n.touched == a.touched, "touched"),
-        (rows(&n.groups, &a.groups, groups, |r| span(&r.0)), "groups"), (rows(&n.raised, &a.raised, raised, |r| span(&r.span)), "raised"),
-        (rows(&n.conditionals, &a.conditionals, conditionals, |r| span(&r.at)), "conditionals"),
+        (rows(&*n.groups, &*a.groups, &mut **groups, |r| span(&r.0)), "groups"), (rows(&*n.raised, &*a.raised, &mut **raised, |r| span(&r.span)), "raised"),
+        (rows(&*n.conditionals, &*a.conditionals, &mut **conditionals, |r| span(&r.at)), "conditionals"),
         (rows(&*n.quantities, &*a.quantities, &mut **quantities, |r| span(&r.span)), "quantities"),
         (rows(&n.colors, &a.colors, colors, |r| span(&r.span)), "colors"), (rows(&n.items, &a.items, items, |r| span(&r.span)), "items"),
         // Keyed by label, not place: the end keeps the last run's where they agree.
@@ -756,7 +756,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (members(&n.absent, &a.absent, absent, unplaced(window)), "absent"), (members(&n.found, &a.found, found, unplaced(window)), "found"),
         (members(&n.raw_read, &a.raw_read, raw_read, unplaced(window)), "files read raw"),
         (hot(&n.kept_spaces, &a.kept_spaces, kept_spaces, span), "kept spaces"),
-        (members(&n.paragraph_enders, &a.paragraph_enders, paragraph_enders, unplaced(window)), "paragraph enders"),
+        (members(&*n.paragraph_enders, &*a.paragraph_enders, &mut **paragraph_enders, unplaced(window)), "paragraph enders"),
         (keyed(&n.shapes, &a.shapes, shapes, unplaced(window)), "shapes"), (keyed(&n.types, &a.types, types, span), "types"),
         (keyed(&n.length_fonts, &a.length_fonts, length_fonts, span), "length fonts"),
         (keyed(&n.csnames, &a.csnames, csnames, span), "csnames"), (keyed(&n.slots, &a.slots, slots, span), "slots"),

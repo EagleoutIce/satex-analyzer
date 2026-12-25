@@ -587,10 +587,10 @@ pub type RunFiles = Vec<(String, Option<String>)>;
 pub struct Analysis {
     pub interner: Interner,
     pub graph: DependencyGraph,
-    pub calls: CallGraph,
+    pub calls: Seen<CallGraph, { seen::CALLS }>,
     /// Which macro's replacement text each expansion was written in, in order met: what recursion
     /// is read from.
-    pub observed: CallGraph,
+    pub observed: Seen<CallGraph, { seen::CALLS }>,
     pub files: Vec<FileInfo>,
     /// The file the user asked about, as opposed to everything it loads.
     pub main_file: FileId,
@@ -5309,19 +5309,26 @@ fn gap_fits(gap: &str, class: TextClass, num: Option<crate::engine::value::Num>)
         && (magnitude == "0" || !magnitude.starts_with('0'));
     spelled && gap.parse::<i64>().is_ok_and(|v| num.lo <= v && v <= num.hi)
 }
-/// Text with satex's unknown markers as a reader sees them: `?` for the marker, and no serial
-/// telling one number of unknown digits from another (`#steps.n`), which says nothing to a
-/// reader and differs between runs that took different routes to the same text.
+/// Text with satex's unknown markers as a reader sees them: `?` for the marker, and no serial.
 fn shown_unknowns(text: &str) -> String {
+    without_serials(text).replace('\u{2}', "?")
+}
+
+/// Text without the serials telling one number of unknown digits from another (`#steps.n`): they say nothing to a
+/// reader and differ between runs that took different routes to the same text.
+pub(crate) fn without_serials(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(crate::engine::scan::TYPED_DIGITS) {
+        return text.into();
+    }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(crate::engine::scan::TYPED_DIGITS) {
         let (before, from) = rest.split_at(at);
         out.push_str(before);
+        out.push_str(crate::engine::scan::TYPED_DIGITS);
         let name = &from[crate::engine::scan::TYPED_DIGITS.len()..];
         let (range, tail) =
             name.split_at(name.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(name.len()));
-        out.push_str("?unknown digits:");
         out.push_str(range);
         let serial = tail
             .strip_prefix('#')
@@ -5329,7 +5336,7 @@ fn shown_unknowns(text: &str) -> String {
         rest = &tail[serial..];
     }
     out.push_str(rest);
-    out.replace('\u{2}', "?")
+    out.into()
 }
 
 /// After a name built around one number's unknown digits: that number's token by its name, so

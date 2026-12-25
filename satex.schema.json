@@ -247,6 +247,15 @@
     "cache": {
       "description": "the interpreted kernel and packages kept between runs",
       "properties": {
+        "answers": {
+          "default": true,
+          "description": "keep what a command was found to take, for every run that binds all it reads alike",
+          "type": "boolean",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "off: each run calls the commands on trial again before completion knows their arguments"
+        },
         "background": {
           "default": "ask",
           "description": "prepare kernels and packages in a background process: ask, yes or no. Only your own config sets it. Unset: ask once",

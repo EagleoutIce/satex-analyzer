@@ -4720,7 +4720,8 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
    * order stays (the open environment first in `\\end{`, keys before colours), so its next answer moves nothing; a
    * command's, made for another word, ranks nothing here: `\\emp` takes `emph` before `empty`. */
   const kept = (served: Completion[] | undefined, names: Completion[] | undefined, memo?: Map<string, Completion>) => {
-    const args = new Map((names ?? []).map((n) => [n.label, n.args])), both = [...(served ?? []), ...(names ?? [])].filter(function (this: Set<string>, i) { return !this.has(i.label) && this.add(i.label); }, new Set<string>());
+    // (of two rows of a name the first says it: what the text's class lets a call read, before the kernel's own)
+    const args = new Map([...names ?? []].reverse().map((n) => [n.label, n.args])), both = [...(served ?? []), ...(names ?? [])].filter(function (this: Set<string>, i) { return !this.has(i.label) && this.add(i.label); }, new Set<string>());
     // what the server said of a name last, else (or where it knew no arguments then) a name in force's snippet from its `args`
     const filled = (i: Completion) => { i = recall(memo, i); const s = (!i.insertText || i.insertText === i.label) && snippet(i.label, args.get(i.label) ?? i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : args.get(i.label) != null ? { ...i, args: args.get(i.label) } : i; };
     return served || names ? both.map(({ textEdit, sortText, ...i }) => ({ ...(names ? {} : { sortText }), ...filled(textEdit ? { ...i, insertText: bare({ ...i, textEdit }) } : i), kept: true })) : null;

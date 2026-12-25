@@ -629,6 +629,9 @@ impl<'a> Base<'a> {
             }
         }
         if let Some(want) = &find.line {
+            let magic =
+                |f: &Source| crate::plugins::magic::scan(f.text.body()).into_iter().map(|m| m.line as u32).collect();
+            let magic: Vec<Vec<u32>> = self.files.iter().map(magic).collect();
             for ((id, line), read) in facts.lines.iter() {
                 let Some(f) = self.files.iter().position(|f| f.id == *id) else { continue };
                 let text = &self.files[f].text;
@@ -642,7 +645,9 @@ impl<'a> Base<'a> {
                     None if text.line(*line).trim().is_empty() => "blank",
                     None => "text",
                 };
-                if is(want, kind) && !text.line(*line).starts_with("%!") {
+                // The runner reads the first, satex and the editors the others.
+                let told = text.line(*line).starts_with("%!") || magic[f].contains(line);
+                if is(want, kind) && !told {
                     out.push(Row { file: f, whole, parts, certain: true, ..Row::default() });
                 }
             }

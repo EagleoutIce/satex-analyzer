@@ -3507,12 +3507,28 @@ pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: 
                     && n.chars().all(|c| c.is_ascii_alphabetic())
                     && sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined))
             };
-            shared::brought(analysis, &sources, new, false).iter().map(|b| beside(b, Some(false))).collect()
+            // the names in force that the class and packages let a call read otherwise, as `\\caption` in a class
+            let files = shared::unread(analysis, &sources);
+            let mut called: std::collections::HashMap<String, Option<String>> =
+                shared::called(analysis, &files, |n| !new(n)).into_iter().map(|b| (b.name, b.args)).collect();
+            let mut rows: Vec<Record> =
+                shared::brought(analysis, &sources, new, false).iter().map(|b| beside(b, Some(false))).collect();
+            let force = if called.is_empty() { Vec::new() } else { query::scope_lean(analysis, false) };
+            rows.extend(force.into_iter().filter_map(|mut row| {
+                let args = called.remove(row.get("name")?.as_str()?.trim_start_matches('\\'))?;
+                match args {
+                    Some(args) => row.insert("args".into(), serde_json::json!(args)),
+                    None => row.remove("args"),
+                };
+                Some(row)
+            }));
+            rows
         }
         None => query::scope_lean(analysis, false),
     };
-    if unread.is_none() {
-        for row in &mut rows {
+    {
+        // (what a load brings has its rank)
+        for row in rows.iter_mut().filter(|r| !r.contains_key("load")) {
             let of = |k: &str| row.get(k).and_then(Json::as_str).unwrap_or_default();
             let tier = match (of("package"), of("tag")) {
                 ("document", _) => cfg.tiers.document,
@@ -3546,10 +3562,10 @@ fn picked(name: &str) -> String {
     format!("{name}{{$1}}")
 }
 
-/// What taking the command `name` writes, asked once it is taken or about to be: what a call on trial in `analysis`
-/// reads ([`query::call_items`]), worked out now. Where that cannot say, as the kernel's `\\caption` before a class
-/// is read, what the shipped index's trials showed under `package` or one of `unread`, the files the text loads that
-/// no run has read. Last a run that loads `package` is asked for a name `analysis` does not define, and a run of the
+/// What taking the command `name` writes, asked once it is taken or about to be: under `unread`, the files the text loads
+/// that no run has read, what the shipped index's trials showed with them ([`crate::linter::shared::called`]). Where
+/// they leave the name as it is, what a call on trial in `analysis` reads ([`query::call_items`]), worked out now. Then
+/// what the index says of `package`. Last a run that loads `package` is asked for a name `analysis` does not define, and a run of the
 /// unread class for one it does ([`crate::linter::shared::loading`]). `None` where none says.
 pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>, unread: &[String]) -> Option<String> {
     use crate::linter::shared;
@@ -3558,7 +3574,16 @@ pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>, unread:
     if analysis.settings.conventions.completion.pick.iter().any(|p| p == name) {
         return Some(picked(name));
     }
-    let sym = analysis.interner.lookup(name).filter(defined);
+    let mut sym = analysis.interner.lookup(name).filter(defined);
+    let mut package = package.map(str::to_string);
+    if let Some(told) = shared::called(analysis, unread, |n| n == name).pop() {
+        if let Some(args) = told.args {
+            return Some(letters_snippet(name, &args));
+        }
+        // the meaning in force is not the one a load of these gives it
+        (sym, package) = (None, Some(told.package));
+    }
+    let package = package.as_deref();
     if let Some(read) = sym.and_then(|sym| query::call_items(analysis, sym, true)) {
         let roles = crate::analysis::roles::roles(analysis, name);
         return Some(signature_snippet(name, &read, &roles).map_or_else(|| name.to_string(), |(_, snippet)| snippet));

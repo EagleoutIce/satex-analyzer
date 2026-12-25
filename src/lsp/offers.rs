@@ -119,7 +119,10 @@ impl Offers {
 
     /// The commands the text of `uri` brings, which no run has read: beside those in every document.
     pub(super) fn unread(&mut self, uri: &Uri, brought: Vec<Name>) {
-        let every = self.names.get(&None).map(|n| n.to_vec()).unwrap_or_default();
+        // what the text's files say of a name goes before what holds without them
+        let said: HashSet<&str> = brought.iter().map(|n| n.0.as_str()).collect();
+        let every = self.names.get(&None).into_iter().flat_map(|n| n.iter());
+        let every: Vec<Name> = every.filter(|n| !said.contains(n.0.as_str())).cloned().collect();
         self.named(Some(uri.clone()), Arc::new(brought.into_iter().chain(every).collect()));
     }
 

@@ -1772,6 +1772,19 @@ impl Engine {
         })
     }
 
+    /// Whether what a taken command writes is known by its document's text alone, which no run has read: the answer does
+    /// not wait for that run.
+    fn told(&self, msg: &EngineMsg) -> bool {
+        let EngineMsg::Resolve(item, _) = msg else { return false };
+        let of = item.data.as_ref().filter(|d| d["fill"] == true).and_then(|d| d["uri"].as_str()?.parse::<Uri>().ok());
+        let doc = of.and_then(|uri| self.docs.get(&uri)).filter(|d| d.analysis.is_none());
+        let (Some(doc), Some(blank)) = (doc, &self.blank) else { return false };
+        let sources = crate::linter::fix::Sources::default();
+        sources.open(&doc.path.to_string_lossy(), &doc.text);
+        let (files, name) = (crate::linter::shared::unread(blank, &sources), item.label.trim_start_matches('\\'));
+        crate::linter::shared::called(blank, &files, |n| n == name).iter().any(|told| told.args.is_some())
+    }
+
     /// The names of a document no run has read, by the class and packages its root's text loads, again when these
     /// change: to the page ([`NAMES`]), else for the completions that do not wait ([`offers`]).
     fn send_unread(&mut self, uri: &Uri) {
@@ -2066,6 +2079,7 @@ impl Engine {
             if self.runs.get(root).is_some_and(|run| long(&run.analysis)) {
                 checkpoints.to_disk(root, crate::analysis::machine::Packing::Small);
             }
+            self.runs.get(root).into_iter().for_each(|run| crate::analysis::answers::save(&run.analysis, true));
         }
     }
 
@@ -2646,7 +2660,10 @@ impl Engine {
                 handlers::warm(&analysis, caret.as_ref().map(|(path, line)| (path.as_str(), *line)));
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
                 crate::queries::query::probe_left(&analysis);
+                crate::queries::query::probe_offered(&analysis, false);
+                crate::analysis::answers::save(&analysis, true);
                 crate::queries::query::probe_offered(&analysis, true);
+                crate::analysis::answers::save(&analysis, false);
                 // the page's first key may need the whole index: read while it is quiet, not at the start
                 if engine.inbox.is_none() && crate::linter::shared::exports_ready(&analysis) {
                     drop(crate::linter::shared::exports(&analysis));
@@ -3003,7 +3020,7 @@ impl Engine {
                     let read =
                         matches!(msg, EngineMsg::Hover(..) | EngineMsg::Definition(..) | EngineMsg::References(..))
                             && readers(&self.docs, &uri).next().is_some();
-                    if !read {
+                    if !read && !self.told(&msg) {
                         self.ensure(&uri);
                     }
                 }

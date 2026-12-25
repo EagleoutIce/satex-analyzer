@@ -6,6 +6,13 @@ use satex::analysis::machine::{Analysis, Checkpoints, Machine};
 use satex::analysis::probe::{self, State};
 use satex::engine::tex::Sym;
 
+/// Settings under which each run finds its own answers: what these tests ask of one run, no other process's store says.
+fn config() -> satex::project::config::Config {
+    let mut cfg = crate::support::config();
+    cfg.cache.answers = false;
+    cfg
+}
+
 fn sym(analysis: &Analysis, name: &str) -> Sym {
     analysis.interner.lookup(name).unwrap_or_else(|| panic!("\\{name} is no name of the run"))
 }
@@ -57,7 +64,7 @@ fn a_kept_verdict_knows_all_it_read() {
          \\def\\looks{{\\openin1={} \\ifeof1 \\else\\nosuchthing\\fi\\closein1 }}\n\\def\\apart#1{{#1}}\n\\endinput\n",
         aside.display().to_string().replace('\\', "/")
     );
-    let cfg = crate::support::config();
+    let cfg = config();
     let mut slower = cfg.clone();
     slower.limits.probe_steps += 1;
     // the edit, whether the file is there then, the settings, and the commands to call again
@@ -137,7 +144,7 @@ fn an_answer_does_not_hang_on_the_questions_before() {
     if !installed() {
         return;
     }
-    let cfg = crate::support::config();
+    let cfg = config();
     let run = Machine::analyze(source, None, &cfg);
     let inside = probe::takes(&run.clone(), sym(&run, "needs")).expect("an answer");
     assert_eq!(inside.spec.items.len(), 1, "inside `ctx` it takes an argument: {inside:?}");
@@ -170,7 +177,7 @@ fn the_questions_of_a_run_share_its_sandboxes() {
     const STATES: [State; 3] = [State::End, State::Preamble, State::Start];
     let source =
         "\\documentclass{article}\n\\newcommand\\pair[2][x]{#1#2}\n\\begin{document}\n\\pair{a}\n\\end{document}\n";
-    let run = Machine::analyze(source, None, &crate::support::config());
+    let run = Machine::analyze(source, None, &config());
     let ask = |on: &Analysis, name: &str| STATES.map(|at| format!("{:?}", probe::probe(on, sym(on, name), at)));
     let names = ["pair", "section", "includeonly", "caption", "textbf", "parbox"];
     // a copy has no sandbox
@@ -194,7 +201,7 @@ fn what_environments_showed_of_a_command_outlives_an_edit() {
     let dir = crate::support::tmp_root().join("probes-within");
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let cfg = crate::support::config();
+    let cfg = config();
     let mut checkpoints = Checkpoints::new(&cfg);
     let mut run = |text: &str| {
         let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n");
@@ -220,11 +227,7 @@ fn a_probe_out_of_time_is_left() {
     if !installed() {
         return;
     }
-    let run = Machine::analyze(
-        "\\documentclass{article}\n\\begin{document}\n\\end{document}\n",
-        None,
-        &crate::support::config(),
-    );
+    let run = Machine::analyze("\\documentclass{article}\n\\begin{document}\n\\end{document}\n", None, &config());
     let caption = sym(&run, "caption");
     let ask = || probe::in_time(&run, caption, || format!("{:?}", probe::takes(&run, caption)));
     let late = || satex::util::progress::due(std::time::Instant::now(), ask);
@@ -256,4 +259,80 @@ fn a_package_named_without_its_folder_is_the_one_linted() {
     });
     let _ = std::fs::remove_dir_all(&dir);
     assert!(said[0] > 0 && said.iter().all(|n| *n == said[0]), "{said:?}");
+}
+
+/// Intuition: what a command takes hangs on what its call reads, not on the document or the process that asked. So a new
+/// process has the answers of the last one for another document without a call, and none once a name behind the command, the
+/// class, a file a call looks for or a file the class reads says otherwise. Bug pinned: each process, and each text a run
+/// came back to, tried `\\caption` and `\\label` anew, and one completed meanwhile was written without its braces.
+#[test]
+fn answers_outlive_the_process_while_what_they_read_stands() {
+    if !installed() {
+        return;
+    }
+    const NAMES: [&str; 7] = ["caption", "label", "section", "outer", "looks", "signs", "ownname"];
+    let dir = crate::support::tmp_root().join("answers-kept");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (main, class, aside) = (dir.join("main.tex"), dir.join("own.cls"), dir.join("aside.tex"));
+    let preamble = format!(
+        "\\def\\inner#1{{}}\\def\\outer{{\\inner}}\\def\\sign{{\\beta}}\\def\\signs{{\\sign}}\n\\def\\one#1{{}}\\def\\two#1#2{{}}\n\
+         \\def\\looks{{\\openin1={} \\ifeof1 \\closein1 \\expandafter\\two\\else\\closein1 \\expandafter\\one\\fi}}\n",
+        aside.display().to_string().replace('\\', "/")
+    );
+    let own = "\\ProvidesClass{own}\n\\LoadClass{article}\n\\newcommand\\ownname[1]{}\n";
+    let document = |more: &str, body: &str| {
+        format!("\\documentclass{{own}}\n{preamble}{more}\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let run = |text: &str, of: &str, there: bool, cfg: &satex::project::config::Config| {
+        std::fs::write(&class, of).unwrap();
+        let _ = std::fs::remove_file(&aside);
+        if there {
+            std::fs::write(&aside, "here\n").unwrap();
+        }
+        std::fs::write(&main, text).unwrap();
+        Machine::analyze(text, Some(&main), cfg)
+    };
+    let ask = |on: &Analysis| {
+        NAMES.map(|n| {
+            let takes = probe::takes(on, sym(on, n)).map(|p| p.spec.items);
+            format!("\\{n}: {takes:?}, math {:?}", probe::needs_math(on, sym(on, n)))
+        })
+    };
+    let (kept, alone) = (crate::support::config(), config());
+    let first = document("", "word");
+    let old = run(&first, own, false, &kept);
+    let said = ask(&old);
+    satex::analysis::answers::save(&old, true);
+    satex::analysis::answers::forget();
+    let other = run(&document("\\def\\unread{x}", "word"), own, false, &kept);
+    assert_eq!(
+        satex::util::work::during("probe", || ask(&other)),
+        (said.clone(), 0),
+        "a new process, another document"
+    );
+    let grown = format!("{own}\\renewcommand\\section[4]{{}}\n");
+    // the preamble's change, the class, whether the file is there, and what it changes
+    let cases: [(&str, &str, bool, &[&str]); 6] = [
+        ("\\renewcommand\\caption[3]{}\n", own, false, &["caption"]),
+        ("\\def\\inner#1#2{}\n", own, false, &["outer"]),
+        ("\\def\\sign{b}\n", own, false, &["signs"]),
+        ("", own, true, &["looks"]),
+        ("", &grown, false, &["section"]),
+        ("", &own.replace("[1]", "[2]"), false, &["ownname"]),
+    ];
+    let mut wrong = Vec::new();
+    for (more, of, there, changed) in cases {
+        let text = document(more, "word");
+        let fresh = ask(&run(&text, of, there, &alone));
+        satex::analysis::answers::forget();
+        let found = ask(&run(&text, of, there, &kept));
+        if found != fresh {
+            wrong.push(format!("{changed:?}: {found:?}, a run that knows nothing {fresh:?}"));
+        }
+        let differs: Vec<&str> = (0..NAMES.len()).filter(|&i| fresh[i] != said[i]).map(|i| NAMES[i]).collect();
+        assert_eq!(differs, changed, "the case changes what it is for: {fresh:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -480,7 +480,7 @@ pub(crate) fn cache_holds(name: &str) -> Option<&str> {
 
 /// Whether a cache file name is one this build can use: its key.
 pub(crate) fn is_current_cache(name: &str) -> bool {
-    (name.starts_with("format-") || name.starts_with("package-"))
+    ["format-", "package-", "answers-"].iter().any(|family| name.starts_with(family))
         && split_cache_name(name).is_some_and(|(_, key, _)| key == cache_key())
 }
 
@@ -1660,6 +1660,7 @@ mod tests {
         assert!(!is_current_cache(&name(&format!("{key}d0123456789abcdef"))));
         assert!(!is_current_cache(&name(&key[..key.len() - 1])));
         assert!(is_current_cache(&format!("package-a-{key}-0123.postcard")));
+        assert!(is_current_cache(&format!("answers-pdftex-{key}-0123.postcard")));
         assert_eq!(cache_holds(&format!("package-koma-script-{key}-0123.postcard")), Some("koma-script"));
         // A name from before keys replaced encoding versions is another build's.
         assert!(!is_current_cache(&format!("format-pdftex-2026-v9-s2{key}-0123.postcard")));

@@ -4,9 +4,11 @@
 //! row of `X`s tell a star, an optional and a mandatory argument apart, whatever
 //! reads them (`\@ifstar`, `\@testopt`, ltcmd, a parameter text, a primitive).
 
+use super::answers::{Asked as Ask, Said};
 use crate::analysis::machine::{Analysis, Machine};
 use crate::project::config::{Config, Limits};
-use crate::project::overlay::{Asked, Read, logged};
+pub(crate) use crate::project::overlay::Read;
+use crate::project::overlay::{Asked, logged};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -247,7 +249,7 @@ const MAX_ITEMS: usize = 12;
 const MAX_BOUND: usize = 4096;
 
 /// A probed signature. `complete` is false where the probe could not tell what follows the items.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Probed {
     pub spec: ArgSpec,
     pub complete: bool,
@@ -460,7 +462,7 @@ pub enum State {
 
 impl State {
     /// Which sandbox it starts from: the end's, `\begin{document}`'s or the start's.
-    fn starts(self) -> usize {
+    pub(super) fn starts(self) -> usize {
         match self {
             State::End | State::Inside | State::Within(_) => 0,
             State::Preamble => 1,
@@ -495,7 +497,36 @@ fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
     if env.is_some_and(|env| !env.defined_unread(sym)) {
         return Some(None);
     }
-    Some(crate::util::lock(&analysis.probes).get(&(sym, at))?.found.clone())
+    if let Some(kept) = crate::util::lock(&analysis.probes).get(&(sym, at)) {
+        return Some(kept.found.clone());
+    }
+    let (Said::Takes(found), kept) = recalled(analysis, Ask::Takes, sym, at)? else { return None };
+    crate::util::lock(&analysis.probes).insert((sym, at), kept.of(found.clone()));
+    Some(found)
+}
+
+/// What an earlier run's trial said ([`super::answers`]), with what it stands on.
+fn recalled(analysis: &Analysis, ask: Ask, sym: Sym, at: State) -> Option<(Said, Kept<()>)> {
+    if at == State::Inside {
+        return None;
+    }
+    let found = super::answers::find(analysis, ask, sym, at)?;
+    let reads = Reads {
+        syms: found.syms.iter().map(|s| s.0).collect(),
+        made: found.made.into_iter().collect(),
+        searched: false,
+    };
+    Some((found.said, Kept { found: (), reads: Some(reads), files: found.files }))
+}
+
+/// Keeps `said` for the runs to come, unless a limit cut the work.
+fn keep<T>(base: &Base, ask: Ask, (sym, at): (Sym, State), said: Said, kept: &Kept<T>) {
+    if let Some(reads) = kept.reads.as_ref().filter(|_| whole(base.cfg)) {
+        let syms = reads.syms.iter().map(|s| Sym(*s)).collect();
+        let made = reads.made.iter().cloned().collect();
+        let found = super::answers::Found { said, syms, made, files: kept.files.clone() };
+        super::answers::add(base.analysis, ask, (sym, at), found, reads.searched);
+    }
 }
 
 /// What `sym` takes at state `at`, computed once per name and view.
@@ -510,6 +541,7 @@ fn probe_on(analysis: &Analysis, sym: Sym, base: &Base) -> Option<Probed> {
     }
     let kept = crate::util::progress::because("its arguments", || Prober::new(*base, sym).answer());
     remember(&analysis.probes, base.cfg, (sym, base.at), kept.clone());
+    keep(base, Ask::Takes, (sym, base.at), Said::Takes(kept.found.clone()), &kept);
     kept.found
 }
 
@@ -517,6 +549,8 @@ fn probe_on(analysis: &Analysis, sym: Sym, base: &Base) -> Option<Probed> {
 /// making one costs as much as many calls. Each call goes on a copy, so no answer hangs on what was asked before it.
 #[derive(Default)]
 pub struct Sandboxes {
+    /// What the answers kept of other runs are asked by ([`super::answers`]).
+    pub(crate) asks: super::answers::Asks,
     /// How many were made.
     pub count: std::sync::Mutex<u32>,
     /// The names a question had no time for ([`in_time`]).
@@ -602,11 +636,6 @@ fn settled(base: &Config) -> &'static Config {
     crate::util::lock(&KEPT).entry(key).or_insert_with(|| Box::leak(Box::new(sandbox_config(base))))
 }
 
-/// Makes the sandbox the first question of a run needs, ahead of it.
-pub fn prepare(analysis: &Analysis) {
-    drop(Base::of(analysis, State::End).copy());
-}
-
 /// The names a probe's runs read. Its answer holds in a later run that binds them all alike.
 #[derive(Clone, Debug, Default)]
 pub struct Reads {
@@ -614,11 +643,14 @@ pub struct Reads {
     syms: crate::fixed::HashSet<u32>,
     /// Names the probe made up, undefined in the analysis (`\csname`).
     made: std::collections::BTreeSet<String>,
+    /// Whether they looked a file up in the installation's index.
+    searched: bool,
 }
 
 impl Reads {
     /// Adds what `machine` read since it noted its reads ([`Machine::note_reads`]), over `analysis`' names.
     fn add(&mut self, analysis: &Analysis, machine: &Machine) {
+        self.searched |= machine.searched();
         let known = analysis.interner.len();
         for i in machine.env.used() {
             if i < known {
@@ -630,6 +662,7 @@ impl Reads {
     }
 
     fn join(&mut self, other: &Reads) {
+        self.searched |= other.searched;
         self.syms.extend(&other.syms);
         self.made.extend(other.made.iter().cloned());
     }
@@ -643,6 +676,12 @@ pub struct Kept<T> {
     reads: Option<Reads>,
     /// The files its runs read or looked for (`\openin`).
     files: Vec<Read>,
+}
+
+impl Kept<()> {
+    fn of<T>(self, found: T) -> Kept<T> {
+        Kept { found, reads: self.reads, files: self.files }
+    }
 }
 
 /// What a name's probe kept.
@@ -1049,7 +1088,14 @@ fn candidate_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
 /// Asks what a real use answers (`raised`), not the signature: an optional item the run decides on no longer counts as the plain call taking nothing.
 /// Kept with what it read, so neither the next run ([`carry_ends`]) nor a question left half way ([`in_time`]) asks anew.
 fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) -> Option<String> {
+    let at = context.map_or(State::End, State::Within);
     let kept = crate::util::lock(&base.analysis.sandboxes.bare).get(&(sym, context)).cloned();
+    let kept = kept.or_else(|| {
+        let (Said::Bare(error, steps), kept) = recalled(base.analysis, Ask::Bare, sym, at)? else { return None };
+        let kept = kept.of((error, steps));
+        crate::util::lock(&base.analysis.sandboxes.bare).insert((sym, context), kept.clone());
+        Some(kept)
+    });
     if let Some(Kept { found: (error, steps), files, .. }) = kept {
         // the budget is the question's, whoever made the run
         return spent.again(steps).then(|| crate::project::overlay::logged_again(&files)).and(error);
@@ -1070,6 +1116,7 @@ fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) 
     reads.syms.extend([Some(sym), context].into_iter().flatten().map(|s| s.0));
     let error = watch.error.filter(|_| !watch.exhausted);
     let kept = Kept { found: (error.clone(), watch.steps), reads: Some(reads), files };
+    keep(base, Ask::Bare, (sym, at), Said::Bare(error.clone(), watch.steps), &kept);
     remember(&base.analysis.sandboxes.bare, base.cfg, (sym, context), kept);
     error
 }
@@ -1114,7 +1161,14 @@ pub fn known_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
             let name = analysis.interner.name(analysis.env.identity(sym));
             Some(crate::engine::builtins::math_material(name) == Some(true))
         }
-        Meaning::Macro(_) => crate::util::lock(&analysis.sandboxes.math).get(&sym)?.found,
+        Meaning::Macro(_) => {
+            if let Some(kept) = crate::util::lock(&analysis.sandboxes.math).get(&sym) {
+                return kept.found;
+            }
+            let (Said::Math(math), kept) = recalled(analysis, Ask::Math, sym, State::End)? else { return None };
+            crate::util::lock(&analysis.sandboxes.math).insert(sym, kept.of(Some(math)));
+            Some(math)
+        }
         _ => Some(false),
     }
 }
@@ -1140,7 +1194,11 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
         Some(found.ok()?.is_some())
     };
     let found = fails(false).and_then(|text| Some(text && !fails(true)?));
-    remember(&analysis.sandboxes.math, base.cfg, sym, Kept { found, reads: Some(reads), files });
+    let kept = Kept { found, reads: Some(reads), files };
+    if let Some(found) = found {
+        keep(&base, Ask::Math, (sym, State::End), Said::Math(found), &kept);
+    }
+    remember(&analysis.sandboxes.math, base.cfg, sym, kept);
     found
 }
 

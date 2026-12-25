@@ -790,7 +790,7 @@ will look undefined",
 
     /// The call graphs as a format hands them to the document: nothing ran yet.
     fn start_calls(&mut self, calls: Rc<crate::analysis::graph::Calls>) {
-        (self.out.calls, self.out.observed) = (CallGraph::over(calls), CallGraph::default());
+        (self.out.calls, self.out.observed) = (CallGraph::over(calls).into(), Default::default());
         self.out.graph.callees_forgotten();
     }
 

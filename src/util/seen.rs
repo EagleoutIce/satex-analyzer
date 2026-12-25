@@ -32,13 +32,21 @@ pub const NAMES: Parts = 1 << 17;
 pub const NAMES_HELD: Parts = 1 << 18;
 /// Which fonts characters are set in.
 pub const FONTS_SET: Parts = 1 << 19;
+/// What the run defined, and what each definition's site holds.
+pub const DEFINITIONS: Parts = 1 << 20;
+/// Which macro calls which.
+pub const CALLS: Parts = 1 << 21;
+/// Where groups, conditionals, paragraphs and `\makeatletter` begin and end.
+pub const GROUPS: Parts = 1 << 22;
+/// The errors raised, and what the run says of itself.
+pub const DIAGNOSTICS: Parts = 1 << 23;
 /// No part, but what no later run is alike in: an answer the run keeps from another ask, whose reads that ask noted, or
 /// one a limit cut.
 pub const OPEN: Parts = 1 << 31;
 
 /// The names of the parts, for `-vv`.
 pub fn names(parts: Parts) -> String {
-    const WORDS: [&str; 20] = [
+    const WORDS: [&str; 24] = [
         "text",
         "spaces",
         "lines",
@@ -59,6 +67,10 @@ pub fn names(parts: Parts) -> String {
         "names met",
         "names no longer met",
         "fonts set",
+        "definitions",
+        "calls",
+        "groups",
+        "diagnostics",
     ];
     let words = WORDS.iter().enumerate().filter(|(i, _)| parts >> i & 1 == 1).map(|(_, name)| *name);
     let open = (parts & OPEN != 0).then_some("an answer no run is sure of");
