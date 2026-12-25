@@ -698,6 +698,34 @@ fn ifx_sees_a_noexpanded_macro_as_no_macro() {
     assert_eq!(r(joined), ["F"], "probe: {joined}");
 }
 
+/// Intuition: an active character is a name (tex.web § 507 compares what it means). Bug class pinned: `\ifx` took it
+/// for the character it is spelled with, so no test on it held, and expl3's regular expressions met `~` as a macro.
+#[test]
+fn an_active_character_is_compared_by_its_meaning() {
+    let answer = r"\def\R{T}\else\def\R{F}\fi";
+    let rows = [
+        (r"\let~\undefined\ifx~\undefined", "T"),
+        (r"\let~\undefined\ifx\undefined~", "T"),
+        (r"\ifx~\undefined", "T"),
+        (r"\let~\relax\ifx~\relax", "T"),
+        (r"\let~\relax\ifx~\undefined", "F"),
+        (r"\let~=x\ifx~x", "T"),
+        (r"\let~=x\ifx~y", "F"),
+        (r"\def~{a}\def\b{a}\ifx~\b", "T"),
+        (r"\def~{a}\def\b{c}\ifx~\b", "F"),
+        (r"\catcode`|=13 \def~{a}\let|~\ifx|~", "T"),
+        (r"\def~{a}\expandafter\ifx\noexpand~~", "F"),
+        (r"\lccode`\~=32 \lowercase{\let~}\undefined\lowercase{\ifx~}\undefined", "T"),
+    ];
+    for (test, want) in rows {
+        check(&format!(r"\catcode`\~=13 {test}{answer}"), want);
+    }
+    // `\let` takes every meaning a join left it
+    let joined = r"\catcode`\~=13 \ifnum\pdfuniformdeviate2=0 \def~{x}\else\def~{y}\fi\let\a~\def\b{y}\ifx\a\b";
+    let said = r(&format!("{joined}{answer}"));
+    assert!(["T", "F"].iter().all(|w| said.iter().any(|s| s == w)), "{said:?}");
+}
+
 /// tex.web §§ 325, 358: the `\noexpand` marker goes with the read, so a token
 /// a scan gives back expands when read again (pdfTeX, XeTeX and LuaTeX agree).
 #[test]

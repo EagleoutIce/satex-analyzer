@@ -1849,20 +1849,16 @@ impl<'a> Machine<'a> {
     /// conditionals it left open, its writes, cuts and errors (siunitx's
     /// `\day` is `d` in a PDF string) are not the document's.
     pub(super) fn aside<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        // The facts whole: a list left out here said `\today` undefined that only this run expanded.
         let (state, env, limits) = (self.save_path(), self.env.clone(), self.out.limits.clone());
-        let facts = &self.out.facts;
-        let kept = (facts.diagnostics.clone(), facts.occurrences.len(), facts.raised.len(), self.tex_errors);
+        let kept = (self.out.facts.clone(), self.tex_errors);
         let out = f(self);
         self.restore_path(state);
         // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
         let touched = (std::mem::take(&mut self.env.touched), std::mem::take(&mut self.env.kind_touched));
         (self.env, self.out.limits) = (env, limits);
         (self.env.touched, self.env.kind_touched) = touched;
-        let facts = &mut self.out.facts;
-        facts.diagnostics = kept.0;
-        facts.occurrences.truncate(kept.1);
-        facts.raised.truncate(kept.2);
-        self.tex_errors = kept.3;
+        (self.out.facts, self.tex_errors) = kept;
         out
     }
 

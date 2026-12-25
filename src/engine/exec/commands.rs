@@ -923,7 +923,7 @@ impl Machine<'_> {
 
     /// The meanings a join, or a typed name, left the name `t`.
     pub(super) fn let_may(&self, t: Token) -> Option<Rc<[Meaning]>> {
-        let src = t.cs()?;
+        let src = self.name_of(t)?;
         self.env.slot(src).and_then(|b| b.may.clone()).or_else(|| self.typed_meanings(src))
     }
 

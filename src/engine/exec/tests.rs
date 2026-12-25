@@ -411,10 +411,12 @@ impl Machine<'_> {
     }
 
     pub(crate) fn meaning_of(&mut self, token: Token) -> Meaning {
-        if let [Token { tok: Tok::Chr(c, cat), .. }] = self.settled(&[token])[..] {
-            return Meaning::Char(c, cat);
-        }
-        match token.tok {
+        // typed digits narrowed to one number are that digit
+        let settled = match self.settled(&[token])[..] {
+            [one] => one,
+            _ => token,
+        };
+        match settled.tok {
             Tok::Cs(sym) => self.env.meaning(sym),
             Tok::Chr(c, Catcode::Active) => {
                 let sym = self.active_sym(c);
