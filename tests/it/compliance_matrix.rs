@@ -932,18 +932,25 @@ fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: 
     by.iter().map(|group| format!("{}: {}", binary(engine), examples(group))).collect()
 }
 
-/// Part `k` of every engine's cases, against the stored answers.
+/// Part `k` of every engine's cases, against the stored answers. satex answers as the engine installed, so where that is
+/// another release than the stored one, a batch that disagrees is asked of it.
 fn answers_match(k: usize) {
     let mut failed = Vec::new();
     for engine in ENGINES {
         let cases = cases(engine);
         let recorded = read_answers(engine, &cases);
+        let stored = text(&format!("answers/{}.txt", binary(engine)));
+        let other = banner(engine).is_some_and(|b| stored.lines().next() != Some(&format!("% {b}")));
         let batches: Vec<usize> = crate::part(0..cases.len().div_ceil(BATCH), k).collect();
         let wrong = parallel(batches.len(), (cores() / crate::PARTS).max(1), |n| {
             let at = batches[n] * BATCH;
             let range = at..(at + BATCH).min(cases.len());
             let tag = format!("{}-{}", binary(engine), batches[n]);
-            let found = check_batch(engine, &tag, &cases[range.clone()], &recorded[range]);
+            let mut found = check_batch(engine, &tag, &cases[range.clone()], &recorded[range.clone()]);
+            if other && !found.is_empty() {
+                let cases = &cases[range];
+                found = check_batch(engine, &tag, cases, &record_batch(engine, &tag, cases));
+            }
             found.into_iter().map(|(i, w)| (at + i, w)).collect::<Vec<_>>()
         });
         failed.extend(report(engine, &cases, wrong.into_iter().flatten().collect(), batches.len() * BATCH));

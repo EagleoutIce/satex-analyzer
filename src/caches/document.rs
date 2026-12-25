@@ -834,7 +834,8 @@ mod tests {
         let d = dir("beside");
         let part = d.join("part.tex");
         // no format is loaded, so a brace would be part of the name
-        let source = format!("\\input {} \\bye\n", part.display());
+        // TeX reads `/` in a name on every platform, and `\` begins a command
+        let source = format!("\\input {} \\bye\n", part.display().to_string().replace('\\', "/"));
         let mut cfg = Config::default();
         (cfg.load.format, cfg.cache.dir) = (false, Some(d.join("cache")));
         let runs = std::cell::Cell::new(0);

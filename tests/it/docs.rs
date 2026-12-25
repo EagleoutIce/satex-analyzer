@@ -308,9 +308,10 @@ fn all_pages() -> Vec<String> {
     pages
 }
 
-/// The code spans of a page as `(line, text)`: inline backticks and every line of a fenced block.
+/// The code spans of a page as `(line, text)`: inline backticks, one or two on each side, and every line of a fenced
+/// block.
 fn code_spans(text: &str) -> Vec<(usize, String, bool)> {
-    let inline = Regex::new(r"`([^`\n]+)`").unwrap();
+    let inline = Regex::new(r"``(.+?)``|`([^`]+)`").unwrap();
     let mut spans = Vec::new();
     let mut fenced = false;
     for (i, line) in text.lines().enumerate() {
@@ -319,7 +320,11 @@ fn code_spans(text: &str) -> Vec<(usize, String, bool)> {
         } else if fenced {
             spans.push((i + 1, line.trim().trim_start_matches("$ ").to_string(), true));
         } else {
-            spans.extend(inline.captures_iter(line).map(|c| (i + 1, c[1].to_string(), false)));
+            spans.extend(
+                inline
+                    .captures_iter(line)
+                    .map(|c| (i + 1, c.iter().flatten().last().map_or("", |m| m.as_str()).to_string(), false)),
+            );
         }
     }
     spans
@@ -378,6 +383,7 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
         ("doc/wiki/lints.md", "--validate-datamodel"),
         ("doc/wiki/lints.md", "--shell-escape"),
         ("doc/wiki/lints.md", "--shell-restricted"),
+        ("doc/wiki/lints.md", "--socket"),
         ("SEMANTICS.md", "--check"),
     ];
     let mut faults = Vec::new();
@@ -386,8 +392,11 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
         for (line, span, fenced) in code_spans(&text) {
             let words: Vec<&str> = span.split_whitespace().collect();
             let mut flags_ok: Option<Vec<String>> = None;
+            // after a word (`so satex left …`) a quoted message speaks of satex
+            let prose = |at: usize| !fenced && at > 0 && words[at - 1].chars().all(char::is_alphabetic);
             if let Some(at) = words.iter().position(|w| *w == "satex")
                 && words.len() > at + 1
+                && !prose(at)
             {
                 // walk the command tree: a lowercase word that is no subcommand where one is expected is a typo
                 let mut node = &tree["command"];

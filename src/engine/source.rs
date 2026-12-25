@@ -253,6 +253,7 @@ pub fn read_piped(bytes: Vec<u8>) -> String {
 /// Only the text read counts: an editor's buffer is Unicode. With what of it is no UTF-8.
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> (Cow<'t, str>, Option<Invalid>) {
     // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
+    let path = path.filter(|p| *p != std::path::Path::new(crate::project::overlay::NO_FILE));
     let raw = path.map_or_else(|| PIPED.get().cloned(), |p| crate::util::read(p).ok());
     let raw = raw.filter(|b| std::str::from_utf8(b).is_err() && b.len() == text.chars().count());
     match raw {

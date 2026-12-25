@@ -401,8 +401,8 @@ fn the_lint_and_the_build_know_the_same_files() {
     let magic = [satex::plugins::magic::Magic { key: "arara".into(), value: "pdflatex".into(), line: 1 }];
     let names: Vec<String> = brought(&project, &magic, &dir.join("doc.tex")).iter().map(|b| b.name()).collect();
     let _ = std::fs::remove_dir_all(&dir);
-    let wanted =
-        ["arara lines", "arararc.yaml", "latexmkrc", ".latexmkrc", "Makefile", "Tectonic.toml", "mine.xdy", "doc.mmz"];
+    // latexmk reads the first of `.latexmkrc` and `latexmkrc` alone (latexmk.pl, `read_first_rc_file_in_list`)
+    let wanted = ["arara lines", "arararc.yaml", ".latexmkrc", "Makefile", "Tectonic.toml", "mine.xdy", "doc.mmz"];
     assert_eq!(names, wanted);
 }
 
