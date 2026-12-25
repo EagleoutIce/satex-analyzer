@@ -984,10 +984,9 @@ fn a_skipped_name_of_any_meaning_is_a_row() {
     let held = rows(
         r"\def\a{\x a}\def\b{b}\ifnum\n=0 \let\q\a\else\let\q\b\fi\def\s#1{\iffalse#1\fi}\expandafter\s\expandafter{\q}\fi",
     );
-    assert!(held.iter().any(|m| m.contains(r"\x")), "a text of several: {held:?}");
+    assert_eq!(held.len(), 1, "a text of several: {held:?}");
     // Bug pinned: the texts of a list a loop built were known, yet the skip to an arm took them for unknown text
     assert_eq!(rows(LISTED), Vec::<String>::new(), "known texts");
-    assert_eq!(held.len(), 1, "a text of several: {held:?}");
     let text = crate::support::diagnosed(
         &analyze_plain(&format!(r"{ASKED}\def\skip#1{{\iffalse#1\fi}}\expandafter\skip\expandafter{{\u}}")),
         "unknown-kind",

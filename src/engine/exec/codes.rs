@@ -262,7 +262,8 @@ impl Machine<'_> {
         self.clear_abs();
         let id = self.scan_begin();
         let read = self.scan_number();
-        // A number too wide to list pins no character down, however few the engine has.
+        // A number too wide to list pins no character down, however few the engine has: structural ones are
+        // assumed not meant, the others are those its parts name.
         let wide = read.is_none() && Self::interval_chars(self.abs).is_none();
         let code = self.named_open(Names::Char, read, span);
         let parts = self.take_index();
@@ -302,11 +303,12 @@ impl Machine<'_> {
             };
             let lone = parts.len() == 1;
             for part in parts {
-                match chars.clone().or_else(|| Self::interval_chars(part).filter(|_| !wide)) {
+                match chars.clone().or_else(|| Self::interval_chars(part)) {
                     // One character takes one of `cats`, each of several keeps
                     // its own or takes one.
                     Some(chars) => {
                         let one = lone && chars.len() == 1 && chars[0] != UNKNOWN_ANY;
+                        let chars = if wide { self.without_structural(chars, span) } else { chars };
                         for ch in chars {
                             let old = if one { 0 } else { self.catcodes.cats(ch) };
                             self.set_catcode_may(ch, old | cats, global);

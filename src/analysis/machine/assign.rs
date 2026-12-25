@@ -160,13 +160,30 @@ impl<'a> Machine<'a> {
         if self.assumes("assume_unknown_char_catcode", |a| a.assume_unknown_char_catcode)
             && self.catcodes.keep_structural(lo as u32, hi as u32)
         {
-            self.diagnose(
-                Severity::Assumption,
-                "unknown-char-catcode",
-                span,
-                "\\catcode of a character satex could not pin down: structural characters are assumed to keep their categories (`analysis.assume_unknown_char_catcode`)".into(),
-            );
+            self.structural_kept(span);
         }
+    }
+
+    /// Of `chars`, which a number satex cannot pin down may name, those that may take its category: structural ones
+    /// are assumed not to be the one, as in [`Machine::set_catcodes_reach`].
+    pub fn without_structural(&mut self, mut chars: Vec<char>, span: Span) -> Vec<char> {
+        let all = chars.len();
+        if self.assumes("assume_unknown_char_catcode", |a| a.assume_unknown_char_catcode) {
+            chars.retain(|&c| !self.catcodes.structural(c));
+        }
+        if chars.len() < all {
+            self.structural_kept(span);
+        }
+        chars
+    }
+
+    fn structural_kept(&mut self, span: Span) {
+        self.diagnose(
+            Severity::Assumption,
+            "unknown-char-catcode",
+            span,
+            "\\catcode of a character satex could not pin down: structural characters are assumed to keep their categories (`analysis.assume_unknown_char_catcode`)".into(),
+        );
     }
 
     /// A cut unwinds to the main loop: readers find the input ended.

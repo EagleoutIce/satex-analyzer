@@ -1722,16 +1722,20 @@ impl CatcodeTable {
     /// Known structural characters in `lo..=hi` keep their category past [`CatcodeTable::set_reach`] (the named
     /// assumption `unknown-char-catcode`). Returns whether any was kept.
     pub fn keep_structural(&mut self, lo: u32, hi: u32) -> bool {
-        let plain = |cat| matches!(cat, Catcode::Letter | Catcode::Other);
         let ascii = (lo..=hi.min(255)).filter_map(char::from_u32);
         let kept: Vec<char> = ascii
             .chain(self.wide.keys().copied().filter(|c| (lo..=hi).contains(&(*c as u32))))
-            .filter(|c| !self.unknown.contains_key(c) && !plain(self.get(*c)))
+            .filter(|c| self.structural(*c))
             .collect();
         if !kept.is_empty() {
             Rc::make_mut(&mut self.known).extend(kept.iter().copied());
         }
         !kept.is_empty()
+    }
+
+    /// Whether `c` is neither letter nor other, for all that writes naming it said.
+    pub fn structural(&self, c: char) -> bool {
+        !self.unknown.contains_key(&c) && !matches!(self.get(c), Catcode::Letter | Catcode::Other)
     }
 
     fn reaches(&self, c: char) -> bool {
