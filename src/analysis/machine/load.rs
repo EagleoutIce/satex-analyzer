@@ -89,7 +89,7 @@ impl<'a> Machine<'a> {
         }
         self.file_ids.insert(PathBuf::from(&path), self.out.files.len());
         self.read_marks.entry(path.clone()).or_insert_with(|| crate::caches::distribution::Mark::of(Path::new(&path)));
-        self.out.files.push(FileInfo { path, kind, short, built: false, sought: false });
+        self.out.files.push(FileInfo { path, kind, short, built: false, sought: false, below: Default::default() });
         self.out.entry.push(None);
         (self.out.files.len() - 1) as FileId
     }

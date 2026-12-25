@@ -197,9 +197,15 @@ pub fn env_vars(effective: &[Effective]) -> Vec<(String, String)> {
     effective.iter().filter(|e| e.source != Source::Unset).map(|e| (e.variable.to_string(), e.raw.clone())).collect()
 }
 
+// How often this thread asked [`within`].
+#[cfg(test)]
+thread_local! { pub(crate) static WITHIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 /// Whether `file` lies in `dir` or below it, however written. Both are made absolute
 /// first, without resolving symlinks, so `-f main.tex` and a client's link name agree.
 pub fn within(dir: &Path, file: &Path) -> bool {
+    #[cfg(test)]
+    WITHIN.set(WITHIN.get() + 1);
     // Absolute and without `..`, a path is already its absolute form. This is asked
     // per document command, so it takes no cwd or copy.
     let plain = |p: &Path| p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir);

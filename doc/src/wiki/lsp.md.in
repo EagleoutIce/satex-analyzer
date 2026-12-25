@@ -84,7 +84,7 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | `satex/settled` | server to client | `{uri, diagnostics, version}`: the findings of an unfinished run that no later run changes, also the early provisional ones ([lints](lints.md#early-findings)). `publishDiagnostics` stays for complete results |
 | `satex/styleCandidates` | server to client | `{candidates}`: the rules that may be the project's style, for the prompt above |
 | `satex/typesetRows` | server to client | rows of the Typeset view while a run goes on and once it ends: `{uri, version, rows, part, more}`. A `preview` marks rows a later set replaces, `serial` a final set. `keep` and `base` say that the first `keep` rows of the set `serial = base` stand, `patch` replaces a paragraph of it. Sent only for the document named by `satex/analyze` `typeset` |
-| `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed. Used by the playground |
+| `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed, and only documents whose run read or missed one of them run again. A document that has run goes again only when this asks: questions before it are answered from the last run. Used by the playground |
 | `satex/more` | server to client | other documents, or work for a quiet moment (the arguments of the commands offered first), still wait for a `satex/analyze` of their own. Playground only |
 
 ### Completion
@@ -93,7 +93,7 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | --- | --- |
 | after `\` | commands in scope: the signature beside the name (`[⟨options⟩]{⟨label⟩}`), a tab stop per argument named by its type (an optional one with its brackets), the signature help once accepted, the command's card as documentation. `data` carries `args` (`m`, `som`), `math` and a one-line `doc` |
 | after `\` or `\begin{` with 3 letters | below the names in scope, those of packages not loaded yet (the installation's index), each with the `\usepackage` it adds as `additionalTextEdits` (`completion.unloaded`) |
-| after `\` in math | math commands first (`$…$`, `\(…\)`, `\[…\]`, `completion.math_environments`): a command is math when its body reaches material only math mode takes within `completion.math_depth` expansions |
+| after `\` in math | math commands first (`$…$`, `\(…\)`, `\[…\]`, `completion.math_environments`): a command is math when a call of it in a paragraph raises an error and the same call in a formula raises none |
 | after `\` in text | a math command's edit sets it in math, the caret inside: `\(\sum\)`, or `$\sum$` without a LaTeX kernel or in a file that uses `$` (`conventions.math.inline`). The text is offered when the run read the cursor's surroundings as text. `data.wrap` holds the delimiters. Off with `completion.wrap_math: false` |
 | `\begin{` | environment names |
 | a reference or citation argument | the document's labels or keys, by the argument's key kind (`\ref{` never offers citations) |

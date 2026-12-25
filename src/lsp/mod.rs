@@ -1607,10 +1607,8 @@ impl Engine {
                     .collect();
                 self.dirty.extend(unread);
             }
-            // The playground server builds completion rows from the last run where it can.
-            if cfg!(target_os = "emscripten")
-                && let Some(prior) = &prior
-            {
+            // completion rows come from the last run where they can: built anew they are the first key's wait
+            if let Some(prior) = &prior {
                 self.serving(|_| crate::queries::query::carry_scope(prior, &analysis));
             }
             // a server between messages frees the replaced run after this one's results went out
@@ -2677,6 +2675,24 @@ impl Engine {
         }
     }
 
+    /// [`Self::fresh`] for an answer that only shows. The page says when a text runs (`satex/analyze`), and asks again
+    /// then: until it does, its questions are answered from the last run, as at a pause of one ([`Self::serving`]).
+    fn shown(&mut self, uri: &Uri) {
+        if self.inbox.is_some() || self.docs.get(uri).is_none_or(|d| d.analysis.is_none()) {
+            self.fresh(uri);
+        }
+    }
+
+    /// The run of `root` where every open file it read shows it, none edited since but as it holds for
+    /// ([`Self::reuse`]): the texts it began with need not be those there are now.
+    fn shows_all(&self, root: &Path) -> Option<Rc<Analysis>> {
+        let run = self.runs.get(root).filter(|run| run.outside.is_some())?;
+        let of = |d: &Doc| d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &run.analysis));
+        let mut read = self.docs.iter().filter(|(_, d)| run.reads.contains(&canonical(&d.path))).peekable();
+        read.peek()?;
+        read.all(|(uri, d)| of(d) && !self.dirty.contains(uri)).then(|| run.analysis.clone())
+    }
+
     /// [`EngineMsg::CodeAction`]'s answer from the runs there are.
     fn fixes(&self, uri: &Uri, pos: Position) -> (std::sync::Arc<Vec<Json>>, Vec<Json>) {
         let fixes = self.actions.get(uri).map(Fixes::actions).unwrap_or_default();
@@ -2730,17 +2746,26 @@ impl Engine {
         }
     }
 
-    /// Files outside the documents changed (a package bundle landed): every analyzed document runs again at the next
-    /// [`Self::flush`].
+    /// Files outside the documents changed (a package bundle landed). A run stands where all it read and looked for is
+    /// as it was; its rules look again, as a missing name may have its package now ([`Self::searches`]). The documents
+    /// of every other run go again at the next [`Self::flush`], from the last checkpoint that stands.
     fn outside_changed(&mut self) {
-        // a finished run is keyed on the documents' texts alone: it runs again, from the last
-        // checkpoint whose lookups the new files leave as they were
-        self.runs.clear();
+        // the files an older run looked for in vain are not known
         self.past.clear();
-        self.checkpoints.values_mut().for_each(crate::analysis::machine::Checkpoints::outside_changed);
+        let ends: HashSet<PathBuf> =
+            self.checkpoints.iter_mut().filter_map(|(root, c)| c.outside_changed().then(|| root.clone())).collect();
+        self.runs.retain(|root, run| {
+            let holds = |reads: &Vec<_>| reads.iter().all(crate::project::overlay::Read::holds);
+            ends.contains(root) && run.outside.as_ref().is_some_and(holds)
+        });
         for (uri, doc) in &self.docs {
-            if doc.analysis.is_some() && !self.dirty.contains(uri) {
-                self.dirty.push(uri.clone());
+            let Some(analysis) = doc.analysis.as_ref().filter(|_| !self.dirty.contains(uri)) else { continue };
+            match self.runs.values().any(|run| Rc::ptr_eq(&run.analysis, analysis)) {
+                true => {
+                    self.searches.retain(|(path, _)| *path != doc.path);
+                    self.searches.push((doc.path.clone(), analysis.clone()));
+                }
+                false => self.dirty.push(uri.clone()),
             }
         }
     }
@@ -2851,6 +2876,7 @@ impl Engine {
                         .is_some_and(|text| crate::util::read_to_string(&path).ok().as_deref() != Some(text.as_str()));
                     crate::project::overlay::remove(&path);
                     if unsaved {
+                        self.runs.clear();
                         self.outside_changed();
                     }
                 }
@@ -2918,7 +2944,7 @@ impl Engine {
                 answer(&self.docs, &self.hovers, self.blank.as_deref(), msg);
             }
             EngineMsg::Highlight(uri, pos, reply) => {
-                self.fresh(&uri);
+                self.shown(&uri);
                 let path = path_of(&self.docs, &uri);
                 let result =
                     with_doc(&self.docs, &uri, |analysis, text| handlers::highlights(analysis, text, &path, pos));
@@ -2938,7 +2964,7 @@ impl Engine {
                 let _ = reply.send(result);
             }
             EngineMsg::CodeAction(uri, pos, reply) => {
-                self.fresh(&uri);
+                self.shown(&uri);
                 let _ = reply.send(self.fixes(&uri, pos));
                 if !self.searches.is_empty() {
                     while self.search() {}
@@ -2956,7 +2982,7 @@ impl Engine {
                 let file = body.get("file").and_then(Json::as_str).map(PathBuf::from);
                 let open = self.docs.iter().find(|(_, d)| file.as_ref().is_none_or(|f| *f == d.path));
                 let held = open.map(|(uri, _)| uri.clone()).and_then(|uri| {
-                    self.fresh(&uri);
+                    self.shown(&uri);
                     with_doc(&self.docs, &uri, |a, text| crate::cli::query::answer_request(&body, a, text.body()))?
                 });
                 // A root no buffer shows: its run for the open buffers' texts, kept or resumed.
@@ -2967,12 +2993,19 @@ impl Engine {
                     .and_then(|f| crate::project::overlay::read_to_string(f).ok());
                 let held = match (held, file.as_deref(), source) {
                     (None, Some(root), Some(source)) if discovery::is_document(&source) => {
-                        // the edited buffers' runs first: the root's run for their texts is among them
-                        self.flush();
-                        let (analysis, _) = self.run(root, &mut RunHooks::default());
-                        (!self.cancelled)
-                            .then(|| crate::cli::query::answer_request(&body, &analysis, &source))
-                            .flatten()
+                        // the edited buffers' runs first: the root's run for their texts is among them. The page's
+                        // are due when it says ([`Self::shown`])
+                        let key = canonical(root);
+                        let held = self.runs.get(&key).filter(|_| self.inbox.is_none()).map(|r| r.analysis.clone());
+                        let analysis = held.or_else(|| {
+                            self.flush();
+                            let kept = self.shows_all(&key).filter(|_| !self.cancelled);
+                            kept.or_else(|| {
+                                let (analysis, _) = self.run(root, &mut RunHooks::default());
+                                (!self.cancelled).then_some(analysis)
+                            })
+                        });
+                        analysis.and_then(|a| crate::cli::query::answer_request(&body, &a, &source))
                     }
                     (held, ..) => held,
                 };

@@ -221,6 +221,89 @@ fn gui_reads_a_file_that_landed_since_the_last_run() {
     assert!(!after.contains("latemacro"), "{after}");
 }
 
+/// Intuition: files that land beside a run change it only where it looked for them. A run that never asked for them
+/// stands and its findings come again, one that missed them goes again. Bug pinned: an edit of the preamble ran twice in
+/// the playground, once for the edit and once for each package that landed meanwhile, asked for or not.
+#[test]
+fn gui_runs_once_when_files_land_that_no_run_asked_for() {
+    let text = "\\undefinedname\n\\input late\n\\bye\n";
+    let gui = Gui::start("landed-beside", &[("main.tex", text)]);
+    let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
+    let flags = ["--no-packages", "--no-classes", "--set", "load.format=false", "--set", "texmf.kpsewhich=false"];
+    // beside the project, as the installation is: what lands in the project's own folder may be a new root
+    let tree = gui.dir.with_extension("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let search = format!("search_paths=[{}]", tree.display());
+    let args = [&flags[..], &["--set", &search, "-f", "main.tex"][..]].concat();
+    gui.page("POST", "/__satex/lsp/reset?s=t", &serde_json::json!({ "args": args, "cwd": gui.dir }).to_string());
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text } } }));
+    // the runs an analysis made, and the findings it sent last
+    let analyzed = |params: serde_json::Value| {
+        let out = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": params }));
+        let runs = out.iter().filter(|m| m["method"] == "satex/runInfo").count();
+        let found = out.iter().rfind(|m| m["method"] == "textDocument/publishDiagnostics");
+        (runs, found.map(|m| m["params"]["diagnostics"].clone()).unwrap_or_default())
+    };
+    let (runs, before) = analyzed(serde_json::json!({ "first": uri }));
+    assert!(runs == 1 && before.to_string().contains("undefinedname"), "{runs} {before}");
+    std::fs::write(tree.join("beside.tex"), "\\relax\n").unwrap();
+    assert_eq!(analyzed(serde_json::json!({ "first": uri, "files": true })), (0, before.clone()));
+    std::fs::write(tree.join("late.tex"), "\\let\\undefinedname\\relax\\nowundefined\n").unwrap();
+    let (runs, after) = analyzed(serde_json::json!({ "first": uri, "files": true }));
+    let _ = std::fs::remove_dir_all(&tree);
+    assert!(runs == 1 && after != before, "{runs} {after}");
+}
+
+/// Intuition: the page says when a text runs, a question never does: it is answered from the last run, as at a pause of
+/// one, so the page knows of every run and one edit costs one. Bug pinned: a question sent with a new text (the fixes of
+/// findings just shown, the marks at the caret, a listing) ran the whole document before it answered, unseen by the
+/// page, which took no key's question meanwhile.
+#[test]
+fn gui_questions_start_no_run() {
+    let text = |name: &str| {
+        format!("\\catcode`\\{{=1 \\catcode`\\}}=2 \\def\\{name}{{\\relax}}\\{name}\n\\undefinedname\n\\bye\n")
+    };
+    let gui = Gui::start("questions", &[("main.tex", &text("one"))]);
+    let path = gui.dir.join("main.tex");
+    let uri = format!("file://{}", path.to_string_lossy());
+    let flags = ["--no-packages", "--no-classes", "--set", "load.format=false", "--set", "texmf.kpsewhich=false"];
+    let args = [&flags[..], &["-f", "main.tex"][..]].concat();
+    gui.page("POST", "/__satex/lsp/reset?s=t", &serde_json::json!({ "args": args, "cwd": gui.dir }).to_string());
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    let runs = |out: &[serde_json::Value]| out.iter().filter(|m| m["method"] == "satex/runInfo").count();
+    let analyze = || {
+        let params = serde_json::json!({ "first": uri });
+        runs(&gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": params })))
+    };
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text("one") } } }));
+    assert_eq!(analyze(), 1);
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange",
+        "params": { "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": text("two") }] } }));
+    let (doc, at) = (serde_json::json!({ "uri": uri }), serde_json::json!({ "line": 1, "character": 3 }));
+    let query = serde_json::json!({ "file": path, "queries": [{ "type": "definitions" }] });
+    let questions = [
+        (
+            "textDocument/codeAction",
+            serde_json::json!({ "textDocument": doc, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } }),
+        ),
+        ("textDocument/documentHighlight", serde_json::json!({ "textDocument": doc, "position": at })),
+        ("textDocument/completion", serde_json::json!({ "textDocument": doc, "position": at })),
+        ("workspace/executeCommand", serde_json::json!({ "command": "satex/query", "arguments": [query] })),
+    ];
+    for (id, (method, params)) in questions.iter().enumerate() {
+        let out = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": id + 2, "method": method, "params": params }));
+        let reply = out.iter().find(|m| m["id"] == id + 2).unwrap_or_else(|| panic!("{method}: {out:?}"));
+        assert!(runs(&out) == 0 && reply["error"].is_null(), "{method}: {out:?}");
+    }
+    assert_eq!(analyze(), 1, "the edit's own run");
+    let out =
+        gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 9, "method": questions[3].0, "params": questions[3].1 }));
+    assert!(serde_json::json!(out).to_string().contains("two"), "{out:?}");
+}
+
 #[test]
 fn gui_runs_the_shown_document_first_and_no_other_unasked() {
     // documents named before `main.tex`: a folder of them must not run them all, nor start from the first

@@ -5363,67 +5363,135 @@ pub fn scope_names(analysis: &Analysis) -> Vec<String> {
     names.into_iter().map(|s| analysis.interner.name(s)).filter(|n| !unprintable_name(n)).map(str::to_string).collect()
 }
 
-/// The rows of [`scope`] of the names `named` keeps, sorted.
+/// The rows of [`scope`] of the names `named` keeps, sorted. It is asked of the bare name in lower case.
 pub fn scope_named(
     analysis: &Analysis,
     before: Option<(FileId, u32, u32)>,
     all: bool,
     named: impl Fn(&str) -> bool,
 ) -> Vec<&ScopeRow> {
-    let rows = crate::util::progress::built(&analysis.scope_rows, || scope_rows(analysis));
-    let mut latest: BTreeMap<Sym, usize> = BTreeMap::new();
-    // A definition in a file no user file reads (the kernel's, run by
-    // `\begin{document}`) has no place there: it holds once the run has
-    // passed the first call made at or after the position.
-    let placed = |f: FileId| f == analysis.main_file || analysis.entry.get(f as usize).copied().flatten().is_some();
-    let cut = before.map(|(file, line, col)| {
-        analysis
-            .facts
-            .expansions
-            .iter()
-            .filter(|e| e.span.file == file && !e.span.before(line, col))
-            .filter_map(|e| e.node)
-            .min()
-    });
-    let top = file_depths(analysis);
-    // a project's own group may still be open at the position
-    let holds = |d: &crate::analysis::facts::Definition| {
-        lasting(d, &top) || (before.is_some() && analysis.project_file(d.span.file))
-    };
-    // a name with a lasting definition shows that one, else its latest
-    let mut lasts: HashMap<Sym, bool> = HashMap::default();
-    for (i, def) in analysis.facts.defs.iter().enumerate() {
-        crate::util::progress::pause();
-        let visible = match before {
-            None => true,
-            Some((file, line, col)) if placed(def.span.file) => analysis.visible_in(def.span, file, line, col),
-            Some(_) => cut.flatten().is_none_or(|cut| def.node < cut),
-        };
-        if visible && named(analysis.interner.name(def.name)) {
-            let lasts_now = holds(def);
-            let had = lasts.get(&def.name).copied().unwrap_or(false);
-            // a passing definition never hides the format's own
-            if lasts_now || (!had && !analysis.kernel_sites.contains_key(&def.name)) {
-                latest.insert(def.name, i);
-                lasts.insert(def.name, lasts_now || had);
-            }
-        }
-    }
-    let shown = |row: &&ScopeRow| all || row.plain;
-    let row = |i: usize| {
-        crate::util::progress::pause();
-        crate::util::progress::built(&rows.defs[i], || def_row(analysis, i))
-    };
-    // an internal name is dropped before its row is built: most of a format's names are
-    let spelled = |&&i: &&usize| all || !internal_name(analysis, analysis.interner.name(analysis.facts.defs[i].name));
-    let defs = latest.values().filter(spelled).filter_map(|&i| row(i).as_ref()).filter(shown);
-    let rest = rows.rest.iter().filter(|r| named(&r.name)).filter(shown);
-    let mut out: Vec<&ScopeRow> = defs.chain(rest).collect();
+    let mut out = scope_unsorted(analysis, before, all, named);
     out.sort_by(|a, b| {
         (a.tier, a.record.get("name").and_then(Json::as_str))
             .cmp(&(b.tier, b.record.get("name").and_then(Json::as_str)))
     });
     out
+}
+
+/// [`scope_named`] for who ranks them anew.
+pub fn scope_unsorted(
+    analysis: &Analysis,
+    before: Option<(FileId, u32, u32)>,
+    all: bool,
+    named: impl Fn(&str) -> bool,
+) -> Vec<&ScopeRow> {
+    let rows = crate::util::progress::built(&analysis.scope_rows, || scope_rows(analysis));
+    let places = rows.places(analysis);
+    let defs = &analysis.facts.defs;
+    // A definition in a file no user file reads (the kernel's, run by
+    // `\begin{document}`) has no place there: it holds once the run has
+    // passed the first call made at or after the position.
+    let placed = |f: FileId| f == analysis.main_file || analysis.entry.get(f as usize).copied().flatten().is_some();
+    let cut = before.and_then(|at| places.next_call(at));
+    let visible = |def: &crate::analysis::facts::Definition| match before {
+        None => true,
+        Some((file, line, col)) if placed(def.span.file) => analysis.visible_in(def.span, file, line, col),
+        Some(_) => cut.is_none_or(|cut| def.node < cut),
+    };
+    // a project's own group may still be open at the position
+    let holds = |d: &crate::analysis::facts::Definition| {
+        lasting(d, &places.top) || (before.is_some() && analysis.project_file(d.span.file))
+    };
+    // a name with a lasting definition shows that one, else its latest, which never hides the format's own
+    let latest = |sym: Sym, of: &[usize]| {
+        let mut passing = None;
+        for &i in of.iter().rev().filter(|&&i| visible(&defs[i])) {
+            if holds(&defs[i]) {
+                return Some(i);
+            }
+            passing = passing.or(Some(i));
+        }
+        passing.filter(|_| !analysis.kernel_sites.contains_key(&sym))
+    };
+    let shown = |row: &&ScopeRow| all || row.plain;
+    let row = |i: usize| crate::util::progress::built(&rows.defs[i], || def_row(analysis, i));
+    let names = places.names.iter().filter(|(_, lower, _)| {
+        crate::util::progress::pause();
+        named(lower)
+    });
+    // an internal name is dropped before its row is built: most of a format's names are
+    let names = names.filter(|(sym, ..)| all || !internal_name(analysis, analysis.interner.name(*sym)));
+    let made = names.filter_map(|(sym, _, of)| row(latest(*sym, of)?).as_ref()).filter(shown);
+    let rest = rows.rest.iter().zip(&places.rest).filter(|(_, lower)| named(lower)).map(|(row, _)| row).filter(shown);
+    made.chain(rest).collect()
+}
+
+/// What [`scope_unsorted`] and a list's ranks read of the whole run for a position, found by name and by place: a
+/// list is asked for with every key.
+struct ListIndex {
+    /// [`file_depths`].
+    top: HashMap<FileId, u16>,
+    /// Each defined name, bare and in lower case, with its places in `facts.defs`.
+    names: Vec<(Sym, Box<str>, Vec<usize>)>,
+    /// The names of [`ScopeRows::rest`], alike.
+    rest: Vec<Box<str>>,
+    /// The calls of each file by place, each with the first node made at it or after.
+    calls: HashMap<FileId, Vec<((u32, u32), NodeId)>>,
+    /// How often the project's own text calls each name, and which it calls on each line, with the columns.
+    uses: HashMap<Sym, u32>,
+    lines: HashMap<(FileId, u32), Vec<(Sym, u32)>>,
+}
+
+impl ListIndex {
+    fn new(analysis: &Analysis, rest: &[ScopeRow]) -> Self {
+        let lower = |name: &str| crate::engine::tex::bare_name(name).to_lowercase().into_boxed_str();
+        let mut defs: BTreeMap<Sym, Vec<usize>> = BTreeMap::new();
+        for (i, def) in analysis.facts.defs.iter().enumerate() {
+            crate::util::progress::pause();
+            defs.entry(def.name).or_default().push(i);
+        }
+        let names = defs.into_iter().map(|(sym, of)| (sym, lower(analysis.interner.name(sym)), of)).collect();
+        let mut calls: HashMap<FileId, Vec<((u32, u32), NodeId)>> = HashMap::default();
+        let mut uses: HashMap<Sym, u32> = HashMap::default();
+        let mut lines: HashMap<(FileId, u32), Vec<(Sym, u32)>> = HashMap::default();
+        for e in &analysis.facts.expansions {
+            crate::util::progress::pause();
+            if let Some(node) = e.node {
+                calls.entry(e.span.file).or_default().push(((e.span.line, e.span.col), node));
+            }
+            if e.within.is_none() && analysis.project_file(e.span.file) {
+                *uses.entry(e.name).or_default() += 1;
+                lines.entry((e.span.file, e.span.line)).or_default().push((e.name, e.span.col));
+            }
+        }
+        for of in calls.values_mut() {
+            of.sort_unstable();
+            let mut first = None;
+            for (_, node) in of.iter_mut().rev() {
+                *node = first.map_or(*node, |f: NodeId| f.min(*node));
+                first = Some(*node);
+            }
+        }
+        let rest = rest.iter().map(|r| lower(&r.name)).collect();
+        ListIndex { top: file_depths(analysis), names, rest, calls, uses, lines }
+    }
+
+    /// The first node a call at the position or after it in its file made.
+    fn next_call(&self, (file, line, col): (FileId, u32, u32)) -> Option<NodeId> {
+        let of = self.calls.get(&file)?;
+        of.get(of.partition_point(|(at, _)| *at < (line, col))).map(|(_, node)| *node)
+    }
+}
+
+/// How often the project's own text calls `sym`, the name being typed at the position aside: a half-typed `\t` would
+/// beat `\textbf`.
+pub fn uses_beside(analysis: &Analysis, sym: Sym, (file, line, col): (FileId, u32, u32)) -> u32 {
+    let rows = crate::util::progress::built(&analysis.scope_rows, || scope_rows(analysis));
+    let places = rows.places(analysis);
+    let Some(all) = places.uses.get(&sym) else { return 0 };
+    let long = analysis.interner.name(sym).chars().count() as u32 + 1;
+    let typing = |at: &&(Sym, u32)| at.0 == sym && (1..=long).contains(&col.wrapping_sub(at.1));
+    all - places.lines.get(&(file, line)).map_or(0, |of| of.iter().filter(typing).count() as u32)
 }
 
 /// One name [`scope`] may show, its tier, and whether a document spells it. `record` is the
@@ -5509,10 +5577,23 @@ impl ScopeRow {
 /// What [`scope`] shows of each definition, made when a position first
 /// shows it, then of each name only the run's end state holds: kept per
 /// analysis, cut to a position per request.
-#[derive(Clone)]
 pub struct ScopeRows {
     defs: Vec<std::sync::OnceLock<Option<ScopeRow>>>,
     rest: Vec<ScopeRow>,
+    places: std::sync::OnceLock<ListIndex>,
+}
+
+/// For a run that differs in its text alone ([`Analysis::carry`]): its places are its own.
+impl Clone for ScopeRows {
+    fn clone(&self) -> Self {
+        ScopeRows { defs: self.defs.clone(), rest: self.rest.clone(), places: Default::default() }
+    }
+}
+
+impl ScopeRows {
+    fn places(&self, analysis: &Analysis) -> &ListIndex {
+        crate::util::progress::built(&self.places, || ListIndex::new(analysis, &self.rest))
+    }
 }
 
 fn def_row(analysis: &Analysis, i: usize) -> Option<ScopeRow> {
@@ -5645,7 +5726,7 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
         let record = std::sync::Arc::new(record);
         rest.push(ScopeRow { name: name.to_string(), tier: 2, record, plain, of, more });
     }
-    ScopeRows { defs, rest }
+    ScopeRows { defs, rest, places: Default::default() }
 }
 
 /// What a completion list needs of `sym` beyond its shape, cheap enough for every name in scope:
@@ -5679,8 +5760,13 @@ pub fn probe_common(analysis: &Analysis) {
 /// [`known_items`] without a new probe: empty where it reads none. `None` where that is not known, or an argument is
 /// of another kind (delimited, a keyword).
 pub fn arg_letters(analysis: &Analysis, sym: Sym, mac: Option<&crate::engine::tex::MacroDef>) -> Option<String> {
+    letters_of(&known_items(analysis, sym, mac, false)?)
+}
+
+/// `read`, all a call reads, in the letters of [`arg_letters`].
+pub fn letters_of(read: &[crate::engine::tex::ArgType]) -> Option<String> {
     use crate::engine::tex::ArgType as A;
-    (known_items(analysis, sym, mac, false)?.iter())
+    (read.iter())
         .map(|i| match i {
             A::Mandatory => Some('m'),
             A::Optional(_) | A::Delimited { open: '[', close: ']', required: false, .. } => Some('o'),
@@ -6091,7 +6177,8 @@ pub(crate) fn environment_name(analysis: &Analysis, sym: crate::engine::tex::Sym
     let end = analysis.interner.lookup(&format!("end{name}"));
     let halves = analysis.env.meaning(sym).as_macro().is_some()
         && end.is_some_and(|e| analysis.env.meaning(e).as_macro().is_some());
-    (halves || analysis.facts.defs.iter().any(|d| d.name == sym && d.tag == "environment")).then(|| name.to_string())
+    (halves || analysis.defs_of(sym).iter().any(|&i| analysis.facts.defs[i].tag == "environment"))
+        .then(|| name.to_string())
 }
 
 /// `view` is `None` where a listing wants only the definition's own spec (ltcmd or parameter text);
@@ -6953,7 +7040,8 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     for (key, names) in ["together", "together_internal"].into_iter().zip(defined_together(analysis, def)) {
         put_nonempty(&mut record, key, names);
     }
-    if analysis.facts.defs.iter().any(|d| d.name == def.name && d.via == Some(def.name) && d.node > def.node) {
+    let made = analysis.defs_of(def.name);
+    if made.iter().map(|&i| &analysis.facts.defs[i]).any(|d| d.via == Some(def.name) && d.node > def.node) {
         record.insert("once".into(), json!(true));
     }
     // A class is loaded the same way a package is (`def.package` names
@@ -9062,6 +9150,99 @@ pub(crate) fn defined_at(analysis: &Analysis, sym: Sym) -> Span {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The names in force at a position and the uses of each by a look through the whole run, as each key had it.
+    fn looked_through(analysis: &Analysis, (file, line, col): (FileId, u32, u32)) -> BTreeMap<Sym, usize> {
+        let facts = &analysis.facts;
+        let placed = |f: FileId| f == analysis.main_file || analysis.entry.get(f as usize).copied().flatten().is_some();
+        let later = facts.expansions.iter().filter(|e| e.span.file == file && !e.span.before(line, col));
+        let cut = later.filter_map(|e| e.node).min();
+        let top = file_depths(analysis);
+        let (mut latest, mut lasts) = (BTreeMap::new(), HashMap::<Sym, bool>::default());
+        for (i, def) in facts.defs.iter().enumerate() {
+            let visible = match placed(def.span.file) {
+                true => analysis.visible_in(def.span, file, line, col),
+                false => cut.is_none_or(|cut| def.node < cut),
+            };
+            let lasting = lasting(def, &top) || analysis.project_file(def.span.file);
+            let had = lasts.get(&def.name).copied().unwrap_or(false);
+            if visible && (lasting || (!had && !analysis.kernel_sites.contains_key(&def.name))) {
+                latest.insert(def.name, i);
+                lasts.insert(def.name, lasting || had);
+            }
+        }
+        latest
+    }
+
+    /// Intuition: what a completion list reads of the whole run is the same for every key of it, so it is found by name
+    /// and by place. Bug pinned: each key read every definition and every call of the run, a third of its time, though
+    /// a word fits few of them. At each position the names in force, the definition each shows and its uses are those
+    /// a look through the run finds.
+    #[test]
+    fn a_position_finds_what_a_look_through_the_run_finds() {
+        let dir = std::env::temp_dir().join(format!("satex-places-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("part.tex"), "\\def\\one{part}\\one{\\def\\inner{x}\\inner}\n\\def\\late{y}\\one\n")
+            .unwrap();
+        let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\one{1}\\one\n{\\def\\one{2}\\gdef\\Two{3}\\one\\Two}\n\
+            \\input part \\one\\late\n\\def\\one{4}\\one\\one \\let\\Two\\one\n\\Two\\relax\n";
+        let mut cfg = crate::project::config::Config::default();
+        cfg.load.format = false;
+        let analysis = crate::analysis::machine::Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+        let part = (0..analysis.files.len() as FileId).find(|&f| analysis.file_name(f).ends_with("part.tex")).unwrap();
+        for i in 0..analysis.interner.len() as u32 {
+            let through = analysis.facts.defs.iter().enumerate().filter(|(_, d)| d.name == Sym(i)).map(|(i, _)| i);
+            assert_eq!(*analysis.defs_of(Sym(i)), *through.collect::<Vec<_>>());
+        }
+        let (mut asked, mut shown) = (0, 0);
+        for (file, lines) in [(analysis.main_file, 1..=6), (part, 1..=3)] {
+            for at in lines.flat_map(|line| (1..60).map(move |col| (file, line, col))) {
+                let found: BTreeMap<Sym, usize> = scope_unsorted(&analysis, Some(at), true, |_| true)
+                    .into_iter()
+                    .filter_map(|row| match row.of {
+                        RowOf::Def(i) => Some((analysis.facts.defs[i].name, i)),
+                        RowOf::Held(_) => None,
+                    })
+                    .collect();
+                assert_eq!(found, looked_through(&analysis, at), "{at:?}");
+                for i in 0..analysis.interner.len() as u32 {
+                    let sym = Sym(i);
+                    let long = analysis.interner.name(sym).chars().count() as u32 + 1;
+                    let uses = analysis.facts.expansions.iter().filter(|e| {
+                        let typing = (e.span.file, e.span.line) == (at.0, at.1)
+                            && (1..=long).contains(&at.2.wrapping_sub(e.span.col));
+                        e.name == sym && e.within.is_none() && analysis.project_file(e.span.file) && !typing
+                    });
+                    assert_eq!(uses_beside(&analysis, sym, at), uses.count() as u32, "{at:?}");
+                }
+                (asked, shown) = (asked + 1, shown + found.len());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(shown > asked, "{shown} rows at {asked} places");
+    }
+
+    /// Intuition: an edit changes few names, so the rows of a completion list come from the last run and only those of
+    /// the changed ones are built. Bug pinned: natively every run built the rows of all the format's names anew, and
+    /// the first key behind it waited for them. Counts the shared rows, not time.
+    #[test]
+    fn an_edit_builds_the_rows_of_the_names_it_changed() {
+        let mut cfg = crate::project::config::Config::default();
+        cfg.load.format = false;
+        let run = |word: &str| {
+            let text = format!("\\def\\greet{{{word}}}\n\\greet\n");
+            crate::analysis::machine::Machine::analyze(&text, None, &cfg)
+        };
+        let (before, after) = (run("hi"), run("ho"));
+        scope_named(&before, None, true, |_| true);
+        carry_scope(&before, &after);
+        let (old, new) = (before.scope_rows.get().unwrap(), after.scope_rows.get().unwrap());
+        let had: Vec<_> = old.rest.iter().map(|r| std::sync::Arc::as_ptr(&r.record)).collect();
+        let built = new.rest.iter().filter(|r| !had.contains(&std::sync::Arc::as_ptr(&r.record))).count();
+        assert!(built == 0 && new.rest.len() == old.rest.len() && !had.is_empty(), "{built} of {}", new.rest.len());
+    }
+
     /// A name is written with or without its backslash in a filter: `name=twice` and `name~^twi` find
     /// `\twice`, as the table shows it. Pins an empty answer for the spelling without the backslash.
     #[test]

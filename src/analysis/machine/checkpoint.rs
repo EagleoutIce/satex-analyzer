@@ -1940,13 +1940,18 @@ impl<'a> Checkpoints<'a> {
 
     /// Files outside the documents landed (a package bundle). A checkpoint holds while every name its
     /// run looked up resolves as before. The first that resolves otherwise goes, and every later one
-    /// with it. What a run read is checked at its resume ([`reread`]).
-    pub fn outside_changed(&mut self) {
-        (self.end, self.passed) = (None, None);
+    /// with it. What a run read is checked at its resume ([`reread`]). Whether the last run's end holds, too: a
+    /// run now would look up the same.
+    pub fn outside_changed(&mut self) -> bool {
+        self.passed = None;
+        let end = self.end.take();
         let _files = self.placed_files();
-        let Some(mut now) = self.list.first().map(|c| c.machine.resolver.fresh()) else { return };
-        let mut holds = |c: &mut Checkpoint<'a>| {
-            let (m, trees) = (Rc::make_mut(&mut c.machine), now.distribution().clone());
+        // a short run has an end alone
+        let Some(mut now) = self.list.first().map(|c| &c.machine).or(end.as_ref()).map(|m| m.resolver.fresh()) else {
+            return false;
+        };
+        let mut holds = |machine: &mut Rc<Machine<'a>>| {
+            let (m, trees) = (Rc::make_mut(machine), now.distribution().clone());
             // Its kernel is no lookup of the resolver's, and what a run reads of the trees themselves goes by the roots.
             let kernel = m.out.format.as_ref().map(|f| PathBuf::from(&f.source)).is_none_or(|kernel| {
                 let name = kernel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -1956,8 +1961,12 @@ impl<'a> Checkpoints<'a> {
             m.out.distribution = trees;
             same
         };
-        let kept = self.list.iter_mut().position(|c| !holds(c)).unwrap_or(self.list.len());
-        self.list.truncate(kept);
+        if let Some(kept) = self.list.iter_mut().position(|c| !holds(&mut c.machine)) {
+            self.list.truncate(kept);
+            return false;
+        }
+        self.end = end.and_then(|mut end| holds(&mut end).then_some(end));
+        self.end.is_some()
     }
 
     /// Whether the installation is the one the last run found ([`Installation`]). What outlives a process or a

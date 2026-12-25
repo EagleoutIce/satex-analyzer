@@ -682,11 +682,11 @@ impl<'a> Machine<'a> {
     /// it or below its directory.
     pub fn project_file(&self, file: FileId) -> bool {
         // What the run writes is listed in `written` only once it ends.
-        let (path, main) = (self.out.file_path(file), self.out.file_path(self.out.main_file));
-        let dir = crate::project::paths::dir_of(main.unwrap_or(Path::new("")));
         if !self.out.project_file(file) {
             return false;
         }
+        let (path, main) = (self.out.file_path(file), self.out.file_path(self.out.main_file));
+        let dir = crate::project::paths::dir_of(main.unwrap_or(Path::new("")));
         self.note_outputs();
         !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name.trim_start_matches(MAY_OUTPUT), p)))
     }

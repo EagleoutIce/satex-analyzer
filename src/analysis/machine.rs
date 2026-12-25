@@ -120,10 +120,28 @@ pub struct FileInfo {
     /// Numbered where a build's run looked for it ([`Machine::number_sought`]), and not read since.
     #[serde(default)]
     pub sought: bool,
+    /// Whether it lies in the folder of the main file named, asked once ([`Analysis::project_file`]).
+    #[serde(skip)]
+    pub(crate) below: Below,
+}
+
+/// A main file's path, and whether [`FileInfo::path`] lies in its folder: both stand, so the answer does. No part of
+/// what the file is.
+#[derive(Clone, Default)]
+pub(crate) struct Below(std::sync::OnceLock<(std::sync::Arc<str>, bool)>);
+
+impl PartialEq for Below {
+    fn eq(&self, _: &Below) -> bool {
+        true
+    }
 }
 
 /// Whether the file `name` the run writes, beside the main file in `dir`, is `path`.
 pub(crate) fn named(dir: &Path, name: &str, path: &Path) -> bool {
+    // most names differ: told without a copy of either path
+    if Path::new(name).file_name() != path.file_name() {
+        return false;
+    }
     let norm = |p: &Path| p.components().filter(|c| *c != std::path::Component::CurDir).collect::<PathBuf>();
     norm(&dir.join(name)) == norm(path)
 }
@@ -701,6 +719,9 @@ pub struct Analysis {
     /// The entries of the document's bibliography databases, for completion: read once.
     #[serde(skip)]
     pub bib: std::sync::OnceLock<Vec<crate::plugins::bib::Entry>>,
+    /// The definitions of each name, by place in `facts.defs`, and how many there were ([`Analysis::defs_of`]).
+    #[serde(skip)]
+    pub(crate) defined: std::sync::OnceLock<(usize, crate::fixed::HashMap<Sym, Vec<usize>>)>,
     /// What [`crate::queries::query::scope`] shows of each name: built once.
     #[serde(skip)]
     pub scope_rows: std::sync::OnceLock<crate::queries::query::ScopeRows>,
@@ -860,15 +881,33 @@ impl Analysis {
         crate::project::paths::dir_of(Path::new(main))
     }
 
+    /// The definitions of `name` in the run's order, by place in `facts.defs`: found by name, once the run is over.
+    pub fn defs_of(&self, name: Sym) -> std::borrow::Cow<'_, [usize]> {
+        let defs = &self.facts.defs;
+        let (of, index) = crate::util::progress::built(&self.defined, || {
+            let mut index: crate::fixed::HashMap<Sym, Vec<usize>> = Default::default();
+            defs.iter().enumerate().for_each(|(i, d)| index.entry(d.name).or_default().push(i));
+            (defs.len(), index)
+        });
+        match *of == defs.len() {
+            true => index.get(&name).map(Vec::as_slice).unwrap_or_default().into(),
+            // a run that went on from the one asked
+            false => defs.iter().enumerate().filter(|(_, d)| d.name == name).map(|(i, _)| i).collect(),
+        }
+    }
+
     /// Whether `file` is the main file or lies in its directory tree.
     pub fn project_file(&self, file: FileId) -> bool {
         if file == self.main_file {
             return true;
         }
-        let dir = self.main_dir();
         self.files.get(usize::from(file)).is_some_and(|f| {
-            let path = Path::new(&f.path);
-            crate::project::paths::within(&dir, path) && !f.built && !self.built_path(&dir, path)
+            let main = self.file_name(self.main_file);
+            let ask = || crate::project::paths::within(&self.main_dir(), Path::new(&f.path));
+            let (of, below) = f.below.0.get_or_init(|| (main.into(), ask()));
+            // asked before the run named its main file, or in a run of another document
+            let below = if **of == *main { *below } else { ask() };
+            below && !f.built && !self.built_path(&self.main_dir(), Path::new(&f.path))
         })
     }
 
@@ -3633,6 +3672,40 @@ impl Scans {
         let from = if was != 0 && save == was { low } else { 0 };
         self.saved.set((now, self.list.len()));
         own_scans(mine, &self.list, from);
+    }
+}
+
+#[cfg(test)]
+mod project_files {
+    use super::*;
+
+    /// Intuition: which of the run's files are the project's is asked per command, load and finding, and never changes:
+    /// each path is compared once. Bug pinned: 7 % of a thesis's lint compared the same paths, 196 000 times.
+    #[test]
+    fn a_file_s_place_is_asked_once() {
+        let dir = std::env::temp_dir().join(format!("satex-place-{}", std::process::id()));
+        let inside = dir.join("project/part");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("in.tex"), "\\relax\n").unwrap();
+        std::fs::write(dir.join("out.tex"), "\\relax\n").unwrap();
+        let mut cfg = Config::default();
+        cfg.load.format = false;
+        let source = "\\input{part/in}\\input{../out}\\input{part/in}\n";
+        let mut run = Machine::analyze(source, Some(&dir.join("project/main.tex")), &cfg);
+        let own = |run: &Analysis| (0..run.files.len()).map(|f| run.project_file(f as FileId)).collect::<Vec<_>>();
+        let first = own(&run);
+        let before = crate::project::paths::WITHIN.get();
+        assert!((0..100).all(|_| own(&run) == first));
+        assert_eq!(crate::project::paths::WITHIN.get(), before);
+        let is = |run: &Analysis, name: &str| {
+            let file = run.files.iter().position(|f| f.path.ends_with(name)).expect(name);
+            run.project_file(file as FileId)
+        };
+        assert!(is(&run, "in.tex") && !is(&run, "out.tex"));
+        // the answer is of one main file: read as another document's, the same files lie elsewhere
+        run.main_file = run.files.iter().position(|f| f.path.ends_with("in.tex")).unwrap() as FileId;
+        assert!(!is(&run, "out.tex") && !is(&run, "main.tex") && is(&run, "in.tex"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

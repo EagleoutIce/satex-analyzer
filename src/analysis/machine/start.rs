@@ -168,6 +168,7 @@ impl<'a> Machine<'a> {
                 tagging: Default::default(),
                 probed_roles: Default::default(),
                 bib: Default::default(),
+                defined: Default::default(),
                 scope_rows: Default::default(),
                 explained: Default::default(),
                 said: Default::default(),

@@ -522,7 +522,7 @@ const DEPTH: usize = 6;
 
 /// The roles of `cmd`'s arguments.
 pub fn roles(analysis: &Analysis, cmd: &str) -> Vec<Role> {
-    roles_typed(analysis, &sources(analysis).typed, cmd)
+    roles_typed(analysis, sources(analysis), cmd)
 }
 
 /// [`roles`] for a command the run never saw name anything: what one probe
@@ -547,8 +547,8 @@ pub fn roles_probed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
 /// among those, joined per place.
 pub fn optional_types(analysis: &Analysis, cmd: &str) -> Vec<(usize, Ty)> {
     let mut out: Vec<(usize, Ty)> = Vec::new();
-    for (_, arg, ty, _) in sources(analysis).typed.iter().filter(|(c, .., optional)| c == cmd && *optional) {
-        join_at(&mut out, *arg, *ty);
+    for (arg, ty, _) in sources(analysis).typed_in(cmd).filter(|(.., optional)| *optional) {
+        join_at(&mut out, arg, ty);
     }
     out
 }
@@ -561,8 +561,8 @@ fn join_at(types: &mut Vec<(usize, Ty)>, arg: usize, ty: Ty) {
     }
 }
 
-fn roles_typed(analysis: &Analysis, typed: &Typed, cmd: &str) -> Vec<Role> {
-    let mut out = roles_at(analysis, typed, cmd, 0);
+fn roles_typed(analysis: &Analysis, sources: &Sources, cmd: &str) -> Vec<Role> {
+    let mut out = roles_at(analysis, sources, cmd, 0);
     // A defining argument is no use of its key, even when the run reads it back.
     let defines = |arg: usize, out: &[Role]| {
         out.iter()
@@ -639,9 +639,9 @@ pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
 /// Each parameter with its type.
 type ParamTypes = Vec<(usize, Ty)>;
 
-/// The command and argument each typed token stands in: its place among
+/// Per command, the arguments its typed tokens stand in, in the run's order: the place among
 /// the braced ones, or among the `[…]` ones when the last is `true`.
-type Typed = Vec<(String, usize, Ty, bool)>;
+type Typed = crate::fixed::HashMap<String, Vec<(usize, Ty, bool)>>;
 
 /// A file's text and where its lines start.
 fn lined_text(analysis: &Analysis, file: crate::engine::tex::FileId) -> Option<(String, Vec<usize>)> {
@@ -675,7 +675,7 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     };
     let bodies: crate::fixed::HashSet<(crate::engine::tex::FileId, usize)> =
         bodies.iter().filter_map(|at| Some((at.file, source(*at)?.1))).collect();
-    let mut out = Vec::new();
+    let mut out = Typed::default();
     // A body that stands in another command's argument makes that argument
     // a body (`\newcommand{\x}{…}`); `\def\x{…}` names no other command.
     for d in analysis.facts.defs.iter().filter(|d| own(d.span.file)) {
@@ -685,7 +685,7 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
         let name = analysis.interner.name(d.name);
         // A robust command's body stands under its own name with a space (`\\rob `).
         if cmd != name && name.strip_suffix(' ') != Some(cmd) && analysis.defined(cmd) {
-            out.push((cmd.to_string(), arg, Ty::Body, optional));
+            out.entry(cmd.to_string()).or_default().push((arg, Ty::Body, optional));
         }
     }
     let mut values = Vec::new();
@@ -715,7 +715,7 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
         let command = !matches!(meaning, crate::engine::tex::Meaning::Register(..))
             && !matches!(meaning.prim(), Some(crate::engine::builtins::Primitive::Register(_)));
         if command && !bodies.contains(&(at.file, first)) {
-            out.push((cmd.to_string(), arg, *ty, optional));
+            out.entry(cmd.to_string()).or_default().push((arg, *ty, optional));
         }
     }
     scanned.sort_unstable();
@@ -852,19 +852,19 @@ fn enclosing_call(text: &str, at: usize) -> Option<(&str, usize, usize, bool)> {
     (back(i).is_some_and(|j| b[j] == b'\\') && i < end).then(|| (&text[i..end], arg, open, optional))
 }
 
-fn roles_at(analysis: &Analysis, typed: &Typed, cmd: &str, depth: usize) -> Vec<Role> {
-    let mut out = evidence(analysis, cmd);
-    out.extend(typed.iter().filter(|(c, .., optional)| c == cmd && !optional).map(|(_, arg, ty, _)| Role {
-        arg: *arg,
-        kind: RoleKind::Type(*ty),
+fn roles_at(analysis: &Analysis, sources: &Sources, cmd: &str, depth: usize) -> Vec<Role> {
+    let mut out = evidence(analysis, sources, cmd);
+    out.extend(sources.typed_in(cmd).filter(|(.., optional)| !optional).map(|(arg, ty, _)| Role {
+        arg,
+        kind: RoleKind::Type(ty),
         prefix: String::new(),
         suffix: String::new(),
     }));
-    let body = project_body(analysis, cmd);
+    let body = project_body(analysis, sources, cmd);
     if let Some(body) = &body
         && depth < DEPTH
     {
-        out.extend(flow(analysis, typed, body, depth));
+        out.extend(flow(analysis, sources, body, depth));
     }
     // A command the project defines anew is what its body says; the
     // conventions stand in only where the run saw nothing of it. Names the
@@ -881,8 +881,8 @@ fn roles_at(analysis: &Analysis, typed: &Typed, cmd: &str, depth: usize) -> Vec<
     out
 }
 
-/// What the roles read of the run's sources, once per analysis: the typed
-/// tokens, and the calls that made an occurrence or a load.
+/// What the roles read of the run's sources, once per analysis: the typed tokens, the calls that made an occurrence
+/// or a load, and the project's macros. Each is found by its command: a list asks the roles of hundreds of names.
 #[derive(Clone, Default)]
 pub struct Sources {
     typed: Typed,
@@ -892,6 +892,14 @@ pub struct Sources {
     calls: std::sync::OnceLock<Calls>,
     /// The arguments TeX scanned a number or length from ([`group_columns`]).
     scanned: Vec<Scanned>,
+    /// The last macro definition of each name in the project's files, by its place in `facts.defs`.
+    bodies: std::sync::OnceLock<crate::fixed::HashMap<crate::engine::tex::Sym, usize>>,
+}
+
+impl Sources {
+    fn typed_in(&self, cmd: &str) -> impl Iterator<Item = (usize, Ty, bool)> {
+        self.typed.get(cmd).into_iter().flatten().copied()
+    }
 }
 
 /// Each occurrence and load, and the files their calls stand in, once: a line of a thousand occurrences is held
@@ -900,6 +908,13 @@ pub struct Sources {
 struct Calls {
     texts: Vec<String>,
     calls: Vec<Call>,
+    /// The calls whose lines start with each [`name_run`], in order.
+    named: crate::fixed::HashMap<String, Vec<usize>>,
+}
+
+/// The letters and `@` a name starts with: [`call_arguments`] takes a line for a command only where both agree in it.
+fn name_run(name: &str) -> &str {
+    &name[..name.find(|c: char| !c.is_ascii_alphabetic() && c != '@').unwrap_or(name.len())]
 }
 
 /// An occurrence or a load: its key and kind, and the line from the `\` of
@@ -919,7 +934,7 @@ pub fn scanned_arguments(analysis: &Analysis) -> &[Scanned] {
 fn sources(analysis: &Analysis) -> &Sources {
     analysis.role_sources.get_or_init(|| {
         let (typed, values, scanned) = typed(analysis);
-        Sources { typed, values, scanned, calls: Default::default() }
+        Sources { typed, values, scanned, ..Default::default() }
     })
 }
 
@@ -938,7 +953,7 @@ fn calls(analysis: &Analysis) -> Calls {
         analysis.facts.loads.iter().map(|l| (l.call.unwrap_or(l.span), None, l.name.as_str(), RoleKind::Load(l.kind)));
     let mut texts: Vec<(String, Vec<usize>)> = Vec::new();
     let mut known: crate::fixed::HashMap<crate::engine::tex::FileId, Option<usize>> = Default::default();
-    let calls = occurrences
+    let calls: Vec<Call> = occurrences
         .chain(colors)
         .chain(loads)
         .filter_map(|(at, own, key, kind)| {
@@ -960,33 +975,46 @@ fn calls(analysis: &Analysis) -> Calls {
             (!lines.is_empty()).then(|| Call { lines, key: key.to_string(), kind })
         })
         .collect();
-    Calls { texts: texts.into_iter().map(|(text, _)| text).collect(), calls }
+    let mut named: crate::fixed::HashMap<String, Vec<usize>> = Default::default();
+    for (i, call) in calls.iter().enumerate() {
+        for (text, line) in &call.lines {
+            let at = named.entry(name_run(&texts[*text].0[line.start + 1..line.end]).to_string()).or_default();
+            if at.last() != Some(&i) {
+                at.push(i);
+            }
+        }
+    }
+    Calls { texts: texts.into_iter().map(|(text, _)| text).collect(), calls, named }
 }
 
 /// The roles the run saw `cmd`'s calls take: each occurrence or load made
 /// by a call of `cmd`, at the braced argument that held its key.
-fn evidence(analysis: &Analysis, cmd: &str) -> Vec<Role> {
-    let Calls { texts, calls } = sources(analysis).calls.get_or_init(|| calls(analysis));
-    calls
-        .iter()
-        .filter_map(|Call { lines, key, kind }| {
-            let held = lines.iter().find_map(|(text, line)| {
-                call_arguments(&texts[*text][line.clone()], cmd)?.iter().enumerate().find_map(|(i, held)| {
-                    if let Some(prefix) = key.strip_suffix(held.as_str()).filter(|_| !held.is_empty()) {
-                        return Some((i, prefix.to_string(), String::new()));
-                    }
-                    // A load per item of a list (`\usetikzlibrary{calc,arrows}`), its
-                    // name the item between a fixed prefix and suffix; the default `.tex` of `\input` is none.
-                    let item = held.split(',').map(str::trim).filter(|t| !t.is_empty()).find(|t| key.contains(*t))?;
-                    let (prefix, suffix) = key.rsplit_once(item)?;
-                    (matches!(kind, RoleKind::Load(_)) && !(prefix.is_empty() && matches!(suffix, "" | ".tex")))
-                        .then(|| (i, prefix.to_string(), suffix.to_string()))
-                })
-            });
-            let (arg, prefix, suffix) = held?;
-            Some(Role { arg, kind: *kind, prefix, suffix })
+fn evidence(analysis: &Analysis, sources: &Sources, cmd: &str) -> Vec<Role> {
+    let calls = sources.calls.get_or_init(|| calls(analysis));
+    let named = calls.named.get(name_run(cmd)).into_iter().flatten();
+    named.filter_map(|&i| held_role(&calls.texts, &calls.calls[i], cmd)).collect()
+}
+
+/// The role of the argument that held the key of `call`, if that is a call of `cmd`.
+fn held_role(texts: &[String], Call { lines, key, kind }: &Call, cmd: &str) -> Option<Role> {
+    let (arg, prefix, suffix) = lines.iter().find_map(|(text, line)| {
+        call_arguments(&texts[*text][line.clone()], cmd)?.iter().enumerate().find_map(|(i, held)| {
+            if let Some(prefix) = key.strip_suffix(held.as_str()).filter(|_| !held.is_empty()) {
+                return Some((i, prefix.to_string(), String::new()));
+            }
+            // TeX adds the `.tex` of `\input` itself (tex.web § 530): the argument is the whole name
+            if matches!(kind, RoleKind::Load(_)) && key.strip_suffix(".tex") == Some(held.as_str()) {
+                return Some((i, String::new(), String::new()));
+            }
+            // A load per item of a list (`\usetikzlibrary{calc,arrows}`), its
+            // name the item between a fixed prefix and suffix.
+            let item = held.split(',').map(str::trim).filter(|t| !t.is_empty()).find(|t| key.contains(*t))?;
+            let (prefix, suffix) = key.rsplit_once(item)?;
+            (matches!(kind, RoleKind::Load(_)) && !(prefix.is_empty() && matches!(suffix, "" | ".tex")))
+                .then(|| (i, prefix.to_string(), suffix.to_string()))
         })
-        .collect()
+    })?;
+    Some(Role { arg, kind: *kind, prefix, suffix })
 }
 
 /// The braced arguments of a call of `cmd` that `line` starts with; `None`
@@ -1020,19 +1048,18 @@ pub fn braced_groups(text: &str) -> Vec<String> {
 }
 
 /// The body of the project's own definition of `cmd`, if it has one.
-fn project_body(analysis: &Analysis, cmd: &str) -> Option<std::rc::Rc<[Token]>> {
-    analysis
-        .facts
-        .defs
-        .iter()
-        .rev()
-        .filter(|d| analysis.interner.name(d.name) == cmd && analysis.project_file(d.span.file))
-        .find_map(|d| d.mac.as_ref().map(|m| m.replacement_text.rc()))
+fn project_body(analysis: &Analysis, sources: &Sources, cmd: &str) -> Option<std::rc::Rc<[Token]>> {
+    let bodies = sources.bodies.get_or_init(|| {
+        let defs = analysis.facts.defs.iter().enumerate();
+        defs.filter(|(_, d)| d.mac.is_some() && analysis.project_file(d.span.file)).map(|(i, d)| (d.name, i)).collect()
+    });
+    let at = bodies.get(&analysis.interner.lookup(cmd)?)?;
+    Some(analysis.facts.defs[*at].mac.as_ref()?.replacement_text.rc())
 }
 
 /// The roles a body gives its parameters: `#i` in a braced argument of a
 /// command with a role there, after literal characters or not.
-fn flow(analysis: &Analysis, typed: &Typed, body: &[Token], depth: usize) -> Vec<Role> {
+fn flow(analysis: &Analysis, sources: &Sources, body: &[Token], depth: usize) -> Vec<Role> {
     let mut out = Vec::new();
     for (at, t) in body.iter().enumerate() {
         let Tok::Cs(sym) = t.tok else { continue };
@@ -1041,7 +1068,7 @@ fn flow(analysis: &Analysis, typed: &Typed, body: &[Token], depth: usize) -> Vec
         if groups.iter().all(|g| param_after(analysis, g).is_none()) {
             continue;
         }
-        let known = roles_at(analysis, typed, callee, depth + 1);
+        let known = roles_at(analysis, sources, callee, depth + 1);
         for (j, group) in groups.iter().enumerate() {
             let Some((i, prefix)) = param_after(analysis, group) else { continue };
             // A type is the whole argument's, not of what follows a prefix.
@@ -1263,7 +1290,8 @@ impl Bodies<'_> {
     /// `\usepackage` be `\RequirePackage` for the preamble alone.
     fn all(&self, sym: Sym) -> Vec<Rc<MacroDef>> {
         let mut out: Vec<Rc<MacroDef>> = Vec::new();
-        let made = self.0.facts.defs.iter().filter(|d| d.name == sym).filter_map(|d| d.mac.clone());
+        let defs = self.0.defs_of(sym);
+        let made = defs.iter().filter_map(|&i| self.0.facts.defs[i].mac.clone());
         for m in self.get(sym).into_iter().chain(made) {
             if !out.iter().any(|o| Rc::ptr_eq(o, &m)) {
                 out.push(m);
@@ -1448,4 +1476,48 @@ fn call_args<'a>(bodies: &Bodies<'_>, toks: &[&'a Token], callee: &MacroDef, n: 
         }
     }
     (out, i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intuition: what a command's arguments are is found by its name, not by a look through the whole run: a
+    /// completion list asks it of 300 names, each several times. Bug pinned: each asked name read every definition,
+    /// every typed token and every call of the run. The look by name says what the look through all says, for each name
+    /// the run knows, names with characters that are no letters too.
+    #[test]
+    fn a_name_finds_what_a_look_through_the_run_finds() {
+        let dir = std::env::temp_dir().join(format!("satex-roles-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["one.tex", "two.tex"] {
+            std::fs::write(dir.join(file), "\\relax\n").unwrap();
+        }
+        let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\_=11 \\def\\take#1{\\input{#1}}\\def\\take_two#1#2{\\count1=#2 \\input{#1}}\\def\\taker#1{#1}\n\
+            \\take{one}\n\\take_two{two}{12}\n\\input{one}\n\\taker{x}\n\\def\\taker#1{\\take{#1}}\n\\taker{two}\n";
+        let mut cfg = crate::project::config::Config::default();
+        (cfg.load.format, cfg.record_arguments) = (false, true);
+        let main = dir.join("main.tex");
+        let analysis = crate::analysis::machine::Machine::analyze(source, Some(&main), &cfg);
+        let sources = sources(&analysis);
+        let seen = sources.calls.get_or_init(|| calls(&analysis));
+        let (mut found, mut looked) = (0, 0);
+        for i in 0..analysis.interner.len() as u32 {
+            let name = analysis.interner.name(crate::engine::tex::Sym(i));
+            let through: Vec<Role> = seen.calls.iter().filter_map(|c| held_role(&seen.texts, c, name)).collect();
+            assert_eq!(evidence(&analysis, sources, name), through, "\\{name}");
+            let mut defs = analysis.facts.defs.iter().rev();
+            let body = defs.find(|d| {
+                analysis.interner.name(d.name) == name && analysis.project_file(d.span.file) && d.mac.is_some()
+            });
+            let body = body.and_then(|d| Some(d.mac.as_ref()?.replacement_text.rc()));
+            assert_eq!(format!("{:?}", project_body(&analysis, sources, name)), format!("{body:?}"), "\\{name}");
+            found += through.len();
+            looked += seen.named.get(name_run(name)).map_or(0, Vec::len);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found >= 3, "the calls are seen: {found}");
+        assert!(looked <= 2 * found, "{looked} calls looked at for {found}");
+        assert!(roles(&analysis, "taker").iter().any(|r| r.arg == 0 && matches!(r.kind, RoleKind::Load(_))));
+    }
 }

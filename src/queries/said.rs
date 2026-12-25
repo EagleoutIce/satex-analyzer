@@ -76,8 +76,7 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     let index = crate::plugins::docs::index(&analysis.settings.docs);
     let look = |file: &Path| if wait { index.lookup_now(file, name) } else { index.lookup(file, name) };
     let run = crate::util::progress::built(&analysis.said, || Run::of(analysis));
-    let mut defs: Vec<&Definition> =
-        run.defs.get(&sym).into_iter().flatten().map(|&i| &analysis.facts.defs[i]).collect();
+    let mut defs: Vec<&Definition> = analysis.defs_of(sym).iter().map(|&i| &analysis.facts.defs[i]).collect();
     defs.sort_by_key(|d| (d.tag == "alias", d.node));
     // the document's own definition is not what a manual says of its namesake
     let own = defs.iter().filter(|d| d.tag != "alias" && analysis.project_file(d.span.file)).any(|d| {
@@ -241,8 +240,6 @@ fn copied(analysis: &Analysis, defs: &[&Definition], seen: &HashSet<String>) -> 
 /// What [`said`] reads of a run, built once.
 #[derive(Clone, Default)]
 pub struct Run {
-    /// Each name's definitions, by index into the run's.
-    defs: crate::fixed::HashMap<crate::engine::tex::Sym, Vec<usize>>,
     /// One file per directory the run read from: a manual lookup reads the package of the directory.
     loaded: Vec<PathBuf>,
     /// The files read for their comments, each once.
@@ -252,9 +249,6 @@ pub struct Run {
 impl Run {
     fn of(analysis: &Analysis) -> Run {
         let mut run = Run::default();
-        for (i, d) in analysis.facts.defs.iter().enumerate() {
-            run.defs.entry(d.name).or_default().push(i);
-        }
         let mut dirs = HashSet::new();
         run.loaded = (analysis.files.iter().map(|f| PathBuf::from(&f.path)))
             .filter(|p| p.parent().is_some_and(|d| dirs.insert(d.to_path_buf())))

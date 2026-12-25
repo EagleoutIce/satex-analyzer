@@ -2164,21 +2164,26 @@ fn environment_items(
     };
     let tiers = &analysis.settings.conventions.completion.tiers;
     // how often the document begins it (the one being typed aside), and whether the document defines it
+    let mut begun: crate::fixed::HashMap<&str, u32> = Default::default();
+    for o in &analysis.facts.occurrences {
+        if o.kind == crate::engine::builtins::OccKind::BeginEnvironment && o.span.line != pos.line {
+            *begun.entry(&*o.key).or_default() += 1;
+        }
+    }
+    let own: crate::fixed::HashSet<_> =
+        analysis.facts.defs.iter().filter(|d| analysis.project_file(d.span.file)).map(|d| d.name).collect();
     let uses = |env: &str| {
-        let begun = analysis.facts.occurrences.iter().filter(|o| {
-            o.kind == crate::engine::builtins::OccKind::BeginEnvironment && o.key == env && o.span.line != pos.line
-        });
-        let sym = analysis.interner.lookup(env);
-        let own = analysis.facts.defs.iter().any(|d| Some(d.name) == sym && analysis.project_file(d.span.file));
-        (begun.count() as u32, own)
+        let own = analysis.interner.lookup(env).is_some_and(|s| own.contains(&s));
+        (begun.get(env).copied().unwrap_or(0), own)
     };
+    let ranks = Ranks::of(analysis);
     for (env, items) in environments(analysis, pos) {
         if !snippet && open.contains(&env) {
             continue;
         }
         let mut it = item(env.clone(), CompletionItemKind::MODULE, None, 100);
         let (count, own) = uses(&env);
-        let prior = prior(analysis, if own { tiers.document } else { tiers.package }, count, &env);
+        let prior = ranks.prior(if own { tiers.document } else { tiers.package }, count, &env);
         it.sort_text = Some(format!("{prior}{env}"));
         it.data = Some(serde_json::json!({ "prior": prior }));
         if snippet && fresh {
@@ -3009,8 +3014,9 @@ pub(super) use crate::engine::tex::uncommented;
 /// only later, each with whether its code reaches `\item` (a list).
 pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)> {
     let later = |sym| {
-        let defs: Vec<_> = analysis.facts.defs.iter().filter(|d| d.name == sym).collect();
-        !defs.is_empty() && !defs.iter().any(|d| analysis.visible_in(d.span, analysis.main_file, pos.line, pos.col))
+        let (defs, places) = (&analysis.facts.defs, analysis.defs_of(sym));
+        let seen = |&i: &usize| analysis.visible_in(defs[i].span, analysis.main_file, pos.line, pos.col);
+        !places.is_empty() && !places.iter().any(seen)
     };
     // A list environment is made with `\list`, whose items are `\item`s.
     let list = analysis.interner.lookup("list");
@@ -3159,12 +3165,26 @@ fn written_by(analysis: &Analysis, record: &crate::queries::query::Record) -> Op
     Some(format!("from {name}, from the second run on"))
 }
 
-/// What ranks a command or an environment whatever is typed: its tier, the document's uses, then the seed of common
-/// ones.
-fn prior(analysis: &Analysis, tier: u8, count: u32, name: &str) -> String {
-    let common = &analysis.settings.conventions.completion.common;
-    let seed = common.iter().position(|c| c == name).unwrap_or(common.len());
-    format!("{tier}{:06}{seed:04}", 999_999u32.saturating_sub(count))
+/// The place of each common name ([`crate::project::config`]'s `completion.common`), looked up once a list.
+struct Ranks<'a>(crate::fixed::HashMap<&'a str, usize>);
+
+/// How well a name fits, best first: math where math is typed, a start of what is typed, one in its case, then its
+/// `sortText`.
+type Ranked = (bool, bool, bool, String);
+
+impl<'a> Ranks<'a> {
+    fn of(analysis: &'a Analysis) -> Self {
+        let common = &analysis.settings.conventions.completion.common;
+        // the first of a name given twice
+        Ranks(common.iter().enumerate().rev().map(|(i, c)| (c.as_str(), i)).collect())
+    }
+
+    /// What ranks a command or an environment whatever is typed: its tier, the document's uses, then the seed of
+    /// common ones.
+    fn prior(&self, tier: u8, count: u32, name: &str) -> String {
+        let seed = self.0.get(name).copied().unwrap_or(self.0.len());
+        format!("{tier}{:06}{seed:04}", 999_999u32.saturating_sub(count))
+    }
 }
 
 /// Each carries a snippet for its mandatory arguments.
@@ -3181,46 +3201,34 @@ fn command_items(
 ) -> (Vec<CompletionItem>, bool) {
     let signature = signature_items(analysis, typed);
     let (cased, typed) = (typed, typed.to_lowercase());
-    let mut used: crate::fixed::HashMap<crate::engine::tex::Sym, u32> = crate::fixed::HashMap::default();
-    let mut document: crate::fixed::HashMap<crate::engine::tex::FileId, bool> = crate::fixed::HashMap::default();
-    for e in &analysis.facts.expansions {
-        let own = *document.entry(e.span.file).or_insert_with(|| analysis.project_file(e.span.file));
-        // the name being typed is no use: a half-typed `\t` would beat `\textbf`
-        let typing = (e.span.file, e.span.line) == (file, pos.line)
-            && (1..=analysis.interner.name(e.name).chars().count() as u32 + 1)
-                .contains(&pos.col.wrapping_sub(e.span.col));
-        if own && e.within.is_none() && !typing {
-            *used.entry(e.name).or_default() += 1;
-        }
-    }
     // a name with `@` only where `@` is a letter (`\makeatletter`, a package)
     let letters = analysis.facts.letters_at(file, pos.line, pos.col);
     let tiers = &analysis.settings.conventions.completion.tiers;
     let typeable =
         |label: &str| label.chars().count() < 2 || label.chars().all(|c| c.is_alphabetic() || letters.contains(&c));
-    let rows = {
-        let named = |name: &str| crate::engine::tex::bare_name(name).to_lowercase().contains(&typed);
-        query::scope_named(analysis, Some((file, pos.line, pos.col)), true, named)
-    };
+    let at = (file, pos.line, pos.col);
+    let rows = query::scope_unsorted(analysis, Some(at), true, |name| name.contains(&typed));
     // `\X` with a defined `\endX` is environment X's own code, run by `\begin{X}`
     // (latex.ltx `\begin`): typed as a command it is the kernel's internals.
-    let macros: crate::fixed::HashSet<String> = (rows.iter().map(|r| r.lean()))
+    let macros: crate::fixed::HashSet<&str> = (rows.iter().map(|r| r.lean()))
         .filter(|r| r.get("tag").and_then(Json::as_str) != Some("primitive"))
-        .filter_map(|r| Some(crate::engine::tex::bare_name(r.get("name")?.as_str()?).to_string()))
+        .filter_map(|r| Some(crate::engine::tex::bare_name(r.get("name")?.as_str()?)))
         .collect();
-    let mut items: Vec<(CompletionItem, &query::ScopeRow)> = rows
+    let ranks = Ranks::of(analysis);
+    // ranked first: a letter fits thousands of names, and a list shows few
+    let mut ranked: Vec<(Ranked, &query::ScopeRow)> = rows
         .into_iter()
         .filter_map(|row| {
             crate::util::progress::pause();
             let record = row.lean();
-            let name = record.get("name")?.as_str()?.to_string();
-            let label = crate::engine::tex::bare_name(&name).to_string();
-            if !label.to_lowercase().contains(&typed) || !typeable(&label) {
+            let label = crate::engine::tex::bare_name(record.get("name")?.as_str()?);
+            let lower = label.to_lowercase();
+            if !lower.contains(&typed) || !typeable(label) {
                 return None;
             }
             let tag = record.get("tag").and_then(Json::as_str).unwrap_or("");
-            let internal = analysis.settings.conventions.is_internal(crate::engine::tex::bare_name(&label))
-                || (matches!(tag, "macro" | "alias") && macros.contains(&format!("end{label}")));
+            let internal = analysis.settings.conventions.is_internal(crate::engine::tex::bare_name(label))
+                || (matches!(tag, "macro" | "alias") && macros.contains(&*format!("end{label}")));
             if label.is_empty() || (internal && !matches!(tag, "macro" | "primitive" | "environment" | "alias")) {
                 return None;
             }
@@ -3231,57 +3239,63 @@ fn command_items(
                 _ if tag == "primitive" || !label.chars().any(char::is_alphabetic) => tiers.primitive,
                 _ => tiers.package,
             };
-            let count = analysis.interner.lookup(&label).and_then(|s| used.get(&s)).copied().unwrap_or(0);
-            let prior = prior(analysis, tier, count, &label);
-            // The argument is a name to pick: the editor asks again inside
-            // the braces, and an environment brings its `\end`.
-            let pick = analysis.settings.conventions.completion.pick.contains(&label);
-            // what the run knows its call reads; the shown ones say it whole below
-            let args = record.get("args").and_then(Json::as_str);
-            let insert_text = match pick {
-                true => picked(&label),
-                false => letters_snippet(&label, args.unwrap_or_default()),
-            };
-            let format = match insert_text == label {
-                true => InsertTextFormat::PLAIN_TEXT,
-                false => InsertTextFormat::SNIPPET,
-            };
-            let is_math = record.get("math").and_then(Json::as_bool).unwrap_or(false);
+            let count = analysis.interner.lookup(label).map_or(0, |sym| query::uses_beside(analysis, sym, at));
             // in math, math commands first: `!` sorts before the tiers' digits
+            let is_math = record.get("math").and_then(Json::as_bool).unwrap_or(false);
+            let prior = ranks.prior(tier, count, label);
             let lead = if math && is_math { "!" } else { "" };
-            let it = CompletionItem {
-                sort_text: Some(format!("{lead}{prior}{label}")),
-                label: label.clone(),
-                kind: Some(if tag == "primitive" { CompletionItemKind::KEYWORD } else { CompletionItemKind::FUNCTION }),
-                detail: Some(package.to_string()),
-                insert_text: Some(insert_text),
-                insert_text_format: Some(format),
-                command: pick.then(|| lsp_types::Command {
-                    title: "pick".into(),
-                    command: "editor.action.triggerSuggest".into(),
-                    arguments: None,
-                }),
-                data: Some(serde_json::json!({ "math": is_math, "args": args, "prior": prior })),
-                ..Default::default()
-            };
-            Some((it, row))
+            // A name that starts with what is typed before one that only holds it, in math a math one first,
+            // then the case typed (`\\Blind`: `Blinddocument` before `blinddocument`).
+            let sort_text = format!("{lead}{prior}{label}");
+            Some(((lead.is_empty(), !lower.starts_with(&typed), !label.starts_with(cased), sort_text), row))
         })
         .collect();
-    // A name that starts with what is typed before one that only holds it, in math a math one first,
-    // then the case typed (`\\Blind`: `Blinddocument` before `blinddocument`).
-    items.sort_by_cached_key(|(i, _)| {
-        let first = math && i.sort_text.as_deref().is_some_and(|s| s.starts_with('!'));
-        (!first, !i.label.to_lowercase().starts_with(&typed), !i.label.starts_with(cased), i.sort_text.clone())
-    });
     let shown = analysis.settings.conventions.completion.shown;
-    let more = items.len() > shown;
-    items.truncate(shown);
+    let more = ranked.len() > shown;
+    ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
+    ranked.truncate(shown);
+    let items = ranked.into_iter().filter_map(|((.., sort_text), row)| {
+        let record = row.lean();
+        let label = crate::engine::tex::bare_name(record.get("name")?.as_str()?).to_string();
+        let is_math = record.get("math").and_then(Json::as_bool).unwrap_or(false);
+        // The argument is a name to pick: the editor asks again inside
+        // the braces, and an environment brings its `\end`.
+        let pick = analysis.settings.conventions.completion.pick.contains(&label);
+        // what the run knows its call reads; the shown ones say it whole below
+        let args = record.get("args").and_then(Json::as_str);
+        let insert_text = match pick {
+            true => picked(&label),
+            false => letters_snippet(&label, args.unwrap_or_default()),
+        };
+        let format = match insert_text == label {
+            true => InsertTextFormat::PLAIN_TEXT,
+            false => InsertTextFormat::SNIPPET,
+        };
+        let prior = sort_text.trim_start_matches('!').strip_suffix(&label);
+        let primitive = record.get("tag").and_then(Json::as_str) == Some("primitive");
+        let it = CompletionItem {
+            kind: Some(if primitive { CompletionItemKind::KEYWORD } else { CompletionItemKind::FUNCTION }),
+            detail: Some(record.get("package").and_then(Json::as_str).unwrap_or("").to_string()),
+            insert_text: Some(insert_text),
+            insert_text_format: Some(format),
+            command: pick.then(|| lsp_types::Command {
+                title: "pick".into(),
+                command: "editor.action.triggerSuggest".into(),
+                arguments: None,
+            }),
+            data: Some(serde_json::json!({ "math": is_math, "args": args, "prior": prior })),
+            sort_text: Some(sort_text),
+            label,
+            ..Default::default()
+        };
+        Some((it, row))
+    });
     let probes = analysis.settings.conventions.completion.signatures;
     // The usage line of the shown ones, its arguments named, else the bare shape: only these get a full row, the best
     // first. Once the answer is due the rest stay as the run has them, and the list says so.
     let mut left = false;
-    let mut out: Vec<CompletionItem> = Vec::with_capacity(items.len());
-    for (i, (mut item, row)) in items.into_iter().enumerate() {
+    let mut out: Vec<CompletionItem> = Vec::new();
+    for (i, (mut item, row)) in items.enumerate() {
         crate::util::progress::pause();
         left = left || crate::util::progress::late();
         if left {
@@ -3315,7 +3329,9 @@ fn command_items(
         };
         // the row was made before this: `known` where letters do not say it all
         if let Some(data) = item.data.as_mut() {
-            data["args"] = serde_json::json!(query::arg_letters(analysis, sym, mac));
+            // `read` is what the run knows where nothing was probed
+            let letters = if i < probes { query::arg_letters(analysis, sym, mac) } else { query::letters_of(&read) };
+            data["args"] = serde_json::json!(letters);
             data["known"] = serde_json::json!(true);
         }
         if item.command.is_none() {
@@ -3360,10 +3376,14 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     let cfg = &analysis.settings.conventions.completion;
     let (cased, typed) = (typed, typed.to_lowercase());
     // an environment's name may end in a star (`align*`)
-    let word = |n: &str| if env { n.trim_end_matches('*').to_string() } else { n.to_string() };
+    let word = |n: &str| if env { n.trim_end_matches('*').len() } else { n.len() };
+    // of ASCII letters alone, asked of every name of the installation
+    let holds = |n: &str| {
+        typed.is_empty() || n.as_bytes().windows(typed.len()).any(|at| at.eq_ignore_ascii_case(typed.as_bytes()))
+    };
     let spelled = |n: &str| {
-        let w = word(n);
-        !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()) && n.to_lowercase().contains(&typed)
+        let w = &n.as_bytes()[..word(n)];
+        !w.is_empty() && w.iter().all(u8::is_ascii_alphabetic) && holds(n)
     };
     let undefined = |n: &str| {
         analysis
@@ -3385,10 +3405,11 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
     let sources = crate::linter::fix::Sources::default();
     sources.open(path, doc.body());
     let brought = crate::linter::shared::brought(analysis, &sources, |n| spelled(n) && undefined(n), env);
+    let ranks = Ranks::of(analysis);
     let mut out: Vec<CompletionItem> = Vec::new();
     for Brought { name, package, args } in &brought {
         let mut it = made(name, package, args.clone(), format!("({package})"));
-        let prior = prior(analysis, cfg.tiers.package, 0, name);
+        let prior = ranks.prior(cfg.tiers.package, 0, name);
         it.sort_text = Some(format!("{prior}{name}"));
         it.data.as_mut().expect("set above")["prior"] = serde_json::json!(prior);
         out.push(it);
@@ -3425,7 +3446,7 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
         // `\\textcolonmonetary`)
         it.sort_text = Some(match cfg.common.contains(&name) && !env {
             true => {
-                let prior = prior(analysis, cfg.tiers.package, 0, &name);
+                let prior = ranks.prior(cfg.tiers.package, 0, &name);
                 it.data.as_mut().expect("set above")["prior"] = serde_json::json!(prior);
                 format!("{prior}{name}")
             }
@@ -3455,9 +3476,10 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
 pub fn names_offered(analysis: &Analysis, unread: Option<(&str, &str)>, common: bool) -> Vec<Record> {
     use crate::linter::shared;
     let cfg = &analysis.settings.conventions.completion;
+    let ranks = Ranks::of(analysis);
     let ranked = |name: &str, tier: u8, row: &mut Record| {
-        if cfg.common.iter().any(|c| c == name) {
-            row.insert("prior".into(), serde_json::json!(prior(analysis, tier, 0, name)));
+        if ranks.0.contains_key(name) {
+            row.insert("prior".into(), serde_json::json!(ranks.prior(tier, 0, name)));
         }
     };
     // an index still being built is not waited for
