@@ -6,7 +6,9 @@
 //! a fixpoint and is widened after `widen_after` passes.
 
 use super::*;
+use crate::engine::builtins::CodeTable;
 use crate::engine::env::{Fork, PathEnv, Reach};
+use crate::engine::exec::codes::shifted_char;
 use crate::engine::scan::printed_number;
 use crate::engine::value::{Num, Value};
 
@@ -3504,6 +3506,37 @@ impl Machine<'_> {
         })?;
         let may = self.env.slot(sym)?.may.as_ref()?;
         Some(may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc())).collect())
+    }
+
+    /// [`Machine::case_shifted`] of text that is not known: each text it may be, or its class.
+    pub(crate) fn unknown_shifted(&mut self, table: CodeTable, t: Token) -> Token {
+        use crate::engine::tex::{UNKNOWN_ANY, UNKNOWN_LETTER};
+        const NUMBER: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::SPACE.0);
+        const PLAIN: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::OTHER.0);
+        let (class, one, len, cs) = match (t.tok, self.one_of_nested(t)) {
+            (_, Nested::Open(open)) => {
+                let each = |m: &mut Self, x: &Rc<[Token]>| x.iter().map(|x| m.case_shifted(table, *x)).collect();
+                let texts = open.texts.iter().map(|x| each(self, x)).collect();
+                return self.one_of(texts, t.span);
+            }
+            (_, Nested::Again | Nested::Deep) => (TextClass::ANY, false, None, Vec::new()),
+            (Tok::Chr(_, Catcode::Other), _) => (TextClass::of(t.tok), true, Some(1), Vec::new()),
+            (Tok::Chr(_, cat), _) => {
+                let any = if cat == Catcode::Letter { UNKNOWN_LETTER } else { UNKNOWN_ANY };
+                return Token::new(Tok::Chr(any, cat), t.span);
+            }
+            _ => match self.typed_shape(t) {
+                Some((class, one, cs)) => (class, one, self.text_len(t), cs),
+                None => return t,
+            },
+        };
+        let stays = |c| self.char_code_known(table, c).is_some_and(|code| shifted_char(c, code) == c);
+        // A number whose characters all stay is the same text. Other text is any of its categories, no longer itself.
+        if NUMBER.contains(class) && "0123456789+-., ".chars().all(stays) {
+            return t;
+        }
+        let kept = class.0 & !TextClass::HEX.0 | if class.meets(PLAIN) { PLAIN.0 } else { 0 };
+        self.unknown_text(Unk::Class(TextClass(kept), one, len, &cs), t.span)
     }
 
     /// [`Machine::one_of_members`] for a walk that goes into the texts. A text may hold its own token (a repetition,

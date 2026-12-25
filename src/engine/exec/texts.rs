@@ -789,7 +789,7 @@ impl Machine<'_> {
         let job = crate::engine::source::recode(&self.job_name()).into_owned();
         // LuaTeX puts no quotes around a name with spaces, but `lualatex.ini` has a callback that does.
         let plugins = &self.out.plugins;
-        let latex = self.cfg.load.format && plugins.kernel == crate::plugins::Kernel::Latex;
+        let latex = self.cfg.load.format && plugins.kernel == crate::engine::Kernel::Latex;
         let quotes = !plugins.engine.has_luatex() || latex;
         if job.contains(' ') && quotes { format!("\"{job}\"") } else { job }
     }

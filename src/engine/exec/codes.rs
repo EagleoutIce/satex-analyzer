@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::tex::{UNKNOWN_ANY, char_of};
 
 /// tex.web § 1288: the character `c` of case code `code` shifts to: itself for 0.
-fn shifted_char(c: char, code: i64) -> char {
+pub(crate) fn shifted_char(c: char, code: i64) -> char {
     char_of(code).filter(|s| *s != '\0').unwrap_or(c)
 }
 
@@ -192,7 +192,7 @@ impl Machine<'_> {
 
     /// `t` as [`Machine::case_shift`] leaves it: of a token that stands for several texts, each text; unknown text
     /// becomes text of the class its characters may shift to.
-    fn case_shifted(&mut self, table: CodeTable, t: Token) -> Token {
+    pub(crate) fn case_shifted(&mut self, table: CodeTable, t: Token) -> Token {
         let (c, cat) = match t.tok {
             Tok::Chr(c, cat) if !crate::engine::tex::is_unknown_char(c) => (c, cat),
             Tok::Cs(sym) if !self.out.interner.own(sym) => return t,
@@ -225,37 +225,6 @@ impl Machine<'_> {
                 self.one_of(texts, t.span)
             }
         }
-    }
-
-    fn unknown_shifted(&mut self, table: CodeTable, t: Token) -> Token {
-        use crate::analysis::machine::explore::Nested;
-        use crate::engine::tex::UNKNOWN_LETTER;
-        const NUMBER: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::SPACE.0);
-        const PLAIN: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::OTHER.0);
-        let (class, one, len, cs) = match (t.tok, self.one_of_nested(t)) {
-            (_, Nested::Open(open)) => {
-                let each = |m: &mut Self, x: &Rc<[Token]>| x.iter().map(|x| m.case_shifted(table, *x)).collect();
-                let texts = open.texts.iter().map(|x| each(self, x)).collect();
-                return self.one_of(texts, t.span);
-            }
-            (_, Nested::Again | Nested::Deep) => (TextClass::ANY, false, None, Vec::new()),
-            (Tok::Chr(_, Catcode::Other), _) => (TextClass::of(t.tok), true, Some(1), Vec::new()),
-            (Tok::Chr(_, cat), _) => {
-                let any = if cat == Catcode::Letter { UNKNOWN_LETTER } else { UNKNOWN_ANY };
-                return Token::new(Tok::Chr(any, cat), t.span);
-            }
-            _ => match self.typed_shape(t) {
-                Some((class, one, cs)) => (class, one, self.text_len(t), cs),
-                None => return t,
-            },
-        };
-        let stays = |c| self.char_code_known(table, c).is_some_and(|code| shifted_char(c, code) == c);
-        // A number whose characters all stay is the same text. Other text is any of its categories, no longer itself.
-        if NUMBER.contains(class) && "0123456789+-., ".chars().all(stays) {
-            return t;
-        }
-        let kept = class.0 & !TextClass::HEX.0 | if class.meets(PLAIN) { PLAIN.0 } else { 0 };
-        self.unknown_text(Unk::Class(TextClass(kept), one, len, &cs), t.span)
     }
 
     pub(super) fn assign_catcode(&mut self, span: Span) {

@@ -855,7 +855,7 @@ impl Machine<'_> {
         }
         let font = self.current_font();
         // tex.web § 1036: `\nullfont` lacks every character. Without a format it is current until one is chosen.
-        if font == Some(0) && self.out.plugins.kernel == crate::plugins::Kernel::None {
+        if font == Some(0) && self.out.plugins.kernel == crate::engine::Kernel::None {
             return self.missing_char(c);
         }
         let unknown = char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char);

@@ -9,6 +9,7 @@
 //! table is not followed: the `lua-output` or `lua-function` gap of the run stands for it.
 
 use super::{block_end, is_name, lex};
+use crate::analysis::machine::{LuaKey as Key, LuaSet as Set};
 use crate::engine::builtins::CodeTable;
 use crate::engine::tex::RegKind;
 use crate::fixed::{HashMap, HashSet};
@@ -102,22 +103,6 @@ pub(super) struct Source {
     uses: HashMap<String, Vec<usize>>,
     /// The writes, by where they stand.
     writes: Vec<(usize, Target)>,
-}
-
-/// The register `tex.count[key]` names: `None` where the text does not tell.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Key {
-    Name(String),
-    Number(i64),
-}
-
-/// What Lua sets through `tex`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Set {
-    Register(RegKind, Option<Key>),
-    Parameter(String),
-    /// A code table, `None` for the catcodes.
-    Codes(Option<CodeTable>),
 }
 
 /// What the code reached may do.

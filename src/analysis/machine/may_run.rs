@@ -7,8 +7,23 @@ use crate::engine::builtins::{CodeTable, Cond, Deferred, Prefix, Primitive, Spec
 use crate::engine::env::{Binding, join_slot};
 use crate::engine::tex::{ParamItem, RegKind};
 use crate::engine::value::Value;
-use crate::plugins::lua::{Key, Set};
 use std::borrow::Cow;
+
+/// The register `tex.count[key]` names: `None` where the text does not tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LuaKey {
+    Name(String),
+    Number(i64),
+}
+
+/// What Lua sets through `tex`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LuaSet {
+    Register(RegKind, Option<LuaKey>),
+    Parameter(String),
+    /// A code table, `None` for the catcodes.
+    Codes(Option<CodeTable>),
+}
 
 /// A code table, `None` where not known, and the character and value set there.
 type CodeSet = (Option<CodeTable>, (Option<char>, Option<i64>));
@@ -268,16 +283,16 @@ impl<'a> Machine<'a> {
     }
 
     /// Lua that did not run to its end may have set these: each holds any value of its kind from here on.
-    pub(crate) fn lua_may_have_set(&mut self, sets: &[Set], by: Sym, span: Span) {
+    pub(crate) fn lua_may_have_set(&mut self, sets: &[LuaSet], by: Sym, span: Span) {
         if sets.is_empty() {
             return;
         }
         let mut fx = Effects { left: 1, ..Effects::default() };
         for set in sets {
             match set {
-                Set::Register(kind, None) => fx.register(self, *kind, None),
-                Set::Register(kind, Some(Key::Number(n))) => fx.register(self, *kind, Some(*n)),
-                Set::Register(kind, Some(Key::Name(name))) => {
+                LuaSet::Register(kind, None) => fx.register(self, *kind, None),
+                LuaSet::Register(kind, Some(LuaKey::Number(n))) => fx.register(self, *kind, Some(*n)),
+                LuaSet::Register(kind, Some(LuaKey::Name(name))) => {
                     let sym = self.intern_named(name);
                     match self.env.meaning(sym) {
                         Meaning::Register(k, _) if k == *kind => {
@@ -293,13 +308,13 @@ impl<'a> Machine<'a> {
                         _ => {}
                     }
                 }
-                Set::Parameter(name) => {
+                LuaSet::Parameter(name) => {
                     let sym = self.intern_named(name);
                     if self.env.meaning(sym).prim().is_some_and(Primitive::is_parameter) {
                         fx.params.push((sym, true));
                     }
                 }
-                Set::Codes(table) => fx.codes.push((*table, (None, None))),
+                LuaSet::Codes(table) => fx.codes.push((*table, (None, None))),
             }
         }
         self.join_effects(fx, by, "Lua that did not run to its end", span);

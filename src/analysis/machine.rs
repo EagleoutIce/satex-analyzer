@@ -2389,6 +2389,11 @@ pub(crate) enum LateLua {
     Function(Option<i64>),
 }
 
+/// What runs a [`Whatsit::Lua`]: the Lua interpreter is a layer above, so the shipout names only what it needs of it.
+pub(crate) trait LateRun {
+    fn shipped(&self, m: &mut Machine, by: Sym, span: Span);
+}
+
 /// The whatsits waiting for the next shipout, one list per alternative the joined paths left
 /// (none: nothing waits). A list is persistent: a `\write` appends without copying what saved
 /// states share.
@@ -7717,6 +7722,7 @@ mod install;
 mod interchar;
 mod load;
 mod may_run;
+pub(crate) use may_run::{LuaKey, LuaSet};
 mod mouth;
 mod output;
 mod paths;

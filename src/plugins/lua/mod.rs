@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::analysis::facts::{Load, LoadStatus};
-use crate::analysis::machine::{LateLua, Machine, Unk, Whatsit};
+use crate::analysis::machine::{LateLua, LateRun, Machine, Unk, Whatsit};
 use crate::engine::builtins::{LoadKind, LuaOp, OccKind, Primitive};
 use crate::engine::tex::{Catcode, CatcodeTable, LineState, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::Value;
@@ -43,7 +43,6 @@ impl Lua {
     }
 }
 
-pub(crate) use reach::{Key, Set};
 pub(crate) use run::{UNREAD, in_step};
 
 /// A job's fresh Lua state, as LuaTeX starts one after a format, whose registers it finds.
@@ -480,24 +479,26 @@ fn put_back(m: &mut Machine, mut tokens: Vec<Token>) {
 
 /// A shipout may run this Lua (LuaTeX manual, "\latelua"): on nodes satex does not make, so what it reaches is done as of
 /// a chunk that stopped, over-approximated.
-pub(crate) fn shipped(m: &mut Machine, code: &LateLua, by: Sym, span: Span) {
-    let origin;
-    let code = match code {
-        LateLua::Chunk(code) => run::Code::Chunk(code),
-        LateLua::Function(id) => {
-            origin = id.and_then(|id| run::origin(m, id, false));
-            match &origin {
-                Some(origin) => run::Code::Function(origin),
-                None => return m.note_gap("lua-function", by, span),
+impl LateRun for LateLua {
+    fn shipped(&self, m: &mut Machine, by: Sym, span: Span) {
+        let origin;
+        let code = match self {
+            LateLua::Chunk(code) => run::Code::Chunk(code),
+            LateLua::Function(id) => {
+                origin = id.and_then(|id| run::origin(m, id, false));
+                match &origin {
+                    Some(origin) => run::Code::Function(origin),
+                    None => return m.note_gap("lua-function", by, span),
+                }
             }
+        };
+        let (reached, of) = may_have_run(m, by, &code, span);
+        run::may_have_written(m, &reached.writes);
+        if reached.prints {
+            let slot = m.intern(PRINTED);
+            let text = m.unknown_text(of, span);
+            m.env.set_value(slot, Value::Toks(Rc::from(vec![text])), true);
         }
-    };
-    let (reached, of) = may_have_run(m, by, &code, span);
-    run::may_have_written(m, &reached.writes);
-    if reached.prints {
-        let slot = m.intern(PRINTED);
-        let text = m.unknown_text(of, span);
-        m.env.set_value(slot, Value::Toks(Rc::from(vec![text])), true);
     }
 }
 

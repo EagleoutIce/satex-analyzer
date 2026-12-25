@@ -3156,7 +3156,7 @@ impl Mouth {
                 Some(v * 16 + d.to_digit(16)?)
             })
         };
-        use crate::project::config::Encoding;
+        use crate::text::Encoding;
         let encoding = crate::engine::source::encoding();
         let (mut loc, mut lacks) = (at + 1, 0);
         while cats.cat(cur) == Some(Catcode::Sup)

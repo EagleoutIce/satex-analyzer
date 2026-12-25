@@ -1445,12 +1445,18 @@ fn run_tokens<'c>(
         (on.out.facts.loads.len(), on.out.facts.diagnostics.len(), on.scratch.approximations);
     on.env.watch_reset();
     on.env.watch_begin();
+    // A share of nothing runs nothing: a short run ends before the budget is looked at, and would count as whole.
     // `\RequirePackage{x}` looks ahead for its date: with no token to compare it would never load
-    on.run_line_budget("\\satexfm@run\\relax", steps);
+    if steps > 0 {
+        on.run_line_budget("\\satexfm@run\\relax", steps);
+    }
     let mut touched = on.env.watch_end();
     touched.kept.retain(|(s, _)| *s != call);
     m.out.interner = on.out.interner.clone();
-    let done = done(&on, touched, (loads, gaps, approximations), guessed);
+    let mut done = done(&on, touched, (loads, gaps, approximations), guessed);
+    if steps == 0 {
+        (done.cut, done.how, done.steps) = (true, "unknown", 0);
+    }
     (done, on)
 }
 

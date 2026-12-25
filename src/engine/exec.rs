@@ -808,7 +808,7 @@ pub(crate) fn around_unknown(name: &str) -> Option<(&str, &str)> {
 }
 
 // The methods of this impl, by what they do.
-mod codes;
+pub(crate) mod codes;
 mod commands;
 mod conditionals;
 mod io;

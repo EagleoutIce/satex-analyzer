@@ -189,8 +189,9 @@ fn damaged(k: usize) {
         &rows,
         |row| &row.0,
         |(_, pick, others, fault)| {
-            // no stored run is there to answer in place of what is damaged
-            sound.fill(|n| pick(n) || !stored(n));
+            // no stored run is there to answer in place of what is damaged, its checkpoints neither: a run that resumes
+            // from them opens no kernel
+            sound.fill(|n| pick(n) || !(stored(n) || n.starts_with("checkpoints-")));
             let mut then: BTreeMap<&String, Option<Vec<u8>>> = BTreeMap::new();
             for (name, bytes) in sound.files.iter().filter(|(n, _)| pick(n)) {
                 let how = fault.1(bytes, if name.starts_with("index-") { package } else { index });

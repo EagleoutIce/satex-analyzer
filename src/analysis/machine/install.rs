@@ -53,6 +53,11 @@ impl<'a> Machine<'a> {
             self.env.set_value(sym, crate::engine::value::Value::Int(value), true);
         }
         self.set_engine(crate::engine::scan::MAG_SET, crate::engine::value::Value::Int(0), true);
+        // The page builder's marks, as a page thrown out leaves them (`clear_engine`): else a package keyed on one
+        // is read again only because the class before it threw out an empty page.
+        for mark in ["page.built", "page.rule", "page.wait", "page.mark", "page.inserts"] {
+            self.set_engine(mark, crate::engine::value::Value::Int(0), true);
+        }
         if self.out.plugins.engine.has_luatex() {
             let version = crate::plugins::lua::engine_version(&self.cfg);
             let sym = self.intern("luatexversion");

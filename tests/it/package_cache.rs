@@ -968,7 +968,8 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
         // Kept for both: neither document's state takes the other's place. A file the run wrote itself has no text a
         // cache could be stamped with, so what reads it is read every time.
         for source in [document("", "")].into_iter().chain((name != "asks").then_some(other)) {
-            assert_eq!(served(&run(&dir, &source), "passer"), Some(true), "{name}: kept for both documents");
+            let again = run(&dir, &source);
+            assert_eq!(served(&again, "passer"), Some(true), "{name}: kept for both: {:?}", again.package_caches);
         }
     }
 }
@@ -1549,14 +1550,15 @@ fn a_list_the_package_inspects_before_appending_makes_it_miss() {
 /// `LoadStatus::CaseMismatch { on_disk }`. `unresolved-file` reports the exact name found on disk,
 /// not just "not found". (`\\usepackage` checks existence with `\\IfFileExists`/`\\openin` first, as a
 /// case-sensitive engine does, so it never reaches `\\input`. A bare `\\input` has no such gate.)
+/// The file is a `.tex`: kpathsea adds only that to an `\\input`, so `mismatch` never asks for a `.sty` (pdflatex:
+/// "I can't find file `mismatch'." beside a `mismatch.sty`).
 #[test]
 fn a_case_mismatched_load_reports_the_disk_name_in_the_lint() {
     if !installed() {
         return;
     }
     let dir = project("case-mismatch-lint");
-    std::fs::write(dir.join("Mismatch.sty"), "\\ProvidesPackage{Mismatch}[2020/01/01 v1]\n\\def\\mismatchmacro{}\n")
-        .expect("Mismatch.sty");
+    std::fs::write(dir.join("Mismatch.tex"), "\\def\\mismatchmacro{}\n").expect("Mismatch.tex");
     // `\\input{mismatch}` goes through the kernel's `\\@iinput`, which checks existence like
     // `\\usepackage` does. This host is case-sensitive, so the check fails and `\\input` is never
     // reached. `\\@@input` (kept aside by latex.ltx) is the unconditional form, so it exercises
@@ -1568,7 +1570,7 @@ fn a_case_mismatched_load_reports_the_disk_name_in_the_lint() {
     let LoadStatus::CaseMismatch { on_disk } = load.status else {
         panic!("expected a case-mismatch status, got {:?}", load.status);
     };
-    assert_eq!(analysis.interner.name(on_disk), "Mismatch.sty");
+    assert_eq!(analysis.interner.name(on_disk), "Mismatch.tex");
 
     let findings = satex::linter::lint(&analysis);
     let finding = findings
@@ -1577,11 +1579,11 @@ fn a_case_mismatched_load_reports_the_disk_name_in_the_lint() {
         .expect("an unresolved-file finding");
     assert_eq!(
         finding.get("message").and_then(|m| m.as_str()),
-        Some("exists as `Mismatch.sty` but was asked for as `mismatch`: works here, breaks on case-sensitive systems")
+        Some("exists as `Mismatch.tex` but was asked for as `mismatch`: works here, breaks on case-sensitive systems")
     );
     assert_eq!(
         finding.get("fix").and_then(|m| m.as_str()),
-        Some("rename `Mismatch.sty` to match the requested name `mismatch`")
+        Some("rename `Mismatch.tex` to match the requested name `mismatch`")
     );
 }
 
@@ -1594,8 +1596,7 @@ fn a_case_mismatch_survives_a_package_cache_round_trip() {
         return;
     }
     let dir = project("case-mismatch-cache");
-    std::fs::write(dir.join("Mismatch.sty"), "\\ProvidesPackage{Mismatch}[2020/01/01 v1]\n\\def\\mismatchmacro{}\n")
-        .expect("Mismatch.sty");
+    std::fs::write(dir.join("Mismatch.tex"), "\\def\\mismatchmacro{}\n").expect("Mismatch.tex");
     std::fs::write(
         dir.join("container.sty"),
         "\\ProvidesPackage{container}[2020/01/01 v1]\n\\@@input mismatch \n\\def\\containermacro{}\n",
@@ -1618,7 +1619,7 @@ fn a_case_mismatch_survives_a_package_cache_round_trip() {
         let LoadStatus::CaseMismatch { on_disk } = load.status else {
             panic!("{label}: expected a case-mismatch status, got {:?}", load.status);
         };
-        assert_eq!(analysis.interner.name(on_disk), "Mismatch.sty", "{label} run");
+        assert_eq!(analysis.interner.name(on_disk), "Mismatch.tex", "{label} run");
     }
 }
 
