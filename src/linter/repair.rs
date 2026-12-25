@@ -181,7 +181,7 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
 }
 
 /// TeX ignores a `}` that closes no group (tex.web § 1069): deleting it
-/// changes nothing.
+/// changes nothing, except between two blanks, which become one.
 fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     // After an abandoned call the brace may be the one that closes the argument the author opened.
     let facts = &edits.analysis.facts;
@@ -193,9 +193,12 @@ fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
         return None;
     }
     let (path, start, end) = char_at(edits, span, '}')?;
+    let (_, text) = edits.text(span.file)?;
+    let applicability =
+        if super::fix::parts_blanks(&text, start, end) { Applicability::Unsafe } else { Applicability::Safe };
     one(
         "delete the `}` that closes no group".into(),
-        Applicability::Safe,
+        applicability,
         vec![Edit { path, start, end, replacement: String::new() }],
     )
 }

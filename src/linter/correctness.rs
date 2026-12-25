@@ -1,8 +1,8 @@
 use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
 use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{LoadKind, OccKind};
-use crate::engine::tex::{Span, Sym};
-use crate::linter::fix::{Applicability, Fix, Pos};
+use crate::engine::tex::{CatcodeTable, Span, Sym};
+use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::shared::{Unsure, arms, own_runaway};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::Provider;
@@ -533,6 +533,22 @@ the old value explicitly.  `satex query catcodes` shows the current table.",
         fixes: &[],
         engines: &[],
         run: catcode_escapes_group,
+    },
+    Rule {
+        code: "text-after-end",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Info,
+        summary: "text after the document's end",
+        explanation: "\
+`\\end{document}` ends the run: LaTeX reads nothing after it and says nothing about it,
+so a section or a sentence written there is not in the PDF.
+
+Fix by moving the text above `\\end{document}`, or by removing it.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: text_after_end,
     },
     Rule {
         code: "environment-mismatch",
@@ -1167,6 +1183,34 @@ fn missing_character(report: &mut Report) {
     }
 }
 
+/// What stands behind the `\end{document}` the run certainly ran, in that file: TeX never reads it.
+fn text_after_end(report: &mut Report) {
+    let analysis = report.analysis();
+    let ends = analysis.facts.occurrences.iter();
+    let ends = ends.filter(|o| o.kind == OccKind::EndEnvironment && o.key == "document" && o.certain);
+    let found = ends.filter(|o| report.index().own(o.span.file)).find_map(|o| {
+        let (_, text) = report.edits().text(o.span.file)?;
+        // an end a macro's body ran stands nowhere in the file: nothing is said
+        let mut scan = Scan::at(&text, Pos::new(o.span.line, o.span.col), CatcodeTable::latex())?;
+        let head = scan.advance()?;
+        (scan.name(&head)? == "end").then_some(())?;
+        let name = scan.group()?;
+        (text.slice(name.inner_start, name.inner_end)? == "document").then_some(())?;
+        let end = name.end;
+        let mut lines = text.body()[text.offset(end)?..].split('\n').zip(end.line..);
+        lines.find_map(|(line, n)| {
+            let before = line.len() - line.trim_start().len();
+            let rest = &line[before..];
+            let col = if n == end.line { end.col } else { 1 } + line[..before].chars().count() as u32;
+            (!rest.is_empty() && !rest.starts_with('%')).then(|| Span::new(o.span.file, n, col))
+        })
+    });
+    if let Some(span) = found {
+        let message = "LaTeX reads nothing after `\\end{document}`: this text is not in the document".into();
+        report.add(span, "", message, Some("move it above `\\end{document}`, or remove it".into()));
+    }
+}
+
 fn missing_end(report: &mut Report) {
     let analysis = report.analysis();
     // A row the run gave on a path it approximated (not a warning) is no
@@ -1277,9 +1321,15 @@ fn raised_errors(report: &mut Report) {
         report.about(causes);
         // Raised on one of several paths, or where the mode is unknown: a possible
         // error, reported with less weight, never dropped.
+        // Behind a certain error the run only approximates TeX's recovery: a path it cannot decide is no
+        // evidence there, and the finding is a note.
         if !o.certain {
-            let message = format!("{message} (on a path the run could not decide: TeX may raise it)");
-            report.add_as(Severity::Warning, span, "", message, None);
+            let mut before = analysis.facts.occurrences.iter().take(i);
+            let (severity, why) = match before.find(|p| p.certain && crate::linter::shared::is_error(analysis, p)) {
+                Some(p) => (Severity::Info, format!("after the error at {}", report.place(p.span))),
+                None => (Severity::Warning, "TeX may raise it".to_string()),
+            };
+            report.add_as(severity, span, "", format!("{message} (on a path the run could not decide: {why})"), None);
             continue;
         }
         match (crate::linter::shared::doubt(analysis, i), library) {

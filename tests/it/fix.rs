@@ -1778,3 +1778,41 @@ fn a_second_load_whose_options_run_is_no_duplicate() {
     }
     assert_eq!(of("", "duplicate-package"), 1);
 }
+
+/// Intuition: LaTeX reads nothing behind `\end{document}` and is silent, so text there is lost without a word. Said
+/// once, as a note; comments behind it and an `\end{document}` a condition skips are fine.
+#[test]
+fn text_after_the_documents_end_is_said_once() {
+    if !installed() {
+        return;
+    }
+    let start = "\\documentclass{article}\n\\begin{document}\nText.\n";
+    for (name, rest, line) in [
+        ("lost", "\\end{document}\n% mine\n\\section{Lost}\nMore.\n", Some(6)),
+        ("same-line", "\\end{document} trailing\n", Some(4)),
+        ("comment", "\\end{document} % done\n%% more\n\n", None),
+        ("skipped", "\\iffalse\\end{document}\\fi\nMore.\n\\end{document}\n", None),
+    ] {
+        let (records, _) = lint_codes(&format!("after-end-{name}"), &format!("{start}{rest}"), "text-after-end");
+        let lines: Vec<_> = records.iter().map(|r| r["line"].as_u64().unwrap()).collect();
+        assert_eq!(lines, Vec::from_iter(line), "{name}");
+    }
+}
+
+/// Intuition: after an error the run follows TeX's recovery only roughly, so an error on a path it could not decide
+/// is no evidence there and is a note. With no error before, the same one stays a warning. Pins the warnings a
+/// matrix and a longtable got behind their real error, none of which pdflatex raises.
+#[test]
+fn an_undecided_error_behind_a_certain_one_is_a_note() {
+    if !installed() {
+        return;
+    }
+    for (name, first, want) in [("alone", "", "warning"), ("behind", "\\errmessage{first}\n", "info")] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n{first}\\ifnum\\pdfuniformdeviate9>4 \\errmessage{{boom}}\\fi\n\\end{{document}}\n"
+        );
+        let (records, _) = lint_codes(&format!("behind-{name}"), &source, "raised-error");
+        let boom = records.iter().find(|r| r["message"].as_str().is_some_and(|m| m.contains("boom"))).unwrap();
+        assert_eq!(boom["severity"], want, "{name}: {records:?}");
+    }
+}

@@ -1317,6 +1317,27 @@ fn whole_lines(text: &Text, path: &str, start: Pos, end: Pos) -> Option<Edit> {
     Some(Edit { path: path.to_string(), start: Pos::new(start.line, 1), end, replacement: String::new() })
 }
 
+fn letter(c: char) -> bool {
+    c.is_alphabetic() || c == '@'
+}
+
+/// Whether `t` ends in a control word, which reads no blank behind it (tex.web § 354).
+fn control_word(t: &str) -> bool {
+    let head = t.trim_end_matches(letter);
+    head.len() < t.len() && (head.len() - head.trim_end_matches('\\').len()) % 2 == 1
+}
+
+/// Whether TeX set a space on each side of the character `at` to `end`, which cutting it would make one.
+pub(super) fn parts_blanks(text: &Text, start: Pos, end: Pos) -> bool {
+    let (Some(from), Some(to)) = (text.offset(start), text.offset(end)) else { return false };
+    let body = text.body();
+    let before = body[..from].rsplit('\n').next().unwrap_or_default();
+    before.ends_with([' ', '\t'])
+        && !before.trim().is_empty()
+        && !control_word(before.trim_end())
+        && body[to..].chars().next().is_none_or(char::is_whitespace)
+}
+
 /// A deletion that leaves the text around it as TeX read it. A control word before it does not run on into the next
 /// letters (`\foo\/bar`) nor take the space behind (`\foo\/ bar`, tex.web § 354), and a line it empties, where it is the
 /// fix's only edit (`lone`), goes with it: a blank line would end the paragraph.
@@ -1327,11 +1348,6 @@ pub(super) fn parted(text: &Text, mut edit: Edit, lone: bool) -> Edit {
     if !edit.replacement.is_empty() || cut.trim().is_empty() {
         return edit;
     }
-    let letter = |c: char| c.is_alphabetic() || c == '@';
-    let control_word = |t: &str| {
-        let head = t.trim_end_matches(letter);
-        head.len() < t.len() && (head.len() - head.trim_end_matches('\\').len()) % 2 == 1
-    };
     let next = after.chars().next();
     let blank_next = next.is_some_and(char::is_whitespace);
     // the blanks a control word took before the cut do not end its reach either (`\foo \/ bar`)
@@ -1568,6 +1584,24 @@ mod parted_tests {
             let edit = parted(&source, edit, true);
             let (from, to) = (source.offset(edit.start).unwrap(), source.offset(edit.end).unwrap());
             assert_eq!(format!("{}{}{}", &text[..from], edit.replacement, &text[to..]), want, "{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod blank_tests {
+    use super::*;
+
+    /// Intuition: the ignored `}` of `a } b` stands between two spaces TeX both set; cutting it leaves one, so its
+    /// deletion needs a review. Behind a control word, or at a line's start, there is one space either way.
+    #[test]
+    fn a_brace_between_blanks_parts_two_spaces() {
+        for (text, want) in
+            [("a } b", true), ("a }\nb", true), ("a} b", false), ("a }b", false), ("\\x } b", false), ("  } b", false)]
+        {
+            let source = Text::new(text.to_string());
+            let at = text.find('}').unwrap();
+            assert_eq!(parts_blanks(&source, source.pos(at), source.pos(at + 1)), want, "{text:?}");
         }
     }
 }
