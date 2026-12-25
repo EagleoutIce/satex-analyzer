@@ -710,8 +710,6 @@ pub struct MathSeg {
     /// The greatest height and depth of the pieces before.
     pub height: crate::engine::value::Scaled,
     pub depth: crate::engine::value::Scaled,
-    /// The group depth of the formula's own list: deeper lists are boxes.
-    pub level: usize,
     /// The last atom, a binary or relation one, whose penalty waits for what follows (§ 767).
     pub after: Option<u8>,
 }

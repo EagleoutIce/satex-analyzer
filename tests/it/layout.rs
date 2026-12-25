@@ -227,3 +227,28 @@ fn a_word_wider_than_the_line_is_overfull_under_microtype_too() {
     assert!(records_with("fits", "\\usepackage{microtype}", short).is_empty());
     assert_eq!(found("exact", &body).len(), 1, "without microtype the line is reported exactly");
 }
+
+/// Intuition: a braced part of a formula is a box; the breaks around it are the formula's. Bug class
+/// pinned: a break before a group (`= {}`), one after a `\\mathrel{…}` and one inside `\\begingroup` were
+/// weighed against the group's level and dropped, so a line that breaks there read as overfull. A
+/// relation inside braces or `\\left…\\right` gives no break: pdflatex says `Overfull` there.
+#[test]
+fn a_formula_breaks_around_its_braced_parts() {
+    if !installed() {
+        return;
+    }
+    let line = |math: &str| format!("\\noindent\\hbox to 323pt{{x\\hfil}} ${math}$\n");
+    for math in [
+        "R = {}12345678",
+        "R \\mathrel{=} 12345678",
+        "R \\begingroup= 1\\endgroup2345678",
+        "R + \\mathrm{12345678}",
+        "R +\\left(1234567\\right)",
+    ] {
+        assert_eq!(found("math-breaks", &line(math)), Vec::<String>::new(), "{math}");
+    }
+    for math in ["R {=} 12345678", "{R +} 12345678"] {
+        let got = found("math-kept", &line(math));
+        assert!(got.len() == 1 && got[0].starts_with("overfull-line"), "{math}: {got:?}");
+    }
+}

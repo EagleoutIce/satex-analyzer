@@ -593,7 +593,7 @@ impl Machine<'_> {
         if items.is_empty() || n.script.is_some() {
             return;
         }
-        let Some(mut seg) = n.math_seg.filter(|s| s.level == self.env.depth()) else { return };
+        let Some(mut seg) = n.math_seg else { return };
         let (Some(along), Some(h), Some(d)) = (n.along.known(), n.height.known(), n.depth.known()) else {
             return Self::math_lost(n);
         };

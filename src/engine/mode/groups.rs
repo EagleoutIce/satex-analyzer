@@ -159,6 +159,8 @@ impl Machine<'_> {
         {
             (n.math_class, n.math_bin, n.math_prev, n.math_pending) = (None, None, None, None);
             (n.scripted, n.fraction, n.numerator, n.atoms) = (None, false, None, Atoms::default());
+            // A box of the outer list: no breaks of its own (§ 720).
+            n.math_seg = None;
             if let Some(sup) = script {
                 (n.style, n.script, n.math_box) = (Self::script_style(n.style, sup), None, None);
                 n.display = false;
@@ -263,6 +265,7 @@ impl Machine<'_> {
                 (n.height, n.depth) = (outer.height.max(n.height), outer.depth.max(n.depth));
                 (n.math_class, n.math_bin, n.math_prev) = (outer.math_class, outer.math_bin, prev);
                 (n.math_box, n.tail) = (nucleus, outer.tail);
+                (n.math_seg, n.math_breaks) = (outer.math_seg, outer.math_breaks);
                 // A style or fraction inside stays in the group's list (§ 1186).
                 (n.scripted, n.fraction, n.style, n.display) = (None, outer.fraction, outer.style, outer.display);
                 // tex.web §§ 1153, 1186: the group's noad is the tail again.
@@ -908,11 +911,10 @@ impl Machine<'_> {
         let fam = self.intern("fam");
         self.env.set_value(fam, Value::Int(-1), false);
         // The math list's size, while it holds only plain characters. It starts empty (tex.web § 1139 `push_math`).
-        let level = self.env.depth();
         *self.natural = outer.map(|_| Natural {
             tail: [Last::Empty; TAIL],
             display,
-            math_seg: (!display).then_some(crate::engine::mode::MathSeg { level, ..Default::default() }),
+            math_seg: (!display).then_some(crate::engine::mode::MathSeg::default()),
             para: Para { items: (!display).then_some(0), ..Para::default() },
             ..Natural::default()
         });
@@ -1206,6 +1208,7 @@ impl Machine<'_> {
                         math_breaks: 0,
                         left: Some((code, n.style >> 1)),
                         accent: None,
+                        math_seg: None,
                         ..Self::list_start(n)
                     });
                 }
