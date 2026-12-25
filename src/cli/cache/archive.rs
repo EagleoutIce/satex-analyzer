@@ -78,14 +78,18 @@ pub fn export(
 pub fn import(directory: &Path, source: &Path, json: bool, out: &mut impl Write) -> Result<(), String> {
     let source = archive_path(source);
     let bytes = std::fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+    unpack(directory, &bytes, &source.display().to_string(), json, out)
+}
+
+/// [`import`] of an archive's bytes, `source` naming where they came from.
+pub fn unpack(directory: &Path, bytes: &[u8], source: &str, json: bool, out: &mut impl Write) -> Result<(), String> {
     let mut skipped: Vec<String> = Vec::new();
     let mut imported = 0usize;
-    match postcard::from_bytes::<Archive>(&bytes) {
-        Err(e) => skipped.push(format!("{}: not a cache archive ({e})", source.display())),
-        Ok(a) if a.magic != MAGIC => skipped.push(format!("{}: not a cache archive", source.display())),
+    match postcard::from_bytes::<Archive>(bytes) {
+        Err(e) => skipped.push(format!("{source}: not a cache archive ({e})")),
+        Ok(a) if a.magic != MAGIC => skipped.push(format!("{source}: not a cache archive")),
         Ok(a) if a.key != cache_key() => skipped.push(format!(
-            "{}: built by another satex build (key {}), this build is key {}",
-            source.display(),
+            "{source}: built by another satex build (key {}), this build is key {}",
             a.key,
             cache_key()
         )),

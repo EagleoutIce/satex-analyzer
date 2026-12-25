@@ -190,12 +190,7 @@ pub fn fetch(
     if !got.eq_ignore_ascii_case(want.trim()) {
         return Err(format!("{url}: SHA-256 {got}, expected {}", want.trim()));
     }
-    crate::util::private_dir(&directory).map_err(|e| format!("{}: {e}", directory.display()))?;
-    let held = directory.join(format!("fetched-{}.tmp", std::process::id()));
-    std::fs::write(&held, &bytes).map_err(|e| format!("{}: {e}", held.display()))?;
-    let done = archive::import(&directory, &held, json, out);
-    let _ = std::fs::remove_file(&held);
-    done
+    archive::unpack(&directory, &bytes, &url, json, out)
 }
 
 /// The SHA-256 a `SHA256SUMS` file gives `name`.
