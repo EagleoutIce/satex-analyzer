@@ -2,11 +2,11 @@ use crate::fixed::{HashMap, HashSet};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use crate::analysis::facts::{Load, Occurrence, Rest};
+use crate::analysis::facts::{Definition, Load, Occurrence, Rest};
 use crate::analysis::graph::ControlDep;
 use crate::analysis::machine::{Analysis, Recursion};
 use crate::engine::builtins::{OccKind, Primitive};
-use crate::engine::tex::{FileId, Span, Sym};
+use crate::engine::tex::{FileId, MacroDef, Span, Sym};
 use crate::linter::kept::Once;
 
 /// Whether the author can write `name` as a command: its characters are letters in the document (catcode 11),
@@ -390,6 +390,8 @@ pub struct Index<'a> {
     labels: Once<BTreeMap<&'a str, &'a Occurrence>>,
     label_counters: Once<crate::linter::numbering::LabelCounters<'a>>,
     bodies: Once<HashSet<Span>>,
+    macros: Once<HashMap<Sym, Vec<&'a MacroDef>>>,
+    ends: Once<HashMap<Span, Vec<&'a str>>>,
     document_start: Once<Option<Span>>,
     recursion: Once<Vec<Recursion>>,
     load_spans: Once<HashSet<Span>>,
@@ -435,6 +437,8 @@ impl<'a> Index<'a> {
             labels: Once::default(),
             label_counters: Once::default(),
             bodies: Once::default(),
+            macros: Once::default(),
+            ends: Once::default(),
             document_start: Once::default(),
             recursion: Once::default(),
             load_spans: Once::default(),
@@ -524,33 +528,56 @@ impl<'a> Index<'a> {
         self.label_counters.get_or_init(self.sources, || crate::linter::numbering::LabelCounters::of(self.analysis))
     }
 
+    /// The macros the document's own files define, by name.
+    fn macros(&self) -> &HashMap<Sym, Vec<&'a MacroDef>> {
+        self.macros.get_or_init(self.sources, || {
+            let mut out: HashMap<Sym, Vec<&'a MacroDef>> = HashMap::default();
+            for d in self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file)) {
+                d.mac.as_ref().into_iter().for_each(|m| out.entry(d.name).or_default().push(m));
+            }
+            out
+        })
+    }
+
+    /// The environments begun or ended at a place.
+    fn ends(&self) -> &HashMap<Span, Vec<&'a str>> {
+        self.ends.get_or_init(self.sources, || {
+            let mut out: HashMap<Span, Vec<&'a str>> = HashMap::default();
+            let ends = |o: &&Occurrence| matches!(o.kind, OccKind::BeginEnvironment | OccKind::EndEnvironment);
+            for o in self.analysis.facts.occurrences.iter().filter(ends) {
+                let names = out.entry(o.span).or_default();
+                if !names.contains(&o.key.as_str()) {
+                    names.push(&o.key);
+                }
+            }
+            out
+        })
+    }
+
     /// The places of every token of the document's own macro bodies.
     pub fn bodies(&self) -> &HashSet<Span> {
         self.bodies.get_or_init(self.sources, || {
-            let defs = self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file));
-            defs.filter_map(|d| d.mac.as_ref()).flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
+            let macros = self.macros().values().flatten();
+            macros.flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
         })
     }
 
     /// Where a macro body of the document's holds the command `o` came from, which the call at `o` runs, itself or
     /// through others of its macros. A body command read before that call has no part in `o`.
     pub fn in_body(&self, o: &Occurrence) -> Option<Span> {
-        let facts = &self.analysis.facts;
         let at = [Some(o.span), o.expanded].into_iter().flatten().find(|s| self.bodies().contains(s))?;
         let calls: Vec<(Sym, Span)> = o.site.into_iter().chain(o.call).collect();
         let mut names: Vec<Sym> = calls.iter().map(|c| c.0).collect();
         // `\begin{x}` runs `\x`, and `\end{x}` runs `\endx`
-        let ends = |e: &&Occurrence| matches!(e.kind, OccKind::BeginEnvironment | OccKind::EndEnvironment);
-        for e in facts.occurrences.iter().filter(ends).filter(|e| calls.iter().any(|c| c.1 == e.span)) {
-            names.extend(["", "end"].iter().filter_map(|k| self.analysis.interner.lookup(&format!("{k}{}", e.key))));
+        for name in calls.iter().filter_map(|c| self.ends().get(&c.1)).flatten() {
+            names.extend(["", "end"].iter().filter_map(|k| self.analysis.interner.lookup(&format!("{k}{name}"))));
         }
         let mut seen: HashSet<Sym> = HashSet::default();
         while let Some(name) = names.pop() {
             if !seen.insert(name) {
                 continue;
             }
-            let own = facts.defs.iter().filter(|d| d.name == name && self.own(d.span.file));
-            for text in own.filter_map(|d| d.mac.as_ref()).map(|m| &m.replacement_text) {
+            for text in self.macros().get(&name).into_iter().flatten().map(|m| &m.replacement_text) {
                 if text.iter().any(|t| t.span == at) {
                     return Some(at);
                 }
@@ -1016,10 +1043,12 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
     probed
 }
 
-/// The class the run names first, else LaTeX's standard one.
+/// The first installed class the run loads, else LaTeX's standard one. A class of the document's own loads its whole
+/// preamble, the package tried among it.
 fn class_of(analysis: &Analysis) -> &str {
     use crate::engine::builtins::LoadKind;
-    analysis.facts.loads.iter().find(|l| l.kind == LoadKind::Class).map_or("article", |l| l.name.as_str())
+    let installed = |l: &&Load| l.kind == LoadKind::Class && l.file.is_some_and(|f| !analysis.project_file(f));
+    analysis.facts.loads.iter().find(installed).map_or("article", |l| l.name.as_str())
 }
 
 /// What a trial of `package` beside `with` loads. One among them stays in its place: the trials of all of them are one.
@@ -1054,6 +1083,26 @@ fn trial_once(
     probed
 }
 
+/// The definitions the files of `package` make in this run. A file is the package's own when the nearest package or
+/// class up its chain of loads is it.
+fn defs_from<'r>(run: &'r Analysis, package: &str) -> impl Iterator<Item = &'r Definition> {
+    let own = format!("{package}.sty");
+    let mine = |mut file: FileId| {
+        for _ in 0..run.files.len() {
+            let name = run.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or(&f.path));
+            if name.ends_with(".sty") || name.ends_with(".cls") {
+                return name == own;
+            }
+            let Some(load) = run.facts.loads.iter().find(|l| l.file == Some(file)) else { return false };
+            file = load.span.file;
+        }
+        false
+    };
+    let files: HashSet<FileId> =
+        (0..run.files.len()).filter_map(|f| FileId::try_from(f).ok()).filter(|&f| mine(f)).collect();
+    run.facts.defs.iter().filter(move |d| files.contains(&d.span.file))
+}
+
 /// What the run of a [`trial`] of `loads` says, and whether another may take its word. The names are the last load's.
 fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     let package = loads.last().map_or("", String::as_str);
@@ -1063,22 +1112,7 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     let clean = !run.exhausted
         && !run.facts.raised.iter().any(fault)
         && !run.facts.diagnostics.iter().any(|d| d.code == "missing-end");
-    let base =
-        |file: FileId| run.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or(&f.path));
-    // a file is the package's own when the nearest package or class up its chain of loads is it
-    let own = format!("{package}.sty");
-    let mine = |mut file: FileId| {
-        for _ in 0..run.files.len() {
-            let name = base(file);
-            if name.ends_with(".sty") || name.ends_with(".cls") {
-                return name == own;
-            }
-            let Some(load) = run.facts.loads.iter().find(|l| l.file == Some(file)) else { return false };
-            file = load.span.file;
-        }
-        false
-    };
-    let made: HashSet<Sym> = run.facts.defs.iter().filter(|d| mine(d.span.file)).map(|d| d.name).collect();
+    let made: HashSet<Sym> = defs_from(run, package).map(|d| d.name).collect();
     let all = std::sync::Arc::new(made.iter().map(|&s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
     let held = made.into_iter().filter(|&s| !matches!(run.env.meaning(s), crate::engine::tex::Meaning::Undefined));
     let own = std::sync::Arc::new(held.map(|s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
@@ -1344,18 +1378,35 @@ pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
     }
 }
 
-/// Whether the document writes a command that `from` defines and `to` does not (`\\verbatim` in a definition, which
-/// fancyvrb leaves to the kernel).
+/// Whether the document writes a command that `from`, which it loads, defines and `to` does not (`\\verbatim` in a
+/// definition, which fancyvrb leaves to the kernel). Only such a command makes a trial of `to`.
 pub fn loses(report: &crate::linter::Report, from: &str, to: &str) -> bool {
     let analysis = report.analysis();
-    let (old, new) = (probe(analysis, &[], from, ""), probe(analysis, &[], to, ""));
-    let gone = |e: &&crate::analysis::facts::Expansion| {
-        let name = analysis.interner.name(e.name);
-        old.own.contains(name) && !new.own.contains(name) && analysis.project_file(e.span.file)
-    };
+    // Another meaning a call gives a name known before (wrapfig's `\\par` beside a figure) is no command of the package,
+    // unlike one its loading gives (verbatim's `\\verbatim`).
+    let bodies: HashSet<Span> = defs_from(analysis, from)
+        .filter_map(|d| d.mac.as_ref())
+        .flat_map(|m| m.replacement_text.iter().map(|t| t.span))
+        .collect();
+    let own = |d: &&Definition| !d.redefines || !bodies.contains(&d.span);
+    let old: HashSet<Sym> = defs_from(analysis, from).filter(own).map(|d| d.name).collect();
     let edits = report.edits();
-    let mut used = analysis.facts.expansions.iter().filter(gone);
-    new.clean && used.any(|e| edits.command_name(e.span).is_some_and(|n| n == analysis.interner.name(e.name)))
+    let written = |e: &&crate::analysis::facts::Expansion| {
+        old.contains(&e.name)
+            && analysis.project_file(e.span.file)
+            && edits.command_name(e.span).is_some_and(|n| n == analysis.interner.name(e.name))
+    };
+    let mut used: HashSet<Sym> = analysis.facts.expansions.iter().filter(written).map(|e| e.name).collect();
+    // what its file is known to define needs no trial, which would load the document's class
+    let file = format!("{to}.sty");
+    if let Some(index) = exports(analysis).filter(|_| !used.is_empty()) {
+        used.retain(|&name| !index.candidates(analysis.interner.name(name)).contains(&file));
+    }
+    if used.is_empty() {
+        return false;
+    }
+    let new = probe(analysis, &[], to, "");
+    new.clean && used.iter().any(|&name| !new.own.contains(analysis.interner.name(name)))
 }
 
 /// Names the installed packages define that `keep` takes (`env`: environments only), the `n` best by `rank`

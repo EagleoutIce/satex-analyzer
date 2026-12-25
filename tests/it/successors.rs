@@ -55,6 +55,10 @@ fn wrapfig_is_continued_by_wrapfig2() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].0.starts_with("`wrapfig` is continued by `wrapfig2`: "), "{found:?}");
     assert_eq!(found[0].1, ["wrapfig2"]);
+    // wrapfig gives `\\par` another meaning beside a figure. Pins: that counted as a command the document loses
+    let body = "One.\\par\\begin{wrapfigure}{r}{3cm}x\\end{wrapfigure}\nTwo.\\par";
+    let found = lint("wrapfig-par", &["package-successor"], "\\usepackage{wrapfig}\n", body, &[]);
+    assert_eq!(found.iter().map(|f| f.2.clone()).collect::<Vec<_>>(), [["wrapfig2"]]);
 }
 
 /// A package that loads wrapfig itself keeps it, and wrapfig2 refuses to load beside it: no finding.
