@@ -1185,7 +1185,7 @@ impl Machine<'_> {
         })
     }
 
-    fn breaks_cut(&mut self, span: Span) {
+    pub(super) fn breaks_cut(&mut self, span: Span) {
         let message = "more ways to break pages here than satex follows: page numbers from here on may differ";
         self.diagnose(Severity::Imprecision, "page-breaks-cut", span, message.into());
     }

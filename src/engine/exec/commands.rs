@@ -44,7 +44,8 @@ impl Machine<'_> {
                 | Primitive::Command(_)
                 | Primitive::AlignMark
                 | Primitive::AlignTab
-                | Primitive::Lua(_)
+                // Lua run at once tells itself what it adds.
+                | Primitive::Lua(crate::engine::builtins::LuaOp::Late | crate::engine::builtins::LuaOp::LateCall)
                 | Primitive::Write
         ) && !self.immediate_whatsit(p)
             && !crate::engine::builtins::assignment(p)
@@ -493,7 +494,7 @@ impl Machine<'_> {
 
             P::Message { .. } => self.message(by, span),
             P::Lua(op) => crate::plugins::lua::primitive(self, op, by, span),
-            P::LuaCall { id, .. } => crate::plugins::lua::call(self, Some(id.into()), false, by, span),
+            P::LuaCall { id, .. } => _ = crate::plugins::lua::call(self, Some(id.into()), false, by, span),
             P::Accent => {
                 if !self.mode.is_empty() && self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
                     // tex.web § 1165: read as `\mathaccent`.

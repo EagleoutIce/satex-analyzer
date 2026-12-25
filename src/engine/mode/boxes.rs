@@ -767,7 +767,7 @@ impl Machine<'_> {
         // § 1024: an output with no `\shipout` since is a dead cycle. At `\maxdeadcycles` of them TeX ships instead:
         // counted where one routine's list fires the next ([`Machine::page_resumes`]).
         let most = self.int_parameter("maxdeadcycles").map_or(crate::engine::value::WORD_MAX, |m| m.max(1));
-        let again = self.fixed_engine_int("output.again").unwrap_or(0);
+        let again = self.fixed_engine_int("output.again").unwrap_or(most);
         let looped = again >= most && self.int_parameter("deadcycles") != Some(0);
         match self.every("output") {
             Some(tokens) if !tokens.is_empty() && !looped => {
@@ -810,9 +810,15 @@ impl Machine<'_> {
     /// always puts its page back never lets TeX end: satex goes round `\maxdeadcycles` times. Where only the rest of a
     /// split insert may be on the page, one path goes round, once.
     pub(crate) fn page_flushed(&mut self, end: Token) -> bool {
-        let round = self.fixed_engine_int("end.round").unwrap_or(0);
         let most = self.int_parameter("maxdeadcycles").unwrap_or(1).max(1);
+        // A count not known may be the last round's.
+        let round = self.fixed_engine_int("end.round").unwrap_or(most);
         if self.mode != Modes::VERTICAL || self.natural.is_none() || round >= most {
+            return false;
+        }
+        // One round of a routine whose breaks are not known holds the ways of the next.
+        if self.fixed_engine_int("end.unsure") != Some(0) {
+            self.breaks_cut(end.span);
             return false;
         }
         let holds = self.page_decided(end.span)

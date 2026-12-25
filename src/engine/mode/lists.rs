@@ -821,6 +821,12 @@ impl Machine<'_> {
         self.append_item(item);
     }
 
+    /// Lua that stopped may have put any node on the list (`node.write`).
+    pub(crate) fn adds_anything(&mut self) {
+        *self.material |= MATERIAL | BOXED;
+        self.append_item(Item::Unknown);
+    }
+
     /// A character in the current font (tex.web §§ 1034-1040): it kerns or forms a `=:` ligature
     /// with the previous character of its word, or with the font's left boundary at the word's start.
     /// Other ligatures, missing characters and native fonts are not followed.

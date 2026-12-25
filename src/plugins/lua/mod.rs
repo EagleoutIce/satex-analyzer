@@ -96,6 +96,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                     put_back(m, tokens);
                 }
                 None => {
+                    m.adds_anything();
                     unfinished(m, &code, span, 0);
                     may_have_run(m, by, &run::Code::Chunk(&code), span);
                     m.note_gap("lua-output", by, span);
@@ -129,7 +130,9 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
         }
         LuaOp::Call { bytecode, .. } => {
             let n = m.scan_int();
-            call(m, n, bytecode, by, span);
+            if !call(m, n, bytecode, by, span) {
+                m.adds_anything();
+            }
         }
         LuaOp::LateCall => {
             let n = m.scan_int();
@@ -664,7 +667,7 @@ fn defined_names(tokens: &[String]) -> Vec<String> {
 
 /// Calls Lua function `id`, or the one of bytecode register `id` ([`run::function`]).
 /// When that does not run to its end, what it reads and puts back is unknown.
-pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Span) {
+pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Span) -> bool {
     // A run that stops may leave another function under the number.
     let origin = id.and_then(|id| run::origin(m, id, bytecode));
     match id.and_then(|id| run::function(m, id, bytecode, span)) {
@@ -676,6 +679,7 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
                 }
             }
             put_back(m, tokens);
+            true
         }
         None => {
             if let Some(origin) = &origin {
@@ -685,6 +689,7 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
             m.widen_mode(true);
             let unknown = m.unknown_text(Unk::Any, span);
             m.push_tokens(Rc::from(vec![unknown]));
+            false
         }
     }
 }

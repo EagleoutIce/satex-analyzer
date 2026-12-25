@@ -233,7 +233,13 @@ impl Machine<'_> {
                 self.append_item(Item::Unknown);
             }
             Material::Break => self.append_break(span),
-            Material::Rows { boxed: false, .. } => self.append_item(Item::Mark(None)),
+            Material::Rows { boxed: false, .. } => {
+                // The end of a routine's breaks read again.
+                if !self.output_active() {
+                    self.clear_engine("output.unsure");
+                }
+                self.append_item(Item::Mark(None))
+            }
             // tex.web §§ 888, 1110: a moved list gets no interline glue and leaves `\prevdepth` as it was.
             Material::Rows { sized, .. } => {
                 let before = self.natural.as_mut().and_then(|n| n.prev_depth.take());

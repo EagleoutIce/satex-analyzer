@@ -330,7 +330,23 @@ impl Machine<'_> {
                     let list = vlist_cat(list, Some(broke));
                     self.page_resumes(vlist_cat(list, waits), span)
                 }
+                // Which breaks are on the list is not known, and each round of them fires the routine that leaves the
+                // next: the ways through are followed once, not `\maxdeadcycles` deep.
+                None if breaks.unsure() && self.fixed_engine_int("output.unsure") != Some(0) => {
+                    self.breaks_cut(span);
+                    self.clear_engine("output.again");
+                    self.moved_onto_page();
+                    if let Some(waits) = waits {
+                        self.page_resumes(waits, span);
+                    }
+                }
                 None if !breaks.is_empty() => {
+                    if breaks.unsure() {
+                        self.set_engine("output.unsure", Value::Int(1), true);
+                        if self.fixed_engine_int("end.round") != Some(0) {
+                            self.set_engine("end.unsure", Value::Int(1), true);
+                        }
+                    }
                     if let Some((items, _)) = waits {
                         breaks.append(&Breaks::of_list(&items), None);
                         self.set_list_slot("output.back", Some(Default::default()));

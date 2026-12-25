@@ -826,6 +826,40 @@ fn printed_strings_are_lines_and_the_last_has_no_end() {
     }
 }
 
+/// Intuition: `\end` runs the output routine until the page is empty and `\deadcycles` is 0 (tex.web § 1054), and TeX
+/// ships the page itself after `\maxdeadcycles` runs that shipped nothing (§ 1024). So the work grows with the rounds,
+/// not with the ways through all of them. Bug pinned: any `\directlua` in the routine made what it leaves unknown, each
+/// page break that may be there fired the routine again, and the paths doubled at every one of the 25 rounds.
+/// Checked with `luatex -ini`: "Output loop", one page.
+#[test]
+fn output_directlua_ends() {
+    let run = |routine: &str, most: u64| {
+        let mut cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+        cfg.limits.steps = most;
+        let source = format!(
+            "\\catcode`\\{{=1 \\catcode`\\}}=2\n\\output={{\\global\\setbox1=\\box255 {routine}}}\\hbox{{}}\\penalty-10000\n\\end"
+        );
+        Machine::analyze(&source, None, &cfg)
+    };
+    let plain = run(r"\relax", u64::MAX).tex_steps();
+    let rows = [
+        ("output directlua", r"\directlua{}"),
+        ("output directlua that prints", r"\directlua{tex.print('\string\\relax')}"),
+        ("output directlua that stops", r"\directlua{node.write(node.new('penalty'))}"),
+    ];
+    // Rounds times ways is less than the rounds' work squared, and far less than the ways of all rounds.
+    let most = plain * plain;
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, routine)| {
+            let analysis = run(routine, most);
+            (analysis.tex_steps() >= most || !analysis.coverage().ended())
+                .then(|| format!("{} steps of at most {most}", analysis.tex_steps()))
+        },
+    );
+}
+
 /// Intuition: LuaHBTeX has HarfBuzz built in and LuaTeX does not, and `fmtutil.cnf` tells which makes the format. Pins
 /// `pcall(require, 'luaharfbuzz')`, which stopped the kernel's chunk that names the engine.
 #[test]

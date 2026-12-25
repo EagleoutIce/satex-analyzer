@@ -1999,6 +1999,11 @@ impl Breaks {
         self.0[0].is_none()
     }
 
+    /// Whether some of them may not be there.
+    pub(crate) fn unsure(&self) -> bool {
+        self.runs().any(|run| run.may != May::Is)
+    }
+
     fn runs(&self) -> impl Iterator<Item = Forced> + use<> {
         self.0.into_iter().flatten()
     }
