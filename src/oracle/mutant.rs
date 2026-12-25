@@ -77,6 +77,10 @@ pub struct Work {
     pub all: u64,
     pub placed: u64,
     pub skipped: u64,
+    /// The first line that differs from the text the kept state is of.
+    pub edited: Option<(String, u32)>,
+    /// Where the build's first run resumed, and where its last one did.
+    pub entered: Option<(String, u32)>,
     pub resumed: Option<(String, u32)>,
     pub met: Option<(String, u32)>,
     pub stood: Vec<&'static str>,
@@ -88,6 +92,7 @@ pub struct Step {
     pub found: Vec<Found>,
     /// What the run says, a line per fact. A line `page|…` holds the text of the page ([`super::mutate::page`]).
     pub said: Vec<String>,
+    /// The run's steps by the line it was reading, where it counted them.
     pub line_steps: BTreeMap<(String, u32), u64>,
     pub work: Option<Work>,
 }

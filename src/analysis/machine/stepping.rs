@@ -33,7 +33,7 @@ impl<'a> Machine<'a> {
         if command && self.run_directives(token) {
             return true;
         }
-        self.out.heat_step(token.span);
+        self.heat_step(token.span);
         if self.probe_reached(token) {
             return false;
         }

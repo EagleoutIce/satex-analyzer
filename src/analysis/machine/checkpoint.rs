@@ -1673,6 +1673,14 @@ impl Machine<'_> {
         .collect()
     }
 
+    /// [`super::Analysis::heat_step`] of a command at `span`.
+    pub(super) fn heat_step(&mut self, span: crate::engine::tex::Span) {
+        if self.out.hot.is_some() {
+            let reading = reading_file_within(&self.input).map(|mouth| (mouth.file, mouth.position().0));
+            self.out.heat_step(span, reading);
+        }
+    }
+
     /// Whether the run stands between paragraphs on a line past the edit (the line), or has left the
     /// edited file (`None`). Its state may equal the run before the edit's again there.
     fn past_edit(&self, taking: &Taking, mouth: &Mouth) -> Option<Option<u32>> {
@@ -1938,6 +1946,8 @@ pub struct Checkpoints<'a> {
     spacing: u64,
     /// The line the last run resumed at, if it resumed.
     pub resumed: Option<(String, u32)>,
+    /// The line the build's first run since the edit resumed at: a rerun resumes where the changed build file is read.
+    pub entered: Option<(String, u32)>,
     /// The first line after the edit where the last run's state equaled the
     /// run before's, with the steps that run took from there to its end. Or where it went on from
     /// that run's later state, with the steps so skipped.
@@ -2119,6 +2129,7 @@ impl<'a> Checkpoints<'a> {
             every: cfg.limits.checkpoint_steps.max(1),
             spacing: cfg.limits.checkpoint_steps.max(1),
             resumed: None,
+            entered: None,
             converged: None,
             steps: 0,
             used: Default::default(),
@@ -2203,6 +2214,9 @@ impl<'a> Checkpoints<'a> {
         }
         self.setup = setup;
         (self.resumed, self.converged, self.placed, self.skipped) = (None, None, 0, 0);
+        if self.meet {
+            self.entered = None;
+        }
         // Nothing the last run read changed (another file opened in the editor): its end is this run's.
         if let Some(end) = self.end.as_ref().filter(|e| !e.out.exhausted && self.source == source)
             && self.log.iter().all(crate::project::overlay::Read::holds)
@@ -2819,6 +2833,9 @@ impl<'a> Checkpoints<'a> {
                 }
                 let at = mouth.position().0;
                 self.resumed = Some((m.out.files[usize::from(mouth.file)].path.clone(), at));
+                if self.meet {
+                    self.entered = self.resumed.clone();
+                }
             }
             self.log.truncate(checkpoint.reads);
             // A file the run goes on inside is read as it is now. Every checkpoint taken once the file is

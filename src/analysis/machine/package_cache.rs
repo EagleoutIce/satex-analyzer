@@ -2933,13 +2933,19 @@ impl Machine<'_> {
     /// The state below `frame` is the load's `rest`, or that but for a call charged then,
     /// which a file read since cleared. [`Scalars::reader`] clears it on replay too.
     fn at_rest(&self, frame: usize, rest: &Rest) -> bool {
-        // A paragraph's recorded list is named by this run's arena: no segment ends inside one.
-        if self.natural.peek().is_some_and(|n| n.para.items.is_some_and(|list| list > 0)) {
-            return false;
-        }
         let Some(Frame::File { mouth, .. }) = self.input.last() else { return false };
         let now = self.rest_state(frame, rest.own, &mouth.readings);
         now == *rest || (rest.reader && Rest { reader: true, ..now } == *rest)
+    }
+
+    /// Whether the segment under way holds a recorded list, a paragraph's or the page's: named by this run's arena, it
+    /// says nothing in another run. One the segment never looked at is no part of it ([`Machine::list_looks`]).
+    fn holds_list(&self, rec: &Recorder) -> bool {
+        let named = |n: &Option<crate::engine::mode::Natural>| {
+            n.as_ref().is_some_and(|n| n.para.items.is_some_and(|list| list > 0))
+        };
+        let began = rec.before.builder.1.as_ref().is_some_and(|(_, n)| named(n));
+        self.list_looks()[0] != rec.seg_looks[0] && (began || named(self.natural.peek()))
     }
 
     /// A suspended load's file at the start of a line, at rest: replay
@@ -4513,6 +4519,7 @@ impl Machine<'_> {
         let bridged = rec.log.children.len() > rec.marks.children || rec.until.is_some_and(|line| mark.line >= line);
         if mark.line <= rec.last_line
             || !(long_enough || mark.ended || tail || bridged)
+            || self.holds_list(rec)
             || !self.at_rest(rec.frame + 1, &rec.rest)
         {
             return;
@@ -4698,7 +4705,15 @@ impl Machine<'_> {
             return;
         }
         let Some(mark) = mouth.line_mark().filter(|m| m.ended) else { return };
-        if !self.at_rest(rec.frame + 1, &rec.rest) {
+        if self.holds_list(rec) || !self.at_rest(rec.frame + 1, &rec.rest) {
+            if self.cfg.verbose >= 3 {
+                let (list, now) = (self.holds_list(rec), self.rest_state(rec.frame + 1, rec.rest.own, &mouth.readings));
+                crate::util::progress::note!(
+                    "satex: {} ends not at rest: a list held: {list}, {now:?}, begun as {:?}",
+                    rec.name,
+                    rec.rest
+                );
+            }
             return;
         }
         self.out.steps -= 1;

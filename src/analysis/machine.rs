@@ -417,8 +417,11 @@ pub struct Hot {
     pub forks: LookupMap<(FileId, u32), u64>,
     pub joins: LookupMap<(FileId, u32), u64>,
     pub heads: LookupMap<(FileId, u32), u64>,
-    /// The line the last steps stood on and how many: in `steps` once another line is met.
-    line: ((FileId, u32), u64),
+    /// The line the last steps stand on, and the run's steps when it was met: in `steps` once another line is met.
+    line: Option<((FileId, u32), u64)>,
+    /// Steps by the line the run was reading, whatever the commands it called stand on, and the line now read.
+    read: LookupMap<(FileId, u32), u64>,
+    reading: Option<((FileId, u32), u64)>,
     /// Untyped unknown text made, per place in satex's source that made it.
     #[serde(with = "crate::fixed::leaked_map")]
     pub untyped: HashMap<(&'static str, u32), u64>,
@@ -482,21 +485,44 @@ impl Analysis {
         }
     }
 
-    /// One step at `span`, when `--stats` is on: a run of steps on one line is one write.
-    pub(crate) fn heat_step(&mut self, span: Span) {
+    /// The run stands at `span` and reads line `reading`, when `--stats` is on: the steps from here on count for them
+    /// until others are met, also those a read or the fast tier makes many at a time.
+    pub(crate) fn heat_step(&mut self, span: Span, reading: Option<(FileId, u32)>) {
+        let now = self.steps;
         let Some(hot) = &mut self.hot else { return };
-        if hot.line.0 != (span.file, span.line) {
-            let (line, n) = std::mem::replace(&mut hot.line, ((span.file, span.line), 0));
-            *hot.steps.entry(line).or_default() += n;
+        let on = |line, last: &mut Option<((FileId, u32), u64)>, table: &mut LookupMap<(FileId, u32), u64>| {
+            if last.is_none_or(|l| l.0 != line)
+                && let Some((was, from)) = last.replace((line, now))
+            {
+                *table.entry(was).or_default() += now.saturating_sub(from);
+            }
+        };
+        on((span.file, span.line), &mut hot.line, &mut hot.steps);
+        if let Some(reading) = reading {
+            on(reading, &mut hot.reading, &mut hot.read);
         }
-        hot.line.1 += 1;
     }
 
-    /// The steps on each line, where the run counted them ([`counting`]).
+    /// The steps by the line their command stands on, where the run counted them ([`counting`]).
     pub fn line_steps(&self) -> LookupMap<(FileId, u32), u64> {
-        let Some(hot) = &self.hot else { return Default::default() };
-        let mut steps = hot.steps.clone();
-        *steps.entry(hot.line.0).or_default() += hot.line.1;
+        self.hot.as_ref().map(|hot| self.steps_to_here(&hot.steps, hot.line)).unwrap_or_default()
+    }
+
+    /// The steps by the line of the file the run was reading, where the run counted them ([`counting`]).
+    pub fn read_steps(&self) -> LookupMap<(FileId, u32), u64> {
+        self.hot.as_ref().map(|hot| self.steps_to_here(&hot.read, hot.reading)).unwrap_or_default()
+    }
+
+    /// `table` with the steps of the line now under way.
+    fn steps_to_here(
+        &self,
+        table: &LookupMap<(FileId, u32), u64>,
+        last: Option<((FileId, u32), u64)>,
+    ) -> LookupMap<(FileId, u32), u64> {
+        let mut steps = table.clone();
+        if let Some((line, from)) = last {
+            *steps.entry(line).or_default() += self.steps.saturating_sub(from);
+        }
         steps.retain(|_, n| *n > 0);
         steps
     }

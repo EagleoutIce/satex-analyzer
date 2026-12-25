@@ -168,6 +168,8 @@ pub struct Session<'c> {
     main: String,
     disk: Files,
     states: Vec<Files>,
+    /// The texts the kept state is of.
+    ran: Files,
     cfg: &'c Config,
     checkpoints: Checkpoints<'c>,
     last: Option<(Rc<Analysis>, Kept)>,
@@ -193,6 +195,7 @@ impl<'c> Session<'c> {
             main: doc.main.clone(),
             disk: doc.files.clone(),
             states: vec![doc.files.clone()],
+            ran: doc.files.clone(),
             cfg,
             checkpoints,
             last: Some((analysis.clone(), kept)),
@@ -238,18 +241,24 @@ impl<'c> Session<'c> {
         });
         let c = &checkpoints;
         let place = |path: &str, line: u32| (self.name(path), line);
+        let edited = files.iter().find_map(|(name, now)| {
+            let was = self.ran.get(name).filter(|was| *was != now)?;
+            Some((name.clone(), 1 + was.lines().zip(now.lines()).take_while(|(a, b)| a == b).count() as u32))
+        });
         let work = Work {
             ran: c.ran.0,
             all: c.ran.1,
             placed: c.placed,
             skipped: c.skipped,
+            edited,
+            entered: c.entered.as_ref().map(|(path, line)| place(path, *line)),
             resumed: c.resumed.as_ref().map(|(path, line)| place(path, *line)),
             met: c.converged.as_ref().map(|(path, line, _)| place(path, *line)),
             stood: kept.stood.clone(),
             opened: c.looked().iter().map(|p| p.to_string_lossy().into_owned()).collect(),
         };
         let made = Step { work: Some(work), line_steps: BTreeMap::new(), ..step(&self.dir, &analysis, &rows, c) };
-        (self.checkpoints, self.last) = (checkpoints, Some((analysis, kept)));
+        (self.checkpoints, self.last, self.ran) = (checkpoints, Some((analysis, kept)), files);
         self.current = made.clone();
         made
     }
@@ -289,7 +298,7 @@ fn step(dir: &Path, analysis: &Analysis, rows: &[Record], checkpoints: &Checkpoi
     let looked = checkpoints.looked();
     let beside: std::collections::BTreeSet<_> = looked.iter().filter(|p| p.starts_with(dir)).collect();
     lines.extend(beside.iter().map(|p| format!("looked|{}", p.display())));
-    let steps = analysis.line_steps();
+    let steps = analysis.read_steps();
     let line_steps =
         steps.iter().map(|(&(file, line), &n)| ((named(dir, analysis.file_name(file)), line), n)).collect();
     Step { found: found_in(rows, dir), said: lines, line_steps, work: None }
@@ -423,10 +432,13 @@ impl<R: Runner> Checked<R> {
         {
             wrong.push(format!("an edit TeX does not see, and `{lost}` ran again"));
         }
+        if let (Some((edited, at)), Some((file, from))) = (&w.edited, &w.entered)
+            && file == edited
+            && from > at
+        {
+            wrong.push(format!("went on at line {from}, past the first changed line {at}"));
+        }
         if let (Some(full), Some((file, from))) = (full, &w.resumed) {
-            if *file == m.file && *from > m.line {
-                wrong.push(format!("went on at line {from}, past the edit of line {}", m.line));
-            }
             let to = w.met.as_ref().filter(|(f, _)| f == file).map_or(u32::MAX, |(_, line)| *line);
             // in another file than it met: the lines of both count, which the run of one file bounds
             let between = |f: &String, line: u32| f != file || (*from..=to).contains(&line);

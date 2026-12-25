@@ -714,7 +714,7 @@ impl Machine<'_> {
         };
         let (sym, span) = (l.sym, t.span);
         self.restore_settings();
-        self.out.heat_step(span);
+        self.heat_step(span);
         self.leave_reader(span);
         self.note_cs(sym, span);
         self.env.read_meaning(sym);
