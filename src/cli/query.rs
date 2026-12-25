@@ -190,7 +190,8 @@ pub fn trace_compact(
     let rows = debug::steps(analysis, |e| internal || debug::user_code(analysis, e));
     super::known_fields(&filter, &rows, "step")?;
     let named = file.and_then(|name| {
-        (0..analysis.files.len() as u32).find(|&f| crate::project::config::names_file(analysis.file_name(f), name))
+        (0..analysis.files.len() as crate::engine::tex::FileId)
+            .find(|&f| crate::project::config::names_file(analysis.file_name(f), name))
     });
     let id = named.unwrap_or(analysis.main_file);
     let source = match named.filter(|&f| f != analysis.main_file) {
@@ -218,7 +219,7 @@ pub fn no_steps(analysis: &crate::analysis::machine::Analysis, cfg: &Config, sou
     };
     let mut why = String::from("nothing ran");
     if let Some((first, last)) = cfg.trace_lines {
-        let id = (0..analysis.files.len() as u32).find(|&f| match &cfg.trace_file {
+        let id = (0..analysis.files.len() as crate::engine::tex::FileId).find(|&f| match &cfg.trace_file {
             Some(name) => crate::project::config::names_file(analysis.file_name(f), name),
             None => f == analysis.main_file,
         });
