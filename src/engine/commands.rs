@@ -1592,6 +1592,13 @@ impl Machine<'_> {
     /// The character map of a `[file]:features` name, or of the face fontconfig finds for a name
     /// (`DejaVu Serif/B:features`), as XeTeX opens it.
     pub(crate) fn native_file(&mut self, name: &str) -> Option<Rc<crate::engine::otf::CharMap>> {
+        if name.trim_matches('"').starts_with("name:") {
+            // A family of one file: that is the face, whatever style is asked.
+            let files = self.named_font_files(name)?;
+            let [path] = &files[..] else { return None };
+            self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
+            return crate::engine::otf::load(path);
+        }
         let Some(file) = name.strip_prefix('[') else {
             let spec = name.trim_matches('"').split(':').next()?;
             let mut parts = spec.split('/');
@@ -1611,6 +1618,13 @@ impl Machine<'_> {
         };
         self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
         crate::engine::otf::load(&path)
+    }
+
+    /// The files of the faces luaotfload may pick for `name:Family/style:features`.
+    fn named_font_files(&mut self, name: &str) -> Option<Vec<std::path::PathBuf>> {
+        let family = name.trim_matches('"').strip_prefix("name:")?.split([':', '/']).next()?;
+        let roots = self.resolver_mut().distribution().roots.clone();
+        crate::engine::tfm::named_files(&roots, family)
     }
 
     fn find_tfm(&mut self, name: &str) -> Option<Rc<crate::engine::tfm::Metrics>> {
@@ -1852,7 +1866,10 @@ impl Machine<'_> {
         }
         let faces = match name.starts_with('[') {
             true => vec![self.native_file(&name)?],
-            false => self.named_faces(font).iter().map(|face| face.map().clone()).collect(),
+            // The files alone tell it, whatever features the font asks for.
+            false => (self.named_font_files(&name)?.iter())
+                .map(|file| crate::engine::otf::load(file))
+                .collect::<Option<Vec<_>>>()?,
         };
         let mut answers = faces.iter().map(|face| face.provides(asked));
         let first = answers.next()??;
@@ -2148,7 +2165,8 @@ impl Machine<'_> {
             // luaotfload loads a font it finds: an OpenType or TrueType `[file]` as such, whose
             // parameters `lua_param` reads; which kind of font another name makes is left open.
             FontSource::Unknown if self.luaotfload_finds(name) => {
-                let native = name.starts_with('[') && self.native_file(name).is_some();
+                let native = (name.starts_with('[') || name.trim_matches('"').starts_with("name:"))
+                    && self.native_file(name).is_some();
                 (None, if native { Value::Int(1) } else { Value::Unknown }, Value::Int(1))
             }
             FontSource::Unknown => (None, Value::Unknown, Value::Unknown),
@@ -4131,7 +4149,10 @@ impl Machine<'_> {
             return found;
         }
         let map = self.native_file(&name);
-        let (file, features) = name.split_once(']').unwrap_or((&name, ""));
+        let (file, features) = match name.trim_matches('"').strip_prefix("name:") {
+            Some(spec) => spec.split_at(spec.find(':').unwrap_or(spec.len())),
+            None => name.split_once(']').unwrap_or((&name, "")),
+        };
         // XeTeX's `/OT` renderer option is the default; other options are not followed.
         let features = features.strip_prefix("/OT").unwrap_or(features);
         let features = if features.is_empty() { Some("") } else { features.strip_prefix(':') };
@@ -4171,8 +4192,8 @@ impl Machine<'_> {
         if let Some(found) = NAMED_FACES.with(|s| s.borrow().get(&key).cloned()) {
             return found;
         }
-        let (family, features) = spec.split_once(':').unwrap_or((spec, ""));
-        let files = crate::engine::tfm::named_files(&roots, family.split('/').next().unwrap_or(family));
+        let features = spec.split_once(':').map_or("", |(_, features)| features);
+        let files = self.named_font_files(&name);
         let faces = (files.unwrap_or_default().iter())
             .map(|file| crate::engine::otf::load(file).and_then(|map| self.shaping(map, features, true, true)))
             .collect::<Option<Vec<_>>>()

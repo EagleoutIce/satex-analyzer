@@ -890,6 +890,25 @@ fn a_lualatex_job_starts_with_all_its_lua_run() {
     assert!(defined(&analysis, "body") && defined(&analysis, "pool"), "{:?}", crate::support::codes(&analysis));
 }
 
+/// Intuition: which scripts a font has stands in its file, whatever features the font asks for. Bug pinned: unicode-math
+/// loads `name:Latin Modern Math:…;mathfontdimen=xetex;`, a feature satex's shaping does not follow, and asks for the
+/// script `math`. The answer was unknown, so `\begin{document}` forked over all that fontspec sets up by it.
+/// Checked with `lualatex` (TeX Live 2026): it has `math` and not `dflt`.
+#[test]
+fn a_fonts_scripts_do_not_hang_on_its_features() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = analyze_latex(
+        "% !TeX program = lualatex\n\\documentclass{article}\n\
+         \\font\\x=\"name:Latin Modern Math:mode=base;script=math;mathfontdimen=xetex;\" at 10pt\n\
+         \\directlua{local has = luaotfload.aux.provides_script\n\
+         if has(font.id('x'), 'math') and not has(font.id('x'), 'dflt') then tex.print('\\string\\\\gdef\\string\\\\known{}') end}\n\
+         \\begin{document}\\end{document}\n",
+    );
+    assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
+}
+
 /// More tests of unknown values than `lua.outcomes` runs can follow: the result is unknown,
 /// as before, never the text of some of the outcomes.
 #[test]

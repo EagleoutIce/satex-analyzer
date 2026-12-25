@@ -248,6 +248,24 @@ fn a_luatex_space_is_as_wide_as_the_fonts_space() {
     assert!(wide.contains("unknown digits"), "17.78pt at lualatex, the extra space is one of a few: {out}");
 }
 
+/// Intuition: a name one font file answers to is that file, so it has its size and its tables. Pins: LuaLaTeX's
+/// `\setmathfont{Latin Modern Math}` read the family as "name", so the sizes and scripts of the font were unknown and
+/// `\begin{document}` forked for minutes. The width of `x` is `lualatex`'s (TeX Live 2026).
+#[test]
+fn a_family_of_one_file_is_that_file() {
+    if !installed() {
+        return;
+    }
+    let of = |font: &str| {
+        let source = r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}\font\x="FONT:mode=node;script=math;" at 10pt \x
+        \setbox0\hbox{x}\edef\out{\the\wd0,\the\fontdimen5\x}"#;
+        out_in(Engine::LuaTeX, &source.replace("FONT", font))
+    };
+    let named = of("name:Latin Modern Math");
+    assert_eq!(named, of("[latinmodern-math.otf]"));
+    assert!(named.starts_with("5.28pt,"), "{named}");
+}
+
 /// `\pdfextension` (pgf's `\pgfsys@invoke`) adds a whatsit or nothing, so a box
 /// keeps its size. It made every LuaTeX TikZ node unknown and forked pgfmath
 /// (`drawing.tex` 300 s → 7 s).

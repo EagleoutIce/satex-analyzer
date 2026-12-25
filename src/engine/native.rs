@@ -128,10 +128,6 @@ fn plain(c: u32) -> bool {
 }
 
 impl Shaping {
-    pub fn map(&self) -> &Rc<CharMap> {
-        &self.map
-    }
-
     /// `features` is the font name's part after `:`; `None` for a key whose size effect is not followed (`extend`, `embolden`, a variation).
     pub fn new(
         map: Rc<CharMap>,
