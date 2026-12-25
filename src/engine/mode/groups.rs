@@ -651,6 +651,11 @@ impl Machine<'_> {
                         self.append_item(Item::Box(dims));
                         if let Some(n) = &mut *self.natural {
                             (n.space_factor, n.solid) = (outer.space_factor, outer.solid);
+                            // §§ 1120-1121: the replacement's items follow the node in the list.
+                            match inner.tail[0] {
+                                Last::Empty => n.tail = outer.tail,
+                                last => n.tail[0] = last,
+                            }
                         }
                     }
                     _ => *self.natural = None,
@@ -698,8 +703,7 @@ impl Machine<'_> {
                 *self.natural = None;
             }
         } else if nest.part == LEADERS {
-            self.leader_size(dims.map(Some));
-            self.leader_glue();
+            self.leader_glue(dims.map(Some));
         } else if kind == BoxState::Unknown {
             *self.natural = None;
         }

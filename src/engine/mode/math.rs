@@ -269,6 +269,7 @@ impl Machine<'_> {
                 }
                 self.math_off(surround, m.math_breaks, odd, pieces.is_some());
                 if let Some(n) = self.natural.as_mut() {
+                    n.pushed(Last::Node(MATH_NODE));
                     n.space_factor = Some(1000);
                 }
             }
@@ -278,7 +279,7 @@ impl Machine<'_> {
             None => {
                 self.append_item(Item::Unknown);
                 if let Some(n) = self.natural.as_mut() {
-                    n.pushed(Last::Other);
+                    n.pushed(Last::Node(MATH_NODE));
                     n.space_factor = Some(1000);
                 }
             }

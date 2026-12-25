@@ -513,6 +513,18 @@ fn banner(engine: Engine) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).lines().next()?.to_string())
 }
 
+/// Removes what an earlier run left in the scratch directory: `zout.tex` and what its cases wrote.
+fn remove_written(dir: &Path) {
+    let files = data().join("files");
+    for entry in std::fs::read_dir(dir).expect("the scratch directory").flatten() {
+        let name = entry.file_name();
+        let read = files.join(&name).exists() || name.to_string_lossy().starts_with("zb");
+        if !read {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// What the engine wrote for each `Q⟨case⟩⟨slot⟩:`.
 fn run_engine(
     engine: Engine,
@@ -524,7 +536,7 @@ fn run_engine(
     let set = if engine == Engine::PdfTeX { r"\pdfsetrandomseed" } else { r"\setrandomseed" };
     let lua = if engine == Engine::LuaTeX { LUA_PRELUDE } else { "" };
     std::fs::write(dir.join("zbatch.tex"), document(cases, &format!("{lua}{FONTS}{set}{seed} "), true, runs)).unwrap();
-    let _ = std::fs::remove_file(dir.join("zout.tex"));
+    remove_written(dir);
     let mut command = std::process::Command::new(binary(engine));
     command.arg("-ini").args((engine != Engine::LuaTeX).then_some("-etex"));
     command.args(["-interaction=batchmode", "zbatch.tex"]).current_dir(dir);
@@ -532,10 +544,19 @@ fn run_engine(
     // A case that loops has no answer.
     let start = std::time::Instant::now();
     let late = || (start.elapsed().as_secs() > 60).then(|| "it loops".to_string());
-    let _ = satex::util::process::output_unless(&mut command, late);
+    // A font the probe lacks is not made: an answer must not depend on what a run leaves in the user's tree.
+    command.env("MKTEXTFM", "0").env("MKTEXPK", "0").env("MKTEXMF", "0");
+    let ran = satex::util::process::output_unless(&mut command, late);
+    // Ended by a signal (pdfTeX divides by zero on some input): not an answer of the engine.
+    let crashed = ran.is_ok_and(|o| std::os::unix::process::ExitStatusExt::signal(&o.status).is_some());
     let out = std::fs::read(dir.join("zout.tex")).unwrap_or_default();
     let text: String = out.iter().map(|b| char::from(*b)).collect();
-    text.lines().filter_map(|l| l.strip_prefix('Q')?.split_once(':')).map(|(k, v)| (k.into(), v.into())).collect()
+    let answers = text.lines().filter_map(|l| l.strip_prefix('Q')?.split_once(':'));
+    let mut answers: BTreeMap<String, String> = answers.map(|(k, v)| (k.into(), v.into())).collect();
+    if crashed {
+        answers.insert("crashed".into(), String::new());
+    }
+    answers
 }
 
 // The engines' answers.
@@ -562,6 +583,7 @@ fn answer(out: &BTreeMap<String, String>, i: usize) -> Answer {
     let slot = |s: &str| out.get(&format!("{i}{s}")).cloned();
     match SLOTS.map(slot) {
         [Some(r), Some(x), Some(y), Some(z)] => Answer::Read([r, x, y, z]),
+        _ if out.contains_key("crashed") => Answer::Volatile,
         _ => Answer::Stopped,
     }
 }
@@ -569,7 +591,9 @@ fn answer(out: &BTreeMap<String, String>, i: usize) -> Answer {
 /// Runs one batch: the cases that leave it as they found it in one document, the others alone.
 fn record_batch(engine: Engine, tag: &str, cases: &[Case]) -> Vec<Recorded> {
     let dir = scratch(tag, cases);
-    let mut shared: Vec<bool> = cases.iter().map(|c| !c.own).collect();
+    // A file one case writes, `}.tex` for `\openout\relax}`, would answer a later one's `\openin`.
+    let writes = |c: &Case| c.line.contains("openout");
+    let mut shared: Vec<bool> = cases.iter().map(|c| !c.own && !writes(c)).collect();
     let mut from = 0;
     // Each round finds the first case after which the state is not the one before it.
     loop {
@@ -780,14 +804,14 @@ fn given(analysis: &Analysis, main: &Path) -> BTreeMap<(u32, &'static str), Vec<
         Some(path.file_stem()?.to_str()?.strip_prefix("zb")?.parse::<u32>().ok()? + 2)
     };
     let defs = || analysis.facts.defs.iter().filter_map(|d| Some((slot_of(d.name)?, line(d.span)?, d)));
-    // The engine reads `\zR` where the witnesses are: one made deeper was taken back when its group ended.
+    // The engine reads a slot where the witnesses are: one made deeper was taken back when its group ended.
     let mut depth: BTreeMap<u32, u16> = BTreeMap::new();
     depth.extend(defs().filter(|(slot, _, d)| *slot != "zR" && d.mac.is_some()).map(|(_, line, d)| (line, d.depth)));
     let mut out: BTreeMap<(u32, &'static str), Vec<Given>> = BTreeMap::new();
     for (slot, line, def) in defs() {
         // The reset `\let`s the slots away, so only a macro counts.
         let Some(mac) = &def.mac else { continue };
-        if slot == "zR" && !def.global && depth.get(&line).is_some_and(|d| *d < def.depth) {
+        if !def.global && depth.get(&line).is_some_and(|d| *d < def.depth) {
             continue;
         }
         let tokens = mac.replacement_text.to_vec();
@@ -807,7 +831,7 @@ fn normal(text: &str) -> String {
 fn compare(case: &Case, slot: &str, engine: &str, satex: Option<&Vec<Given>>, analysis: &Analysis) -> Option<String> {
     let Some(given) = satex else {
         // Neither has a macro: the slot is still what the reset left.
-        let left = slot == "zR" && ["\\relax", "\\zR"].contains(&engine.trim());
+        let left = engine.trim() == "\\relax" || engine.trim() == format!("\\{slot}");
         return (!left).then(|| format!("satex never sets it, the engine gives {:?}", normal(engine)));
     };
     let got = || given.iter().map(|(t, sure, _)| normal(t) + if *sure { "" } else { " (unsure)" }).collect::<Vec<_>>();
@@ -863,8 +887,8 @@ fn check_batch(engine: Engine, tag: &str, cases: &[Case], recorded: &[Recorded])
     out
 }
 
-/// Fails with the disagreements, those of one context and slot together.
-fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: usize) {
+/// The disagreements, those of one context and slot together.
+fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: usize) -> Vec<String> {
     println!("{}: {checked} cases, {} disagree", binary(engine), wrong.len());
     let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (i, what) in wrong {
@@ -879,11 +903,12 @@ fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: 
         let shown = if std::env::var_os("SATEX_COMPLIANCE_ALL").is_some() { all.len() } else { 3 };
         format!("{}x {signature}\n   {}", all.len(), all.iter().take(shown).cloned().collect::<Vec<_>>().join("\n   "))
     };
-    assert!(by.is_empty(), "{}", by.iter().map(examples).collect::<Vec<_>>().join("\n"));
+    by.iter().map(|group| format!("{}: {}", binary(engine), examples(group))).collect()
 }
 
 /// Part `k` of every engine's cases, against the stored answers.
 fn answers_match(k: usize) {
+    let mut failed = Vec::new();
     for engine in ENGINES {
         let cases = cases(engine);
         let recorded = read_answers(engine, &cases);
@@ -895,8 +920,9 @@ fn answers_match(k: usize) {
             let found = check_batch(engine, &tag, &cases[range.clone()], &recorded[range]);
             found.into_iter().map(|(i, w)| (at + i, w)).collect::<Vec<_>>()
         });
-        report(engine, &cases, wrong.into_iter().flatten().collect(), batches.len() * BATCH);
+        failed.extend(report(engine, &cases, wrong.into_iter().flatten().collect(), batches.len() * BATCH));
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 parts! {

@@ -525,7 +525,8 @@ impl Machine<'_> {
         self.note_overfull(Wide::Part, stuck.map(|(excess, width)| (1, excess, width)), true);
         if let Some((lines, fit)) = broken {
             for b in lines {
-                n.stack_lines((1, 1), Dim::exact(b.height), Dim::exact(b.depth), skips);
+                let (h, d) = self.line_size(n, Dim::exact(b.height), Dim::exact(b.depth));
+                n.stack_lines((1, 1), h, d, skips);
             }
             n.para.fit = fit;
             return;
@@ -671,7 +672,7 @@ impl Machine<'_> {
     /// The current line's lines go below the paragraph's: one where `one`
     /// or there is no breakpoint, else up to one per breakpoint.
     pub(super) fn push_line(&mut self, n: &mut Natural, one: bool, skips: Interline) {
-        let (h, d) = (n.height.at_least_zero(), n.depth.at_least_zero());
+        let (h, d) = self.line_size(n, n.height.at_least_zero(), n.depth.at_least_zero());
         if n.para.breakpoints == 0 || one {
             n.stack_lines((1, 1), h, d, skips);
             // A line with infinite stretch has badness 0 (tex.web § 852).
@@ -688,6 +689,30 @@ impl Machine<'_> {
             n.stack_lines((2, most.max(2)), zero.join(h), zero.join(d), skips);
             *n = n.join(one);
             n.para.rough = true;
+        }
+    }
+
+    /// The height and depth of the next line: its own `h` and `d`, or what pdfTeX's parameters set.
+    fn line_size(&mut self, n: &Natural, mut h: Dim, mut d: Dim) -> (Dim, Dim) {
+        if self.out.plugins.engine.has_pdftex() {
+            h = self.line_override("pdfeachlineheight", h);
+            if n.para.lines == (0, 0) {
+                h = self.line_override("pdffirstlineheight", h);
+            }
+            d = self.line_override("pdfeachlinedepth", d);
+            d = self.line_override("pdflastlinedepth", d);
+        }
+        (h, d)
+    }
+
+    /// `natural`, a line's height or depth, unless `name` sets it: any value but `\pdfignoreddimen` does.
+    fn line_override(&mut self, name: &str, natural: Dim) -> Dim {
+        let set = self.dimen_parameter(name);
+        let ignored = self.dimen_parameter("pdfignoreddimen");
+        match (set.known(), ignored.known()) {
+            (Some(set), Some(off)) if set == off => natural,
+            (Some(set), Some(_)) => Dim::exact(set),
+            _ => natural.join(set),
         }
     }
 

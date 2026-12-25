@@ -597,9 +597,34 @@ impl Machine<'_> {
     pub(crate) fn read_toks_value(&mut self) -> Vec<Token> {
         loop {
             let Some(token) = self.next_non_blank_x_token() else { break };
-            if !token.cs().is_some_and(|sym| self.env.meaning(sym).is_relax()) {
+            let Some(sym) = token.cs() else {
                 self.unread(token);
                 break;
+            };
+            match self.env.meaning(sym) {
+                meaning if meaning.is_relax() => continue,
+                // `\toks1=\toks0` copies the other register, by number or `\toksdef` name.
+                Meaning::Primitive(Primitive::Register(RegKind::Toks)) => {
+                    // An unpinned number names any token register: it holds unknown, not nothing.
+                    let Some(index) = self.scan_named(Names::Register, token.span) else {
+                        return vec![self.unknown_text(Unk::Any, token.span)];
+                    };
+                    let source = self.register_sym(RegKind::Toks, index);
+                    return self.toks_of(source, token.span);
+                }
+                Meaning::Register(RegKind::Toks, _) => {
+                    let storage = self.storage(sym);
+                    return self.toks_of(storage, token.span);
+                }
+                // a parameter is copied alike (§ 1227): `\toks0=\everypar`, `\XeTeXinterchartoks 0 1`
+                Meaning::Primitive(p) if Self::extra_level(p) == Some(RegKind::Toks) => {
+                    let value = self.extra_quantity(p, sym).unwrap_or(Value::Unknown);
+                    return self.toks_in(value, self.env.identity(sym), token.span);
+                }
+                _ => {
+                    self.unread(token);
+                    break;
+                }
             }
         }
         self.read_general_text()
@@ -616,7 +641,7 @@ impl Machine<'_> {
         text
     }
 
-    pub(super) fn read_general_text_absorbing(&mut self) -> Vec<Token> {
+    pub(crate) fn read_general_text_absorbing(&mut self) -> Vec<Token> {
         loop {
             let Some(token) = self.next_token() else { return Vec::new() };
             match token.tok {
@@ -637,24 +662,6 @@ impl Machine<'_> {
                     Meaning::Char(c, Catcode::Begin) => {
                         self.unread_uncounted(Token::new(Tok::Chr(c, Catcode::Begin), token.span));
                         continue;
-                    }
-                    // `\toks1=\toks0` copies the other register, by number or `\toksdef` name.
-                    Meaning::Primitive(Primitive::Register(RegKind::Toks)) => {
-                        // An unpinned number names any token register: it holds unknown, not nothing.
-                        let Some(index) = self.scan_named(Names::Register, token.span) else {
-                            return vec![self.unknown_text(Unk::Any, token.span)];
-                        };
-                        let source = self.register_sym(RegKind::Toks, index);
-                        return self.toks_of(source, token.span);
-                    }
-                    Meaning::Register(RegKind::Toks, _) => {
-                        let storage = self.storage(sym);
-                        return self.toks_of(storage, token.span);
-                    }
-                    // a parameter is copied alike (§ 1227): `\toks0=\everypar`, `\XeTeXinterchartoks 0 1`
-                    Meaning::Primitive(p) if Self::extra_level(p) == Some(RegKind::Toks) => {
-                        let value = self.extra_quantity(p, sym).unwrap_or(Value::Unknown);
-                        return self.toks_in(value, self.env.identity(sym), token.span);
                     }
                     meaning if self.expandable_meaning(&meaning) || self.undefined_name(sym) => {
                         self.fast.many = true;
@@ -723,7 +730,7 @@ impl Machine<'_> {
         let register = matches!(next.cs().map(|s| self.env.meaning(s)), Some(Meaning::Register(RegKind::Toks, _)));
         self.unread(next);
         let mut more = match braced || register {
-            true => self.read_general_text(),
+            true => self.read_toks_value(),
             false => match self.scan_named(Names::Register, next.span) {
                 Some(n) => {
                     let source = self.register_sym(RegKind::Toks, n);

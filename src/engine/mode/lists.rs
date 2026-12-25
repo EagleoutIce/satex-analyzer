@@ -390,9 +390,7 @@ impl Machine<'_> {
                     {
                         self.page_shrinks(1);
                     }
-                    let width = spec.map_or_else(|| n.interline_glue(dims[1], skips), |g| Dim::exact(g.width));
-                    let glue = Last::Glue(width, spec.map(|g| GlueHull::exact(&g)), false);
-                    if d.lo > crate::engine::builtins::IGNORE_DEPTH { n.pushed(glue) } else { n.perhaps(glue) }
+                    n.push_interline(dims[1], spec, skips);
                 }
                 n.boxed(horizontal, dims.map(Some), skips);
                 n.pushed(Last::Other);
@@ -771,6 +769,10 @@ impl Machine<'_> {
             self.word_language();
         }
         let font = self.current_font();
+        // tex.web § 1036: `\nullfont` lacks every character. Without a format it is current until one is chosen.
+        if font == Some(0) && self.out.plugins.kernel == crate::plugins::Kernel::None {
+            return self.missing_char(c);
+        }
         let unknown = char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char);
         if let Some((f, shaping)) = font.filter(|_| !unknown).and_then(|f| Some((f, self.native_shaping(f)?))) {
             return self.native_char(f, &shaping, c);

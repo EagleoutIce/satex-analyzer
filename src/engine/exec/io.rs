@@ -544,7 +544,13 @@ impl Machine<'_> {
     }
 
     fn scan_file_name(&mut self) -> (String, bool) {
-        self.skip_spaces();
+        // web2c's `scan_file_name`: the next non-blank non-relax non-call token begins the name.
+        while let Some(t) = self.next_x_token() {
+            if !self.is_spacer(t) && !self.is_relax(t) {
+                self.unread_uncounted(t);
+                break;
+            }
+        }
         match self.peek() {
             // web2c's `scan_file_name_braced` (tex.ch): a braced name expands as `\edef`
             // does, primitives too (`\openout\w{\jobname.mmz}`, memoize.sty).

@@ -330,7 +330,7 @@ impl Machine<'_> {
     }
 
     /// `cur_cmd = relax` (tex.web § 358): `\relax`, or an expandable token behind `\noexpand`'s marker.
-    fn is_relax(&mut self, token: Token) -> bool {
+    pub(crate) fn is_relax(&mut self, token: Token) -> bool {
         let Some(sym) = self.active_cs(token).or(token.cs()) else { return false };
         let meaning = self.env.meaning(sym);
         meaning.is_relax() || (self.read_noexpanded(token) && self.relax_when_noexpanded(&meaning))
@@ -1130,7 +1130,14 @@ impl Machine<'_> {
                 integer
             }
             None => {
-                let Some((signs, token)) = self.scan_signs() else { return (None, 0) };
+                let Some((mut signs, mut token)) = self.scan_signs() else { return (None, 0) };
+                // tex.web § 448 backs the token up before reading the number, which drops
+                // `\noexpand`'s mark (§ 325): `=\noexpand\n sp` reads `\n`.
+                if self.read_noexpanded(token) && token.cs().is_some_and(|sym| self.expandable(sym)) {
+                    self.unread(token);
+                    let Some((more, next)) = self.scan_signs() else { return (None, 0) };
+                    (signs, token) = (signs ^ more, next);
+                }
                 (self.abs, self.abs_exact, self.abs_lin) = (None, None, None);
                 self.probe_scans(token, if mu { "mudimen" } else { "dimen" });
                 negative = signs;

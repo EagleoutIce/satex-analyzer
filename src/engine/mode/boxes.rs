@@ -49,15 +49,14 @@ impl Machine<'_> {
             BoxContext::Leaders => {
                 self.fetched.clear();
                 if state != BoxState::Void {
-                    self.leader_size(dims.map(Some));
-                    self.leader_glue();
+                    self.leader_glue(dims.map(Some));
                 }
             }
         }
     }
 
-    /// tex.web § 1078: after a leaders box or rule comes glue along the list, else the leaders go.
-    pub(super) fn leader_glue(&mut self) {
+    /// tex.web § 1078: after a leaders box or rule of size `dims` comes glue along the list, else the leaders go.
+    pub(super) fn leader_glue(&mut self, dims: [Option<Dim>; 3]) {
         let token = loop {
             let Some(t) = self.next_nonblank_x_token() else { return };
             if self.meaning_of(t) != Meaning::Primitive(Primitive::Relax) {
@@ -77,13 +76,15 @@ impl Machine<'_> {
         self.unread(token);
         if along == Some(false) && !self.mode.is_empty() {
             self.mode_error(token.span, "Leaders not followed by proper glue".into());
+        } else {
+            self.leader_size(dims);
         }
     }
 
     /// tex.web §§ 656, 671: a leaders box or rule makes a horizontal list as
     /// high and deep as it is, a vertical one as wide. A running length
     /// (`None`) does neither.
-    pub(super) fn leader_size(&mut self, [w, h, d]: [Option<Dim>; 3]) {
+    fn leader_size(&mut self, [w, h, d]: [Option<Dim>; 3]) {
         let horizontal = self.list_kind();
         let Some(n) = &mut *self.natural else { return };
         match horizontal {

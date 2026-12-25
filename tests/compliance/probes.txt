@@ -5,8 +5,8 @@
 % and the list's tail. `!` gives the reason there is no probe.
 
 % Definitions and expansion.
-Def { expand: true* :: \cs\zq#1{[#1]a\noexpand\relax}\zq{x}\edef\zR{\meaning\zq}
-Def { expand: false* :: \cs\zq#1{[#1]a\relax}\zq{x}\edef\zR{\meaning\zq}
+Def { global: *, expand: true* :: \cs\zq#1{[#1]a\noexpand\relax}\zq{x}\edef\zR{\meaning\zq}
+Def { global: *, expand: false* :: \cs\zq#1{[#1]a\relax}\zq{x}\edef\zR{\meaning\zq}
 Let { global: false, future: true } :: \cs\zq\relax\relax\edef\zR{\meaning\zq}
 Let * :: \cs\zq=\relax \edef\zR{\meaning\zq}
 Prefix(Global) :: \begingroup\cs\count%I%=%N% \endgroup\edef\zR{\the\count%I%}

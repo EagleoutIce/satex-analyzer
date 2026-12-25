@@ -1659,15 +1659,14 @@ impl Machine<'_> {
     /// or `\textfont⟨n⟩` and its relatives.
     pub fn scan_font_ident(&mut self) -> Option<u32> {
         let token = self.next_non_blank_x_token()?;
-        let meaning = match token.cs().or_else(|| self.active_cs(token)) {
-            Some(sym) => self.env.meaning(sym),
-            None => Meaning::Undefined,
-        };
+        let name = token.cs().or_else(|| self.active_cs(token));
+        let meaning = name.map_or(Meaning::Undefined, |sym| self.env.meaning(sym));
         match meaning {
-            Meaning::Primitive(Primitive::FontDef) => self.current_font(),
+            // pdftex.web: `\pdfcopyfont` and `\letterspacefont` are `def_font` commands (§ 577).
+            Meaning::Primitive(Primitive::FontDef | Primitive::Command(Syntax::CopyFont { .. })) => self.current_font(),
             Meaning::Primitive(Primitive::FontIdent(font)) => Some(font),
             Meaning::Primitive(Primitive::Command(Syntax::FamilyFont)) => {
-                let by = token.cs()?;
+                let by = name?;
                 let family = self.scan_named(Names::Family, token.span)?;
                 self.family_font(by, family)
             }
@@ -2526,6 +2525,15 @@ impl Machine<'_> {
         if let Some(shared) = self.luaotfload_shared(font) {
             return shared.zip(self.luaotfload_size_suffix(font)).map(|(name, suffix)| name + &suffix);
         }
+        // pdfTeX names a letterspaced copy `cmr10+100ls`.
+        let spaced = self.font_key(font, Key::Static("expanded"));
+        let name = match self.env.get(spaced).map(|b| b.value.as_int()) {
+            None => name,
+            Some(e) => {
+                let e = e?;
+                format!("{name}{}{e}ls", if e > 0 { "+" } else { "" })
+            }
+        };
         match self.font_native(font) {
             Some(false) => {}
             // LuaTeX: the `[file]` name luaotfload loaded, and its size.
@@ -2818,7 +2826,8 @@ impl Machine<'_> {
                 }
             }
             Syntax::Hyphenation { patterns } => {
-                let text = self.read_general_text();
+                // tex.web §§ 935, 960: no `scanner_status`, so a file may end within the text.
+                let text = self.read_general_text_absorbing();
                 // tex.web § 1252: only INITEX loads patterns.
                 if patterns && !self.reading_format() && !self.out.plugins.engine.has_luatex() {
                     self.mode_error(span, "Patterns can be loaded only by INITEX".into());
@@ -2957,7 +2966,8 @@ impl Machine<'_> {
                 let Some(name_cs) = self.read_r_token() else { return };
                 self.scan_optional_equals();
                 let font = self.scan_font_ident();
-                let amount = amount.then(|| self.scan_int());
+                // pdftex.web `letter_space_font`: the amount is kept within a thousandth's thousand.
+                let amount = amount.then(|| self.scan_int().map(|e| e.clamp(-1000, 1000)));
                 // pdftex.web `letter_space_font`: each width grows by the TFM quad
                 // times amount/1000; pdfTeX copies no letterspaced font, so that is unknown.
                 let add = font.map(|f| match (self.letterspace(f), amount) {
@@ -2980,6 +2990,10 @@ impl Machine<'_> {
                     self.define(name_cs, Meaning::Unknown, by, DefMode::Declare, span);
                     return;
                 };
+                if let Some(e) = amount {
+                    let value = e.map_or(Value::Unknown, Value::Int);
+                    self.set_font_field(copy, Key::Static("expanded"), value);
+                }
                 self.name_font(copy, name_cs);
                 self.define(name_cs, Meaning::Primitive(Primitive::FontIdent(copy)), by, DefMode::Declare, span);
             }
@@ -3970,7 +3984,7 @@ impl Machine<'_> {
         // cannot name is some identifier: unknown, never no token at all.
         let unknown = |m: &mut Self| Some(vec![Token::new(Tok::Cs(m.unknown), span)]);
         let font = match p {
-            Primitive::FontDef => match self.current_font() {
+            Primitive::FontDef | Primitive::Command(Syntax::CopyFont { .. }) => match self.current_font() {
                 Some(font) => font,
                 None => return self.current_font_identifiers(span).or_else(|| unknown(self)),
             },

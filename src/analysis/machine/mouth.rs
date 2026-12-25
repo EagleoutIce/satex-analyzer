@@ -634,7 +634,9 @@ impl<'a> Machine<'a> {
                     // outside one goes on in the file that opened this one, so `\usepackage`
                     // on the last line of an `\input` file still loads.
                     if !across_files && self.scanner != Scanner::Normal {
-                        self.file_ended_while_scanning(Some(mouth.file));
+                        if self.file_ended_while_scanning(Some(mouth.file)) {
+                            continue;
+                        }
                         return None;
                     }
                 }
@@ -729,10 +731,10 @@ impl<'a> Machine<'a> {
     /// tex.web §§ 336-339 `check_outer_validity`: a file ending mid-scan ends it.
     /// The definition or text gets its `}`, the skipped conditional its `\fi`, and a
     /// macro call is abandoned, as `\par` with `long_state = outer_call` abandons it.
-    /// `true` when a `\scantokens` pseudo file (`file` `None`) closed and its `}` was
-    /// put back behind it (§ 362: the file closes, then the check inserts): an
-    /// `\ifcat` in an `\xdef` body may take it as its operand. A real file's end
-    /// ends the scan where it stands, as the inserted `}` would.
+    /// `true` where the file closed and the `}` was put back behind it (§ 362: the file
+    /// closes, then the check inserts): an `\ifcat` in an `\xdef` body may take it as its
+    /// operand, a `\detokenize` in an `\edef` takes it and the outer scan goes on. The main
+    /// file's end ends the scan where it stands.
     pub(super) fn file_ended_while_scanning(&mut self, file: Option<FileId>) -> bool {
         let (what, recovery) = match self.scanner {
             Scanner::Normal => return false,
@@ -764,7 +766,7 @@ impl<'a> Machine<'a> {
         let said =
             self.incomplete_if().unwrap_or_else(|| format!("file ended while scanning {what}. {recovery} inserted"));
         self.diagnose(Severity::Warning, "file-ended", span, said);
-        if recovery != "}" || file.is_some() {
+        if recovery != "}" || file == Some(self.out.main_file) {
             return false;
         }
         self.end_input_frame();
@@ -1270,8 +1272,8 @@ impl<'a> Machine<'a> {
         // The list is read here, so this place depends on the call that set
         // it, however often the name is rewritten.
         for def in self.env.link_defs(sym) {
-            self.out.graph.add_raw_edge(node, def, EdgeKind::READS);
-            if let Some(maker) = self.out.graph.maker(def) {
+            self.out.graph.add_raw_edge(node, def.site, EdgeKind::READS);
+            if let Some(maker) = def.by() {
                 self.out.graph.add_raw_edge(node, maker, EdgeKind::SIDE_EFFECT_ON_CALL);
             }
         }

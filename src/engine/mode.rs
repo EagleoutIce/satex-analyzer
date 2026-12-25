@@ -1007,6 +1007,14 @@ impl Natural {
         }
     }
 
+    /// tex.web § 679: the interline glue node `spec` that comes before a box of height `h`.
+    fn push_interline(&mut self, h: Dim, spec: Option<crate::engine::value::Glue>, skips: Option<Interline>) {
+        let Some(d) = self.above() else { return };
+        let width = spec.map_or_else(|| self.interline_glue(h, skips), |g| Dim::exact(g.width));
+        let glue = Last::Glue(width, spec.map(|g| GlueHull::exact(&g)), false);
+        if d.lo > crate::engine::builtins::IGNORE_DEPTH { self.pushed(glue) } else { self.perhaps(glue) }
+    }
+
     /// `count` lines of height `h` and depth `d` go onto the vertical list
     /// a paragraph keeps in `para` (tex.web § 890).
     fn stack_lines(&mut self, (lo, hi): (u32, u32), h: Dim, d: Dim, skips: Interline) {

@@ -64,7 +64,7 @@ futurelet :: %A%\futurelet\zc\zempty\cs%Z%
 % Behind a prefix, wanted or not.
 global :: %A%\global\cs%Z%
 long :: %A%\long\cs%Z%
-outer :: %A%\outer\cs%Z%\begingroup\endgroup 
+outer :: %A%\outer\cs%Z%\begingroup\endgroup \edef\zR{\meaning\zR}
 protected :: %A%\protected\cs%Z%
 immediate :: %A%\immediate\cs%Z%
 unless :: %A%\unless\cs%Z%

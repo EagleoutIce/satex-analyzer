@@ -1279,31 +1279,33 @@ pub fn pdf_string_skip(p: Primitive) -> Option<Typeset> {
 /// not one, so a second one overwrites the first token instead of releasing it.
 pub fn assignment(p: Primitive) -> bool {
     use Primitive as P;
-    matches!(
-        p,
-        P::Def { .. }
-            | P::Let { .. }
-            | P::Register(_)
-            | P::RegisterDef(_)
-            | P::Arith(_)
-            | P::IntegerParameter
-            | P::DimenParameter
-            | P::CatcodeAssign
-            | P::CharCode(_)
-            | P::FontDef
-            | P::Read
-            | P::GlueParameter { .. }
-            | P::TokensParameter
-            | P::Special(_)
-            | P::FontParam(_)
-            | P::FontIdent(_)
-            | P::Lua(LuaOp::Def | LuaOp::SelectCatcodes)
-            | P::Pdf(PdfOp::Variable)
-            | P::Command(Syntax::CombineToks(_) | Syntax::LetCharCode)
-            | P::Command(Syntax::Interaction(_) | Syntax::Hyphenation { .. } | Syntax::Font { ligatures: true })
-            | P::Command(Syntax::UMathCharDef { .. } | Syntax::SetFontId)
-            | P::Command(Syntax::SetBox | Syntax::FamilyFont | Syntax::CopyFont { .. } | Syntax::ReadLine)
-    )
+    // `\box` appends a box (§ 1079), it assigns none.
+    p != P::Register(RegKind::Box)
+        && matches!(
+            p,
+            P::Def { .. }
+                | P::Let { .. }
+                | P::Register(_)
+                | P::RegisterDef(_)
+                | P::Arith(_)
+                | P::IntegerParameter
+                | P::DimenParameter
+                | P::CatcodeAssign
+                | P::CharCode(_)
+                | P::FontDef
+                | P::Read
+                | P::GlueParameter { .. }
+                | P::TokensParameter
+                | P::Special(_)
+                | P::FontParam(_)
+                | P::FontIdent(_)
+                | P::Lua(LuaOp::Def | LuaOp::SelectCatcodes)
+                | P::Pdf(PdfOp::Variable)
+                | P::Command(Syntax::CombineToks(_) | Syntax::LetCharCode)
+                | P::Command(Syntax::Interaction(_) | Syntax::Hyphenation { .. } | Syntax::Font { ligatures: true })
+                | P::Command(Syntax::UMathCharDef { .. } | Syntax::SetFontId)
+                | P::Command(Syntax::SetBox | Syntax::FamilyFont | Syntax::CopyFont { .. } | Syntax::ReadLine)
+        )
 }
 
 /// The ε-TeX primitives (etex_man § 3) and `\tracingstacklevels`, which TeX Live

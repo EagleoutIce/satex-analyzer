@@ -1756,6 +1756,36 @@ const MATH: &str = r"\catcode`\$=3 \font\r=cmr10 \font\i=cmmi10 \font\s=cmsy10 \
 const HYPH: &str = r"\font\r=cmr10 \hyphenchar\r45 \patterns{b1a}\r\setbox0\vbox{\hsize9pt\noindent\hskip0pt";
 
 const RULES: &[Rule] = &[
+    // web2c's `scan_file_name` skips `\relax`, § 325's mark is lost where a number backs a token up, `\box` assigns
+    // nothing, `\letterspacefont` clamps and names the amount.
+    Rule("relax before a name", PdfTeX, r"\openin1 \relax\jobname.none \edef\R{\ifeof1 n\else y\fi}", "n"),
+    Rule("noexpand in a dimension", PdfTeX, r"\def\q{1}\dimen8=\noexpand\q pt \edef\R{\the\dimen8}", "1.0pt"),
+    Rule(
+        "box assigns nothing",
+        PdfTeX,
+        r"\def\w{\def\x{w}}\def\x{}\setbox7=\hbox{}\afterassignment\w\box7 \edef\R{\x}",
+        "",
+    ),
+    Rule("letterspaced name", PdfTeX, r"\font\f=cmr10 \letterspacefont\g\f 2000 \edef\R{\fontname\g}", "cmr10+1000ls"),
+    Rule("copied font", PdfTeX, r"\font\f=cmr10 \pdfcopyfont\h\f \h\edef\R{\fontname\the\pdfcopyfont}", "cmr10"),
+    // A `\valign`'s rows are restricted horizontal, leaders without glue are dropped, a formula ends in a math node, a
+    // row follows its interline glue (tex.web § 799).
+    Rule("valign between rows", PdfTeX, r"\valign{#\cr\noalign{\ifhmode\gdef\R{h}\else\gdef\R{v}\fi}\cr}", "h"),
+    Rule("leaders without glue", PdfTeX, r"\setbox0\hbox{\leaders\hrule width5pt\penalty0 }\edef\R{\the\wd0}", "0.0pt"),
+    Rule("math node", PdfTeX, r"MATH \setbox0\hbox{\penalty5 $ $\unpenalty\xdef\R{\the\lastnodetype}}", "10"),
+    Rule(
+        "interline glue of a row",
+        PdfTeX,
+        r"\setbox0\vbox{\halign{#\cr\cr\cr}\setbox1\lastbox\xdef\R{\the\lastnodetype}}",
+        "11",
+    ),
+    Rule("nullfont", PdfTeX, r"\setbox0\hbox{\penalty1 x}\setbox0\hbox{\unhbox0 \xdef\R{\the\lastpenalty}}", "1"),
+    Rule(
+        "line height set",
+        PdfTeX,
+        r"\font\f=cmr10 \f\hsize=100pt \pdfeachlineheight=20pt \setbox0\vbox{\noindent a\par}\edef\R{\the\ht0}",
+        "20.0pt",
+    ),
     // etex.ch § 362: `\everyeof` is for a text that ran out, `\endinput` ends it at once. satex added a second `!`.
     Rule("everyeof", PdfTeX, r"\everyeof{!}\edef\R{\scantokens{ab}}", "ab !"),
     Rule(
@@ -2134,6 +2164,18 @@ fn run_rule(&Rule(_, engine, source, _): &Rule, then: &str) -> Option<satex::ana
     let texmf = if fonts { Default::default() } else { bare.texmf.clone() };
     let cfg = Config { engine: Some(engine), kernel: Some(Kernel::None), texmf, ..bare };
     Some(Machine::analyze(&format!("{}{source}{then}", crate::support::PRELUDE), None, &cfg))
+}
+
+/// Intuition: a file that ends inside a nested scan ends that scan only (tex.web § 362 closes the file, then
+/// inserts `}`). The bug pinned: a second `}` also ended the `\edef` around the `\input`, which leaked its group.
+#[test]
+fn a_file_ending_inside_a_nested_scan_leaves_the_outer_one() {
+    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-file-end-{}", std::process::id())));
+    std::fs::write(dir.join("end.tex"), r"\detokenize%").unwrap();
+    let source = format!("{}\\edef\\R{{[\\input end {{a}}]}}", crate::support::PRELUDE);
+    let cfg = Config { kernel: Some(Kernel::None), ..crate::support::bare() };
+    let analysis = Machine::analyze(&source, Some(&dir.join("doc.tex")), &cfg);
+    assert_eq!(crate::support::last_body(&analysis, "R"), "[{a}]");
 }
 
 /// Intuition: `\the\everypar` of a loop that ran any number of times may hold any code, so a run past it assumed

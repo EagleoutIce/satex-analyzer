@@ -1894,7 +1894,7 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             m.read_equals();
             match level {
                 RegKind::Dimen => drop(m.scan_dimen()),
-                RegKind::Toks => drop(m.read_general_text()),
+                RegKind::Toks => drop(m.read_toks_value()),
                 _ => drop(m.scan_number()),
             }
             return;

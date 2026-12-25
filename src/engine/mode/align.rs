@@ -1141,7 +1141,9 @@ impl Machine<'_> {
                     (0, Ok(cols)) => Last::HBox(Some(Row { cols, shape })),
                     (moved, _) => Last::Other.followed_by(Last::of_moved(moved)),
                 };
+                let spec = nest.natural.and_then(|n| n.above()).and_then(|above| self.interline_spec(above, h));
                 if let Some(n) = &mut nest.natural {
+                    n.push_interline(h, spec, skips);
                     n.boxed(false, [None, Some(h), Some(d)], skips);
                     // A later row may widen the columns of those before.
                     n.unshape_rows();
@@ -1276,8 +1278,7 @@ impl Machine<'_> {
                     let w = size(w, vrule.then_some(DEFAULT_RULE));
                     let h = size(h, (!vrule).then_some(DEFAULT_RULE));
                     let d = size(d, (!vrule).then_some(0));
-                    self.leader_size([w, h, d]);
-                    return self.leader_glue();
+                    return self.leader_glue([w, h, d]);
                 }
                 _ => {
                     self.diagnose(Severity::Warning, "missing-box", span, "a <box> was supposed to be here".into());
