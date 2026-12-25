@@ -522,20 +522,24 @@ fn node_types_and_boundaries_follow_the_font() {
 }
 
 /// Without the font's metrics nothing about its ligatures is known, so the
-/// node type is unknown rather than a guess.
+/// node type is unknown rather than a guess. LuaTeX's `define_font` callback may
+/// find a font no TFM file has. pdfTeX has none, so the name is `\nullfont`'s there: the box
+/// stays empty and `\lastnodetype` is -1 (checked with pdfTeX, TeX Live 2026).
 #[test]
 fn a_font_without_metrics_leaves_the_node_type_unknown() {
-    let cfg = Config {
-        engine: Some(Engine::PdfTeX),
-        load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },
-        texmf: Texmf { kpsewhich: false, fallback: false, ..Default::default() },
-        ..crate::support::config()
-    };
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\font\\r=ecrm1000 \\r\\setbox0\\hbox{fi\\ifnum\\lastnodetype=7 \\gdef\\L{lig}\\else\\gdef\\L{char}\\fi}";
-    let analysis = Machine::analyze(source, None, &cfg);
-    let certain: Vec<bool> =
-        analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "L").map(|d| d.certain).collect();
-    assert_eq!(certain, [false, false], "both arms, neither certain");
+    for (engine, sure) in [(Engine::LuaTeX, &[false, false][..]), (Engine::PdfTeX, &[true])] {
+        let cfg = Config {
+            engine: Some(engine),
+            load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },
+            texmf: Texmf { kpsewhich: false, fallback: false, ..Default::default() },
+            ..crate::support::config()
+        };
+        let analysis = Machine::analyze(source, None, &cfg);
+        let certain: Vec<bool> =
+            analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "L").map(|d| d.certain).collect();
+        assert_eq!(certain, sure, "{engine:?}: one entry per arm that may run");
+    }
 }
 
 /// luaotfload finds a font by family name and hands out one font per face, size
