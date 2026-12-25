@@ -151,6 +151,9 @@ test('\\end{: the open environment first', () => {
   const endItems = make(() => [{ label: 'list' }, { label: 'enumerate' }], () => 'f');
   const text = '\\begin{document}\n\\begin{enumerate}\n\\item one\n\\end{';
   assert.deepEqual(endItems(text, text.length).map((i) => i.label), ['enumerate', 'document', 'list']);
+  // as the list shows them: a kept item's prior (a common name's) ranks below the text's own
+  const common = make(() => [{ label: 'align', data: { prior: '19999990047' } }], () => 'f');
+  assert.deepEqual(self.satexViews.complete.rank(common(text, text.length), '').map((i) => i.label), ['enumerate', 'document', 'align']);
 });
 
 // One rule writes the arguments of a command taken before they were known, for the editor and the pages: a second copy

@@ -1288,7 +1288,8 @@
     const before = text.slice(0, at).replace(/(^|[^\\])%.*$/gm, '$1'), open = [];
     for (const m of before.matchAll(/\\(begin|end)\s*\{([^{}]*)\}/g)) { if (m[1] === 'begin') open.push(m[2]); else { const k = open.lastIndexOf(m[2]); if (k >= 0) open.length = k; } }
     const firsts = [...new Set(open.reverse())], used = [...new Set([...text.matchAll(/\\begin\s*\{([^{}]+)\}/g)].map((m) => m[1]))].filter((n) => !firsts.includes(n));
-    const names = [...firsts, ...used], items = names.map((label, i) => ({ label, kind: 22, sortText: `!${String(i).padStart(3, '0')}`, detail: i >= firsts.length ? 'environment' : i ? 'open environment' : 'closes the innermost environment' }));
+    // the text's names lead: a kept item's prior (`align`, a common name) ranks below (`!` before the digits)
+    const names = [...firsts, ...used], items = names.map((label, i) => ({ label, kind: 22, sortText: `!${String(i).padStart(3, '0')}`, data: { prior: `!${String(i).padStart(3, '0')}` }, detail: i >= firsts.length ? 'environment' : i ? 'open environment' : 'closes the innermost environment' }));
     return [...items, ...(keptFor('end', file) ?? []).filter((i) => !names.includes(i.label))];
   }
   /** Whether a list shown during a run came from the kept items: once the worker is free, the open list takes the server's. */
@@ -1591,13 +1592,13 @@
       };
       const option = (i) => ({
         // what the item is (a package's description, a citation's title, what a label points at), else its detail
-        label: i.label, detail: (!i.labelDetails?.detail && i.labelDetails?.description) || (i.documentation ? i.detail : undefined), usage: colorOf(i) || i.documentation ? null : i.labelDetails?.detail ? `${i.labelDetails.detail}${i.labelDetails.description ? ` (${i.labelDetails.description})` : ''}` : i.detail,
+        label: i.label, detail: (!i.labelDetails?.detail && i.labelDetails?.description) || (i.documentation && i.detail !== colorOf(i) ? i.detail : undefined), usage: colorOf(i) || i.documentation ? null : i.labelDetails?.detail ? `${i.labelDetails.detail}${i.labelDetails.description ? ` (${i.labelDetails.description})` : ''}` : i.detail,
         // TeX's own picture of a tip or shape the run has not drawn (a library not loaded yet), from previews.json
         hex: colorOf(i), preview: i.data?.preview ?? sheetPreview(i.label), color: colorOf(i), type: KIND[i.kind] ?? 'text',
         // a command's one-line description and, for a math one, its symbol
         doc: before === '\\' ? docOf(i) : '', symbol: before === '\\' ? symbolOf(i) : '',
         // the side panel: a command's card, the one hover and Explain show; else the server's documentation
-        info: before === '\\' ? () => itemInfo(i) : i.documentation ? () => Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: card(i.documentation.value ?? i.documentation) }) : i.data?.key ? () => itemInfo(i, true) : undefined,
+        info: before === '\\' ? () => itemInfo(i) : i.documentation && !colorOf(i) ? () => Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: card(i.documentation.value ?? i.documentation) }) : i.data?.key ? () => itemInfo(i, true) : undefined,
         apply: before === '\\' ? commandApply(i) : itemApply(i),
       });
       // asked again while the list is open: what it showed keeps its order
@@ -4356,7 +4357,7 @@
     shownFor(explainBody, uri(), sentVersions.get(uri()));
     const html = macroCard(name, at, rs);
     if (html) explainBody.innerHTML = html;
-    else if (!explainBody.querySelector('.hover')) explainBody.innerHTML = `<p class="muted">SaTeX knows no ${escape(name)} here.</p>`;
+    else if (!explainBody.querySelector('.hover')) explainBody.innerHTML = `<p class="muted">${running > 0 || !status.dataset.done ? `Reading ${escape(name)}…` : `SaTeX knows no ${escape(name)} here.`}</p>`;
   }
   /** Any control-sequence chip (`.cs-ref`, a name chip `a.cs`, a hover-only `.cs-tip`) shows the name's hover card after a short rest. The records are kept per name. */
   const CS_CHIP = '.cs-ref, a.cs[data-cs], .cs-tip[data-cs]';
@@ -7113,7 +7114,7 @@
   /** packages.txt's first section, after the open document's first run: a batch at a time while the page is idle, so a switch waits for one batch at most. */
   /** The status line at rest: a package the document names still downloading keeps it from ready; the common
    * packages fetched ahead, so another example opens at once, only say so beside it. */
-  const READY = 'Ready. Findings update as you type.', FETCH_REST = 'Fetching ';
+  const READY = 'Ready.', FETCH_REST = 'Fetching ';
   const restLine = () => {
     const n = inFlight.size, ahead = [...background].filter((id) => !inFlight.has(id)).length;
     if (n) return `${FETCH_REST}${plural(n, 'package')} the document uses…`;
