@@ -9,7 +9,22 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Playground
 
+- `fix` **Text symbols.** `$` in `\lstinline`, and every other symbol of a text font that LaTeX names a character for, shows in the playground instead of `�`.
+- `perf` **First visit.** The page brings each example's finished run along, so the first findings are final without a run, and the first edit goes on from there.
+- `perf` **Reopening.** The language server keeps the files of a document's last build, so opening it again takes one run instead of the two or three that settle `.aux` and `.toc`.
+- `fix` **Early warnings.** Findings shown while a run reads on no longer ask for `\Cref` before the label they are about is read.
+- `fix` **A new list item previews as its own row.** Text typed after an `\item` no longer lands on the item before it, and the next item's words are no longer pulled up.
+- `fix` **Node text that outgrows its box** keeps the box and the connector visible in the preview.
+- `fix` **A table row typed in the source** no longer shows as written over the page before its build, and the column chips stay on the table.
+- `fix` **Slides stay on their step.** Following the cursor no longer jumps to the first overlay step when the shown step already has the word.
+- `feat` **Compatibility checks.** The playground checks a package against older TeX Live releases, shown with a new example package.sty.
+- `feat` **Fewer examples.** Five small examples are gone, and thesis.tex now shows the repeated-figure finding.
+- `fix` **Typed keys are kept while a click is being read.** Keys typed after a click on a PDF page, before the analysis has read that line, now wait for the caret. Before, they went to the page: the space bar scrolled it away and the text was lost.
+- `fix` **No doubled text when a build lands.** The new page replaces the old one at once instead of fading over it.
+- `fix` **Typing in a TikZ node leaves the other nodes in place** while the picture is not yet drawn again.
+- `fix` A page scrolled to and typed on before its first draw is drawn at once, not held blank.
 - `feat` **Christmas penguins.** From December 1 to January 6 tikzpingus penguins sit on the landing page and in the empty problems list.
+- `fix` **Caret stops.** Arrow keys in the PDF and Typeset views enter empty braces, formulas, cells and items, and the caret shows which side of a brace it is on.
 - `fix` **Time limit.** Lint rules share the run's `limits.seconds` instead of starting it again.
 - `fix` **Typing preview.** Text typed in the PDF breaks and aligns as TeX sets that paragraph, captions included, and Typeset shows `p` columns at their width.
 - `fix` **Typing echo.** Text typed in the Typeset view shows once, and the caret keeps its place after a macro's text and when a build lands.
@@ -46,6 +61,12 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Command line
 
+- `fix` **Cache preparation.** `cache.index.common` is empty by default, so only what runs measured or you name is prepared first.
+- `fix` **Empty traces.** `satex trace` says why it shows no step, keeps a step's number under `--lines` and applies `--filter` to `--format compact`.
+- `fix` **Compile errors.** An error points at the cause `satex lint` names, and a refused build writes no file.
+- `fix` **Fewer warnings.** A format dump or engine probe stopped from outside is tried again without a warning.
+- `fix` **Messages.** A misspelled option names the nearest one, and `new --from` calls a folder a folder.
+- `fix` **TeX primitives.** A file ending inside a nested scan, `\relax` before a file name, `\noexpand` in a dimension, `\letterspacefont` names, leaders without glue and `\valign` modes are read as the engines read them.
 - `fix` **Unicode letters.** Under XeLaTeX and LuaLaTeX a command name takes the letters the kernel does, so `\définir` is one name and `\LaTeX–` ends at the dash.
 - `fix` **Refused assignments.** Mixed glue units, `\advance` on a `\chardef`, an overflow of a glue product and a number that may be out of range are reported as TeX reports them.
 - `perf` **Package trials.** A trial run that looks for the package of an undefined command is kept for all documents, so such a lint is up to 8 times faster.
@@ -72,7 +93,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Package archives.** `satex lint pkg.zip` and `-f` take a folder, `.zip`, `.tar.gz`, `.xz` or `.bz2` of a package and analyze its sources, documentation and `.ins` products.
 - `fix` **Diffs on Windows.** `satex lint --diff` names a file below the working directory as `a/x.tex`, as git does.
 - `fix` **Library keys.** A pgf key such as `as node` no longer counts as a macro, so tikz stays the package of `\node`.
-- `feat` **GitHub Action.** An action runs `satex lint` in CI and annotates the pull request. [`cc2175c`](https://github.com/EagleoutIce/satex-analyzer/commit/cc2175c)
+- `feat` **GitHub Action.** An action runs `satex lint` in CI, annotates the pull request and saves its caches only when they changed. [`cc2175c`](https://github.com/EagleoutIce/satex-analyzer/commit/cc2175c)
 - `feat` **Errors fail lint.** `satex lint` exits 1 only on errors by default, and `lints.fail-on` sets the level. [`cb1879c`](https://github.com/EagleoutIce/satex-analyzer/commit/cb1879c)
 - `feat` **Docstrip runs.** `.ins` and `.dtx` files run the real docstrip, so products and their lines match what TeX Live installs. [`3cf6a71`](https://github.com/EagleoutIce/satex-analyzer/commit/3cf6a71)
 - `feat` **Package footprints.** SaTeX records what each package read and wrote while it loaded, and names a package's definitions from it. [`51f74c2`](https://github.com/EagleoutIce/satex-analyzer/commit/51f74c2)
@@ -129,6 +150,8 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Options and shells.** `--threads 0` uses all cores, `--set` typos get a suggestion and zsh completion honors `ZDOTDIR`. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `feat` **TeX Live compat.** `texlive-compat` and `satex query compat` check a document and its fonts against TeX Live 2019 to 2026. [`5441068`](https://github.com/EagleoutIce/satex-analyzer/commit/5441068) [`1b2f3d1`](https://github.com/EagleoutIce/satex-analyzer/commit/1b2f3d1) [`fd7ebec`](https://github.com/EagleoutIce/satex-analyzer/commit/fd7ebec)
 - `fix` **Compat uses.** Only commands the document spells count, so listing letters and font names give no rows.
+- `fix` **Tagged pictures end.** A new register with two names stays one register after `\DocumentMetadata`, so a small `tikzpicture` in a tagged document is read to its end.
+- `fix` **Tagged headings.** Page marks satex does not know no longer give a false runaway argument in expl3's list code.
 - `fix` **Compat loads.** A package the kernel loads for `\DocumentMetadata` is no requirement of the document.
 - `feat` **Compat keys.** Keys such as `\includegraphics[alt=…]`, environments and removed commands get rows.
 - `fix` **Compat rollbacks.** `\usepackage{array}[=v2.4]` asks for a declared release instead of a date.
@@ -140,6 +163,8 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Unsettled builds.** The new `build-never-settles` rule names each reference whose value takes turns between runs. [`83405d6`](https://github.com/EagleoutIce/satex-analyzer/commit/83405d6)
 - `fix` **Breaks in boxes.** A paragraph in a box or tikz node shows the hyphen TeX sets, not every possible one. [`83405d6`](https://github.com/EagleoutIce/satex-analyzer/commit/83405d6)
 - `fix` **Missing characters.** A character the font lacks is no longer typeset, and the new rule `missing-character` reports it.
+- `fix` **Missing text.** Characters missing one after another are one finding that counts them, and text before any font is chosen says so.
+- `feat` **Chapters.** A chapter that no document reads is checked as part of an unknown document. Its commands are no longer reported as undefined.
 - `feat` **Trace stepper.** `satex trace -i` is a full-screen stepper that steps back, and `satex trace` shows widening. [`ff526d1`](https://github.com/EagleoutIce/satex-analyzer/commit/ff526d1) [`f1f3df7`](https://github.com/EagleoutIce/satex-analyzer/commit/f1f3df7) [`153eda8`](https://github.com/EagleoutIce/satex-analyzer/commit/153eda8)
 - `fix` **Lua primitives.** `tex.extraprimitives` names the engine's primitives, so ConTeXt's first Lua chunk runs.
 - `feat` **ConTeXt text.** A ConTeXt document starts under `\ctxcatcodes`, and its commands are unknown names, not undefined ones, so `\ifdefined` keeps both arms.
@@ -159,6 +184,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Trees per home.** A cache another user filled made a run read that user's TeX trees, and each `HOME` now has its own. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
 - `perf` **Restored caches.** A TeX tree unpacked again or a moved cache directory no longer voids stored runs and the tree index. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
 - `fix` **Cache bound.** Stored runs piled up past `limits.cache_size`, and the index in use was pruned first. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
+- `feat` **Shipped kernels.** `satex cache fetch` downloads the release's kernel cache, so a first run can skip building it.
 - `feat` **Cache for CI.** `satex cache verify` removes broken caches, `prune --size` trims once, and `cache.keep_versions` sets how many other builds' kernels stay. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
 - `feat` **Profiles per file.** A `.sty` a document loads is styled as a package, and l3build tests get a `test` profile. [`e3546c4`](https://github.com/EagleoutIce/satex-analyzer/commit/e3546c4)
 - `fix` **Plain TeX jobs.** Alignment templates and `\valign` run as TeX sets them, and a job ending in `\bye` is read as plain TeX. [`ccf8cfa`](https://github.com/EagleoutIce/satex-analyzer/commit/ccf8cfa)
@@ -206,14 +232,36 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Lints
 
+- `fix` **Uncited entries.** A `\bibitem` of a document without any `\cite` is reported as an entry never cited, not as an unused label.
+- `fix` **Error lines.** "Dimension too large", "Arithmetic overflow" and a wrong `\mag` stand on the line TeX names, not on the one below.
+- `fix` **Line budget.** A cut line of the body names `limits.text_line_steps`, the limit that helps, and not `limits.line_steps`.
+- `fix` **No end.** A plain TeX file that ends without `\bye` is reported also where only its commands tell that it is plain TeX.
+- `fix` **Fonts without TeX.** Where no TeX installation is found, a font satex cannot look up is unknown and no error.
+- `fix` **Missing inputs.** After an `\input`, package or class that is not found the run is incomplete, and nothing is reported as unused, uncited or undefined that the missing file may hold.
+- `fix` **Switch setters.** A setter written with `\let` copies of `\let` or `\iftrue` belongs to its switch.
+- `fix` **Input names.** `\input{appendix}` finds `appendix.tex` or `appendix` and no longer reads an installed `appendix.sty`.
 - `feat` **Bibliography failures.** A missing `.bib` file and `\bibliography` without a style are reported.
+- `fix` **Copies count.** A `\let` copy of `\ref` or `\bibliography` is treated like the original.
 - `fix` **Runaway arguments.** No safe fix deletes the brace that closes an abandoned call, and `\end{document}` it swallowed is not appended again.
 - `fix` **False hints.** expl3 declarations, listed dash words, `Appendix~\ref`, inserted `$` signs are no longer flagged.
+- `fix` **Directives in verbatim.** A `% satex-` comment inside an environment of your own that reads verbatim is no longer obeyed.
 - `fix` **Better places.** Undefined commands, `already defined`, redundant loads and robust commands name the right line, name and type.
 - `fix` **Slices.** A slice keeps what a kept command reads, such as `\title` for `\maketitle`.
+- `fix` **Small slices.** `satex slice` on a label leaves out what stands after it and more of what stands before it, and keeps the environment around it whole. A slice on a label holds its `\ref` only with `--forward`. A slice through a conditional, or of a document with `\DocumentMetadata`, compiles.
+- `fix` **No quiet commands by name.** Prose rules read the arguments of `\todo`, `\href` and others unless `lints.quiet-arguments.commands` names them.
+- `fix` **Slice notes.** The note on an empty slice goes to stderr, so `satex slice KEY > part.tex` holds no note.
+- `fix` **Files not read.** After a file that is not found or not followed, the current font and every length parameter are unknown. Before, text after a skipped class was reported as lost in `\nullfont`.
+- `fix` **Unprinted bibliography.** The missing `\printbibliography` is reported again with a biblatex whose own files expand a helper named after `\footfullcite`.
+- `fix` **Errors in captions.** An error a caption raises as its page goes out stands at the caption, not at the end of its figure.
+- `fix` **Labels in macros.** A `\label` a macro sets before its `\caption` is reported once, in the macro.
+- `fix` **Open listings.** A missing `\end{document}` that an unclosed listing read names the listing and the misspelled `\end`.
+- `fix` **Wrapper files.** A file that inputs a whole document by a macro's name is no longer read as a chapter.
+- `fix` **Random numbers in l3fp.** `\fp_eval:n` of a random number raises no errors in the text after it.
 
 ### Editors
 
+- `perf` **Findings after an edit.** Only the lint rules run again that read something the edit changed. The findings of the others stand.
+- `perf` **Undo.** An edit taken back is answered by the run before it, without running the document again.
 - `fix` **Undo in chapters.** An edit in an `\include`d chapter that is undone gives the findings of the restored text.
 - `fix` **Package loads.** Quick fixes load a package or TikZ library once, planned against the open buffer. [`53de339`](https://github.com/EagleoutIce/satex-analyzer/commit/53de339) [`fb03cb1`](https://github.com/EagleoutIce/satex-analyzer/commit/fb03cb1)
 - `fix` **Server robustness.** A malformed message no longer ends the server, and findings follow edits and disk changes. [`36eada3`](https://github.com/EagleoutIce/satex-analyzer/commit/36eada3) [`044d027`](https://github.com/EagleoutIce/satex-analyzer/commit/044d027)
@@ -240,6 +288,8 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Site and docs
 
+- `fix` **Page layout.** Nothing on the site scrolls sideways or overlaps on a phone, long tables wrap instead of cutting their text, and the playground's header stays on one line.
+- `fix` **Lint rules.** The rules page holds one group per category, so its contents list names each once.
 - `docs` **Short README.** The README holds the install, the main commands and links. Details moved to the wiki.
 - `docs` **How SaTeX works.** The wiki page steps through one example run, with a sidebar map and challenge labels. [`e309716`](https://github.com/EagleoutIce/satex-analyzer/commit/e309716)
 - `docs` **Core ideas.** How SaTeX works opens with seven core ideas, each with an example and its limits.
