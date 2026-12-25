@@ -199,6 +199,11 @@ impl Engine {
             let has = |set: &HashSet<PathBuf>| dirs.iter().any(|d| set.contains(d));
             if has(&moved) {
                 stale.extend(root.clone());
+                // a file that came or went may be none of the older run's reads ([`Engine::past`] is asked for
+                // those, the installation and the settings)
+                if let Some(root) = &root {
+                    self.past.remove(root);
+                }
             }
             // A document reading an input is asked again where that input's text moved.
             let again = root.is_some_and(|r| stale.contains(&r)) || input && has(&touched);
@@ -207,8 +212,6 @@ impl Engine {
             }
         }
         for root in &stale {
-            // what changed may not be among the older run's reads (a file that appeared)
-            self.past.remove(root);
             if let Some(run) = self.runs.get_mut(root) {
                 run.outside = None;
             }

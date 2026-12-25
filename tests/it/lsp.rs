@@ -9147,6 +9147,50 @@ fn an_edit_taken_back_runs_no_step_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: in a chapter the run before the edit read the chapter's open text, which the edit changed and the undo
+/// gives back. Nothing on disk changed, so the older run stands.
+/// Pins the look at the disk dropping it: the run of the edit read other text than the buffer now has.
+#[test]
+fn an_edit_taken_back_in_an_input_runs_no_step_again() {
+    if !crate::support::installed() {
+        return;
+    }
+    const PART: &str = "A plain line.\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-undo-input-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    std::fs::write(dir.join("part.tex"), PART).unwrap();
+    let mut server = serve(&dir, true);
+    open_file(&mut server, &dir, "main.tex");
+    let (uri, _) = open_file(&mut server, &dir, "part.tex");
+    let mut version = 1;
+    let mut ran = |text: &str| {
+        version += 1;
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
+        );
+        let mut ran = None;
+        loop {
+            let msg = server.read();
+            if msg["method"] == "satex/runInfo" && msg["params"]["version"] == version {
+                ran = msg["params"]["ranSteps"].as_u64();
+            }
+            if msg["method"] == "textDocument/publishDiagnostics"
+                && !provisional(&msg)
+                && msg["params"]["version"] == version
+            {
+                break ran;
+            }
+        }
+    };
+    assert!(ran("A plain line \\relax.\n").is_none_or(|ran| ran > 0));
+    assert_eq!(ran(PART), Some(0), "the edit taken back ran again");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A stray `}` after an environment raises TeX's "Too many }'s": the LSP
 /// publishes it as `satex lint` reports it, opened with it and typed in.
 /// Pins a publish that dropped it.
