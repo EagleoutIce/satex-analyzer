@@ -150,7 +150,7 @@ test("Type mode's rules at the spots that broke", async () => {
   const typeKeys = (text, at, keys) => { let f = null; for (const k of keys) { const e = E.key(text, at, k, { fresh: f }); if (typeof e === 'string') continue; const [a, b, body, step] = e; text = text.slice(0, a) + body + text.slice(b); f = E.grow(f, a, b, body.length); at = a + step; } return [text, at]; };
   // (Enter at the heading's end starts a paragraph after it; the keys after go there)
   const keyed = typeKeys(t, at('}'), [...' new', 'Enter', '}', '{', '$', 'x', '$', 'Backspace'])[0].split('\n');
-  assert.deepEqual([keyed[0], keyed[1], keyed[2]], ['\\section{Background new}', '', '\\}\\{\\label{sec:b}']);
+  assert.deepEqual([keyed[0], keyed[1], keyed[2]], ['\\section{Background new}\\label{sec:b}', '', '\\}\\{']);
   const xy = 'a \\(xy\\) b', close = xy.indexOf('\\)') + 2, open = xy.indexOf('\\(');
   assert.equal(typeKeys(xy, close, ['Backspace'])[0], 'a \\(x\\) b', 'Backspace after `\\)`: the last character inside');
   assert.equal(typeKeys(xy, close, ['Backspace', 'Backspace'])[0], 'a  b', 'then the formula of one character whole');

@@ -20,6 +20,7 @@ export default [
   // auto-compile is on by default (user 2026-12-15) once a first build is there; paused while the PDF is hidden
   // completion and command colors by the catcodes at the caret (user 2026-11-21: `\(\sum_` listed `\c__socket_…`)
   // user 2026-11-24: "Let's look at an example \\sum" in a paragraph gave pdfTeX's `Missing $ inserted`
+  { kind: 'editorkeys', name: 'wrap-selection-and-line-start', steps: 'a long line and a short one; select a word, press $: wrapped; the caret from the long line\'s end to the short line: scrolled back' },
   { kind: 'busylist', name: 'complete-while-busy' },
   { kind: 'overtaken', name: 'panels-while-typing', steps: 'type, open the caches dialog or the library, type on: each lists \\greet' },
   { kind: 'mathwrap', name: 'complete-math-in-text', text: "\\documentclass{article}\n\\begin{document}\nLet's look at an example \n\n\\(x + \\)\n\\end{document}\n", want: "example \\(\\sum_i\\)",

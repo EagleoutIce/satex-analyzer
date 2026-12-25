@@ -333,3 +333,29 @@ test('typing: < > | " by their text commands, math in plain TeX', () => {
   assert.equal(PE.typed(plain, 1, '<')[2], '$<$');
   assert.equal(PE.typed(plain, 1, '"')[2], '"');
 });
+
+// Intuition: a heading keeps its label and the preamble takes no paragraph. Pins Enter at a heading's end gluing its
+// `\label` to the next word, and Enter at the end of `\title{…}` writing text before `\begin{document}`.
+test('Enter at the end of a heading or title', () => table([
+  ['\\section{T}\\label{a}\nx', 10, 'Enter', '\\section{T}\\label{a}\n\n|\nx'],
+  ['\\section{T} \\label{a} \\index{t}\nx', 10, 'Enter', '\\section{T} \\label{a} \\index{t}\n\n|\nx'],
+  ['\\title{T}\n\\begin{document}\n', 8, 'Enter', /preamble/],
+  // the next item is indented as its line
+  ['\\begin{itemize}\n  \\item a', 25, 'Enter', '\\begin{itemize}\n  \\item a\n  \\item |'],
+]));
+
+// Intuition: `caf\'e` is one word to the person who typed it, its é one letter. Pins "Not typed here: comes from code
+// satex cannot place" for a word written with accent commands.
+test('accent commands: the word stands in the source', () => {
+  for (const [line, word, spelled] of [['and caf\\\'e au lait', 'café', 'caf\\\'e'], ['Schr\\"odinger and', 'Schrödinger', 'Schr\\"odinger'],
+    ['the \\\'{E}cole.', 'École', '\\\'{E}cole'], ['na{\\"\\i}ve', 'naïve', 'na{\\"\\i}ve'], ['gar\\c{c}on', 'garçon', 'gar\\c{c}on']]) {
+    const [[a, b]] = E.spans(line, word);
+    assert.equal(line.slice(a, b), spelled);
+    assert.equal(E.editable(line, a, b, []), null, spelled);
+    // the boundary after the last letter is the source word's end, the one before the first its start
+    assert.equal(E.readOffset(spelled, [...word].length), spelled.length);
+    assert.equal(E.readOffset(spelled, 0), 0);
+  }
+  assert.equal(E.readOffset('caf\\\'e', 3), 3, 'before the accent command, never inside it');
+  assert.deepEqual(E.spans('a\\\\\'quoted\' row', 'quoted'), [[4, 10]]);
+});

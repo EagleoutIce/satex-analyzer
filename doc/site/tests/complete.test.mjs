@@ -55,6 +55,7 @@ test('kept: served items first, names in force added once, ranges dropped', () =
   assert.equal(k[1].insertText, 'ref{$1}');
   // the server's order for another word ranks nothing here: shorter names first
   assert.deepEqual(labels(rank(kept([{ label: 'empty', sortText: '0' }, { label: 'emph', sortText: '1' }], []), 'emp')), ['emph', 'empty']);
+  assert.deepEqual(labels(kept([{ label: 'SI' }, { label: 'SI', detail: 'siunitx' }], [{ label: 'si' }, { label: 'si' }])), ['SI', 'si'], 'one row per name');
   assert.equal(kept(undefined, undefined), null, 'a place never asked keeps nothing');
   assert.deepEqual(labels(kept([{ label: 'fig:a' }], undefined)), ['fig:a'], 'labels after \\ref{ need no names in force');
   assert.deepEqual(labels(kept(undefined, names)), ['emph', 'mycmd'], 'the names in force alone before the first list');
@@ -71,13 +72,24 @@ test('kept: the order of a list is the server\'s, before and after its next answ
   assert.deepEqual(labels(rank(kept(commands, []), 'set')), labels(rank(commands, 'set')));
 });
 
-// Intuition: a second answer under an open list takes new items in and leaves the order of those it showed. Pins the
-// highlighted `table` moved below `tabbing` while the person reads (testers, 2026-12-24).
-test('settled: what an open list showed keeps its order', () => {
+// Intuition: a second answer under an open list puts new items after those it showed, which keep their places. Pins the
+// highlighted `table` moved below `tabbing` while the person reads, and a late first item (`\bibcite` over `\big`)
+// taking the highlight (testers, 2026-12-24).
+test('settled: what an open list showed keeps its place, new items follow', () => {
   const of = (...l) => l.map((label) => ({ label }));
-  assert.deepEqual(labels(settled(of('tabbing', 'table', 'tabu', 'tabular'), ['table', 'tabular', 'tabbing'])), ['table', 'tabular', 'tabu', 'tabbing']);
+  assert.deepEqual(labels(settled(of('tabbing', 'table', 'tabu', 'tabular'), ['table', 'tabular', 'tabbing'])), ['table', 'tabular', 'tabbing', 'tabu']);
+  assert.deepEqual(labels(settled(of('bibcite', 'big'), ['big'])), ['big', 'bibcite']);
   assert.deepEqual(labels(settled(of('b', 'a'), undefined)), ['b', 'a'], 'a list newly opened: its own order');
-  assert.deepEqual(labels(settled(of('b', 'a'), ['gone', 'a'])), ['b', 'a']);
+  assert.deepEqual(labels(settled(of('b', 'a'), ['gone', 'a'])), ['a', 'b']);
+});
+
+// Intuition: a command authors type most leads among equally close names, whichever list it is in and though its package
+// is still to load. Pins Tab on `\geo` writing serbian-lig's `\geografi` and Enter on `\set` taking the primitive
+// `\setbox` for `\setlength` (testers, 2026-12-24).
+test('rank: the common command leads, of a package not loaded too', () => {
+  const lig = (label) => ({ label, sortText: `~0000${label}`, additionalTextEdits: [{}] });
+  assert.deepEqual(labels(rank([lig('geografi'), { label: 'geometry', data: { prior: '19999990054' }, additionalTextEdits: [{}] }], 'geo')), ['geometry', 'geografi']);
+  assert.deepEqual(labels(rank([{ label: 'setbox' }, { label: 'setlength', data: { prior: '19999990052' } }], 'set')), ['setlength', 'setbox']);
 });
 
 // Intuition: when the worker is free again the open list takes the server's items, and the selection stays on the

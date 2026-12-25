@@ -843,6 +843,9 @@ fn completion_pictures_what_tikz_keys_draw() {
     let draw = "\\draw[".len() as u32;
     let find = |items: &[Value], label: &str| items.iter().find(|i| i["label"] == label).cloned();
     let items = complete(&mut server, &uri, 6, draw);
+    // tikz's keys of a sign (`'`, `>`) are offered after the ones a word names, the list opened with them
+    assert!(items[0]["label"].as_str().is_some_and(|l| l.starts_with(char::is_alphabetic)), "{}", items[0]);
+    assert!(find(&items, ">").is_some(), "`>` stays offered");
     let thick = find(&items, "thick").expect("thick offered");
     assert!(thick["documentation"]["value"].as_str().unwrap_or("").contains("0.8pt"), "{thick}");
     assert!(thick["data"]["preview"].as_str().is_some_and(|s| s.starts_with("<svg")), "{thick}");
@@ -2184,6 +2187,9 @@ fn library_arguments_complete_their_libraries() {
     let items = complete(&mut server, &uri, 2, "\\usetikzlibrary{calc,posi".len() as u32);
     assert!(labels(&items).contains(&"positioning"), "{:?}", labels(&items));
     assert!(labels(&items).iter().all(|l| l.starts_with("posi")), "{:?}", labels(&items));
+    // each says the file it loads, never the pattern its name stands in
+    let detail = items.iter().find(|i| i["label"] == "positioning").map(|i| i["detail"].clone());
+    assert_eq!(detail, Some("tikzlibrarypositioning.code.tex".into()), "{items:?}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
     // the first call, empty: what the argument loads is known all the same, no pgf keys

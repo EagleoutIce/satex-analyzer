@@ -133,6 +133,26 @@ test("a kept file's folder is made", () => {
   try { keep(join(dir, 'target/e2e/times.json'), '{}'); assert.equal(readFileSync(join(dir, 'target/e2e/times.json'), 'utf8'), '{}'); } finally { rmSync(dir, { recursive: true }); }
 });
 
+// Intuition: asking what a command writes loads its package in the analyzer, so only a package the text loads is asked
+// about before the person takes the command. Pins a plain article's preamble analyzing biblatex for seconds while `\use`
+// was typed (testers, 2026-12-24).
+test('ask ahead: never for a package the text lacks', async () => {
+  const asked = [];
+  const make = new Function('unknown', 'insertions', 'insertionKey', 'insertionOf', 'setTimeout', 'clearTimeout', `const running = 0, version = 0, REFINE_MS = 0; let aheadTimer = 0; ${body('function askAhead(i)')}}; return askAhead;`);
+  const askAhead = make(() => true, new Map(), (i) => i.label, (i) => asked.push(i.label), (f) => f(), () => {});
+  for (const i of [{ label: 'own' }, { label: 'brought', data: { package: 'p', load: false } }, { label: 'lacked', data: { package: 'q', load: true } }, { label: 'served', additionalTextEdits: [{}] }]) askAhead(i);
+  assert.deepEqual(asked, ['own', 'brought']);
+});
+
+// Intuition: after `\end{` the environment still open there comes first, from the text alone (a run may hold the server).
+// Pins a list opening with `list`, `math`, `array` inside an `enumerate` (testers, 2026-12-24).
+test('\\end{: the open environment first', () => {
+  const make = new Function('keptFor', 'uri', `${body('function endItems(text, at')}}; return endItems;`);
+  const endItems = make(() => [{ label: 'list' }, { label: 'enumerate' }], () => 'f');
+  const text = '\\begin{document}\n\\begin{enumerate}\n\\item one\n\\end{';
+  assert.deepEqual(endItems(text, text.length).map((i) => i.label), ['enumerate', 'document', 'list']);
+});
+
 // One rule writes the arguments of a command taken before they were known, for the editor and the pages: a second copy
 // left the pages writing `\subsection` bare after the editor was right.
 test('the arguments said late are written by one function, in the editor and on the pages', async () => {

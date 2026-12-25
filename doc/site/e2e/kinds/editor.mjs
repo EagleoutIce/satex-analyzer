@@ -257,6 +257,30 @@ export async function gutterkey(p, sc) {
   return res;
 }
 
+/** `editorkeys`: `$` over a selected word wraps it (it replaced the word), and a caret sent from far along a long
+ * line to a short one shows that line from its start (the editor stayed scrolled sideways, its lines looking blank). */
+export async function editorkeys(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  await started(p);
+  await example(p, 'hello.tex');
+  const view = `(document.querySelector('.cm-content').cmView?.view ?? document.querySelector('.cm-editor').satexView)`;
+  const long = `${'long words '.repeat(40)}end`;
+  await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${J(`${long}\nHello world here.\n`)} } }); v.focus();
+    const at = v.state.doc.line(2).from + 6; v.dispatch({ selection: { anchor: at, head: at + 5 } }); })()`);
+  await p.key('$');
+  await sleep(200);
+  const row = await p.eval(`${view}.state.doc.line(2).text`);
+  if (row !== 'Hello $world$ here.') res.fails.push(`$ over the selected word: ${J(row)}`);
+  await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: v.state.doc.line(1).to }, scrollIntoView: true }); })()`);
+  await sleep(200);
+  const far = await p.eval(`${view}.scrollDOM.scrollLeft`);
+  await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: v.state.doc.line(2).from + 2 }, scrollIntoView: true }); })()`);
+  await sleep(200);
+  res.info.scrolled = [far, await p.eval(`${view}.scrollDOM.scrollLeft`)];
+  if (res.info.scrolled[1]) res.fails.push(`the short line's caret leaves the editor scrolled: ${res.info.scrolled}`);
+  return res;
+}
+
 /** `namebox`: the new-file name box is open while the first findings arrive (they redraw the tree): the box and
  * the typed half name stay, and Enter adds the whole name, not the half that was typed when the redraw came. */
 export async function namebox(p, sc) {

@@ -74,6 +74,7 @@ declare global {
       erased(text: string, at: number, back: boolean, fresh?: [number, number] | null): [number, number];
       cluster(text: string, at: number, back: boolean): number;
       charStep(text: string, at: number, back: boolean): number;
+      readOffset(src: string, k: number): number;
       checked(text: string, edit: [number, number, string, number?], o?: object): string | null;
       naming(text: string, at: number, fresh?: [number, number] | null): boolean;
       entries(texts: Record<string, string>, root: string, kind: string): [string, number, number, number][];
@@ -735,7 +736,8 @@ declare global {
     // verbatim: every character is text; an inline body holds one line and not its closer
     const v = verbatimAt(text, from);
     if (v && to <= v.to) return v.block || !/[\n]/.test(text.slice(from, to)) && !text.slice(from, to).includes(v.close) ? null : 'it ends the verbatim text';
-    if (!plain(text.slice(from, to))) return 'the text there holds markup';
+    // (an accented letter written with its command is a letter)
+    if (!plain(composed(text.slice(from, to))[0])) return 'the text there holds markup';
     if (keys.some(([a, b]) => a < to && from < b || a === from && b === to)) return 'it is a key (a label, a reference, a citation)';
     const st = read ?? readTo(text, from), l = st.last;
     if (l && l.s < from && (l.t === '%' ? l.e >= from : l.e > from)) return l.t === '%' ? 'it is a comment' : /^\\(begin|end)\{/.test(l.t) ? "it is an environment's name" : "it is a command's name";
@@ -865,13 +867,35 @@ declare global {
     if (n) return [a, a + n];
     return f && b <= f[0] ? [f[0] - (b - a), f[1] - (b - a)] : f && a >= f[1] ? f : null;
   }
+  /** A letter written with its accent command (`\\'e`, `\\"{o}`, `{\\c c}`, `\\'{\\i}`) and the combining mark each sets. */
+  const ACCENT = /\\(?:(["'`^~=.])\s*|([uvHcdbkr])(?:\s+|(?=\{)))(?:\{\\?([A-Za-z])\}|\\?([A-Za-z]))/y;
+  const MARKS: Record<string, string> = { '\'': '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308', '~': '\u0303', '=': '\u0304', '.': '\u0307', u: '\u0306', v: '\u030C', H: '\u030B', c: '\u0327', d: '\u0323', b: '\u0331', k: '\u0328', r: '\u030A' };
+  /** `line` as it is read, each accented letter one character, and each character's offset in `line` (one past the end too). */
+  function composed(line: string): [string, number[]] {
+    let out = '';
+    const at: number[] = [];
+    for (let i = 0; i < line.length;) {
+      // `\\\\'` is a row's end before a quote; `{\\'e}` is the letter too
+      const b = line[i] === '{' ? 1 : 0;
+      ACCENT.lastIndex = i + b;
+      const m = line[i + b] === '\\' && line[i + b - 1] !== '\\' ? ACCENT.exec(line) : null;
+      const c = m && (!b || line[ACCENT.lastIndex] === '}') ? ((m[3] ?? m[4])! + MARKS[m[1] ?? m[2]!]!).normalize('NFC') : '';
+      at.push(i);
+      if (c.length === 1) { out += c; i = ACCENT.lastIndex + b; } else out += line[i++];
+    }
+    at.push(line.length);
+    return [out, at];
+  }
   /** Where `word` (a word of the page, edge punctuation left out, ligatures `ﬁ` as letters) stands whole in a source line, each occurrence; none after a backslash. */
   function spans(line: string, word: string): [number, number][] {
     const bare = word.normalize('NFKC').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
     if (!bare) return [];
+    const [read, at] = composed(line);
     const re = new RegExp(`(?<![\\p{L}\\p{N}\\\\])${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu');
-    return [...line.matchAll(re)].map((m) => [m.index, m.index + bare.length]);
+    return [...read.matchAll(re)].map((m) => [at[m.index]!, at[m.index + bare.length]!]);
   }
+  /** The offset in the source word `src` of its `k`th character as read (`caf\\'e`: the 4th is before `\\'`). */
+  const readOffset = (src: string, k: number) => { const [, at] = composed(src); return at[Math.min(Math.max(k, 0), at.length - 1)]!; };
   /** A character typed (or pasted) into prose, written as what a person typing there means. The rule, by what each
    * special character does in a paragraph:
    * - `~` is a tie (`See~\\ref{…}`), what a LaTeX author types it for: kept. A printed tilde is `\\textasciitilde`.
@@ -1190,10 +1214,16 @@ declare global {
       if (text[j] !== '}') break;
       end = j + 1;
     }
-    if (end > at) return [end, end, br, br.length];
+    if (end > at) {
+      // text after `\title{…}` in the preamble stops the build; a heading keeps its `\label`
+      if (end <= preambleEnd(text)) return 'a new paragraph cannot start in the preamble';
+      end += /^(?:[ \t]*\\(?:label|index)\s*\{[^{}\n]*\})*/.exec(text.slice(end))![0].length;
+      return [end, end, br, br.length];
+    }
     // the last line of an item in a list (the rest of the source line blank): the next item, as a list's Enter does
     const list = listAt(text, at), rest = text.slice(at, (text.indexOf('\n', at) + 1 || text.length + 1) - 1);
-    if (list && !rest.trim()) { const item = `\n\\item${list === 'description' ? '[]' : ''} `; return [at, at, item, item.length]; }
+    // (indented as the item's own line)
+    if (list && !rest.trim()) { const indent = /(?:^|\n)([ \t]*)\\item(?![A-Za-z@])[^\n]*$/.exec(text.slice(0, at))?.[1] ?? '', item = `\n${indent}\\item${list === 'description' ? '[]' : ''} `; return [at, at, item, item.length]; }
     return [at, at, br, br.length];
   }
   /** The environments open at offset `at`, outermost first. */
@@ -2498,7 +2528,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
+  self.satexPdfEdit = { stops, slots, lineSlot, sideTag, escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

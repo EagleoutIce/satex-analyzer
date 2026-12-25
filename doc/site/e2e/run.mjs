@@ -18,7 +18,7 @@ import { refactor } from './kinds/refactor.mjs';
 import { move } from './kinds/move.mjs';
 import { menus } from './kinds/menus.mjs';
 import { crash } from './kinds/crash.mjs';
-import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken } from './kinds/editor.mjs';
+import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys } from './kinds/editor.mjs';
 import { scratch } from './kinds/scratch.mjs';
 import { landing } from './kinds/landing.mjs';
 import { insert } from './kinds/insert.mjs';
@@ -59,7 +59,7 @@ for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|spee
 // tests/reports.yaml: the scenarios that pin what a user reported. No known-red entry excuses one.
 const REPORTED = new Set([...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll(/^ +e2e: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
 for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
-const RUN = { ...KINDS, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline, offers, shown, start };
+const RUN = { ...KINDS, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline, offers, shown, start };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);

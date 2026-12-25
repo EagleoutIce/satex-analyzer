@@ -1182,12 +1182,13 @@
   }
   /** `i` with its text where that is known by now. */
   const saidNow = (i) => { const text = unknown(i) ? insertions.get(insertionKey(i)) : null; return typeof text === 'string' ? itemWriting(i, text) : i; };
-  /** The item a list shows first, asked before it is taken, once the word rests: no question per key, and no package
-   * loaded while a run goes on. */
+  /** The item a list shows first, asked before it is taken, once the word rests: no question per key. One of a package
+   * the text lacks waits until it is taken (asking loads the package, seconds for one nobody may want), and no package
+   * is loaded while a run goes on. */
   let aheadTimer = 0;
   function askAhead(i) {
     clearTimeout(aheadTimer);
-    if (!i || !unknown(i) || insertions.has(insertionKey(i))) return;
+    if (!i || !unknown(i) || i.data?.load || i.additionalTextEdits?.length || insertions.has(insertionKey(i))) return;
     const at = version;
     aheadTimer = setTimeout(() => { if (version === at && !(running && i.data?.package)) insertionOf(i); }, REFINE_MS);
   }
@@ -1583,6 +1584,8 @@
         const anchor = before === '(' && now.slice(typed.length).includes('.');
         if (!items.length || items.incomplete || anchor || !now.startsWith(typed) || !goesOn(now.slice(typed.length))) return null;
         const left = options(now);
+        // what typing on shows is what a second answer for it keeps in place
+        shownNow = { key: `${uri()}|${from}|${now}`, labels: left.map((i) => i.label) };
         if (own) typedOn();
         return standIn && !left.length ? null : { ...r, to: Math.max(to, c.pos), options: left };
       };
@@ -1873,6 +1876,20 @@
       v.dispatch({ changes: { from: r.edit.from, to: r.edit.to, insert: r.edit.now }, selection: { anchor: r.anchor ?? r.caret, head: r.caret }, userEvent: 'input' });
       return true;
     } });
+    // a caret moved by a key or from the views to a place its line shows from the start: scrolled back there
+    const lineStart = view.EditorView.updateListener.of((u) => {
+      const v = u.view;
+      if (!u.selectionSet || !v.scrollDOM.scrollLeft || u.transactions.some((t) => t.isUserEvent('select.pointer'))) return;
+      v.requestMeasure({ key: 'line-start', read: () => { const c = v.coordsAtPos(v.state.selection.main.head); return c && c.left - v.contentDOM.getBoundingClientRect().left < v.scrollDOM.clientWidth * 0.8; },
+        write: (fits) => { if (fits) v.scrollDOM.scrollLeft = 0; } });
+    });
+    // `$` or `"` typed over a selection wraps it, as `{` and `(` do, the words kept selected
+    const wrapSelection = view.EditorView.inputHandler.of((v, from, to, text) => {
+      if (from === to || !/^[$"]$/.test(text) || state.file in state.ro) return false;
+      v.dispatch(v.state.changeByRange((r) => r.empty ? { range: r }
+        : { changes: [{ from: r.from, insert: text }, { from: r.to, insert: text }], range: st.EditorSelection.range(r.anchor + 1, r.head + 1) }), { userEvent: 'input.type' });
+      return true;
+    });
     const closeEnvironment = view.EditorView.inputHandler.of((v, from, to, text) => {
       if (text !== '}' || from !== to || state.file in state.ro) return false;
       const s = v.state, line = s.doc.lineAt(from);
@@ -2019,7 +2036,7 @@
         if (c.doc) span.append(Object.assign(document.createElement('span'), { className: 'cm-doc', textContent: c.doc }));
         return span;
       } }, { position: 20, render: (c) => Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol ?? '' }) }] }),
-        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), tabKeys(view, '\t', tabCompletes),
+        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), st.Prec.high(wrapSelection), lineStart, tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
         EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
@@ -13079,8 +13096,9 @@
     while (past < tail.length && text[from + span[1] + past] === tail[past]) past++;
     // past a glyph the source does not spell there (`world!` of `\\greet{world}`: the macro's body sets `!` after its
     // argument): the caret after the call, never in the argument
-    const call = k > span[1] - span[0] + past && tail.length > past ? PE.afterCall(text, from + span[1] + past) : null;
-    const at = edge ?? call ?? from + span[0] + Math.min(Math.max(k, 0), span[1] - span[0] + past), pos = pdfPos(text, at);
+    // `k` counts the letters shown, an accented one may be written with its command
+    const src = text.slice(from + span[0], from + span[1] + past), call = k > PE.readOffset(src, k) && k > span[1] - span[0] + past && tail.length > past ? PE.afterCall(text, from + span[1] + past) : null;
+    const at = edge ?? call ?? from + span[0] + PE.readOffset(src, k), pos = pdfPos(text, at);
     return { file, line: pos.line + 1, col: pos.character + 1, at, anchor: edge ?? from + span[0], s0: from + span[0], k: k0, call, def, edge: edge != null, unread, miss: weak, weak };
   }
   /** Line `line` of text `was` of `file` (a build's, a run's) as a line of the open text: moved by the lines the edits
@@ -15223,6 +15241,8 @@
     if (!made) all = typeableItems(all, lettersIn(g.text, g.at));
     return made ? [own, ...rank(all, '', math).filter((i) => i.label !== name)].slice(0, 60) : rank([...all.filter((i) => i.label !== 'textbackslash'), back], name, math).slice(0, 60);
   }
+  /** `items` for the open list: what it showed for the same letters at the same place stays first (`settled`). */
+  const pdfMenuKept = (items, from, typed) => settled(items, pdfMenu?.from === from && pdfMenu.typed === typed ? pdfMenu.items.map((i) => i.label) : undefined);
   /** `fresh`: the open list takes the free worker's items, its selection kept on its item (`refreshKept`). */
   async function pdfMenuShow(again = true, fresh = false) {
     // the name typed ends where the letters at the caret end (`\\sum_` in the body: none)
@@ -15251,10 +15271,11 @@
       const have = new Set(full.map((i) => i.label));
       full = [...full, ...pdfMenu.items.filter((i) => i.label !== 'textbackslash' && !have.has(i.label))];
     }
-    const items = pdfMenuItems(full, n[1]);
+    const items = pdfMenuItems(full, n[1]), was = pdfMenu?.items?.[pdfMenu.sel]?.label;
     if (!items.length) return pdfMenuOff();
     if (!pdfMenu) { pdfMenu = { el: Object.assign(document.createElement('ul'), { className: 'complete type-complete', role: 'listbox' }) }; document.body.append(pdfMenu.el); }
-    Object.assign(pdfMenu, { items, sel: fresh ? reselect(items, pdfMenu.items?.[pdfMenu.sel]?.label) : 0, from });
+    Object.assign(pdfMenu, { items: fresh ? pdfMenuKept(items, from, n[1]) : items, typed: n[1], from });
+    pdfMenu.sel = fresh ? reselect(pdfMenu.items, was) : 0;
     pdfMenu.el.onmousedown = (e) => { e.preventDefault(); const li = e.target.closest('li'); if (li) pdfMenuPick(+li.dataset.i); };
     pdfMenuDraw();
     // a list answered before the server (kept items, a run under way) takes the server's own once it answers
@@ -15271,7 +15292,8 @@
     const have = new Set(got.map((i) => i.label));
     const items = pdfMenuItems([...got, ...pdfMenu.items.filter((i) => i.label !== 'textbackslash' && !have.has(i.label))], typed);
     if (!items.length) return;
-    Object.assign(pdfMenu, { items, sel: reselect(items, pdfMenu.items?.[pdfMenu.sel]?.label) });
+    const was = pdfMenu.items?.[pdfMenu.sel]?.label, shown = pdfMenuKept(items, from, typed);
+    Object.assign(pdfMenu, { items: shown, typed, sel: reselect(shown, was) });
     pdfMenuDraw();
   }
   /** The list of the argument the caret stands in (`\\usepackage{|}` packages, `\\begin{` environments, `\\ref{` labels), asked
@@ -15287,7 +15309,7 @@
     const items = rank(all, word).slice(0, 60);
     if (!items.length) return pdfMenuOff();
     if (!pdfMenu) { pdfMenu = { el: Object.assign(document.createElement('ul'), { className: 'complete type-complete', role: 'listbox' }) }; document.body.append(pdfMenu.el); }
-    Object.assign(pdfMenu, { items, sel: 0, from, arg: true });
+    Object.assign(pdfMenu, { items, sel: 0, from, arg: true, typed: undefined });
     pdfMenu.el.onmousedown = (e) => { e.preventDefault(); const li = e.target.closest('li'); if (li) pdfMenuPick(+li.dataset.i); };
     pdfMenuDraw();
   }

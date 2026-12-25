@@ -2599,7 +2599,10 @@ fn optional_default(analysis: &Analysis, name: &str, nth: usize) -> Option<Strin
 }
 
 fn option_items(analysis: &Analysis, name: &str) -> Vec<CompletionItem> {
-    let options = query::options(analysis, name);
+    let mut options = query::options(analysis, name);
+    // the keys a word names before those of a sign (tikz's `'`, `>`), which would open the list
+    let sign = |k: &str| !k.rsplit('/').next().unwrap_or(k).starts_with(char::is_alphabetic);
+    options.sort_by_key(|r| r.get("key").and_then(Json::as_str).is_some_and(sign));
     let families: BTreeSet<&str> = options.iter().filter_map(|r| r.get("family")?.as_str()).collect();
     // A family whose unknown keys may be arrow specs takes the declared tips.
     let tips: Vec<CompletionItem> = families
@@ -2836,10 +2839,11 @@ fn library_items(
 ) -> Vec<CompletionItem> {
     let ext = ext.unwrap_or_default();
     let all = crate::caches::distribution::files_with(&analysis.distribution.roots, "");
-    let detail = format!("{prefix}…{suffix}{ext}");
     let names = all.iter().filter_map(|(name, _)| name.strip_prefix(prefix)?.strip_suffix(ext)?.strip_suffix(suffix));
     let names: BTreeSet<&str> = names.filter(|m| !m.is_empty() && m.starts_with(typed)).collect();
-    names.into_iter().map(|m| item(m.to_string(), CompletionItemKind::MODULE, Some(detail.clone()), 0)).collect()
+    // the file each name loads
+    let loads = |m: &str| item(m.to_string(), CompletionItemKind::MODULE, Some(format!("{prefix}{m}{suffix}{ext}")), 0);
+    names.into_iter().map(loads).collect()
 }
 
 /// Whether `root` is a tree of the user's or the site's own rather than of
