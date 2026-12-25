@@ -1,20 +1,24 @@
 <!-- generated from types by satex-doc; do not edit -->
 
-<svg class="map types" viewBox="0 0 846.6 762" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The types as a tree: the most general one at the left, each type right of the one above it.">
+<svg class="map types" viewBox="0 0 919.6 762" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The types as a tree: the most general one at the left, each type right of the one above it.">
 <style>
 .types{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#59636e}
 @media(prefers-color-scheme:dark){.types{--f-bg:#0d1117;--f-fg:#e6edf3;--f-line:#30363d;--f-soft:#9198a1}}
 .types .mp-back{fill:var(--f-bg)}.types text{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.types path{fill:none;stroke:var(--f-soft);stroke-opacity:.6}.types g rect{fill:var(--k);fill-opacity:.14;stroke:var(--k);stroke-opacity:.7}.types .ty-top{--k:#8a8f98}.types .ty-quantity{--k:#3b82f6}.types .ty-register{--k:#ea7a1a}.types .ty-key{--k:#8b5cf6}.types .ty-file{--k:#14b8a6}.types .ty-cs{--k:#ef4444}.types .ty-expl3{--k:#ca8a04}.types .ty-text{--k:#22a35a}
 </style>
 <rect class="mp-back" width="100%" height="100%" rx="8"/>
-<g class="ty-quantity"><title>box: a box register's number</title><rect x="385" y="12" width="39.9" height="24" rx="4"/><text x="394" y="28">box</text></g>
-<g class="ty-register"><title>count register: a count register an assignment names</title><rect x="385" y="44" width="120.200005" height="24" rx="4"/><text x="394" y="60">count register</text></g>
+<g class="ty-expl3"><title>int variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="546.5" y="12" width="105.600006" height="24" rx="4"/><text x="555.5" y="28">int variable</text></g>
+<path d="M505.2 24C525.85 24,525.85 24,546.5 24"/><g class="ty-register"><title>count register: a count register an assignment names</title><rect x="385" y="12" width="120.200005" height="24" rx="4"/><text x="394" y="28">count register</text></g>
+<g class="ty-quantity"><title>box: a box register's number</title><rect x="385" y="44" width="39.9" height="24" rx="4"/><text x="394" y="60">box</text></g>
 <path d="M314.5 40C349.75 40,349.75 24,385 24"/><path d="M314.5 40C349.75 40,349.75 56,385 56"/><g class="ty-quantity"><title>number: ⟨number⟩, read by `scan_int`</title><rect x="252.70001" y="28" width="61.800003" height="24" rx="4"/><text x="261.7" y="44">number</text></g>
-<g class="ty-register"><title>dimen register: a dimen register an assignment names</title><rect x="473.5" y="76" width="120.200005" height="24" rx="4"/><text x="482.5" y="92">dimen register</text></g>
-<path d="M439.5 88C456.5 88,456.5 88,473.5 88"/><g class="ty-quantity"><title>dimen: ⟨dimen⟩, read by `scan_dimen`</title><rect x="385" y="76" width="54.5" height="24" rx="4"/><text x="394" y="92">dimen</text></g>
-<g class="ty-register"><title>skip register: a skip register an assignment names</title><rect x="385" y="108" width="112.9" height="24" rx="4"/><text x="394" y="124">skip register</text></g>
+<g class="ty-expl3"><title>dim variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="700.7" y="76" width="105.600006" height="24" rx="4"/><text x="709.7" y="92">dim variable</text></g>
+<path d="M666.7 88C683.7 88,683.7 88,700.7 88"/><g class="ty-register"><title>dimen register: a dimen register an assignment names</title><rect x="546.5" y="76" width="120.200005" height="24" rx="4"/><text x="555.5" y="92">dimen register</text></g>
+<path d="M439.5 88C493 88,493 88,546.5 88"/><g class="ty-quantity"><title>dimen: ⟨dimen⟩, read by `scan_dimen`</title><rect x="385" y="76" width="54.5" height="24" rx="4"/><text x="394" y="92">dimen</text></g>
+<g class="ty-expl3"><title>skip variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="546.5" y="108" width="112.9" height="24" rx="4"/><text x="555.5" y="124">skip variable</text></g>
+<path d="M497.9 120C522.2 120,522.2 120,546.5 120"/><g class="ty-register"><title>skip register: a skip register an assignment names</title><rect x="385" y="108" width="112.9" height="24" rx="4"/><text x="394" y="124">skip register</text></g>
 <path d="M299.90002 104C342.45 104,342.45 88,385 88"/><path d="M299.90002 104C342.45 104,342.45 120,385 120"/><g class="ty-quantity"><title>glue: ⟨glue⟩, a dimen with optional stretch and shrink</title><rect x="252.70001" y="92" width="47.2" height="24" rx="4"/><text x="261.7" y="108">glue</text></g>
-<g class="ty-register"><title>muskip register: a muskip register an assignment names</title><rect x="385" y="140" width="127.5" height="24" rx="4"/><text x="394" y="156">muskip register</text></g>
+<g class="ty-expl3"><title>muskip variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="546.5" y="140" width="127.5" height="24" rx="4"/><text x="555.5" y="156">muskip variable</text></g>
+<path d="M512.5 152C529.5 152,529.5 152,546.5 152"/><g class="ty-register"><title>muskip register: a muskip register an assignment names</title><rect x="385" y="140" width="127.5" height="24" rx="4"/><text x="394" y="156">muskip register</text></g>
 <path d="M314.5 152C349.75 152,349.75 152,385 152"/><g class="ty-quantity"><title>muglue: ⟨mudimen⟩ or ⟨muglue⟩</title><rect x="252.70001" y="140" width="61.800003" height="24" rx="4"/><text x="261.7" y="156">muglue</text></g>
 <path d="M160.3 96C206.5 96,206.5 40,252.70001 40"/><path d="M160.3 96C206.5 96,206.5 104,252.70001 104"/><path d="M160.3 96C206.5 96,206.5 152,252.70001 152"/><g class="ty-quantity"><title>quantity: a number, dimen, glue or muglue</title><rect x="83.9" y="84" width="76.4" height="24" rx="4"/><text x="92.9" y="100">quantity</text></g>
 <g class="ty-expl3"><title>str variable: a string or comma list, which expl3 keeps as token lists</title><rect x="385" y="172" width="105.600006" height="24" rx="4"/><text x="394" y="188">str variable</text></g>
@@ -39,8 +43,8 @@ environment name: an environment's name
 declared key: a key a document command declares and others read by its name
 index entry: a term an index or glossary program sorts
 color name: a color's name, which a `\csname` forms for its definition
-code language: a programming language a code listing highlights</title><rect x="473.5" y="357" width="346.5" height="62" rx="4"/><text x="482.5" y="373">label · citation key · option key · pgf key</text><text x="482.5" y="392">environment name · declared key · index entry</text><text x="482.5" y="411">color name · code language</text></g>
-<path d="M424.9 388C449.2 388,449.2 388,473.5 388"/><g class="ty-key"><title>key: a key of no known kind</title><rect x="385" y="376" width="39.9" height="24" rx="4"/><text x="394" y="392">key</text></g>
+code language: a programming language a code listing highlights</title><rect x="546.5" y="357" width="346.5" height="62" rx="4"/><text x="555.5" y="373">label · citation key · option key · pgf key</text><text x="555.5" y="392">environment name · declared key · index entry</text><text x="555.5" y="411">color name · code language</text></g>
+<path d="M424.9 388C485.7 388,485.7 388,546.5 388"/><g class="ty-key"><title>key: a key of no known kind</title><rect x="385" y="376" width="39.9" height="24" rx="4"/><text x="394" y="392">key</text></g>
 <g class="ty-file"><title>TeX file (.tex): a file read as TeX source
 package (.sty): a package
 class (.cls): a document class
@@ -49,8 +53,8 @@ bibliography style (.bst): a BibTeX style
 biblatex bibliography style (.bbx): a biblatex bibliography style
 biblatex citation style (.cbx): a biblatex citation style
 theme (.sty): a package the code names by a prefix around the text
-graphic file: a figure, its extension decided by the run</title><rect x="473.5" y="427" width="361.1" height="119" rx="4"/><text x="482.5" y="443">TeX file (.tex) · package (.sty) · class (.cls)</text><text x="482.5" y="462">bibliography database (.bib)</text><text x="482.5" y="481">bibliography style (.bst)</text><text x="482.5" y="500">biblatex bibliography style (.bbx)</text><text x="482.5" y="519">biblatex citation style (.cbx) · theme (.sty)</text><text x="482.5" y="538">graphic file</text></g>
-<path d="M432.2 486.5C452.85 486.5,452.85 486.5,473.5 486.5"/><g class="ty-file"><title>file: a file of no known kind</title><rect x="385" y="474.5" width="47.2" height="24" rx="4"/><text x="394" y="490.5">file</text></g>
+graphic file: a figure, its extension decided by the run</title><rect x="546.5" y="427" width="361.1" height="119" rx="4"/><text x="555.5" y="443">TeX file (.tex) · package (.sty) · class (.cls)</text><text x="555.5" y="462">bibliography database (.bib)</text><text x="555.5" y="481">bibliography style (.bst)</text><text x="555.5" y="500">biblatex bibliography style (.bbx)</text><text x="555.5" y="519">biblatex citation style (.cbx) · theme (.sty)</text><text x="555.5" y="538">graphic file</text></g>
+<path d="M432.2 486.5C489.35 486.5,489.35 486.5,546.5 486.5"/><g class="ty-file"><title>file: a file of no known kind</title><rect x="385" y="474.5" width="47.2" height="24" rx="4"/><text x="394" y="490.5">file</text></g>
 <g class="ty-register"><title>counter: the name of a LaTeX counter, `c@⟨counter⟩`
 dimen name: the name of a register of that kind a `\csname` forms
 skip name: the name of a register of that kind a `\csname` forms

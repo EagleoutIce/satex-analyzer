@@ -4,7 +4,7 @@
 
 # Language Server
 
-What `satex lsp` serves, how it decides what to offer and how to start it. For ready-made clients see [VS Code](vscode.md) and [IntelliJ](intellij.md). It serves the Language Server Protocol on top of the existing lints and queries, which read one run of the document ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)): diagnostics from [lint](lints.md), hover and definitions from [`explain`](queries.md#explain), completion from [`scope`](queries.md#scope), and any [query request](queries.md#json-requests) through `workspace/executeCommand`.
+What `satex lsp` serves, how it decides what to offer and how to start it. For ready-made clients see [VS Code](vscode.md) and [IntelliJ](intellij.md). It serves the Language Server Protocol on top of the existing lints and queries, which read one run of the document ([how SaTeX works](how-satex-works.md#11-results)): diagnostics from [lint](lints.md), hover and definitions from [`explain`](queries.md#explain), completion from [`scope`](queries.md#scope), and any [query request](queries.md#json-requests) through `workspace/executeCommand`.
 
 ```sh
 satex lsp                    # stdio, the default every editor client speaks
@@ -18,8 +18,15 @@ A client on TCP can read and write files as you. An address other machines reach
 
 - Edits arrive as changed ranges (incremental sync). A document is re-analyzed `lsp.debounce_ms` after its last edit.
 - The run resumes from the last checkpoint whose input is unchanged. An edit late in the document runs again only what follows it, with the same result as a full run.
+- An edit taken back runs nothing. The server keeps the run before the last one and answers with it while every file that run read is unchanged.
 - Each analysis is the whole build (latexmk-style). Its `.aux` and `.bbl` stay for the next one. Queries and the playground read that one analysis.
-- While a run or its lint rules go on, hover, completion, signature help, widgets, colors, lenses and inlay hints answer from the last analysis, at most `lsp.pause_ms` later.
+- While a run or its lint rules go on, hover, completion, signature help, widgets, colors, lenses and inlay hints answer from the last analysis, at most `lsp.pause_ms` later. Work that cannot stop that often is named: with `-vv` the server notes each stretch of 0.1 s or more without a pause and the two places it lay between.
+- An answer someone waits for comes within `lsp.answer_ms`, whatever keeps the server busy (a kernel built for the first time, another process's build). This holds for completion, hover, signature help, definition, code actions and the start of a rename. After that time, what is known answers and the server drops the question:
+    - A completion lists the lists given before, the names of the last run and the words of the text. It says that it is not complete, so the next key asks again.
+    - A hover shows the command's last card.
+    - A code action first gives the fixes known and adds the loads of missing names if the trials end in time.
+    - A rename says that the document is still being analyzed. The others answer with nothing.
+- A missing name is marked at once. Which package gives it takes trial documents: once the server is idle it runs them, those of all names together, and publishes the findings again with the loads to add. A newer edit stops the trials, and those made stand. A code action on the file asks for them right away.
 - Each request is answered on its own. A request that waits for the run, such as a code action or a rename, holds no other.
 - A hover over a finding adds its rule's card: number, severity, category, summary, explanation and sources.
 - `\input` sees the unsaved text of other open documents. A file without `\documentclass` is analyzed as part of the document that reads it.
@@ -49,7 +56,7 @@ A client on TCP can read and write files as you. An address other machines reach
 
 **Roots.** A file is analyzed through the root document that reads it. A file no root reads gets an information diagnostic `unreachable-file`. It is then read after a root's preamble, apart from that root's results. A file the root names, though its run never came to it (an open brace took the rest), gets `unread-document` instead, on the root as well.
 
-**Files on disk.** What the server says depends on the open buffers, the files its runs read or looked for, the folder's contents and the `satex.yaml` of the root's own folder, as `satex lint` takes them. A change to any of them runs the documents again, without an edit or a restart. The server asks a client that can tell of changed files to do so, and looks itself every `lsp.files_check_ms`.
+**Files on disk.** What the server says depends on the open buffers, the files its runs read or looked for, the installation's trees, the folder's contents and the `satex.yaml` of the root's own folder, as `satex lint` takes them. A change to any of them runs the documents again, without an edit or a restart. The server asks a client that can tell of changed files to do so, and looks itself every `lsp.files_check_ms`. The trees are asked only while the server is idle, so an installed package is found without a restart and no key waits for the look.
 
 **Definition fallback.** When the run stopped before a later file defines a name, the server scans the sources: breadth-first through `\input`, `\include`, `\usepackage`, … (at most 200 files), looking for `\def`, `\newcommand`, `\NewDocumentCommand`, `\cs_new:Npn` and relatives. Hover marks such a site as not reached.
 
@@ -67,7 +74,7 @@ Besides standard LSP, the server speaks a few `satex/` messages. Standard client
 | `satex/caches` | `{textDocument}` | lines for the timing pop-up: the run's size, the slowest files, limits hit, lint rule times, cache use |
 | `satex/holds` | `{file, built, now, others?}` | the incremental plugin that proves a build of the text `built` gives what the text `now` gives, else `null`. `others` maps each other file's path to its text |
 | `satex/dialog` | `{textDocument, position}` | the state of the table or image dialog at the position, or `null` |
-| `satex/dialogApply` | `{textDocument, kind, range, state, op}` | the edit a dialog writes. `kind: "snapshot"` with `nodes` prints widget nodes instead |
+| `satex/dialogApply` | `{textDocument, kind, range, state, op}` | the edit a dialog writes. `kind: "snapshot"` with `nodes` prints widget nodes instead. With `later: true` the answer holds the text alone. Its `later` is what a second request (`loads`) needs to choose the packages. `again: true` says that something newer came first, so ask once more |
 | `satex/style` | `{code, answer}` | records the answer to a style prompt in `satex.yaml` (`off` or `keep`). Also a `workspace/executeCommand` |
 
 The three `workspace/executeCommand` commands are `satex/query`, `satex/style` and `satex/newDocument`.
@@ -79,7 +86,7 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | `satex/settled` | server to client | `{uri, diagnostics, version}`: the findings of an unfinished run that no later run changes, also the early provisional ones ([lints](lints.md#early-findings)). `publishDiagnostics` stays for complete results |
 | `satex/styleCandidates` | server to client | `{candidates}`: the rules that may be the project's style, for the prompt above |
 | `satex/typesetRows` | server to client | rows of the Typeset view while a run goes on and once it ends: `{uri, version, rows, part, more}`. A `preview` marks rows a later set replaces, `serial` a final set. `keep` and `base` say that the first `keep` rows of the set `serial = base` stand, `patch` replaces a paragraph of it. Sent only for the document named by `satex/analyze` `typeset` |
-| `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed. Used by the playground |
+| `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed, and only documents whose run read or missed one of them run again. A document that has run goes again only when this asks: questions before it are answered from the last run. Used by the playground |
 | `satex/more` | server to client | other documents, or work for a quiet moment (the arguments of the commands offered first), still wait for a `satex/analyze` of their own. Playground only |
 
 ### Completion
@@ -88,7 +95,7 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | --- | --- |
 | after `\` | commands in scope: the signature beside the name (`[⟨options⟩]{⟨label⟩}`), a tab stop per argument named by its type (an optional one with its brackets), the signature help once accepted, the command's card as documentation. `data` carries `args` (`m`, `som`), `math` and a one-line `doc` |
 | after `\` or `\begin{` with 3 letters | below the names in scope, those of packages not loaded yet (the installation's index), each with the `\usepackage` it adds as `additionalTextEdits` (`completion.unloaded`) |
-| after `\` in math | math commands first (`$…$`, `\(…\)`, `\[…\]`, `completion.math_environments`): a command is math when its body reaches material only math mode takes within `completion.math_depth` expansions |
+| after `\` in math | math commands first (`$…$`, `\(…\)`, `\[…\]`, `completion.math_environments`): a command is math when a call of it in a paragraph raises an error and the same call in a formula raises none |
 | after `\` in text | a math command's edit sets it in math, the caret inside: `\(\sum\)`, or `$\sum$` without a LaTeX kernel or in a file that uses `$` (`conventions.math.inline`). The text is offered when the run read the cursor's surroundings as text. `data.wrap` holds the delimiters. Off with `completion.wrap_math: false` |
 | `\begin{` | environment names |
 | a reference or citation argument | the document's labels or keys, by the argument's key kind (`\ref{` never offers citations) |

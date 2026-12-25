@@ -4,23 +4,23 @@
 
 This page lists what makes TeX harder to analyze than other languages. Each problem comes with what SaTeX does about it and the research behind that.
 [How SaTeX works](how-satex-works.md) shows the whole process on one example and comes first. [What TeX does](../../SEMANTICS.md) is the next chapter.
-Every example is a complete document, run through both pdflatex and SaTeX. Below it stands whether they typeset the same text. Where they differ, a table shows both paragraph by paragraph, and a list says which undecided test is the reason. The collapsed block has the commands to try it yourself.
+Every example is a complete document, run through both `pdflatex` and SaTeX. Below it stands whether they typeset the same text. Where they differ, a table shows both paragraph by paragraph, and a list says which undecided test is the reason. The collapsed block has the commands to try it yourself.
 
 SaTeX's notation is **bold** in a table, so a literal `{`, `|` or `…` in the text stays plain:
 
 | Notation | Meaning |
 |---|---|
-| `⟦x⟧` | text in a box satex cannot place: never shipped, or placed only on some paths. A box that is placed (`\box`, `\copy`, `\unhbox`, `\raise` and relatives) reads as plain text in order. A box that is never shipped does not count against equality, its row keeps the mark ⊇ |
+| `⟦x⟧` | text in a box SaTeX cannot place: never shipped, or placed only on some paths. A box that is placed (`\box`, `\copy`, `\unhbox`, `\raise` and relatives) reads as plain text in order. A box that is never shipped does not count against equality, its row keeps the mark ⊇ |
 | `{a\|b}` | a choice: an undecided conditional or another place paths part, one arm each |
 | `⟨?⟩` | an unknown character |
 | `c…` | `c` repeated one or more times by a summarized loop |
 | `de·pen` | `·` is a hyphenation point where the line breaker may set a hyphen |
 | `a ¶ b` | a paragraph end some paths make and others do not: `a` may go on into `b` |
 | ✓ | equal |
-| = | exact: the document draws random numbers, and satex's choices are just the texts pdflatex typesets over 24 runs |
-| ⊇ | covers: satex's choices have every text pdflatex typesets, and others. The result is sound but less precise |
+| = | exact: the document draws random numbers, and SaTeX's choices are just the texts `pdflatex` typesets over 24 runs |
+| ⊇ | covers: SaTeX's choices have every text `pdflatex` typesets, and others. The result is sound but less precise |
 | ✗ | differs: unsound, a bug |
-| `▢ name` | a picture the text stands for, here a tikz picture |
+| `▢ name` | a picture the text stands for, here a TikZ picture |
 
 ## An abstract machine with reflection
 
@@ -44,8 +44,8 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 - **[Term rewriting](https://en.wikipedia.org/wiki/Rewriting).** A macro is a rewrite rule on the head of the token stream. The rules change while rewriting, and which rule applies depends on catcodes and the store.
 - **Macro processors** such as [m4](https://en.wikipedia.org/wiki/M4_(computer_language)) and the [C preprocessor](https://en.wikipedia.org/wiki/C_preprocessor). They also rescan their output, but they do not typeset, and their syntax is fixed.
 - **Reflective Lisps.** [Fexprs](https://en.wikipedia.org/wiki/Fexpr) receive their arguments unevaluated, and [3-Lisp](https://doi.org/10.1145/800017.800513) lets a program inspect and change its own interpreter. `\meaning`, `\catcode` and `\def` at run time play these roles.
-- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** satex executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [SaTeX and other tools](other-tools.md).
-- **[Partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation).** Known parts run, unknown parts stay as they are, as with satex's typed unknowns.
+- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** SaTeX executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [SaTeX and other tools](other-tools.md).
+- **[Partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation).** Known parts run, unknown parts stay as they are, as with SaTeX's typed unknowns.
 - **[Control-flow analysis](https://en.wikipedia.org/wiki/Control-flow_analysis) (k-CFA).** Contexts that keep calls apart. In TeX the call is the macro and its input position.
 
 ## The problems
@@ -56,7 +56,7 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 There is no syntax tree before execution, so a graph of tokens fits better than a tree.
 Each token is a node. An edge leads to the tokens that can come next: the next character in the file, the body a macro expands to, the arm a conditional takes.
 A `\catcode` change alters the edges for every token read after it, and a loop is a cycle.
-satex analyzes this graph instead of a parse tree. It terminates because a loop head widens its state after `limits.widen_after` passes and every source line has a step budget (see [the machine](#an-abstract-machine-with-reflection) and [the step limit](domains.md#the-step-limit-of-a-line)).
+SaTeX analyzes this graph instead of a parse tree. It terminates because a loop head widens its state after `limits.widen_after` passes and every source line has a step budget (see [the machine](#an-abstract-machine-with-reflection) and [the step limit](domains.md#the-step-limit-of-a-line)).
 
 <div class="ran-both agree-equal">
 
@@ -142,7 +142,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** Code is data in satex too: a definition changes the stored macros, and the run goes on with the changed store. This follows [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html), who track the versions of self-modifying code as abstract values (phase semantics).
+**What SaTeX does.** Code is data in SaTeX too: a definition changes the stored macros, and the run goes on with the changed store. This follows [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html), who track the versions of self-modifying code as abstract values (phase semantics).
 
 
 <div class="ran-both agree-equal">
@@ -218,10 +218,10 @@ Many macros also push their own end markers into the stream, or use `\aftergroup
 ```sh
 $ satex trace --format compact -f 03-arguments.tex --set limits.seconds=60
 l.8 \opt ⇒ \@ifnextchar [\opt@with \opt@without 
-l.3 \@ifnextchar ⇒ \let \reserved@d =[\def \reserved@a {\op… (defines \reserved@d \reserved@a \reserved@b … 1 more)
+l.3 \@ifnextchar ⇒ \let \reserved@d =[\def \reserved@a {\op…
 l.3 \opt@with ⇒ (a)
 l.8 \opt ⇒ \@ifnextchar [\opt@with \opt@without 
-l.3 \@ifnextchar ⇒ \let \reserved@d =[\def \reserved@a {\op… (defines \reserved@d \reserved@a \reserved@b … 1 more)
+l.3 \@ifnextchar ⇒ \let \reserved@d =[\def \reserved@a {\op…
 l.3 \opt@without ⇒ (none)
 l.8 \upto ⇒ [everything up to the dot]
 $ satex query typeset -f 03-arguments.tex --set limits.seconds=60
@@ -319,7 +319,7 @@ Undecided:
 
 ```sh
 $ satex trace --format compact -f 04-typesetting.tex --set limits.seconds=60
-l.3 \textit ⇒ \protect \textit   (defines \reserved@a \check@icl \check@icr … 40 more)
+l.3 \textit ⇒ \protect \textit  
 l.4 \ifdim\wd0>3pt ⇒ true
 l.5 \ifdim\pagegoal=\maxdimen ⇒ undecided
 $ satex query typeset -f 04-typesetting.tex --set limits.seconds=60
@@ -333,22 +333,22 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Box sizes are intervals, so a test that compares two of them may keep both arms.
+**What SaTeX does.** Typesetting is modeled only as far as a decision reads it. Box sizes are intervals, so a test that compares two of them may keep both arms.
 
 **Where the model stands.**
 The line breaker follows [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) for a paragraph whose items, metrics and parameters are known.
 Other paragraphs keep an interval of lines.
 A forced break mid-paragraph keeps one active node per fitness class ([§ 836](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16474)). So with `\adjdemerits`, the lines after it may choose the lines before it.
-satex breaks such a segment only when one class ends it, as after `\\`. Otherwise it keeps the interval.
+SaTeX breaks such a segment only when one class ends it, as after `\\`. Otherwise it keeps the interval.
 The page builder runs `\output` at forced breaks. This is the assumption `analysis.assume_forced_page_breaks`, on by default, and it is reported as `forced-page-breaks` where a page may fill.
 A page past its `\vsize` then stands for several of TeX's pages. So a `\vsplit` in the output routine takes the whole box. Otherwise a note column would overflow, add a page, and never settle.
 With the assumption off, a page that may have filled parts the run: one path runs `\output`, the other reads on.
-TeX's choice of the best break ([§§ 1005](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19552)–[1010](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19654)) is not modelled yet, so floats that TeX places on the next pages wait for `\clearpage` under the assumption.
+TeX's choice of the best break ([§§ 1005](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19552)–[1010](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19654)) is not modeled yet, so floats that TeX places on the next pages wait for `\clearpage` under the assumption.
 The float loops of LaTeX's output routine then run at the end, where unknown box sizes make them converge only by widening.
 
 **A rounded node around a paragraph that breaks.**
 
-The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. satex marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math then meets many boxes of unknown height.
+The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. SaTeX marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math then meets many boxes of unknown height.
 
 <div class="ran-both agree-equal">
 
@@ -375,8 +375,8 @@ The height of a node with `text width` depends on the line breaker, and pgf's ro
 
 ```sh
 $ satex trace --format compact -f s2-rounded-paragraph.tex --set limits.seconds=60
-l.4 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
-l.5 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 587 more)
+l.4 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll…
+l.5 \node ⇒ \tikz@path@overlay {node}
 $ satex query typeset -f s2-rounded-paragraph.tex --set limits.seconds=60
 5:64  paragraph  files, depen-dencies, more
 7:15  page  page 1
@@ -416,10 +416,10 @@ pgf computes with macro loops, tcolorbox splits boxes, hyperref and biblatex run
 
 ```sh
 $ satex trace --format compact -f 05-packages.tex --set limits.seconds=60
-l.4 \pgfmathparse ⇒ \begingroup \pgfmath@catcodes \pgfmath@q… (defines " \ifpgfmath@quickparse \pgfmath@parse@next … 202 more)
+l.4 \pgfmathparse ⇒ \begingroup \pgfmath@catcodes \pgfmath@q…
 l.4 \pgfmathresult ⇒ 4.99994
-l.5 \tikz ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 341 more)
-l.5 \draw ⇒ \path [draw] (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 2827 more)
+l.5 \tikz ⇒ \begingroup \tikz@startup@env \tikz@coll…
+l.5 \draw ⇒ \path [draw]
 $ satex query typeset -f 05-packages.tex --set limits.seconds=60
 4:41  paragraph  4.99994▢ tikz
 6:15  page  page 1
@@ -467,7 +467,7 @@ Hehe
 <tr><td>✓</td><td><code>1 Later</code></td><td><code>1 Later</code></td></tr>
 </table>
 <p>Errors:</p>
-<ul><li>pdflatex: none</li><li>SaTeX: <code>l.6 (\end occurred when a conditional begun at 06-unknown.tex:6 was incomplete)</code></li></ul>
+<ul><li>pdflatex: none</li><li>SaTeX: <code>l.8 (\end occurred when a conditional begun at 06-unknown.tex:6 was incomplete)</code></li></ul>
 <figure class="page"><img class="ink" src="img/page-06-unknown.svg" width="118" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 Undecided:
@@ -484,7 +484,7 @@ Undecided:
 
 ```sh
 $ satex trace --format compact -f 06-unknown.tex --set limits.seconds=60
-l.3 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 18 more)
+l.3 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {…
 l.4 \pdfuniformdeviate ⇒ 􏿿
 l.5 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
 l.8 \foo ⇒ \ifx \bar \undefined \else \bar \fi 
@@ -545,7 +545,7 @@ assumption  clock-assumed
 
 **Unknowns keep their relations.** A random number is unknown, but it is one number.
 SaTeX keeps a count or dimension as that unknown times a factor plus a constant, as long as TeX's arithmetic is exact.
-So a value minus itself is 0, and the test below takes one arm, as pdflatex does.
+So a value minus itself is 0, and the test below takes one arm, as `pdflatex` does.
 
 <div class="ran-both agree-equal">
 
@@ -587,13 +587,13 @@ assumption  clock-assumed
 **Unknown must stay cheap.** An unknown value must not cost more than a known one.
 Library code reads text one token at a time. pgfmath reads a number digit by digit, expl3 breaks a message into lines by counting its characters, and LaTeX's output routine reads every mark.
 Fed one unknown value, each such loop forks at every step and hits a limit instead of ending.
-satex keeps unknowns small instead: digits typed with an interval, a value that is one of a few texts, a mark that is one of the texts given to its class.
+SaTeX keeps unknowns small instead: digits typed with an interval, a value that is one of a few texts, a mark that is one of the texts given to its class.
 A small interval is split into its values where a name is spelled from it, so each path builds the name TeX builds.
 A loop that forks at every step is a defect of the analysis.
 
 **A reference in math inside positioned nodes.**
 
-A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `positioning`, is sound but far too imprecise: the text of each node becomes a large choice of unknown characters.
+A `\ref` to an unknown label in math in a TikZ node, with the nodes placed by `positioning`, is sound but far too imprecise: the text of each node becomes a large choice of unknown characters.
 
 <div class="ran-both agree-equal">
 
@@ -629,14 +629,14 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 
 ```sh
 $ satex trace --format compact -f s1-tikz-ref.tex --set limits.seconds=60
-l.3 \usetikzlibrary ⇒ \pgfutil@ifnextchar [{\use@tikzlibrary }… (defines \pgfutil@reserved@d \pgfutil@reserved@a \pgfutil@reserved@b … 16 more)
-l.6 \enumerate ⇒ \ifnum \@enumdepth >\thr@@ \@toodeep \el… (defines \@enumctr \@itemlabel \makelabel … 7 more)
-l.7 \item ⇒ \@hyper@itemfalse \if@nmbrlist \@hyper@i… (defines \if@hyper@item \reserved@d \reserved@a … 31 more)
-l.7 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \label@name \@currentlabelname \thepage … 2 more)
-l.8 \item ⇒ \@hyper@itemfalse \if@nmbrlist \@hyper@i… (defines \if@hyper@item \reserved@d \reserved@a … 31 more)
-l.8 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \label@name \@currentlabelname \thepage … 2 more)
-l.10 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
-… 6 more
+l.3 \usetikzlibrary ⇒ \pgfutil@ifnextchar [{\use@tikzlibrary }… (defines \tikz@library@positioning@loaded \tikz@library@positioning@atcode \tikz@library@positioning@barcode … 1 more)
+l.6 \enumerate ⇒ \ifnum \@enumdepth >\thr@@ \@toodeep \el…
+l.7 \item ⇒ \@hyper@itemfalse \if@nmbrlist \@hyper@i…
+l.7 \label ⇒ \@bsphack \begingroup \UseHookWithArgume…
+l.8 \item ⇒ \@hyper@itemfalse \if@nmbrlist \@hyper@i…
+l.8 \label ⇒ \@bsphack \begingroup \UseHookWithArgume…
+l.10 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll…
+… 7 more
 $ satex query typeset -f s1-tikz-ref.tex --set limits.seconds=60
 7:14  paragraph  1. first
 8:14  paragraph  2. second
@@ -701,7 +701,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) join states when an estimate says that merging pays.
+**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so SaTeX bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) join states when an estimate says that merging pays.
 
 
 <div class="ran-both agree-covers">
@@ -823,7 +823,7 @@ Paragraph and page state change only when the output routine runs.
 $ satex trace --format compact -f 08-global-state.tex --set limits.seconds=60
 l.5 \x ⇒  after the group
 l.6 \open ⇒ \begingroup \itshape 
-l.2 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon… (defines \delayed@f@adjustment \f@shape@saved \f@series@saved … 26 more)
+l.2 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon…
 l.6 \close ⇒ \endgroup 
 $ satex query typeset -f 08-global-state.tex --set limits.seconds=60
 5:42  paragraph  inside after the group italic upright
@@ -955,13 +955,13 @@ assumption  clock-assumed
 
 ### 11. A document is a fixpoint computation
 
-One run is not the program. A build runs pdflatex, bibtex or biber, makeindex, and pdflatex again, until the auxiliary files stop changing. latexmk compares the files after each run and stops at the fixpoint or after a fixed number of runs.
-Each run reads what the last one wrote: labels and page numbers from the `.aux`, the table of contents, the bibliography, longtable's column widths, tikz's `remember picture` positions.
+One run is not the program. A build runs `pdflatex`, `bibtex` or `biber`, `makeindex`, and `pdflatex` again, until the auxiliary files stop changing. `latexmk` compares the files after each run and stops at the fixpoint or after a fixed number of runs.
+Each run reads what the last one wrote: labels and page numbers from the `.aux`, the table of contents, the bibliography, longtable's column widths, TikZ's `remember picture` positions.
 A run writes from what it read. A `\ref` that turns `??` into `12` changes a line's width, which moves a page break, which changes a `\pageref`.
 The cycle need not converge. A `\pageref` whose own text pushes its target onto the next page oscillates between two values, and varioref reports such a loop.
 Inside one run the output routine is a cycle of its own: it runs when a page fills, and what it puts back decides the next break.
 
-In this example the label moves away from the page the last run recorded. The kept `.aux` says page 1, so this run breaks the page and writes page 2. The next run reads 2, does not break, and writes 1 again. latexmk gives up after its maximum number of runs.
+In this example the label moves away from the page the last run recorded. The kept `.aux` says page 1, so this run breaks the page and writes page 2. The next run reads 2, does not break, and writes 1 again. `latexmk` gives up after its maximum number of runs.
 
 <div class="ran-both agree-covers">
 
@@ -997,13 +997,13 @@ Undecided:
 
 ```sh
 $ satex trace --format compact -f 11-fixpoint.tex --set limits.seconds=60
-l.4 \pageref ⇒ \__cmd_start:nNNnnn {s}\pageref  \pagere… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 18 more)
+l.4 \pageref ⇒ \__cmd_start:nNNnnn {s}\pageref  \pagere…
 l.5 \getpagerefnumber ⇒ \romannumeral \ltx@ifundefined {r@x}{\ex…
 l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
 l.5 \getpagerefnumber ⇒ \romannumeral \ltx@ifundefined {r@x}{\ex…
 l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
-l.5 \newpage ⇒ \if@noskipsec \ifx \@nodocument \relax \… (defines \par \@outputbox@reinsertbskip \@elt … 147 more)
-l.6 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \thepage \protect \reserved@a)
+l.5 \newpage ⇒ \if@noskipsec \ifx \@nodocument \relax \…
+l.6 \label ⇒ \@bsphack \begingroup \UseHookWithArgume…
 $ satex query typeset -f 11-fixpoint.tex --set limits.seconds=60
 4:2  paragraph  The label was on page ⟨1 or 2⟩.
 5:38  page  page 1 → 2 maybe
@@ -1018,11 +1018,11 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** satex runs the build itself, like latexmk, and never needs a file an engine wrote. One run of the document within the build is a *round*. The files a round writes live in a virtual file system, and the first round starts without any. When a round ends, a file it read back starts another round only where a changed line names a key the round read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. 
+**What SaTeX does.** SaTeX runs the build itself, like `latexmk`, and never needs a file an engine wrote. One run of the document within the build is a *round*. The files a round writes live in a virtual file system, and the first round starts without any. When a round ends, a file it read back starts another round only where a changed line names a key the round read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. 
 
-A round resumes from the last checkpoint before the first read of a changed file, so the part of the document before it is not analyzed again. A file in which a round changed a line already there (a label's page, a counter written back) is from then on the join of what the rounds wrote, so its text only grows and the build settles. 
+A round resumes from the last checkpoint before the first read of a changed file, so the part of the document before it is not analyzed again. A line already there that two rounds in a row change (a label's page, a counter written back) is followed exactly for the first `limits.build_widen_after` (3) rounds. From then on its file is read as the join of its last text and each new one, so its text only grows and the build settles. A round that writes such a file without any join from the joined text writes the same whichever of the texts it reads, so that text replaces the join, once per file and build. An edit that ends what moved the lines thus leaves no join behind.
 
-Lines only added, as `\bibcite` after the bibliography's first round, stay exact. A build stopped by `limits.build_runs` while files still change reports the limit. Past the last round, what still changes is joined the same way: a [widening](https://doi.org/10.1145/512950.512973) of the [Kleene iteration](https://en.wikipedia.org/wiki/Kleene_fixed-point_theorem) the build is. 
+Lines only added, as `\bibcite` after the bibliography's first round, stay exact. A build stopped by `limits.build_runs` while files still change reports the limit. Its report is of the last round, which read what the rounds just before it wrote: neither what the first rounds read nor what a later one would. The joining is a [widening](https://doi.org/10.1145/512950.512973) of the [Kleene iteration](https://en.wikipedia.org/wiki/Kleene_fixed-point_theorem) the build is. 
 
 The files an earlier engine run left on disk are read only with `load.build_files`.
 
@@ -1072,7 +1072,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It expands at the moment TeX expands, with the definition in force there. Each use in the [graph](how-satex-works.md#10-the-graph-of-definitions-and-uses) points to the definition it read.
+**What SaTeX does.** It expands at the moment TeX expands, with the definition in force there. Each use in the [graph](how-satex-works.md#10-definitions-and-uses) points to the definition it read.
 
 ### 13. Code runs far from where it stands
 
@@ -1107,7 +1107,7 @@ The call and its effect are in different groups, often in different files.
 $ satex trace --format compact -f 13-later.tex --set limits.seconds=60
 l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \notes)
 l.6 \note ⇒ \aftergroup \count 
-l.6 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon… (defines \delayed@f@adjustment \f@shape@saved \f@series@saved … 26 more)
+l.6 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon…
 l.4 \count ⇒ \advance \notes 1 [\the \notes ]
 l.7 \note ⇒ \aftergroup \count 
 l.4 \count ⇒ \advance \notes 1 [\the \notes ]

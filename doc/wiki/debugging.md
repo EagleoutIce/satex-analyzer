@@ -39,7 +39,7 @@ A row has these fields:
 - `ahead` is the input that comes next.
 - `fork` names the arms of undecided conditionals this path took, as `0.1`.
 
-`index` numbers the steps a trace keeps. `--steps 120:120` finds the row the same command numbers 120 without it. `--lines` and `--include-internal` keep other steps, so they number them differently.
+`index` numbers the steps of the whole trace. `--steps 120:120` records only the step that has the number 120 without it, and `--lines`, `--from` and `--to` number none anew. `--include-internal` adds steps, so it numbers them differently. The trace the editor opens on a line starts from a state kept near it, which numbered no step, so its `index` is empty there. `event` counts the rows recorded, wherever the run began.
 
 A trace of a whole thesis has millions of steps, so narrow it down. `--lines FROM:TO` records only those lines and what their calls do. `--from` and `--to` take a position, `--steps` a range of step numbers. `--filter` keeps the rows a [query filter](queries.md) accepts. The [trace query](queries.md#trace) lists every option.
 
@@ -90,4 +90,4 @@ Everything else lives in the debugger plugin, `src/queries/debug.rs`. It turns e
 - `user_code` says whether a step belongs to your own files.
 - `compact` writes the short summary of `--format compact`.
 
-The front ends read only records. `satex trace` prints them. The stepper and the line stepper walk them. `query --request` and the language server's `satex/query` send them to the playground. `satex-doc` turns them into the step-by-step films of [how SaTeX works](how-satex-works.md). A new front end so needs no access to the analysis, and a field added to the record shows up everywhere.
+The front ends read only records. `satex trace` prints them. The stepper and the line stepper walk them. `query --request` and the language server's `satex/query` send them to the playground. `satex-doc` turns them into the step-by-step films of [how SaTeX works](how-satex-works.md). So a new front end needs no access to the analysis, and a field added to the record shows up everywhere.

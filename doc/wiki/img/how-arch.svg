@@ -20,40 +20,40 @@
 <g class="mp-box mp-data"><rect x="330" y="28" width="90" height="28" rx="4"/><text class="mp-t" x="375" y="46.5">fonts</text></g>
 <path class="mp-arrow" d="M114 66L114 94" marker-end="url(#mp-tip)"/><text class="mp-l" x="120" y="84">text, code, sizes</text>
 <rect class="mp-zone" x="8" y="96" width="206" height="236" rx="8"/><text class="mp-h" x="18" y="112">one step</text>
-<a href="#1-characters-and-category-codes"><g class="mp-box mp-work"><rect x="22" y="120" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="139.5">1 characters</text></g></a>
+<a href="#1-characters"><g class="mp-box mp-work"><rect x="22" y="120" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="139.5">1 characters</text></g></a>
 <a href="#2-tokens"><g class="mp-box mp-work"><rect x="22" y="160" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="179.5">2 tokens</text></g></a>
 <a href="#3-macro-expansion"><g class="mp-box mp-work"><rect x="22" y="200" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="219.5">3 expansion</text></g></a>
-<a href="#4-commands-that-change-state"><g class="mp-box mp-work"><rect x="22" y="240" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="259.5">4 execution</text></g></a>
+<a href="#4-execution"><g class="mp-box mp-work"><rect x="22" y="240" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="259.5">4 execution</text></g></a>
 <a href="#8-typesetting"><g class="mp-box mp-work"><rect x="22" y="280" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="299.5">8 typesetting</text></g></a>
 <path class="mp-arrow" d="M111 150L111 158" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M111 190L111 198" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M111 230L111 238" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M111 270L111 278" marker-end="url(#mp-tip)"/>
 <rect class="mp-zone" x="226" y="96" width="206" height="236" rx="8"/><text class="mp-h" x="236" y="112">the state of the path</text>
-<a href="#1-characters-and-category-codes"><g class="mp-box mp-data"><rect x="240" y="120" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="139.5">I input</text></g></a>
-<a href="#4-commands-that-change-state"><g class="mp-box mp-data"><rect x="240" y="160" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="179.5">S store</text></g></a>
+<a href="#1-characters"><g class="mp-box mp-data"><rect x="240" y="120" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="139.5">I input</text></g></a>
+<a href="#4-execution"><g class="mp-box mp-data"><rect x="240" y="160" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="179.5">S store</text></g></a>
 <a href="#groups"><g class="mp-box mp-data"><rect x="240" y="200" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="219.5">G groups</text></g></a>
-<a href="#5-both-arms-of-an-undecided-conditional"><g class="mp-box mp-data"><rect x="240" y="240" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="259.5">C conditionals</text></g></a>
+<a href="#5-undecided-conditionals"><g class="mp-box mp-data"><rect x="240" y="240" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="259.5">C conditionals</text></g></a>
 <a href="#8-typesetting"><g class="mp-box mp-data"><rect x="240" y="280" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="299.5">M mode</text></g></a>
 <path class="mp-arrow" d="M202 175L238 175" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M238 255L202 255" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M300 332L300 360" marker-end="url(#mp-tip)"/><text class="mp-l" x="306" y="350">copied per arm</text>
 <path class="mp-arrow" d="M140 360L140 332" marker-end="url(#mp-tip)"/><text class="mp-l" x="76" y="350">joined</text>
 <rect class="mp-zone" x="8" y="362" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="378">paths and passes</text>
-<a href="#5-both-arms-of-an-undecided-conditional"><g class="mp-box mp-work"><rect x="20" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="83" y="402.5">5 both arms</text></g></a>
+<a href="#5-undecided-conditionals"><g class="mp-box mp-work"><rect x="20" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="83" y="402.5">5 both arms</text></g></a>
 <a href="#6-unknown-values"><g class="mp-box mp-work"><rect x="157" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="220" y="402.5">6 unknowns</text></g></a>
 <a href="#7-loops-and-recursion"><g class="mp-box mp-work"><rect x="294" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="357" y="402.5">7 loops</text></g></a>
 <rect class="mp-zone" x="8" y="446" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="462">between rounds</text>
-<a href="#9-files-and-repeated-runs"><g class="mp-box mp-work"><rect x="20" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="117.5" y="486.5">9 files it writes</text></g></a>
-<a href="#12-caches-and-the-run-after-an-edit"><g class="mp-box mp-work"><rect x="225" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="322.5" y="486.5">12 kept effects</text></g></a>
+<a href="#9-files-and-rounds"><g class="mp-box mp-work"><rect x="20" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="117.5" y="486.5">9 files it writes</text></g></a>
+<a href="#12-caches-and-edits"><g class="mp-box mp-work"><rect x="225" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="322.5" y="486.5">12 kept effects</text></g></a>
 <rect class="mp-zone" x="8" y="530" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="546">the record of the run</text>
-<a href="#10-the-graph-of-definitions-and-uses"><g class="mp-box mp-data"><rect x="20" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="117.5" y="570.5">U uses</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
+<a href="#10-definitions-and-uses"><g class="mp-box mp-data"><rect x="20" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="117.5" y="570.5">U uses</text></g></a>
+<a href="#11-results"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
 <path class="mp-arrow" d="M220 592L220 612" marker-end="url(#mp-tip)"/>
 <rect class="mp-zone" x="8" y="614" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="630">what reads it</text>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
 </g>
 </svg>

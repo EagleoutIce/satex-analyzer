@@ -2,7 +2,7 @@
 
 <p align="center"><a href="https://eagleoutice.github.io/satex-analyzer/"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/wiki/img/satex-wide.svg" alt="SaTeX: Static Analysis for (La)TeX and Friends" width="600"></a></p>
 
-# chktex coverage
+# [ChkTeX](https://www.nongnu.org/chktex/) coverage
 
 [ChkTeX](https://www.nongnu.org/chktex/) reports numbered warnings about typography and style. It reads the source line by line. SaTeX runs the document, so it sees the characters that reach the page, the mode each one was set in, and whether TeX joined them into a ligature.
 
@@ -10,7 +10,7 @@ Every SaTeX rule names the warning it follows, and each row below links to the r
 
 Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 
-"chktex enables it" is the default chktex ships, from that manual: whether the warning is reported without `-w`. "SaTeX enables it" asks something else. It follows `lint_off` in `satex.yaml`. The two columns can disagree. A rule chktex leaves off may fire in SaTeX. A rule chktex reports may be off in some [profile](Configuration#profiles). See [Configuration](Configuration#profiles) for what the profiles are and what each one is for.
+"chktex enables it" is the default [ChkTeX](https://www.nongnu.org/chktex/) ships, from that manual: whether the warning is reported without `-w`. "SaTeX enables it" asks something else. It follows `lint_off` in `satex.yaml`. The two columns can disagree. A rule [ChkTeX](https://www.nongnu.org/chktex/) leaves off may fire in SaTeX. A rule [ChkTeX](https://www.nongnu.org/chktex/) reports may be off in some [profile](Configuration#profiles). See [Configuration](Configuration#profiles) for what the profiles are and what each one is for.
 
 | # | chktex reports | chktex enables it | satex rule | satex enables it |
 | --- | --- | --- | --- | --- |
@@ -66,5 +66,5 @@ Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 
 ## Not covered
 
-* Warning 14 (`Could not find argument for command`) is off by default in chktex and has no SaTeX rule. SaTeX reads arguments as TeX does and has no separate check for them.
+* Warning 14 (`Could not find argument for command`) is off by default in [ChkTeX](https://www.nongnu.org/chktex/) and has no SaTeX rule. SaTeX reads arguments as TeX does and has no separate check for them.
 * ConTeXt warnings 47 and 48 are out of scope. SaTeX interprets LaTeX and plain TeX.

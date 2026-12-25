@@ -327,24 +327,8 @@
               "x-example": "`class: scrartcl` prepares caches that fit KOMA documents"
             },
             "common": {
-              "default": [
-                "microtype",
-                "cleveref",
-                "zref-clever",
-                "savetrees",
-                "tabularray",
-                "xurl",
-                "glossaries",
-                "enumitem",
-                "nowidow",
-                "silence",
-                "adjustbox",
-                "pdfpages",
-                "pgfplotstable",
-                "memoize",
-                "classicthesis"
-              ],
-              "description": "prepared first while packages is empty, where installed",
+              "default": [],
+              "description": "packages of yours prepared first while packages is empty, where installed",
               "items": {
                 "type": "string"
               },
@@ -352,7 +336,7 @@
               "x-affects": [
                 "speed"
               ],
-              "x-example": "a first run with cleveref starts from its prepared cache"
+              "x-example": "`common: [cleveref]`: a first run with cleveref starts from its prepared cache"
             },
             "engines": {
               "default": [],
@@ -749,6 +733,10 @@
             },
             "openout": {
               "default": "`\\newwrite`",
+              "type": "string"
+            },
+            "over": {
+              "default": "`\\frac`",
               "type": "string"
             },
             "vskip": {
@@ -3928,6 +3916,28 @@
                 "output"
               ],
               "x-example": "`ligature: 4`"
+            },
+            "low": {
+              "default": [
+                "german",
+                "ngerman",
+                "austrian",
+                "naustrian",
+                "czech",
+                "slovak",
+                "bulgarian",
+                "icelandic",
+                "slovene"
+              ],
+              "description": "babel's names of the languages that open a quotation with „",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "``Wort'' in a text under ngerman is reported"
             }
           },
           "type": "object"
@@ -4079,7 +4089,13 @@
           "description": "where a tie, ~, belongs and where no space may stand",
           "properties": {
             "abbreviations": {
-              "default": [],
+              "default": [
+                "Dr.",
+                "Prof.",
+                "Mr.",
+                "Mrs.",
+                "Ms."
+              ],
               "description": "abbreviations whose period ends no sentence, whatever follows, so they want \\ after them",
               "items": {
                 "type": "string"
@@ -4088,7 +4104,7 @@
               "x-affects": [
                 "output"
               ],
-              "x-example": "`abbreviations: [Dr., Fig., e.g., i.e.]`\n`Dr. Smith` then asks for `Dr.\\ Smith`"
+              "x-example": "`abbreviations+: [Fig., Dept.]`\n`Dr. Smith` then asks for `Dr.\\ Smith`"
             },
             "bare": {
               "default": [
@@ -4775,7 +4791,7 @@
             "doc/etex/base",
             "doc/plain/texbytopic"
           ],
-          "description": "the folders of the TeX installation that document its primitives, first first",
+          "description": "the folders of the TeX installation that document its primitives, searched in this order",
           "items": {
             "type": "string"
           },
@@ -5418,7 +5434,7 @@
         },
         "checkpoint_body_share": {
           "default": 8,
-          "description": "in the body a state is also saved between top-level lines after this fraction of `checkpoint_steps`",
+          "description": "in the body a state is also saved between top-level lines after `checkpoint_steps` divided by this",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -5467,7 +5483,7 @@
           "x-example": "`checkpoint_memory: 256MiB` for a long document on a small machine, reruns then resume further back"
         },
         "checkpoint_steps": {
-          "default": 8388608,
+          "default": 2097152,
           "description": "steps between two saved states at first. Past `checkpoints` of them every other one goes and the spacing doubles",
           "minimum": 0,
           "type": "integer",
@@ -5478,7 +5494,7 @@
           "x-example": "`checkpoint_steps: 1000000` saves states more often, so a rerun after an edit resumes closer to it"
         },
         "checkpoints": {
-          "default": 8,
+          "default": 64,
           "description": "how many saved states a run keeps for its reruns, besides the ones around the last edit and where the document begins",
           "minimum": 0,
           "type": "integer",
@@ -5605,6 +5621,17 @@
             "output"
           ],
           "x-example": "queries miss facts past this on huge documents"
+        },
+        "feature_steps": {
+          "default": 20000000,
+          "description": "tokens `satex query feature-model` may run through to set the options of its packages, alone and two at a time. Past them an option says what was left out",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed",
+            "precision"
+          ],
+          "x-example": "raise it for a class with hundreds of keys"
         },
         "file": {
           "default": "256.0 MiB",
@@ -5788,6 +5815,17 @@
           ],
           "x-example": "a document with thousands of `\\foreach` loops may need more"
         },
+        "loop_steps": {
+          "default": 4000000,
+          "description": "how many steps a loop whose undecided choices join within each pass is followed before it is summarized",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "`\\foreach \\i in {1,...,40}{\\ifodd\\n \\draw …\\else …\\fi}` with an unknown `\\n` keeps each pass's `\\i`"
+        },
         "loop_watch_after": {
           "default": 1000,
           "description": "how many steps a lone path on known values may run while no source is read before the loop checks watch it. 0 = always",
@@ -5960,7 +5998,7 @@
         },
         "recursion_depth": {
           "default": 100,
-          "description": "how deep an undecided recursion is followed before it is assumed to end",
+          "description": "how deep an undecided recursion is followed before its deeper rounds are approximated",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -6004,7 +6042,7 @@
         },
         "save_stack": {
           "default": 2000000,
-          "description": "most assignments one group may have to undo, about 200 MB",
+          "description": "most assignments one group may have to undo, about 200 MiB",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -6235,6 +6273,31 @@
     "lints": {
       "description": "what a single rule reads, under its code",
       "properties": {
+        "abbreviation-space": {
+          "description": "the thin space inside z. B.",
+          "properties": {
+            "languages": {
+              "default": [
+                "german",
+                "ngerman",
+                "austrian",
+                "naustrian",
+                "swissgerman",
+                "nswissgerman"
+              ],
+              "description": "babel's names of the languages that want it",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`z.B.` under ngerman is reported, `z.\\,B.` is not"
+            }
+          },
+          "type": "object"
+        },
         "build-cost": {
           "description": "when the build is slow enough to suggest a format or \\includeonly",
           "properties": {
@@ -6622,13 +6685,18 @@
         },
         "fail-on": {
           "default": "error",
+          "description": "what makes `satex lint` exit 1: error | warning | incomplete | never. A finding that a comment or a satex.yaml switched off does not count",
           "enum": [
             "error",
             "warning",
             "incomplete",
             "never"
           ],
-          "type": "string"
+          "type": "string",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`fail-on: warning` also fails on a warning"
         },
         "foreign-read": {
           "description": "what a document may read outside its project unreported",
@@ -6682,6 +6750,32 @@
               "x-affects": [
                 "output"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "ignored-request": {
+          "description": "which of LaTeX's and the packages' warnings say that a request had no effect",
+          "properties": {
+            "messages": {
+              "default": [
+                "Unused global option",
+                "but the (package|class|document class) provides",
+                "has already been used",
+                "no longer supported",
+                "has no effect",
+                "(is|are|was|were) ignored",
+                "Returning node center"
+              ],
+              "description": "regular expressions on the text of a warning, its lines joined",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`\\hypersetup{pdfusetitle}` is reported: hyperref warns that the option `has already been used`"
             }
           },
           "type": "object"
@@ -6928,6 +7022,7 @@
             "successors": {
               "default": [
                 {
+                  "by_hand": false,
                   "changes": "`wrapfigure` and `wraptable` keep their arguments. A final `*` makes the line count a correction, and `wraptext` wraps framed text. wrapfig2 needs a LaTeX kernel from 2019 on, loads xparse, xfp, etoolbox, float, xcolor, pict2e and xkeyval, and redefines `\\setfontsize`",
                   "lost": [],
                   "options": "",
@@ -6935,6 +7030,7 @@
                   "successor": "wrapfig2"
                 },
                 {
+                  "by_hand": false,
                   "changes": "`[H]` keeps its meaning, as here.sty only loads float. float also adds `\\newfloat` and the `plain`, `plaintop` and `boxed` styles",
                   "lost": [],
                   "options": "",
@@ -6942,6 +7038,7 @@
                   "successor": "float"
                 },
                 {
+                  "by_hand": false,
                   "changes": "fancyheadings only calls fancyhdr with the same options, so the document runs on it already. The one difference: `\\headrulewidth`, `\\footrulewidth` and their `\\plain...` versions are macros, not lengths, so `\\setlength` on them has to become `\\renewcommand`",
                   "lost": [],
                   "options": "",
@@ -6949,6 +7046,7 @@
                   "successor": "fancyhdr"
                 },
                 {
+                  "by_hand": false,
                   "changes": "replacing the name is usually enough, as caption emulates most options and commands of caption2. The option `ignoreLTcapwidth` is not emulated, and caption warns about the other obsolete ones. See § C.2 of the caption manual",
                   "lost": [],
                   "options": "",
@@ -6956,6 +7054,15 @@
                   "successor": "caption"
                 },
                 {
+                  "by_hand": true,
+                  "changes": "a4wide sets fixed margins of 1994 for A4 paper alone. geometry takes the margins that are wanted, as in `\\usepackage[a4paper,margin=2.5cm]{geometry}`",
+                  "lost": [],
+                  "options": "",
+                  "package": "a4wide",
+                  "successor": "geometry"
+                },
+                {
+                  "by_hand": false,
                   "changes": "a drop-in replacement as long as no internal command of scrpage2 is called. scrlayer-scrpage enters horizontal mode only when it outputs horizontal material, unless the option `hmode` is set, which can change the white space and vertical alignment of headers and footers. See § 17.5 of the KOMA-Script guide",
                   "lost": [],
                   "options": "",
@@ -6963,6 +7070,7 @@
                   "successor": "scrlayer-scrpage"
                 },
                 {
+                  "by_hand": false,
                   "changes": "the LaTeX team recommends enumitem and only keeps enumerate for old documents. With the option `shortlabels`, `\\begin{enumerate}[(a)]` works as before. enumitem also sets spacing, indents and labels for every list",
                   "lost": [],
                   "options": "shortlabels",
@@ -6970,6 +7078,7 @@
                   "successor": "enumitem"
                 },
                 {
+                  "by_hand": false,
                   "changes": "the LaTeX team recommends amsthm and only keeps theorem for old documents. `\\newtheorem` and `\\theoremstyle{plain}` stay. `\\newtheoremstyle` replaces `\\theorembodyfont`, `\\theoremheaderfont` and the styles `break`, `change` and `margin`. amsthm also adds `proof`",
                   "lost": [
                     "theorembodyfont",
@@ -6985,6 +7094,7 @@
                   "successor": "amsthm"
                 },
                 {
+                  "by_hand": false,
                   "changes": "the LaTeX team recommends fancyvrb and only keeps verbatim for old documents. The `verbatim` environment stays. `\\VerbatimInput` replaces `\\verbatiminput`, and the package comment has the `comment` environment. fancyvrb also adds `Verbatim` with frames, line numbers and font sizes",
                   "lost": [
                     "verbatiminput",
@@ -6995,6 +7105,7 @@
                   "successor": "fancyvrb"
                 },
                 {
+                  "by_hand": false,
                   "changes": "xcolor has every command of color, and also mixes (`red!50`), more color models, named color sets and table rows",
                   "lost": [],
                   "options": "",
@@ -7002,6 +7113,7 @@
                   "successor": "xcolor"
                 },
                 {
+                  "by_hand": false,
                   "changes": "epsfig only wraps graphicx for old documents. `\\includegraphics` replaces `\\epsfig` and `\\psfig`",
                   "lost": [
                     "epsfig",
@@ -7012,6 +7124,7 @@
                   "successor": "graphicx"
                 },
                 {
+                  "by_hand": false,
                   "changes": "setspace replaced it, and also spaces footnotes and lists well",
                   "lost": [],
                   "options": "",
@@ -7019,6 +7132,7 @@
                   "successor": "setspace"
                 },
                 {
+                  "by_hand": false,
                   "changes": "t1enc only selects the T1 font encoding, which fontenc does with its option `T1`",
                   "lost": [],
                   "options": "T1",
@@ -7026,17 +7140,245 @@
                   "successor": "fontenc"
                 },
                 {
+                  "by_hand": false,
                   "changes": "mathptm calls itself obsolete. mathptmx sets Times with its math fonts",
                   "lost": [],
                   "options": "",
                   "package": "mathptm",
                   "successor": "mathptmx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "subfigure's README names subfig its successor. subfig itself has `\\subfloat`, and its option `config=altsf` adds `\\subfigure` and `\\subtable`. The spacing differs a little, and `\\captionsetup` replaces lengths and fonts such as `\\subfigcapskip` and `\\subcapsize`. l2tabu recommends subcaption: its `\\subcaptionbox{caption}{content}` does the same, but its `subfigure` environment takes a width",
+                  "lost": [
+                    "subcapsize",
+                    "subcaplabelfont",
+                    "subcapfont",
+                    "subfigtopskip",
+                    "subfigbottomskip",
+                    "subfigcapskip",
+                    "subfigcapmargin",
+                    "subfiglabelskip",
+                    "subfigcaptopadj"
+                  ],
+                  "options": "config=altsf",
+                  "package": "subfigure",
+                  "successor": "subfig"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "times has no matching math fonts, mathptmx has. mathptmx only sets the text and math fonts: `\\usepackage[scaled=.92]{helvet}` and `\\usepackage{courier}` keep Helvetica and Courier, which times also sets",
+                  "lost": [],
+                  "options": "",
+                  "package": "times",
+                  "successor": "mathptmx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "palatino has no matching math fonts, mathpazo has. mathpazo only sets the text and math fonts: `\\usepackage[scaled=.95]{helvet}` and `\\usepackage{courier}` keep Helvetica and Courier, which palatino also sets",
+                  "lost": [],
+                  "options": "",
+                  "package": "palatino",
+                  "successor": "mathpazo"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "pslatex sets a Courier that is too narrow. mathptmx only sets the text and math fonts: `\\usepackage[scaled=.92]{helvet}` and `\\usepackage{courier}` add the other two",
+                  "lost": [],
+                  "options": "",
+                  "package": "pslatex",
+                  "successor": "mathptmx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "mathpple calls itself obsolete. mathpazo takes Greek letters from the Pazo fonts, not from Euler, and also has `\\mathbb`",
+                  "lost": [],
+                  "options": "",
+                  "package": "mathpple",
+                  "successor": "mathpazo"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "utopia calls itself obsolete. fourier also sets matching math fonts, and loads fontenc with `T1` and textcomp",
+                  "lost": [],
+                  "options": "",
+                  "package": "utopia",
+                  "successor": "fourier"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "eulervm fixes `\\hbar` and has bold math. It lacks `\\mathfrak` and `\\mathscr` of euler: `\\mathcal` sets the script letters, and eufrak has the Fraktur ones",
+                  "lost": [
+                    "mathfrak",
+                    "frak",
+                    "mathscr",
+                    "scr"
+                  ],
+                  "options": "",
+                  "package": "euler",
+                  "successor": "eulervm"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "it is no longer developed, and siunitx continues it. `\\SI{1}{\\metre}` replaces `\\unit{1}{\\metre}`, as siunitx's `\\unit` takes only the unit. A unit such as `\\metre` works only inside these commands, unless the option `free-standing-units` is set",
+                  "lost": [
+                    "unit",
+                    "unita",
+                    "power",
+                    "addunit",
+                    "addprefix",
+                    "metre",
+                    "meter",
+                    "second",
+                    "kilogram",
+                    "gram",
+                    "ampere",
+                    "kelvin",
+                    "mole",
+                    "candela",
+                    "hertz",
+                    "newton",
+                    "pascal",
+                    "joule",
+                    "watt",
+                    "volt",
+                    "ohm",
+                    "celsius",
+                    "degreecelsius"
+                  ],
+                  "options": "",
+                  "package": "SIunits",
+                  "successor": "siunitx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "it is no longer developed, and siunitx continues it. `\\SI`, `\\num` and `\\ang` stay. `\\sisetup` replaces the commands that set separators",
+                  "lost": [
+                    "SIdecimalsign",
+                    "SIthousandsep",
+                    "SIproductsign",
+                    "SIunitsep",
+                    "SIunitspace",
+                    "SIunitdot",
+                    "SIobeyboldtrue",
+                    "SIgroupfourtrue",
+                    "SIupmath",
+                    "SIunit",
+                    "SIstyle",
+                    "AddToSIstyle",
+                    "SIstyleToLang"
+                  ],
+                  "options": "",
+                  "package": "sistyle",
+                  "successor": "siunitx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "glossary is obsolete. glossaries declares each term with `\\newglossaryentry` and uses it with `\\gls`, and `\\makeglossaries` replaces `\\makeglossary`. Several options have another name. See `texdoc glossary2glossaries`",
+                  "lost": [
+                    "glossary",
+                    "makeglossary",
+                    "newglossarytype",
+                    "storeglosentry",
+                    "useglosentry",
+                    "useGlosentry",
+                    "acrln",
+                    "acrsh",
+                    "resetacronym",
+                    "unsetacronym",
+                    "ifacronymfirstuse"
+                  ],
+                  "options": "",
+                  "package": "glossary",
+                  "successor": "glossaries"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "csvtools is obsolete. datatool reads the file with `\\DTLread` first, and `\\DTLforeach` replaces `\\applyCSVfile`",
+                  "lost": [
+                    "applyCSVfile",
+                    "CSVtotabular",
+                    "CSVtolongtable"
+                  ],
+                  "options": "",
+                  "package": "csvtools",
+                  "successor": "datatool"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "anysize is obsolete. geometry's options `left`, `right`, `top` and `bottom` replace `\\marginsize`. The margins differ where none are set: anysize takes 3 cm on the left and 2 cm on the other sides",
+                  "lost": [
+                    "marginsize",
+                    "papersize"
+                  ],
+                  "options": "",
+                  "package": "anysize",
+                  "successor": "geometry"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "scrlayer-scrpage continues scrpage2, which replaced scrpage. See § 17.5 of the KOMA-Script guide",
+                  "lost": [],
+                  "options": "",
+                  "package": "scrpage",
+                  "successor": "scrlayer-scrpage"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "`\\includegraphics` replaces `\\psfig`, with the keys `width`, `height` and `angle`",
+                  "lost": [
+                    "psfig",
+                    "epsfig"
+                  ],
+                  "options": "",
+                  "package": "psfig",
+                  "successor": "graphicx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "`\\includegraphics` replaces `\\epsffile` and `\\epsfbox`, and its keys `width` and `height` replace `\\epsfxsize` and `\\epsfysize`",
+                  "lost": [
+                    "epsffile",
+                    "epsfbox",
+                    "epsfxsize",
+                    "epsfysize"
+                  ],
+                  "options": "",
+                  "package": "epsf",
+                  "successor": "graphicx"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "it only reads Latin-1 files, which inputenc does with its option `latin1`. A file saved as UTF-8 needs neither since 2018",
+                  "lost": [],
+                  "options": "latin1",
+                  "package": "isolatin",
+                  "successor": "inputenc"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "it only reads Latin-1 files, which inputenc does with its option `latin1`. A file saved as UTF-8 needs neither since 2018",
+                  "lost": [],
+                  "options": "latin1",
+                  "package": "isolatin1",
+                  "successor": "inputenc"
+                },
+                {
+                  "by_hand": false,
+                  "changes": "it only reads Latin-1 files, which inputenc does with its option `latin1`. A file saved as UTF-8 needs neither since 2018",
+                  "lost": [],
+                  "options": "latin1",
+                  "package": "umlaut",
+                  "successor": "inputenc"
                 }
               ],
               "items": {
                 "maxProperties": 1,
                 "minProperties": 1,
                 "properties": {
+                  "by_hand": {
+                    "type": "string"
+                  },
                   "changes": {
                     "type": "string"
                   },
@@ -7063,15 +7405,7 @@
         "quiet-arguments": {
           "properties": {
             "commands": {
-              "default": [
-                "todo",
-                "missingfigure",
-                "href",
-                "lstinputlisting",
-                "lstinline",
-                "inputminted",
-                "mintinline"
-              ],
+              "default": [],
               "items": {
                 "type": "string"
               },
@@ -7452,7 +7786,7 @@
       "properties": {
         "alone": {
           "default": "article",
-          "description": "the class a package analyzed alone is loaded under. The file is read as a document loads it. Empty reads it by itself",
+          "description": "the class a file analyzed alone is read under: a package by \\usepackage, a chapter no document reads in the body. Empty reads the file by itself",
           "type": "string",
           "x-affects": [
             "soundness",
@@ -7741,6 +8075,7 @@
         "environment": {
           "default": [
             "TEX*",
+            "LUAOTFLOAD_*",
             "SOURCE_DATE_EPOCH",
             "FORCE_SOURCE_DATE",
             "OSFONTDIR",

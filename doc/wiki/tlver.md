@@ -15,7 +15,7 @@ Per release (one TeX Live year), the database knows:
 | every TeX input file below `texmf-dist/tex`, its TeX Live package and its content digest | the tree, `tlpkg/texlive.tlpdb` |
 | each file's identification: date and version of `\ProvidesPackage` and relatives | the file's first lines |
 | the kernel's date and patch level | `\fmtversion` in `latex.ltx` |
-| the control sequences each file defines, with their kind (macro, register, expl3 function, ...) and how it wrote them | a SaTeX run of the file on that tree |
+| the control sequences each file defines, with their kind (macro, register, expl3 function, …) and how it wrote them | a SaTeX run of the file on that tree |
 | a package's options declared with `\DeclareOption` | the `\ds@option` definitions of that run, kept although `\ProcessOptions` relaxes them |
 | the files each file loads | the loads of that run |
 | the names each file reads without defining them first | the footprint of that run (a section the extractor fills once runs record reads) |
@@ -103,12 +103,21 @@ A database written by another extractor is refused as stale, never read.
 
 The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedule and by hand. Per TeX Live image it copies the tree out of the image, extracts it, and uploads the release's layer. A last job joins the layers, writes the pack and its checksum, and uploads them as a workflow artifact. Publishing them as a release asset is a manual step.
 
+## What a package is asked
+
+`texlive-compat` asks what the run used. A package's commands run only when a document calls them, so for a package or class the rule also asks the names the file's text spells that no run executed. It reports such a name only where one release has it and another lacks it.
+
+## In the playground
+
+The site build cuts the database to the files the playground holds and ships it as one extra download, fetched when a package or class is opened (or a release is set). The first download does not grow. The builder's cache supplies the layers (`SATEX_TLVER` names another directory), else `satex cache tlver fetch` does. The playground checks packages and classes from the oldest release in that data, and the choice above the findings changes it. A build without any data says that nothing was checked.
+
 ## Commands
 
 | Command | Does |
 |---|---|
 | `satex cache tlver extract ROOT [--only P] [--files-only] [--jobs N] [--timeout S]` | extract one installation (the folder holding `texmf-dist` and `tlpkg`) and rebuild |
 | `satex cache tlver build [--force]` | join the layers into `db.tlv` |
+| `satex cache tlver build --files LIST --out FILE` | the database cut to the files LIST names (base names), written to FILE |
 | `satex cache tlver pack OUT` | write both layers as one pack |
 | `satex cache tlver fetch [--url U] [--sha256 H]` | download and check the base pack, then rebuild |
 | `satex cache tlver report [--files]` | the releases, their kernels, file counts, and runs settled, partial and failed. `--files` names the files only partly extracted |

@@ -12,7 +12,7 @@ A **run** reads the document once, from its first line to its end. It leaves a *
 
 ## The core ideas
 
-SaTeX rests on seven ideas. They stand in order of importance, and each needs the ones before it. The numbered [stages](#1-characters-and-category-codes) further down show how each one works.
+SaTeX rests on seven ideas. They stand in order of importance, and each needs the ones before it. The numbered [stages](#1-characters) further down show how each one works.
 
 | Idea | Guarantee |
 |---|---|
@@ -102,7 +102,7 @@ Go \way.
 
 **Guarantee.** Every run ends, and the lines after a cut are analyzed too. Each cut is a row of [`satex query diagnostics`](queries.md#diagnostics) (`undecided-loop`, `call-summarized`, `line-budget-cut`), and a finding after it is weakened.
 
-**Limits.** A cut recursion is covered only under named assumptions: the lines it would still write to open files count as not written (`region-writes`). An effect learned from other runs of a definition is an assumption too (`call-learned-effect`). The total budgets (`limits.steps`, `limits.seconds`, `limits.memory`) and the `limits.line_overruns`th overrun end a run early, with `budget-exhausted`. The build is bounded the same way, in rounds ([stage 9](#9-files-and-repeated-runs)).
+**Limits.** A cut recursion is covered only under named assumptions: the lines it would still write to open files count as not written (`region-writes`). An effect learned from other runs of a definition is an assumption too (`call-learned-effect`). The total budgets (`limits.steps`, `limits.seconds`, `limits.memory`) and the `limits.line_overruns`-th overrun end a run early, with `budget-exhausted`. The build is bounded the same way, in rounds ([stage 9](#9-files-and-rounds)).
 
 ### Typesetting as far as code reads it
 
@@ -131,7 +131,7 @@ Go \way.
 
 **Why it is hard.** Reading `latex.ltx` alone takes ten seconds or more, and an editor asks again after every key. But the same file does not always do the same: this line does one thing with `xcolor` loaded and another without.
 
-**What SaTeX does.** An [effect](#modeling-a-commands-effect) is stored with every name its code read and the value read. It is replayed only where the state agrees with those reads. The machine notes the reads as the code runs. They are never taken from the text. One rule serves three sizes:
+**What SaTeX does.** An [effect](#a-commands-effect) is stored with every name its code read and the value read. It is replayed only where the state agrees with those reads. The machine notes the reads as the code runs. They are never taken from the text. One rule serves three sizes:
 
 - a call in the body of the document ([kept effects](domains.md#kept-effects), [`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs)),
 - a stretch of a package ([package caches](domains.md#package-caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs)),
@@ -171,8 +171,8 @@ Each step reads the next characters, makes tokens, expands macros, executes comm
 |---|---|---|
 | engine | [`src/engine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/engine) | [what TeX does](../../SEMANTICS.md), [primitive coverage](primitive-coverage.md) |
 | machine | [`src/analysis/machine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/analysis/machine) | [abstract domains](domains.md), [the Lean model](formal-semantics.md) |
-| record | [`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs), [`facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs) | [stage 10](#10-the-graph-of-definitions-and-uses) |
-| kept effects | [`src/caches`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs) | [stage 12](#12-caches-and-the-run-after-an-edit) |
+| record | [`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs), [`facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs) | [stage 10](#10-definitions-and-uses) |
+| kept effects | [`src/caches`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs) | [stage 12](#12-caches-and-edits) |
 | what reads the record | [`src/linter`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/linter), [`src/queries`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/queries), [`src/lsp`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/lsp) | [lint rules](lints.md), [queries](queries.md), [in your editor](lsp.md), [types](types.md) |
 
 The playground is the same program compiled to WebAssembly. Nothing you type there leaves the browser.
@@ -185,17 +185,17 @@ A module may use modules of its own layer or below, never above. So the analysis
 
 ## The state of a path
 
-A TeX run has one state at each point. SaTeX may follow several **paths**, one per way an undecided test can go ([stage 5](#5-both-arms-of-an-undecided-conditional)). Each path has a state $`D = \langle I, S, G, C, M \rangle`$, named by first letters. All paths add to one record $`\langle U, F \rangle`$, which only grows.
+A TeX run has one state at each point. SaTeX may follow several **paths**, one per way an undecided test can go ([stage 5](#5-undecided-conditionals)). Each path has a state $`D = \langle I, S, G, C, M \rangle`$, named by first letters. All paths add to one record $`\langle U, F \rangle`$, which only grows.
 
 | Part | Holds | After line 7 of the example |
 |---|---|---|
-| $`I`$ [input](#1-characters-and-category-codes) | the tokens and characters still to read, and where they come from | line 8 and the rest of the file |
-| $`S`$ [store](#4-commands-that-change-state) | for each name its possible meanings, for each register its value, for each character its code | `\parity` is `odd` or `even`, `\stars` is 0..3 |
+| $`I`$ [input](#1-characters) | the tokens and characters still to read, and where they come from | line 8 and the rest of the file |
+| $`S`$ [store](#4-execution) | for each name its possible meanings, for each register its value, for each character its code | `\parity` is `odd` or `even`, `\stars` is 0..3 |
 | $`G`$ [groups](#groups) | the open groups, each with the old values its end puts back | the group of `document` |
-| $`C`$ [conditionals](#5-both-arms-of-an-undecided-conditional) | the open conditionals, and the undecided tests this path stands under | none: both arms of line 6 are joined |
+| $`C`$ [conditionals](#5-undecided-conditionals) | the open conditionals, and the undecided tests this path stands under | none: both arms of line 6 are joined |
 | $`M`$ [mode](#8-typesetting) | the mode, and the boxes, lines and page being built | vertical mode: the paragraph starts on line 8 |
-| $`U`$ [uses](#10-the-graph-of-definitions-and-uses) | which use read which definition, and which test decided it | the uses of `\section` and `\label`, none yet of `\parity` |
-| $`F`$ [facts](#11-results-read-off-the-run) | calls, labels, files, typeset text, errors | the label `sec:intro` |
+| $`U`$ [uses](#10-definitions-and-uses) | which use read which definition, and which test decided it | the uses of `\section` and `\label`, none yet of `\parity` |
+| $`F`$ [facts](#11-results) | calls, labels, files, typeset text, errors | the label `sec:intro` |
 
 Where a value is unknown, the state holds all values it can have: an interval, a set, a text with gaps. So one $`D`$ describes many real states. $`\gamma(D)`$ is the set of real TeX states $`D`$ describes.
 
@@ -208,7 +208,7 @@ $`\mathbb{T}⟦c⟧(\sigma)`$ is what TeX does with the command $`c`$ in a real 
 For `\stars` on line 7 this says: whichever of 0, 1, 2, 3 the engine draws, it lies in 0..3.
 The Lean model proves this for the commands listed in [PROOF-STATUS](../../semantics/PROOF-STATUS.md) ([`step_covered`](../../semantics/lean/Satex/Global.lean#Satex.Soundness.step_covered), [`AState.γ`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AState.γ)). It names the parts as TeX's code does: `input` is $`I`$, `eqtb` is $`S`$, `save` is $`G`$, `cond` is $`C`$ and `modes` is $`M`$. The proof is about the model of SaTeX, not the Rust code ([the Lean model](formal-semantics.md)).
 
-## Modeling a command's effect
+## A command's effect
 
 Each stage below gives $`\mathbb{A}`$ for its commands, and names only the parts that change. The notation:
 
@@ -236,14 +236,14 @@ A replay applies $`\Delta`$ and moves $`\Gamma`$ to the place of the new call:
 \mathbb{A}⟦c⟧(D) = D\,[\,S := S[\Delta],\; U := U \cup \Gamma_{\text{moved}}\,] \qquad \text{if } S \text{ agrees with } R
 ```
 
-## Where its knowledge comes from
+## Sources
 
 SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and learns everything else by running or reading what is installed.
 
 | Source | What it tells | Used by |
 |---|---|---|
 | [the primitives](primitive-coverage.md), [`src/engine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/engine) | what TeX's own commands do, after [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) and the engines' manuals | every stage |
-| the LaTeX kernel, classes and packages | what all other commands do: their code is run | stages [3](#3-macro-expansion) and [4](#4-commands-that-change-state) |
+| the LaTeX kernel, classes and packages | what all other commands do: their code is run | stages [3](#3-macro-expansion) and [4](#4-execution) |
 | font metrics (`.tfm`, OpenType) and `\patterns` | the size of each character, where a word may break | stage [8](#8-typesetting) |
 | the file database of the TeX installation | where a file is, which package it belongs to | `\input`, links to CTAN |
 | the text of all installed packages | which package defines a name | the fix that adds a `\usepackage` |
@@ -260,7 +260,7 @@ A `.dtx` holds the package and its manual in one file. SaTeX reads it twice.
 
 The **documentation run** reads the `.dtx` as `latex` typesets its manual. The **batch run** runs the real `docstrip.tex`, with the `.ins` files as batch programs. Each file it writes is a **product**. Every line of a product keeps the `.dtx` line it came from, so a finding in `my.sty` appears on a line of `my.dtx`. A product that is a package, a class or a document is run and linted apart ([`src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/literate.rs), [`lint_products`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/linter/mod.rs), [docstrip in the domains page](domains.md)).
 
-## 1. Characters and category codes
+## 1. Characters
 
 **Why it is hard.** TeX has no fixed syntax. Each character has a category code that says what it is: an escape character, a brace, a letter. A document can change the codes while it runs, so the same text reads differently further on ([the syntax is not fixed](challenges.md#1-the-syntax-is-not-fixed)).
 
@@ -284,13 +284,13 @@ A token remembers where it was read, so every later result can name its file, li
 ```text
 $ satex trace --format compact -f doc/src/wiki/how/example.tex
 l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \stars)
-l.5 \section ⇒ \@startsection {section}{1}{\z@ }{-3.5ex… (defines \if@afterindent \reserved@d \reserved@a … 103 more)
-l.5 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \thepage \protect \reserved@a)
+l.5 \section ⇒ \@startsection {section}{1}{\z@ }{-3.5ex…
+l.5 \label ⇒ \@bsphack \begingroup \UseHookWithArgume…
 l.6 \ifodd\pdfuniformdeviate ⇒ undecided
 l.8 \parity ⇒ even
 l.8 \parity ⇒ odd
 l.8 \rate ⇒ \ifnum \stars >0 *\advance \stars -1 \ex…
-… 3 more
+… 2 more
 ```
 
 A call $`v`$ of $`x`$ with the arguments $`\bar t`$, where $`S(x)`$ is a macro with the body $`b`$ defined at $`d`$:
@@ -303,7 +303,7 @@ For line 5, $`x`$ is `\section` and $`\bar t`$ is `Intro`. If $`x`$ has several 
 
 **More:** [the gullet](../../SEMANTICS.md#8-the-gullet), [tracing a run](queries.md#trace), [stubs for a macro you want to model](../../SEMANTICS.md#16-stubs).
 
-## 4. Commands that change state
+## 4. Execution
 
 **Why it is hard.** All state is global and untyped: any command may change any register or meaning, and a package may redefine what an earlier one set up ([global, untyped state](challenges.md#8-global-untyped-state)).
 
@@ -312,7 +312,7 @@ For line 5, $`x`$ is `\section` and $`\bar t`$ is `Intro`. If $`x`$ has several 
 A definition $`d`$ of $`x`$ with the body $`b`$:
 
 ```math
-\mathbb{A}⟦\texttt{\textbackslash def}\,x\{b\}⟧(D) = D \text{ with } \begin{cases} S := S[x \mapsto b] \\ G := G \text{ with the old } S(x) \text{ saved in the innermost group} & \text{if the definition is local} \\ U := U \oplus_C d, \quad d \xrightarrow{\text{side-effect-on-call}} v & \text{if a call } v \text{ made it} \end{cases}
+\mathbb{A}⟦\texttt{\textbackslash def}\,x\{b\}⟧(D) = D \text{ with } \begin{cases} S := S[x \mapsto b] \\ G := G \text{ with the old } S(x) \text{ in the top group} & \text{if local} \\ U := U \oplus_C d, \quad d \xrightarrow{\text{side-effect-on-call}} v & \text{if a call } v \text{ made it} \end{cases}
 ```
 
 In Lean: [`AState.assign`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AState.assign).
@@ -323,7 +323,7 @@ In Lean: [`AState.assign`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstra
 
 **More:** [what a name or register holds](domains.md#values), [which primitives are followed exactly](primitive-coverage.md).
 
-## 5. Both arms of an undecided conditional
+## 5. Undecided conditionals
 
 **Why it is hard.** A TeX run takes one **arm** of each test. An analysis must answer for every run, also for tests on values it does not know ([unknown inputs everywhere](challenges.md#6-unknown-inputs-everywhere)).
 
@@ -449,7 +449,7 @@ The Lean model has boxes as values ([`AVal.γ`](../../semantics/lean/Satex/Abstr
 
 **More:** [boxes](domains.md#boxes), [line breaking](domains.md#paragraphs-and-line-breaking), [modes and sizes](domains.md#modes-and-box-dimensions), [pages past a budget](domains.md#pages-past-a-budget), [`satex query typeset`](queries.md#typeset).
 
-## 9. Files and repeated runs
+## 9. Files and rounds
 
 **Why it is hard.** One run is not the whole program. `\label` writes the section's number to the `.aux` file, and the next run reads it back for `\ref`. LaTeX is run until these files stop changing ([a document is a fixpoint computation](challenges.md#11-a-document-is-a-fixpoint-computation)).
 
@@ -470,13 +470,13 @@ Round 2 changes nothing, so the build is done. With $`\mathcal{B}`$ for one roun
 
 - **When another round runs.** Only if a changed line names something the last round read: a label, a citation or a macro.
 - **Where it starts.** A new round resumes from the last state saved before the first read of a changed file. Where its state equals the last round's again, it takes the rest of that round (`cache.rejoin`).
-- **When the rounds stop.** A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its texts. Past `limits.build_runs` (5) rounds the build stops and reports `build_runs`.
+- **When the rounds stop.** A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its last text and each new one, until a round writes it without a join. Past `limits.build_runs` (5) rounds the build stops and reports `build_runs`: the report is of the last round, not of the ones before it or after it.
 
 The findings, the trace and the queries show the last round. `satex lint -v` prints one line per round. In the editor, findings of a round that another follows show as provisional (`lsp.provisional`). The Lean model covers one round, not the build.
 
 **More:** [files written in the run](domains.md#files-written-in-the-run), [`satex query files`](queries.md#files), [stepping through a run](queries.md#the-stepper).
 
-## 10. The graph of definitions and uses
+## 10. Definitions and uses
 
 While it runs, SaTeX records which use read which definition and which test a definition stands under ([`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs)). The bottom of the film draws it. In [step 12](#run-12) the use of `\parity` on line 8 reads both definitions of line 6, and the test decides which one runs (dashed). In [step 14](#run-14) the test of the loop reads the count set on line 7, and in [step 16](#run-16) also the one `\advance` left.
 
@@ -490,7 +490,7 @@ A [slice](queries.md#slice) of a name is everything one reaches from it over the
 
 **More:** [dependencies](queries.md#dependencies), [several definitions of one name](queries.md#several-definitions), `satex query dependency-graph --format dot -f doc/src/wiki/how/example.tex` for the whole graph.
 
-## 11. Results read off the run
+## 11. Results
 
 Nothing here runs the document again. Each reader is a view of the record one run left. The [exceptions](#one-record-answers-every-question) are early lints, probed signatures and `satex compile`.
 
@@ -508,7 +508,7 @@ example.tex:9:25: warning undefined-reference the run defines no label `sec:outr
 - **Editor features** are the language server, a front end to the lints and queries ([language server](lsp.md)). Its offers at a place follow the type the run gave the text there ([editor plugins](type-plugins.md)).
 - **The PDF side.** SaTeX computes the text a document typesets and a range for its pages. `satex compile` builds with the installed engine and explains the log by what the run found ([command line](cli.md)).
 
-## 12. Caches and the run after an edit
+## 12. Caches and edits
 
 Running the kernel and the packages costs time, and an editor asks again after every key. So SaTeX keeps what a run did in a **cache** on disk and runs again only what an edit can change. The answer is always the one a full run gives.
 

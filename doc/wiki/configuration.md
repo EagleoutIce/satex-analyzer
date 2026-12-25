@@ -4,20 +4,20 @@
 
 # Configuration
 
-Where the settings of `satex.yaml` come from, and every setting with its default. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
+Where the settings of `satex.yaml` come from, and the settings with their defaults. The commented [`satex.yaml`](../../satex.yaml) has every limit. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
 
 SaTeX builds one config from layers. Each layer only says what it changes, and a later layer wins over an earlier one:
 
 1. the built-in defaults ([below](#settings)),
 2. your global config (`~/.config/satex/satex.yaml`, `%APPDATA%\satex\satex.yaml` on Windows),
 3. every `satex.yaml` from the filesystem root down to the input file's directory, so the closest file wins,
-4. the [profile](#profiles) block for the kind of input (`.sty`, `.cls`, document, ...),
+4. the [profile](#profiles) block for the kind of input (`.sty`, `.cls`, document, …),
 5. `--config FILE`,
 6. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
 A document can also change settings for a stretch of its own text with `%\satex@configure` ([lint rules](lints.md)). That is no layer, it acts while the run reads that text.
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is no valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 5 and 6, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` (like `root = true` in `.editorconfig`) leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is not valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 5 and 6, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` (like `root = true` in `.editorconfig`) leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -113,7 +113,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `cache.enabled` | `true` | keep the interpreted kernel and packages between runs. Off, every run starts from scratch |
 | `cache.index.auto` | `true` | every run stores the packages it reads, so the next run starts faster |
 | `cache.index.class` | `"article"` | the class the prepared packages are loaded after |
-| `cache.index.common` | `["microtype", "cleveref", "zref-clever", "savet…` |  prepared first while packages is empty, where installed |
+| `cache.index.common` | `[]` | packages of yours prepared first while packages is empty, where installed |
 | `cache.index.engines` | `[]` | engines to prepare for. Empty: the engine in use. `tex`: the original TeX engine, 8-bit input. `pdftex`: pdfTeX, the default for LaTeX, 8-bit input. `luatex`: LuaTeX, UTF-8 input and Lua. `xetex`: XeTeX, UTF-8 input and system fonts |
 | `cache.index.most_loaded` | `200` | installed packages the background builder prepares, those most loaded first |
 | `cache.index.packages` | `[]` | the packages satex cache build prepares. Empty: the ones runs found slow |
@@ -132,22 +132,23 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | --- | --- | --- |
 | `compile.clock` | `"minute"` | the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH does not change the skip key |
 | `compile.explain` | `true` | explain the build's messages by a full analysis. false explains by rule only |
-| `compile.format_timeout` | `120` | seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit |
+| `compile.format_timeout` | `120` | seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit. Only your own config sets it |
 | `compile.formats` | `10` | preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it |
 | `compile.lint` | `true` | list the analysis's own findings (style, spelling, typography: every rule of satex lint) beside the build's messages |
-| `compile.max_request` | `"256.0 MiB"` | the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included |
+| `compile.max_request` | `"256.0 MiB"` | the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included. Only your own config sets it |
 | `compile.memoize` | `true` | extract memoize's externs between passes with its TeX method (no shell escape, Perl or Python) and tell memoize not to. false: memoize extracts as the document says |
 | `compile.memoize_pictures` | `5` | with memoize on, load memoize for a pdfLaTeX document with at least this many TikZ pictures and none memoize would set otherwise. 0: never |
 | `compile.passes` | `4` | engine passes at most of the satex build, until the build files rest |
-| `compile.preview_timeout` | `120` | seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit |
+| `compile.preview_timeout` | `120` | seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit. Only your own config sets it |
 | `compile.skip` | `true` | a watch skips a rebuild when pdfTeX provably reads no changed byte, as for an edit inside a comment of the main file |
-| `compile.snapshot_holders` | `64` | snapshots kept at most. Past it the one that saves the least CPU time ends |
-| `compile.snapshot_hours` | `8` | hours a snapshot waits for a build before it ends |
+| `compile.snapshot_holders` | `64` | snapshots kept at most. Past it the one that saves the least CPU time ends. Only your own config sets it |
+| `compile.snapshot_hours` | `8` | hours a snapshot waits for a build before it ends. Only your own config sets it |
 | `compile.snapshot_lines` | `500` | lines of the project's .tex files between two snapshots. 0: at .aux files and \input only |
-| `compile.snapshot_memory` | `0.25` | share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends |
+| `compile.snapshot_memory` | `0.25` | share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends. Only your own config sets it |
 | `compile.snapshots` | `"day"` | engine snapshots at each .aux the engine writes, each \input and every snapshot_lines lines (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off |
-| `compile.system` | `"auto"` | the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build |
-| `compile.timeout` | `600` | seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit |
+| `compile.system` | `"auto"` | the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build. Only your own config sets it |
+| `compile.timeout` | `600` | seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit. Only your own config sets it |
+| `compile.trust` | `false` | run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it |
 | `compile.viewer` | `"none"` | a PDF viewer `satex compile --view` opens: none or auto (the system's opener) or a program. Only your own config sets it |
 | `compile.wait` | `false` | wait for the analysis that explains the build's messages. false: the build returns with the PDF, explained by rules and the last analysis |
 | `compile.warm` | `true` | keep pdfTeX waiting on a named pipe under .satex-build (Linux), so the next build in the same clock minute saves the engine's start. false starts none |
@@ -163,7 +164,6 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.completion.common` | `["textbf", "emph", "textit", "section", "subsec…` | commands authors type most, most first: among equally close names these lead (\textb takes \textbf before \textbackslash) |
 | `conventions.completion.identified` | `400` | installed files whose identification line is read for the list |
 | `conventions.completion.key_depth` | `3` | levels below a key family that are listed, so a subkey is found by any part of its path |
-| `conventions.completion.math_depth` | `2` | expansions a command's body is followed to find math-only material (\over, a \mathchardef), which ranks it first in math |
 | `conventions.completion.math_environments` | `["equation", "align", "gather", "multline", "fl…` | environments whose body is math (starred too): completion ranks math commands first there |
 | `conventions.completion.pick` | `["begin", "end", "usepackage", "documentclass",…` | commands whose argument is picked from a list, so completion opens again inside the braces |
 | `conventions.completion.shown` | `300` | items one answer lists: commands, and packages, files, labels or citations found by what was typed. The editor asks again as more is typed |
@@ -200,6 +200,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.quotes.english` | `["english", "american", "USenglish", "canadian"…` | babel's names of the languages that quote with `` and '' |
 | `conventions.quotes.languages` | `["babel", "polyglossia"]` | packages that set the language in force |
 | `conventions.quotes.ligature` | `3` | quote characters in a row from which a thin space between them is advised |
+| `conventions.quotes.low` | `["german", "ngerman", "austrian", "naustrian", …` | babel's names of the languages that open a quotation with „ |
 | `conventions.signatures.D` | `"do not use: a primitive's wrapper"` |  |
 | `conventions.signatures.F` | `"code run when the test is false"` |  |
 | `conventions.signatures.N` | `"one token, usually a control sequence"` |  |
@@ -217,7 +218,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.tables.numbers` | `2` | numbers a column needs to count as a column of numbers |
 | `conventions.tables.plain_rules` | `["\\hline"]` | commands whose rule across a table booktabs replaces, and commands that come down to them |
 | `conventions.tables.unit_length` | `6` | longest unit after a number in a cell |
-| `conventions.ties.abbreviations` | `[]` | abbreviations whose period ends no sentence, whatever follows, so they want \ after them |
+| `conventions.ties.abbreviations` | `["Dr.", "Prof.", "Mr.", "Mrs.", "Ms."]` | abbreviations whose period ends no sentence, whatever follows, so they want \ after them |
 | `conventions.ties.bare` | `["\\ref"]` | references that set the number alone, asked only where the run kept no text to tell |
 | `conventions.ties.before` | `["\\ref", "\\pageref", "\\eqref", "\\cite"]` | commands a tie belongs in front of |
 | `conventions.ties.footnote` | `["\\footnote", "\\footnotemark"]` | footnote commands, which no space may stand in front of either |
@@ -253,7 +254,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `docs.depth` | `3` | how deep those reads are followed |
 | `docs.describe` | `["DescribeMacro", "DescribeEnv", "cmditem"]` | the commands that announce the documentation of a command or environment, without the backslash |
 | `docs.doc_root` | `"doc"` | the folder of a TDS tree that holds the manuals |
-| `docs.engine_manuals` | `["doc/pdftex/manual", "doc/etex/base", "doc/pla…` | the folders of the TeX installation that document its primitives, first first |
+| `docs.engine_manuals` | `["doc/pdftex/manual", "doc/etex/base", "doc/pla…` | the folders of the TeX installation that document its primitives, searched in this order |
 | `docs.extensions` | `["dtx", "tex", "satex-docs"]` | the extensions of the files mined |
 | `docs.inline` | `false` | also read the package's own .sty comments for what its commands do. Not supported yet: it changes nothing |
 | `docs.l3doc_environments` | `["function", "variable"]` | the l3doc environments that document a function or variable |
@@ -298,6 +299,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `lints.abbreviation-space.languages` | `["german", "ngerman", "austrian", "naustrian", …` | babel's names of the languages that want it |
 | `lints.build-cost.characters` | `500000` | text the body must set before \includeonly is suggested, about 200 pages |
 | `lints.build-cost.share` | `0.5` | the share of the whole run the part must take |
 | `lints.build-cost.tokens` | `2000000` | a part smaller than this reads in well under a second and is never suggested |
@@ -325,7 +327,9 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.early.references` | `["ref", "eqref", "pageref", "autoref", "nameref…` | commands it reads as referring to labels |
 | `lints.early.verbatim` | `["verbatim", "verbatim*", "Verbatim", "lstlisti…` | environments the sketch reads verbatim |
 | `lints.ellipsis-dots.center` | `"=+-<>"` | after or before these, an ellipsis should be \cdots, as chktex's CenterDots |
+| `lints.fail-on` | `"error"` | what makes `satex lint` exit 1: error \| warning \| incomplete \| never. A finding that a comment or a satex.yaml switched off does not count |
 | `lints.foreign-read.kinds` | `["tex", "ltx", "sty", "cls", "clo", "def", "cfg…` | endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off |
+| `lints.ignored-request.messages` | `["Unused global option", "but the (package\|clas…` | regular expressions on the text of a warning, its lines joined |
 | `lints.indistinct-colors.apart` | `30.0` | CIELAB distance from which two colors differ for normal vision |
 | `lints.indistinct-colors.below` | `15.0` | CIELAB distance under which two simulated colors look alike |
 | `lints.links.cache_days` | `7` | days an answer is kept in the cache folder before the link is asked again |
@@ -362,6 +366,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.wrong-dash.digits` | `[2]` | allowed between digits, as chktex's NumDash: an en-dash for a range |
 | `lints.wrong-dash.except` | `["Birch--Swinnerton-Dyer"]` | spellings to leave alone, as chktex's DashExcpt |
 | `lints.wrong-dash.letters` | `[1,3]` | allowed between letters, as chktex's HyphDash: a hyphen or an em-dash |
+| `lints.wrong-dash.names` | `[1,2,3]` | allowed between two capitalized words: an en-dash marks a route or a pair of names |
 | `lints.wrong-dash.words` | `[3,2]` | allowed between spaces, as chktex's WordDash: an em-dash, or a spaced en-dash |
 
 </details>
@@ -370,7 +375,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `load.alone` | `"article"` | the class a package analyzed alone is loaded under. The file is read as a document loads it. Empty reads it by itself |
+| `load.alone` | `"article"` | the class a file analyzed alone is read under: a package by \usepackage, a chapter no document reads in the body. Empty reads the file by itself |
 | `load.build_extensions` | `["aux", "toc", "lof", "lot", "loa", "lol", "out…` | endings of files an earlier build left on disk. Read only with build_files on |
 | `load.build_files` | `false` | read the .aux, .toc, .bbl and others an earlier build left. Off, satex works them out itself |
 | `load.classes` | `true` | read the class \documentclass loads. Off, \section and friends look undefined |
@@ -408,6 +413,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `lua.depth` | `16` | how deep runs nest, as when Lua scans TeX that runs Lua again |
+| `lua.environment` | `["TEX*", "LUAOTFLOAD_*", "SOURCE_DATE_EPOCH", "…` | the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them |
 | `lua.memory` | `"256.0 MiB"` | memory of the Lua state, at most a quarter of limits.memory. A file Lua reads is at most a quarter of it |
 | `lua.modules` | `8` | how deep modules may require each other |
 | `lua.outcomes` | `8` | runs one piece of Lua code gets at most when it tests unknown values: one per outcome of its tests |
@@ -564,9 +570,10 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `texmf.bundle` | `null` | one file that holds a TeX tree, searched before the installation. Only your own config sets it |
 | `texmf.fallback` | `true` | may look in well-known install paths when nothing else finds TeX |
 | `texmf.kpsewhich` | `true` | may run kpsewhich to find the installation |
-| `texmf.roots` | `[]` | TeX trees to search instead of the ones kpsewhich names |
+| `texmf.roots` | `[]` | TeX trees to search instead of the ones kpsewhich names. Only your own config sets it |
 
 </details>
 
@@ -600,10 +607,10 @@ A plugin picks a default from the machine, the installation and the build files.
 
 | Plugin | Values | Detected from |
 | --- | --- | --- |
-| provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`). |
+| provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`) |
 | platform | `linux`, `macos`, `windows` | the build target |
 | engine | `tex`, `pdftex`, `luatex`, or `xetex` | `latexmkrc` (`$pdf_mode`), `% !TeX program` |
-| kernel | `latex2e`, `plain`, `amstex`, `context`, or `none` | ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass`. `amstex` from `% !TeX program = amstex` or where the code inputs `amstex`, read from `amstex.ini` (plain TeX with AMS-TeX). Else `latex2e` where the code names `\documentclass`, `\documentstyle` or `\begin{document}`, `plain` where it ends with `\bye` or TeX's own `\end` (no environment's name) or inputs `plain`, `eplain` or `texinfo`: the main file first, then the project files it `\input`s. A job that names none is read with `latex2e`, the assumption `kernel-assumed` |
+| kernel | `latex2e`, `plain`, `amstex`, `context`, or `none` | ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass`. `amstex` from `% !TeX program = amstex` or where the code inputs `amstex`, read from `amstex.ini` (plain TeX with AMS-TeX). Else `latex2e` where the code names `\documentclass`, `\documentstyle` or `\begin{document}`, `plain` where it ends with `\bye` or TeX's own `\end` (no environment's name) or inputs `plain`, `eplain` or `texinfo`: the main file first, then the project files it `\input`s. A job that names none is `plain` where it uses a command only plain TeX defines (`\magnification`, `\headline`) and a run under plain TeX finds every command it uses defined. Else it is read with `latex2e`, the assumption `kernel-assumed`. A `.tex` file with no `\documentclass` that no document of the project reads (a chapter) is read in the body of a document of class `load.alone`. A file that uses a command LaTeX allows only in the preamble, such as `\usepackage`, is read there. Where a macro names the file it inputs, a run without that class tells whether the file is a document. What the real preamble defines is unknown, so a command nobody defines is no error. This is the assumption `preamble-unknown` |
 | output | `pdf`, `dvi`, `ps`, or `html` | `$pdf_mode`, decides what `\includegraphics` resolves to |
 | build system | `latexmk`, `make`, `tectonic`, or `arara` | the build file beside the document |
 | tools | `biber`, `bibtex`, `makeindex`, `xindy`, `makeglossaries`, … | the commands the document uses (`plugins.tools`) |
@@ -612,9 +619,9 @@ A plugin picks a default from the machine, the installation and the build files.
 | docs | the packages' own manuals | `plugins.docs`: what a command does, for hovers |
 | discovery | root candidates, own classes and packages, build files, bibliographies | a scan like git's (`.gitignore` respected) |
 
-- **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's commands, and every run of it ends as incomplete (`context-kernel`). The run starts under ConTeXt's own catcodes (`\ctxcatcodes`), so `{…}` groups and `_`, `^` and `&` are ordinary characters, and every name may be the kernel's: a command is unknown, never undefined, and `\ifdefined` on it keeps both arms. A buffer (`\startbuffer`), an overlay (`\defineoverlay`) and a layer (`\setlayer`) are such commands. The text in a layer's or overlay's braces is read as text. What a buffer stores and where `\getbuffer` sets it needs ConTeXt's Lua layer, which is not run. `satex compile` builds it with `context`.
-- **Lua.** `\directlua`/`\latelua` are read as strings, not run. Literal `require`/`dofile` are dependencies, and unconditional `tex.print` of literals is read back in. Anything else is a `lua-output` gap. Catcode tables and `\luaescapestring` are interpreted, so `ltluatex`, `luacode` and expl3's Lua bridge run from source.
-- **l3build.** A `build.lua` runs in a sandboxed `texlua` (else its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. A build file that runs longer than `seconds` is stopped, and only its plain assignments are read. Empty values keep what the bundle says.
+- **Engines.** TeX, e-TeX and pdfTeX are modeled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modeled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's commands, and every run of it ends as incomplete (`context-kernel`). The run starts under ConTeXt's own catcodes (`\ctxcatcodes`), so `{…}` groups and `_`, `^` and `&` are ordinary characters, and every name may be the kernel's: a command is unknown, never undefined, and `\ifdefined` on it keeps both arms. A buffer (`\startbuffer`), an overlay (`\defineoverlay`) and a layer (`\setlayer`) are such commands. The text in a layer's or overlay's braces is read as text. What a buffer stores and where `\getbuffer` sets it needs ConTeXt's Lua layer, which is not run. `satex compile` builds it with `context`.
+- **Lua.** `\directlua` runs in a Lua state of SaTeX's own (`lua.run`). Where it needs what SaTeX lacks, what it may print, set and write is unknown and a `lua-output` gap says so. `\latelua` is not run: at the shipout, what it may do is unknown in the same way. Catcode tables and `\luaescapestring` are interpreted, so `ltluatex`, `luacode` and expl3's Lua bridge run from source.
+- **l3build.** A `build.lua` runs in satex's own Lua, which writes nothing, starts no program and reads the bundle's files only (past `l3build.seconds` its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. A build file that runs longer than `seconds` is stopped, and only its plain assignments are read. Empty values keep what the bundle says.
 - **depp.** Every file read maps to its TeX Live package by TDS path. With depp loaded or its file present, `missing-dependency` and `unused-dependency` compare against it. Rules: `depp.rules`, `depp.renames`, `depp.file`.
 - **Package augmentations.** Everything specific to one package lives in one module, outside the lint rules. A rule asks the module, which can veto a finding or rewrite its message and fix. It reads the package's state from the run. siunitx is the first: an `S` column that rounds keeps `inconsistent-precision` quiet, and the fix names `\sisetup{round-mode = ...}`. `plugins.augment` lists the modules that are on.
 - **Typesetting.** `plugins.typeset` holds plugins that run TeX's own algorithms again on text the last run did not set, for the playground's echo of typed text. Each reads only the run's end state: fonts, parameters, codes and hyphenation tables. `hyphenate` answers `satex/hyphenate`: where each word may take a hyphen, from the patterns, exceptions, hyphen mins and `\lccode`s in force. `linebreak` answers `satex/break`: the lines a paragraph's words break into, by the run's own Knuth–Plass breaker ([tex.web §§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)). It builds the list as TeX's main loop does: TFM widths, ligatures and kerns, interword glue by space factor. Fonts come from the run's paragraph at the line given, and the parameters from where the run broke that paragraph. `mathwidths` answers `satex/mathwidths`: each math symbol typed (`a`, `+`, `\alpha`) as the run's math fonts set it. Its math code or `\mathchardef` names a family and a slot, the family's `\textfont` the font, and its TFM gives width, height, depth and italic correction. `commands` answers `satex/commandText`: what a control word typesets alone (`\TeX`, `\LaTeX`, a user's logo). A sandbox of the run's end state sets `\hbox{\name}`, and each character comes with its place: the width before it on its list, the kerns, the boxes `\raise` and `\lower` shift and a `\vbox`'s rows. A command that reads an argument or raises an error gives `null`. `fonts` answers `satex/fontAt`: the font the run set the character before a place in, as its family, series and shape among the defaults. It gives the echo the font of letters typed into a command's argument, a user's command too. Anything not known gives `null`. All five are on by default.
@@ -639,15 +646,20 @@ A package is cached per **read set**: the meanings, registers, hooks, options an
 - **Pruning** keeps this build's kernels and the kernels and packages of the `cache.keep_versions` (4) other satex builds used last. Builds of satex that share a directory, as a shell's and an editor's, keep their caches beside each other. Then it trims to `limits.cache_size` (2 GiB), the least recently used first. Every use of a cache counts, also of a stored run or the trees' index. It runs after each store. `satex cache prune` does only that, and `--size 500MiB` trims further once.
 - **Checking** is `satex cache verify`: it reads every cache of this build and removes the damaged ones. Each cache file ends in a digest of its name and bytes, so a run believes none that is damaged. It works as with an empty cache and stores the file again. `satex cache` shows the directory's size, its files and the bound.
 - **Keys** hold content, never times or locations. A kernel or package cache names its files relative to their TeX tree and checks each by a digest of its bytes. So it serves a tree at another prefix, a restored archive, another checkout path and another user. The cache directory itself may move. Answers of `kpsewhich` and of the engines are kept per program (by digest) and per environment (`HOME`, `PATH`, `TEX*`, `KPSE*`).
+- **Shipped kernels.** `satex cache fetch` downloads the kernel caches of this satex's release for the installed TeX Live, checks their SHA-256 and imports them ([CI page](ci.md#shipped-kernels)). Nothing is downloaded unless you run it.
 - **On CI** restore the cache directory (`SATEX_CACHE`) before the run and save it after. A new satex version reads none of an older one's caches: `cache.keep_versions: 0` in the runner's own config drops them at the next prune.
 
-Each further **round** of a build ([stage 9](how-satex-works.md#9-files-and-repeated-runs)) resumes from the last saved state before the first file it reads that changed. An auxiliary file read in the preamble (scrlayer-notecolumn sums and opens its `.slnc` there) would send every round back into the preamble. So once the round is past that read, it compares its state with the last round's on the same line. Where they differ only in names and `\read` streams that a stretch of the last round after that line never read nor set, and every file that stretch read is unchanged, the round goes on from the last round's state at the stretch's end, with its own values of those names (`cache.rejoin`, on by default). The stretch then runs alike in both rounds. The round takes the longest such stretch: up to the first line that reads a name bound otherwise. In the body these are the labels the `.aux` changed, so a round runs only what reads them, and the end of the document, which checks every label. A load served from its cache counts as a read of what its key holds. The cost of comparing two states grows with their size. Where the last round's states ahead lie less than `cache.rejoin_steps` apart, the round compares none and runs on. The language server and `--watch` always compare. `-vv` says why a round did not go on so.
+Each further **round** of a build ([stage 9](how-satex-works.md#9-files-and-rounds)) resumes from the last saved state before the first file it reads that changed. An auxiliary file read in the preamble (scrlayer-notecolumn sums and opens its `.slnc` there) would send every round back into the preamble. So once the round is past that read, it compares its state with the last round's on the same line. Where they differ only in names and `\read` streams that a stretch of the last round after that line never read nor set, and every file that stretch read is unchanged, the round goes on from the last round's state at the stretch's end, with its own values of those names (`cache.rejoin`, on by default). The stretch then runs alike in both rounds. The round takes the longest such stretch: up to the first line that reads a name bound otherwise. In the body these are the labels the `.aux` changed, so a round runs only what reads them, and the end of the document, which checks every label. A load served from its cache counts as a read of what its key holds. The cost of comparing two states grows with their size. Where the last round's states ahead lie less than `cache.rejoin_steps` apart, the round compares none and runs on. The language server and `--watch` always compare. `-vv` says why a round did not go on so.
+
+The language server also keeps the files a document's last build left (`.aux`, `.toc`, the `.bbl`), under `cache.document`. The next session's first build starts from them, as latexmk finds them beside the document, and runs until they stand. Files of an older text cost a run and change no finding.
+
+A session can also keep its saved states: the playground's site build opens each example once in the browser's own engine, asks it to (`satex/keep`), and ships what it stored. The first visit then finds what a second one would. The text as shipped runs no step, not even an empty document's for the names to offer before the first run. An edit goes on from the last state before it. The files carry the same keys as any other cache, so another text, other settings or another build of SaTeX takes nothing wrong from them.
 
 **Answers of trial calls** (what arguments a command takes, whether it needs math) are found by running it, which an editor would wait for. They are kept beside the caches (`cache.answers`, on by default), one file per engine and settings. Each is held with every name its runs read, a digest of what each name was bound to, and the files they looked for. A run takes an answer only where all of these are as they were, in whatever document, and asks anew otherwise. So a redefined `\caption`, another class or a changed package file finds no old answer, and no list of commands is needed. The playground ships them for its sample and for the standard classes.
 
-A **document cache** keeps a run's whole analysis, one file per document (`cache.document`, on by default). A run of the edited text, or under other settings, replaces it. `satex cache show document` lists the documents with size and age. What a rule asks a package's own run (whether it defines an undefined command) is kept on the same terms, as the verdict alone.
+A **document cache** keeps a run's whole analysis, one file per document and settings (`cache.document`, on by default). A run of the edited text replaces it. A query under other settings keeps its own. `satex cache show document` lists the documents with size and age. What a rule asks a package's own run (whether it defines an undefined command) is kept on the same terms, as the verdict alone. So is what a text symbol's character is. Both are kept beside an editor's unsaved texts too, as each file they read is compared as the editor has it.
 
-- **Served** when the document's text and path, the settings of the analysis, the environment (`HOME`, `PATH`, `TEX*`, `KPSE*`), the installation's trees and every file the run read or looked for are unchanged. A tree is its `ls-R`, or without one the listing of every directory, compared by content once a time differs. Settings that only shape the report or place the caches (`verbose`, `cache.dir`, `limits.cache_size`) are no part of it. A checkout at another path runs the document again from the package caches, as a stored run names its files by their whole paths. Files the run wrote itself (`.aux`, `.toc`) are its output, not its input. A served run executes nothing: `served_steps` equals `steps`, and `satex query summary` shows `cached` for `document`.
+- **Served** when the document's text and path, the settings of the analysis, the environment (`HOME`, `PATH`, `TEX*`, `KPSE*`), the installation's trees and every file the run read or looked for are unchanged. A tree is its `ls-R`, or without one the listing of every directory, compared by content once a time differs. What else the run asked counts too: a time and its zone, a variable Lua read, the names in a folder. The folder SaTeX was started in does not. Settings that only shape the report or place the caches (`verbose`, `cache.dir`, `limits.cache_size`) are no part of it. A checkout at another path runs the document again from the package caches, as a stored run names its files by their whole paths. Files the run wrote itself (`.aux`, `.toc`) are its output, not its input. A served run executes nothing: `served_steps` equals `steps`, and `satex query summary` shows `cached` for `document`.
 - **Exact**: the stored run is served as the bytes it was stored as, so a later run's facts are the first run's, byte for byte. A run a budget stopped is stored once it built no cache. The next run would stop at the same place, so it is served, with the limit's note (`--set cache.document=false` runs again).
 - **Comment edits stand**: a changed text is served too when every change lies inside one line behind a `%` that every read of the run took as a comment ([tex.web § 354](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7401)), in the main file or in a project file. Not when the edit touches a `%\satex@` directive or a magic comment, when a line is added or removed, when the file was read raw (`\read`, `\pdffilesize` digits), or when the engine is LuaTeX. The rules read the files as they are, so findings follow the new comment (a suppression, a `TODO`). `-v` says `only comments changed`.
 - **A build goes on**: when `limits.seconds` leaves no time for the build's next run, the build keeps the files that run reads (`.aux`, `.toc`). The next `satex` process starts from that run and has the whole time for it.
@@ -712,6 +724,8 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 `lints.unused-definition.pgf_keys` (default `false`): Whether the rule also reports a pgf key nothing uses. Off by default, since the user sets keys.
 
 `lints.wrong-dash.letters` (default `[1, 3]`): How many hyphens in a row belong between letters, as chktex's `HyphDash`. The first entry is what a fix writes.
+
+`lints.wrong-dash.names` (default `[1, 2, 3]`): How many belong between two words that each start with a capital: a compound (`Baden-Baden`), or an en-dash for a route or a pair of names (`Berlin--Hamburg`).
 
 `lints.wrong-dash.digits` (default `[2]`): How many belong between numbers, as chktex's `NumDash`. Hyphens inside an identifier such as an ISBN or a date (another hyphen, a letter or a `/` in the same word) are left alone.
 
@@ -876,18 +890,18 @@ stubs:
 | --- | --- | --- |
 | `limits.memory` | `8GiB` | stops the run with `budget-exhausted` (`--max-memory`), library users get no limit |
 | `limits.stack` | `256MiB` | the stack of a run, whatever the thread or `ulimit -s`. `limits.nesting` cuts deep expansion first, so results do not depend on it. Only touched pages cost memory |
-| `limits.checkpoint_memory` | `1GiB` | what the saved states for later rounds and edits may copy together, past it every other one goes. Results stay the same, those runs resume further back |
+| `limits.checkpoint_memory` | `1GiB` | what the saved states for later rounds and edits may hold together besides the run's own memory, past it every other one goes. Results stay the same, those runs resume further back |
 | `limits.checkpoint_disk` | `4GiB` | what the saved states kept on disk may take together, so a run from the command line resumes after an edit as one in the editor does. The least recently used document's go first |
 | `limits.checkpoint_disk_steps` | `2097152` | saved states are kept on disk for runs of at least this many steps, those served from caches counted. Writing and reading them takes longer than a shorter run. `0` keeps those of every run |
-| `limits.checkpoint_steps` | `8388608` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
-| `limits.checkpoints` | `8` | saved states a run keeps for later rounds and edits, besides the ones around the last edit and where the document begins |
-| `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after this fraction of `limits.checkpoint_steps` |
+| `limits.checkpoint_steps` | `2097152` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
+| `limits.checkpoints` | `64` | saved states a run keeps for later rounds and edits, besides the ones around the last edit and where the document begins |
+| `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after `limits.checkpoint_steps` divided by this |
 | `limits.checkpoints_after_edit` | `2` | states kept on the first lines past an edit and past the next pages shipped, where the next edit's run may meet this one |
 | `limits.checkpoint_meet_steps` | `4194304` | after an edit far from every saved state the old text is run again to save states around it, at most this many steps past the edit. `0` never does |
-| `limits.seconds` | `600` | stops the run, lints after it share the same budget. Building a shared cache (kernel, class, package) is not counted |
+| `limits.seconds` | `600` | stops the run, lints after it share the same budget. Building a shared cache (class, package) is not counted for as long as the limit itself, the kernel's build never |
 | `limits.degrade_at_percent` | `100` (off) | past that share of `limits.steps`, halves the time-only limits, reported as `precision-degraded` |
 | `limits.threads` | `0` (each kind of work picks: 4 for file scans, 8 for reading caches, every core for `satex cache build`) | all parallel work around the interpreter, which is one thread |
-| `limits.build_runs` | `5` | rounds of the build until its auxiliary files (`.aux`, `.toc`, …) stop changing. Past them the build stops and reports `build_runs`. `1` runs once and reads no file an earlier round wrote ([stage 9](how-satex-works.md#9-files-and-repeated-runs)) |
+| `limits.build_runs` | `5` | rounds of the build until its auxiliary files (`.aux`, `.toc`, …) stop changing. Past them the build stops and reports `build_runs`. `1` runs once and reads no file an earlier round wrote ([stage 9](how-satex-works.md#9-files-and-rounds)) |
 | `limits.build_widen_after` | `3` | the round after which a file whose lines changed in two rounds in a row is read as the join of both texts |
 | `limits.widen_after` | `3` | passes of a loop followed exactly before values that still change become ranges ([stage 7](how-satex-works.md#7-loops-and-recursion)) |
 

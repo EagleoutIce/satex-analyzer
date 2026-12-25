@@ -98,6 +98,10 @@ $`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqc
 | `overlay specification` | text a command reads between `<` and `>`, beamer's overlay specification, below `text` | `\only<⟨2-⟩>{x}` |
 | `tl variable`, `seq variable`, `prop variable`, `fp variable`, `bool variable`, `regex variable`, `coffin variable`, `flag variable`, `intarray variable`, `cctab variable` | an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`), below `control sequence` | `\tl_set:Nn⟨\l_my_tl⟩{x}` |
 | `str variable`, `clist variable` | a string or comma list, which expl3 keeps as token lists, below `tl variable` | `\str_set:Nn⟨\l_my_str⟩{x}` |
+| `int variable` | an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`), below `count register` | `\tl_set:Nn⟨\l_my_tl⟩{x}` |
+| `dim variable` | an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`), below `dimen register` | `\tl_set:Nn⟨\l_my_tl⟩{x}` |
+| `skip variable` | an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`), below `skip register` | `\tl_set:Nn⟨\l_my_tl⟩{x}` |
+| `muskip variable` | an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`), below `muskip register` | `\tl_set:Nn⟨\l_my_tl⟩{x}` |
 | `count register` | a count register an assignment names, below `number` | `\advance⟨\count@⟩ by 1` |
 | `dimen register` | a dimen register an assignment names, below `dimen` | `\advance⟨\parindent⟩ by 1pt` |
 | `skip register` | a skip register an assignment names, below `glue` | `\advance⟨\parskip⟩ by 1pt` |
