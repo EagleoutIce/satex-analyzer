@@ -2267,6 +2267,8 @@ impl Machine<'_> {
                 }
             };
             entry.0 = entry.0.min(depth.0).saturating_sub(again as usize);
+            // On the path that runs on, else the line stays to be read.
+            self.resume_config(fork, here);
             if again > 0
                 && entry.0
                     < self.input.iter().filter(|f| matches!(f, Frame::File { .. } | Frame::Pseudo { .. })).count()
@@ -2274,7 +2276,6 @@ impl Machine<'_> {
                 let at = self.position_span();
                 self.skip_line(at);
             }
-            self.resume_config(fork, here);
             self.env.widen(&written, Some((&summary, fork)), since, &crate::engine::env::typed!(self, syms));
             self.mint();
             let here = self.save_config(fork, false);

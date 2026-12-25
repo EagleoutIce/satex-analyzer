@@ -4379,8 +4379,6 @@ struct LineGuard {
     /// `lines` and `forks` before the cacheable load under way: a replay charges none of its
     /// lines, so a read forgets them too ([`Machine::end_cacheable_load`]).
     held: HeldCharges,
-    /// The line a typed nest was cut on last, and how often ([`Machine::nested_out`]).
-    nests: (GuardKey, u32),
     /// The most one line took, for `-vvvv`.
     peak: u64,
     /// Steps per source line over the run, never reset, for `-vv`.

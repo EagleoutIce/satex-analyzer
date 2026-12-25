@@ -8,6 +8,7 @@
 //! site examples, the benchmark documents and the templates. The source a run died on stays in [`last`].
 
 use crate::support::{PRELUDE, bare, config, installed, satex, tmp_root};
+use satex::analysis::facts::Severity;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Engine, Load};
 use std::path::{Path, PathBuf};
@@ -334,19 +335,27 @@ fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
     }
 }
 
-/// Intuition: a nest typed on one line goes on behind its cut, as deep again. After `limits.repeat_failures` cuts the
-/// line's rest is given up, once, and the next line is read. Pins cuts that went on to the line's end, each rereading
-/// what the ones before left: 20000 `\numexpr` on a line took 3 GB and the process was killed without a word.
+/// Intuition: what stands behind the cut of a nest typed on one line is what the nest would take, so the line's rest is
+/// given up with it and the next line is read. Pins cuts that went on to the line's end, each rereading what the ones
+/// before left: 20000 `\numexpr` on a line took 3 GB and the process was killed without a word. Pins the rest run as
+/// commands: 4499 times "You can't use `\numexpr' in vertical mode", which TeX never says.
 #[test]
 fn a_nest_on_one_line_is_given_up_and_the_next_line_read() {
+    /// How often the nest goes past `limits.nesting`: a run that reads on behind the cut meets it again.
+    const NESTS: u32 = 16;
     let cfg = bare();
-    let (bound, nesting) = (cfg.limits.repeat_failures, cfg.limits.nesting);
     for open in ["\\number", "\\numexpr ", "\\count", "\\csname "] {
-        let nest = open.repeat((2 * bound * nesting) as usize);
+        let nest = open.repeat((NESTS * cfg.limits.nesting) as usize);
         let source = format!("{PRELUDE}\\count1=5 \\count1={nest}1\n\\def\\Next{{\\the\\count1}}\\edef\\R{{\\Next}}");
         let a = Machine::analyze(&source, None, &cfg);
         let count = |code: &str| a.facts.diagnostics.iter().filter(|d| d.code == code).map(|d| d.count).sum::<u32>();
-        assert!((1..=bound).contains(&count("nesting-widened")) && count("stalled-line-skipped") == 1, "{open}");
+        assert_eq!((count("nesting-widened"), count("stalled-line-skipped")), (1, 1), "{open}");
+        let said = a.facts.diagnostics.iter().filter(|d| d.severity == Severity::Warning);
+        assert_eq!(
+            said.filter(|d| d.code != "stalled-line-skipped").count(),
+            0,
+            "{open}: the operands ran as commands"
+        );
         assert!(crate::support::defined(&a, "Next"), "{open}: the next line is not read");
         assert_ne!(crate::support::last_body(&a, "R"), "5", "{open}: the cut assignment is taken as not made");
     }
@@ -749,7 +758,7 @@ fn unfound_files_survive(k: usize) {
         return;
     }
     let mut failed = Vec::new();
-    for (state, make) in crate::part(STATES.into_iter(), k) {
+    for (state, make) in crate::part(STATES, k) {
         let tag = format!("crash-files-{}", state.replace(' ', "-"));
         let dir = folder(&tag, None);
         let mut body = String::new();

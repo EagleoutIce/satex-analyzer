@@ -530,7 +530,7 @@ One check bounds every run, whatever the precision: `Machine::check_budget` char
 | --- | --- |
 | first | the expansion unwinds, what it wrote widens to typed unknowns, an unknown token stands for its output, the line reads on (`line-budget-cut`) |
 | later | the rest of the line is skipped (`stalled-line-skipped`), and the run goes on with the next line |
-| the line's text nests past `limits.nesting` for the `limits.repeat_failures`th time | the rest of the line is skipped, as for a later overrun |
+| the line's own text nests past `limits.nesting` | the rest of the line is what the nest would take, so it is skipped, as for a later overrun |
 | no line to skip to, or the `limits.line_overruns`th | the run stops (`budget-exhausted`) |
 
 Four other bounds stop a run or cut a region, all in `Machine::check_budget` ([`src/analysis/machine/stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/stepping.rs)). The total `limits.steps`, the fact count `limits.facts`, the time `limits.seconds` and the memory `limits.memory` end the run with `budget-exhausted`. The sizes `limits.expansion_stack`, `limits.held_tokens` and `limits.save_stack` only cut the region that grew. Memory is counted by [`src/analysis/budget.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/budget.rs). Seconds and memory never steer a result. A step count past a share of `limits.steps` makes the run coarser first (`degrade`).
