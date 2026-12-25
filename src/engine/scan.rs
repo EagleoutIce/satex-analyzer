@@ -1468,7 +1468,7 @@ impl Machine<'_> {
     /// its interval have as many.
     fn digit_width(&self, sym: Sym) -> Option<u32> {
         if let Some((_, k, i, j)) = self.typed_slice(sym) {
-            return (k != OPEN && j != OPEN).then_some(j - i);
+            return (k != OPEN && j != OPEN).then(|| j - i);
         }
         let num = self.typed_digits_of(sym)?;
         (digit_count(num.lo) == digit_count(num.hi)).then(|| digit_count(num.lo))

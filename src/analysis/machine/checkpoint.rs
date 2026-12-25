@@ -692,7 +692,7 @@ impl<'a> Machine<'a> {
         }
         // The pages after the edit's line are kept as the edit's own checkpoints.
         if let Some((pages, left)) = taking.after.filter(|&(pages, _)| self.pages > pages) {
-            taking.after = (left > 1).then_some((self.pages.max(pages), left - 1));
+            taking.after = (left > 1).then(|| (self.pages.max(pages), left - 1));
             pinned = true;
         }
         // On the way to the edit's line or at it: the pages from here on count (`limits.checkpoints_after_edit`).

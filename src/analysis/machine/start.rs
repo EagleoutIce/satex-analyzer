@@ -1880,6 +1880,8 @@ impl<'a> Machine<'a> {
         // All that name a fact by its place in the list.
         let texts = self.scratch.site_texts.clone();
         let sites = (self.definition_sites.clone(), self.expansion_sites.clone(), self.cond_sites.clone());
+        let rows = (self.diag_seen.clone(), self.diag_live.clone(), self.row_logged_at.clone(), self.last_raised);
+        let (raised, undo) = ((self.diag_raised.clone(), self.diag_raised_base), self.undo.len());
         let out = f(self);
         self.restore_path(state);
         // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
@@ -1892,6 +1894,10 @@ impl<'a> Machine<'a> {
         }
         self.scratch.site_texts = texts;
         (self.definition_sites, self.expansion_sites, self.cond_sites) = sites;
+        (self.diag_seen, self.diag_live, self.row_logged_at, self.last_raised) = rows;
+        (self.diag_raised, self.diag_raised_base) = raised;
+        self.undo.truncate(undo);
+        self.undo_kept = self.undo_kept.min(self.undo.len());
         out
     }
 
