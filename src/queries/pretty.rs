@@ -55,11 +55,19 @@ pub fn print(toks: &[Token], it: &Interner, meaning: &dyn Fn(Sym) -> Meaning, wi
     let mut p = Printer { toks, it, meaning, width, lines: Vec::new() };
     let list = items(toks, &mut 0, false);
     let flat = p.join(&list);
-    if flat.trim_end().chars().count() <= width && !toks.iter().any(|t| p.fold_tok(t).is_some()) {
-        return flat.trim_end().to_string();
+    let line = trimmed(&flat);
+    if line.chars().count() <= width && !toks.iter().any(|t| p.fold_tok(t).is_some()) {
+        return line.to_string();
     }
     p.block(&list, 0);
     p.lines.join("\n")
+}
+
+/// `line` without the spaces around it; a control space at its end keeps its own.
+fn trimmed(line: &str) -> &str {
+    let (line, end) = (line.trim_start(), line.trim());
+    let escapes = end.len() - end.trim_end_matches('\\').len();
+    &line[..end.len() + usize::from(escapes % 2 == 1 && line.len() > end.len())]
 }
 
 impl Printer<'_> {
@@ -67,7 +75,7 @@ impl Printer<'_> {
         match &item.kids {
             Some(kids) => {
                 let mut inner = self.join(kids);
-                if self.word_end(&inner) {
+                if kids.last().is_some_and(|k| self.word(k)) {
                     inner.pop();
                 }
                 format!("{{{inner}{}", if item.closed { "}" } else { "" })
@@ -78,28 +86,27 @@ impl Printer<'_> {
     /// `items` on one line: a control word's display space only where a letter follows.
     fn join(&self, items: &[Item]) -> String {
         let mut out = String::new();
-        for item in items {
-            self.extend(&mut out, item);
+        for (k, item) in items.iter().enumerate() {
+            self.extend(&mut out, &items[..k], item);
         }
         out
     }
-    fn extend(&self, out: &mut String, item: &Item) {
+    /// `item` after `before`, which `out` ends with.
+    fn extend(&self, out: &mut String, before: &[Item], item: &Item) {
         let text = self.flat(item);
-        let word = |c: char| c.is_alphanumeric() || "@_:".contains(c);
-        if out.ends_with(' ') && !text.starts_with(word) && !self.space(item) && self.word_end(out) {
+        // `^^e9` may be a letter
+        let letter = text.starts_with(|c: char| c.is_alphanumeric() || "@_:".contains(c)) || text.starts_with("^^");
+        if !letter && !self.space(item) && before.last().is_some_and(|b| self.word(b)) {
             out.pop();
         }
         out.push_str(&text);
     }
-    /// Whether `out` ends with a control word and the space TeX shows after it.
-    fn word_end(&self, out: &str) -> bool {
-        let t = out.trim_end_matches(' ');
-        out.len() == t.len() + 1
-            && t.rfind('\\')
-                .is_some_and(|i| t[i + 1..].chars().all(|c| c.is_alphabetic() || "@_:".contains(c)) && i + 1 < t.len())
+    /// Whether `item` is a name TeX shows a space after: all but `\!`, and `\ ` is its own.
+    fn word(&self, item: &Item) -> bool {
+        self.sym(item).is_some_and(|s| self.it.name(s) != " ") && self.flat(item).ends_with(' ')
     }
     fn push(&mut self, depth: usize, line: &str) {
-        let line = line.trim();
+        let line = trimmed(line);
         if !line.is_empty() {
             self.lines.push(format!("{}{line}", "  ".repeat(depth)));
         }
@@ -196,8 +203,14 @@ impl Printer<'_> {
             if list.get(j).and_then(|i| self.chr(i)).is_some_and(|c| "<=>".contains(c)) { j + 1 } else { j }
         };
         let arg = |j| self.arg(list, j);
+        // expanded: `\noexpand` and the token after it are one operand
+        let operand = |j| match list.get(self.skip(list, j)).and_then(|i| self.prim(i)) {
+            Some(P::NoExpand) => arg(arg(j)),
+            _ => arg(j),
+        };
         match cond {
-            Cond::IfX | Cond::Chars | Cond::Catcodes => arg(arg(j)),
+            Cond::IfX => arg(arg(j)),
+            Cond::Chars | Cond::Catcodes => operand(operand(j)),
             Cond::Defined | Cond::Primitive => arg(j),
             Cond::Csname => self.through_endcsname(list, j),
             Cond::Num | Cond::AbsNum => self.term(list, false)(rel(self.term(list, false)(j))),
@@ -312,7 +325,8 @@ impl Printer<'_> {
         let (mut nest, mut marks) = (0, Vec::new());
         let end = (head..list.len()).find(|&k| {
             match self.fold(&list[k]) {
-                Some(Fold::Open) => nest += 1,
+                // `\unless` and its conditional share one `\fi`
+                Some(Fold::Open) => nest += usize::from(self.prim(&list[k]) != Some(P::Unless)),
                 Some(Fold::Mid) if nest == 0 => marks.push(k),
                 Some(Fold::Close) if nest == 0 => return true,
                 Some(Fold::Close) => nest -= 1,
@@ -339,13 +353,13 @@ impl Printer<'_> {
             return self.push(depth, &flat);
         }
         let mut line = String::new();
-        for item in items {
+        for (n, item) in items.iter().enumerate() {
             let text = self.flat(item);
             match &item.kids {
                 Some(kids)
                     if !kids.is_empty() && 2 * depth + line.chars().count() + text.chars().count() > self.width =>
                 {
-                    if self.word_end(&line) {
+                    if items[..n].last().is_some_and(|b| self.word(b)) {
                         line.pop();
                     }
                     line.push('{');
@@ -364,7 +378,7 @@ impl Printer<'_> {
                     }
                     line = if item.closed { "}".into() } else { String::new() };
                 }
-                _ => self.extend(&mut line, item),
+                _ => self.extend(&mut line, &items[..n], item),
             }
         }
         self.push(depth, &line);
@@ -377,4 +391,62 @@ pub fn of(analysis: &crate::analysis::machine::Analysis, mac: Option<&crate::eng
     let toks = &mac?.replacement_text;
     let shown = cfg.enabled.then(|| print(toks, &analysis.interner, &|s| analysis.env.meaning(s), cfg.width))?;
     shown.contains('\n').then_some(shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::tex::{CatcodeTable, Mouth};
+
+    fn read(src: &str, it: &mut Interner) -> Vec<Token> {
+        let mut mouth = Mouth::new(src, 0);
+        let cats = CatcodeTable::latex();
+        std::iter::from_fn(|| mouth.next(&cats, it)).collect()
+    }
+
+    /// `src` printed, with the few primitives these bodies name.
+    fn shown(src: &str) -> String {
+        let mut it = Interner::default();
+        let prims = [
+            ("iftrue", P::If(Cond::True)),
+            ("ifx", P::If(Cond::IfX)),
+            ("if", P::If(Cond::Chars)),
+            ("fi", P::Fi),
+            ("unless", P::Unless),
+            ("noexpand", P::NoExpand),
+        ]
+        .map(|(name, prim)| (it.intern(name), prim));
+        let toks = read(src, &mut it);
+        let meaning = |s| prims.iter().find(|p| p.0 == s).map_or(Meaning::Undefined, |p| Meaning::Primitive(p.1));
+        print(&toks, &it, &meaning, 80)
+    }
+
+    /// What is shown reads back as the same tokens: `\\` is a whole name with text behind it, a control space at
+    /// the end of a line keeps its space, and a letter shown as `^^xx` does not run into the name before it.
+    #[test]
+    fn a_shown_body_reads_back() {
+        for src in [r"\\Total {x}", r"a\\ ", r"etc.\ ", r"\iftrue etc.\ \fi", "\\item é", r"\item {\a \b }\c 1"] {
+            let mut it = Interner::default();
+            let shown = shown(src);
+            // spaces at a line's end are layout
+            let mut kept = |s: &str| {
+                let mut toks: Vec<Tok> = read(s, &mut it).into_iter().map(|t| t.tok).collect();
+                toks.retain(|t| !matches!(t, Tok::Chr(' ', _)) || !s.contains('\n') && !src.ends_with(' '));
+                toks
+            };
+            assert_eq!(kept(&shown), kept(src), "{src:?} shown as {shown:?}");
+        }
+    }
+
+    /// The first line holds the whole test, the arm stands indented below it: `\unless` and its conditional have
+    /// one `\fi`, and `\noexpand\a` is one operand of `\if`.
+    #[test]
+    fn a_conditional_is_laid_out_by_its_test_and_its_own_fi() {
+        for (src, lines) in [
+            (r"\iftrue\unless\ifx\a\b\c\fi\fi", &[r"\iftrue", r"  \unless\ifx\a\b", r"    \c", r"  \fi", r"\fi"][..]),
+            (r"\if\noexpand\a b\yes\fi", &[r"\if\noexpand\a b", r"  \yes", r"\fi"]),
+        ] {
+            assert_eq!(shown(src).lines().map(str::trim_end).collect::<Vec<_>>(), lines);
+        }
+    }
 }

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::ThreadId;
+use unicode_width::UnicodeWidthStr;
 
 /// What is drawn: the headline, the bar of the whole command, what each thread does now.
 struct Bars {
@@ -293,8 +294,8 @@ impl Bars {
         let [cyan, good] = [AnsiColor::Cyan, AnsiColor::Green].map(|c| Style::new().fg_color(Some(c.into())));
         let spin = glyphs().spin[(now / 150) as usize % glyphs().spin.len()];
         // The bar keeps its columns in every frame, so the widest time left must fit beside it.
-        let title: String = self.title.chars().take(28).collect();
-        let room = width.saturating_sub(title.chars().count() + 40).clamp(8, 40);
+        let title = super::elide(&self.title, 28);
+        let room = width.saturating_sub(title.width() + 40).clamp(8, 40);
         let gap = if title.is_empty() { "" } else { "  " };
         let share = self.total.shown.max(0.001);
         let left = (now as f64 * (1.0 - share) / share) as u64;
@@ -945,7 +946,7 @@ fn quiet(text: &str) -> String {
 /// `line` broken at spaces to `width` visible columns (escape sequences take none), each row
 /// after the first starting with `hang`. A word wider than a row is left whole.
 pub fn wrap(line: &str, width: usize, hang: &str) -> String {
-    let visible = |s: &str| s.chars().count() - escapes(s);
+    let visible = |s: &str| anstream::adapter::strip_str(s).to_string().width();
     // the margin of the line stays on its first row only
     let lead: String = line.chars().take_while(|c| *c == ' ').collect();
     let (mut rows, mut row, mut used) = (Vec::<String>::new(), lead.clone(), lead.len());
@@ -961,26 +962,6 @@ pub fn wrap(line: &str, width: usize, hang: &str) -> String {
     }
     rows.push(row);
     rows.iter().map(|r| r.trim_end().to_string()).collect::<Vec<_>>().join("\n")
-}
-
-/// The characters of the escape sequences in `s`, which [`wrap`] does not count.
-fn escapes(s: &str) -> usize {
-    let (mut n, mut chars) = (0, s.chars());
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            n += 1;
-            if chars.next() == Some('[') {
-                n += 1;
-                for c in chars.by_ref() {
-                    n += 1;
-                    if c.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    n
 }
 
 /// `line` (or lines) below the stages until [`finish`]; `None` takes it away.
@@ -1080,10 +1061,11 @@ pub fn clear() {
 }
 
 /// `n` in thousands (`k`), millions (`M`) or billions (`B`), one decimal: `1.2B`.
+/// What rounds up to a thousand of a unit is one of the next.
 pub fn compact(n: u64) -> String {
     let (value, unit) = match n {
-        1_000_000_000.. => (n as f64 / 1e9, "B"),
-        1_000_000.. => (n as f64 / 1e6, "M"),
+        999_950_000.. => (n as f64 / 1e9, "B"),
+        999_950.. => (n as f64 / 1e6, "M"),
         1_000.. => (n as f64 / 1e3, "k"),
         _ => return n.to_string(),
     };
@@ -1093,6 +1075,7 @@ pub fn compact(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Bars, Detail, Stage, Total};
+    use unicode_width::UnicodeWidthStr;
 
     /// Intuition: a request waits for the next pause of the run, so the time since the last pause decides when
     /// one is due, and the longest wait is known. Bug pinned: one kind of pause came every 64th call only, so
@@ -1364,7 +1347,7 @@ mod tests {
         let line = "  \x1b[1mone\x1b[0m two three four-five six seven eight";
         let wrapped = super::wrap(line, 20, "    ");
         assert!(wrapped.lines().count() > 1);
-        assert!(wrapped.lines().all(|l| l.chars().count() - super::escapes(l) < 20), "{wrapped}");
+        assert!(wrapped.lines().all(|l| anstream::adapter::strip_str(l).to_string().len() < 20), "{wrapped}");
         assert!(wrapped.lines().skip(1).all(|l| l.starts_with("    ")));
         assert_eq!(
             wrapped.replace(['\n', ' '], "").replace("\x1b[1m", "").replace("\x1b[0m", ""),
@@ -1418,5 +1401,32 @@ mod tests {
         // expl3 and the data file closed: read whole
         assert!(share(&[f("latex.ltx", 900, 1000)]) > 0.95);
         assert_eq!(share(&[f("latex.ltx", 10, 1000)]), 0.01, "a new build");
+    }
+
+    /// Columns are what the terminal shows: a wide character takes two, a link's address none.
+    #[test]
+    fn wrapping_counts_columns() {
+        let out = super::wrap(&"汉字汉字 ".repeat(8), 20, "  ");
+        assert!(out.lines().all(|l| l.width() < 20), "{out}");
+        let line = "see \x1b]8;;file:///home/someone/thesis/chapters/one.tex\x1b\\one.tex:3\x1b]8;;\x1b\\ ok";
+        assert_eq!(super::wrap(line, 40, "  "), line);
+    }
+
+    /// A count just below the next unit is said in that unit, never as a thousand of the smaller one.
+    #[test]
+    fn a_count_never_says_a_thousand_of_a_unit() {
+        let said = [999, 1000, 999_949, 999_950, 999_949_999, 999_950_000].map(super::compact);
+        assert_eq!(said, ["999", "1k", "999.9k", "1M", "999.9M", "1B"]);
+    }
+
+    /// The time left stays on screen beside a title of wide characters, as beside a Latin one.
+    #[test]
+    fn a_wide_title_does_not_cut_the_time_left() {
+        for title in ["a", "汉"].map(|c| c.repeat(40)) {
+            let total = Total { last: vec![("pass 1".to_string(), 9000, 100)], shown: 0.06, ..Total::NEW };
+            let bars = Bars { title, total, ..bars(&[]) };
+            let row = &bars.rows((80, 24), 59_000)[0];
+            assert!(row.contains("left"), "{row:?}");
+        }
     }
 }

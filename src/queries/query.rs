@@ -48,7 +48,7 @@ pub enum Filter {
 
 impl Filter {
     pub fn parse(text: &str) -> Result<Filter, String> {
-        let tokens = lex_filter(text);
+        let tokens = lex_filter(text)?;
         let mut parser = FilterParser { tokens, pos: 0 };
         let filter = parser.disjunction()?;
         if parser.pos != parser.tokens.len() {
@@ -152,7 +152,7 @@ const OPERATORS: [(&str, Op); 9] = [
     ("<", Op::Lt),
 ];
 
-fn lex_filter(text: &str) -> Vec<Lexeme> {
+fn lex_filter(text: &str) -> Result<Vec<Lexeme>, String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -174,6 +174,9 @@ fn lex_filter(text: &str) -> Vec<Lexeme> {
                 word.push(chars[i]);
                 i += 1;
             }
+            if i == chars.len() {
+                return Err(format!("missing closing `{c}`"));
+            }
             i += 1;
             out.push(Lexeme::Word(word));
             continue;
@@ -194,7 +197,7 @@ fn lex_filter(text: &str) -> Vec<Lexeme> {
         }
         out.push(Lexeme::Word(word));
     }
-    out
+    Ok(out)
 }
 
 /// The operator `rest` starts with.
@@ -2204,6 +2207,7 @@ pub(crate) const MATH_NOTE: &str = "\u{E000}\u{6}";
 
 /// The slot of the symbol family (OMS, family 2) a math code names, as the character it draws.
 /// Math classes of an atom (tex.web § 1151).
+const LARGE: u16 = 1;
 const BINARY: u16 = 2;
 const RELATION: u16 = 3;
 const OPENING: u16 = 4;
@@ -2214,7 +2218,7 @@ const VARIABLE: u16 = 7;
 
 /// How each character set in math stands in its formula: the class of its atom and the glyph its
 /// math code draws, when that is not the character. A binary operator at the start of a formula
-/// or after another operator, relation, opening or punctuation, or before a relation, closing or
+/// or after another operator (a large one too), relation, opening or punctuation, or before a relation, closing or
 /// punctuation, is ordinary (tex.web § 728). A letter of the math italic family is tagged `i`.
 pub(crate) fn math_atoms(
     text: &crate::analysis::facts::Text,
@@ -2242,7 +2246,7 @@ pub(crate) fn math_atoms(
         let mut before: Option<u16> = None;
         for (k, &(at, code)) in formula.iter().enumerate() {
             let mut class = if classes[k] == VARIABLE { 0 } else { classes[k] };
-            let starts = before.is_none_or(|b| matches!(b, BINARY | RELATION | OPENING | PUNCTUATION));
+            let starts = before.is_none_or(|b| matches!(b, LARGE | BINARY | RELATION | OPENING | PUNCTUATION));
             let ends = classes.get(k + 1).is_none_or(|n| matches!(*n, RELATION | CLOSING | PUNCTUATION));
             if class == BINARY && (starts || ends) {
                 class = 0;
@@ -2588,7 +2592,10 @@ fn tidy(line: &str) -> String {
         }
     }
     joined.push_str(rest);
-    let line = joined.replace(&format!("⟨?⟩{shut}{open}⟨?⟩"), "⟨?⟩").replace(&format!("⟨?⟩{shut}{open}⟨?⟩"), "⟨?⟩");
+    let (mut line, two) = (joined, format!("⟨?⟩{shut}{open}⟨?⟩"));
+    while line.contains(&two) {
+        line = line.replace(&two, "⟨?⟩");
+    }
     regex::Regex::new(&format!("{open}⟦{shut}\\s*{open}⟧{shut}"))
         .map_or(line.clone(), |blank| blank.replace_all(&line, "").into_owned())
         .replace(&format!("{open}{shut}"), "")
@@ -2662,12 +2669,20 @@ pub fn typeset_verdict(computed: &str, typeset: &str) -> &'static str {
     if computed == typeset {
         return "equal";
     }
-    let mut pattern = String::from("^");
+    // the choices open here: a `|` or `}` outside of them is a character
+    let (mut pattern, mut choices) = (String::from("^"), 0);
     for c in computed.chars() {
         match c {
-            '{' | '⟦' => pattern.push_str("(?:"),
-            '|' => pattern.push('|'),
-            '}' => pattern.push(')'),
+            '{' => {
+                choices += 1;
+                pattern.push_str("(?:");
+            }
+            '|' if choices > 0 => pattern.push('|'),
+            '}' if choices > 0 => {
+                choices -= 1;
+                pattern.push(')');
+            }
+            '⟦' => pattern.push_str("(?:"),
             '⟧' => pattern.push_str(")?"),
             crate::engine::tex::UNKNOWN_CHAR => pattern.push_str(".+?"),
             // unknown text may be none (`\romannumeral 0`, an empty list)
@@ -3272,19 +3287,20 @@ impl At {
     }
 
     /// `[FILE:]LINE[:COL]`, as every `--at` reads a place; `bare` is the column of a bare line. A trailing
-    /// `-LINE[:COL]` makes it a range that runs to that column, or to the end of that line.
+    /// `-LINE[:COL]` behind a place makes it a range that runs to that column, or to the end of that line.
     pub fn parse(text: &str, bare: u32) -> Result<At, String> {
         let end = |text: &str| match text.split_once(':') {
             Some((line, col)) => Some((line.trim().parse().ok()?, col.trim().parse().ok()?)),
             None => Some((text.trim().parse().ok()?, u32::MAX)),
         };
-        let (text, end) = match text.rfind('-').and_then(|dash| Some((&text[..dash], end(&text[dash + 1..])?))) {
-            Some((start, end)) => (start, Some(end)),
-            None => (text, None),
+        let start = |text: &str| {
+            let (file, rest) = split_file(text);
+            let (line, col) = parse_position(rest, bare)?;
+            Ok(At { file: file.map(str::to_string), line, col, end: None })
         };
-        let (file, rest) = split_file(text);
-        let (line, col) = parse_position(rest, bare)?;
-        Ok(At { file: file.map(str::to_string), line, col, end })
+        // a `-` with no place before it is the file name's own (`chapter-2:5`)
+        let range = text.rsplit_once('-').and_then(|(from, to)| Some(At { end: Some(end(to)?), ..start(from).ok()? }));
+        range.map_or_else(|| start(text), Ok)
     }
 
     /// The file the place is in, a file the run read that has the line ([`line_in`]); `source` is the main
@@ -9211,5 +9227,57 @@ mod tests {
         let e = super::Filter::parse("name~(a|b)").unwrap_err();
         assert!(e.contains("quote"), "{e}");
         assert!(super::Filter::parse("name~'^(a|b)'").is_ok());
+    }
+
+    /// `\sum -1`: a binary operator after a large one is ordinary (tex.web § 728).
+    #[test]
+    fn a_binary_operator_after_a_large_operator_is_ordinary() {
+        let mut text = crate::analysis::facts::Text::default();
+        "∑-1".chars().for_each(|c| text.chars.push(c));
+        text.math = vec![(0, 0x1350), (1, 0x2200), (2, 0x7031)];
+        assert_eq!(math_atoms(&text, &Default::default(), 0..3)[&1].0, '0');
+    }
+
+    /// A `|` or `}` outside of a choice is a character: it does not let any text pass as covered.
+    #[test]
+    fn only_a_choice_parts_the_computed_text() {
+        for (computed, set, verdict) in [
+            ("|x|", "something else", "DIFFERS"),
+            ("a|⟨?⟩", "zzz", "DIFFERS"),
+            ("a|⟨?⟩", "a|zzz", "covers"),
+            ("a}⟨?⟩", "a}b", "covers"),
+            ("{a|b}|c", "b|c", "covers"),
+        ] {
+            assert_eq!(typeset_verdict(computed, set), verdict, "{computed} for {set}");
+        }
+    }
+
+    /// Unknown characters in a row are one unknown text, however many there are.
+    #[test]
+    fn unknown_characters_in_a_row_become_one() {
+        for n in 1..=9 {
+            assert_eq!(unmarked(&tidy(&note("⟨?⟩").repeat(n))), "⟨?⟩", "{n} unknown characters");
+        }
+    }
+
+    /// A `-` with no place before it is the file name's own, which may lack its `.tex`.
+    #[test]
+    fn a_dash_in_a_file_name_is_no_range() {
+        for (text, file, line, end) in [
+            ("chapter-2:5", Some("chapter-2"), 5, None),
+            ("chapter-2:5-7", Some("chapter-2"), 5, Some((7, u32::MAX))),
+            ("5-7:3", None, 5, Some((7, 3))),
+        ] {
+            let at = At::parse(text, 1).expect(text);
+            assert_eq!((at.file.as_deref(), at.line, at.col, at.end), (file, line, 1, end), "{text}");
+        }
+        assert!(At::parse("chapter-2", 1).is_err());
+    }
+
+    /// A quote never closed is a mistake: read as a value it selects nothing and says "none found".
+    #[test]
+    fn an_unclosed_quote_is_refused() {
+        assert!(Filter::parse("name='greet and kind=macro").is_err());
+        assert!(Filter::parse("name='greet' and message~don't").is_ok());
     }
 }

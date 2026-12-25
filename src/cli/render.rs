@@ -342,7 +342,7 @@ pub fn fields(records: &[Record], links: Links) -> String {
             out.push('\n');
         }
         let name = field(record, "name");
-        let _ = writeln!(out, "{NAME}{name}{NAME:#} {}", position(record));
+        let _ = writeln!(out, "{NAME}{name}{NAME:#} {DIM}{}{DIM:#}", position(record));
         let present: Vec<&str> = COLUMNS
             .iter()
             .copied()
@@ -423,7 +423,7 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
             let mut word = word;
             while width(word) > limit {
                 let used = width(&line) + usize::from(!line.is_empty());
-                match split_at_width(word, limit.saturating_sub(used)) {
+                match crate::util::split_at_width(word, limit.saturating_sub(used)) {
                     ("", _) if !line.is_empty() => lines.push(std::mem::take(&mut line)),
                     // A character wider than the column gets a line of its own.
                     ("", _) => {
@@ -455,18 +455,6 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
         }
     }
     lines
-}
-
-fn split_at_width(text: &str, limit: usize) -> (&str, &str) {
-    let mut used = 0;
-    for (index, c) in text.char_indices() {
-        let next = UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + next > limit {
-            return text.split_at(index);
-        }
-        used += next;
-    }
-    (text, "")
 }
 
 /// Columns that repeat another or say least, in the order a narrow terminal
@@ -521,17 +509,13 @@ pub fn table(records: &[Record], links: Links, named: &[&'static str]) -> String
     out.push('\n');
     for (row, record) in rows.iter().zip(records) {
         for ((text, styled), slot) in row.iter().zip(&widths) {
-            let shown = if width(text) > *slot {
-                let cut = crate::util::elide(text, *slot);
-                styled.replacen(text.as_str(), &cut, 1)
-            } else {
-                styled.clone()
-            };
-            let pad = slot - width(text).min(*slot);
-            let _ = write!(out, "{shown}{:pad$}  ", "");
+            let cut = crate::util::elide(text, *slot);
+            // the last place it stands: a link names it in its address first
+            let (before, after) = styled.rsplit_once(text.as_str()).unwrap_or_default();
+            let pad = slot - width(&cut);
+            let _ = write!(out, "{before}{cut}{after}{:pad$}  ", "");
         }
-        out.push_str(&position(record));
-        out.push('\n');
+        let _ = writeln!(out, "{DIM}{}{DIM:#}", position(record));
     }
     out
 }
@@ -620,19 +604,18 @@ fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Styl
     let len = marked(&chars, col, &field(record, "name"));
     let gutter = number.to_string().len();
     let room = terminal_width().saturating_sub(SNIPPET + gutter + 3).max(MIN_COLUMN * 4);
-    // A window of `room` characters that holds the mark.
-    let from = if chars.len() <= room { 0 } else { col.saturating_sub(room / 3).min(chars.len() - room) };
-    let to = (from + room).min(chars.len());
-    let cut = |a: usize, b: usize| chars[a.clamp(from, to)..b.clamp(from, to)].iter().collect::<String>();
-    let (before, mark, after) = (cut(from, col), cut(col, col + len), cut(col + len, to));
-    let (open, close) = (if from > 0 { "\u{2026}" } else { "" }, if to < chars.len() { "\u{2026}" } else { "" });
+    // The mark and what follows it get two thirds of the room, what is before it the rest.
+    let [before, rest] = [&chars[..col], &chars[col..]].map(|part| part.iter().collect::<String>());
+    let before = tail(&before, room - width(&rest).min(room - room / 3));
+    let rest = crate::util::elide(&rest, room - width(&before));
+    let (mark, after) = rest.split_at(rest.char_indices().nth(len).map_or(rest.len(), |(at, _)| at));
     let pad = " ".repeat(SNIPPET);
     let _ = writeln!(
         out,
-        "{pad}{DIM}{number} \u{2502}{DIM:#} {DIM}{open}{before}{DIM:#}{style}{mark}{style:#}{DIM}{after}{close}{DIM:#}"
+        "{pad}{DIM}{number} \u{2502}{DIM:#} {DIM}{before}{DIM:#}{style}{mark}{style:#}{DIM}{after}{DIM:#}"
     );
-    let under = width(&format!("{open}{before}"));
-    let carets = "^".repeat(width(&mark).max(1));
+    let under = width(&before);
+    let carets = "^".repeat(width(mark).max(1));
     let _ = writeln!(out, "{pad}{:gutter$} {DIM}\u{2502}{DIM:#} {:under$}{style}{carets}{style:#}", "", "");
     Some(gutter)
 }
@@ -1093,8 +1076,8 @@ fn position(record: &Record) -> String {
         return String::new();
     }
     match Some(field(record, "file")).filter(|f| !f.is_empty()) {
-        Some(file) => format!("{DIM}@ {file}:{line}:{col}{DIM:#}"),
-        None => format!("{DIM}@ {line}:{col}{DIM:#}"),
+        Some(file) => format!("@ {file}:{line}:{col}"),
+        None => format!("@ {line}:{col}"),
     }
 }
 
@@ -1611,13 +1594,13 @@ fn why_empty(node: &crate::queries::query::Node) -> &'static str {
     }
 }
 
+/// `text` if it fits `limit` columns, else `…` and its end, which starts with no mark of a dropped character.
 fn tail(text: &str, limit: usize) -> String {
-    let length = width(text);
-    if length <= limit {
+    if width(text) <= limit {
         return text.to_string();
     }
-    let dropped = length - limit + 1;
-    format!("…{}", text.chars().skip(dropped).collect::<String>())
+    let mut ends = text.char_indices().filter(|(_, c)| c.width() != Some(0)).map(|(at, _)| &text[at..]);
+    format!("…{}", ends.find(|end| width(end) < limit).unwrap_or_default())
 }
 
 /// A path shown by its name and linked to the file itself, when the terminal
@@ -2602,5 +2585,84 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(out.contains("      2 \u{2502}  see \\foo here\n        \u{2502}      ^^^^\n"), "{out}");
         assert!(out.contains("        = hint: define it"), "{out}");
+    }
+
+    fn record(value: Json) -> Record {
+        value.as_object().expect("an object").clone()
+    }
+
+    fn visible(text: &str) -> String {
+        anstream::adapter::strip_str(text).to_string()
+    }
+
+    /// A row exactly as wide as the terminal is printed whole: its place counts without its colors.
+    #[test]
+    fn a_row_that_fits_is_not_cut() {
+        let name = "x".repeat(READABLE);
+        let detail = "y".repeat(terminal_width() - name.len() - "@ 1:2".len() - 2 * GUTTER);
+        let out = visible(&table(
+            &[record(serde_json::json!({ "name": name, "detail": detail, "line": 1, "col": 2 }))],
+            Links(false),
+            &[],
+        ));
+        assert!(!out.contains('…'), "{} columns:\n{out}", terminal_width());
+    }
+
+    /// A cut cell of wide characters is padded to its column, so the places behind the rows line up.
+    #[test]
+    fn cut_wide_cells_stay_aligned() {
+        let long = terminal_width();
+        let rows = ["漢".repeat(long), "a".repeat(long), format!("a{}", "漢".repeat(long))]
+            .map(|detail| record(serde_json::json!({ "name": "n", "detail": detail, "line": 1, "col": 2 })));
+        let out = visible(&table(&rows, Links(false), &[]));
+        let places: Vec<usize> = out.lines().skip(1).map(|l| width(&l[..l.find('@').expect("a place")])).collect();
+        assert!(places.iter().all(|p| *p == places[0]), "{places:?}\n{out}");
+    }
+
+    /// Cutting a linked file name cuts what is shown, not the address it links to.
+    #[test]
+    fn a_cut_file_link_keeps_its_target() {
+        let file = format!("{}.tex", "c".repeat(terminal_width()));
+        let path = format!("/no/such/{file}");
+        let row = record(serde_json::json!({ "name": "n".repeat(30), "file": file, "path": path }));
+        let out = table(&[row], Links(true), &[]);
+        assert!(out.contains(&format!("\x1b]8;;{}\x1b\\", file_url(&path))), "{out:?}");
+        assert!(visible(&out).contains('…'), "{out:?}");
+    }
+
+    /// The source line under a finding fits the terminal, with its ellipses and with wide characters, and the
+    /// carets stand under the mark wherever it is.
+    #[test]
+    fn a_source_line_fits_the_terminal_around_the_mark() {
+        let long = terminal_width() * 3;
+        for c in ["a", "漢"] {
+            for at in [0, long / 2, long] {
+                let line = format!("{}\\mark{}", c.repeat(at), c.repeat(long - at));
+                let mut sources = Sources::default();
+                sources.files.insert("p".into(), Some(vec![line.into_bytes()]));
+                let found = record(serde_json::json!({ "path": "p", "line": 1, "col": at + 1 }));
+                let mut out = String::new();
+                snippet(&mut out, &mut sources, &found, ERROR).expect("a snippet");
+                let out = visible(&out);
+                let [source, under] = out.lines().collect::<Vec<_>>()[..] else { panic!("{out}") };
+                assert!(width(source) <= terminal_width(), "{} of {}: {source}", width(source), terminal_width());
+                let mark = source.find("\\mark").expect("the mark");
+                assert_eq!(width(&source[..mark]), width(&under[..under.find('^').expect("carets")]), "{out}");
+            }
+        }
+    }
+
+    /// Every cut counts what the terminal shows: an emoji's selector makes it wide, an accent of its own adds nothing.
+    #[test]
+    fn cuts_count_marks_with_their_character() {
+        let emoji = "\u{26a0}\u{fe0f}".repeat(10);
+        assert_eq!(
+            wrap(&emoji, 8),
+            ["\u{26a0}\u{fe0f}".repeat(4), "\u{26a0}\u{fe0f}".repeat(4), "\u{26a0}\u{fe0f}".repeat(2)]
+        );
+        assert_eq!(crate::util::elide(&emoji, 8), format!("{}…", "\u{26a0}\u{fe0f}".repeat(3)));
+        let path = "u\u{308}".repeat(30);
+        assert_eq!(tail(&path, 10), format!("…{}", "u\u{308}".repeat(9)));
+        assert_eq!(crate::util::elide(&path, 10), format!("{}…", "u\u{308}".repeat(9)));
     }
 }

@@ -351,16 +351,25 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// `text` if it fits `limit` terminal columns, else its start with `…` in the last one. Every text that is
 /// cut short is cut here.
 pub fn elide(text: &str, limit: usize) -> String {
-    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-    if text.width() <= limit {
-        return text.to_string();
+    match unicode_width::UnicodeWidthStr::width(text) <= limit {
+        true => text.to_string(),
+        false => format!("{}…", split_at_width(text, limit.saturating_sub(1)).0),
     }
-    let mut used = 0;
-    let fits = |c: &char| {
-        used += c.width().unwrap_or(0);
-        used < limit
-    };
-    text.chars().take_while(fits).chain(['…']).collect()
+}
+
+/// `text` parted behind the most of it that fits `limit` terminal columns. A character and the marks on it
+/// (an accent, an emoji's selector) stay together.
+pub fn split_at_width(text: &str, limit: usize) -> (&str, &str) {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    let (mut used, mut chars) = (0, text.char_indices().peekable());
+    while let Some((at, _)) = chars.next() {
+        while chars.next_if(|(_, c)| c.width() == Some(0)).is_some() {}
+        used += text[at..chars.peek().map_or(text.len(), |next| next.0)].width();
+        if used > limit {
+            return text.split_at(at);
+        }
+    }
+    (text, "")
 }
 
 /// The time since the Unix epoch (zero if the clock is before it).
