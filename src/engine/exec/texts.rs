@@ -151,10 +151,14 @@ impl Machine<'_> {
                     let token = self.one_of(texts, token.span);
                     return self.unread(token);
                 }
+                // The name `\meaning` prints: an active character's meaning may be open like a control sequence's (§ 1224).
+                let named = match kind {
+                    TextOf::Meaning => self.active_cs(token).or(token.cs()),
+                    _ => None,
+                };
                 // tex.web §§ 358, 227: an expandable token behind `\noexpand`'s marker is `relax`, printed `\relax`.
-                if kind == TextOf::Meaning
+                if let Some(sym) = named
                     && self.read_noexpanded(token)
-                    && let Some(sym) = self.active_cs(token).or(token.cs())
                     && self.relax_when_noexpanded(&self.env.meaning(sym))
                 {
                     let mut tokens = self.escape_tokens(span);
@@ -163,8 +167,7 @@ impl Machine<'_> {
                 }
                 // One of several meanings prints each on its path; a built name prints each name it may be, `\relax` if none
                 // (tex.web § 372).
-                if kind == TextOf::Meaning
-                    && let Some(sym) = token.cs()
+                if let Some(sym) = named
                     && (self.split_meaning(sym, token.span)
                         || self.split_defined(sym, token.span)
                         || self.split_family(sym, token.span))
@@ -180,24 +183,18 @@ impl Machine<'_> {
                     return self.unread(token);
                 }
                 // Unknown text, or a name with an unknown escape, prints unknown.
-                let unknown_meaning = match token.tok {
-                    Tok::Cs(sym) => {
-                        sym == self.unknown
-                            || self.is_unknown_digits(sym)
-                            || (kind != TextOf::Meaning && self.is_unknown_name(sym))
-                            || (kind == TextOf::Meaning
-                                && (self.maybe_undefined(sym)
-                                    || matches!(
-                                        self.env.meaning(sym),
-                                        Meaning::Unknown | Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, _)
-                                    )))
-                    }
-                    Tok::Chr(c, Catcode::Active) if kind == TextOf::Meaning => {
-                        let sym = self.active_sym(c);
-                        matches!(self.env.meaning(sym), Meaning::Unknown)
-                    }
-                    _ => false,
-                };
+                let text = token.cs().is_some_and(|sym| sym == self.unknown || self.is_unknown_digits(sym));
+                let unknown_meaning = text
+                    || match named {
+                        Some(sym) => {
+                            self.maybe_undefined(sym)
+                                || matches!(
+                                    self.env.meaning(sym),
+                                    Meaning::Unknown | Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, _)
+                                )
+                        }
+                        None => token.cs().is_some_and(|sym| self.is_unknown_name(sym)),
+                    };
                 let escaped = matches!(
                     (kind, token.tok),
                     (TextOf::String, Tok::Cs(_)) | (TextOf::Meaning, Tok::Cs(_) | Tok::Chr(_, Catcode::Active))
@@ -206,7 +203,6 @@ impl Machine<'_> {
                 // of a built name around it.
                 if unknown_meaning || (escaped && self.escape_state().is_none()) {
                     // Unknown text is more than the one token printed.
-                    let text = token.cs().is_some_and(|sym| sym == self.unknown || self.is_unknown_digits(sym));
                     if kind == TextOf::The || text {
                         return self.unread_unknown(span);
                     }
@@ -260,8 +256,9 @@ impl Machine<'_> {
                     }
                     (TextOf::String, Tok::Chr(c, _)) => c.to_string(),
                     // A font name prints a size clause satex may not know (xetex.web `font_name_code`).
-                    (TextOf::Meaning, Tok::Cs(sym))
-                        if let Meaning::Primitive(Primitive::FontIdent(font)) = self.env.meaning(sym)
+                    (TextOf::Meaning, _)
+                        if let Some(sym) = named
+                            && let Meaning::Primitive(Primitive::FontIdent(font)) = self.env.meaning(sym)
                             && self.font_name_known(font).is_none() =>
                     {
                         let mut tokens = self.text_tokens("select font ", at);
@@ -269,8 +266,9 @@ impl Machine<'_> {
                         return self.insert_made(&tokens);
                     }
                     // A register named by a number satex could not pin down prints that number (tex.web § 1224).
-                    (TextOf::Meaning, Tok::Cs(sym))
-                        if matches!(self.env.meaning(sym), Meaning::Register(k, crate::engine::tex::UNNUMBERED)
+                    (TextOf::Meaning, _)
+                        if let Some(sym) = named
+                            && matches!(self.env.meaning(sym), Meaning::Register(k, crate::engine::tex::UNNUMBERED)
                             if !matches!(k, RegKind::Char | RegKind::MathChar | RegKind::UMathChar)) =>
                     {
                         let text = self.meaning_text(sym);
@@ -283,8 +281,9 @@ impl Machine<'_> {
                         return self.insert_made(&tokens);
                     }
                     // A `\Umathchardef` whose code satex could not pin down: its class, family and slot are unknown.
-                    (TextOf::Meaning, Tok::Cs(sym))
-                        if matches!(self.env.meaning(sym), Meaning::Register(RegKind::UMathChar, _))
+                    (TextOf::Meaning, _)
+                        if let Some(sym) = named
+                            && matches!(self.env.meaning(sym), Meaning::Register(RegKind::UMathChar, _))
                             && self.env.value(sym).as_int().is_none() =>
                     {
                         let esc: String = self.escape_char().into_iter().collect();
@@ -292,11 +291,7 @@ impl Machine<'_> {
                         tokens.push(self.unknown_text(Unk::Class(TextClass::PRINTED, false, None, &[]), at));
                         return self.insert_made(&tokens);
                     }
-                    (TextOf::Meaning, Tok::Cs(_) | Tok::Chr(_, Catcode::Active)) => {
-                        let sym = match token.tok {
-                            Tok::Chr(c, _) => self.active_sym(c),
-                            _ => token.cs().unwrap_or(self.unknown),
-                        };
+                    (TextOf::Meaning, _) if let Some(sym) = named => {
                         // Printing a meaning reads the definition (`\@onelevel@sanitize`): the text is made of it,
                         // which a test of the name (`\newcommand`'s) is not.
                         if let Some(read) = self.reference(sym, token.span) {
@@ -880,7 +875,7 @@ impl Machine<'_> {
     /// ([`crate::analysis::machine::Wild`]): `\relax` or one of the family's meanings.
     pub(super) fn wild_binding(&self, sym: Sym) -> Binding {
         let relax = Meaning::Primitive(Primitive::Relax);
-        match self.wild.meanings(self.name(sym)) {
+        match self.wild.meanings(self.name(sym), self.env.sets.meanings) {
             Some(ms) if ms.is_empty() => Binding::builtin(relax),
             Some(mut ms) => {
                 if !ms.contains(&relax) {
@@ -908,7 +903,7 @@ impl Machine<'_> {
             };
             n.chars().count() == name.chars().count() && n.chars().zip(name.chars()).all(fit)
         };
-        let mut meanings = self.wild.overlap_meanings(prefix, suffix);
+        let mut meanings = self.wild.overlap_meanings(prefix, suffix, self.env.sets.meanings);
         let fitting: Vec<Sym> = self.bound_names(prefix, suffix).filter(|&s| fits(self.name(s))).collect();
         for s in fitting {
             let Some((ms, b)) = meanings.as_mut().zip(self.env.slot(s)) else { break };
@@ -962,7 +957,7 @@ impl Machine<'_> {
                     if let Some((prefix, suffix)) =
                         name.split_once(|c| crate::engine::tex::unknown_number_chars(c).is_some())
                     {
-                        self.wild.add(prefix.to_string(), suffix.to_string(), false, None);
+                        self.wild.add(prefix.to_string(), suffix.to_string(), false, None, self.env.sets.meanings);
                     }
                     Binding::builtin(Meaning::Primitive(Primitive::Relax))
                 }

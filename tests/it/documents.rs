@@ -1709,6 +1709,23 @@ fn a_label_repeated_inside_one_align_is_reported() {
     assert!(found.len() == 1 && found[0].starts_with("6:"), "{found:?}");
 }
 
+/// Intuition: at most one arm of an `\ifcase` runs, so a label in several arms is written once per run (pdfLaTeX: no
+/// "multiply defined"). One behind the `\fi` runs besides each.
+/// Fault pinned: all arms past the first counted as one, whose labels met.
+#[test]
+fn a_label_in_each_arm_of_an_ifcase_is_one_label() {
+    if !installed() {
+        return;
+    }
+    let case = "\\ifcase\\pdfuniformdeviate 4 zero\\or\\label{a}one\\or\\label{a}two\\else\\label{a}three\\fi";
+    let count = |body: &str| {
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        said(&source, &crate::support::config(), "duplicate-label").len()
+    };
+    assert_eq!(count(case), 0);
+    assert!(count(&format!("{case}\n\\label{{a}}")) > 0);
+}
+
 /// Intuition: `\intertext` in `align*` is valid amsmath; a "Missing number" there is satex's own.
 /// Bug pinned: two false errors at the `\intertext` line.
 #[test]

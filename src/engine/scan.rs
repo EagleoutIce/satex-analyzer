@@ -2104,7 +2104,8 @@ impl Machine<'_> {
         // A given-back character, neither the first letter nor a blank: read and put back in place.
         if let Some(letter) = want
             && let Some(t) = self.given_char()
-            && !matches!(t.tok, Tok::Chr(c, cat) if cat == Catcode::Space || c == letter || c == letter.to_ascii_uppercase())
+            && !matches!(t.tok, Tok::Chr(c, cat) if cat == Catcode::Space || c == letter || c == letter.to_ascii_uppercase()
+                || crate::engine::tex::is_unknown_char(c))
         {
             self.look_again(t, true);
             self.probe_scans(t, keyword);
@@ -2140,6 +2141,8 @@ impl Machine<'_> {
                         && !self.read_noexpanded(token)
                     {
                         self.undecided_scan();
+                    } else if self.may_go_on(token, letter) {
+                        self.keyword_in_doubt(token, keyword);
                     }
                     read.push(token);
                     self.unread_all(&read);
@@ -2148,6 +2151,44 @@ impl Machine<'_> {
             }
         }
         true
+    }
+
+    /// Whether a keyword whose next letter is `letter` may go on in the unknown text `t`, or behind it where it may be
+    /// empty: at that letter, or in what a name there expands to.
+    fn may_go_on(&mut self, t: Token, letter: char) -> bool {
+        let goes_on = |m: &Self, class: &crate::analysis::machine::classes::TokenClass| {
+            let spelled = |c: char| [Catcode::Letter, Catcode::Other].iter().any(|&cat| class.may_be(Tok::Chr(c, cat)));
+            spelled(letter)
+                || spelled(letter.to_ascii_uppercase())
+                || class.cs.as_ref().is_none_or(|cs| cs.iter().any(|&sym| m.expandable(sym) || m.may_expand(sym)))
+        };
+        // Known text, or a name built from unknown text whose meaning is known all the same.
+        let known = match t.tok {
+            Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+            Tok::Cs(sym) if self.out.interner.own(sym) => {
+                self.is_unknown_name(sym) && !matches!(self.env.meaning(sym), Meaning::Unknown)
+            }
+            _ => true,
+        };
+        if known {
+            return false;
+        }
+        let class = self.token_class(t, true);
+        goes_on(self, &class)
+            || class.empty
+                && self.peek().is_some_and(|next| self.is_spacer(next) || goes_on(self, &self.token_class(next, true)))
+    }
+
+    /// No keyword is read in `t`, which may hold one: a value scan then answers unknown, any other says what it assumed.
+    #[cold]
+    fn keyword_in_doubt(&mut self, t: Token, keyword: &str) {
+        self.approximated = true;
+        self.undecided_scan();
+        if self.scanning == 0 {
+            let message = format!("unknown text may hold the keyword `{keyword}` here, and is read as if it did not");
+            let gap = crate::analysis::facts::Severity::Assumption;
+            self.note_gap_with("undecided-keyword", t.cs().unwrap_or(self.unknown), t.span, gap, message);
+        }
     }
 }
 

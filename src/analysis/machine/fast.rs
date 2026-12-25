@@ -1722,7 +1722,12 @@ impl Machine<'_> {
                     if log {
                         self.env.skip_prim(s);
                     }
-                    let Some(b) = self.env.peek(s.0) else { continue };
+                    let Some(b) = self.env.peek(s.0) else {
+                        if self.kind_open(t, s) {
+                            return None;
+                        }
+                        continue;
+                    };
                     if !b.certain || b.may.is_some() {
                         return None;
                     }

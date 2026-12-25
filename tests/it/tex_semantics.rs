@@ -958,6 +958,30 @@ fn a_kind_read_sees_every_meaning_of_a_name() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
+/// `\u`: a line from the terminal, any text.
+const ASKED: &str = r"\endlinechar=-1 \read16 to\u \endlinechar=13 ";
+
+/// Intuition: a skip counts `\if…` and `\fi` by the meanings of the names in it (tex.web § 494). A name of any meaning may
+/// be one, so what satex read as skipped or not rests on an assumption, and a row says so once per name.
+/// Fault pinned: the name counted for nothing, without a word. pdfTeX: `\x` is `\iftrue` in one of ten runs, and swallows
+/// the first `\fi`.
+#[test]
+fn a_skipped_name_of_any_meaning_is_a_row() {
+    let any = r"\def\m{\let\x\iftrue}\n=\pdfuniformdeviate 10 \relax\ifcase\n\m\or\let\x=a\or\let\x=b\or\let\x=c\or\let\x=d\or\let\x=e\or\let\x=f\or\let\x=g\or\let\x=h\else\let\x\relax\fi";
+    let rows = |rest: &str| {
+        let analysis = analyze_plain(&format!(r"{ZERO_OR_ONE}{any}{rest}"));
+        crate::support::diagnosed(&analysis, "unknown-kind")
+    };
+    let said = rows(r"\iffalse\x a\fi\iffalse\x b\fi");
+    assert!(said.len() == 1 && said[0].contains(r"\x"), "{said:?}");
+    assert_eq!(rows(r"\iffalse\y\relax a\fi"), Vec::<String>::new(), "known names");
+    let text = crate::support::diagnosed(
+        &analyze_plain(&format!(r"{ASKED}\def\skip#1{{\iffalse#1\fi}}\expandafter\skip\expandafter{{\u}}")),
+        "unknown-kind",
+    );
+    assert_eq!(text.len(), 1, "unknown text: {text:?}");
+}
+
 /// Intuition: in an `\edef` a name of several meanings may take what stands behind it: arguments, or the token after
 /// `\noexpand`. Each meaning is then a path of its own.
 /// Bug pinned: the name became unknown text, or each text was expanded alone, and what it would have taken stayed.
@@ -972,6 +996,35 @@ fn an_expanding_scan_reads_on_with_each_meaning() {
         ("a macro without a parameter on one path", r"\ifnum\n=0 \def\p#1{}\else\def\p{}\fi\edef\R{\p ab}".into(), &["ab", "b"]),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
+/// Intuition: the text behind a glue's width may be the keyword `plus` (tex.web § 461 reads it on through expansion),
+/// so with unknown text there the stretch is anything.
+/// Fault pinned: the keyword scan ended at such text as at a known letter: the stretch was exactly 0pt. Each row lists what
+/// pdfTeX gives for the answers "", "plus1pt", "us1pt" and "2pt".
+#[test]
+fn unknown_text_may_go_on_with_a_keyword() {
+    let stretch = r"\edef\R{\ifdim\gluestretch\skip3=0pt z\else s\fi}";
+    let rows: [(&str, String, &[&str]); 5] = [
+        ("a whole keyword", format!(r"\skip3=1pt\u {stretch}"), &["s", "z"]),
+        ("behind a blank", format!(r"\skip3=1pt \u {stretch}"), &["s", "z"]),
+        ("the rest of one", format!(r"\skip3=1pt pl\u {stretch}"), &["s", "z"]),
+        ("inside \\glueexpr", r"\edef\R{\ifdim\gluestretch\glueexpr1pt\u\relax=0pt z\else s\fi}".into(), &["s", "z"]),
+        (
+            "digits or `true` before a unit",
+            r"\mag=2000 \dimen3=2\u pt\edef\R{\ifdim\dimen3=2pt s\else o\fi}".into(),
+            &["o", "s"],
+        ),
+    ];
+    texts_stay_possible(ASKED, &rows);
+}
+
+/// Intuition: digits cannot begin a keyword, so a known scan stays known before them.
+/// Bug a wide rule would make: every number before an unknown digit loses its value.
+#[test]
+fn unknown_digits_end_a_keyword_scan() {
+    let source = format!(r"{ZERO_OR_ONE}\skip3=1pt\number\n \edef\R{{\the\skip3}}");
+    assert_eq!(crate::support::body(&analyze_plain(&source), "R"), "1.0pt");
 }
 
 /// Intuition: an `\ifcase` nobody can decide takes each arm some value picks, read as if the others were not there.
@@ -1021,6 +1074,39 @@ fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
         ("the number's test takes its else", r"\edef\R{\ifcase\n\if ab \else y\fi\or b\else c\fi}".into(), &["y", "b", "c"]),
     ];
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
+}
+
+/// Intuition: `\meaning` of an active character is that of a name (tex.web § 296), so each meaning a join left is printed.
+/// Fault pinned: it was one unknown text without the word `undefined`. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
+    let setup = format!(r"\catcode`\~=13 \catcode`\?=13 {ZERO_OR_ONE}");
+    let is = r"\edef\R{\ifx\z\y s\else o\fi}";
+    let rows: [(&str, String, &[&str]); 3] = [
+        (
+            "defined on one path",
+            format!(r"\ifnum\n=0 \def~{{T}}\fi\edef\z{{\meaning~}}\edef\y{{\meaning\nosuch}}{is}"),
+            &["o", "s"],
+        ),
+        (
+            "two texts",
+            format!(r"\ifnum\n=0 \def?{{T}}\else\def?{{U}}\fi\edef\z{{\meaning?}}\def\x{{U}}\edef\y{{\meaning\x}}{is}"),
+            &["o", "s"],
+        ),
+        (
+            "a register",
+            format!(
+                r"\countdef?=3 \ifnum\n=0 \countdef?=4 \fi\edef\z{{\meaning?}}\countdef\x=4 \edef\y{{\meaning\x}}{is}"
+            ),
+            &["o", "s"],
+        ),
+    ];
+    texts_stay_possible(&setup, &rows);
+    // no meaning it has: never the same text
+    let neither = format!(
+        r"{setup}\ifnum\n=0 \def?{{T}}\else\def?{{U}}\fi\edef\z{{\meaning?}}\def\x{{V}}\edef\y{{\meaning\x}}{is}"
+    );
+    assert_eq!(crate::support::body(&analyze_plain(&neither), "R"), "o");
 }
 
 /// Intuition: a token satex keeps for one of several texts is each of them to every command that reads it.
@@ -1082,6 +1168,26 @@ fn a_token_of_several_texts_is_read_as_each_of_them() {
         ),
     ];
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
+}
+
+/// Intuition: `\advance` on glue adds plain 32-bit words: neither `\maxdimen` nor an overflow is checked (tex.web § 1239).
+/// Fault pinned: an unknown sum was held to ±`\maxdimen`, so a test beyond it was decided. Rows as pdfTeX, XeTeX and
+/// LuaTeX give them.
+#[test]
+fn advanced_glue_passes_maxdimen() {
+    const MAX: &str = r"\dimendef\m=20 \m=16383.99998pt ";
+    let known = |source: &str| crate::support::body(&analyze_plain(&format!(r"{MAX}{source}")), "R");
+    assert_eq!(known(r"\skip0=\m plus\m\advance\skip0\skip0 \edef\R{\the\skip0}"), "32767.99997pt plus 32767.99997pt");
+    assert_eq!(
+        known(r"\skip0=\m plus\m\advance\skip0\skip0 \advance\skip0\skip0 \edef\R{\the\skip0}"),
+        "-0.00006pt plus -0.00006pt"
+    );
+    let rows: [(&str, String, &[&str]); 1] = [(
+        "a sum of 16380pt and up to 99pt",
+        r"\dimen1=\pdfuniformdeviate 100pt \skip1=\dimen1 \skip0=16380pt \advance\skip0\skip1 \edef\R{\ifnum\skip0>1073741823 b\else s\fi}".into(),
+        &["b", "s"],
+    )];
+    texts_stay_possible(MAX, &rows);
 }
 
 /// Intuition: a mark of a class satex does not know may be in every class, so each text TeX reads for some class

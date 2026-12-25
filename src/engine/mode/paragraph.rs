@@ -1189,8 +1189,7 @@ impl Machine<'_> {
         for (sym, default) in resets {
             let value = self.env.value(sym);
             if value != default {
-                let value =
-                    if certain { default } else { value.join(&default, crate::engine::env::SetLimits::default()) };
+                let value = if certain { default } else { value.join(&default, self.env.sets) };
                 self.env.set_value(sym, value, false);
             }
         }

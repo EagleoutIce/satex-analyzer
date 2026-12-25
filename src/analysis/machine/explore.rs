@@ -949,7 +949,7 @@ impl Machine<'_> {
         if self.scanning > 0 || !self.choices.is_empty() {
             return false;
         }
-        let (spent, id) = (self.passes_spent(), (span, by, self.source_progress));
+        let (spent, id) = (self.passes_spent(), loop_id(span, by, self.source_progress));
         let mut f = self.scratch.followed.remove(&id).unwrap_or_default();
         let forks = !f.renewed && (spent || self.goes_round(&mut f));
         if forks {
@@ -1555,7 +1555,7 @@ impl Machine<'_> {
     /// Whether the loop of choices by `by` at `span` was entered more than
     /// `limits.loop_entries` times here. Every further entry counts as a re-entry.
     pub(crate) fn loop_capped(&self, span: Span, by: Sym) -> bool {
-        let id = (span, by, self.source_progress - self.lines_read);
+        let id = loop_id(span, by, self.source_progress);
         self.scratch.loop_summaries.get(&id).is_some_and(|c| c.1 > u32::from(self.cfg.limits.loop_entries))
     }
 
@@ -1579,7 +1579,7 @@ impl Machine<'_> {
         let same = |h: &Head| h.span == span && h.progress == progress;
         let widen_after = u32::from(self.limits.widen_after);
         // Forced convergence: every re-entry counts, whatever its state.
-        let id = (span, by, progress);
+        let id = loop_id(span, by, progress);
         let depth = (here.key.places.len(), here.key.conds.len(), here.key.groups.len());
         // A re-entry, unlike a later separate call, is at least as deep in conditionals and groups, and its call was
         // read from input above the entry's call level, i.e. input the pass produced. A sibling call from that level,
@@ -2297,7 +2297,7 @@ impl Machine<'_> {
                 .collect();
             self.env.widen(&data, Some((&summary, fork)), since, &crate::engine::env::typed!(self, syms));
             self.mint();
-            self.wild.union(&here.state.wild);
+            self.wild.union(&here.state.wild, self.env.sets.meanings);
             *c = self.save_config(fork, ended);
         }
         self.resume_config(fork, here);
@@ -2386,7 +2386,7 @@ impl Machine<'_> {
             self.resume_config(fork, paths.done[i].clone_config());
             self.env.widen(&written, Some((&entry, fork)), since, &crate::engine::env::typed!(self, syms));
             self.mint();
-            self.wild.union(&summary.state.wild);
+            self.wild.union(&summary.state.wild, self.env.sets.meanings);
             if let Some(acc) = self.scans.last_mut() {
                 acc.widen_from(made, unknown);
             }
@@ -3743,7 +3743,7 @@ impl Machine<'_> {
                         Some((prefix, suffix)) => {
                             let meaning = self.env.at_fork(fork, sym.0).map_or(Meaning::Undefined, |b| b.meaning);
                             let real = !matches!(meaning, Meaning::Primitive(Primitive::Relax));
-                            self.wild.add(prefix, suffix, true, real.then_some(meaning));
+                            self.wild.add(prefix, suffix, true, real.then_some(meaning), self.env.sets.meanings);
                             false
                         }
                         None => true,
@@ -3857,7 +3857,7 @@ impl Machine<'_> {
         if x.wild.lacks(&y.wild) {
             growth.parts.push("names");
         }
-        x.wild.union(&y.wild);
+        x.wild.union(&y.wild, self.env.sets.meanings);
         // Join what the scans in progress produced: the common beginning and
         // end, with one token for either middle.
         for (p, q) in x.scans.iter_mut().zip(&y.scans) {

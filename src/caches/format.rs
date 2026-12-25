@@ -1338,7 +1338,7 @@ mod tests {
             asked: vec!["assume_positions".into()],
             wild: {
                 let mut wild = crate::analysis::machine::Wild::default();
-                wild.add("MT@inh@".into(), String::new(), false, Some(crate::engine::tex::Meaning::Unknown));
+                wild.add("MT@inh@".into(), String::new(), false, Some(crate::engine::tex::Meaning::Unknown), 1);
                 wild
             },
         }

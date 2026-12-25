@@ -485,7 +485,7 @@ fn gaps(analysis: &Analysis) -> Vec<Record> {
 
 /// The text the document typesets, one record per paragraph, then the
 /// named assumptions it rests on. Text under an undecided conditional reads
-/// `{taken|not taken}`. Text in a box reads `⟦…⟧`: it reaches the page only
+/// `{taken|not taken}`, with a part per arm of an `\ifcase` that sets text. Text in a box reads `⟦…⟧`: it reaches the page only
 /// if the box is used. `c…` is a character a loop sets any number of times.
 /// `·` is a possible hyphen gap (tex.web § 923). A run cut short ends in a
 /// `⟨?⟩` paragraph with `cut`: `kernel` if only the kernel was read partly
@@ -571,14 +571,15 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let (mut line, mut first, mut choice) = (String::new(), None, None::<Choice>);
     let mut causes: Vec<Cause> = Vec::new();
     let close = |line: &mut String, choice: &mut Option<Choice>, causes: &mut Vec<Cause>| {
-        if let Some((on, site, [yes, no])) = choice.take() {
-            // what both arms set is no choice
-            if yes == no {
-                line.push_str(&yes);
+        if let Some((on, site, arms)) = choice.take() {
+            let arms = arm_texts(analysis, on, arms);
+            // what every arm set is no choice
+            if arms.iter().all(|a| *a == arms[0]) {
+                line.push_str(&arms[0]);
                 return;
             }
-            let _ = write!(line, "{}{yes}{}{no}{}", note("{"), note("|"), note("}"));
-            causes.push(Cause::Choice(on, site, [unmarked(&yes), unmarked(&no)]));
+            let _ = write!(line, "{}{}{}", note("{"), arms.join(&note("|")), note("}"));
+            causes.push(Cause::Choice(on, site, arms.iter().map(|a| unmarked(a)).collect()));
         }
     };
     let (on_page, lost) = reach(text);
@@ -905,7 +906,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             }
             false => 0..0,
         };
-        let mut taken_by: Vec<bool> = Vec::new();
+        let mut taken_by: Vec<u32> = Vec::new();
         let mut arm = None;
         while let Some(a) = arms.next_if(|a| a.0 as usize <= i) {
             if a.0 as usize == i && arm.is_none_or(|(_, on, _)| on == a.1) {
@@ -1026,9 +1027,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                     line.push(KEY);
                     keys.push_back((CHOICE, on.to_string().into()));
                 }
-                let arms = &mut choice.get_or_insert_with(|| (on, site, Default::default())).2;
-                for taken in taken_by {
-                    arms[usize::from(!taken)].push_str(&piece);
+                let arms = &mut choice.get_or_insert_with(|| (on, site, [(0, String::new())].into())).2;
+                for arm in taken_by {
+                    arms.entry(arm).or_default().push_str(&piece);
                 }
             }
             None => {
@@ -1144,7 +1145,7 @@ fn put_keys<'a>(
     for &(_, kind, key) in named {
         keys.push_back((kind, key.into()));
         match choice.as_mut() {
-            Some((_, _, arms)) => arms[0].push(KEY),
+            Some((_, _, arms)) => arms.entry(0).or_default().push(KEY),
             None => line.push(KEY),
         }
     }
@@ -1241,7 +1242,7 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
     }
     let end = (start..n).find(|&i| here(i) && pos(&text.site[i]) > own).unwrap_or(n);
     // runs of plain text and of alternatives, each alternative's arms by the arm taken
-    let mut runs: Vec<(Option<crate::engine::env::NodeId>, [String; 2])> = Vec::new();
+    let mut runs: Vec<(Option<crate::engine::env::NodeId>, BTreeMap<u32, String>)> = Vec::new();
     let mut shown = 0;
     for (i, c) in text.chars.chars().enumerate().take(end).skip(start) {
         if shown == PREVIEW {
@@ -1257,18 +1258,18 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
         let arm = text.arms.binary_search_by_key(&(i as u32), |a| a.0).ok().map(|k| text.arms[k]);
         let on = arm.map(|(_, on, _)| on);
         if runs.last().is_none_or(|(o, _)| *o != on) {
-            runs.push((on, Default::default()));
+            runs.push((on, [(0, String::new())].into()));
         }
         let last = runs.last_mut().expect("pushed");
-        last.1[usize::from(arm.is_some_and(|(_, _, taken)| !taken))].push_str(&c);
+        last.1.entry(arm.map_or(0, |(_, _, arm)| arm)).or_default().push_str(&c);
     }
     let code = |s: &str| format!("`{}`", s.trim().replace('`', "ˋ"));
     let mut out: String = runs
         .iter()
-        .filter(|(_, [a, b])| !a.trim().is_empty() || !b.trim().is_empty())
-        .map(|(on, [a, b])| match on {
-            None => code(a),
-            Some(_) => format!("{} / {}", code(a), code(b)),
+        .filter(|(_, arms)| arms.values().any(|a| !a.trim().is_empty()))
+        .map(|(on, arms)| match on {
+            None => code(&arms[&0]),
+            Some(on) => arm_texts(analysis, *on, arms.clone()).iter().map(|a| code(a)).collect::<Vec<_>>().join(" / "),
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -1278,15 +1279,33 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// A choice being set: where paths parted, the first user site it is set at, and each arm's text.
-type Choice = (crate::engine::env::NodeId, Span, [String; 2]);
+/// The texts of the choice at `on`, one per arm that sets some and an empty one where another may set nothing: the second
+/// arm of a test, and of an `\ifcase` (tex.web § 509) one it was not seen to set or, all alike, the number past its arms.
+fn arm_texts(analysis: &Analysis, on: crate::engine::env::NodeId, arms: BTreeMap<u32, String>) -> Vec<String> {
+    use crate::engine::builtins::{Cond, Primitive};
+    let mut arms: Vec<String> = arms.into_values().collect();
+    let site = analysis.graph.vertex(on);
+    let case = site.filter(|v| analysis.env.meaning(v.name).prim() == Some(Primitive::If(Cond::Case)));
+    let more = case.is_some_and(|v| {
+        let marks = analysis.facts.conditionals.iter().find(|c| c.at == v.span).map(|c| c.arms.len());
+        marks.is_none_or(|marks| arms.len() <= marks) || arms.iter().all(|a| *a == arms[0])
+    });
+    if (arms.len() == 1 || more) && !arms.iter().any(String::is_empty) {
+        arms.push(String::new());
+    }
+    arms
+}
+
+/// A choice being set: where paths parted, the first user site it is set at, and the text by arm:
+/// the first arm, and each other that sets some.
+type Choice = (crate::engine::env::NodeId, Span, BTreeMap<u32, String>);
 
 /// What made a character of the typeset text uncertain.
 enum Cause {
     /// A `{a|b}` choice set where paths parted at this node (an undecided
     /// conditional or a split), first set at this place in the user's files,
-    /// with the text of the first arm and of the others.
-    Choice(crate::engine::env::NodeId, Span, [String; 2]),
+    /// with the text of the first arm and of each other that sets some.
+    Choice(crate::engine::env::NodeId, Span, Vec<String>),
     /// A character the run could not compute, set here, as shown.
     Unknown(Span, String),
 }
@@ -2407,7 +2426,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
         let (mut switch, mut cycle) = (None, None);
         let (mark, line, test, reads, parted) = match cause {
             Cause::Choice(on, set, arms) => {
-                let mark = format!("{{{}|{}}}", arms[0], arms[1]);
+                let mark = format!("{{{}}}", arms.join("|"));
                 switch = Some((on, arms));
                 let vertex = analysis.graph.vertices.get(on.index());
                 let site = vertex.map(|v| v.span).unwrap_or_default();
@@ -2448,7 +2467,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
             }
             if let Some((on, arms)) = switch {
                 cause["on"] = json!(on.to_string());
-                cause["arms"] = json!(arms.map(|a| clip(&strip_private(&a))));
+                cause["arms"] = json!(arms.iter().map(|a| clip(&strip_private(a))).collect::<Vec<_>>());
             }
             why.push(cause);
         }
@@ -4962,7 +4981,7 @@ pub fn controls(analysis: &Analysis, name: &str, all: bool) -> Vec<Record> {
             let Some(vertex) = analysis.graph.vertex(cd.on) else { continue };
             let switch = analysis.interner.name(vertex.name);
             let Some((_, how)) = wanted.iter().find(|(w, _)| w == switch) else { continue };
-            detail.push(format!("\\{switch} = {}", cd.taken));
+            detail.push(format!("\\{switch} = {}", cd.arm_name()));
             // What the name was taken to mean, said on every row it answers.
             if !how.is_empty() {
                 means.push(format!("\\{switch}, {how}"));

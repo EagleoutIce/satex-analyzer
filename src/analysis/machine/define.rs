@@ -84,7 +84,13 @@ impl<'a> Machine<'a> {
                 None => {
                     let (prefix, suffix) = crate::engine::exec::around_unknown(&spelled).unwrap_or_default();
                     self.may_reach(prefix, suffix, crate::engine::tex::TextClass::ANY, (0, None), &meaning, global);
-                    self.wild.add(prefix.to_string(), suffix.to_string(), false, Some(meaning.clone()));
+                    self.wild.add(
+                        prefix.to_string(),
+                        suffix.to_string(),
+                        false,
+                        Some(meaning.clone()),
+                        self.env.sets.meanings,
+                    );
                     self.widen_wild();
                 }
             }
@@ -132,12 +138,12 @@ impl<'a> Machine<'a> {
                     && (s.ends_with(suffix.as_str()) || suffix.ends_with(s))
             });
             if self.name(name).contains(NAME_NUMBER) {
-                let mut binding = Binding::new(meaning.clone(), node);
+                let mut binding = Binding::new(meaning.clone(), self.made(node));
                 binding.certain = false;
                 self.env.set(name, binding, global);
                 self.scratch.numbered.add(name, (prefix.clone(), suffix.clone()));
             }
-            self.wild.add(prefix, suffix, digits, Some(meaning.clone()));
+            self.wild.add(prefix, suffix, digits, Some(meaning.clone()), self.env.sets.meanings);
             self.widen_wild();
             self.diagnose(
                 Severity::Imprecision,
@@ -149,7 +155,7 @@ impl<'a> Machine<'a> {
             self.numbered_may_be(name, &meaning, |p, s| {
                 spelled.len() >= p.len() + s.len() && spelled.starts_with(p) && spelled.ends_with(s)
             });
-            let mut binding = Binding::new(meaning, node);
+            let mut binding = Binding::new(meaning, self.made(node));
             // An engine parameter's value lives on its primitive's name, whatever the name means now: latex.ltx makes
             // `\everypar` a `\newtoks` and sets the primitive through `\tex_everypar:D`, and a later `\let\everypar\everypar` (wrapfig) must not drop what it holds.
             let home = |m: &Self| {

@@ -215,7 +215,7 @@ impl<'a> Machine<'a> {
         let Some(arm) = arm else { return false };
         if self.parted_by.is_none() {
             let on = self.force_reference(by, span);
-            self.parted_by = Some(ControlDep { on, taken: arm == 0 });
+            self.parted_by = Some(ControlDep { on, arm: u32::try_from(arm).unwrap_or(u32::MAX) });
         }
         // An arm that cannot be entered is refuted alone.
         if !enter(self, arm) {
@@ -364,7 +364,7 @@ impl<'a> Machine<'a> {
         num: Option<crate::engine::value::Num>,
     ) -> Option<Vec<Meaning>> {
         let limit = usize::from(self.limits.meaning_set);
-        let mut members = self.wild.overlap_meanings(prefix, suffix)?;
+        let mut members = self.wild.overlap_meanings(prefix, suffix, limit)?;
         if members.len() > limit {
             return None;
         }

@@ -121,6 +121,32 @@ fn a_skip_past_a_cut_ends_with_the_file_its_conditional_began_in() {
     assert!(ended, "the assumption is reported: {codes:?}");
 }
 
+/// Intuition: a conditional belongs to the input as a whole, not to its file (tex.web §§ 336, 362): one a file leaves open
+/// takes the `\else` or `\fi` that follows the `\input`, and `\end` alone complains (§ 1335).
+/// Fault pinned: the file's end closed it, so `\else` text behind the `\input` ran and its `\fi` was extra. The states are
+/// what pdftex, xetex and luatex reach.
+#[test]
+fn a_conditional_outlives_the_file_it_began_in() {
+    if !installed() {
+        return;
+    }
+    let dir = scratch("open-if");
+    std::fs::write(dir.join("yes.tex"), "\\iftrue \\def\\a{1}\n").unwrap();
+    std::fs::write(dir.join("no.tex"), "\\iffalse x\\else \\def\\b{1}\n").unwrap();
+    let source = format!(
+        "{PRELUDE}\\input yes \\def\\one{{1}}\\else \\def\\skipped{{1}}\\fi \\def\\two{{1}}\n\
+         \\input no \\def\\three{{1}}\\fi \\def\\four{{1}}\n\
+         \\input yes \\ifnum\\currentiflevel=2 \\def\\level{{1}}\\fi\\fi\n"
+    );
+    let analysis = analyze_files(&source, &dir.join("main.tex"));
+    assert_eq!(
+        state(&analysis, &["a", "one", "skipped", "two", "b", "three", "four", "level"]),
+        "a=1 one=1 skipped=0 two=1 b=1 three=1 four=1 level=1"
+    );
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(!codes.contains(&"unbalanced-conditional") && !codes.contains(&"extra-or"), "{codes:?}");
+}
+
 #[test]
 fn a_file_opened_on_the_same_line_takes_the_flag_over() {
     if !installed() {

@@ -472,9 +472,9 @@ pub struct Text {
     /// The `pars` ends that only some path made: there the paragraph may go on.
     pub open: Vec<u32>,
     /// For a character set under an undecided conditional: its index, the
-    /// outermost conditional's node and the arm taken. One both arms set
+    /// outermost conditional's node and the number of the arm. One several arms set
     /// is listed once per arm.
-    pub arms: Vec<(u32, crate::engine::env::NodeId, bool)>,
+    pub arms: Vec<(u32, crate::engine::env::NodeId, u32)>,
     /// Characters a loop set again, so any number of times, ascending.
     pub repeats: Vec<u32>,
     /// For a character that stands for a number `\the` spelled whose value is

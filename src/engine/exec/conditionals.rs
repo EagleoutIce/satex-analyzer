@@ -819,6 +819,17 @@ impl Machine<'_> {
         self.enter_arm(holds, by, span, base, kind, Some(on));
     }
 
+    /// The path took arm `arm` of the undecided conditional `on`: what it does until the `\fi` depends on that where
+    /// there is an arm to `open`, and what parted it from the other paths is known either way.
+    fn enter_dep(&mut self, on: Option<crate::engine::env::NodeId>, arm: u32, open: bool) {
+        let Some(on) = on else { return };
+        let dep = ControlDep { on, arm };
+        if open {
+            crate::push_shared(&mut self.cds, dep);
+        }
+        self.parted_by.get_or_insert(dep);
+    }
+
     /// Enter the arm a condition selected (tex.web § 498). `base` is the
     /// stack depth when the test began (tex.web § 500).
     pub fn enter_arm(
@@ -834,11 +845,7 @@ impl Machine<'_> {
         let dep = on.is_some();
         self.scratch.decided += u64::from(!dep);
         let open = |m: &mut Self, limit: CondLimit, at: usize| {
-            if let Some(on) = on {
-                let dep = ControlDep { on, taken: holds };
-                Rc::make_mut(&mut m.cds).push(dep);
-                m.parted_by.get_or_insert(dep);
-            }
+            m.enter_dep(on, u32::from(!holds), true);
             let site = CondSite(m.stood_at(span));
             Rc::make_mut(&mut m.conds).insert(at, CondFrame { limit, dep, at: span, kind, many: false, site });
         };
@@ -871,9 +878,7 @@ impl Machine<'_> {
                 self.note_conditional(by, span, Some(None));
                 // No arm to open, yet the path parted here all the same:
                 // text it sets is this arm's, as the other's is that one's.
-                if let Some(on) = on {
-                    self.parted_by.get_or_insert(ControlDep { on, taken: false });
-                }
+                self.enter_dep(on, 1, false);
                 if let Some((_, mark)) = found {
                     self.note_cond_mark(span, mark, true);
                 }
@@ -1030,7 +1035,7 @@ impl Machine<'_> {
     /// every text a token of it stands for: a one-of token with a member
     /// that closes a conditional (`\fi` read with a rest that may be empty)
     /// is no data to read past.
-    pub(super) fn balanced(&self, text: &[Token]) -> bool {
+    pub(crate) fn balanced(&self, text: &[Token]) -> bool {
         use crate::analysis::machine::explore::Nested;
         let (mut conds, mut braces) = (crate::analysis::machine::CondDepth::default(), 0i64);
         for &t in text {
@@ -1093,12 +1098,11 @@ impl Machine<'_> {
         for (mark, fi) in marks {
             self.note_cond_mark(span, mark, fi);
         }
+        // No arm: one number past those there are.
+        self.enter_dep(on, arms + u32::from(limit.is_none()), limit.is_some());
         let Some(limit) = limit else { return };
         // tex.web § 509 ends with `change_if_limit(or_code, save_cond_ptr)`:
         // the frame belongs below the ones the test left open.
-        if let Some(on) = on {
-            crate::push_shared(&mut self.cds, ControlDep { on, taken: n == 0 });
-        }
         let (dep, site) = (on.is_some(), CondSite(self.stood_at(span)));
         Rc::make_mut(&mut self.conds).insert(base, CondFrame { limit, dep, at: span, kind, many: false, site });
     }

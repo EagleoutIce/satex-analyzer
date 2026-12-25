@@ -2612,3 +2612,21 @@ fn documents_pdflatex_sets_cleanly_raise_no_error() {
         }
     }
 }
+
+/// Intuition: an undecided `\ifcase` (tex.web § 509) sets the text of one arm, or none. Fault pinned: the texts of all arms
+/// past the first were shown as one, `{A|BC}`, which no run sets.
+#[test]
+fn each_arm_of_an_ifcase_is_a_text_of_its_own() {
+    if !crate::support::installed() {
+        return;
+    }
+    let arms = |tag: &str, case: &str| {
+        let rows = typeset_rows(tag, "", &format!("Case \\ifcase\\pdfuniformdeviate {case}\\fi."));
+        let row = paragraph(&rows, "Case");
+        let cause = row["causes"].as_array().into_iter().flatten().find(|c| c["on"].is_string()).cloned();
+        cause.unwrap_or_else(|| panic!("a cause with its switch: {row}"))["arms"].clone()
+    };
+    assert_eq!(arms("case-else", "3 Ada\\or Bob\\else Cleo"), serde_json::json!(["Ada", "Bob", "Cleo"]));
+    // the number may lie past both arms
+    assert_eq!(arms("case-none", "3 Ada\\or Ada"), serde_json::json!(["Ada", "Ada", ""]));
+}

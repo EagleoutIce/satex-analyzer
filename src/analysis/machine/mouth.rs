@@ -874,11 +874,16 @@ impl<'a> Machine<'a> {
     /// every file boundary: a file returning deeper than it began has lost a `}` or
     /// `\endgroup` to an approximation. Leaving the level open would make a later
     /// unrelated `}` undo definitions made since, so it is dropped without restoring.
-    /// A file ending inside a conditional leaves it open (an incomplete `\if`, § 336);
-    /// its levels go with it, as nothing after it is governed by that unfinished test.
+    /// A file ending inside a conditional leaves it open: a later `\else` or `\fi` is its (§§ 362, 494, 510). Past an
+    /// approximation since the test its `\fi` may be what was lost, so its levels go with the file.
     pub(super) fn balance_conditionals(&mut self, file: FileId, depth: usize) {
         if self.conds.len() <= depth {
             return;
+        }
+        let sure = |(level, c): (usize, &CondFrame)| !c.many && !self.skip_unsure(c.at, level);
+        if file != self.out.main_file && self.conds.iter().enumerate().skip(depth).all(sure) {
+            // No replay of the load opens a conditional.
+            return self.spoil_recording("it ended inside a conditional");
         }
         let open = self.conds.len() - depth;
         let opened = self.conds[depth].at;

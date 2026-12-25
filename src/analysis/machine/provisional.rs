@@ -413,7 +413,7 @@ offset_first!(
     (u32, crate::engine::value::Scaled),
     (u32, Shape),
     (u32, Indent),
-    (u32, crate::engine::env::NodeId, bool),
+    (u32, crate::engine::env::NodeId, u32),
     (u32, bool, u32),
     (u32, Rule, Span, u32),
     (u32, crate::engine::linebreak::Params),

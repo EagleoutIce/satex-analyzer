@@ -331,13 +331,13 @@ impl Packed for Sym {
 }
 
 /// A context: each choice with its arm.
-impl Packed for (VRef, bool) {
+impl Packed for (VRef, u32) {
     fn pack(&self, to: &mut Packer) {
         self.0.pack(to);
         to.num(self.1.into());
     }
-    fn unpack(from: &mut Unpacker) -> Option<(VRef, bool)> {
-        Some((VRef::unpack(from)?, from.num()? != 0))
+    fn unpack(from: &mut Unpacker) -> Option<(VRef, u32)> {
+        Some((VRef::unpack(from)?, u32::try_from(from.num()?).ok()?))
     }
 }
 
@@ -467,7 +467,7 @@ struct CachedVertex {
     /// The call the load is read on behalf of (where the segment is replayed).
     reader: bool,
     span: Span,
-    cds: Vec<(VRef, bool)>,
+    cds: Vec<(VRef, u32)>,
     within: Option<VRef>,
 }
 
@@ -516,7 +516,7 @@ struct CachedDefinition {
     global: bool,
     redefines: bool,
     certain: bool,
-    cds: Vec<(VRef, bool)>,
+    cds: Vec<(VRef, u32)>,
     /// [`Definition::context`], [`Definition::via`], [`Definition::spelled`] and
     /// [`Definition::stated`]: what a document's own file leaves there.
     context: Vec<Sym>,
@@ -543,7 +543,7 @@ struct CachedFact {
     meaning: (u8, Option<VRef>),
     within: Option<Sym>,
     arguments: Vec<Box<[Token]>>,
-    cds: Vec<(VRef, bool)>,
+    cds: Vec<(VRef, u32)>,
     depth: u16,
 }
 
@@ -4296,9 +4296,9 @@ impl Machine<'_> {
         let within =
             v.within.and_then(|w| self.resolve_vertex(st, ids, reached, before, site, w, depth + 1).first().copied());
         let mut cds = Vec::new();
-        for (on, taken) in &v.cds {
+        for (on, arm) in &v.cds {
             for on in self.resolve_vertex(st, ids, reached, before, site, *on, depth + 1) {
-                cds.push(ControlDep { on, taken: *taken });
+                cds.push(ControlDep { on, arm: *arm });
             }
         }
         let made = self.out.graph.made();
@@ -4326,12 +4326,12 @@ impl Machine<'_> {
         reached: &HashSet<u32>,
         before: &Before,
         site: Span,
-        refs: &[(VRef, bool)],
+        refs: &[(VRef, u32)],
     ) -> Vec<ControlDep> {
         let mut out = Vec::new();
-        for (on, taken) in refs {
+        for (on, arm) in refs {
             for on in self.resolve_vertex(st, ids, reached, before, site, *on, 0) {
-                out.push(ControlDep { on, taken: *taken });
+                out.push(ControlDep { on, arm: *arm });
             }
         }
         out
@@ -5176,7 +5176,7 @@ impl Machine<'_> {
             .collect();
 
         // Facts: convert control deps.
-        let cds = |cds: &[ControlDep]| -> Vec<(VRef, bool)> { cds.iter().map(|cd| (vref(cd.on), cd.taken)).collect() };
+        let cds = |cds: &[ControlDep]| -> Vec<(VRef, u32)> { cds.iter().map(|cd| (vref(cd.on), cd.arm)).collect() };
         let definitions: Vec<CachedDefinition> = rec.log.definitions[m.definitions..]
             .iter()
             .enumerate()

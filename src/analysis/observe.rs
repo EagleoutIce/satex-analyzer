@@ -2523,8 +2523,8 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
         let last = text.at.len() as u32 - 1;
         let tags = text.arms.iter().rev().take_while(|a| a.0 == last);
         let (mut same, mut other) = (false, false);
-        for &(_, on, taken) in tags {
-            same |= first.is_some_and(|cd| (on, taken) == (cd.on, cd.taken));
+        for &(_, on, arm) in tags {
+            same |= first.is_some_and(|cd| (on, arm) == (cd.on, cd.arm));
             other |= first.is_some_and(|cd| on == cd.on);
         }
         if same && text.repeats.last() != Some(&last) {
@@ -2533,7 +2533,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
             && !same
             && let Some(cd) = first
         {
-            text.arms.push((last, cd.on, cd.taken));
+            text.arms.push((last, cd.on, cd.arm));
         }
         return;
     }
@@ -2599,7 +2599,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
         .is_some_and(|last| (last.span.file, last.span.line, last.span.col + 1) == (span.file, span.line, span.col));
     let broken = std::mem::take(&mut m.text_broken) || !side_by_side;
     if let Some(cd) = first.filter(|_| !certain) {
-        text.arms.push((text.at.len() as u32, cd.on, cd.taken));
+        text.arms.push((text.at.len() as u32, cd.on, cd.arm));
     }
     let apart = std::mem::take(&mut m.text_apart);
     text.chars.push(c);

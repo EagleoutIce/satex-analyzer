@@ -76,19 +76,28 @@ impl std::ops::BitOrAssign for EdgeKind {
     }
 }
 
-/// One branch a [`Vertex`] depends on: the vertex `on` that decided it, and
-/// whether this path `taken` it. Recorded for each arm of an undecided conditional.
+/// One branch a [`Vertex`] depends on: the vertex `on` that decided it, and the number of the `arm` this path took, from
+/// 0 (tex.web § 509 counts `\or`s; `\else` is the last arm). Recorded for each arm of an undecided conditional.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, serde::Deserialize)]
 pub struct ControlDep {
     pub on: NodeId,
-    pub taken: bool,
+    pub arm: u32,
 }
 
 impl ControlDep {
     /// Whether what stands in the arms `a` and what stands in the arms `b` can be in one run: no conditional they both
     /// depend on took different arms.
     pub fn meet(a: &[Self], b: &[Self]) -> bool {
-        !a.iter().any(|x| b.iter().any(|y| x.on == y.on && x.taken != y.taken))
+        !a.iter().any(|x| b.iter().any(|y| x.on == y.on && x.arm != y.arm))
+    }
+
+    /// The arm as a row names it: `true` the first, `false` the second, as of a two-armed test.
+    pub fn arm_name(&self) -> String {
+        match self.arm {
+            0 => "true".into(),
+            1 => "false".into(),
+            n => format!("arm {n}"),
+        }
     }
 }
 
@@ -429,8 +438,7 @@ impl DependencyGraph {
         }
         let get = |b: NodeId| map.get(b.index()).copied().filter(|&a| a != u32::MAX).map(NodeId);
         let vertex = |v: &Vertex| {
-            let cds =
-                v.cds.iter().map(|d| Some(ControlDep { on: get(d.on)?, taken: d.taken })).collect::<Option<_>>()?;
+            let cds = v.cds.iter().map(|d| Some(ControlDep { on: get(d.on)?, ..*d })).collect::<Option<_>>()?;
             let within = match v.within {
                 Some(w) => Some(get(w)?),
                 None => None,
@@ -583,7 +591,7 @@ impl DependencyGraph {
         let mut g = Self { cap: self.cap, vertices_only: self.vertices_only, ..Default::default() };
         for &(_, i) in &order {
             let v = &self.vertices[i];
-            let cds = v.cds.iter().filter_map(|d| Some(ControlDep { on: get(d.on)?, taken: d.taken })).collect();
+            let cds = v.cds.iter().filter_map(|d| Some(ControlDep { on: get(d.on)?, ..*d })).collect();
             let v = Vertex { cds, within: v.within.and_then(get), ..v.clone() };
             g.sites.insert_mut((v.span, v.name, v.tag), NodeId::at(g.vertices.len()));
             g.edges.push_vertex();
@@ -893,8 +901,8 @@ impl DependencyGraph {
                 // Past this many, a set: `contains` scans `cds` once per condition of the vertex.
                 const SCANNED: usize = 16;
                 if cds.len() > SCANNED {
-                    let keep: crate::fixed::HashSet<(NodeId, bool)> = cds.iter().map(|c| (c.on, c.taken)).collect();
-                    vertex.cds.retain(|c| keep.contains(&(c.on, c.taken)));
+                    let keep: crate::fixed::HashSet<(NodeId, u32)> = cds.iter().map(|c| (c.on, c.arm)).collect();
+                    vertex.cds.retain(|c| keep.contains(&(c.on, c.arm)));
                 } else {
                     vertex.cds.retain(|c| cds.contains(c));
                 }
@@ -1315,7 +1323,8 @@ impl DependencyGraph {
             for cd in &v.cds {
                 s.push_str(&format!(
                     "  n{i} -> n{} [style=dashed, color=\"#ff7f0e\", label=\"cd:{}\"];\n", // not prose
-                    cd.on, cd.taken
+                    cd.on,
+                    cd.arm_name()
                 ));
             }
         }

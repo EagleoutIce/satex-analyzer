@@ -73,7 +73,7 @@ fn name(cx: &Cx, hit: &Hit) -> Option<Sym> {
 }
 
 fn same_path(a: &[ControlDep], b: &[ControlDep]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.on == y.on && x.taken == y.taken)
+    a == b
 }
 
 /// The earlier definition of another name that the alias `d` copies.
@@ -223,8 +223,13 @@ fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
         .iter()
         .filter_map(|cd| {
             let v = a.graph.vertex(cd.on)?;
-            let arm = if cd.taken { "true" } else { "false" };
-            Some(format!("{} {arm} at {}:{}", a.interner.cs(v.name), a.short_name(v.span.file), v.span.line))
+            Some(format!(
+                "{} {} at {}:{}",
+                a.interner.cs(v.name),
+                cd.arm_name(),
+                a.short_name(v.span.file),
+                v.span.line
+            ))
         })
         .collect();
     if !when.is_empty() {

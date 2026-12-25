@@ -194,14 +194,14 @@ fn add_glue(a: Glue, b: Glue) -> Glue {
             x.order = 0;
         }
         if x.order == y.order {
-            x.amount = i64::from((x.amount as i32).wrapping_add(y.amount as i32));
+            x.amount = value::wrap(x.amount + y.amount);
         } else if x.order < y.order && y.amount != 0 {
             x = y;
         }
         x
     };
     Glue {
-        width: i64::from((a.width as i32).wrapping_add(b.width as i32)),
+        width: value::wrap(a.width + b.width),
         stretch: combine(a.stretch, b.stretch),
         shrink: combine(a.shrink, b.shrink),
     }

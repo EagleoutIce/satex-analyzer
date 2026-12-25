@@ -3,7 +3,7 @@
 
 use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
-use crate::engine::builtins::CodeTable;
+use crate::engine::builtins::{CodeTable, Cond, Primitive};
 use crate::engine::tex::{Catcode, Meaning, RegKind, Tok, Token};
 use crate::engine::value::{Num, Value};
 use std::collections::HashMap;
@@ -188,9 +188,18 @@ impl Machine<'_> {
                 word.fill(None);
             }
             let first = marks.len();
-            for taken in [true, false].into_iter().take(1 + usize::from(one.is_some())) {
+            // Both arms of a test, and of an `\ifcase` each that sets a letter here and one that sets none (tex.web § 509).
+            let mut by: Vec<u32> = (0..word.len()).flat_map(of).map(|a| a.2).chain([0]).collect();
+            if let Some(on) = one {
+                let name = self.out.graph.vertex(on).map(|v| v.name);
+                let case = name.is_some_and(|n| self.env.meaning(n).prim() == Some(Primitive::If(Cond::Case)));
+                by.push(if case { u32::MAX } else { 1 });
+            }
+            by.sort_unstable();
+            by.dedup();
+            for arm in by {
                 let kept: Vec<usize> = (0..word.len())
-                    .filter(|&j| word[j].is_none() || of(j).next().is_none() || of(j).any(|a| a.2 == taken))
+                    .filter(|&j| word[j].is_none() || of(j).next().is_none() || of(j).any(|a| a.2 == arm))
                     .collect();
                 let word: Vec<Option<u32>> = kept.iter().map(|&j| word[j]).collect();
                 marks.extend(points(tables.as_ref(), &word, (left, right)).map(|k| (from + start + kept[k]) as u32));
@@ -222,7 +231,7 @@ impl Machine<'_> {
 
     /// The language's patterns and exceptions, `None` if unknown.
     pub(crate) fn hyph_tables(&mut self, language: Language) -> Option<HyphTables> {
-        let lang = Some(i64::from(language.0[0])).filter(|_| !self.engine_value_set("hyph.lost"))?;
+        let lang = (!self.engine_value_set("hyph.lost")).then_some(i64::from(language.0[0]))?;
         Some((self.parsed_patterns(lang)?, self.exceptions(lang)?))
     }
 

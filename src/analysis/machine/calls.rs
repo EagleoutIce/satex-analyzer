@@ -287,7 +287,7 @@ pub(crate) struct SiteAgain {
     meaning: Option<crate::analysis::facts::MeaningKind>,
     within: Option<VertexKey>,
     held: Option<Sym>,
-    cds: Vec<(VertexKey, bool)>,
+    cds: Vec<(VertexKey, u32)>,
     depth: usize,
     mode: crate::engine::mode::Modes,
     package: Option<Sym>,
@@ -3113,7 +3113,7 @@ impl Machine<'_> {
                 None => return None,
             };
             let inner = v.cds.strip_prefix(&cds[..])?;
-            let inner = inner.iter().map(|c| Some((key(graph, c.on)?, c.taken))).collect::<Option<Vec<_>>>()?;
+            let inner = inner.iter().map(|c| Some((key(graph, c.on)?, c.arm))).collect::<Option<Vec<_>>>()?;
             if !e.arguments.is_empty()
                 || (v.span, v.name) != (e.span, e.name)
                 || !rec.args.iter().flatten().any(|t| t.span == e.span)
@@ -3163,7 +3163,7 @@ impl Machine<'_> {
             let inner: Option<Vec<_>> = s
                 .cds
                 .iter()
-                .map(|(k, taken)| find(self, k).map(|on| crate::analysis::graph::ControlDep { on, taken: *taken }))
+                .map(|(k, arm)| find(self, k).map(|on| crate::analysis::graph::ControlDep { on, arm: *arm }))
                 .collect();
             // Checked by `site_ready` before the replay began.
             let (Some(within), Some(inner)) = (within, inner) else { continue };

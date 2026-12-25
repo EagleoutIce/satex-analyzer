@@ -391,17 +391,63 @@ impl<'a> Machine<'a> {
         found
     }
 
-    /// [`Machine::cond_prim`] of a token being skipped, a path per kind where a join left it several.
+    /// [`Machine::cond_prim`] of a token being skipped, a path per kind where a join left it several. Where nothing known
+    /// bounds its kind it is taken for no conditional, and the run says so ([`Machine::kind_open`]).
     #[inline]
     fn skipped_prim(&mut self, t: Token) -> Option<Primitive> {
-        let prim = self.cond_prim(t);
-        if CondDepth::role(prim) != 0
-            && let Some(sym) = self.name_of(t)
-            && self.part_kind(sym, t.span, crate::engine::env::skip_role)
-        {
-            return self.cond_prim(t);
+        let sym = self.name_of(t)?;
+        let prim = self.env.skip_prim(sym);
+        if CondDepth::role(prim) != 0 {
+            if self.part_kind(sym, t.span, crate::engine::env::skip_role) {
+                return self.env.skip_prim(sym);
+            }
+        } else if prim.is_none() && self.kind_open(t, sym) {
+            self.assume_no_conditional(sym, t.span);
         }
         prim
+    }
+
+    /// Whether `t`, by the name `sym`, may be a conditional, `\else`, `\or` or `\fi` (tex.web § 494) or, as unknown text,
+    /// hold one unbalanced, though no meaning known of it is one.
+    pub(super) fn kind_open(&self, t: Token, sym: Sym) -> bool {
+        let role = |m: &Meaning| crate::engine::env::skip_role(m) != 0;
+        if self.out.interner.own(sym) && self.is_unknown_marker(sym) {
+            return match self.one_of_nested(t) {
+                super::explore::Nested::Open(inner) => inner.texts.iter().any(|text| !self.balanced(text)),
+                super::explore::Nested::Again => false,
+                super::explore::Nested::Deep => true,
+                // A name built from unknown text may have a known meaning.
+                super::explore::Nested::No if self.is_unknown_name(sym) && self.env.peek(sym.0).is_some() => {
+                    self.env.peek(sym.0).is_some_and(|b| b.may.is_none() && matches!(b.meaning, Meaning::Unknown))
+                }
+                super::explore::Nested::No => {
+                    let open = |&s: &Sym| self.env.peek(s.0).is_some_and(|b| role(&b.meaning) || b.may.is_some());
+                    self.token_class(t, false).cs.is_none_or(|cs| cs.iter().any(open))
+                }
+            };
+        }
+        match self.env.peek(sym.0) {
+            Some(b) => b.may.is_none() && matches!(b.meaning, Meaning::Unknown),
+            // A name an unknown one may have been when it was defined.
+            None if self.wild.is_empty() => false,
+            None => {
+                let family = self.wild.meanings(self.out.interner.name(sym), self.env.sets.meanings);
+                family.is_none_or(|ms| ms.iter().any(role))
+            }
+        }
+    }
+
+    /// Skipped text holds a name of any meaning, or unknown text: one row per name, as every later skip rests on the same.
+    #[cold]
+    fn assume_no_conditional(&mut self, sym: Sym, span: Span) {
+        self.approximated = true;
+        let what = match self.is_unknown_marker(sym) {
+            true => "unknown text".to_string(),
+            false => self.out.interner.cs(sym).to_string(),
+        };
+        let message =
+            format!("{what} may hold a conditional, `\\else`, `\\or` or `\\fi`, and is skipped as if it held none");
+        self.note_gap_with("unknown-kind", sym, span, Severity::Assumption, message);
     }
 
     /// What skipped text sees of `t` (tex.web § 494): only what names a meaning, by [`Env::skip_prim`].

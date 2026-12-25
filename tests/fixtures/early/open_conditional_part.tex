@@ -1,1 +1,2 @@
-\ifnum\pdfuniformdeviate 2=0 a
+\def\empty{}\def\start#1{#1\start\empty}\def\stop#1\stoppoint{}
+\ifnum\pdfuniformdeviate 2=0 \start abcdef{\stop x\fi}\stoppoint

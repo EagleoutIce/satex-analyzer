@@ -512,13 +512,13 @@ impl GlueHull {
         }
     }
 
-    /// Every glue of the kind: what an unknown typesetting result is.
+    /// Every glue of the kind: any 32-bit words, as `\advance` checks no component against `\maxdimen` (tex.web § 1239).
     pub fn full() -> GlueHull {
         GlueHull {
-            width: Num::full(true),
-            stretch: Num::full(true),
+            width: Num::full(false),
+            stretch: Num::full(false),
             stretch_order: Num::range(0, i64::from(MAX_FIL_ORDER)),
-            shrink: Num::full(true),
+            shrink: Num::full(false),
             shrink_order: Num::range(0, i64::from(MAX_FIL_ORDER)),
         }
     }
@@ -567,13 +567,14 @@ impl GlueHull {
         GlueHull { width: self.width.neg(), stretch: self.stretch.neg(), shrink: self.shrink.neg(), ..*self }
     }
 
-    /// tex.web § 1239: `self` advanced by `by`. Widths add; of two infinities the higher
+    /// tex.web § 1239: `self` advanced by `by`. Widths add on 32 bits, past `\maxdimen` and wrapping; of two infinities the higher
     /// order stands, unless what is added has none of it; equal orders add. Orders not
     /// known apart give every case.
     pub fn add(&self, by: &GlueHull) -> GlueHull {
-        let sum = |a: Num, b: Num| match (a.lo.checked_add(b.lo), a.hi.checked_add(b.hi)) {
-            (Some(lo), Some(hi)) if -MAX_DIMEN <= lo && hi <= MAX_DIMEN => Num::range(lo, hi),
-            _ => Num::full(true),
+        let sum = |a: Num, b: Num| {
+            let word = (WORD_MIN, WORD_MAX);
+            let sum = Num::lift(&[&a, &b], word, true, |v| Some(wrap(v[0] + v[1])), |v| Some(v[0] + v[1])).0;
+            sum.unwrap_or(Num::full(false))
         };
         let part = |a: Num, ao: Num, b: Num, bo: Num| {
             let (amount, order) = if ao.lo == ao.hi && ao == bo {

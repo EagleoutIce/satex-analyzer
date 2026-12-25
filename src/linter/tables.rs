@@ -226,11 +226,11 @@ fn push_row(table: &mut Table, row: Vec<(String, Pos)>, spans: bool) {
     }
 }
 
-/// Bound the columns a nested or huge `*{n}{…}` expands to, and the recursion.
+/// Most levels of nested `*{n}{…}` read, and most columns they expand to: past either the table is not read.
 const MAX_STAR_DEPTH: usize = 4;
-const MAX_STAR_TIMES: usize = 64;
+const MAX_COLUMNS: usize = 1024;
 
-/// The column types of a specification and whether it has a vertical rule.
+/// The column types of a specification and whether it has a vertical rule. `None`: not read, as what it is cannot be told.
 fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
     let mut chars = spec.chars().peekable();
     let (mut out, mut vertical) = (Vec::new(), false);
@@ -263,11 +263,17 @@ fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
             '@' | '!' | '>' | '<' => {
                 group(&mut chars)?;
             }
-            '*' if depth < MAX_STAR_DEPTH => {
+            '*' => {
+                if depth >= MAX_STAR_DEPTH {
+                    return None;
+                }
                 let times: usize = group(&mut chars)?.trim().parse().ok()?;
                 let (inner, rule) = columns(&group(&mut chars)?, depth + 1)?;
                 vertical |= rule;
-                for _ in 0..times.min(MAX_STAR_TIMES) {
+                if inner.len().saturating_mul(times).saturating_add(out.len()) > MAX_COLUMNS {
+                    return None;
+                }
+                for _ in 0..times {
                     out.extend(inner.iter().cloned());
                 }
             }
@@ -459,5 +465,17 @@ mod tests {
         );
         assert_eq!(kinds("*{3}{c}>{\\bfseries}l"), Some(("c c c l".into(), false)));
         assert_eq!(kinds("lY"), Some(("l Y".into(), false)));
+    }
+
+    /// `*{n}{…}` stands for its columns n times (array.sty `\@xexnoop`), so a count cut short puts the later columns' cells
+    /// past the table. Faults pinned: at most 64 repetitions, and a `*` nested deeper than read was a column type.
+    #[test]
+    fn a_star_repeats_as_often_as_it_says_or_nothing_is_read() {
+        let count = |spec: &str| columns(spec, 0).map(|(kinds, _)| (kinds.len(), kinds.iter().all(|k| k == "r")));
+        let nested = |levels: usize| (0..levels).fold("r".to_string(), |inner, _| format!("*{{2}}{{{inner}}}"));
+        assert_eq!(count("*{70}{r}"), Some((70, true)));
+        assert_eq!(count(&nested(MAX_STAR_DEPTH)), Some((1 << MAX_STAR_DEPTH, true)));
+        assert_eq!(count(&nested(MAX_STAR_DEPTH + 1)), None);
+        assert_eq!(count(&format!("*{{{}}}{{r}}", MAX_COLUMNS + 1)), None);
     }
 }

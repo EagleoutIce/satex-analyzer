@@ -1263,6 +1263,12 @@ fn set_primitive_aliases(env: &mut Env, interner: &mut Interner, engine: crate::
 /// progress.
 pub(crate) type LoopId = (Span, Sym, u64);
 
+/// The one maker of a [`LoopId`]. `source_progress` counts the lines `\read` took too: a loop over a data file gets on
+/// with each. Every count kept per loop is asked under the key it was counted under.
+pub(crate) fn loop_id(at: Span, by: Sym, source_progress: u64) -> LoopId {
+    (at, by, source_progress)
+}
+
 /// The loop entry a path descends from (its assignment stamp) and how many passes the path
 /// itself made. A sibling that only arrives at the same head made none.
 pub(crate) type PassOf = (u64, u32);
@@ -4803,27 +4809,26 @@ impl Pattern {
     }
 }
 
-/// The meanings of both; any past [`Wild::MEANINGS`].
-fn join_may(a: Option<&[Meaning]>, b: Option<&[Meaning]>) -> Option<Rc<[Meaning]>> {
+/// The meanings of both; any past `limit` of them.
+fn join_may(a: Option<&[Meaning]>, b: Option<&[Meaning]>, limit: usize) -> Option<Rc<[Meaning]>> {
     let mut all = a?.to_vec();
     for m in b? {
         if !all.contains(m) {
             all.push(m.clone());
         }
     }
-    (all.len() <= Wild::MEANINGS).then(|| all.into())
+    (all.len() <= limit).then(|| all.into())
 }
 
 /// The meanings any of `patterns` may give; `None`: any.
-fn joined_may<'a>(mut patterns: impl Iterator<Item = &'a Pattern>) -> Option<Vec<Meaning>> {
-    patterns.try_fold(Vec::new(), |all, p| Some(join_may(Some(&all), p.may())?.to_vec()))
+fn joined_may<'a>(mut patterns: impl Iterator<Item = &'a Pattern>, limit: usize) -> Option<Vec<Meaning>> {
+    patterns.try_fold(Vec::new(), |all, p| Some(join_may(Some(&all), p.may(), limit)?.to_vec()))
 }
 
+/// `limit` is `limits.meaning_set`: a family with more meanings may have any.
 impl Wild {
     /// Beyond this many patterns they are merged into what they share.
     const MAX: usize = 1024;
-    /// Beyond this many meanings a pattern may have any.
-    const MEANINGS: usize = 8;
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -4832,7 +4837,7 @@ impl Wild {
     /// Names beginning with `prefix` and ending with `suffix` may be defined, with digits alone
     /// between where `digits`. `meaning` is what one may have besides the `\relax` a `\csname`
     /// gives (`Meaning::Unknown`: any), `None` where only that.
-    pub(crate) fn add(&mut self, prefix: String, suffix: String, digits: bool, meaning: Option<Meaning>) {
+    pub(crate) fn add(&mut self, prefix: String, suffix: String, digits: bool, meaning: Option<Meaning>, limit: usize) {
         // A name of wholly unknown text is assumed fresh (`unknown-name-defines-fresh`).
         if prefix.is_empty() && suffix.is_empty() && !digits {
             return;
@@ -4842,16 +4847,19 @@ impl Wild {
             Some(Meaning::Unknown) => None,
             Some(m) => Some(Rc::from([m])),
         };
-        self.put(Pattern { prefix, suffix, digits, real: meanings.as_ref().is_none_or(|m| !m.is_empty()), meanings });
+        self.put(
+            Pattern { prefix, suffix, digits, real: meanings.as_ref().is_none_or(|m| !m.is_empty()), meanings },
+            limit,
+        );
     }
 
-    fn put(&mut self, new: Pattern) {
+    fn put(&mut self, new: Pattern, limit: usize) {
         // The same names: their meanings join.
         if let Some(old) = Rc::make_mut(&mut self.0)
             .iter_mut()
             .find(|p| (&p.prefix, &p.suffix, p.digits) == (&new.prefix, &new.suffix, new.digits))
         {
-            old.meanings = join_may(old.may(), new.may());
+            old.meanings = join_may(old.may(), new.may(), limit);
             old.real = old.meanings.as_ref().is_none_or(|m| !m.is_empty());
             return;
         }
@@ -4878,7 +4886,7 @@ impl Wild {
                     .sum();
                 all.suffix = s[s.len() - keep..].to_string();
                 all.digits &= q.digits;
-                all.meanings = join_may(all.may(), q.may());
+                all.meanings = join_may(all.may(), q.may(), limit);
                 all.real |= q.real;
             }
             self.0 = Rc::new(vec![all]);
@@ -4897,9 +4905,9 @@ impl Wild {
         })
     }
 
-    pub(crate) fn union(&mut self, other: &Wild) {
+    pub(crate) fn union(&mut self, other: &Wild, limit: usize) {
         for p in other.0.iter() {
-            self.put(p.clone());
+            self.put(p.clone(), limit);
         }
     }
 
@@ -4929,18 +4937,21 @@ impl Wild {
     }
 
     /// The meanings `name` may have besides `\relax`; `None`: any.
-    pub(crate) fn meanings(&self, name: &str) -> Option<Vec<Meaning>> {
-        joined_may(self.0.iter().filter(|p| p.fits(name)))
+    pub(crate) fn meanings(&self, name: &str, limit: usize) -> Option<Vec<Meaning>> {
+        joined_may(self.0.iter().filter(|p| p.fits(name)), limit)
     }
 
     /// The meanings besides `\relax` some name of `prefix`, any text and `suffix` may have;
     /// `None`: any. The unknown parts may be any length, so two patterns share a name when
     /// their prefixes and suffixes agree as far as both go.
-    pub(crate) fn overlap_meanings(&self, prefix: &str, suffix: &str) -> Option<Vec<Meaning>> {
-        joined_may(self.0.iter().filter(|p| {
-            (p.prefix.starts_with(prefix) || prefix.starts_with(p.prefix.as_str()))
-                && (p.suffix.ends_with(suffix) || suffix.ends_with(p.suffix.as_str()))
-        }))
+    pub(crate) fn overlap_meanings(&self, prefix: &str, suffix: &str, limit: usize) -> Option<Vec<Meaning>> {
+        joined_may(
+            self.0.iter().filter(|p| {
+                (p.prefix.starts_with(prefix) || prefix.starts_with(p.prefix.as_str()))
+                    && (p.suffix.ends_with(suffix) || suffix.ends_with(p.suffix.as_str()))
+            }),
+            limit,
+        )
     }
 }
 
@@ -5793,7 +5804,7 @@ impl Machine<'_> {
             may.push(meaning.clone());
         }
         b.meaning = Meaning::Unknown;
-        b.may = (may.len() <= Wild::MEANINGS && !may.contains(&Meaning::Unknown)).then(|| may.into());
+        b.may = (may.len() <= self.env.sets.meanings && !may.contains(&Meaning::Unknown)).then(|| may.into());
         b.certain = false;
         self.env.set(sym, b, global);
     }
@@ -5922,7 +5933,7 @@ impl Machine<'_> {
         // Each undefined name it may spell may now be `\relax` (tex.web § 372).
         // A wholly unknown name is a fresh one, as for `\def` (unknown-name-defines-fresh).
         if !(prefix.is_empty() && suffix.is_empty()) {
-            self.wild.add(prefix.to_string(), suffix.to_string(), digits, None);
+            self.wild.add(prefix.to_string(), suffix.to_string(), digits, None, self.env.sets.meanings);
         }
         // tex.web § 372: `\relax` where the name is undefined, else a meaning
         // a name it may spell holds; a family too wide to list is any.
@@ -5954,7 +5965,7 @@ impl Machine<'_> {
         class: TextClass,
         num: Option<crate::engine::value::Num>,
     ) -> Option<Vec<Meaning>> {
-        let mut all = self.wild.overlap_meanings(prefix, suffix)?;
+        let mut all = self.wild.overlap_meanings(prefix, suffix, self.env.sets.meanings)?;
         for s in self.bound_names(prefix, suffix) {
             // More than a name may hold: any, whatever the rest of the family means.
             if all.len() >= usize::from(self.limits.meaning_set) {
@@ -6001,7 +6012,7 @@ fn delimiter_prefix(delimiter: &[Tok]) -> &[Tok] {
 
 /// Conditional nesting of text passed over unexpanded (tex.web § 494). A name of unknown
 /// meaning counts as no conditional: unknown text is assumed balanced, as a cut assumes closed
-/// what it opened (`unbalanced-path`). A caller that counts `\or`s at its own level cannot
+/// what it opened (`unbalanced-path`). A skip says so (`unknown-kind`). A caller that counts `\or`s at its own level cannot
 /// rule one out there, and gives up (`case_arms`).
 #[derive(Default)]
 pub(crate) struct CondDepth(pub usize);
@@ -7605,14 +7616,31 @@ mod wild_tests {
     /// anything, and its state no longer equalled the last run's.
     #[test]
     fn a_run_state_keeps_a_patterns_meanings() {
+        const LIMIT: usize = 8;
         let mut wild = Wild::default();
-        wild.add("a@".into(), String::new(), false, Some(Meaning::Char('x', Catcode::Letter)));
+        wild.add("a@".into(), String::new(), false, Some(Meaning::Char('x', Catcode::Letter)), LIMIT);
         let bytes = shared::with_states(|| postcard::to_allocvec(&wild)).expect("encodes");
         let state: Wild = shared::with_states(|| postcard::from_bytes(&bytes)).expect("decodes");
         assert_eq!(state, wild);
-        assert_eq!(state.meanings("a@b"), Some(vec![Meaning::Char('x', Catcode::Letter)]));
+        assert_eq!(state.meanings("a@b", LIMIT), Some(vec![Meaning::Char('x', Catcode::Letter)]));
         let cached: Wild = postcard::from_bytes(&postcard::to_allocvec(&wild).expect("encodes")).expect("decodes");
-        assert_eq!(cached.meanings("a@b"), None, "a cache keeps no meanings");
+        assert_eq!(cached.meanings("a@b", LIMIT), None, "a cache keeps no meanings");
+    }
+
+    /// A family's meanings end at `limits.meaning_set`, as a name's do: one past it, any.
+    /// Fault pinned: a limit of its own, 8, whatever the setting said.
+    #[test]
+    fn a_family_holds_as_many_meanings_as_the_limit_says() {
+        const LIMIT: usize = 12;
+        let meanings: Vec<Meaning> = ('a'..).take(LIMIT + 1).map(|c| Meaning::Char(c, Catcode::Letter)).collect();
+        let mut wild = Wild::default();
+        let mut add = |m: &Meaning| {
+            wild.add("a@".into(), String::new(), false, Some(m.clone()), LIMIT);
+            wild.meanings("a@b", LIMIT)
+        };
+        let last = meanings[..LIMIT].iter().map(&mut add).last().flatten();
+        assert_eq!(last.as_deref(), Some(&meanings[..LIMIT]));
+        assert_eq!(add(&meanings[LIMIT]), None);
     }
 }
 
