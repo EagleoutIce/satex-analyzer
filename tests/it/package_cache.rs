@@ -897,6 +897,23 @@ fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     same_facts(&run_cold(&dir, &other), &warm);
 }
 
+/// Intuition: a catcode a package changes is reported where the document stands, another line in another document.
+/// Bug: a served package reported the line of the document that stored it.
+#[test]
+fn a_served_package_changes_letters_where_this_document_stands() {
+    let dir = project("letters-stand");
+    let package = "\\ProvidesPackage{passer}\n\\ExplSyntaxOn\n\\ExplSyntaxOff\n";
+    std::fs::write(dir.join("passer.sty"), package).expect("passer.sty");
+    let document = |before: &str| {
+        format!("\\documentclass{{article}}\n{before}\\usepackage{{passer}}\n\\begin{{document}}x\\end{{document}}\n")
+    };
+    run(&dir, &document(""));
+    let moved = document("\n\n");
+    let (warm, cold) = (run(&dir, &moved), run_cold(&dir, &moved));
+    assert_eq!(served(&warm, "passer"), Some(true), "{:?}", warm.package_caches);
+    assert_eq!(warm.facts.letters, cold.facts.letters);
+}
+
 /// Intuition: what a document did before a package is part of the package's key only as far as the
 /// package looks at it. Files the run writes, writes that wait for the shipout, the conditional the
 /// load stands in, the last item of the page and a parameter set before it assigns it are passed by:
