@@ -2653,10 +2653,15 @@ pub(crate) struct Scratch {
     #[serde(skip)]
     pub(crate) box_stage: Option<Box<crate::engine::mode::BoxStage>>,
     /// The lines the last paragraph broke into, whole (height, depth, natural width, broken at a
-    /// discretionary), for its recorded vertical list ([`Machine::line_record`]).
+    /// discretionary, the item it ends at), for its recorded vertical list ([`Machine::line_record`]).
     #[serde(skip)]
-    pub(crate) lines:
-        Vec<(crate::engine::value::Scaled, crate::engine::value::Scaled, Option<crate::engine::value::Scaled>, bool)>,
+    pub(crate) lines: Vec<(
+        crate::engine::value::Scaled,
+        crate::engine::value::Scaled,
+        Option<crate::engine::value::Scaled>,
+        bool,
+        usize,
+    )>,
     /// `\mathsurround` as the inline formula now closed ends, and whether a penalty in it may make a break pay: read
     /// before its group is undone (tex.web § 1196).
     #[serde(skip)]

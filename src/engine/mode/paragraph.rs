@@ -181,6 +181,18 @@ impl Machine<'_> {
         // The vertical list's record goes on below `\parskip` (§ 1091).
         let mut vlist = outer.para.items;
         match (below, parskip) {
+            // § 1000: an empty page keeps none of the glue, kerns and penalties it was given.
+            _ if top.is_some() => {
+                let kept = vlist.map(|id| self.kp_list(id)).map(|list| {
+                    use crate::engine::linebreak::Kp;
+                    list.into_iter().filter(|k| !matches!(k, Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_)))
+                });
+                vlist = kept.and_then(|kept| {
+                    let mut items = Some(0);
+                    kept.for_each(|k| self.kp_push(&mut items, k));
+                    items
+                });
+            }
             (Last::Empty, _) => {}
             (Last::Glue(..), Some(g)) => self.kp_push(&mut vlist, crate::engine::linebreak::Kp::glue(g)),
             _ => vlist = None,
@@ -233,7 +245,7 @@ impl Machine<'_> {
                 items: Some(0),
                 fit: 2,
                 top,
-                vlist: vlist.filter(|_| top.is_none()),
+                vlist,
                 language,
                 ..Para::default()
             },
@@ -544,7 +556,7 @@ impl Machine<'_> {
         if let Some((lines, _)) = broken.as_ref().filter(|_| last && n.para.lines == (0, 0)) {
             let line = |b: &crate::engine::linebreak::Broken| {
                 let sum = self.overfull_rule(Some(b.excess)).known().map(|rule| b.natural + rule);
-                (b.height, b.depth, sum, b.disc)
+                (b.height, b.depth, sum, b.disc, b.at)
             };
             self.scratch.lines = lines.iter().map(line).collect();
         }
@@ -956,7 +968,7 @@ impl Machine<'_> {
         }
         // tex.web § 1096: a null paragraph makes no line; else the last
         // line is set (§ 816) and the lines go onto the vertical list (§ 890).
-        let before = n;
+        let mut before = n;
         if n.tail[0] != Last::Empty {
             self.set_line(&mut n, true);
             let lines = self.line_shrinks(&before, &n);
@@ -1037,9 +1049,10 @@ impl Machine<'_> {
         // A paragraph of one character alone on an empty internal vertical
         // list makes it one line, packed to the line width with no indent.
         let mut after = after;
+        let moved = before.para.moved.is_some();
         if only && to == Modes::INTERNAL_VERTICAL {
             self.lone_line(&before, &n, &mut after);
-            after.para.items = self.line_record(&before, &n);
+            after.para.items = self.line_record(&before, &n).filter(|_| n.forced.is_empty() && !moved);
             // A break that came last is an adjust's behind the last line; every other has a line after it.
             after.forced = n.forced;
             let boxed = n.forced.end_boxed();
@@ -1059,7 +1072,80 @@ impl Machine<'_> {
         // vertical list, so its forced breaks (a float's) reach the page
         // builder there: read as the commands that put them.
         if self.mode == Modes::VERTICAL && !n.forced.is_empty() {
-            self.replay_forced(&n.forced, true);
+            let kept = before.para.vlist.replace(0);
+            let list = self.line_record(&before, &n).filter(|_| only);
+            before.para.vlist = kept;
+            if !list.is_some_and(|list| self.lines_onto_page(&before, list)) {
+                self.replay_forced(&n.forced, true);
+            }
+        }
+    }
+
+    /// tex.web §§ 889, 1005: the lines and adjusts `list` of the paragraph `before` go onto the page one by one: those up
+    /// to the first forced break are on the page it ends, the rest waits for the output routine's end (§ 1026).
+    /// `false` where their sizes are not the paragraph's.
+    fn lines_onto_page(&mut self, before: &Natural, list: u32) -> bool {
+        use crate::engine::linebreak::{Kp, vpack};
+        let items = self.kp_list(list);
+        let size = |items: &[Kp]| vpack(items, crate::engine::value::MAX_DIMEN);
+        let Some((at, p)) = items.iter().enumerate().find_map(|(i, k)| match *k {
+            Kp::Penalty(p @ ..=EJECT_PENALTY) => Some((i, p)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        // The adjusts' sizes are in the paragraph's length already.
+        let adjusts =
+            self.kp_list(before.para.items.expect("a recorded paragraph")).into_iter().fold(0, |sum, k| match k {
+                Kp::Moved(Some(list)) => {
+                    let [_, x, d] = size(&self.kp_list(list));
+                    sum + x + d.max(0)
+                }
+                _ => sum,
+            });
+        let Some(mut n) = *self.natural else { return false };
+        let [_, x, d] = size(&items[..at]);
+        // § 1001: `\topskip` glue above the page's first box.
+        let first = items.iter().find_map(|k| if let Kp::Box { h, .. } = *k { Some(h) } else { None });
+        let top = match (before.para.top, first) {
+            (Some(top), Some(h)) => top.reduced_by(Dim::exact(h)).at_least_zero(),
+            _ => Dim::exact(0),
+        };
+        n.along = before.para.along.reduced_by(Dim::exact(adjusts)).extended_by(top).extended_by(Dim::exact(x));
+        n.depth = Dim::exact(d);
+        let mut base = Natural { along: n.along.reduced_by(Dim::exact(x)), depth: Dim::exact(0), ..n };
+        (base.tail, base.undo) = ([Last::UNKNOWN; TAIL], [None; TAIL]);
+        base.tail[0] = before.para.below;
+        (n.tail, n.below) = ([Last::UNKNOWN; TAIL], None);
+        n.unpacked(&base, &items[..at]);
+        // The break takes the page's record with these lines at once.
+        n.para.items = before.para.vlist;
+        items[..at].iter().for_each(|k| self.kp_push(&mut n.para.items, *k));
+        (*self.main_tail, *self.main_depth) = (n.tail[0], n.depth);
+        *self.natural = Some(n);
+        let rest = self.vlist(items[at + 1..].to_vec());
+        self.set_list_slot("par.back", Some(rest));
+        let span = self.position_span();
+        let mut text = self.own_penalty(p, span);
+        text.push(self.own_command("\u{2}adjust list", Primitive::Mode(ModeCmd::Vertical(Material::Waiting)), span));
+        self.push_tokens(text.into());
+        true
+    }
+
+    /// The adjust just put on the paragraph's list holds `list`, where that is recorded with its size (§ 889).
+    pub(super) fn record_adjust(&mut self, list: Option<Natural>) {
+        use crate::engine::linebreak::{Kp, vpack};
+        let Some((list, id)) = list.and_then(|m| Some((m, m.para.items?))) else { return };
+        let [_, x, d] = vpack(&self.kp_list(id), crate::engine::value::MAX_DIMEN);
+        if (list.along, list.depth) != (Dim::exact(x), Dim::exact(d)) {
+            return;
+        }
+        if let Some(mut n) = *self.natural
+            && let Some((Kp::Moved(None), before)) = self.kp_last(n.para.items)
+        {
+            n.para.items = Some(before);
+            self.kp_push(&mut n.para.items, Kp::Moved(Some(id)));
+            *self.natural = Some(n);
         }
     }
 
@@ -1077,29 +1163,36 @@ impl Machine<'_> {
         let hlist = self.kp_list(before.para.items?);
         let [width, reach] = self.line_shape();
         let w = width.known().filter(|_| reach == width)?;
-        if before.prior || before.para.lines != (0, 0) || n.para.lost || !n.forced.is_empty() {
+        if before.prior || before.para.lines != (0, 0) || n.para.lost {
             return None;
         }
-        if hlist.iter().any(|k| k.moves_out()) {
-            return None;
+        // § 889: an adjust's list goes behind its line. An insert's or a mark's place is not followed.
+        let mut adjusts = Vec::new();
+        for (at, k) in hlist.iter().enumerate().filter(|(_, k)| k.moves_out()) {
+            let Kp::Moved(Some(list)) = *k else { return None };
+            adjusts.push((at, list));
         }
+        let mut adjusts = adjusts.into_iter().peekable();
         // the lines the breaker set, else the one line the paragraph's size is
         let lines = match std::mem::take(&mut self.scratch.lines) {
             lines if !lines.is_empty() && n.para.lines == (lines.len() as u32, lines.len() as u32) => lines,
             _ if n.para.lines == (1, 1) => {
                 let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
-                vec![(h, d, None, false)]
+                vec![(h, d, None, false, hlist.len())]
             }
             _ => return None,
         };
         let pens = self.line_penalties(lines.len())?;
         let mut prev = before.above();
-        for (k, &(h, d, line, disc)) in lines.iter().enumerate() {
+        for (k, &(h, d, line, disc, end)) in lines.iter().enumerate() {
             if let Some(pd) = prev {
                 let g = self.interline_spec(pd, Dim::exact(h))?;
                 self.kp_push(&mut items, Kp::glue(g));
             }
             self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig: 0, line });
+            while let Some((_, list)) = adjusts.next_if(|&(at, _)| at <= end || k + 1 == lines.len()) {
+                self.kp_list(list).into_iter().for_each(|k| self.kp_push(&mut items, k));
+            }
             // § 890: the penalty after each line but the last
             if let Some(&pen) = pens.get(k) {
                 let pen = pen + if disc { self.int_parameter("brokenpenalty")? } else { 0 };
@@ -1190,23 +1283,40 @@ impl Machine<'_> {
         self.diagnose(Severity::Imprecision, "page-breaks-cut", span, message.into());
     }
 
+    /// `p` under a `name` no document redefines.
+    fn own_command(&mut self, name: &str, p: Primitive, span: Span) -> Token {
+        let sym = self.intern(name);
+        self.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
+        Token::new(Tok::Cs(sym), span)
+    }
+
+    /// `\penalty⟨p⟩` as a document cannot redefine it.
+    fn own_penalty(&mut self, p: i64, span: Span) -> Vec<Token> {
+        use crate::engine::builtins::Typeset;
+        let penalty = self.own_command("\u{2}adjust penalty", Primitive::Typeset(Typeset::Number), span);
+        let digits =
+            p.to_string().chars().map(|c| (c, Catcode::Other)).chain([(' ', Catcode::Space)]).collect::<Vec<_>>();
+        std::iter::once(penalty).chain(digits.into_iter().map(|(c, cat)| Token::new(Tok::Chr(c, cat), span))).collect()
+    }
+
     /// The forced breaks of material moved onto the page, read again as commands through names no document redefines.
-    /// `sized`: its size is on the page already, so an empty box stands for one, else one of unknown size. One that only
-    /// may be there parts two paths.
+    /// `sized`: its size is on the page already, so an empty box stands for one, else one of unknown size. The first
+    /// break takes that size away: a box behind it is any part of it. One that only may be there parts two paths.
     pub(super) fn replay_forced(&mut self, forced: &Breaks, sized: bool) {
-        use crate::engine::builtins::{ModeCmd, Typeset};
         let span = self.position_span();
-        let own = |m: &mut Self, name: &str, p: Primitive| {
-            let sym = m.intern(name);
-            m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
-            Token::new(Tok::Cs(sym), span)
-        };
+        let own = |m: &mut Self, name: &str, p: Primitive| m.own_command(name, p, span);
         let vertical = |material: Material| Primitive::Mode(ModeCmd::Vertical(material));
-        let penalty = own(self, "\u{2}adjust penalty", Primitive::Typeset(Typeset::Number));
         let unknown = own(self, "\u{2}adjust break", vertical(Material::Break));
-        let chr = |c: char, cat: Catcode| Token::new(Tok::Chr(c, cat), span);
-        let name = if sized { "\u{2}adjust box" } else { "\u{2}rows" };
-        let between = own(self, name, vertical(Material::Rows { boxed: true, sized }));
+        let length = self.page_length().hi.max(0);
+        let most = |of: Scaled| vertical(Material::Rows { boxed: true, most: Some(of) });
+        let (first, behind) = match sized {
+            true => (own(self, "\u{2}adjust box", most(0)), own(self, "\u{2}adjust rest", most(length))),
+            false => {
+                let rows = own(self, "\u{2}rows", vertical(Material::Rows { boxed: true, most: None }));
+                (rows, rows)
+            }
+        };
+        let mut between = first;
         let mut text = Vec::new();
         let mut taken = 0;
         for run in forced.runs() {
@@ -1236,20 +1346,23 @@ impl Machine<'_> {
                 }
                 match p {
                     _ if run.is_box() => {}
-                    Some(p) => {
-                        text.push(penalty);
-                        text.extend(p.to_string().chars().map(|c| chr(c, Catcode::Other)));
-                        text.push(chr(' ', Catcode::Space));
-                    }
+                    Some(p) => text.extend(self.own_penalty(i64::from(p), span)),
                     None => text.push(unknown),
+                }
+                if !run.is_box() {
+                    between = behind;
                 }
             }
             if box_after {
                 text.push(between);
             }
         }
+        // What comes behind the first break is no part of the page it ends.
+        if sized && text.contains(&behind) {
+            self.set_page_length(self.page_length().join(Dim::exact(0)));
+        }
         if !sized {
-            text.push(own(self, "\u{2}marks", vertical(Material::Rows { boxed: false, sized })));
+            text.push(own(self, "\u{2}marks", vertical(Material::Rows { boxed: false, most: None })));
         }
         self.push_tokens(std::rc::Rc::from(text));
     }

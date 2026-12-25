@@ -1115,9 +1115,11 @@ pub enum Material {
     Ghost,
     /// LuaTeX's `\wordboundary`, and with a ⟨number⟩ `\boundary` and `\protrusionboundary`.
     Boundary { number: bool },
-    /// What a list moved onto the main one holds around its forced breaks: a box (`boxed`) of unknown size, or an empty
-    /// one where the size is known (`sized`), or marks and the like. satex's own, no document names it.
-    Rows { boxed: bool, sized: bool },
+    /// What a list moved onto the main one holds around its forced breaks: a box (`boxed`) of a size up to `most`, of any
+    /// without one, or marks and the like. satex's own, no document names it.
+    Rows { boxed: bool, most: Option<crate::engine::value::Scaled> },
+    /// The recorded lines and adjusts behind a paragraph's forced break go onto the page. satex's own too.
+    Waiting,
     /// A forced break there whose penalty is not known. satex's own too.
     Break,
     /// `\valign`, `\halign`.
@@ -3308,6 +3310,7 @@ fn material_verdict(m: Material) -> Judgment {
         M::ExHyphen => at!(V::Approximated, "`\\exhyphenchar`, then as `\\-`"),
         M::Ghost => at!(V::Approximated, "its token is read. What it kerns with widens"),
         M::Break => at!(V::Approximated, "satex's own: a forced break of unknown penalty"),
+        M::Waiting => at!(V::Exact, "tex.web § 889: satex's own, the lines and adjusts behind a forced break"),
         M::Rows { .. } => at!(V::Approximated, "satex's own: rows of unknown size"),
         M::Hyphen => at!(V::Exact, "tex.web § 1117: a discretionary that breaks before the font's `\\hyphenchar`"),
         M::Discards(_) => at!(

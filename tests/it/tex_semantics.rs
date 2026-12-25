@@ -1510,6 +1510,32 @@ fn an_output_routine_that_puts_its_page_back_runs_again() {
     );
 }
 
+/// Intuition: a forced break takes the page up to it (tex.web § 1005), and what a `\vadjust` has behind it is the next
+/// page, with its own size (§ 889). Bug pinned: that stood there as an empty box, so the next page was too short for sure.
+/// Each row: the pages and the second `\box255`'s natural height, as pdfTeX has it.
+#[test]
+fn the_adjusts_behind_a_forced_break_are_the_next_page() {
+    let rows = [
+        ("a box", r"\hbox{}\penalty-10000 \vbox to20pt{}", "20.0pt"),
+        ("two boxes", r"\hbox{}\penalty-10000 \vbox to20pt{}\prevdepth=-1000pt \vbox to3pt{}", "23.0pt"),
+        ("an adjusted box", r"\noindent\vadjust{\penalty-10000 \vbox to20pt{}}\par", "20.0pt"),
+        ("behind a word", r"\noindent a\vadjust{\penalty-10000 \vbox to20pt{}}\par", "20.0pt"),
+        ("in a sentence", r"\noindent a\vadjust{\penalty-10000 \vbox to20pt{}} b\par", "20.0pt"),
+        ("two adjusts", r"\noindent a\vadjust{\penalty-10000 }b\vadjust{\vbox to20pt{}}\par", "20.0pt"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, page, want)| {
+            let source = format!(
+                r"\topskip=0pt \vsize=100pt \hsize=50pt \parindent=0pt \count1=0 \output={{\global\advance\count1 by 1 \deadcycles=0 \ifnum\count1=1 \setbox0\box255 \else\setbox0\vbox{{\unvbox255 }}\xdef\N{{\the\ht0}}\fi}}{page}\penalty-10000 "
+            );
+            let got = crate::support::last_body(&analyze_plain(&source), "N");
+            (got != want).then(|| format!("{got}, pdfTeX {want}"))
+        },
+    );
+}
+
 /// Intuition: `\end` first empties the page (tex.web § 1054), so the output routine runs once more where anything is
 /// on it, and not at all on an empty one. Each row: the document's last page, the routine's runs.
 #[test]
@@ -1672,9 +1698,7 @@ fn a_break_asks_whether_the_page_holds_a_box() {
         ),
         (
             "a routine that puts rows back",
-            format!(
-                r"\vsize=100pt \def\r{{\halign{{##\cr\cr\noalign{{\penalty-10000}}\cr}}}}\output={{\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 \r\gdef\r{{}}}}\hbox{{}}\penalty-10000 \penalty-10000 \edef\R{{\the\count7}}"
-            ),
+r"\vsize=100pt \def\r{\halign{##\cr\cr\noalign{\penalty-10000}\cr}}\output={\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 \r\gdef\r{}}\hbox{}\penalty-10000 \penalty-10000 \edef\R{\the\count7}".to_string(),
             &["3"],
         ),
     ];

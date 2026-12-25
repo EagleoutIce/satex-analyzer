@@ -871,6 +871,12 @@ impl Machine<'_> {
             }
             part.clear();
         };
+        // A record that is not all of the page tells nothing of what follows it.
+        if self.page_from_record().is_none_or(|(_, size)| self.page_length() != Dim::exact(size[1]))
+            && let Some(n) = self.natural.as_mut().filter(|_| self.mode == Modes::VERTICAL)
+        {
+            n.para.items = None;
+        }
         let mut part = Vec::new();
         for (i, k) in items.iter().enumerate() {
             match *k {
@@ -904,11 +910,6 @@ impl Machine<'_> {
         if self.page_touched {
             self.page_measured();
         }
-        if self.page_touched
-            && let Some(n) = &mut *self.natural
-        {
-            n.para.items = None;
-        }
         self.clear_engine("output.again");
         self.set_list_slot("output.back", Some(Default::default()));
     }
@@ -933,15 +934,26 @@ impl Machine<'_> {
         }
     }
 
-    /// The page's length and depth from its record, with the `\topskip` glue (§ 1001).
+    /// The page's recorded items with the `\topskip` glue (§ 1001), and their size.
+    fn page_from_record(&mut self) -> Option<(Vec<crate::engine::linebreak::Kp>, [Scaled; 3])> {
+        let id = self.natural.filter(|_| self.mode == Modes::VERTICAL)?.para.items?;
+        let list = self.below_topskip(self.kp_list(id))?;
+        let size = crate::engine::linebreak::vpack(&list, crate::engine::value::MAX_DIMEN);
+        Some((list, size))
+    }
+
+    /// The page's length, depth and last items from its record.
     fn page_measured(&mut self) {
-        let Some(id) = self.natural.filter(|_| self.mode == Modes::VERTICAL).and_then(|n| n.para.items) else { return };
-        let Some(list) = self.below_topskip(self.kp_list(id)) else { return };
-        let [_, x, d] = crate::engine::linebreak::vpack(&list, crate::engine::value::MAX_DIMEN);
-        self.set_page_length(Dim::exact(x));
+        let Some((list, [_, x, d])) = self.page_from_record() else { return };
         *self.main_depth = Dim::exact(d);
         if let Some(n) = &mut *self.natural {
             n.first = First::of(Dim::exact(0));
+            let mut base = Natural { along: Dim::exact(0), depth: Dim::exact(0), undo: [None; TAIL], ..*n };
+            base.tail = [Last::Empty; TAIL];
+            (n.along, n.depth) = (Dim::exact(x), Dim::exact(d));
+            (n.tail, n.below) = ([Last::UNKNOWN; TAIL], None);
+            n.unpacked(&base, &list);
+            *self.main_tail = n.tail[0];
         }
     }
 
@@ -1077,7 +1089,7 @@ impl Machine<'_> {
             Item::Kern(Some(w)) => Some(Some(Kp::Kern { w, explicit: true })),
             // § 866: a math node breaks as an explicit kern does.
             Item::Node(MATH_NODE) => Some(Some(Kp::Kern { w: 0, explicit: true })),
-            Item::Node(INS | ADJUST) => Some(Some(Kp::Moved)),
+            Item::Node(INS | ADJUST) => Some(Some(Kp::Moved(None))),
             Item::Node(_) => Some(Some(Kp::Whatsit)),
             Item::Mark(k) if !horizontal => Some(k),
             Item::Box(b) => Some(

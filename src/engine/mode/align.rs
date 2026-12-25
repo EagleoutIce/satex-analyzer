@@ -236,6 +236,14 @@ impl Machine<'_> {
                 self.append_item(Item::Unknown);
             }
             Material::Break => self.append_break(span),
+            Material::Waiting => {
+                let rest = self.list_slot("par.back");
+                self.set_list_slot("par.back", Some(Default::default()));
+                match rest {
+                    Some(rest) => self.page_resumes(rest, span),
+                    None => self.moved_onto_page(),
+                }
+            }
             Material::Rows { boxed: false, .. } => {
                 // The end of a routine's breaks read again.
                 if !self.output_active() {
@@ -244,12 +252,12 @@ impl Machine<'_> {
                 self.append_item(Item::Mark(None))
             }
             // tex.web §§ 888, 1110: a moved list gets no interline glue and leaves `\prevdepth` as it was.
-            Material::Rows { sized, .. } => {
+            Material::Rows { most, .. } => {
                 let before = self.natural.as_mut().and_then(|n| n.prev_depth.take());
-                self.append_item(Item::Box([if sized { Dim::exact(0) } else { Dim::ANY }; 3]));
+                self.append_item(Item::Box([most.map_or(Dim::ANY, |most| Dim::range(0, most)); 3]));
                 if let Some(n) = &mut *self.natural {
                     n.prev_depth = before;
-                    if sized {
+                    if most.is_some() {
                         n.tail[0] = Last::VBox;
                     }
                 }

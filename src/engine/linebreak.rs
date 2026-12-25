@@ -39,8 +39,9 @@ pub enum Kp {
     Penalty(i64),
     /// It stays in its line, as a node of no size.
     Whatsit,
-    /// An insert or adjust: it leaves its line or box with what it holds (§ 655).
-    Moved,
+    /// An insert or adjust: it leaves its line or box with what it holds (§ 655), an adjust's list where recorded. That
+    /// is a list of this arena, so a [`VList`] has none.
+    Moved(Option<u32>),
     /// A discretionary: pre-break box (none after a `\hyphenchar`, § 1039), replaced item count
     /// (§ 145 `replace_count`), post-break box.
     Disc(Option<Dims>, u8, Option<Dims>),
@@ -71,11 +72,11 @@ impl Kp {
     }
     /// § 148 `precedes_break`: glue after it is a breakpoint.
     fn non_discardable(self) -> bool {
-        matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Moved | Kp::Disc(..) | Kp::Mark(..))
+        matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Moved(_) | Kp::Disc(..) | Kp::Mark(..))
     }
     /// § 655: whether it leaves its line or box for the list around it.
     pub(crate) fn moves_out(self) -> bool {
-        matches!(self, Kp::Moved | Kp::Mark(..))
+        matches!(self, Kp::Moved(_) | Kp::Mark(..))
     }
 }
 
@@ -334,7 +335,7 @@ impl Machine<'_> {
                 }
                 // The paragraph's indent: an empty box hangs no character out.
                 Kp::Box { w: 0.., h: 0, d: 0, chr: None, .. } if i == 0 && p.lines == (0, 0) => false,
-                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Moved | Kp::Mark(..) => false,
+                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) => false,
                 Kp::Kern { w: 0.., .. } | Kp::Penalty(_) => true,
                 Kp::Glue { w, sh, sho, .. } => {
                     least(w, sh, sho)?;
@@ -673,7 +674,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         let ok = loop {
             match items.get(e) {
                 Some(Kp::Box { chr: Some(_), .. } | Kp::Kern { explicit: false, .. }) => e += 1,
-                None | Some(Kp::Whatsit | Kp::Moved | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. }) => {
+                None | Some(Kp::Whatsit | Kp::Moved(_) | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. }) => {
                     break true;
                 }
                 _ => break false,
@@ -1235,12 +1236,18 @@ impl Machine<'_> {
 
     /// Arena list `id` as a list of its own, with its marks' texts.
     pub(crate) fn vlist_of(&self, id: u32) -> VList {
+        self.vlist(self.kp_list(id))
+    }
+
+    /// `items` of the arena as a list of its own.
+    pub(crate) fn vlist(&self, items: Vec<Kp>) -> VList {
         let mut texts = Vec::new();
-        let items = self.kp_list(id).into_iter().map(|k| match k {
+        let items = items.into_iter().map(|k| match k {
             Kp::Mark(c, t) => {
                 texts.push(self.kp.texts[t as usize].clone());
                 Kp::Mark(c, texts.len() as u32 - 1)
             }
+            Kp::Moved(_) => Kp::Moved(None),
             k => k,
         });
         (items.collect(), texts.into())
@@ -1275,7 +1282,7 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
                 | Kp::Kern { explicit: true, .. }
                 | Kp::Penalty(_)
                 | Kp::Whatsit
-                | Kp::Moved
+                | Kp::Moved(_)
                 | Kp::Mark(..)
         )
     };

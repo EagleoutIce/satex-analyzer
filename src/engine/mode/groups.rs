@@ -584,6 +584,9 @@ impl Machine<'_> {
             // An ins or adjust node: no size, the list's tail. To the line breaker a whatsit is an item
             // before glue (§§ 147, 866).
             self.append_item(Item::Node(if nest.part == 1 { ADJUST } else { INS }));
+            if nest.part == 1 {
+                self.record_adjust(natural);
+            }
             match nest.part {
                 1 => self.moves_out(natural.map_or(Last::UNKNOWN, |m| m.tail[0].behind_line())),
                 _ => self.insert_ends(natural),
