@@ -121,7 +121,7 @@ fn an_open_value_is_never_a_default_number() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = Vec::new();
     ["engine", "analysis", "plugins"].iter().for_each(|dir| files(&src.join(dir), &mut paths));
-    let mut guesses = Vec::new();
+    let (mut guesses, mut reads) = (Vec::new(), 0);
     for path in paths {
         let code: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
         for (at, _) in code.match_indices("env.value(") {
@@ -131,6 +131,7 @@ fn an_open_value_is_never_a_default_number() {
                 continue;
             };
             let Some(rest) = rest.strip_prefix("int()").or(rest.strip_prefix("dimen()")) else { continue };
+            reads += 1;
             let number = |r: &str| r.starts_with(|c: char| c.is_ascii_digit() || c == '-');
             if rest.starts_with(".unwrap_or") || rest.strip_prefix(".map_or(").is_some_and(number) {
                 let place = path.strip_prefix(&src).unwrap().display();
@@ -138,6 +139,7 @@ fn an_open_value_is_never_a_default_number() {
             }
         }
     }
+    assert!(reads > 10, "only {reads} numbers read from `env.value` found: the scan no longer sees them");
     assert!(guesses.is_empty(), "a value that may be one of several is read as a number:\n{}", guesses.join("\n"));
 }
 

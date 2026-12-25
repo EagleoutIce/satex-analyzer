@@ -717,6 +717,13 @@ pub fn marks(analysis: &Analysis) -> Vec<String> {
 pub type BodyRow = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
 pub type PairRow = (&'static str, &'static [(&'static str, &'static str)]);
 
+/// `items`, of which there must be some: a loop over missing data passes.
+pub fn some<C: IntoIterator>(items: C, what: &str) -> Vec<C::Item> {
+    let items: Vec<_> = items.into_iter().collect();
+    assert!(!items.is_empty(), "no {what}: a check of none proves nothing");
+    items
+}
+
 /// Checks every row, then fails once, naming each row that failed and why.
 /// A row that panics counts as failed; the rows after it still run.
 pub fn table<R>(rows: &[R], name: impl Fn(&R) -> &str, check: impl Fn(&R) -> Option<String>) {

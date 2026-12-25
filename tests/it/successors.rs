@@ -188,6 +188,8 @@ fn a_wrapped_or_refused_command_is_no_load_order() {
     if !installed() {
         return;
     }
+    // the pair without wrap or refusal is reported
+    assert!(!load_order("plain", "\\def\\greet{A}", "\\def\\greet{B}", "\\greet").is_empty());
     let wraps = "\\let\\pkgbgreet\\greet\n\\def\\greet{\\pkgbgreet!}";
     assert!(load_order("wraps", "\\def\\greet{A}", wraps, "\\greet").is_empty());
     let refused = "\\def\\greet{B}\\PackageError{pkga}{Incompatible package 'pkgb'}{}";

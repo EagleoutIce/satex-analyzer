@@ -31,7 +31,8 @@ fn read(path: impl AsRef<Path>) -> String {
 }
 
 fn reports() -> Vec<Report> {
-    serde_yaml_ng::from_str(&read("tests/reports.yaml")).unwrap()
+    let reports: Vec<Report> = serde_yaml_ng::from_str(&read("tests/reports.yaml")).unwrap();
+    crate::support::some(reports, "report in tests/reports.yaml")
 }
 
 /// The names in `doc/site/e2e/scenarios`, as patterns: a name built in a loop has a `${…}` that stands for anything.

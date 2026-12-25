@@ -72,7 +72,8 @@ fn mutants(k: usize) {
     let (share, seed) = std::env::var("SATEX_MUTANTS").map_or(CI_SHARE, |s| truth::parse_share(&s));
     let (mut wrong, mut run, start) = (Vec::new(), 0, std::time::Instant::now());
     // documents without truth are not clean, and `record` names them
-    for doc in crate::part(corpus.docs.iter().filter(|d| corpus.truth.contains_key(&d.id)), k) {
+    let docs = corpus.docs.iter().filter(|d| corpus.truth.contains_key(&d.id));
+    for doc in crate::part(crate::support::some(docs, "recorded truth (`satex-oracle --mutants record`)"), k) {
         let dir =
             crate::support::scratch_dir(crate::support::tmp_root().join("mutants").join(doc.id.replace('/', "-")));
         let mut runner = mutate::Fresh::new(doc, &dir, crate::support::config()).expect("the document is written");
@@ -93,7 +94,8 @@ parts!(mutants_say_what_their_operator_says => mutants);
 fn every_operator_has_places_with_truth() {
     let corpus = corpus();
     let has = |id: &str| corpus.truth.values().any(|t| t.rows.iter().any(|r| r.op == id && !r.refuted));
-    let idle: Vec<&str> = corpus.ops.iter().map(|o| o.id.as_str()).filter(|id| !has(id)).collect();
+    let ops = crate::support::some(&corpus.ops, "operator");
+    let idle: Vec<&str> = ops.iter().map(|o| o.id.as_str()).filter(|id| !has(id)).collect();
     assert!(idle.is_empty(), "no place with truth: {idle:?}");
 }
 
@@ -123,6 +125,7 @@ fn marked(k: usize) {
         return;
     }
     let docs = truth::marked(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+    let docs = crate::support::some(docs, "marked document");
     let rows: Vec<_> = crate::part(docs, k).collect();
     crate::support::table(
         &rows,

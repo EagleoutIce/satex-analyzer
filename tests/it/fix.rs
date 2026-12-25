@@ -793,6 +793,9 @@ fn a_doubted_missing_end_keeps_its_rule_running() {
     let (stopped, dir) = lint_codes("doubted-end", source, "unread-document");
     assert!(stopped.is_empty(), "a rule stopped: {stopped:?}");
     let _ = std::fs::remove_dir_all(&dir);
+    let (doubted, dir) = lint_codes("doubted-end", source, "missing-end");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!doubted.is_empty(), "no `missing-end` to doubt: the rule that stopped did not run");
 }
 
 /// ConTeXt's kernel is not read: how its documents end and which category
@@ -1484,6 +1487,7 @@ fn an_error_inside_a_macro_gets_no_safe_edit() {
         return;
     }
     let verb = told("verb-moving", "", "\\section{By \\verb|a_b|.}", "raised-error");
+    assert!(!verb.is_empty(), "no error raised: the `all` below checks nothing");
     assert!(verb.iter().all(|(_, r)| !r.contains("close the group")), "{verb:?}");
     let key = told("tikz-key", "\\usepackage{tikz}\n", "\\tikz\\node[initial] {a};", "raised-error");
     let library = |(_, r): &&(String, String)| r.contains("which declares it");
@@ -1576,7 +1580,9 @@ fn a_listed_spelling_with_two_runs_of_hyphens_is_kept() {
     if !installed() {
         return;
     }
-    assert!(told("dashes", "", "The Birch--Swinnerton-Dyer conjecture.", "wrong-dash").is_empty());
+    let told = |text| told("dashes", "", text, "wrong-dash");
+    assert!(!told("The pages 3-7.").is_empty(), "the rule says nothing at all");
+    assert!(told("The Birch--Swinnerton-Dyer conjecture.").is_empty());
 }
 
 /// `Appendix~\ref` names what an appendix label counts, as `Chapter~\ref` does a chapter's.
@@ -1585,8 +1591,12 @@ fn an_appendix_reference_is_not_bare() {
     if !installed() {
         return;
     }
-    let body = "\\appendix\n\\section{Extra}\\label{a}\nSee Appendix~\\ref{a}.";
-    assert!(told("appendix", "", body, "bare-reference").is_empty());
+    let told = |lead: &str| {
+        let body = format!("\\appendix\n\\section{{Extra}}\\label{{a}}\nSee {lead}\\ref{{a}}.");
+        told("appendix", "", &body, "bare-reference")
+    };
+    assert!(!told("").is_empty(), "the rule says nothing at all");
+    assert!(told("Appendix~").is_empty());
 }
 
 /// A load in a list is reported at its name, and the fix says so.
@@ -1605,7 +1615,9 @@ fn an_inserted_dollar_blames_no_written_one() {
     if !installed() {
         return;
     }
-    let found = told("inserted", "", "Costs $5 and $10 in total.\nSee a_b now.", "math-still-open");
+    let text = "Costs $5 and $10 in total.\nSee a_b now.";
+    assert!(!told("inserted", "", text, "raised-error").is_empty(), "TeX inserts no `$` here");
+    let found = told("inserted", "", text, "math-still-open");
     assert!(found.is_empty(), "{found:?}");
     // TeX's `$` opened the formula on the line the paragraph ends on; `\@ undefined` in the preamble opens one that
     // only a package's `\par` ends.
@@ -1623,6 +1635,8 @@ fn a_swallowed_ending_is_not_appended_again() {
     if !installed() {
         return;
     }
+    let ran = told("swallowed", "", "$\\frac{1 and text.", "raised-error");
+    assert!(!ran.is_empty(), "the argument swallows nothing");
     let found = told("swallowed", "", "$\\frac{1 and text.", "missing-end");
     assert!(found.is_empty(), "{found:?}");
 }

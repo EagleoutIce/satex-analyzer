@@ -80,6 +80,7 @@ export async function start(p, sc) {
   const ms = Math.round(await p.eval('__new - __key'));
   const ran = await p.eval(`document.querySelector('#play-pdf [data-view=commands]')?.textContent ?? ''`);
   Object.assign(res.info, { ms });
+  if (!/pdflatex/.test(ran)) res.fails.push('setup: no command of the build listed, so none is seen to dump no format');
   if (/ -ini\b/.test(ran)) res.fails.push('a body edit dumped the format again');
   if (ms > sc.ms) res.perf.push(`the edit shows after ${ms} ms > ${sc.ms} ms`);
   return res;

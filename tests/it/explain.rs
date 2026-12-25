@@ -1628,7 +1628,8 @@ fn explain_at_a_place_before_the_definition_has_no_meaning() {
 #[test]
 fn a_register_has_no_expansion_count() {
     let analysis = analyze(r"\countdef\n=10 \n=2 \message{\the\n}");
-    assert!(explain_one(&analysis, "n").get("uses").is_none());
+    let record = explain_one(&analysis, "n");
+    assert!(record.get("name").is_some() && record.get("uses").is_none(), "{record:?}");
 }
 
 /// A robust command's body is no argument of the command itself. Bug: `#1` was typed `definition body`.

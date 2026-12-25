@@ -63,6 +63,7 @@ export async function shown(p, sc) {
       const got = await p.eval(`(() => { const S = self.__shown; S.on = false; const t = satexHealth().text; return { snaps: S.snaps.filter((q) => q.text === t).map(({ ws, ms }) => ({ ws, ms })), built: satexPdfWords() }; })()`);
       if (!ok) { res.fails.push(`${name}: the build did not land`); rows.push([name, 'no build', '', '', '']); continue; }
       if (!got.snaps.length) { res.fails.push(`${name}: no typing preview seen`); rows.push([name, 'no preview', '', '', '']); continue; }
+      if (!got.snaps.at(-1).ws.length || !got.built.length) { res.fails.push(`${name}: no word shown or built to compare`); continue; }
       const mine = typed.filter((k) => k.length === 1).join('').split(/\s+/).filter((t) => t.length > 2);
       const of = (q) => { const d = distances(q.ws, got.built); return { typed: worst(d.at.filter(([t]) => mine.some((m) => t.includes(m)))), page: worst(d.at), lost: d.lost, news: d.new }; };
       const first = of(got.snaps[0]), last = of(got.snaps.at(-1)), max = Math.max(...[last.typed, last.page].map(([, x, y]) => Math.hypot(x, y)));
