@@ -2305,14 +2305,21 @@ impl Engine {
                 match discovery::is_document(&source) {
                     // The build's files (`.aux`, the `.bbl`) stay for the next run.
                     true => {
-                        let checkpoints = (engine.checkpoints.entry(key.clone()))
-                            .or_insert_with(|| crate::analysis::machine::Checkpoints::new(cfg));
+                        // a root's first build starts from the files its last session's build left
+                        let checkpoints = engine.checkpoints.entry(key.clone()).or_insert_with(|| {
+                            let mut new = crate::analysis::machine::Checkpoints::new(cfg);
+                            new.pending = crate::caches::document::left_build(cfg, root).map(|left| (None, left));
+                            new
+                        });
                         checkpoints.between_runs = Some(between_runs);
                         checkpoints.defer_drops = engine.inbox.is_none();
                         checkpoints.hooks = std::mem::take(hooks);
                         let build = || Machine::build(checkpoints, &source, root, cfg, true);
                         let analysis = crate::analysis::machine::streaming(stream, build);
                         *hooks = std::mem::take(&mut checkpoints.hooks);
+                        if let Some((None, left)) = checkpoints.pending.as_ref().filter(|_| !analysis.stopped()) {
+                            crate::caches::document::leave_build(cfg, root, left);
+                        }
                         analysis
                     }
                     false => {

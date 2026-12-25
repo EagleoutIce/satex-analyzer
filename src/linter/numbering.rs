@@ -547,12 +547,16 @@ fn prefer_cleveref(report: &mut Report) {
             continue;
         }
         let Some((start, word)) = name_before(&line, at) else { continue };
-        // Only a word naming what the label counts is a reference name. A label of unknown kind may be named for any counter.
+        // Only a word naming what the label counts is a reference name. A label of unknown kind may be named for any
+        // counter, unless its `\label` may stand where the run has not read.
         let named = match counters.get(label.as_str()) {
             // cleveref names an appendix unit `\appendixname`, so `\Cref` would change the word.
             Some(c) if counters.appendix_unit(c, &label) => false,
             Some(c) => names_counter(analysis, cleveref, c, &word),
-            None => all_counters.iter().any(|c| names_counter(analysis, cleveref, c, &word)),
+            None if report.unread("labelled").is_none() => {
+                all_counters.iter().any(|c| names_counter(analysis, cleveref, c, &word))
+            }
+            None => false,
         };
         if !named {
             continue;

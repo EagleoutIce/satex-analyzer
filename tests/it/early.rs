@@ -435,6 +435,33 @@ fn prefix_sweep() {
     assert!(failed.is_empty(), "prefixes said what their runs do not:\n{}", failed.join("\n"));
 }
 
+/// Intuition: `\bibliography` stands at the end and the citations in an `\input` chapter before it,
+/// so while the run goes on no database is named *yet*: the run cannot say that none is.
+/// The same holds for a `\label` not read yet, which may name another counter than the word before its `\ref`.
+/// Bugs pinned: the playground listed `missing-bibliography` for its thesis while the run read on, and
+/// `prefer-cleveref` for "Section~\ref{..}" whose label turned out to be a figure's.
+#[test]
+fn a_prefix_does_not_miss_the_bibliography_the_root_names_later() {
+    if !crate::support::installed() {
+        return;
+    }
+    let root = document(
+        "\\input{chapter}\n\\begin{figure}\\caption{A}\\label{later}\\end{figure}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n",
+    );
+    // enough paragraphs behind the citation for the run to hand on prefixes that end before the root's last line
+    let chapter =
+        format!("A word~\\cite{{knuth}} in Section~\\ref{{later}}.\n{}", "More words of the chapter.\n\n".repeat(400));
+    let files = [("doc.tex", root.as_str()), ("chapter.tex", &chapter), ("refs.bib", "@book{knuth, title = {T}}\n")];
+    let project = project("bib-later", &files);
+    let (found, end) = prefixes(&project, crate::support::discover(&project.0));
+    assert!(found.len() > 1 && !end.stopped(), "prefixes before the end: {}", found.len());
+    let missed = |records: &[Record]| {
+        records.iter().any(|r| r["name"] == "missing-bibliography" || r["name"] == "prefer-cleveref")
+    };
+    assert!(!found.iter().any(|set| missed(set)));
+    assert!(!missed(&satex::linter::lint_document(&end)));
+}
+
 /// Intuition: some rules speak of the run's end: math still open, a category code not put back,
 /// expl3 syntax left on, a PDF graphics state never closed. A run stopped between an opener and
 /// its closer has not seen the end, so it says none of them: the lines it did not read may close

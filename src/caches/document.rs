@@ -163,6 +163,34 @@ fn left(head: Head) -> BuildPending {
     }
 }
 
+/// Where the language server keeps the files a build of `root` under `cfg` left (`.aux`, `.toc`, ...), for the next
+/// session's first build. `None`: nothing is kept.
+fn left_file(cfg: &Config, root: &Path) -> Option<PathBuf> {
+    if !cfg.cache.enabled || !cfg.cache.document || cfg.cache.rebuild {
+        return None;
+    }
+    let mut key = Digest::new();
+    key.put(&(VERSION, format::cache_key(), std::path::absolute(root).ok()?, cfg.analysis_key()));
+    Some(format::cache_dir(cfg)?.join(format!("build-{:0HASH_DIGITS$x}.postcard", key.0)))
+}
+
+/// The files of the last session's build of `root`, as latexmk finds them beside a document. A build only starts from
+/// them and runs until its files stand, so those of another text cost a run and change no finding.
+pub(crate) fn left_build(cfg: &Config, root: &Path) -> Option<BuildPending> {
+    let (files, runs) = super::kept(&left_file(cfg, root)?)?;
+    Some(BuildPending { files, runs, ..Default::default() })
+}
+
+/// Keeps what the finished build `build` of `root` left, unless it is kept already.
+pub(crate) fn leave_build(cfg: &Config, root: &Path, build: &BuildPending) {
+    let Some(file) = left_file(cfg, root) else { return };
+    let now = (&build.files, &build.runs);
+    let kept = left_build(cfg, root);
+    if kept.is_none_or(|k| (&k.files, &k.runs) != now) {
+        super::keep(&file, &now);
+    }
+}
+
 pub(crate) enum Lookup {
     Served(Box<Analysis>),
     /// A run to make and store, on from a build cut between two runs if one is kept.

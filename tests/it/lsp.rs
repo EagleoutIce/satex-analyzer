@@ -7874,6 +7874,47 @@ fn a_finding_sent_while_the_run_went_on_and_taken_back_is_named() {
     assert!(back.contains("main.tex:4 undefined-control-sequence"), "{back}");
 }
 
+/// Intuition: LaTeX finds the `.aux` and `.toc` of the last build beside the document, so a second session needs
+/// one run, not the several a first build takes to settle them. What it says is what a session that builds from
+/// nothing says, also after an edit that moves a label: the kept files are a start, never an answer.
+#[test]
+fn a_second_session_builds_on_from_the_files_the_last_one_left() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = |label: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\tableofcontents\nSee~\\ref{{{label}}}.\n\\section{{Two}}\\label{{two}}\n\\end{{document}}\n"
+        )
+    };
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("fresh")).unwrap();
+    let session = |dir: &std::path::Path, text: &str| {
+        std::fs::write(dir.join("main.tex"), text).unwrap();
+        let uri = fixture_uri(&dir.join("main.tex"));
+        let mut server = Server::start_with(&crate::support::test_cache(), dir, &["-v", "--set", "limits.seconds=0"]);
+        let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+        server.response(id);
+        server.notify("initialized", json!({}));
+        server.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+        );
+        let found = server.published()["params"]["diagnostics"].clone();
+        let said = server.shutdown();
+        (found, said.contains("build run 2"))
+    };
+    let (first, again) = session(&dir, &text("two"));
+    assert!(again, "a build from nothing runs again to settle its files");
+    assert_eq!(session(&dir, &text("two")), (first, false), "the files left stand: one run, the same findings");
+    let moved = text("three");
+    // another path is another document: no build of it was left
+    let fresh = session(&dir.join("fresh"), &moved).0;
+    assert_eq!(session(&dir, &moved).0, fresh, "files of another text change no finding");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Rules that need no run report on a sketch before the run starts, provisional on the settled channel. The run's
 /// `publishDiagnostics` then repeats them unmarked, so the editor swaps once. Bug pinned: nothing showed until the
 /// run ended, minutes on a thesis.
