@@ -706,10 +706,11 @@ fn text_a_cut_left_raises_no_extra_brace() {
 
 /// Intuition: a call cut in an `\edef` leaves its caller's code unread: here the rest of a list walk, `,`. Run on
 /// its own, that code wrote a `,` behind the unknown text, an end no text TeX makes has. The definition is unknown
-/// from the cut on instead. In the output routine, where each undecided test takes one arm, the walk ends in a cut.
+/// from the cut on instead. The walk of unknown text in the output routine ends where its first argument may, the
+/// one that grows on known text in a cut.
 #[test]
 fn a_cut_in_an_expansion_leaves_no_code_of_its_caller() {
-    let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \chardef\zero=0
+    let walk = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \chardef\zero=0
         \count1=\pdfuniformdeviate 100 \marks\count1{a,b}\setbox\count1\hbox{}\setbox2\vsplit\count1 to 1pt
         \edef\unsure{\splitfirstmarks0 }\def\empty{}\def\stop{\stop}\def\first#1#2{#1}\def\second#1#2{#2}
         \def\trim#1,{\ifx\empty#1\empty\expandafter\first\else\expandafter\second\fi{\trim}{\zero{#1}}}
@@ -719,12 +720,57 @@ fn a_cut_in_an_expansion_leaves_no_code_of_its_caller() {
         \def\walk#1{\xdef\result{\expandafter\map\romannumeral\trim#1,\stop,}}
         \output{\expandafter\walk\expandafter{\unsure}\shipout\box255 }\hbox{a}\penalty-10000
         \def\after{}";
-    let a = Machine::analyze(source, None, &cfg(200_000));
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
-    assert!(codes.contains(&"recursion-widened"), "no cut: {codes:?}");
-    let result = crate::support::last_body(&a, "result");
-    assert!(!result.is_empty() && !result.trim_end().ends_with(','), "{result}");
-    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+    let grow = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \def\first#1#2{#1}\def\second#1#2{#2}
+        \count1=\pdfuniformdeviate 100 \def\step#1{\ifnum\count1=0 \expandafter\second\else\expandafter\first\fi{}{\step{x#1},}}
+        \xdef\result{\step{}}\def\after{}";
+    for (source, end) in [(walk, "unforked-argument-end"), (grow, "recursion-widened")] {
+        let mut config = cfg(200_000);
+        // Reached before the line's budget.
+        config.limits.expansion_depth = 64;
+        let a = Machine::analyze(source, None, &config);
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        assert!(codes.contains(&end), "no {end}: {codes:?}");
+        let result = crate::support::last_body(&a, "result");
+        assert!(!result.is_empty() && !result.trim_end().ends_with(','), "{result}");
+        assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+    }
+}
+
+/// `\item#1,` reads its argument in unknown text, which may hold the comma: TeX makes `{[a]}b,` of the mark `a,b`.
+/// Where no path may part, no one text covers both ends, so the expansion is unknown as a whole. Bugs pinned: past
+/// `limits.choices` the text behind the comma was lost, and on a page being made each scan was taken to end in the
+/// text, the second one too, so `\wrap` met the `}` and an error no run has was reported.
+#[test]
+fn an_argument_end_no_path_takes_leaves_the_expansion_unknown() {
+    let rows = [
+        ("no choice left", 0, r"\walk"),
+        ("a page being made", 8, r"\output{\walk\shipout\box255 }\hbox{a}\penalty-10000"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |(_, choices, run)| {
+            let source = format!(
+                r"\catcode`\{{=1 \catcode`\}}=2 \catcode`\#=6
+                \count1=\pdfuniformdeviate 100 \marks\count1{{a,b}}\setbox\count1\hbox{{}}\setbox2\vsplit\count1 to 1pt
+                \edef\unsure{{\splitfirstmarks0 }}\def\item#1,{{{{\apply#1,\wrap}}}}\def\apply#1,#2{{#2{{#1}}}}\def\wrap#1{{[#1]}}
+                \def\walk{{\xdef\result{{\expandafter\item\unsure,}}}}{run} \def\after{{}}"
+            );
+            let mut config = cfg(200_000);
+            config.limits.choices = *choices;
+            let a = Machine::analyze(&source, None, &config);
+            let errors = ["extra-right-brace", "runaway-argument", "argument-ends-in-unknown"];
+            if let Some(d) = a.facts.diagnostics.iter().find(|d| errors.contains(&d.code)) {
+                return Some(format!("{}: {}", d.code, d.message));
+            }
+            let result = crate::support::last_body(&a, "result");
+            let known = result.is_empty() || result.contains('[') || result.trim_end().ends_with([',', '}']);
+            if known {
+                return Some(format!("TeX may make another text than {result}"));
+            }
+            crate::support::definition(&a, "after").is_none().then(|| "the run stopped".into())
+        },
+    );
 }
 
 /// A summarized loop never ends the analysis: the input after it (a second file here) is still read.

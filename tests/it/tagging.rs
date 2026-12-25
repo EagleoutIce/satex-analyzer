@@ -509,6 +509,21 @@ fn a_tagged_graphic_raises_no_error_at_the_end() {
     assert!(certain.is_empty(), "{certain:#?}");
 }
 
+/// The marks of a page with a heading are several texts to satex. tagpdf's output routine walks them as a comma list
+/// (`\seq_set_from_clist:Nn`). Bug pinned: two scans in a row were taken to end in the same text, so satex reported
+/// "Argument of \__seq_wrap_item:n has an extra }", which pdflatex does not.
+#[test]
+fn the_marks_of_a_tagged_page_are_walked_without_an_error() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let a = analyze(&metadata("lang=en,tagging=on", "", "\\section{Counts} Text"));
+    let errors = ["extra-right-brace", "runaway-argument", "limit-reached"];
+    let bad: Vec<_> =
+        a.facts.diagnostics.iter().filter(|d| errors.contains(&d.code)).map(|d| d.message.as_str()).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 /// `\DocumentMetadata` leaves the count of allocated registers open: a driver file allocates more on one path. Bug
 /// pinned: a write to a copy of a new register (`\let\c@pgfmath@counta\c@pgf@counta`) reached every register, so
 /// `\m@ne` was unknown from there on and a small `tikzpicture` never ended. pgf's core is read within the steps, with

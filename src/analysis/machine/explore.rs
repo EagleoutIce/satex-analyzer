@@ -467,6 +467,16 @@ impl Machine<'_> {
         Some(arm)
     }
 
+    /// Whether [`Machine::page_arm`] takes the choice at `span` for a page being built (`true`) or for a command that
+    /// asked how full the page is.
+    pub(super) fn page_building(&mut self, span: Span) -> Option<bool> {
+        if !self.assumes("assume_page_one_arm", |a| a.assume_page_one_arm) {
+            return None;
+        }
+        let building = self.output_active() || self.clearing_page();
+        ((building || self.placing(span)) && self.out.output_forks >= self.limits.output_forks).then_some(building)
+    }
+
     /// Under `analysis.assume_page_one_arm`, after `limits.output_forks` such choices, a choice during page building
     /// takes its first arm without forking. A float fits where it is tried, and a loop around a page ends. Following
     /// every arm would widen everything the output routine writes. A command asking how full the page is
@@ -474,16 +484,7 @@ impl Machine<'_> {
     /// site whose assumed arm repeated a loop ([`Machine::flip_page_arm`]), or assumed it `limits.heads_apart` times
     /// with nothing read, takes the next arm.
     fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
-        if !self.assumes("assume_page_one_arm", |a| a.assume_page_one_arm) {
-            return None;
-        }
-        let building = self.output_active() || self.clearing_page();
-        if !building && !self.placing(span) {
-            return None;
-        }
-        if self.out.output_forks < self.limits.output_forks {
-            return None;
-        }
+        let building = self.page_building(span)?;
         self.diagnose(
             Severity::Assumption,
             "page-one-arm",

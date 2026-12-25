@@ -739,15 +739,30 @@ impl<'a> Machine<'a> {
     /// The choice of where an argument ends in unknown text at `span`. Text a
     /// loop summary left there (a summary continuation) parts no path: the
     /// summary holds every pass, so the one path reads on and covers both
-    /// ends ([`Machine::unforked_end`]), and no head stands on it again.
+    /// ends ([`Machine::unforked_end`]), and no head stands on it again. Nor does it on a page being built: that
+    /// a float fits ([`Machine::page_arm`]) says nothing of where a text ends.
+    /// In a scan of text no one path covers both, as the text behind the call differs: the scan ends as a whole
+    /// in unknown text, as at a refused conditional ([`Machine::widen_conditional`]).
     pub(super) fn unknown_end(&mut self, span: Span, needed: bool) -> Option<usize> {
-        let arm = match (self.scratch.summarized.contains(&span), needed) {
+        // A replay follows the choice its run made here.
+        let scripted = self.script.get(self.choices.len()).is_some_and(|s| s.span == span);
+        let assumed = !needed && !scripted && self.page_building(span).is_some();
+        let arm = match (assumed || self.scratch.summarized.contains(&span), needed) {
             (true, _) => None,
             (_, true) => self.branch_needed(self.unknown, 2, span),
             _ => self.branch(self.unknown, 2, span),
         };
         // The scan reads on where TeX may have ended it: an error it runs into is a possible one.
         self.approximated |= arm.is_none();
+        if arm.is_none()
+            && !self.cutting()
+            && self.scan_stop.is_none()
+            && let Some(scan) = self.scans.iter().rposition(|a| a.text)
+        {
+            let message = "an argument may end inside unknown text, but no more paths may part: the expansion it is in is taken as unknown text";
+            self.diagnose(Severity::Imprecision, "unforked-argument-end", span, message.into());
+            self.scan_stop = Some(scan);
+        }
         arm
     }
 

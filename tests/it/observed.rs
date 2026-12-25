@@ -139,6 +139,38 @@ fn citations_are_checked_against_the_bibitems_and_the_database() {
     cleanup("cite");
 }
 
+/// A `\bibitem` is one also where nothing is cited, a `\label` never is: the macros that would use them tell the two
+/// apart. Bug pinned: without any `\cite` the entry was a label nobody refers to, and the fix offered to delete
+/// `\label{k}`, which the document does not hold.
+#[test]
+fn an_entry_of_a_document_that_cites_nothing_is_no_label() {
+    if !installed() {
+        return;
+    }
+    for package in ["", r"\usepackage{hyperref}", r"\usepackage[numbers]{natbib}"] {
+        let source = format!(
+            "\\documentclass{{article}}{package}\n\\begin{{document}}\nA\\label{{here}}\n\\begin{{thebibliography}}{{9}}\n\\bibitem{{k}} Knuth.\n\\end{{thebibliography}}\n\\end{{document}}"
+        );
+        let analysis = analyze_in("cites-nothing", &source, &[]);
+        assert_eq!(keys(&analysis, OccKind::BibItem), [("k".to_string(), 5)], "{package}");
+        assert_eq!(keys(&analysis, OccKind::Label), [("here".to_string(), 3)], "{package}");
+        cleanup("cites-nothing");
+    }
+}
+
+/// Intuition: `\\include{part}` writes `\\@setckpt{part}` to the `.aux`: the name of a file, not a key anyone cites.
+/// Bug pinned: each `\\include` of a document that cites nothing was an unused `\\bibitem`.
+#[test]
+fn an_included_file_is_no_entry() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{report}\n\\begin{document}\n\\include{part}\n\\end{document}";
+    let analysis = analyze_in("include-entry", source, &[("part.tex", "\\chapter{One}\\label{one}\n")]);
+    assert!(keys(&analysis, OccKind::BibItem).is_empty(), "{:?}", keys(&analysis, OccKind::BibItem));
+    cleanup("include-entry");
+}
+
 /// The unknown keys of one `\\cite` are one finding at that `\\cite` naming each: none hides another,
 /// and none is put at a name `\\cite` built from a key.
 #[test]
