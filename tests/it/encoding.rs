@@ -533,6 +533,70 @@ fn an_accented_letter_is_one_character() {
     assert_eq!(visible, ["a␣b ł"]);
 }
 
+/// Intuition: a symbol of a TS1 font is the character LaTeX says its command stands for: `$` in `\lstinline` is
+/// `\textdollar`, slot 36. Its `tuenc.def` says so for all but the commands below, which Unicode or LaTeX has no
+/// character for. Pins `$` as U+FFFD where no XeTeX kernel can be built (the browser), and `'` and `` ` `` everywhere.
+#[test]
+fn every_ts1_symbol_latex_names_a_character_for_is_that_character() {
+    if !installed() {
+        return;
+    }
+    const NAMELESS: [&str; 28] = [
+        "textcapitalcompwordmark",
+        "textascendercompwordmark",
+        "textquotestraightbase",
+        "textquotestraightdblbase",
+        "texttwelveudash",
+        "textthreequartersemdash",
+        "textdblhyphen",
+        "textzerooldstyle",
+        "textoneoldstyle",
+        "texttwooldstyle",
+        "textthreeoldstyle",
+        "textfouroldstyle",
+        "textfiveoldstyle",
+        "textsixoldstyle",
+        "textsevenoldstyle",
+        "texteightoldstyle",
+        "textnineoldstyle",
+        "textlbrackdbl",
+        "textrbrackdbl",
+        "textborn",
+        "textdied",
+        "textleaf",
+        "textdblhyphenchar",
+        "textdollaroldstyle",
+        "textcentoldstyle",
+        "textguarani",
+        "textpilcrow",
+        "textcopyleft",
+    ];
+    let of = |file: &str| {
+        let found = std::process::Command::new("kpsewhich").arg(file).output().expect("kpsewhich runs");
+        std::fs::read_to_string(String::from_utf8(found.stdout).unwrap().trim()).expect("ts1enc.def")
+    };
+    let slots: Vec<(String, u32)> = of("ts1enc.def")
+        .lines()
+        .filter_map(|l| l.strip_prefix("\\DeclareTextSymbol{\\")?.split_once("}{TS1}{"))
+        .map(|(command, slot)| (command.to_string(), slot[..slot.find('}').unwrap()].parse().unwrap()))
+        .collect();
+    assert!(slots.len() > 100, "{}", slots.len());
+    for family in ["\\rmfamily", "\\sffamily", "\\ttfamily"] {
+        let body: String =
+            slots.iter().map(|(_, n)| format!("{family}\\fontencoding{{TS1}}\\selectfont\\char{n}\n\n")).collect();
+        let shown = typeset("edge-ts1", "", &body);
+        assert_eq!(shown.len(), slots.len(), "{shown:?}");
+        let unknown =
+            slots.iter().zip(&shown).filter(|(_, s)| s.contains('\u{FFFD}')).map(|((command, _), _)| command.as_str());
+        assert_eq!(unknown.collect::<Vec<_>>(), NAMELESS, "{family}");
+        let shows = |command: &str| shown[slots.iter().position(|(c, _)| c == command).unwrap()].as_str();
+        let some = ["textdollar", "textquotesingle", "textasciigrave", "texteuro", "textohm"].map(shows);
+        assert_eq!(some, ["$", "'", "`", "€", "\u{2126}"], "{family}");
+    }
+    let listed = typeset("edge-ts1-listing", "\\usepackage{listings}", "\\lstinline|\\section{x} 100% & $|");
+    assert_eq!(listed, ["\\section{x} 100% & $"]);
+}
+
 /// Intuition: a bad byte is reported where it stands, in its file, by every engine: pdflatex stops there, xelatex puts
 /// U+FFFD, lualatex stops. Pins the error at the `\input` that read the file, and no word at all under XeTeX or, for
 /// the document's own file, under any Unicode engine.

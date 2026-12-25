@@ -1758,8 +1758,8 @@ pub(crate) struct Slots<'a> {
     commands: std::rc::Rc<TextCommands<'a>>,
 }
 
-/// What character each text command stands for. [`unicode_symbols`] runs XeTeX's kernel, so it is asked only for a
-/// slot that holds a symbol: a pdfLaTeX document of plain letters builds no second kernel.
+/// What character each text command stands for. [`unicode_symbols`] is a run of its own, so it is asked only for a
+/// slot that holds a symbol.
 struct TextCommands<'a> {
     analysis: &'a Analysis,
     /// What the run itself declared (inputenc).
@@ -1913,23 +1913,37 @@ pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots<'_>> 
     out
 }
 
-/// The character each text command stands for, from the TU encoding, whose slots are Unicode code points: LaTeX's own
-/// `tuenc.def`, which a XeTeX run of the kernel reads, makes `\TU\textbraceleft` a `\chardef` of `{`. Run once.
+/// The character each text command stands for, from the TU encoding, whose slots are Unicode code points. LaTeX's own
+/// `tuenc.def` declares it, read once under the document's own kernel: its test for XeTeX is told yes, and each slot is
+/// kept as written, as pdfTeX's `\chardef` ends at 255. A XeTeX kernel for it is a second one, which the browser lacks.
 fn unicode_symbols(analysis: &Analysis) -> std::sync::Arc<HashMap<String, char>> {
-    use crate::engine::tex::{Meaning, Sym};
+    use crate::engine::tex::{Meaning, Sym, Tok};
     let mut settings = crate::caches::document::probing(&analysis.settings);
-    settings.engine = Some(crate::project::config::Engine::XeTeX);
-    // what the kernel declares, never the machine's load: steps bound it, the clock would cut a cold kernel build short
+    // what the file declares, never the machine's load: steps bound it, the clock would cut a cold kernel build short
     settings.limits.seconds = 0;
-    let text = "\\documentclass{article}\\begin{document}\\end{document}\n";
+    let text = concat!(
+        "\\documentclass{article}\\expandafter\\def\\csname XeTeXrevision\\endcsname{}",
+        "\\def\\DeclareTextSymbol#1#2#3{\\expandafter\\def\\csname#2\\string#1\\endcsname{#3}}",
+        "\\makeatletter\\input{tuenc.def}\\stop\n"
+    );
     let run = || crate::analyze(text, None, &settings);
     crate::caches::document::once(text, &analysis.distribution.roots, &settings, run, |run| {
         let names = run.interner.names();
-        let symbols = names.iter().enumerate().filter_map(|(i, n)| match run.env.meaning(Sym(i as u32)) {
-            Meaning::Register(kind, c) if kind.is_constant() => {
-                Some((n.strip_prefix("TU\\")?.to_string(), char::from_u32(c.into())?))
+        let symbols = names.iter().enumerate().filter_map(|(i, n)| {
+            let command = n.strip_prefix("TU\\").filter(|n| n.chars().all(char::is_alphabetic))?;
+            let Meaning::Macro(m) = run.env.meaning(Sym(i as u32)) else { return None };
+            // a symbol's `"0024`, or a command's first: `\remove@tlig{"0027}`, `\iffontchar\font"2217 …`. An accent
+            // has an argument, and its slot is no character of its own.
+            let toks = m.replacement_text.iter().map(|t| t.tok);
+            if toks.clone().any(|t| matches!(t, Tok::Param(_))) {
+                return None;
             }
-            _ => None,
+            let hex = toks.skip_while(|t| !matches!(t, Tok::Chr('"', _))).skip(1).map_while(|t| match t {
+                Tok::Chr(d, _) if d.is_ascii_hexdigit() => Some(d),
+                _ => None,
+            });
+            let c = char::from_u32(u32::from_str_radix(&hex.collect::<String>(), 16).ok()?)?;
+            Some((command.to_string(), c))
         });
         (std::sync::Arc::new(symbols.collect()), !run.stopped())
     })
@@ -3291,7 +3305,7 @@ impl std::fmt::Display for At {
     }
 }
 
-fn resolve(analysis: &Analysis, names: &[String], at: Option<&At>) -> Vec<NodeId> {
+fn resolve(analysis: &Analysis, names: &[String], at: Option<&At>, direction: Direction) -> Vec<NodeId> {
     // `\~` names the control symbol and `~` names the name or, for a single
     // character, the active character, which lives apart from it (tex.web § 222).
     let named = |name: &str| {
@@ -3308,6 +3322,22 @@ fn resolve(analysis: &Analysis, names: &[String], at: Option<&At>) -> Vec<NodeId
         .filter(|(_, vertex)| named(analysis.interner.name(vertex.name)))
         .map(|(id, _)| NodeId::at(id))
         .collect();
+    // A key the document declares (`\label`) is what its declaration makes of it: `\ref` depends on it, not it on `\ref`.
+    let vertex = |id: &NodeId| &analysis.graph.vertices[id.index()];
+    let declared: BTreeSet<(Sym, Span)> = (out.iter().map(vertex))
+        .filter(|v| v.key && v.tag == crate::analysis::graph::VertexTag::VariableDefinition)
+        // The `.aux` declares it again, from the run before.
+        .filter(|v| inlined(analysis, v.span.file))
+        .map(|v| (v.name, v.span))
+        .collect();
+    if direction == Direction::Backward && !declared.is_empty() {
+        out.retain(|id| {
+            let v = vertex(id);
+            !v.key || declared.contains(&(v.name, v.span)) || !declared.iter().any(|d| d.0 == v.name)
+        });
+        let vertices = analysis.graph.vertices.iter().enumerate();
+        out.extend(vertices.filter(|(_, v)| declared.iter().any(|d| d.1 == v.span)).map(|(id, _)| NodeId::at(id)));
+    }
     if let Some(at) = at {
         out.extend(at_position(analysis, at));
     }
@@ -3373,15 +3403,9 @@ pub fn slice(analysis: &Analysis, names: &[String], at: Option<&At>, direction: 
         region.iter().any(code).then(|| At { line: first, col: 1, end: Some((last, u32::MAX)), ..a.clone() })
     });
     let at = region.as_ref().or(at);
-    let mut records = slice_from(analysis, resolve(analysis, names, at), direction);
+    let mut records = slice_from(analysis, resolve(analysis, names, at, direction), direction);
     // A range of lines keeps its lines, also the text no vertex stands for.
     if let Some((at, file, (last, _))) = at.and_then(|at| Some((at, at.file(analysis)?, at.end?))) {
-        // An environment begun there is one box: its body sets its size.
-        let last = environments(analysis)
-            .into_iter()
-            .filter(|(begin, end, _)| begin.file == file && end.file == file && (at.line..=last).contains(&begin.line))
-            .map(|(_, end, _)| end.line)
-            .fold(last, u32::max);
         // The run's end ships out the last page, and with it all that is on it.
         let main = analysis.main_file;
         let ends = frame(analysis, &[]).ends;
@@ -3389,12 +3413,7 @@ pub fn slice(analysis: &Analysis, names: &[String], at: Option<&At>, direction: 
             true => 1,
             false => at.line,
         };
-        for line in first..=last {
-            let mut record = place(analysis, Span::new(file, line, 1));
-            record.insert("tag".into(), json!("line"));
-            record.insert("file_id".into(), json!(file));
-            records.push(record);
-        }
+        records.extend(line_records(analysis, file, first, last));
     }
     records
 }
@@ -3434,14 +3453,16 @@ fn slice_limit(analysis: &Analysis, criteria: &[NodeId]) -> NodeId {
 
 /// A backward slice from `nodes` that answers a body vertex to its own call.
 fn backward(analysis: &Analysis, nodes: &[NodeId], limit: NodeId) -> Vec<NodeId> {
-    let bound = slice_bound(analysis, limit, Some(analysis.main_file));
-    analysis.graph.slice_until(nodes, SLICE_EDGES, false, &bound)
+    let bound = slice_bound(analysis, limit, true);
+    // What a kept call ran is asked for as that call ran it, not for each call that runs the same body.
+    let criteria = nodes.iter().map(|&id| (id, analysis.graph.entry(id, &bound.home)));
+    analysis.graph.slice_until(criteria, SLICE_EDGES, false, &bound)
 }
 
 /// Trimmed (`slice.trim`), a load and `\begin{document}` are opaque: what
 /// reads their effects depends on the definitions their files made, not on
 /// the whole call, so a package nothing uses stays out.
-fn slice_bound(analysis: &Analysis, limit: NodeId, home: Option<FileId>) -> crate::analysis::graph::SliceBound {
+fn slice_bound(analysis: &Analysis, limit: NodeId, calls: bool) -> crate::analysis::graph::SliceBound {
     let mut opaque = crate::fixed::HashSet::default();
     if analysis.settings.slice.trim {
         let main = analysis.main_file;
@@ -3464,6 +3485,9 @@ fn slice_bound(analysis: &Analysis, limit: NodeId, home: Option<FileId>) -> crat
         );
         opaque.extend(frame_construct(analysis, &frame(analysis, &[])));
     }
+    // The files whose calls tell one expansion of a body from another.
+    let files = (0..analysis.files.len() as FileId).filter(|&file| calls && inlined(analysis, file));
+    let home: crate::fixed::HashSet<FileId> = files.collect();
     crate::analysis::graph::SliceBound { limit, home, opaque }
 }
 
@@ -3520,18 +3544,36 @@ fn runs(analysis: &Analysis, criteria: &[NodeId]) -> Vec<NodeId> {
         .collect()
 }
 
+/// Lines a slice keeps whole, also the text no vertex stands for.
+fn line_records(analysis: &Analysis, file: FileId, first: u32, last: u32) -> impl Iterator<Item = Record> + '_ {
+    (first..=last).map(move |line| {
+        let mut record = place(analysis, Span::new(file, line, 1));
+        record.insert("tag".into(), json!("line"));
+        record.insert("file_id".into(), json!(file));
+        record
+    })
+}
+
 fn slice_from(analysis: &Analysis, criteria: Vec<NodeId>, direction: Direction) -> Vec<Record> {
     let forward = direction == Direction::Forward;
-    let bound = slice_bound(
-        analysis,
-        if forward { NodeId(u32::MAX) } else { slice_limit(analysis, &criteria) },
-        (!forward).then_some(analysis.main_file),
-    );
-    let criteria = runs(analysis, &criteria);
-    analysis
-        .graph
-        .slice_until(&criteria, SLICE_EDGES, forward, &bound)
-        .into_iter()
+    let bound = slice_bound(analysis, if forward { NodeId(u32::MAX) } else { slice_limit(analysis, &criteria) }, true);
+    // An environment asked for is one box: its body sets its size.
+    let asked: BTreeSet<Span> = criteria.iter().filter_map(|&id| analysis.graph.vertex(id)).map(|v| v.span).collect();
+    let whole: Vec<(Span, Span, String)> = match forward {
+        true => Vec::new(),
+        false => environments(analysis).into_iter().filter(|(begin, ..)| asked.contains(begin)).collect(),
+    };
+    let mut criteria = runs(analysis, &criteria);
+    let kept = loop {
+        let kept = analysis.graph.slice_until(criteria.iter().map(|&c| (c, None)), SLICE_EDGES, forward, &bound);
+        // What a kept call wrote to a file the next run reads (`.aux`) depends on it too.
+        let read = if forward { read_back(analysis, &kept) } else { Vec::new() };
+        if read.is_empty() {
+            break kept;
+        }
+        criteria.extend(read);
+    };
+    kept.into_iter()
         .filter_map(|id| {
             let vertex = analysis.graph.vertex(id)?;
             let mut record = place(analysis, vertex.span);
@@ -3540,6 +3582,7 @@ fn slice_from(analysis: &Analysis, criteria: Vec<NodeId>, direction: Direction) 
             record.insert("name".into(), json!(vertex.render(&analysis.interner)));
             Some(record)
         })
+        .chain(whole.iter().flat_map(|(begin, end, _)| line_records(analysis, begin.file, begin.line, end.line)))
         .collect()
 }
 
@@ -3591,7 +3634,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     // The document's catcode changes stay either way; a package's stay inside its load.
     let trim = analysis.settings.slice.trim;
     let construct = frame_construct(analysis, &frame);
-    let loads = slice_bound(analysis, NodeId(u32::MAX), None).opaque;
+    let loads = slice_bound(analysis, NodeId(u32::MAX), false).opaque;
     let from: Vec<NodeId> =
         frame.nodes.iter().copied().filter(|n| !trim || !construct.contains(n) && !loads.contains(n)).collect();
     let limit = reach(&mut nodes.iter().chain(&from).copied());
@@ -3613,12 +3656,13 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let magic = crate::plugins::magic::scan_with(source, &analysis.settings.magic);
     framing.entry(analysis.main_file).or_default().extend(magic.iter().map(|m| m.line as u32));
     let peeks = peeks(analysis);
+    let written = Written::of(analysis);
     let lines = loop {
         let lines = kept_lines(analysis, &nodes, &peeks, &framing, &mut texts);
         let extra: Vec<NodeId> = on_kept_lines(analysis, &lines, &frame.ends, &loads)
             .into_iter()
             .chain(enclosing_environments(analysis, &lines))
-            .chain(written_back(analysis, &nodes))
+            .chain(written_back(analysis, &written, &nodes))
             .filter(|node| !nodes.contains(node))
             .filter(|node| !trim || !construct.contains(node))
             .collect();
@@ -3725,7 +3769,7 @@ fn whole_inputs(
 fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeSet<u32>>) -> String {
     let main = analysis.main_path();
     let root = std::fs::canonicalize(main).ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
-    let local = |path: &Path| !analysis.distribution.roots.iter().any(|root| path.starts_with(root));
+    let local = |path: &Path| !installed(analysis, path);
     let written =
         |path: &Path| analysis.facts.written_files.iter().any(|w| Path::new(w).file_name() == path.file_name());
     let mut files: Vec<(PathBuf, PathBuf)> = project_files(analysis, text);
@@ -3838,10 +3882,8 @@ fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
 /// the project's own: a slice is made to be passed on, and a document can name any file of its reader.
 pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)> {
     let main_dir = analysis.main_path().parent().unwrap_or_else(|| Path::new(""));
-    let local = |path: &Path| {
-        !analysis.distribution.roots.iter().any(|root| path.starts_with(root))
-            && crate::project::paths::of_project(analysis.main_path(), path)
-    };
+    let local =
+        |path: &Path| !installed(analysis, path) && crate::project::paths::of_project(analysis.main_path(), path);
     // Both sides canonical: `-f paper.tex` has folder `""`, and its copy is named by the absolute path.
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let main_abs = canonical(if main_dir.as_os_str().is_empty() { Path::new(".") } else { main_dir });
@@ -3953,10 +3995,14 @@ fn option_lines(analysis: &Analysis) -> Vec<u32> {
     }
     let options: Vec<NodeId> =
         analysis.facts.defs.iter().filter(|d| d.tag == "option" && d.span.file == main).map(|d| d.node).collect();
-    let bound = crate::analysis::graph::SliceBound { limit: NodeId(u32::MAX), home: None, opaque: Default::default() };
+    let bound = crate::analysis::graph::SliceBound {
+        limit: NodeId(u32::MAX),
+        home: Default::default(),
+        opaque: Default::default(),
+    };
     analysis
         .graph
-        .slice_until(&options, SLICE_EDGES, true, &bound)
+        .slice_until(options.into_iter().map(|c| (c, None)), SLICE_EDGES, true, &bound)
         .into_iter()
         .filter_map(|id| analysis.graph.vertex(id))
         .filter(|v| straight(analysis, v) && v.span.file == main)
@@ -3988,31 +4034,95 @@ fn on_kept_lines(
     (0..kept.len()).filter(|&i| kept[i]).map(NodeId::at).collect()
 }
 
-/// The writes a kept line read back depends on: a vertex of a file the run
-/// wrote itself (the `.aux`) stands for every call of the document's own
-/// files that wrote a line, since which of them wrote it is not tracked.
-/// The run before wrote the whole file, so a write after the reader counts.
-fn written_back(analysis: &Analysis, nodes: &BTreeSet<NodeId>) -> Vec<NodeId> {
-    let written = |file: FileId| {
-        let name = Path::new(analysis.file_name(file)).file_name();
-        analysis.facts.written_files.iter().any(|w| Path::new(w).file_name() == name)
-    };
-    if !nodes.iter().filter_map(|&id| analysis.graph.vertex(id)).any(|v| written(v.span.file)) {
-        return Vec::new();
+/// Who wrote what the run reads back: each line of a file the build writes itself (`.aux`, `.toc`), with the
+/// calls of the document's own files whose `\write` holds it.
+struct Written<'a> {
+    /// What the last run read, by file.
+    lines: BTreeMap<FileId, Vec<&'a str>>,
+    /// Each write of the document's ([`bare`]) and its call.
+    writes: Vec<(String, Span)>,
+}
+
+impl<'a> Written<'a> {
+    fn of(analysis: &'a Analysis) -> Self {
+        // The run before the last wrote what the last one read.
+        let runs = &analysis.written_runs;
+        let read = runs.len().checked_sub(2).map_or(&analysis.written, |last| &runs[last]);
+        let wrote = |file: usize| {
+            let path = Path::new(analysis.file_name(file as FileId));
+            let ours = |name: &str| Path::new(name).file_name() == path.file_name();
+            analysis.facts.written_files.iter().any(|name| ours(name)).then(|| {
+                let text = read.iter().find(|(name, _)| ours(name)).and_then(|(_, text)| text.as_deref());
+                (file as FileId, text.map(|t| t.lines().collect()).unwrap_or_default())
+            })
+        };
+        let writes = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Write);
+        Written {
+            lines: (0..analysis.files.len()).filter_map(wrote).collect(),
+            writes: writes
+                .filter_map(|o| Some((bare(&o.key), o.call?.1)))
+                .filter(|(_, call)| inlined(analysis, call.file))
+                .collect(),
+        }
     }
-    let calls: BTreeSet<Span> = analysis
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::Write)
-        .filter_map(|o| o.call.map(|(_, span)| span))
-        .filter(|span| inlined(analysis, span.file))
-        .collect();
+
+    /// The calls that wrote `line` of `file`: those with a write that holds the line's known text in order. A line
+    /// no write holds may come from any of them.
+    fn writers(&self, file: FileId, line: u32) -> BTreeSet<Span> {
+        let text = self.lines.get(&file).and_then(|l| l.get(line as usize - 1)).copied().unwrap_or_default();
+        let code = bare(&text[..crate::engine::tex::comment_start(text).unwrap_or(text.len())]);
+        let holds = |write: &str| {
+            let known = code.split(crate::engine::tex::is_unknown_char).filter(|part| !part.is_empty());
+            known.into_iter().try_fold(write, |rest, part| Some(rest.split_once(part)?.1)).is_some()
+        };
+        let known = code.contains(|c| !crate::engine::tex::is_unknown_char(c));
+        let from: BTreeSet<Span> =
+            self.writes.iter().filter(|(write, _)| known && holds(write)).map(|(_, call)| *call).collect();
+        if from.is_empty() { self.writes.iter().map(|(_, call)| *call).collect() } else { from }
+    }
+}
+
+/// `text` as a write's record and a file's line both spell it: without spaces, braces and escape characters.
+fn bare(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '{' | '}' | '\\')).collect()
+}
+
+/// The vertices the run read straight from the document at one of `calls`.
+fn called_at(analysis: &Analysis, calls: &BTreeSet<Span>) -> Vec<NodeId> {
     (0..analysis.graph.vertices.len())
         .map(NodeId::at)
         .filter(|&id| straight(analysis, &analysis.graph.vertices[id.index()]))
         .filter(|&id| calls.contains(&analysis.graph.vertices[id.index()].span))
         .collect()
+}
+
+/// The writes a kept line read back depends on: a vertex of a file the run
+/// wrote itself (the `.aux`) stands for the calls that wrote its line.
+/// The run before wrote the whole file, so a write after the reader counts.
+fn written_back(analysis: &Analysis, written: &Written, nodes: &BTreeSet<NodeId>) -> Vec<NodeId> {
+    let lines: BTreeSet<(FileId, u32)> = nodes
+        .iter()
+        .filter_map(|&id| analysis.graph.vertex(id))
+        .filter(|v| written.lines.contains_key(&v.span.file))
+        .map(|v| (v.span.file, v.span.line))
+        .collect();
+    let calls: BTreeSet<Span> = lines.into_iter().flat_map(|(file, line)| written.writers(file, line)).collect();
+    if calls.is_empty() { Vec::new() } else { called_at(analysis, &calls) }
+}
+
+/// The other way round: what the run read back of the lines a call among `kept` wrote, without what is in `kept`.
+fn read_back(analysis: &Analysis, kept: &[NodeId]) -> Vec<NodeId> {
+    let written = Written::of(analysis);
+    let have: BTreeSet<NodeId> = kept.iter().copied().collect();
+    let calls: BTreeSet<Span> = kept.iter().filter_map(|&id| analysis.graph.vertex(id)).map(|v| v.span).collect();
+    let mut read: BTreeMap<(FileId, u32), Vec<NodeId>> = BTreeMap::new();
+    for (id, v) in analysis.graph.vertices.iter().enumerate() {
+        if written.lines.contains_key(&v.span.file) && !have.contains(&NodeId::at(id)) {
+            read.entry((v.span.file, v.span.line)).or_default().push(NodeId::at(id));
+        }
+    }
+    read.retain(|&(file, line), _| written.writers(file, line).iter().any(|call| calls.contains(call)));
+    read.into_values().flatten().collect()
 }
 
 /// Both ends of every environment that holds a kept line: a line kept
@@ -4076,7 +4186,7 @@ fn enclosing_groups(analysis: &Analysis, lines: &BTreeMap<FileId, BTreeSet<u32>>
 
 /// Every line of a paragraph that a kept line sets a character of: TeX
 /// breaks a paragraph into lines as a whole, so where a character lands
-/// depends on all of it.  The paragraphs are the run's (`\par`), each the
+/// depends on all of it.  The paragraphs are the run's ([`paragraphs`]), each the
 /// lines of its file from its first character to its last.
 fn enclosing_paragraphs(
     analysis: &Analysis,
@@ -4086,58 +4196,79 @@ fn enclosing_paragraphs(
     let text = &analysis.facts.text;
     // A space shows only when its glue stays (tex.web § 816): one a
     // paragraph's end removes is no part of it.
-    let shows: Vec<bool> = text
-        .chars
-        .chars()
-        .zip(&text.at)
-        .map(|(c, s)| !c.is_whitespace() || analysis.facts.kept_spaces.contains_key(&s.span))
-        .collect();
+    let shows = |s: &crate::analysis::facts::Spot, c: char| {
+        !c.is_whitespace() || analysis.facts.kept_spaces.contains_key(&s.span)
+    };
+    // The frame's lines are kept whatever the criterion.
+    let mine = |s: &crate::analysis::facts::Spot| !(s.span.file == analysis.main_file && frame.contains(&s.span.line));
+    // Per paragraph: its lines by file, and whether a kept line sets a character of it.
+    let mut spans: BTreeMap<usize, (BTreeMap<FileId, (u32, u32)>, bool)> = BTreeMap::new();
+    for ((of, spot), c) in paragraphs(text).into_iter().zip(&text.at).zip(text.chars.chars()) {
+        if !shows(spot, c) || !inlined(analysis, spot.span.file) {
+            continue;
+        }
+        let (files, touched) = spans.entry(of).or_default();
+        let line = spot.span.line;
+        let range = files.entry(spot.span.file).or_insert((line, line));
+        *range = (range.0.min(line), range.1.max(line));
+        *touched |= mine(spot) && lines.get(&spot.span.file).is_some_and(|k| k.contains(&line));
+    }
     let mut out = Vec::new();
-    let mut start = 0usize;
-    for end in text.pars.iter().map(|&p| p as usize).chain([text.at.len()]) {
-        let range = start.min(end)..end;
-        start = end;
-        let spots: Vec<&crate::analysis::facts::Spot> =
-            range.filter(|&i| shows.get(i) == Some(&true)).map(|i| &text.at[i]).collect();
-        let mut spans: BTreeMap<FileId, (u32, u32)> = BTreeMap::new();
-        for spot in spots.iter().filter(|s| inlined(analysis, s.span.file)) {
-            let range = spans.entry(spot.span.file).or_insert((spot.span.line, spot.span.line));
-            *range = (range.0.min(spot.span.line), range.1.max(spot.span.line));
-        }
-        // The frame's lines are kept whatever the criterion.
-        let mine =
-            |s: &crate::analysis::facts::Spot| !(s.span.file == analysis.main_file && frame.contains(&s.span.line));
-        let touched =
-            spots.iter().filter(|s| mine(s)).any(|s| lines.get(&s.span.file).is_some_and(|k| k.contains(&s.span.line)));
-        if touched {
-            for (&file, &(a, b)) in &spans {
-                let kept = lines.get(&file);
-                out.extend((a..=b).filter(|l| !kept.is_some_and(|k| k.contains(l))).map(|l| (file, l)));
-            }
-        }
+    for (&file, &(a, b)) in spans.values().filter(|p| p.1).flat_map(|p| &p.0) {
+        let kept = lines.get(&file);
+        out.extend((a..=b).filter(|l| !kept.is_some_and(|k| k.contains(l))).map(|l| (file, l)));
     }
     out
 }
 
-/// Every line of every evaluated `\if…\fi` that holds a kept line of a
-/// package or a class being sliced on its own: analyzed alone,
-/// `\ProcessOptions` sees none of a real caller's options, so a switch a
-/// `\DeclareOption` sets may be decided the wrong way for whoever loads the
-/// slice for real.  The arm this run did not take is no dependency it can
-/// find, so the whole conditional is kept wherever anything of it is.  A
-/// document sliced from itself makes the same decision every time.
+/// The paragraph of each character. What is set into a box register or an insert (a float, a footnote) is set apart
+/// from the paragraph it stands in, which goes on after it: TeX saves its list on the nest (tex.web § 216).
+fn paragraphs(text: &crate::analysis::facts::Text) -> Vec<usize> {
+    let mut apart: Vec<(u32, u32)> =
+        text.boxed.iter().chain(&text.inserts).copied().filter(|(from, to)| from < to).collect();
+    apart.sort_unstable_by_key(|&(from, to)| (from, std::cmp::Reverse(to)));
+    let (mut apart, mut ends) = (apart.into_iter().peekable(), text.pars.iter().peekable());
+    let begins = |at: u32| text.par_starts.binary_search_by_key(&at, |s| s.0).is_ok();
+    let mut last = 0;
+    let mut next = || {
+        last += 1;
+        last
+    };
+    // The lists being built: the page, then each box in it, with its end and its paragraph.
+    let mut lists = vec![(u32::MAX, 0)];
+    (0..text.at.len() as u32)
+        .map(|i| {
+            let ended = std::iter::from_fn(|| ends.next_if(|&&end| end <= i)).last() == Some(&i);
+            let was = lists.len();
+            while lists.last().is_some_and(|list| list.0 <= i) {
+                lists.pop();
+            }
+            // Right after a box, the end may be the one of the box's last paragraph.
+            if ended && (lists.len() == was || begins(i)) {
+                lists.last_mut().expect("the page").1 = next();
+            }
+            while let Some((_, to)) = apart.next_if(|a| a.0 <= i) {
+                lists.push((to, next()));
+            }
+            lists.last().expect("the page").1
+        })
+        .collect()
+}
+
+/// The lines of each conditional the slice holds a part of: where its `\if`, an `\else` or its `\fi` is kept, all of
+/// these are, since one alone skips other text or is an error. A line of an arm the run took alone needs none of them,
+/// a line of an undecided one all. A library's conditionals are kept whole, since who loads it decides what they take.
 fn enclosing_conditionals(analysis: &Analysis, lines: &BTreeMap<FileId, BTreeSet<u32>>) -> Vec<(FileId, u32)> {
     let library = analysis.files.get(analysis.main_file as usize).is_some_and(|f| f.kind.is_package());
-    if !library {
-        return Vec::new();
-    }
+    let kept = |at: &(FileId, u32)| lines.get(&at.0).is_some_and(|kept| kept.contains(&at.1));
     let mut out = Vec::new();
     for cond in &analysis.facts.conditionals {
-        let Some(fi) = cond.fi else { continue };
-        let Some(kept) = lines.get(&cond.at.file) else { continue };
-        let range = cond.at.line..=fi.line;
-        if kept.range(range.clone()).next().is_some() {
-            out.extend(range.filter(|line| !kept.contains(line)).map(|line| (cond.at.file, line)));
+        let Some(fi) = cond.fi.filter(|_| inlined(analysis, cond.at.file)) else { continue };
+        let whole = || (cond.at.line..=fi.line).map(|line| (cond.at.file, line));
+        let marks = || [cond.at, fi].into_iter().chain(cond.arms.iter().copied()).map(|s| (s.file, s.line));
+        if marks().any(|at| kept(&at)) || (library || cond.undecided) && whole().any(|at| kept(&at)) {
+            let part: Vec<_> = if library { whole().collect() } else { marks().collect() };
+            out.extend(part.into_iter().filter(|at| !kept(at)));
         }
     }
     out
@@ -4274,6 +4405,11 @@ fn straight(analysis: &Analysis, v: &crate::analysis::graph::Vertex) -> bool {
     v.within.and_then(|w| analysis.graph.vertex(w)).is_none_or(|w| input && !inlined(analysis, w.span.file))
 }
 
+/// Whether `path` lies in a TeX tree of the installation.
+fn installed(analysis: &Analysis, path: &Path) -> bool {
+    analysis.distribution.roots.iter().any(|root| path.starts_with(root))
+}
+
 /// Whether a file's own lines go into the reconstruction: the main file and what it reads as input,
 /// not packages or classes. Not build-written files (`.aux`, `.toc`): the slice's build writes them again.
 fn inlined(analysis: &Analysis, file: FileId) -> bool {
@@ -4285,8 +4421,10 @@ fn inlined(analysis: &Analysis, file: FileId) -> bool {
         if file == analysis.main_file {
             return true;
         }
-        // Installation files are never inlined: a load deep in the kernel would pin on the main file.
-
+        // An installed file stands at its load, also one read as input (`\DocumentMetadata`'s): its code is no document's.
+        if installed(analysis, Path::new(analysis.file_name(file))) {
+            return false;
+        }
         let Some(load) = loaded_by(analysis, file) else { return false };
         if matches!(load.kind, LoadKind::Package | LoadKind::Class | LoadKind::Inherited) {
             return false;
@@ -5594,7 +5732,7 @@ impl ScopeRow {
     /// What [`ScopeRow::full`] adds to the lean record.
     pub fn more(&self, analysis: &Analysis) -> &Record {
         // a probe in it may pause, and a request answered there may ask for the same row
-        crate::util::progress::built(&self.more, || std::sync::Arc::new(self.more_of(analysis)))
+        crate::util::progress::built(&self.more, || std::sync::Arc::new(self.more_of(analysis))).as_ref()
     }
 
     fn more_of(&self, analysis: &Analysis) -> Record {
