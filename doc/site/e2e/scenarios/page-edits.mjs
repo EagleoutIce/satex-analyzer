@@ -16,7 +16,7 @@ const AT = { js: `(() => { const t = satexHealth().text, at = self.satexPdfCaret
   return JSON.stringify(window.__seen);
 })()` };
 /** All of `AT`'s answers in order, exactly. */
-const seen = (...all) => ({ js: new RegExp(`^${RegExp.escape(JSON.stringify(all))}$`) });
+const seen = (...all) => ({ js: new RegExp(`^${JSON.stringify(all).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`) });
 const TYPE = [{ do: { press: { sel: '.side-tabs [data-panel=play-typeset]' } } }, { do: { toggle: { sel: '#ts-type', want: true } } }, { settle: true }, { wait: 400 }];
 const doc = (body, preamble = '') => `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
 const LIST = doc('Hello.\n\\begin{itemize}\n  \\item First apple\n  \\item Second banana\n\\end{itemize}');

@@ -205,6 +205,7 @@ impl<'a> Machine<'a> {
                 | crate::engine::builtins::Syntax::Fraction { .. }
                 | crate::engine::builtins::Syntax::UMath(_)
                 | crate::engine::builtins::Syntax::Deferred
+                | crate::engine::builtins::Syntax::MathOption
                 // tex.web § 1112: `\/` in math is a kern of 0.
                 | crate::engine::builtins::Syntax::ItalicCorrection,
             )) => true,

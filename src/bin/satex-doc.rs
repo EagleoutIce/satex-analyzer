@@ -515,7 +515,8 @@ fn find_identifier_line(content: &str, identifier: &str) -> Option<u32> {
 /// `satex` binary and `satex-doc` otherwise work offline.
 fn curl(url: &str) -> Result<String, String> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sSL", "--max-time", "30", "--fail"]);
+    // a server's 5xx passes by itself, a 404 is asked once
+    cmd.args(["-sSL", "--max-time", "30", "--retry", "4", "--fail"]);
     if url.starts_with("https://api.github.com/")
         && let Some(token) = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty())
     {

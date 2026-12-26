@@ -258,7 +258,7 @@ The small number behind a primitive is in how many contexts its answer is compar
 | `\luabytecode` <sub>65</sub>, `\luabytecodecall` <sub>65</sub>, `\luafunction` <sub>68</sub>, `\luafunctioncall` <sub>68</sub> | [approximated][builtins-3373] | Function runs for real where a Lua host is available. A failed or unavailable run is diagnosed and widened |
 | `\luadef` <sub>79</sub> | [exact][builtins-3378] | Names a Lua function, expandable unless `\protected` |
 | `\luatexversion` <sub>77</sub> | [exact][builtins-3078] | Probed from the real `luatex --version` for this run, 124 without one |
-| `\mathoption` <sub>11</sub> | [exact][builtins-3156] | Ends the run, as LuaTeX does |
+| `\mathoption` <sub>11</sub> | [exact][builtins-3156] | Up to 1.22 reads `old⟨number⟩`, since 1.24 ends the run, as LuaTeX does |
 | `\mathstyle` <sub>75</sub> | [approximated][builtins-3239] | Style of the formula satex follows. Digits of unknown value where it is not followed |
 | `\nohrule` <sub>94</sub> | [exact][builtins-3304] | Real item, appended to the list satex tracks |
 | `\novrule` <sub>95</sub> | [approximated][builtins-3269] | Real rule item in a horizontal list, but a `\vrule` met in a vertical list starts a paragraph and widens the enclosing box's dimensions rather than answering them exactly |

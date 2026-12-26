@@ -16,6 +16,27 @@ use crate::engine::source::{DEFAULT_ENCODING, Foreign};
 use crate::engine::tex::{Body, Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
 
+/// The METAFONT files `name` can be made from: its own, else what the source `mktexmf` writes for a name
+/// that ends in its size reads (the script's cases; `generate ecrm` of `ec` and `tc` reads `ecrm` too).
+fn metafont_sources(name: &str) -> Vec<String> {
+    let mut sources = vec![name.to_string()];
+    let root = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if root.len() < name.len() {
+        let starts = |ps: &[&str]| ps.iter().any(|p| name.starts_with(p));
+        let driver = if starts(&["cs", "lcsss", "icscsc", "icstt", "ilcsss"]) {
+            "cscode"
+        } else if starts(&["wn", "rx", "la", "lb", "lc", "ld", "lh", "ll"]) {
+            "fikparm"
+        } else if starts(&["gl", "gm", "go", "gr", "gs", "gt"]) {
+            "cbgreek"
+        } else {
+            root
+        };
+        sources.extend([format!("b-{root}"), driver.to_string()]);
+    }
+    sources
+}
+
 /// Keeps font tables and other engine state out of the control-sequence namespace.
 pub(crate) const ENGINE: char = '\u{4}';
 
@@ -30,6 +51,8 @@ pub(crate) const UNKNOWN_FONT: u16 = u16::MAX;
 pub(crate) const NFSS: [&str; 8] =
     ["cf@encoding", "f@family", "f@series", "f@shape", "f@size", "current@color", "current@page@color", "languagename"];
 /// etex_man § 3: `\eTeXversion` and `\eTeXrevision`.
+/// The first `\luatexversion` of TeX Live whose `\mathoption` ends the run.
+const MATHOPTION_ENDS: i64 = 124;
 const ETEX_VERSION: i64 = 2;
 const ETEX_REVISION: &str = ".6";
 /// `\pdftexversion` is 140 for 1.40, `\pdftexrevision` the last part of the TeX Live version.
@@ -2073,7 +2096,7 @@ impl Machine<'_> {
                 // Nor does a search with no tree to look in say that TeX finds none.
                 let installed = resolver.distribution();
                 let partial = installed.bundle.is_some() || installed.roots.is_empty() || cfg!(target_arch = "wasm32");
-                match resolver.font(name, "mf", &base) {
+                match metafont_sources(name).iter().find_map(|source| resolver.font(source, "mf", &base)) {
                     Some(_) => FontSource::Unknown,
                     None if partial => FontSource::Unknown,
                     None => FontSource::Missing,
@@ -2886,7 +2909,13 @@ impl Machine<'_> {
                 }
             }
             Syntax::Deferred => self.prefixes.immediate = false,
-            Syntax::Obsolete => {
+            Syntax::MathOption if crate::plugins::lua::engine_version(&self.cfg) < MATHOPTION_ENDS => {
+                // Up to 1.22 it knows one key, any other text is typeset with a warning.
+                if self.scan_keyword("old") {
+                    self.scan_int();
+                }
+            }
+            Syntax::MathOption => {
                 let text = "\\mathoption is obsolete: LuaTeX ends the run".into();
                 self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
                 self.halt_capacity("obsolete command");

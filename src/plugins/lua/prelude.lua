@@ -367,9 +367,10 @@ function starts.luaotfload()
     } do
       if numbers[name] then registered[name] = marker end
       -- luatexbase's own list of it: `in_callback`, `callback_descriptions` and `remove_from_callback` read what satex does
-      -- not hold. The other table `in_callback` reads has the name.
+      -- not hold, under whatever field (`description`, since 2026-11 `identifier`). The other table `in_callback` reads has
+      -- the name.
       for _, lists in ipairs(satex.held(luatexbase.in_callback)) do
-        if lists[name] == nil then lists[name] = { { func = marker, description = marker } } end
+        if lists[name] == nil then lists[name] = { setmetatable({}, { __index = function() return marker end }) } end
       end
     end
     if rawget(_G, "fonts") == nil then rawset(_G, "fonts", loader_table({}, "fonts")) end

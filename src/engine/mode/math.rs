@@ -1270,7 +1270,7 @@ impl Machine<'_> {
                             | P::OpenIn
                             | P::CloseIn
                             | P::CaseShift(_)
-                            | P::Command(S::Limits | S::Deferred | S::Show | S::UMath(UMath::Script { .. }))
+                            | P::Command(S::Limits | S::Deferred | S::MathOption | S::Show | S::UMath(UMath::Script { .. }))
                             // § 1105: an atom is no glue, kern or penalty, and stays.
                             | P::Typeset(Typeset::Plain)
                             // § 1110: in math nothing is unboxed.

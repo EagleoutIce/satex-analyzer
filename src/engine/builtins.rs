@@ -363,8 +363,8 @@ pub enum Syntax {
     Deferred,
     /// LuaTeX's `\useboxresource` and `\useimageresource`: a rule specification and an index.
     UseResource,
-    /// LuaTeX's `\mathoption`, which ends the run ("obsolete command").
-    Obsolete,
+    /// LuaTeX's `\mathoption`: `old⟨number⟩` or nothing up to 1.22, since 1.24 it ends the run ("obsolete command").
+    MathOption,
     CombineToks(Combine),
     /// `\mathord` … `\mathinner`: the next atom's type, tex.web § 1156
     /// (0 ord, 1 op, 2 bin, 3 rel, 4 open, 5 close, 6 punct, 7 inner).
@@ -1945,7 +1945,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
             ("letcharcode", Syntax::LetCharCode),
             ("clearmarks", Syntax::ClearMarks),
             ("deferred", Syntax::Deferred),
-            ("mathoption", Syntax::Obsolete),
+            ("mathoption", Syntax::MathOption),
             // Outside `tex.runtoks` nothing ends.
             ("endlocalcontrol", Syntax::NoEffect),
             // DVI extensions do nothing in a PDF.
@@ -3153,7 +3153,7 @@ fn syntax_verdict(s: Syntax) -> Judgment {
             V::Approximated,
             "a rule of the saved box's or image's size, scaled to the lengths given within a scaled point",
         ),
-        S::Obsolete => at!(V::Exact, "ends the run, as LuaTeX does"),
+        S::MathOption => at!(V::Exact, "up to 1.22 reads `old⟨number⟩`, since 1.24 ends the run, as LuaTeX does"),
         S::PdfXForm => at!(V::Approximated, "takes the box. Its size is kept in LuaTeX, its object number is unknown"),
         S::CombineToks(_) => at!(
             V::Approximated,

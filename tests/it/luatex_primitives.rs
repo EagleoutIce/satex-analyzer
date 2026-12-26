@@ -3,7 +3,9 @@
 
 use crate::support::installed;
 use crate::umath::{read, sizes};
-use satex::project::config::Engine;
+use satex::analysis::machine::Machine;
+use satex::plugins::Kernel;
+use satex::project::config::{Config, Engine};
 
 /// Each text expands, after its source, to what luatex printed.
 fn reads(cases: &[(&str, &str, &str)]) {
@@ -580,4 +582,16 @@ fn patterns_are_too_late_after_a_second_pass() {
 #[test]
 fn a_special_takes_the_keyword_shipout() {
     reads(&[(r"\font\zf=cmr10 \setbox1\hbox{\zf\special shipout{abc}}", r"\the\wd1", "0.0pt")]);
+}
+
+/// LuaTeX 1.22 reads `old⟨number⟩` and typesets any other text, 1.24 ends the run.
+#[test]
+fn mathoption_ends_the_run_only_where_the_installed_luatex_does() {
+    let Some(version) = satex::plugins::lua::installed_version() else { return };
+    let cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+    let source =
+        "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\$=3 \\setbox7=\\hbox{$\\mathoption old 1 $}\\def\\after{}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    let reached = analysis.interner.lookup("after").is_some_and(|s| analysis.env.is_defined(s));
+    assert_eq!(reached, version < 124, "LuaTeX {version}");
 }

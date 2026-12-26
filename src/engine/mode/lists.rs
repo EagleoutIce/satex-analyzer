@@ -806,7 +806,7 @@ impl Machine<'_> {
                 | Syntax::PdfXForm
                 | Syntax::PdfXImage
                 | Syntax::Deferred
-                | Syntax::Obsolete,
+                | Syntax::MathOption,
             ) => return,
             // `note_mark` appends a mark once its text is read.
             Primitive::Command(Syntax::NumberText) => return,

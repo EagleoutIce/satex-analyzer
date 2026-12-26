@@ -215,6 +215,7 @@ fn the_plain_rules_of_a_table_are_a_setting() {
 
 /// Intuition: how often a word must stand before references to name their kind is the document's convention
 /// (`conventions.ties.learned`): a word seen less often is a word of the sentence, and the reference after it bare.
+/// The reference tied to a capitalized word amid the sentence is named by any count: a noun in every language.
 #[test]
 fn how_often_a_tied_word_names_a_kind_is_a_setting() {
     let source = "\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\n\\section{A}\\label{a}\n\
@@ -224,7 +225,7 @@ fn how_often_a_tied_word_names_a_kind_is_a_setting() {
     let mut stricter = config();
     stricter.conventions.ties.learned += 1;
     let stricter = run_with("learned-more", source, &[], stricter).unwrap();
-    assert_eq!(found(&stricter, "bare-reference"), source.matches("\\ref").count());
+    assert_eq!(found(&stricter, "bare-reference"), 1);
 }
 
 /// Intuition: kpathsea finds `x.tex` or `x` itself for `\input{x}`, as LaTeX's `File `appendix.tex' not found` says
@@ -335,7 +336,7 @@ fn nothing_is_absent_while_a_part_is_missing() {
         ("unused-definition", "\\input{names}", "@", "\\one\\two", &[NAMES]),
         ("dead-definition", "", "\\def\\mine{x}\n@\n\\def\\mine{y}\\mine", "\\mine", &[]),
         ("unused-color", "\\usepackage{xcolor}\\definecolor{mine}{rgb}{1,0,0}", "@", "\\textcolor{mine}{x}", &[]),
-        ("build-bibliography-unneeded", "", "@", "\\cite{k}", &[RC]),
+        ("build-bibliography-unneeded", "", "@", "\\bibliography{refs}", &[RC]),
     ];
     for (i, (code, preamble, body, part, files)) in rows.into_iter().enumerate() {
         let claims = |call: &str, held: bool| {

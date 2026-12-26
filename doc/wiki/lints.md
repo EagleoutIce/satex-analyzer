@@ -358,7 +358,7 @@ A rule lives in the module of its topic under `src/linter/`. Follow these steps.
 3. Append a line with the next number of the category to `src/data/lint-numbers.txt`. The file is append only, so a number is never reused.
 4. Write `run`. Read the text view for prose, the index and facts for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper when the repair is mechanical. A fix kind not listed in `fixes` fails in a debug build.
 5. If the rule needs less than the run, add it to the `NEEDS` list in `mod.rs` so it also runs early.
-6. Add a test with an intuition comment, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the [ChkTeX](https://www.nongnu.org/chktex/) table from the registry, so no page lists the rule by hand.
+6. Add a test, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the [ChkTeX](https://www.nongnu.org/chktex/) table from the registry, so no page lists the rule by hand.
 
 Look for a helper before writing a scan. `src/linter/shared.rs` has the shared fact helpers, `text.rs` the text view and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
 
