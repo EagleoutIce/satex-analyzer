@@ -50,7 +50,7 @@ One contract holds for all of them. A construct is followed exactly, or its resu
 
 **Guarantee.** Every real run lies in the result. An error SaTeX calls certain happens in every run, and a printed range holds every value a run can give.
 
-**Limits.** The Lean model proves the condition for the commands in [PROOF-STATUS](../../semantics/PROOF-STATUS.md). It is a proof about a model, not about the Rust code. The tests compare end states with pdfTeX runs under several random seeds ([`crates/oracle/src/mod.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/oracle/src/mod.rs)).
+**Limits.** The Lean model proves the condition for the commands in [PROOF-STATUS](../../semantics/PROOF-STATUS.md). It is a proof about a model, not about the Rust code. The tests compare end states with pdfTeX runs under several random seeds ([`crates/oracle/src/lib.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/oracle/src/lib.rs)).
 
 ### Arms join at `\fi`
 
