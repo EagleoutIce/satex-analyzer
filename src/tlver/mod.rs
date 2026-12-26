@@ -14,7 +14,7 @@ pub use format::{Db, Flags, LinkFact, Runs, Store};
 pub type Year = u16;
 
 /// The identity of the extractor: a database written by another one is stale.
-pub const EXTRACTOR: &str = "tlver-3";
+pub const EXTRACTOR: &str = "tlver-4";
 
 /// A set of releases: bit `i` is the `i`-th of [`TlDb::versions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]

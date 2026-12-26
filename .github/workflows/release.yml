@@ -283,6 +283,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
 
+  # The TeX Live version database: only what changed since the published one. The release does not wait for it.
+  database:
+    name: Version database
+    needs: [check, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/tlver.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+      publish: ${{ github.event_name == 'push' || inputs.publish }}
+
   # The container image (Dockerfile) on GHCR: `ghcr.io/<owner>/satex:<version>`, `latest` for a final release.
   docker:
     name: Publish the container image

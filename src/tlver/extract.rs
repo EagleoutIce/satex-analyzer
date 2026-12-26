@@ -23,6 +23,8 @@ pub struct FileRow {
     pub ident: Option<(String, String)>,
     /// The releases it declares for a rollback ([`releases`]).
     pub releases: Vec<String>,
+    /// TeX can read it as input ([`source`]).
+    pub source: bool,
 }
 
 /// One release: every TeX input file of its tree.
@@ -31,6 +33,14 @@ pub struct Shard {
     pub extractor: String,
     pub version: VersionInfo,
     pub files: Vec<FileRow>,
+}
+
+impl Shard {
+    /// Whether both hold the same tree, whatever its snapshot is called.
+    fn same_facts(&self, other: &Shard) -> bool {
+        let id = other.version.id.clone();
+        self.files == other.files && VersionInfo { id, ..self.version.clone() } == other.version
+    }
 }
 
 /// Only a run that reached its end settles what the file does not define.
@@ -201,10 +211,21 @@ impl Layer {
     }
 }
 
-/// Writes base and local layers of `dir` as one pack to `out`.
+/// Writes base and local layers of `dir` as one pack to `out`: one shard a year, and only the runs these ask for.
+/// A year whose files did not change keeps the earlier shard, so unchanged facts are the same bytes.
 pub fn pack(dir: &Path, out: &Path) -> Result<(), DbError> {
-    let (shards, blobs) = load_layers(dir)?;
-    save(out, &(shards, EXTRACTOR, sorted(&blobs)))
+    let (shards, mut blobs) = load_layers(dir)?;
+    let mut years: BTreeMap<super::Year, Shard> = BTreeMap::new();
+    for s in shards {
+        if years.get(&s.version.year).is_none_or(|old| !old.same_facts(&s)) {
+            years.insert(s.version.year, s);
+        }
+    }
+    let shards: Vec<Shard> = years.into_values().collect();
+    let asked: std::collections::HashSet<(u64, &str)> =
+        shards.iter().flat_map(|s| s.files.iter().map(|f| (f.digest, s.version.kernel_date.as_str()))).collect();
+    blobs.retain(|(digest, kernel), _| asked.contains(&(*digest, kernel.as_str())));
+    save(out, &(&shards, EXTRACTOR, sorted(&blobs)))
 }
 
 fn sorted(blobs: &Blobs) -> Vec<(&(u64, String), &Blob)> {
@@ -346,7 +367,7 @@ pub const COMPANION: char = '>';
 
 /// The files of a TeX Live package that its runs did not read, each with the package's own `.sty` (named
 /// like the TeX Live package) to read it after: libraries (`tcbtheorems.code.tex`), the files of options
-/// (`blx-mcite.def`) and modules (`phy-ab.braket.sty`). A name they define is seen in the releases that have
+/// (`blx-mcite.def`), languages (`english.lbx`) and modules (`phy-ab.braket.sty`). A name they define is seen in the releases that have
 /// them, not unknown.
 pub fn companions(
     files: &[FileRow],
@@ -363,7 +384,7 @@ pub fn companions(
     let mut out: Vec<(Option<String>, String)> = files
         .iter()
         .filter(|f| f.path.starts_with("tex/latex/") || f.path.starts_with("tex/generic/"))
-        .filter(|f| [".tex", ".def", ".sty"].iter().any(|e| f.path.ends_with(e)) && !read(&f.path))
+        .filter(|f| f.source && !read(&f.path))
         .filter_map(|f| {
             let owner = owners.get(f.package.as_str()).filter(|o| **o != base(&f.path))?;
             Some((Some(format!("{owner}{COMPANION}{}", base(&f.path))), f.path.clone()))
@@ -404,10 +425,19 @@ const ENGINE_LIST: [crate::project::config::Engine; 3] = {
     [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX]
 };
 
-/// The TeX input files of a tree: what `\input`, `\usepackage` and fonts read.
 /// Bytes at a file's start searched for its `\Provides…` line.
 const IDENT_WINDOW: usize = 16 * 1024;
-const INPUTS: [&str; 8] = ["sty", "cls", "def", "clo", "cfg", "tex", "ltx", "fd"];
+/// Below `texmf-dist`, where TeX, BibTeX and MakeIndex find files by name. Every file counts, whatever its ending.
+const FOLDERS: [&str; 3] = ["tex", "bibtex", "makeindex"];
+
+/// Whether `bytes` are TeX input by their content: text that opens with a comment or a command. Endings do not say
+/// (`.ldf`, `.lbx`, `.dict`, `.fontspec`). PostScript and PDF open with `%` too.
+fn source(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
+    matches!(text.first(), Some(b'%' | b'\\'))
+        && !["%!", "%PDF"].iter().any(|m| text.starts_with(m.as_bytes()))
+        && !bytes.contains(&0)
+}
 
 /// The release an installation is (`/usr/local/texlive/2025`, holding
 /// `texmf-dist` and `tlpkg`): year, kernel date and every input file.
@@ -440,18 +470,26 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         .filter_map(|(f, p)| Some((f.strip_prefix("texmf-dist/")?.to_string(), p)))
         .collect();
     let mut files = Vec::new();
-    for entry in walkdir::WalkDir::new(dist.join("tex")).into_iter().flatten() {
+    for entry in FOLDERS.iter().flat_map(|f| walkdir::WalkDir::new(dist.join(f))).flatten() {
         let path = entry.path();
-        if !entry.file_type().is_file() || !path.extension().is_some_and(|e| INPUTS.iter().any(|i| e == *i)) {
+        if !entry.file_type().is_file() {
             continue;
         }
         let bytes = std::fs::read(path)?;
         let rel = path.strip_prefix(&dist).unwrap_or(path).to_string_lossy().replace('\\', "/");
         let package = owners.get(&rel).cloned().unwrap_or_default();
-        let text = String::from_utf8_lossy(&bytes);
+        let source = path.extension().is_some_and(|e| e == "tex") || source(&bytes);
+        let text = String::from_utf8_lossy(if source { &bytes } else { &[] });
         let ident = ident(&text[..text.floor_char_boundary(IDENT_WINDOW)]);
         let releases = releases(&text);
-        files.push(FileRow { path: rel, package, digest: crate::util::digest::bytes_hash(&bytes), ident, releases });
+        files.push(FileRow {
+            path: rel,
+            package,
+            digest: crate::util::digest::bytes_hash(&bytes),
+            ident,
+            releases,
+            source,
+        });
     }
     for (engine, binary) in engines(root) {
         let digest = crate::util::digest::bytes_hash(&std::fs::read(&binary)?);
@@ -721,6 +759,8 @@ pub struct Extract {
     pub files_only: bool,
     /// Run again what gave an answer that settled nothing (asked for by hand; on demand it is run once).
     pub again: bool,
+    /// Only files no layer has an answer for, though it be a partial one: an update pays for what is new.
+    pub unseen: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -762,6 +802,7 @@ pub fn on_demand(cache: &Path, root: &Path, packages: &[String]) -> Result<Repor
         only: packages.to_vec(),
         files_only: false,
         again: false,
+        unseen: false,
     };
     let report = extract(&e)?;
     if report.wrote || !built(&out) {
@@ -822,6 +863,10 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
         Some(s) => (s, false),
         None => (walk(&e.root, &e.id)?, true),
     };
+    // First, so a stopped extraction's runs belong to a release: what did not run is unknown.
+    if walked && !e.files_only {
+        local.save_shard(&shard)?;
+    }
     let mut answered = local.answered();
     let known = answered.len();
     let asked = |file: Option<&str>| (e.id.clone(), file.unwrap_or_default().to_string());
@@ -850,8 +895,15 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     }
     let mut report = Report { year: shard.version.year, files: shard.files.len(), ..Report::default() };
     let before = todo.len();
-    let open = |file: Option<&str>, path: &str, blobs: &Blobs, answered: &BTreeSet<_>| {
-        !settled(path, blobs) && (e.again || !answered.contains(&asked(file)))
+    let seen = |path: &str, blobs: &Blobs| {
+        digest
+            .get(path)
+            .and_then(|d| blobs.get(&(*d, kernel.clone())))
+            .is_some_and(|b| !matches!(b.status, Status::Failed(_)))
+    };
+    let open = |file: Option<&str>, path: &str, blobs: &Blobs, answered: &BTreeSet<_>| match e.unseen {
+        true => !seen(path, blobs),
+        false => !settled(path, blobs) && (e.again || !answered.contains(&asked(file))),
     };
     todo.retain(|(file, path)| open(file.as_deref(), path, &blobs, &answered));
     report.reused = before - todo.len();

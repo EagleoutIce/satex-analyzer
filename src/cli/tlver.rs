@@ -26,6 +26,9 @@ pub enum Action {
         /// Files, packages and dates only: no runs.
         #[arg(long)]
         files_only: bool,
+        /// Only files whose bytes have no answer yet, though it be a partial one.
+        #[arg(long)]
+        unseen: bool,
     },
     /// Join the base and local layers into the database.
     Build {
@@ -86,7 +89,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
     let dir = dir(cfg)?;
     Ok(match action {
         Action::Probe { root, package } => serde_json::to_string(&extract::probe(root, package.as_deref()))?,
-        Action::Extract { root, id, jobs, timeout, only, files_only } => {
+        Action::Extract { root, id, jobs, timeout, only, files_only, unseen } => {
             let id = id.clone().unwrap_or_else(|| extract::tree_id(root));
             let timeout = std::time::Duration::from_secs(*timeout);
             let e = extract::Extract {
@@ -98,6 +101,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                 only: only.clone(),
                 files_only: *files_only,
                 again: true,
+                unseen: *unseen,
             };
             let report = extract::extract(&e)?;
             let (store, path) = extract::build_dir(&dir, false)?;

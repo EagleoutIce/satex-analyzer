@@ -1,21 +1,30 @@
 name: TeX Live version database
 
-# Builds the base pack of `satex cache tlver` (doc/wiki/tlver.md): one job per TeX Live image extracts
-# that release, a last job joins them into tlver-base.tlp with its SHA-256. Uploads a workflow
-# artifact only; attaching it to the `tlver-<extractor>` release is a manual step.
+# Keeps the base pack of `satex cache tlver` (doc/wiki/tlver.md) on the release `tlver-<extractor>`, where `fetch` looks.
+# After each satex release, monthly and by hand. A release whose image is the published one is not extracted again, a file
+# whose bytes were run before is not run again, and a pack of the same bytes is not uploaded again.
 on:
   schedule:
-    - cron: "17 3 * * 0"
+    - cron: "17 3 1 * *"
   workflow_dispatch:
     inputs:
-      base:
-        description: "URL of a pack to patch: only releases it lacks are extracted (empty: all)"
-        required: false
-        default: ""
-      base_sha256:
-        description: "SHA-256 of that pack"
-        required: false
-        default: ""
+      publish:
+        description: "Upload a changed pack to the release"
+        type: boolean
+        default: true
+      again:
+        description: "Extract every TeX Live again, whatever is published"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: "What to build satex from"
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -24,113 +33,125 @@ concurrency:
   group: tlver
   cancel-in-progress: false
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  AGAIN: ${{ inputs.again }}
+
+# with `pipefail`, unlike the default
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  plan:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      published: ${{ steps.plan.outputs.published }}
+      stale: ${{ steps.plan.outputs.stale }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Compare the images with the published ones
+        id: plan
+        run: scripts/tlver-ci.sh plan >> "$GITHUB_OUTPUT"
+
   binary:
     name: Build satex
+    needs: plan
+    if: needs.plan.outputs.stale != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --locked --release --bin satex
+      # not `satex-*`: the release job takes those for its own files
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: satex
+          name: tlver-satex
           path: target/release/satex
+          retention-days: 3
 
   extract:
     name: TeX Live ${{ matrix.year }}
-    needs: binary
+    needs: [plan, binary]
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { year: 2019, image: "texlive/texlive:TL2019-historic" }
-          - { year: 2020, image: "texlive/texlive:TL2020-historic" }
-          - { year: 2021, image: "texlive/texlive:TL2021-historic" }
-          - { year: 2022, image: "texlive/texlive:TL2022-historic" }
-          # a release means its final state: the frozen tree of 2023, not a snapshot of its spring
-          - { year: 2023, image: "texlive/texlive:TL2023-historic" }
-          - { year: 2024, image: "texlive/texlive:TL2024-historic" }
-          - { year: 2025, image: "texlive/texlive:TL2025-historic" }
-          - { year: 2026, image: "texlive/texlive:latest" }
+        include: ${{ fromJSON(needs.plan.outputs.stale) }}
     env:
       SATEX_CACHE: ${{ github.workspace }}/cache
+      TAG: ${{ needs.plan.outputs.tag }}
+      PUBLISHED: ${{ needs.plan.outputs.published }}
+      IMAGE: ${{ matrix.image }}
+      DIGEST: ${{ matrix.digest }}
+      YEAR: ${{ matrix.year }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: satex
-      - name: Skip releases the base pack has
-        id: skip
-        env:
-          BASE: ${{ inputs.base }}
-          BASE_SHA256: ${{ inputs.base_sha256 }}
-        run: |
-          chmod +x satex
-          if [ -n "$BASE" ] && ./satex cache tlver fetch --url "$BASE" --sha256 "$BASE_SHA256" \
-             && ./satex cache tlver report | grep -q "^${{ matrix.year }} "; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-          rm -rf cache/tlver/base
+          name: tlver-satex
+      - name: Take the published runs
+        run: scripts/tlver-ci.sh base
       - name: Copy the tree out of the image
-        if: steps.skip.outputs.skip != 'true'
-        run: |
-          docker pull "${{ matrix.image }}"
-          id=$(docker image inspect --format '{{.Id}}' "${{ matrix.image }}")
-          echo "IMAGE_ID=$id" >> "$GITHUB_ENV"
-          mkdir -p tree
-          docker run --rm --network none "${{ matrix.image }}" sh -c \
-            'cd /usr/local/texlive/*/ && tar -cf - texmf-dist/tex texmf-dist/fonts/tfm texmf-dist/web2c tlpkg/texlive.tlpdb release-texlive.txt bin/*/pdftex bin/*/xetex bin/*/luatex' \
-            | tar -x -C tree
-          docker image rm "${{ matrix.image }}"
+        run: scripts/tlver-ci.sh tree
       - name: Extract
-        if: steps.skip.outputs.skip != 'true'
-        run: ./satex cache tlver extract tree --id "$IMAGE_ID" --jobs 4 --timeout 120
+        run: scripts/tlver-ci.sh extract
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.skip.outputs.skip != 'true'
         with:
           name: layer-${{ matrix.year }}
           path: cache/tlver/local
+          retention-days: 7
 
   pack:
-    name: Join and pack
-    needs: extract
-    if: always() && needs.binary.result == 'success'
+    name: Pack and publish
+    needs: [plan, binary, extract]
+    # one release that failed keeps its published facts, the others are published
+    if: ${{ !cancelled() && needs.binary.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
     env:
       SATEX_CACHE: ${{ github.workspace }}/cache
+      TAG: ${{ needs.plan.outputs.tag }}
+      PUBLISHED: ${{ needs.plan.outputs.published }}
+      # on the monthly run there are no inputs
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: satex
+          name: tlver-satex
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: layer-*
           path: layers
+      - name: Take the published runs
+        run: scripts/tlver-ci.sh base
       - name: Join the layers
-        env:
-          BASE: ${{ inputs.base }}
-          BASE_SHA256: ${{ inputs.base_sha256 }}
-        run: |
-          chmod +x satex
-          [ -z "$BASE" ] || ./satex cache tlver fetch --url "$BASE" --sha256 "$BASE_SHA256"
-          mkdir -p cache/tlver/local
-          for layer in layers/layer-*; do
-            cp "$layer"/*.shard cache/tlver/local/
-            cp "$layer"/blobs.tlb "cache/tlver/local/$(basename "$layer").tlb"
-          done
-          ./satex cache tlver build
-          ./satex cache tlver pack tlver-base.tlp
-          sha256sum tlver-base.tlp | cut -d' ' -f1 > tlver-base.tlp.sha256
-          ./satex cache tlver report
+        run: scripts/tlver-ci.sh pack | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tlver-base
-          path: |
-            tlver-base.tlp
-            tlver-base.tlp.sha256
+          path: tlver-base.*
+          retention-days: 7
+      - name: Publish what changed
+        if: env.PUBLISH == 'true'
+        run: scripts/tlver-ci.sh publish | tee -a "$GITHUB_STEP_SUMMARY"

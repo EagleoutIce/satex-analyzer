@@ -10,7 +10,7 @@ Per release (one TeX Live year), the database knows:
 
 | Fact | Source |
 |---|---|
-| every TeX input file below `texmf-dist/tex`, its TeX Live package and its content digest | the tree, `tlpkg/texlive.tlpdb` |
+| every file below `texmf-dist/tex`, `bibtex` and `makeindex`, whatever its ending: its TeX Live package and its content digest | the tree, `tlpkg/texlive.tlpdb` |
 | each file's identification: date and version of `\ProvidesPackage` and relatives | the file's first lines |
 | the kernel's date and patch level | `\fmtversion` in `latex.ltx` |
 | the control sequences each file defines, with their kind (macro, register, expl3 function, …) and how it wrote them | a SaTeX run of the file on that tree |
@@ -51,11 +51,11 @@ Options explain an absence only through the files they load: a name the optionle
 
 Extraction runs once per release, offline:
 
-1. Refuse a tree without `texmf-dist/fonts/tfm`: the kernel's expl3 keeps integer arrays in `\fontdimen`s of `cmr10`, and the 2022 to 2024 kernels end early without the metrics. Walk `texmf-dist/tex`, digest every `.sty .cls .def .clo .cfg .tex .ltx .fd`, read identification lines, and attribute files to packages through the TeX Live database.
+1. Refuse a tree without `texmf-dist/fonts/tfm`: the kernel's expl3 keeps integer arrays in `\fontdimen`s of `cmr10`, and the 2022 to 2024 kernels end early without the metrics. Walk `texmf-dist/tex`, `bibtex` and `makeindex`, digest every file, read identification lines, and attribute files to packages through the TeX Live database.
 2. Run the kernel (`\documentclass{article}`) and then each `.sty` and `.cls` alone (`\usepackage{p}` in an article), each in a child process with a time limit. Every definition is attributed to the file its defining code stands in, so one run also covers the files the package loads.
    A package also provides every name its run defines in the files it loads, as that release splits them: `babel.sty` gives what `babel.def` defines.
    Plain TeX runs as its own probe (`\bye`), so a plain document's names come from `plain.tex`, never from `latex.ltx`.
-   A `.tex` or `.def` file of a TeX Live package that no run read (a library, an option's file) runs after the package named like the TeX Live package: `\usepackage{tcolorbox}` and then `\input{tcbtheorems.code.tex}`.
+   Any other TeX file of a TeX Live package that no run read (a library, an option's or a language's file) runs after the package named like the TeX Live package: `\usepackage{tcolorbox}` and then `\input{tcbtheorems.code.tex}`.
    The kernel's cache keeps no definition sites. In the kernel's own run, a name with no site of its own is the format's, `tex/latex/base/latex.ltx`, which stands for the whole kernel with the expl3 code it loads. In a package's run such names are left out, never given to the package.
 3. Ask each engine binary of the tree (`bin/*/pdftex`, `xetex`, `luatex`) in INITEX which primitives of SaTeX's catalog it has. A tree copied without its binaries says nothing about primitives.
 4. Store what each file defined, keyed by the file's digest and the kernel's date. The same bytes under another kernel run again: a file may define other names after `\IfFormatAtLeast`.
@@ -72,7 +72,7 @@ The file has a header and three sections. Each section keeps its keys in hash bu
 
 The flag byte says how the file wrote the name: blind (`\def`), after testing whether it is defined (`\newcommand`), after reading its meaning (a patch), and on every path. Zero means not recorded. Rows of one file that differ in flags stay apart.
 The header holds the releases, the files, the packages with their identification lines, and per release the counts of runs that settled, stopped early or failed.
-The format is named by its extractor, `tlver-2`. A database, layer or pack of another extractor is refused as stale, before the rest of it is decoded.
+The format is named by its extractor, `tlver-4`. A database, layer or pack of another extractor is refused as stale, before the rest of it is decoded.
 
 A sanity gate leaves out a release with under half the files of the release before. Such a release comes from a broken or partial tree and would otherwise claim that every missing file was removed. Its answers stay unknown, and `build --force` takes it. A release whose runs did not settle needs no gate: an unsettled run claims no absence.
 
@@ -96,10 +96,18 @@ A program asks for this with `tlver::extract::on_demand(cache, root, packages)`.
 
 ### The base pack from GitHub
 
-`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-2` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another `https://` URL, then only with `--sha256`, or a local file.
+`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-4` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another `https://` URL, then only with `--sha256`, or a local file.
 A database written by another extractor is refused as stale, never read.
 
-The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedule and by hand. Per TeX Live image it copies the tree out of the image, extracts it, and uploads the release's layer. A last job joins the layers, writes the pack and its checksum, and uploads them as a workflow artifact. Publishing them as a release asset is a manual step.
+The workflow `.github/workflows/tlver.yml` builds the pack and publishes it on that release. It runs after each satex release, monthly and by hand.
+It does only what changed:
+
+- A past TeX Live release is downloaded and extracted once, never again. The current one is downloaded only when its image changed.
+- Every package and class of a release runs once. A file whose bytes ran before under the same kernel does not run again, even when that run was partial. The published pack supplies those runs.
+- A release too long for one job publishes what it has and goes on in the next run.
+- The pack holds one entry per release and only the runs these need. The same facts give the same bytes, and those are not uploaded again.
+
+A release whose extraction failed keeps its published facts and is tried again in the next run. A new extractor (`tlver-5`) starts its own release from nothing, so older versions of satex keep the database they can read.
 
 ## What a package is asked
 
@@ -109,11 +117,18 @@ The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedul
 
 The site build cuts the database to the files the playground holds and ships it as one extra download, fetched when a package or class is opened (or a release is set). The first download does not grow. The builder's cache supplies the layers (`SATEX_TLVER` names another directory), else `satex cache tlver fetch` does. The playground checks packages and classes from the oldest release in that data, and the choice above the findings changes it. A build without any data says that nothing was checked.
 
+## Looking inside
+
+`satex cache tlver report` lists the releases with their kernel, file count and how many runs settled. `--files` adds each file that ran only in part, with the reason.
+`satex query tlver tikz.sty '\NewDocumentCommand'` prints one row per name and one field per release. `--format json` gives the same for scripts.
+`satex cache tlver query --loads hyperref.sty` lists what a file loads per release, and `--readers` which files read a name.
+`SATEX_CACHE=DIR` before any of them reads the database under `DIR/tlver`, for example a pack fetched there to compare.
+
 ## Commands
 
 | Command | Does |
 |---|---|
-| `satex cache tlver extract ROOT [--only P] [--files-only] [--jobs N] [--timeout S]` | extract one installation (the folder holding `texmf-dist` and `tlpkg`) and rebuild |
+| `satex cache tlver extract ROOT [--only P] [--files-only] [--unseen] [--jobs N] [--timeout S]` | extract one installation (the folder holding `texmf-dist` and `tlpkg`) and rebuild |
 | `satex cache tlver build [--force]` | join the layers into `db.tlv` |
 | `satex cache tlver build --files LIST --out FILE` | the database cut to the files LIST names (base names), written to FILE |
 | `satex cache tlver pack OUT` | write both layers as one pack |

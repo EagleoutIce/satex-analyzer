@@ -241,6 +241,9 @@ fn walk_pack_and_build_a_fake_tree() {
     write("texmf-dist/tex/latex/base/latex.ltx", "\\def\\fmtversion{2024-06-01}\n\\def\\patch@level{2}\n");
     write("texmf-dist/tex/latex/foo/foo.sty", "\\ProvidesPackage{foo}[2024/02/03 v1.1 Foo]\n");
     write("texmf-dist/tex/latex/foo/README", "not TeX");
+    write("texmf-dist/tex/latex/foo/foo-de.odd", "\u{feff}% German\n\\def\\foode{}\n");
+    write("texmf-dist/tex/latex/foo/foo.eps", "%!PS-Adobe-3.0\n");
+    write("texmf-dist/bibtex/bst/foo/foo.bst", "ENTRY {}\n");
     assert!(matches!(walk(&root, "fake"), Err(DbError::Corrupt(_))), "a tree without fonts runs nothing to its end");
     write("texmf-dist/fonts/tfm/public/cm/cmr10.tfm", "");
     let shard = walk(&root, "fake").unwrap();
@@ -248,7 +251,10 @@ fn walk_pack_and_build_a_fake_tree() {
     assert_eq!(shard.version.release, "2024-06-01 patch level 2");
     let foo = shard.files.iter().find(|f| f.path == "tex/latex/foo/foo.sty").unwrap();
     assert_eq!((foo.package.as_str(), foo.ident.clone()), ("foo", Some(("2024/02/03".into(), "v1.1".into()))));
-    assert_eq!(shard.files.len(), 2);
+    let names: Vec<(&str, bool)> = shard.files.iter().map(|f| (f.path.rsplit('/').next().unwrap(), f.source)).collect();
+    // every file is there, the ones that hold TeX are run
+    let want = [("foo.bst", false), ("latex.ltx", true), ("README", false), ("foo-de.odd", true), ("foo.eps", false)];
+    assert_eq!(names, [&want[..], &[("foo.sty", true)]].concat());
     let db = root.join("db");
     Layer(db.join("local")).save_shard(&shard).unwrap();
     pack(&db, &root.join("p.tlp")).unwrap();
@@ -258,6 +264,33 @@ fn walk_pack_and_build_a_fake_tree() {
     let (store, _) = build_dir(&db, false).unwrap();
     let db = Db::open(store.encode()).unwrap();
     assert_eq!(db.first_with_date("foo.sty", "2024/01/01"), Some(2024));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_pack_of_unchanged_facts_is_the_same_bytes() {
+    use super::extract::{Layer, pack};
+    let root = std::env::temp_dir().join(format!("satex-tlver-same-{}", std::process::id()));
+    let (base, local) = (Layer(root.join("base")), Layer(root.join("local")));
+    let runs = |digests: &[u64]| -> Blobs {
+        digests.iter().map(|d| ((*d, "k26".to_string()), blob(Status::Ok, &["x"]))).collect()
+    };
+    let packed = |name: &str| {
+        let out = root.join(name);
+        pack(&root, &out).unwrap();
+        std::fs::read(out).unwrap()
+    };
+    base.save_shard(&shard(2026, "k26", &[("tex/latex/x/x.sty", 1)])).unwrap();
+    base.save_blobs(&runs(&[1])).unwrap();
+    let first = packed("1.tlp");
+    let mut again = shard(2026, "k26", &[("tex/latex/x/x.sty", 1)]);
+    again.version.id = "another image".into();
+    let path = local.save_shard(&again).unwrap();
+    local.save_blobs(&runs(&[1, 9])).unwrap();
+    assert!(packed("2.tlp") == first, "the same files under another id, and a run no release asks for");
+    std::fs::remove_file(path).unwrap();
+    local.save_shard(&shard(2026, "k26", &[("tex/latex/x/x.sty", 9)])).unwrap();
+    assert!(packed("3.tlp") != first, "a changed file is published");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -421,13 +454,18 @@ fn builds_are_deterministic() {
 /// package. Without, `\NewTcbTheorem` was unknown in every release (compat run).
 #[test]
 fn a_package_file_no_run_read_is_probed_after_its_package() {
-    let row = |path: &str, package: &str| FileRow { path: path.into(), package: package.into(), ..FileRow::default() };
+    let row = |path: &str, package: &str| FileRow {
+        path: path.into(),
+        package: package.into(),
+        source: !path.ends_with(".png"),
+        ..FileRow::default()
+    };
     let files = [
         row("tex/latex/tcolorbox/tcolorbox.sty", "tcolorbox"),
         row("tex/latex/tcolorbox/tcbtheorems.code.tex", "tcolorbox"),
         row("tex/latex/tcolorbox/tcbbreakable.code.tex", "tcolorbox"),
         row("tex/latex/tcolorbox/tcolorbox.4.sty", "tcolorbox"),
-        row("tex/latex/tcolorbox/tcolorbox.sty.bak", "tcolorbox"),
+        row("tex/latex/tcolorbox/tcolorbox.png", "tcolorbox"),
         row("tex/latex/other/other.def", "other"),
     ];
     let job = |f: &str| (Some(format!("tcolorbox.sty>{f}")), format!("tex/latex/tcolorbox/{f}"));
