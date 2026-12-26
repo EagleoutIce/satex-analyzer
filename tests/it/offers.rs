@@ -42,6 +42,15 @@ fn indexed(analysis: &Analysis) {
 
 /// The items offered after `typed`, on a line of its own at the body's end, and whether more would come.
 fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
+    // another test's run with a definer of its own drops the index in between: the list is then empty and says it
+    // is not all, and an editor asks again
+    for _ in 0..3 {
+        indexed(analysis);
+        let (items, more) = offers_now(analysis, path, text, typed, after);
+        if !(items.is_empty() && more) {
+            return (items, more);
+        }
+    }
     indexed(analysis);
     offers_now(analysis, path, text, typed, after)
 }
@@ -239,7 +248,7 @@ fn says(item: &CompletionItem) -> bool {
 
 /// Asks for the commands and environments a document's files and the LaTeX2e manual declare, by three lengths of each
 /// name, over one run. Wrong are: a name neither offered nor said to be cut off, or not offered though typed whole; two
-/// insertions of one name; and arguments of the lean list a trial call does not read. The declarations are read by
+/// insertions of one name; braces other than `explain` shows; and arguments of the lean list a trial call does not read. The declarations are read by
 /// patterns, so what differs from them is printed, not asserted, and so is what is offered inside an argument.
 fn sweep(name: &str, share: Share) {
     if !support::installed() {
@@ -291,6 +300,16 @@ fn sweep(name: &str, share: Share) {
                 }
             }
         }
+        // completion writes the braces `satex explain` shows: one signature for both
+        let explained = satex::queries::query::explain(&analysis, std::slice::from_ref(*n), false).ok();
+        let letters = explained.and_then(|(rows, _)| Some(rows.first()?.get("args")?.as_str()?.to_string()));
+        if let Some((w, letters)) = seen.iter().max_by_key(|(_, k)| k.iter().max()).zip(letters).map(|(a, l)| (a.0, l))
+        {
+            let got = w.trim_start_matches("\\(").matches('{').count();
+            if got != letters.matches('m').count() {
+                bad.entry("against explain").or_default().push(format!("{n} writes {w:?}, explain {letters:?}"));
+            }
+        }
         let sym = analysis.interner.lookup(n).unwrap();
         let lean = satex::queries::query::arg_letters(&analysis, sym);
         if let Some((lean, p)) = lean.zip(probe).filter(|(lean, p)| *p != lean.matches('m').count()) {
@@ -328,7 +347,8 @@ fn sweep(name: &str, share: Share) {
     if matches!(share, Share::Part(_)) {
         inside(name, &names, &analysis, &path, &text, |n| source.get(n).or(manual.get(n)).copied().unwrap_or(0));
     }
-    let wrong = ["missing", "two insertions", "lean against probe"].map(|k| bad.remove(k).map(|l| (k, l)));
+    let wrong =
+        ["missing", "two insertions", "lean against probe", "against explain"].map(|k| bad.remove(k).map(|l| (k, l)));
     let wrong: Vec<_> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{name}: {wrong:#?}");
 }
@@ -785,4 +805,31 @@ fn a_name_of_another_class_comes_last_with_its_class() {
     let classes = |i: &&CompletionItem| i.data.as_ref().is_some_and(|d| d.get("class").is_some());
     let last = listed(items.iter().filter(classes).cloned().collect());
     assert!(!last.is_empty() && listed(items.clone()).ends_with(&last), "{:?}", listed(items));
+}
+
+/// Intuition: a name is offered by what it means where it is typed, so a later definition of a name the format has
+/// leaves the format's at the earlier place; and a name typed whole is listed however many longer ones rank before
+/// it. Bug pinned: `\writ` offered no `\write` (the kernel wraps it at `\end{document}`), `\if` no `\if`.
+#[test]
+fn a_name_typed_is_offered_whatever_else_holds_it() {
+    if !support::installed() {
+        return;
+    }
+    let text = document("\\usepackage{tikz}\n").replace("Text\n", "Text\n\n\\renewcommand{\\textbf}[2]{#1#2}\n");
+    let (analysis, path) = read("later", &text);
+    let (before, _) = text.split_once("\n\\renewcommand").unwrap();
+    let at = Position { line: before.matches('\n').count() as u32, character: 5 };
+    let doc = Text::new(text.replace("Text\n\n\\renewcommand", "Text\n\\text\n\\renewcommand"));
+    let items = match satex::lsp::completion(&analysis, &doc, &path, at) {
+        CompletionResponse::Array(items) => items,
+        CompletionResponse::List(l) => l.items,
+    };
+    assert!(items.iter().any(|i| i.label == "textbf"), "{} items", items.len());
+    for name in ["write", "if"] {
+        for k in 2..=name.len() {
+            let (items, more) = offers(&analysis, &path, &text, &format!("\\{}", &name[..k]), "");
+            let found = items.iter().any(|i| i.label == name);
+            assert!(found || more && k < name.len(), "{name}@{k}: {} items, more {more}", items.len());
+        }
+    }
 }

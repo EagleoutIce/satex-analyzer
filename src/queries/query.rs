@@ -5696,7 +5696,17 @@ pub fn scope_unsorted(
     });
     // an internal name is dropped before its row is built: most of a format's names are
     let names = names.filter(|(sym, ..)| all || !internal_name(analysis, analysis.interner.name(*sym)));
-    let made = names.filter_map(|(sym, _, of)| row(latest(*sym, of)?).as_ref()).filter(shown);
+    // all its definitions stand after the position (`\write`, wrapped at `\end{document}`): the format's meaning
+    // holds there, which [`ScopeRows::rest`] leaves to the definitions
+    let format = |sym: Sym| {
+        let made = || format_row(analysis, sym);
+        places.format.get(&sym).and_then(|cell| crate::util::progress::built(cell, made).as_ref())
+    };
+    let made = names.filter_map(|(sym, _, of)| match latest(*sym, of) {
+        Some(i) => row(i).as_ref(),
+        None => format(*sym),
+    });
+    let made = made.filter(shown);
     let rest = rows.rest.iter().zip(&places.rest).filter(|(_, lower)| named(lower)).map(|(row, _)| row).filter(shown);
     made.chain(rest).collect()
 }
@@ -5715,6 +5725,8 @@ struct ListIndex {
     rest: Vec<Box<str>>,
     /// The calls of each file by place, each with the first node made at it or after.
     calls: CallsByPlace,
+    /// The names with definitions that the format has a meaning for, each with its row of that meaning once asked.
+    format: HashMap<Sym, std::sync::OnceLock<Option<ScopeRow>>>,
     /// How often the project's own text calls each name, and which it calls on each line, with the columns.
     uses: HashMap<Sym, u32>,
     lines: HashMap<(FileId, u32), Vec<(Sym, u32)>>,
@@ -5728,6 +5740,14 @@ impl ListIndex {
             crate::util::progress::pause();
             defs.entry(def.name).or_default().push(i);
         }
+        // those [`ScopeRows::rest`] holds are not asked of it
+        let top = file_depths(analysis);
+        let formats = |sym: &Sym, of: &[usize]| {
+            let kernel = analysis.kernel.as_ref().is_some_and(|k| !matches!(k.meaning(*sym), Meaning::Undefined));
+            kernel && of.iter().any(|&i| recorded(analysis, &analysis.facts.defs[i], &top))
+        };
+        let format = defs.iter().filter(|(sym, of)| formats(sym, of)).map(|(sym, _)| (*sym, Default::default()));
+        let format = format.collect();
         let names = defs.into_iter().map(|(sym, of)| (sym, lower(analysis.interner.name(sym)), of)).collect();
         let mut calls: CallsByPlace = HashMap::default();
         let mut uses: HashMap<Sym, u32> = HashMap::default();
@@ -5751,7 +5771,7 @@ impl ListIndex {
             }
         }
         let rest = rest.iter().map(|r| lower(&r.name)).collect();
-        ListIndex { top: file_depths(analysis), names, rest, calls, uses, lines }
+        ListIndex { top, names, rest, format, calls, uses, lines }
     }
 
     /// The first node a call at the position or after it in its file made.
@@ -5791,6 +5811,8 @@ pub struct ScopeRow {
 enum RowOf {
     Def(usize),
     Held(Sym),
+    /// A name's meaning in the format, where the run's definitions do not hold yet.
+    Format(Sym),
 }
 
 impl ScopeRow {
@@ -5828,8 +5850,11 @@ impl ScopeRow {
                 let def = &analysis.facts.defs[i];
                 (def.name, def.mac.as_deref(), Some(def.span))
             }
-            RowOf::Held(sym) => {
-                held = analysis.env.meaning(sym);
+            RowOf::Held(sym) | RowOf::Format(sym) => {
+                held = match (self.of, &analysis.kernel) {
+                    (RowOf::Format(_), Some(kernel)) => kernel.meaning(sym),
+                    _ => analysis.env.meaning(sym),
+                };
                 (sym, held.as_macro().map(|m| &**m), None)
             }
         };
@@ -5893,6 +5918,33 @@ fn def_row(analysis: &Analysis, i: usize) -> Option<ScopeRow> {
     Some(ScopeRow { name: name.to_string(), tier, record, plain, of: RowOf::Def(i), more: Default::default() })
 }
 
+/// The row of `sym` as the format has it. Its arguments only where the run's end means the same: the probe asks there.
+fn format_row(analysis: &Analysis, sym: Sym) -> Option<ScopeRow> {
+    let meaning = analysis.kernel.as_ref()?.meaning(sym);
+    let name = analysis.interner.name(sym);
+    if unprintable_name(name) {
+        return None;
+    }
+    let mut record = Map::new();
+    record.insert("name".into(), json!(analysis.interner.cs(sym)));
+    record.insert("tag".into(), json!(meaning.kind()));
+    let mac = meaning.as_macro().map(|m| &**m);
+    record.insert("effective".into(), json!(effective_of(analysis, sym, mac, None)));
+    record.insert("package".into(), json!("kernel"));
+    let plain = !internal_name(analysis, name);
+    if plain && analysis.env.meaning(sym) == meaning {
+        completion_fields(analysis, sym, &mut record);
+    }
+    let record = std::sync::Arc::new(record);
+    let (of, more) = (RowOf::Format(sym), Default::default());
+    Some(ScopeRow { name: name.to_string(), tier: 2, record, plain, of, more })
+}
+
+/// Whether `def` is its name's row, or the meaning at the run's end is.
+fn recorded(analysis: &Analysis, def: &crate::analysis::facts::Definition, top: &HashMap<FileId, u16>) -> bool {
+    lasting(def, top) || !analysis.kernel_sites.contains_key(&def.name)
+}
+
 fn scope_rows(analysis: &Analysis) -> ScopeRows {
     scope_rows_from(analysis, None)
 }
@@ -5945,16 +5997,14 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
         .collect();
     // the names a definition shows; one with only passing definitions shows the format's meaning
     let top = file_depths(analysis);
-    let recorded: BTreeSet<Sym> = (analysis.facts.defs.iter())
-        .filter(|d| lasting(d, &top) || !analysis.kernel_sites.contains_key(&d.name))
-        .map(|d| d.name)
-        .collect();
+    let shows_def: BTreeSet<Sym> =
+        (analysis.facts.defs.iter()).filter(|d| recorded(analysis, d, &top)).map(|d| d.name).collect();
     let mut rest = Vec::new();
     for i in 0..analysis.interner.len() as u32 {
         crate::util::progress::pause();
         let sym = Sym(i);
         // A name the document defines later is not the kernel's meaning: `env.meaning` is the run's final state.
-        if recorded.contains(&sym) {
+        if shows_def.contains(&sym) {
             continue;
         }
         let meaning = analysis.env.meaning(sym);
@@ -9162,7 +9212,7 @@ mod tests {
                     .into_iter()
                     .filter_map(|row| match row.of {
                         RowOf::Def(i) => Some((analysis.facts.defs[i].name, i)),
-                        RowOf::Held(_) => None,
+                        RowOf::Held(_) | RowOf::Format(_) => None,
                     })
                     .collect();
                 assert_eq!(found, looked_through(&analysis, at), "{at:?}");

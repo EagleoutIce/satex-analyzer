@@ -3145,7 +3145,7 @@ struct Ranks<'a>(crate::fixed::HashMap<&'a str, usize>);
 
 /// How well a name fits, best first: math where math is typed, a start of what is typed, one in its case, then its
 /// `sortText`.
-type Ranked = (bool, bool, bool, String);
+type Ranked = (bool, bool, bool, bool, String);
 
 impl<'a> Ranks<'a> {
     fn of(analysis: &'a Analysis) -> Self {
@@ -3227,7 +3227,9 @@ fn command_items(
             // A name that starts with what is typed before one that only holds it, in math a math one first,
             // then the case typed (`\\Blind`: `Blinddocument` before `blinddocument`).
             let sort_text = format!("{lead}{prior}{label}");
-            Some(((lead.is_empty(), !lower.starts_with(&typed), !label.starts_with(cased), sort_text), row))
+            // the name typed whole first: hundreds of longer ones may rank before it (`\\if`) and the list is cut
+            let whole = label != cased;
+            Some(((whole, lead.is_empty(), !lower.starts_with(&typed), !label.starts_with(cased), sort_text), row))
         })
         .collect();
     let shown = analysis.settings.conventions.completion.shown;
