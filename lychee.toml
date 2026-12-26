@@ -6,9 +6,9 @@
 # The first remap checks links into this repository's `main` against the
 # checkout, so a file added on a branch is found before it is merged; it
 # needs the absolute path, which a config file cannot spell.
-# The second does the same for the site's wiki pages: a new page is published by
+# The next two do the same for the site's wiki pages and its other pages: a new page is published by
 # the push that links it, so the site does not have it yet.
-# The third: `mirrors.ctan.org` redirects each request to a mirror picked
+# The last: `mirrors.ctan.org` redirects each request to a mirror picked
 # by location, and some serve a certificate lychee does not trust, so the
 # result would depend on which one answered. The path is the same on every
 # mirror; check it against one fixed mirror (DANTE's) instead. All stay on
@@ -44,7 +44,7 @@ exclude_all_private = false
 # .github/workflows/wiki.yml publishes them, never as files in the checkout.
 # The pages in doc/wiki link as files, which wiki.yml renames on publish.
 #
-# The ACM digital library and pdfa.org answer lychee's requests with 403.
+# The ACM digital library and pdfa.org answer lychee's requests with 403, Springer (doi 10.1007) with 503.
 exclude = [
   "^https://raw\\.githubusercontent\\.com/EagleoutIce/satex-analyzer/main/",
   "^file://.*/doc/(wiki/)?[A-Z][A-Za-z-]*(#.*)?$",
@@ -54,6 +54,7 @@ exclude = [
   # commits and pull requests of the changelog: a branch's hashes change until it is merged
   "^https://github\\.com/EagleoutIce/satex-analyzer/(commit|pull)/",
   "^https://doi\\.org/10\\.1145/",
+  "^https://doi\\.org/10\\.1007/",
   "^https://pdfa\\.org/",
 ]
 
