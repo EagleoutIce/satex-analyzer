@@ -965,7 +965,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     number: (v) => String(v).trim() && Number.isFinite(Number(v)) ? '' : 'a number',
     // a date (ISO, `2020-02-30` is none): the day it names exists
     date: (v) => { const d = String(v).match(/^\s*(\d{4}-\d{2}-\d{2})/)?.[1]; const t = new Date(`${d}T00:00:00Z`); return !d || t.getTime() === t.getTime() && t.toISOString().startsWith(d) ? '' : `${d} is no day`; },
-    // bibliography fields, by the data model's datatypes (src/lsp/plugins/bibliography.rs `checks`)
+    // bibliography fields, by the data model's datatypes (crates/editor/src/lsp/plugins/bibliography.rs `checks`)
     names: (v) => { const n = String(v).split(/\s+and(?=\s|$)/i); return n.some((x) => !x.trim()) ? 'a name is empty: names are joined by "and"' : n.find((x) => (x.replace(/\{[^{}]*\}/g, '').match(/,/g) ?? []).length > 2) ? 'a name has at most two commas: Last, Jr, First' : ''; },
     bibdate: (v) => { const p = '\\d{4}(-\\d{2}(-\\d{2})?)?[?~%]?'; if (!new RegExp(`^\\s*(${p})?(/(${p}|\\.\\.)?)?\\s*$`).test(v) || !String(v).trim()) return 'a date: 2020, 2020-05, 2020-05-17, or a range 2020/2021'; for (const d of String(v).match(/\d{4}-\d{2}(-\d{2})?/g) ?? []) { const t = new Date(`${d.length === 7 ? `${d}-01` : d}T00:00:00Z`); if (!(t.getTime() === t.getTime() && t.toISOString().startsWith(d))) return `${d} is no ${d.length === 7 ? 'month' : 'day'}`; } return ''; },
     datepart: (v) => /^\s*(\d+|[A-Za-z][\w-]*)\s*$/.test(v) ? '' : 'a number, or a constant such as jan',

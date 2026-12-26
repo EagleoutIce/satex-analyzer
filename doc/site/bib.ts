@@ -1,4 +1,4 @@
-// The bibliography manager (src/lsp/plugins/bibliography.rs `references`): a reference manager in two
+// The bibliography manager (crates/editor/src/lsp/plugins/bibliography.rs `references`): a reference manager in two
 // panes. Left the entries as a compact list with search, type and status filters and sorting; right the
 // selected entry's fields in its type's order, each checked by its datatype. A second tab holds the
 // `@string` constants, a third imports (DOI, arXiv, URL, pasted or dropped RIS/EndNote/CSL-JSON/BibTeX,
@@ -127,7 +127,7 @@ declare global {
   }
   // keeps balanced inner braces (`{The flowR Team}`, a name no person's), drops stray ones
   const brace = (v: unknown) => { const t = String(v); let d = 0; const ok = [...t].every((c) => (d += c === '{' ? 1 : c === '}' ? -1 : 0) >= 0) && d === 0; return `{${ok ? t : t.replace(/[{}]/g, '')}}`; };
-  /** A text field's value safe for BibTeX and TeX: `% & # _` escaped where not already (src/plugins/bib/mod.rs `safe`,
+  /** A text field's value safe for BibTeX and TeX: `% & # _` escaped where not already (crates/core/src/plugins/bib/mod.rs `safe`,
    * which the server's RIS and CSL imports use); blanks joined. `url` and `doi` stay raw. */
   const safe = (v: unknown) => { let prev = ' '; return [...String(v).split(/\s+/).join(' ')].map((c) => { const o = /[%&#_]/.test(c) && prev !== '\\' ? `\\${c}` : c; prev = c; return o; }).join(''); };
   const field = ([k, v]: [string, unknown]) => `  ${k} = ${brace(/^(?:url|doi)$/.test(k) ? v : safe(v))}`;

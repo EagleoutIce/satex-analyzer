@@ -41,7 +41,7 @@ declare global {
     renameFile?(name: string): void;
     /** Whether the grid of the picture at offset `at` shows; with `on` it is switched (this session). */
     grid?(at: number, on?: boolean): boolean;
-    /** The fonts the engine can set (the font widget's offers, src/lsp/plugins/font.rs): name, what it writes
+    /** The fonts the engine can set (the font widget's offers, crates/editor/src/lsp/plugins/font.rs): name, what it writes
      * (`\\usepackage{…}` on pdfLaTeX, `\\setmainfont{…}` with fontspec), TeX's sample, and `main()` making it the main
      * font; with `math` the math fonts (`\\usepackage{newtxmath}`, `\\setmathfont{…}` with unicode-math) instead. */
     fonts?(math?: boolean): Promise<{ title: string; detail: string; svg?: string | null; main(): void }[]>;
@@ -347,7 +347,7 @@ declare global {
   const LOADS: Record<string, string[]> = { amsmath: ['mathtools'], color: ['xcolor', 'tikz', 'pgf', 'pgfplots', 'tcolorbox'], xcolor: ['tikz', 'pgf', 'pgfplots', 'tcolorbox'] };
   /** `text` with its comments blanked, same length. */
   const uncommented = (text: string) => text.replace(/(?<!\\)((?:\\\\)*)%[^\n]*/g, (m, bs: string) => bs + ' '.repeat(m.length - bs.length));
-  /** The one printer of loads (src/linter/fix.rs `Edits::load`, the Rust planner), read without comments: how to have package `name`
+  /** The one printer of loads (crates/reports/src/linter/fix.rs `Edits::load`, the Rust planner), read without comments: how to have package `name`
    * (`lib`: TikZ library `name`) loaded. Loaded already (the run's `loaded`, a call in the files), else a library joined
    * to this file's last `\usetikzlibrary` list in its own separator, else its line after the preamble's last load or
    * `\documentclass` (a library before `\begin{document}`); a file without `\begin{document}` (plain TeX, an `\input`

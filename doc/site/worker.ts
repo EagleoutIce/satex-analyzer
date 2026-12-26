@@ -31,7 +31,7 @@ interface Engine {
 }
 /** Debug pages only (playground.js `satexChaos`): the next `lsp` message aborts as a panic or an out-of-memory does. */
 /** The page's mailbox (a SharedArrayBuffer: sent and taken counts, a length, then the bytes): a cheap request
- * written while a run keeps this thread, read at the run's pauses (src/lsp/wasm.rs `mail`). */
+ * written while a run keeps this thread, read at the run's pauses (crates/editor/src/lsp/wasm.rs `mail`). */
 let mailBuf: SharedArrayBuffer | null = null;
 /** Where a mailed request's answer goes: to the page as a `mail` message. */
 let mailReply: (json: string) => void = () => {};
@@ -48,7 +48,7 @@ let chaosArmed = '';
 function chaosAbort(lines: [string, string][]) {
   const oom = chaosArmed === 'oom';
   chaosArmed = '';
-  lines.push(['err', oom ? 'memory allocation of 2147483648 bytes failed' : "panicked at src/analysis/budget.rs: attempt to add with overflow"]);
+  lines.push(['err', oom ? 'memory allocation of 2147483648 bytes failed' : "panicked at crates/core/src/analysis/budget.rs: attempt to add with overflow"]);
   return new WebAssembly.RuntimeError(oom ? 'Aborted(OOM)' : 'unreachable');
 }
 /** The crashes the chaos tests ask for: `panic`, `oom` (at the next `lsp`), `uncaught` (outside a handler), `exit`, `hang`. */
@@ -193,7 +193,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     FS.writeFile(path, data, { canOwn: true });
     const node = FS.lookupPath(path).node;
     share(FS, node);
-    // ctime too: satex's stamps read it (src/caches/format.rs `stamp`)
+    // ctime too: satex's stamps read it (crates/core/src/caches/format.rs `stamp`)
     if (t) FS.doSetAttr(null, node, { atime: t, mtime: t, ctime: t });
   }
   /** The bytes an instance wrote at `path`, not copied either. */
@@ -262,20 +262,20 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
   /** `satex lsp` in an instance that stays alive: each JSON-RPC message in, the replies out.
    * `reset` drops it: the next message starts one with these flags, in this directory. */
   let server: Mod | null = null, serverArgs: string[] = [], serverCwd = '/work', serverLines: [string, string][] = [], logged = 0;
-  /** Whether the page no longer wants the run under way: src/lsp/wasm.rs asks while it runs. */
+  /** Whether the page no longer wants the run under way: crates/editor/src/lsp/wasm.rs asks while it runs. */
   let stale = () => false;
   /** Whether a message waits for this one's end: idle work stops for it. */
   let waited = () => false;
   function reset(args: string[] = [], cwd = '/work') { server = null; serverArgs = args; serverCwd = cwd; }
   async function lsp(message: Rec, cancelled: () => boolean = () => false, waits: () => boolean = () => false): Promise<Rec[]> {
     if (!server) {
-      // What the engine is doing while a message runs (src/lsp/wasm.rs).
+      // What the engine is doing while a message runs (crates/editor/src/lsp/wasm.rs).
       const onStatus = (json: string) => status(JSON.parse(json));
       serverLines = []; logged = 0;
-      // a notification sent while the message still runs (src/lsp/wasm.rs `notify`)
+      // a notification sent while the message still runs (crates/editor/src/lsp/wasm.rs `notify`)
       const onNote = (json: string) => note(JSON.parse(json));
       const fresh = await boot(serverLines, {}, serverCwd, onStatus, onNote);
-      fresh.callMain([...serverArgs, 'lsp']); // returns with the runtime alive, see src/lsp/wasm.rs
+      fresh.callMain([...serverArgs, 'lsp']); // returns with the runtime alive, see crates/editor/src/lsp/wasm.rs
       server = fresh; // an instance that aborted while it started is never asked again
     }
     const running = server, text = running.stringToNewUTF8(JSON.stringify(message));
@@ -418,7 +418,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
 
 /* exported LocalEngine */
 /**
- * The engine under `satex gui` (src/cli/gui/mod.rs): SatexEngine's calls, answered by the local server
+ * The engine under `satex gui` (crates/cli/src/cli/gui/mod.rs): SatexEngine's calls, answered by the local server
  * on this machine's files, TeX installation and native language server. Nothing is downloaded.
  * @param {string} base the site's URL
  * @param {(status: any) => void} [status]
@@ -619,7 +619,7 @@ if (typeof cjs === 'object' && cjs.exports) {
         }, typeof indexedDB === 'object' ? idb() : null, (s) => self.postMessage({ type: 'status', ...s }), (m) => self.postMessage({ type: 'note', out: [m] }));
         answer({ type: 'ready', ...(await engine!.init(data.base, data.manifest, given)) });
       } else if (data.type === 'mail') {
-        // the page's nudge: a request no run's pause took is answered now, as a pause answers it (src/lsp/mod.rs `mail`).
+        // the page's nudge: a request no run's pause took is answered now, as a pause answers it (crates/editor/src/lsp/mod.rs `mail`).
         // As a message of its own it ran an edited text whole, and no key stopped that run
         if (!engine || !mailWaits()) return;
         if (!local) return void await engine.lsp({ jsonrpc: '2.0', method: 'satex/mail' });

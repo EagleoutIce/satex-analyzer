@@ -1,6 +1,6 @@
 // A first visit: a fresh browser context (no IndexedDB, no kept bundles) to the first findings of the default
 // example. The site ships the kernel's caches (build.py `kernel_caches`): a visit that builds the kernel itself
-// (minutes) is a failure, and while any cache builds the status line's share moves (src/util/progress.rs `share`).
+// (minutes) is a failure, and while any cache builds the status line's share moves (crates/base/src/util/progress.rs `share`).
 // The stored view (build.py `visits`) shows before the engine is up: the source, the findings, the typeset text.
 // Scenario fields: `text`, `view` and `ms`, the bounds to the source, to the stored findings and typeset text, and to
 // the run of the text as it is (perf); `still`, the longest a kernel build's share may stand. `early`: typed as soon

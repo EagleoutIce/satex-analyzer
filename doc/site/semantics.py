@@ -186,7 +186,7 @@ class Refs:
         self.sha = (root / "doc/src/tex-web-sha.txt").read_text().strip()
         self.sem = semantics_ids
         self.files = {}
-        for p in (root / "src").rglob("*.rs"):
+        for p in [*root.glob("src/**/*.rs"), *root.glob("crates/*/src/**/*.rs")]:
             self.files.setdefault(p.name, []).append(p.relative_to(root).as_posix())
         self.lengths = {}
         self.used = set()      # targets (page, anchor) the generated pages link to
@@ -223,7 +223,7 @@ class Refs:
 
     def rust(self, path, a, b=None):
         """(url, shown) of `path:a-b`: path resolved (`value.rs` alone when it is unique), the lines checked."""
-        full = path if path.startswith("src/") else None
+        full = path if path.startswith(("src/", "crates/")) else None
         if not full:
             c = [f for f in self.files.get(path.rsplit("/", 1)[-1], []) if f.endswith(path)]
             if len(c) > 1:
@@ -489,7 +489,7 @@ def primitives(tsv_text, ctx, refs, builtins):
         line = builtins.get(name.removeprefix("\\"))
         rs = ""
         if line:
-            url, _ = refs.rust("src/engine/builtins.rs", str(line))
+            url, _ = refs.rust("crates/tex/src/engine/builtins.rs", str(line))
             rs = f'<a class="rs" href="{url}">builtins.rs:{line}</a>'
         src = refs.link_sections(esc(source), ctx.semantics_page)
         out.append(f'<tr id="{prim_id(name)}" data-kind="{kind}"><td><code>{esc(cs_of(name))}</code></td>'
@@ -508,9 +508,9 @@ def prim_id(name):
 
 
 def builtin_lines(root):
-    """Name -> first line of src/engine/builtins.rs that spells it as a string."""
+    """Name -> first line of crates/tex/src/engine/builtins.rs that spells it as a string."""
     out = {}
-    for i, line in enumerate((root / "src/engine/builtins.rs").read_text().split("\n"), 1):
+    for i, line in enumerate((root / "crates/tex/src/engine/builtins.rs").read_text().split("\n"), 1):
         for s in re.findall(r'"([A-Za-z@]+|[^A-Za-z"\\])"', line):
             out.setdefault(s, i)
     return out
@@ -519,7 +519,7 @@ def builtin_lines(root):
 def directive_cards(root):
     """`\\satex@⟨name⟩` -> card for satex's comment directives, from the parser's tables
     (`DIRECTIVES`, `FORMS`, `RELATIONS`, what hover and completion read too)."""
-    text = (root / "src/analysis/machine/directive.rs").read_text()
+    text = (root / "crates/core/src/analysis/machine/directive.rs").read_text()
     table = lambda name: text[text.index(f"pub const {name}"):][:text[text.index(f"pub const {name}"):].index("];")]
     lit = lambda s: s.replace("\\\\", "\\")
     forms = {f: lit(g) for f, g in re.findall(r'\(\s*"(\w+)",\s*"((?:[^"\\]|\\.)*)",?\s*\)', table("FORMS"))}
@@ -538,7 +538,7 @@ def directive_cards(root):
     for n, arg, about in re.findall(r'\("(\w+)", "([^"]*)", "([^"]*)"\)', table("DIRECTIVES")):
         rules = " ".join(f"`⟨{f}⟩` is {g}." for f, g in grammar(arg).items())
         cards[f"\\satex@{n}"] = {"k": "satex directive", "sig": f"%\\satex@{n}{arg}", "doc": f"{about} {rules}".strip(),
-                                   "at": "src/analysis/machine/directive.rs"}
+                                   "at": "crates/core/src/analysis/machine/directive.rs"}
     return cards
 
 
@@ -715,7 +715,7 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
             sem["rules"] = links
             line = builtins.get(row[0].removeprefix("\\"))
             if line:
-                url, full = refs.rust("src/engine/builtins.rs", str(line))
+                url, full = refs.rust("crates/tex/src/engine/builtins.rs", str(line))
                 sem["rust"] = [f"builtins.rs:{line}", url]
             if source:
                 sem["refs"] = source_refs(source)
@@ -759,7 +759,7 @@ def kernel_site(name):
 
 
 def said(rec, card):
-    r"""A card's text from satex's record (src/queries/said.rs): the description and the source that gave it, else the
+    r"""A card's text from satex's record (crates/reports/src/queries/said.rs): the description and the source that gave it, else the
     sources tried and where the name is defined, never a guess. `\draw` in the probe is tikz-timing's alias of TikZ's:
 
     >>> rec = {"tag": "alias", "package": "tikz-timing", "provider": "tikz", "file": "tikz-timing.sty", "line": 1448,
@@ -785,7 +785,7 @@ RULE_SAYS = {"intPar": "An integer parameter", "dimPar": "A dimension parameter"
              "lua": "Runs Lua code", "operands": "A typesetting or output command", "illegal": "An internal quantity"}
 
 
-DESCRIBE = dict(l.split("\t", 1) for l in (Path(__file__).resolve().parents[2] / "src" / "data" / "describe.tsv").read_text().splitlines() if "\t" in l)
+DESCRIBE = dict(l.split("\t", 1) for l in (Path(__file__).resolve().parents[2] / "crates/reports/src/data/describe.tsv").read_text().splitlines() if "\t" in l)
 
 
 def source_refs(source):

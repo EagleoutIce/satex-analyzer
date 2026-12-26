@@ -163,7 +163,7 @@ console.log('worker.test.mjs: ok');
 }
 console.log('worker.test.mjs: bundles ok');
 
-// `satex gui`: LocalEngine over a stand-in for its server (src/cli/gui/mod.rs).
+// `satex gui`: LocalEngine over a stand-in for its server (crates/cli/src/cli/gui/mod.rs).
 {
   const { LocalEngine } = SatexEngine;
   const asked = [], held = [], statuses = [], notes = [];

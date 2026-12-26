@@ -3,7 +3,7 @@
 export {};
 /** A SyncTeX record as playground.js parses it, in bp from the page's top left. */
 type Box = { page: number; file: string; line: number; kind: string; x: number; y: number; w: number; h: number; d: number };
-/** A table of `satex/dialogApply` kind `columns` (src/lsp/dialogs.rs). */
+/** A table of `satex/dialogApply` kind `columns` (crates/editor/src/lsp/dialogs.rs). */
 type Table = { env: string; lines: [number, number]; width: unknown; cols: { align: string; width: string; node: SnapNode | null; spec?: SnapNode }[] };
 /** A column found on a page: its index, where its cells' boxes stand, how wide they are, in bp. */
 type Placed = { k: number; page: number; x: number; w: number; t: number; d: number; n: number };
@@ -332,7 +332,7 @@ declare global {
    * (`\arraybackslash` gives `\\` back its row end): `j` justified, a plain `p`. One table, read and written. */
   const HALIGN: Record<string, string> = { j: '', l: '\\raggedright', c: '\\centering', r: '\\raggedleft' };
   const DECL = /\\(raggedright|centering|raggedleft|arraybackslash)(?![A-Za-z@])\s*/g;
-  /** The `>{…}` groups a column's spec as written starts with (src/lsp/tabular.rs `spec_at`). */
+  /** The `>{…}` groups a column's spec as written starts with (crates/editor/src/lsp/tabular.rs `spec_at`). */
   function preOf(spec: string): string {
     let i = 0;
     for (;;) {

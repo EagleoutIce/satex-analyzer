@@ -16,6 +16,10 @@ import semantics as sem
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "doc" / "site"
+sys.path.insert(0, str(ROOT / "scripts"))
+import tlpdb_site
+
+TEXLIVE = False  # whether this build has the TeX Live page: set by main()
 
 
 # The site build runs satex as a tool: never the first-start question, and never the detached
@@ -236,9 +240,10 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
 
 
 def reporting(skip):
-    """The digest of build.rs's REPORTING code outside `skip`: what a run prints besides its analysis."""
-    listed = re.search(r"const REPORTING: &\[&str\] = &\[(.*?)\];", (ROOT / "build.rs").read_text(), re.S)[1]
-    paths = [ROOT / p for p in re.findall(r'"([^"]+)"', listed) if p not in skip]
+    """The digest of the code that only reports (the core's REPORTING, all above the core) outside `skip`: what a run prints besides its analysis."""
+    listed = re.search(r"const REPORTING: &\[&str\] = &\[(.*?)\];", (ROOT / "crates/core/build.rs").read_text(), re.S)[1]
+    above = [*(f"crates/{c}/src" for c in ("reports", "rules", "editor", "cli")), *(f"src/{p.name}" for p in (ROOT / "src").iterdir())]
+    paths = [ROOT / p for p in [*(f"crates/core/{p}" for p in re.findall(r'"([^"]+)"', listed)), *above] if p not in skip]
     files = sorted(f for p in paths for f in ([p] if p.is_file() else p.rglob("*")) if f.is_file())
     return digest(b"".join(str(f.relative_to(ROOT)).encode() + f.read_bytes() for f in files))
 
@@ -408,7 +413,7 @@ def emit_local(out, name, data):
 
 
 # What makes up the site's playground and analyzer. Tests beside the site's sources ship nothing.
-SHIPPED = ["src", "build.rs", "Cargo.lock", "samples", "doc/site", ":(exclude)doc/site/*test.mjs", ":(exclude)doc/site/chaos.mjs"]
+SHIPPED = ["src", "crates", "build.rs", "Cargo.lock", "samples", "doc/site", ":(exclude)doc/site/*test.mjs", ":(exclude)doc/site/chaos.mjs"]
 
 
 def version(cargo):
@@ -590,6 +595,8 @@ def rewrite(body, source, table, homepage, repo, out, root):
         attr, url = m.group(1), html.unescape(m.group(2))
         if url.startswith(homepage):
             rest, _, anchor = url[len(homepage):].partition("#")
+            if rest.strip("/") == "texlive":
+                return f'{attr}="{root}texlive/index.html{"#" + anchor if anchor else ""}"' if TEXLIVE else m.group(0)
             dst = site_pages.get(rest.strip("/"), "index.html" if not rest.strip("/") else rest)
             return f'{attr}="{root}{dst}{"#" + anchor if anchor else ""}"'
         if re.match(r"^[a-z]+:|^#|^/", url):
@@ -785,7 +792,7 @@ def kernel_caches(satex, work, project, kernel, flags):
 def cache_files(data):
     """The files of a `satex cache export` archive, by their path in the browser's cache directory: there they are in
     place, no run of satex imports them. None of another build's archive, which the page would download for nothing.
-    src/cli/cache/archive.rs `Archive` in postcard: the magic, the key and a list of names with their bytes, each
+    crates/cli/src/cli/cache/archive.rs `Archive` in postcard: the magic, the key and a list of names with their bytes, each
     behind its length as a varint."""
     at = 0
     def number():
@@ -1304,7 +1311,7 @@ def source_fallback():
         if write:
             line = text.count("\n", 0, write.start()) + 1
             return {"k": "file entry", "at": f"latex.ltx:{line}", "doc": f"Not a macro: the kernel writes `{name}` into a file (`latex.ltx:{line}`) and never defines it. The program that reads the file does."}
-        for path in sorted((ROOT / "src").rglob("*.rs")):
+        for path in sorted([*ROOT.glob("src/**/*.rs"), *ROOT.glob("crates/*/src/**/*.rs")]):
             src = path.read_text()
             if (at := src.find('"' + name.replace("\\", "\\\\") + '"')) >= 0:
                 line = src.count("\n", 0, at) + 1
@@ -1383,7 +1390,7 @@ def manuals(satex, work, tables, packages, offered, records):
 def catalogue(dist, held):
     """The blocks of the database of the TeX Live whose tree is `dist` that list a file of `held` (paths in that
     tree), each cut to its description and those files, as the bundle's tree holds them: what `satex`'s completion
-    reads (src/plugins/docs `Catalogue`)."""
+    reads (crates/core/src/plugins/docs `Catalogue`)."""
     tlpdb, tree = dist.parent / "tlpkg/texlive.tlpdb", dist.name + "/"
     out = []
     for block in (tlpdb.read_text(errors="replace").split("\n\n") if tlpdb.is_file() else []):
@@ -1961,6 +1968,62 @@ def browser_tex(satex, out, work, tables, packages, project):
             "absent": sorted({n for _, absent in compiles.values() for n in absent} | set(novf))}
 
 
+def tlver_cache(satex, work):
+    """`(env, problem)` for a satex run on the version database: the builder's cache, else one fetched into WORK."""
+    default = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "satex"
+    cache = Path(os.environ.get("SATEX_TLVER") or os.environ.get("SATEX_CACHE") or default)
+    if not any((cache / "tlver").glob("*/*")):
+        cache = work / "cache-tlver"
+    env = dict(os.environ, SATEX_CACHE=str(cache), SATEX_NO_SETUP="1")
+    if any((cache / "tlver").glob("*/*")):
+        return env, None
+    fetched = proc([str(satex), "cache", "tlver", "fetch"], env=env, capture_output=True, text=True, check=False)
+    return env, fetched.stderr.strip() if fetched.returncode else None
+
+
+def texlive_lists(work, repo):
+    """The folder of one tlpdb per release the TeX Live page is made from: `SATEX_TLPDB`, else WORK/tlpdb,
+    filled from the assets `tlpdb-YEAR.gz` of the repository's release `tlpdb`."""
+    if os.environ.get("SATEX_TLPDB"):
+        return Path(os.environ["SATEX_TLPDB"])
+    lists = work / "tlpdb"
+    lists.mkdir(exist_ok=True)
+    for year in [] if FAST else range(2019, datetime.date.today().year + 1):
+        path = lists / f"{year}.gz"
+        if path.exists() and year < datetime.date.today().year:  # a past release is frozen
+            continue
+        try:
+            with urllib.request.urlopen(f"{repo}/releases/download/tlpdb/tlpdb-{year}.gz", timeout=60) as r:
+                data = r.read()
+            gzip.decompress(data)
+            path.write_bytes(data)
+        except (OSError, EOFError, zlib.error):
+            continue
+    return lists
+
+
+def texlive(satex, work, out, repo):
+    """The TeX Live page's data below `texlive/`, the folder's name, or None without the package lists."""
+    lists = texlive_lists(work, repo)
+    if not tlpdb_site.releases_in(lists):
+        print(f"::warning::site: no TeX Live package lists ({lists}), the TeX Live page is left out", file=sys.stderr)
+        return None
+    kernels = {}
+    env, problem = tlver_cache(satex, work)
+    if not problem:
+        report = proc([str(satex), "cache", "tlver", "report"], env=env, capture_output=True, text=True, check=False)
+        kernels = {int(y): d for y, d in re.findall(r"^(\d{4}) .*? kernel (\S+) ", report.stdout, re.M)}
+    packed = work / "texlive-data"
+    shutil.rmtree(packed, ignore_errors=True)
+    files = tlpdb_site.write(lists, packed, kernels)
+    data = "data-" + digest(b"".join(files[n] for n in sorted(files)))
+    shutil.copytree(packed, out / "texlive" / data)
+    sizes = {n: len(gzip.compress(files[n], 9, mtime=0)) for n in ("index.json", "text.json")}
+    print(f"texlive: {len(tlpdb_site.releases_in(lists))} releases, first download {sizes['index.json'] // 1024} KiB gz, "
+          f"descriptions {sizes['text.json'] // 1024} KiB gz, {sum(map(len, files.values())) // 1024} KiB in all", file=sys.stderr)
+    return data
+
+
 def tlver_data(satex, work, tables, packages):
     """The TeX Live version database `texlive-compat` and `satex query compat` read, cut to the files
     this playground has: `(bytes, releases)`, or None without one (the page then says it does not check).
@@ -1969,16 +2032,10 @@ def tlver_data(satex, work, tables, packages):
     held = {p.rsplit("/", 1)[-1] for files in [*tables, *(f for _, _, f, _ in packages)] for p in files if p.startswith("/texmf.bundle/")}
     names, out = work / "tlver-files.txt", work / "tlver.tlv"
     names.write_text("".join(f"{n}\n" for n in sorted(held)))
-    default = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "satex"
-    cache = Path(os.environ.get("SATEX_TLVER") or os.environ.get("SATEX_CACHE") or default)
-    if not any((cache / "tlver").glob("*/*")):
-        cache = work / "cache-tlver"
-        env = dict(os.environ, SATEX_CACHE=str(cache), SATEX_NO_SETUP="1")
-        fetched = proc([str(satex), "cache", "tlver", "fetch"], env=env, capture_output=True, text=True, check=False)
-        if fetched.returncode:
-            print(f"::warning::playground: no TeX Live version database, compatibility is not checked: {fetched.stderr.strip()}", file=sys.stderr)
-            return None
-    env = dict(os.environ, SATEX_CACHE=str(cache), SATEX_NO_SETUP="1")
+    env, problem = tlver_cache(satex, work)
+    if problem:
+        print(f"::warning::playground: no TeX Live version database, compatibility is not checked: {problem}", file=sys.stderr)
+        return None
     out.unlink(missing_ok=True)
     built = proc([str(satex), "cache", "tlver", "build", "--files", str(names), "--out", str(out)], env=env, capture_output=True, text=True, check=False)
     years = re.search(r"releases \(([\d ]+)\)", built.stdout)
@@ -2147,10 +2204,10 @@ def emoji(dist):
 
 
 def plugins():
-    """satex's plugins, each folder of src/plugins with the first sentence of its module docs: the
+    """satex's plugins, each folder of crates/core/src/plugins with the first sentence of its module docs: the
     playground's Settings lists them with the keys each one reads."""
     out = []
-    for path in sorted((ROOT / "src/plugins").iterdir()):
+    for path in sorted((ROOT / "crates/core/src/plugins").iterdir()):
         source = path / "mod.rs" if path.is_dir() else path
         if source.suffix != ".rs" or source.stem == "mod" and not path.is_dir() or not source.is_file():
             continue
@@ -2440,7 +2497,7 @@ def main():
     KEY = BINARY if args.docs_only else about.get("cache_key") or json.loads(
         proc([str(SATEX), "cache", "--format", "json"], capture_output=True, text=True).stdout or "{}").get("key") or BINARY
     # a release key names no source (format.rs `cache_key`): its runs follow the whole binary
-    VIEW = digest((KEY + reporting({"src/lsp", "src/bin"})).encode()) if re.search(r"d[0-9a-f]{16}$", KEY) else BINARY
+    VIEW = digest((KEY + reporting({"crates/editor/src", "src/bin"})).encode()) if re.search(r"d[0-9a-f]{16}$", KEY) else BINARY
     out, work = args.out.resolve(), (args.work or args.out.resolve().parent / "site-work").resolve()
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -2461,7 +2518,7 @@ def main():
         bundle(SATEX, work, listings_only=True)
         sys.exit("\n".join(["satex is at fault:", *sorted(FAULTS)]) if FAULTS else None)
 
-    cargo = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+    cargo = (lambda m: m["package"] | m["workspace"]["package"])(tomllib.loads((ROOT / "Cargo.toml").read_text()))
     homepage, repo = cargo["homepage"].rstrip("/") + "/", cargo["repository"].rstrip("/")
     release, release_title = version(cargo)
     template = (SITE / "template.html").read_text()
@@ -2515,9 +2572,13 @@ def main():
     def shell(root):
         """What the template's header and footer fill, for a page `root` up from the site's root."""
         return {"root": root, "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
-                "crate": cargo["name"], **assets}
+                "crate": cargo["name"], **assets,
+                "texlivenav": f'<a href="{root}texlive/index.html">TeX Live</a>' if TEXLIVE else ""}
 
     charts = mermaid(out, work)
+    global TEXLIVE
+    lists_data = None if args.docs_only else texlive(args.satex.resolve(), work, out, repo)
+    TEXLIVE = bool(lists_data)
 
     def page(dst, title, body, side=True, kind=None):
         root = "../" * dst.count("/")
@@ -2610,7 +2671,10 @@ def main():
     card_data.update((k, v) for k, v in sem.directive_cards(ROOT).items() if k in names)
     assets["cards"] = emit(out, "cs-cards.json", json.dumps(card_data, ensure_ascii=False, separators=(",", ":")).encode())
     # the command line's help on every page's `satex …` lines (cli.js), from clap's command tree
-    assets["docsearch"] = emit(out, "docs.json", json.dumps([s for d in written for s in search_sections(*d)], ensure_ascii=False, separators=(",", ":")).encode())
+    sections = [s for d in written for s in search_sections(*d)]
+    if TEXLIVE:
+        sections.append(["texlive/index.html#", "TeX Live", "Releases and packages", "TeX Live releases, packages added removed updated, versions, documentation, license, CTAN, texdoc"])
+    assets["docsearch"] = emit(out, "docs.json", json.dumps(sections, ensure_ascii=False, separators=(",", ":")).encode())
     assets["cli"] = emit(out, "cli.json", run(str(args.satex.resolve()), "completions", "json").encode())
     print(f"cards: {len(card_data)} of {len(names)} control sequences named in code spans", file=sys.stderr)
     # a name without a card is plain code: a hover never says only that it knows nothing
@@ -2628,9 +2692,14 @@ def main():
         parts["showcase"] = showcase(out, live)
         parts["compilestats"] = compile_stats(SITE / "bench/compile.json")
         page("index.html", "Static Analysis for (La)TeX and Friends", fill((SITE / "home.html").read_text(), {
-            **assets, **parts, "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"])}), side=False)
+            **assets, **parts, "texlivelink": '<a class="button ghost" href="texlive/index.html">TeX Live releases</a>' if TEXLIVE else "", "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"])}), side=False)
     home()
-    page("play/index.html", "Playground", fill((SITE / "play.html").read_text(), {**assets, **parts}), side=False, kind="play")
+    compat = '<a href="../texlive/index.html" target="_blank" title="TeX Live releases and packages">releases</a>' if TEXLIVE else ""
+    page("play/index.html", "Playground", fill((SITE / "play.html").read_text(), {**assets, **parts, "texlivecompat": compat}), side=False, kind="play")
+    if TEXLIVE:
+        header = fill(re.search(r"<header class=\"top\">.*?</header>", template, re.S)[0], shell("../"))
+        (out / "texlive/index.html").write_text(minify_html(fill((SITE / "texlive.html").read_text(),
+            {**assets, "root": "../", "header": header, "first": "2019", "data": lists_data + "/", "texlivejs": emit(out, "texlive.js", script("texlive.js"))})))
     # Draw alone, to embed: its own page without the site's chrome
     (out / "draw").mkdir(exist_ok=True)
     (out / "draw/index.html").write_text(minify_html(fill((SITE / "draw.html").read_text(), {**assets, "root": "../", "symbols": manifest["symbols"]})))
@@ -2828,7 +2897,7 @@ def recapture(out):
         return False
     import http.server, functools
     http.server.SimpleHTTPRequestHandler.extensions_map[".wasm"] = "application/wasm"
-    # cross-origin isolated from the first load, as `cargo playground` serves it (src/cli/gui/http.rs): every take sees
+    # cross-origin isolated from the first load, as `cargo playground` serves it (crates/cli/src/cli/gui/http.rs): every take sees
     # the page alike, not the first one without and the next ones with the isolation the service worker adds
     isolate = lambda self: (self.send_header("Cross-Origin-Opener-Policy", "same-origin"), self.send_header("Cross-Origin-Embedder-Policy", "credentialless"),
                             http.server.SimpleHTTPRequestHandler.end_headers(self))

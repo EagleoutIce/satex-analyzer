@@ -1,6 +1,6 @@
 // Compile on a static host: tex-worker.js runs pdfTeX, pdf.js shows what it wrote. The answer has the
-// shape of the local server's (src/cli/gui/compile.rs), so the PDF pane reads both alike.
-// `parseLog` follows src/cli/compile.rs `parse_log`.
+// shape of the local server's (crates/cli/src/cli/gui/compile.rs), so the PDF pane reads both alike.
+// `parseLog` follows crates/cli/src/cli/compile.rs `parse_log`.
 
 export {};
 /** The browser TeX's setup: the worker and pdf.js URLs (build.py), and the rest the worker reads. */

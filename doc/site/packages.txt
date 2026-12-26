@@ -14,7 +14,7 @@ lipsum blindtext tikzpingus
 # slides
 beamer.cls
 
-# provider templates (src/data/templates.yaml, the New document dialog)
+# provider templates (crates/editor/src/data/templates.yaml, the New document dialog)
 acmart.cls IEEEtran.cls llncs.cls elsarticle.cls cas-dc.cls revtex4-2.cls
 
 # often next to them

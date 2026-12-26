@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="script-src-attr 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeX Live · SaTeX</title>
+<meta name="description" content="Every TeX Live release since {{first}} and every package: versions, changes, documentation.">
+<link rel="icon" href="{{root}}{{favicon}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{root}}{{css}}">
+<script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }</script>
+<meta name="satex-docs" content="{{root}}{{docsearch}}">
+<script src="{{root}}{{escapejs}}" defer></script>
+<script src="{{root}}{{sitejs}}" defer></script>
+<script src="{{root}}{{texlivejs}}" defer></script>
+</head>
+<body class="tl-page">
+{{header}}
+<main id="tl">
+  <h1>TeX Live</h1>
+  <div class="tl-top">
+    <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" id="tl-search" placeholder="Package, file or word…" aria-label="search packages by name, file or description" autocomplete="off" spellcheck="false"></label>
+    <label>Topic <select id="tl-topic"><option value="">any</option></select></label>
+    <label>License <select id="tl-license"><option value="">any</option></select></label>
+    <label>New in <select id="tl-new"><option value="">any</option></select></label>
+    <label>Gone since <select id="tl-gone"><option value="">any</option></select></label>
+  </div>
+  <div id="tl-view"><p class="muted">Loading…</p></div>
+  <div id="tl-tip" role="tooltip" hidden></div>
+</main>
+<script>
+  addEventListener('DOMContentLoaded', () => self.satexTexlive.page({ root: document.getElementById('tl'), base: '{{data}}' }));
+</script>
+</body>
+</html>

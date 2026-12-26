@@ -144,19 +144,5 @@
     "since": "2026-11-23",
     "match": ".",
     "why": "pre-existing: step 2 w:xqtotoa [echo-lost] page words under the echo neither moved nor drawn: ['paragraph','with','more','text.']"
-  },
-  "u-insert-tikz-picture": {
-    "kind": "speed",
-    "owner": "main (snapshot printer provider probes, src/lsp/snapshot.rs + playground.js insertAt)",
-    "since": "2026-11-23",
-    "match": "unchanged after the steps",
-    "why": "Insert of a tikz picture writes after 3-9 s: the snapshot printer probes the provider by running tikz with the call (linter::shared::provider_for, probe) before it answers; the page waits for the whole write. Root: write the body at once, the package load when the probe answers (or a probe-free provider for an environment the export index names once)."
-  },
-  "u-insert-figure-with-a-drawing": {
-    "kind": "speed",
-    "owner": "main (snapshot printer provider probes, src/lsp/snapshot.rs + playground.js insertAt)",
-    "since": "2026-11-23",
-    "match": "unchanged after the steps",
-    "why": "Insert of a tikz picture writes after 3-9 s: the snapshot printer probes the provider by running tikz with the call (linter::shared::provider_for, probe) before it answers; the page waits for the whole write. Root: write the body at once, the package load when the probe answers (or a probe-free provider for an environment the export index names once)."
   }
 }

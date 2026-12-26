@@ -288,12 +288,12 @@
   const newWorker = () => new Worker(URL.createObjectURL(new Blob([manifest.worker], { type: 'text/javascript' })));
   let worker = newWorker();
   /** Texts sent to the server, shared with the worker where the page is cross-origin isolated: a run
-   * stops once a newer text was sent (src/lsp/wasm.rs), instead of being waited for. */
+   * stops once a newer text was sent (crates/editor/src/lsp/wasm.rs), instead of being waited for. */
   // (beside it the messages sent to the worker: its idle work ends for one it has not taken)
   const textsSent = self.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(8)) : null;
   /** The worker's mailbox for a question that only reads, asked while a run holds it (worker.ts `mailTake`): sent and
    * taken counts, a length, then the bytes; one question at a time, the others wait in `mails`. The run's pauses answer
-   * it from the last finished run (src/lsp/mod.rs `serving`); what they cannot is asked again in the worker's order. */
+   * it from the last finished run (crates/editor/src/lsp/mod.rs `serving`); what they cannot is asked again in the worker's order. */
   const MAIL_HEAD = 16; // bytes of the four Int32 slots before the message (worker.ts `mailTake`)
   const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(MAIL_HEAD + (1 << 22)) : null;
   function mailSend(message) {
@@ -2851,7 +2851,7 @@
       .then((views) => (views ?? []).find((v) => v.plugin === 'page')?.sections?.find((x) => x.kind === 'page') ?? null) };
     return pageAsk.got;
   }
-  /** The font widget's offers (src/lsp/plugins/font.rs) for Custom… in the format bar (text fonts) and in math's
+  /** The font widget's offers (crates/editor/src/lsp/plugins/font.rs) for Custom… in the format bar (text fonts) and in math's
    * Font ▸ (`math`: the installation's math fonts): asked on the root's `\\documentclass` line, each with its edits
    * making it the main or math font. */
   async function fontOffers(math = false) {
@@ -3667,7 +3667,7 @@
     const away = !(before in changes) && elsewhere[0], name = away && Object.keys(state.texts).find((n) => uri(n) === away);
     if (name) openPlace(name, changes[away][0].range.start);
   }
-  /** What the type plugins offer at `p` (src/lsp/plugins): the widgets (their views, `satex/view`, and
+  /** What the type plugins offer at `p` (crates/editor/src/lsp/plugins): the widgets (their views, `satex/view`, and
    * the actions that open a dialog) and the rewrites, as [label, hint, index, widget] rows; `runTool(index)` opens or applies one. */
   let tools = [], viewPlugin = null;
   async function typedTools(p) {
@@ -3739,7 +3739,7 @@
         fix({ title: t.view.title, edit: { changes: { [t.target]: [{ range: { start: p, end: p }, newText: text }] } } });
         if (t.manager) nextRun(() => manage(t.manager, null, t.target));
       },
-      // the server prints a view's edited snapshots (src/lsp/snapshot.rs)
+      // the server prints a view's edited snapshots (crates/editor/src/lsp/snapshot.rs)
       print: (nodes) => lsp('satex/dialogApply', { textDocument: { uri: t.target }, kind: 'snapshot', nodes }).then((r) => { printedRoots = r?.roots ?? []; return r; }),
       close: () => closeView(),
       // a use's source line (the uses list of every manager)
@@ -4783,7 +4783,7 @@
         : k.key.toLowerCase().includes(w) || k.about.toLowerCase().includes(w) || JSON.stringify(k.key in configSet ? configSet[k.key] : k.def ?? '').toLowerCase().includes(w));
   }
   /** The plugins tab: every plugin in a group, the groups first; a group (or a search) opens its plugins as settings lists.
-   * The analysis's own plugins (src/plugins) form a group beside the type plugins' categories. */
+   * The analysis's own plugins (crates/core/src/plugins) form a group beside the type plugins' categories. */
   function configPlugins(hits, q, section, row, keys) {
     const tiled = new Set(TILES.flatMap((c) => c.plugins.map(tileBase)));
     const own = PLUGINS.filter((p) => !tiled.has(p.name)).map((p) => ({ ...p, key: p.name }));
@@ -5888,7 +5888,7 @@
     traceBefore = before.length ? `<b>set before</b> <span>${escape(before.slice(-3).join(' ¶ ').slice(-400))}</span>` : '<b>set before</b> <span>nothing yet</span>';
     traceSetSoFar(trace?.cur);
   }
-  /** Under the input: the paragraph as set up to the shown step (`set_so_far`, src/queries/query.rs), else what was set before the call. */
+  /** Under the input: the paragraph as set up to the shown step (`set_so_far`, crates/reports/src/queries/query.rs), else what was set before the call. */
   let traceBefore = '';
   function traceSetSoFar(i) {
     const box = $('trace-before'), now = i == null ? null : trace?.steps?.[i]?.set_so_far;
@@ -6369,12 +6369,12 @@
     }
     return seen;
   }
-  // The engine follows the root by satex's own rule (src/plugins/mod.rs `sniff_engine`, `Kernel::detect`): a
+  // The engine follows the root by satex's own rule (crates/core/src/plugins/mod.rs `sniff_engine`, `Kernel::detect`): a
   // `% !TeX program =` comment names it, else pdfTeX, the default of satex and latexmk; the text's opening picks the
   // plain or ConTeXt kernel. No guess from packages: fontspec on pdfTeX fails here as it does there.
   // Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
-  /** `Engine::PROGRAMS` (src/project/config.rs): a program's engine, ConTeXt's programs its kernel. */
+  /** `Engine::PROGRAMS` (crates/tex/src/project/config.rs): a program's engine, ConTeXt's programs its kernel. */
   const ENGINES = Object.fromEntries([['pdftex', 'pdflatex latex pdftex etex'], ['luatex', 'lualatex luatex lualatex-dev dvilualatex dviluatex'],
     ['xetex', 'xelatex xetex'], ['plain', 'tex plain'], ['context', 'context contextjit luametatex mtxrun']].flatMap(([e, ps]) => ps.split(' ').map((p) => [p, e])));
   /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default']`. */
@@ -7315,7 +7315,7 @@
     writtenShow();
   });
   /* PDF: Compile builds the project with the TeX of the machine serving the playground (`satex gui`,
-   * src/cli/gui/compile.rs). On a static host pdfTeX runs in the browser instead (tex.js).
+   * crates/cli/src/cli/gui/compile.rs). On a static host pdfTeX runs in the browser instead (tex.js).
    * The request and the SyncTeX parse run in a worker of their own,
    * so the analysis stays responsive. pdf.js draws the pages in view from the PDF (the server's page images
    * where the site has no pdf.js); SyncTeX links them to the source both ways. */
@@ -7738,7 +7738,7 @@
   }
   /** How long a build waits for `satex/holds`. */
   const HOLDS_MS = 300;
-  /** Whether the PDF shown is what a build of the texts now gives (`satex/holds`, src/lsp/mod.rs): its build's
+  /** Whether the PDF shown is what a build of the texts now gives (`satex/holds`, crates/editor/src/lsp/mod.rs): its build's
    * texts but one, edited where no read of the analysis tokenized it. `{plugin, name, text}`, else null. */
   async function pdfHolds(root) {
     // a build with errors never holds: its log's lines are its own text's (an align at a line that is a tabular now)
@@ -10601,8 +10601,8 @@
     }
   }
   /* Editing in the PDF (pdfedit.ts): a column's width dragged at its edge, plain text typed at a caret. Both write
-   * through the snapshot printer (src/lsp/snapshot.rs) onto the text they were printed for; a drag is one undo step. */
-  /** The open file's tables with the widths a drag rewrites (src/lsp/dialogs.rs `columns`), `\linewidth` in pt. */
+   * through the snapshot printer (crates/editor/src/lsp/snapshot.rs) onto the text they were printed for; a drag is one undo step. */
+  /** The open file's tables with the widths a drag rewrites (crates/editor/src/lsp/dialogs.rs `columns`), `\linewidth` in pt. */
   /** The column chip whose ⋯ menu (the page actions' `table-column`) is open (`table:column`), kept while the layer redraws. */
   var pdfColMenu = null;
   /** @typedef {{ view: string, page: any, word: any, k?: number, foot?: any, file: any, target: string, anchor: any, at: any, v: number,
@@ -10659,7 +10659,7 @@
     if (r.notes?.length) toast(r.notes.join('; '));
     return true;
   }
-  /** The loads of a write whose names the installation is asked for (src/lsp/snapshot.rs `Later`), while builds and
+  /** The loads of a write whose names the installation is asked for (crates/editor/src/lsp/snapshot.rs `Later`), while builds and
    * findings wait (compile, publish): the write and its loads one undo step (`h`, editor.holdSteps). */
   let pdfLoadsDue = null;
   /** Project files on their way (`arrive`), or null. var: a build may be asked for first. */
@@ -10671,7 +10671,7 @@
       if (uri() !== target) return;
       // `again`: the server stopped choosing for something newer
       if (version !== v || r?.again) return n ? ask(n - 1, fetched) : toast('The text changed meanwhile: the packages it needs were not loaded');
-      // packages whose probes found no file (not fetched yet, src/lsp/snapshot.rs loads_later): fetched, then asked again
+      // packages whose probes found no file (not fetched yet, crates/editor/src/lsp/snapshot.rs loads_later): fetched, then asked again
       if (r?.fetch?.length) {
         const ids = wanted_(r.fetch);
         const got = n && fetched && (!ids.length || await fetchPackages(ids));
@@ -16669,7 +16669,7 @@
     args.value = 'lint';
     outBox.hidden = true;
   }
-  /** `satex gui`: the project is the folder it serves, its texts read from there (src/cli/gui/mod.rs). */
+  /** `satex gui`: the project is the folder it serves, its texts read from there (crates/cli/src/cli/gui/mod.rs). */
   async function openLocal({ dir, name, root, files, frozen = [] }) {
     frozenNames = new Set(frozen);
     $('play-exsect').hidden = true;
@@ -16761,7 +16761,7 @@
 
   // ---------------------------------------------------------------- new document
 
-  // A provider template (src/data/templates.yaml) or a GitHub repository as a new project. The server prints the
+  // A provider template (crates/editor/src/data/templates.yaml) or a GitHub repository as a new project. The server prints the
   // header line (`satex/newDocument`): the page only picks options. A template whose files the provider must
   // send is for `satex new` on a machine: this page has the TeX files its build ships.
   const ND = { list: null, picked: null, files: null, asked: 0 };
@@ -17064,7 +17064,7 @@
     if (queued?.isConnected && !queued.disabled) setTimeout(() => queued.click());
   }
   bootOpen('Loading the playground');
-  /** The engine's phases (`Status::phase`, src/util/progress.rs) as the card names them. */
+  /** The engine's phases (`Status::phase`, crates/base/src/util/progress.rs) as the card names them. */
   const STAGE = { format: 'kernel cache', package: 'package caches', preamble: 'preamble', document: 'document', lint: 'lint', probe: 'learning command arguments' };
   /** The same phases as the status line says them. */
   const STAGE_LINE = { format: 'Building the kernel cache', package: 'Caching packages', preamble: 'Analyzing the preamble', document: 'Analyzing the document', lint: 'Checking the lint rules', probe: 'Learning command arguments (for completion and hovers)' };

@@ -378,7 +378,7 @@ test('a first statement without a lead stays first and as written', () => {
 
 // Intuition: a label that is a document macro (`{\net}` with `\newcommand{\net}{Größe-Net}`) reads on the canvas as
 // TeX sets it; unknown commands still drop to their text. Pins the empty box the canvas drew for `{\net}` (the run's
-// `macros`, src/lsp/plugins/tikz.rs `facts`).
+// `macros`, crates/editor/src/lsp/plugins/tikz.rs `facts`).
 test('a label naming a document macro shows its text', () => {
   const { plain } = self.satexViews.drawing, m = { net: 'Größe-Net', model: '\\textbf{Tiny}' };
   assert.equal(plain('\\net', m), 'Größe-Net');

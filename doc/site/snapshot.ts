@@ -1,4 +1,4 @@
-// Snapshots of source (src/lsp/snapshot.rs): calls, key lists, environments as the server read them.
+// Snapshots of source (crates/editor/src/lsp/snapshot.rs): calls, key lists, environments as the server read them.
 // A view edits their values here and sends them back (`satex/dialogApply`, kind `snapshot`);
 // the server prints them. No LaTeX is written in a view.
 export {};

@@ -1,4 +1,4 @@
-// The type plugins' views (`satex/view`, src/lsp/plugins): one renderer for the playground and
+// The type plugins' views (`satex/view`, crates/editor/src/lsp/plugins): one renderer for the playground and
 // the VS Code webview. A view is `{plugin, title, sections: [{kind, …}]}`; each kind has a
 // renderer in `RENDER`, and edits go back through `ctx.apply(edits)` as LSP TextEdits.
 export {};
@@ -368,7 +368,7 @@ const satexViews = (() => {
       group.append(el('div', 'tv-h', esc(s.title)), box);
       return group;
     },
-    // a load's options (src/lsp/plugins/class.rs): the declared ones to tick, a template's common choices first,
+    // a load's options (crates/editor/src/lsp/plugins/class.rs): the declared ones to tick, a template's common choices first,
     // others typed as a key list; the header line as the server's printer writes it, to copy, and Write
     options: (s, view, ctx) => {
       const box = el('div', 'tv-options'), snap = self.satexSnapshot;
@@ -2424,7 +2424,7 @@ const satexViews = (() => {
     fields();
     return root;
   }
-  // ---- a command's definition history (src/lsp/plugins/history.rs): newest first, then other paths
+  // ---- a command's definition history (crates/editor/src/lsp/plugins/history.rs): newest first, then other paths
   /** One event as text: what changed the text, its state, the copy it made, the calls its body holds. */
   const historyEvent = (e: Rec) => {
     const c = e.change, tick = (t: unknown) => `\`${t}\``;
@@ -3462,7 +3462,7 @@ const satexViews = (() => {
     return out;
   }
 
-  // heading styles (src/lsp/plugins/styles.rs): a format text read as fields over its tokens; a
+  // heading styles (crates/editor/src/lsp/plugins/styles.rs): a format text read as fields over its tokens; a
   // change rewrites only its field's tokens, the rest stays as written
   const FIELDS = ['family', 'series', 'shape', 'size', 'color', 'align'];
   /** The tokens of a format: `\color[m]{x}` whole, a command with its spaces, a group, other text; null when it does not split so (`#`, unbalanced). */
@@ -4274,7 +4274,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     container.replaceChildren(root);
     return root;
   }
-  // ---- dev mode: a trace step's abstract state (`trace_state`, src/analysis/machine/inspect.rs) and the trace as CSV
+  // ---- dev mode: a trace step's abstract state (`trace_state`, crates/core/src/analysis/machine/inspect.rs) and the trace as CSV
   const cell = (v: unknown) => { const t = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   /** Records as CSV: every key any record has is a column, a nested value one JSON cell. */
   const traceCsv = (records: Rec[]) => {
@@ -4504,7 +4504,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
    * the newest version whose final rows are shown): never older rows, never a preview of a text already final. */
   const rowsWin = (final: number | undefined, version: number | null | undefined, preview: boolean) =>
     version == null || final == null || (preview ? version > final : version >= final);
-  /** One `satex/typesetRows` message (src/lsp/typeset_stream.rs) taken into `wire`: the rows it completes, null while
+  /** One `satex/typesetRows` message (crates/editor/src/lsp/typeset_stream.rs) taken into `wire`: the rows it completes, null while
    * they are not whole, or 'lost' where they cannot be made (the caller asks for them).
    * Rows come in parts (`part` from 0, `more` on all but the last); a set is whole once its last part is in, and a part
    * out of turn loses the set. Final rows (`serial`) are kept as the base later messages name (`base`): the next run's

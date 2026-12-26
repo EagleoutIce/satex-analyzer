@@ -12,7 +12,7 @@ test("page layout", async () => {
   const cm = 72.27 / 2.54 * 65536, two = [2 * cm, 2 * cm].map(Math.round);
   const at = (line) => ({ line, character: 0 }), here = { start: at(1), end: at(1) };
   const same = (v) => [v, v];
-  // a call as the server reads it (src/lsp/snapshot.rs `read`)
+  // a call as the server reads it (crates/editor/src/lsp/snapshot.rs `read`)
   const read = (name, opts, req) => ({ kind: 'call', name, star: false, range: here, text: `\\${name}[${opts}]{${req}}`, line: false, drop: false,
     args: [{ open: '[', inner: [0, 0], text: opts, keys: opts.split(',').map((o) => o.split('=')).map(([key, value]) => ({ key, value: value ?? null })) }, { open: '{', inner: [0, 0], text: req }] });
   const pairs = (n) => S.list(n).map((k) => k.value == null ? k.key : `${k.key}=${k.value}`);
